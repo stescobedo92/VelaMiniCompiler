@@ -115,6 +115,130 @@ public sealed class TufTrustTests : IDisposable
     }
 
     [Fact]
+    public async Task ConsecutiveRootRotations_AreFollowedThroughVersionedRoots()
+    {
+        using var keyC = TufTestKey.Create("key-c");
+        Publish("1.0.0");
+        WriteMetadata(RootSignedBy(1, _keyA), targetsVersion: 1, _keyA);
+        await RestoreAsync("1.0.0");
+
+        // Two rotations since the pin (A -> B -> C): version 3 on its own is not signed by the pinned key A...
+        var rootV2 = TufTestSigner.SignRoot(2, [_keyB], [_keyB], [_keyA, _keyB]);
+        var rootV3 = TufTestSigner.SignRoot(3, [keyC], [keyC], [_keyB, keyC]);
+        Publish("1.1.0");
+        WriteMetadata(rootV3, targetsVersion: 2, keyC);
+        var unchained = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.1.0"));
+        Assert.Contains("threshold of the trusted root (version 1)", unchained.Message, StringComparison.Ordinal);
+
+        // ...but each step of the published chain 1 -> 2 -> 3 is signed by the root before it.
+        TestRegistry.WriteVersionedRoot(RegistryRoot, 2, rootV2);
+        TestRegistry.WriteVersionedRoot(RegistryRoot, 3, rootV3);
+        Assert.Equal("1.1.0", (await RestoreAsync("1.1.0")).Version);
+        Assert.Contains("\"rootVersion\": 3", await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(TrustDirectory))), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RootRotationChain_WithAnUnauthorizedStepInTheMiddle_IsRejected()
+    {
+        using var keyC = TufTestKey.Create("key-c");
+        Publish("1.0.0");
+        WriteMetadata(RootSignedBy(1, _keyA), targetsVersion: 1, _keyA);
+        await RestoreAsync("1.0.0");
+
+        // Version 2 is signed only by its own new key B, not by the pinned key A; version 3 chains correctly from 2.
+        var rootV3 = TufTestSigner.SignRoot(3, [keyC], [keyC], [_keyB, keyC]);
+        TestRegistry.WriteVersionedRoot(RegistryRoot, 2, TufTestSigner.SignRoot(2, [_keyB], [_keyB], [_keyB]));
+        TestRegistry.WriteVersionedRoot(RegistryRoot, 3, rootV3);
+        Publish("1.1.0");
+        WriteMetadata(rootV3, targetsVersion: 2, keyC);
+
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.1.0"));
+        Assert.Contains("threshold of the trusted root (version 1)", error.Message, StringComparison.Ordinal);
+        Assert.Contains("\"rootVersion\": 1", await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(TrustDirectory))), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task RootRotationChain_RejectsVersionGapsAndRepeats(int heldVersion)
+    {
+        Publish("1.0.0");
+        WriteMetadata(RootSignedBy(1, _keyA), targetsVersion: 1, _keyA);
+        await RestoreAsync("1.0.0");
+
+        // "2.root.json" must hold version 2, even though the pinned key A signed it.
+        TestRegistry.WriteVersionedRoot(RegistryRoot, 2, RootSignedBy(heldVersion, _keyA));
+        Publish("1.1.0");
+        WriteMetadata(RootSignedBy(3, _keyA), targetsVersion: 2, _keyA);
+
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.1.0"));
+        Assert.Contains($"published as version 2 holds version {heldVersion}", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RootRotationChain_IsBoundedByMaxRootRotations()
+    {
+        Publish("1.0.0");
+        WriteMetadata(RootSignedBy(1, _keyA), targetsVersion: 1, _keyA);
+        await RestoreAsync("1.0.0");
+
+        // Every version is published and validly signed, but the latest is one step beyond the cap.
+        var latestVersion = TufVerifier.MaxRootRotations + 2;
+        var roots = new string[latestVersion + 1];
+        for (var version = 2; version <= latestVersion; version++)
+        {
+            roots[version] = RootSignedBy(version, _keyA);
+            TestRegistry.WriteVersionedRoot(RegistryRoot, version, roots[version]);
+        }
+
+        Publish("1.1.0");
+        WriteMetadata(roots[latestVersion], targetsVersion: 2, _keyA);
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.1.0"));
+        Assert.Contains($"more than {TufVerifier.MaxRootRotations} versions ahead", error.Message, StringComparison.Ordinal);
+
+        // Exactly the cap is still walked.
+        File.Delete(Path.Combine(RegistryRoot, "tuf", $"{latestVersion}.root.json"));
+        WriteMetadata(roots[latestVersion - 1], targetsVersion: 2, _keyA);
+        Assert.Equal("1.1.0", (await RestoreAsync("1.1.0")).Version);
+    }
+
+    [Fact]
+    public async Task HttpRootRotation_RequestsVersionedRootsOnlyUpToTheLatestRoot()
+    {
+        using var keyC = TufTestKey.Create("key-c");
+        var cache = new VelaPackageCache(Path.Combine(_root, "cache"));
+        var first = TestRegistry.PackPackage(_root, PackageName, "1.0.0");
+        _targets[TufVerifier.BuildArchiveTargetPath(PackageName, "1.0.0")] = TestRegistry.TargetFor(first);
+        var pinning = HttpPackageResponses("1.0.0", first);
+        pinning[$"{HttpBase}tuf/root.json"] = Encoding.UTF8.GetBytes(RootSignedBy(1, _keyA));
+        pinning[$"{HttpBase}tuf/targets.json"] = Encoding.UTF8.GetBytes(TufTestSigner.SignTargetsMetadata(1, _targets, [_keyA]));
+        var pinningHandler = new FakeRegistryHandler(pinning);
+        using (var client = new VelaRestoreClient(cache, TestRegistry.Options(_root), pinningHandler))
+        {
+            await client.RestoreAsync(PackageName, "1.0.0", HttpBase);
+        }
+
+        // Without a rotation, restores make no extra request for versioned roots.
+        Assert.DoesNotContain($"{HttpBase}tuf/2.root.json", pinningHandler.RequestedUris);
+
+        var second = TestRegistry.PackPackage(_root, PackageName, "1.1.0");
+        _targets[TufVerifier.BuildArchiveTargetPath(PackageName, "1.1.0")] = TestRegistry.TargetFor(second);
+        var rootV3 = TufTestSigner.SignRoot(3, [keyC], [keyC], [_keyB, keyC]);
+        var rotated = HttpPackageResponses("1.1.0", second);
+        rotated[$"{HttpBase}tuf/2.root.json"] = Encoding.UTF8.GetBytes(TufTestSigner.SignRoot(2, [_keyB], [_keyB], [_keyA, _keyB]));
+        rotated[$"{HttpBase}tuf/3.root.json"] = Encoding.UTF8.GetBytes(rootV3);
+        rotated[$"{HttpBase}tuf/root.json"] = Encoding.UTF8.GetBytes(rootV3);
+        rotated[$"{HttpBase}tuf/targets.json"] = Encoding.UTF8.GetBytes(TufTestSigner.SignTargetsMetadata(2, _targets, [keyC]));
+        var handler = new FakeRegistryHandler(rotated);
+        using var later = new VelaRestoreClient(cache, TestRegistry.Options(_root), handler);
+
+        Assert.Equal("1.1.0", (await later.RestoreAsync(PackageName, "1.1.0", HttpBase)).Version);
+        Assert.Contains($"{HttpBase}tuf/2.root.json", handler.RequestedUris);
+        Assert.Contains($"{HttpBase}tuf/3.root.json", handler.RequestedUris);
+        Assert.DoesNotContain($"{HttpBase}tuf/4.root.json", handler.RequestedUris);
+    }
+
+    [Fact]
     public async Task TargetsRollback_IsRejected()
     {
         Publish("1.0.0");

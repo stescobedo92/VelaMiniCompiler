@@ -4,8 +4,9 @@ namespace Vela.Packages;
 /// <remarks>
 /// The first successful TUF verification for a registry source pins that registry's root in
 /// <see cref="TrustStoreDirectory"/> (trust on first use). From then on TUF metadata is required for the source,
-/// a replacement root is accepted only when the pinned root's keys sign it, and targets metadata may not go
-/// back to an older version.
+/// a replacement root is accepted only when the pinned root's keys sign it (directly, or through a chain of
+/// <c>tuf/&lt;version&gt;.root.json</c> rotations each signed by the root before it), and targets metadata may not
+/// go back to an older version.
 /// </remarks>
 public sealed class VelaRestoreOptions
 {

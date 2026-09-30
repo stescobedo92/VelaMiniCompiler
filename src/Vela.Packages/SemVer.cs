@@ -61,8 +61,13 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     {
         ArgumentNullException.ThrowIfNull(version);
         ArgumentException.ThrowIfNullOrWhiteSpace(range);
-        var candidate = new VersionCore(version.Major, version.Minor, version.Patch);
-        var remaining = range.AsSpan();
+        return Satisfies(new VersionCore(version.Major, version.Minor, version.Patch), range);
+    }
+
+    /// <summary>Allocation-free <see cref="Satisfies(SemVer, string)"/> for callers that scan many candidate versions.</summary>
+    internal static bool Satisfies(VersionCore candidate, ReadOnlySpan<char> range)
+    {
+        var remaining = range;
         while (true)
         {
             var separator = remaining.IndexOf("||", StringComparison.Ordinal);
@@ -220,6 +225,23 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             ? core
             : throw new FormatException($"Version '{text.ToString()}' is not a valid SemVer major.minor.patch value.");
 
+    /// <summary>
+    /// Parses exactly <c>major.minor.patch</c>. Pre-release and build suffixes are rejected, so accepted text is the
+    /// version's <see cref="ToString"/> form and names the same path segment.
+    /// </summary>
+    internal static bool TryParseCanonical(ReadOnlySpan<char> text, out VersionCore core)
+    {
+        if (text.ContainsAny('-', '+'))
+        {
+            core = default;
+            return false;
+        }
+
+        return TryParseCore(text, out core);
+    }
+
+    internal static SemVer FromCore(VersionCore core) => new(core.Major, core.Minor, core.Patch);
+
     private static bool TryParseCore(ReadOnlySpan<char> text, out VersionCore core)
     {
         core = default;
@@ -283,7 +305,7 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
         return true;
     }
 
-    private readonly record struct VersionCore(int Major, int Minor, int Patch)
+    internal readonly record struct VersionCore(int Major, int Minor, int Patch)
     {
         public int CompareTo(VersionCore other)
         {

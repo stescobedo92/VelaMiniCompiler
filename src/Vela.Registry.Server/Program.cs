@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Vela.Packages;
 
@@ -72,6 +73,18 @@ app.MapGet("/packages/{name}/{version}/package.vlpkg", (string name, string vers
 app.MapGet("/tuf/root.json", () =>
 {
     var path = Path.Combine(root, "tuf", "root.json");
+    return File.Exists(path) ? Results.File(path, "application/json") : Results.NotFound();
+});
+
+// Every root version a client may have pinned, so it can walk rotations one signed step at a time (TUF §5.3).
+app.MapGet("/tuf/{version:int}.root.json", (int version) =>
+{
+    if (version < 1)
+    {
+        return Results.BadRequest();
+    }
+
+    var path = Path.Combine(root, "tuf", version.ToString(CultureInfo.InvariantCulture) + ".root.json");
     return File.Exists(path) ? Results.File(path, "application/json") : Results.NotFound();
 });
 

@@ -1,5 +1,7 @@
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Vela.Packages.Tuf;
@@ -31,14 +33,20 @@ public sealed record VelaRestoredPackage(
 
 /// <summary>Registry client supporting local file registries and HTTP(S) registries verified with TUF metadata.</summary>
 /// <remarks>
-/// HTTP(S) registries must serve TUF metadata unless <see cref="VelaRestoreOptions.AllowUnsignedHttp"/> is set.
-/// A file registry is verified when it has a <c>tuf</c> directory. Either way, once a root is pinned for a source
-/// (see <see cref="VelaRestoreOptions"/>) missing or invalid metadata fails the restore.
+/// HTTP(S) registries must serve TUF metadata unless <see cref="VelaRestoreOptions.AllowUnsignedHttp"/> is set; a
+/// registry that serves it has its version chosen from the signed targets, and its unsigned
+/// <c>packages/&lt;name&gt;/index.json</c> is never read. A file registry is verified when it has a <c>tuf</c>
+/// directory. Either way, once a root is pinned for a source (see <see cref="VelaRestoreOptions"/>) missing or invalid
+/// metadata fails the restore. <c>tuf/root.json</c> is the latest root; rotations are followed one version at a time
+/// through <c>tuf/&lt;version&gt;.root.json</c>.
 /// </remarks>
 public sealed class VelaRestoreClient : IDisposable
 {
     private const long MaxMetadataBytes = 32L * 1024 * 1024;
     private const int CopyBufferSize = 81_920;
+    private const string TufDirectoryName = "tuf";
+    private const string RootFileName = "root.json";
+    private const string TargetsFileName = "targets.json";
 
     private readonly VelaPackageCache _cache;
     private readonly VelaRestoreOptions _options;
@@ -159,7 +167,7 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException($"Version '{version}' of '{packageName}' was not found in file registry.");
         }
 
-        var tufDirectory = Path.Combine(root, "tuf");
+        var tufDirectory = Path.Combine(root, TufDirectoryName);
         var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: Directory.Exists(tufDirectory));
         if (TryGetCached(packageName, versionText, trust, out var cached))
         {
@@ -192,9 +200,10 @@ public sealed class VelaRestoreClient : IDisposable
         TufTargetFile? target = null;
         if (trust.Required)
         {
-            var rootJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, "root.json"));
-            var targetsJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, "targets.json"));
-            target = VerifyTarget(trust, rootJson, targetsJson, packageName, versionText);
+            var rootJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, RootFileName));
+            var targetsJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, TargetsFileName));
+            var targets = await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
+            target = FindTarget(targets, packageName, versionText);
         }
 
         using var workspace = RestoreWorkspace.Create();
@@ -216,15 +225,27 @@ public sealed class VelaRestoreClient : IDisposable
         CancellationToken cancellationToken)
     {
         var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !_options.AllowUnsignedHttp);
-        var version = await ResolveHttpRegistryVersionAsync(packageName, versionRange, registryUri, cancellationToken).ConfigureAwait(false);
-        var versionText = version.ToString();
+
+        // Metadata first: the signed targets choose the version, so the unsigned index cannot steer the restore to an
+        // older version that is still signed, and the signed length bounds the archive download (TUF endless-data protection).
+        var targets = await LoadHttpTargetsAsync(trust, registryUri, cancellationToken).ConfigureAwait(false);
+        string versionText;
+        TufTargetFile? target = null;
+        if (targets is null)
+        {
+            var version = await ResolveUnsignedHttpVersionAsync(packageName, versionRange, registryUri, cancellationToken).ConfigureAwait(false);
+            versionText = version.ToString();
+        }
+        else
+        {
+            (versionText, target) = ResolveSignedVersion(trust, targets, packageName, versionRange);
+        }
+
         if (TryGetCached(packageName, versionText, trust, out var cached))
         {
             return cached;
         }
 
-        // Metadata first: the signed length bounds the archive download (TUF endless-data protection).
-        var target = await VerifyHttpTargetAsync(trust, registryUri, packageName, versionText, cancellationToken).ConfigureAwait(false);
         var archiveUrl = new Uri(registryUri, $"packages/{packageName}/{versionText}/package{VelaDependencyArchive.Extension}");
         using var workspace = RestoreWorkspace.Create();
         await DownloadFileAsync(archiveUrl, workspace.ArchivePath, MaxArchiveBytes(target), cancellationToken).ConfigureAwait(false);
@@ -330,28 +351,29 @@ public sealed class VelaRestoreClient : IDisposable
         return _explicitRoot;
     }
 
-    private async Task<TufTargetFile?> VerifyHttpTargetAsync(
-        TrustContext trust,
-        Uri registryUri,
-        string packageName,
-        string versionText,
-        CancellationToken cancellationToken)
+    /// <summary>Returns the verified targets, or <see langword="null"/> for an allowed unsigned registry without metadata.</summary>
+    private async Task<TufVerifiedTargets?> LoadHttpTargetsAsync(TrustContext trust, Uri registryUri, CancellationToken cancellationToken)
     {
-        var rootJson = await TryDownloadMetadataAsync(trust, new Uri(registryUri, "tuf/root.json"), cancellationToken).ConfigureAwait(false);
+        var rootUrl = new Uri(registryUri, TufDirectoryName + "/" + RootFileName);
+        var rootJson = await TryDownloadMetadataAsync(trust, rootUrl, allowMissing: false, cancellationToken).ConfigureAwait(false);
         if (rootJson is null)
         {
             return null;
         }
 
-        var targetsJson = await TryDownloadMetadataAsync(trust, new Uri(registryUri, "tuf/targets.json"), cancellationToken).ConfigureAwait(false);
-        return targetsJson is null ? null : VerifyTarget(trust, rootJson, targetsJson, packageName, versionText);
+        var targetsUrl = new Uri(registryUri, TufDirectoryName + "/" + TargetsFileName);
+        var targetsJson = await TryDownloadMetadataAsync(trust, targetsUrl, allowMissing: false, cancellationToken).ConfigureAwait(false);
+        return targetsJson is null
+            ? null
+            : await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<string?> TryDownloadMetadataAsync(TrustContext trust, Uri url, CancellationToken cancellationToken)
+    /// <summary>Downloads TUF metadata; with <paramref name="allowMissing"/> a missing document yields <see langword="null"/>.</summary>
+    private async Task<string?> TryDownloadMetadataAsync(TrustContext trust, Uri url, bool allowMissing, CancellationToken cancellationToken)
     {
         try
         {
-            return await DownloadStringAsync(url, cancellationToken).ConfigureAwait(false);
+            return await TryDownloadStringAsync(url, allowMissing, cancellationToken).ConfigureAwait(false);
         }
         catch (VelaRegistryRestoreException) when (!trust.Required)
         {
@@ -384,15 +406,17 @@ public sealed class VelaRestoreClient : IDisposable
         return File.ReadAllText(path);
     }
 
-    private TufTargetFile VerifyTarget(
+    /// <summary>Verifies the registry's latest root and targets metadata, then persists the new trusted state.</summary>
+    private async Task<TufVerifiedTargets> VerifyMetadataAsync(
         TrustContext trust,
+        Uri registryUri,
         string rootJson,
         string targetsJson,
-        string packageName,
-        string versionText)
+        CancellationToken cancellationToken)
     {
         // Start from the pinned state when it grew from the configured root (or none is configured), otherwise
         // from the configured root, otherwise from the registry's own root on first use.
+        TufRootCandidate? latest = null;
         TufTrustedRoot? pinned = null;
         TufTrustedRoot anchor;
         string anchorFingerprint;
@@ -412,14 +436,16 @@ public sealed class VelaRestoreClient : IDisposable
         }
         else
         {
-            anchor = TufVerifier.LoadTrustedRoot(rootJson);
+            latest = TufVerifier.ParseRoot(rootJson);
+            anchor = TufVerifier.LoadTrustedRoot(latest);
             anchorFingerprint = anchor.Fingerprint;
         }
 
         TufTrustedRoot trusted;
         try
         {
-            trusted = TufVerifier.UpdateRoot(anchor, rootJson);
+            latest ??= TufVerifier.ParseRoot(rootJson);
+            trusted = await WalkRootChainAsync(trust, registryUri, anchor, latest, cancellationToken).ConfigureAwait(false);
         }
         catch (TufVerificationException ex) when (pinned is not null || trust.ExplicitRoot is not null)
         {
@@ -452,13 +478,103 @@ public sealed class VelaRestoreClient : IDisposable
                 ToJsonElement(trusted.Json)));
         }
 
-        var targetPath = TufVerifier.BuildArchiveTargetPath(packageName, versionText);
-        if (!targets.Targets.TryGetValue(targetPath, out var target))
+        return targets;
+    }
+
+    /// <summary>Moves trust from <paramref name="anchor"/> to the registry's latest root (TUF §5.3).</summary>
+    /// <remarks>
+    /// Each rotation is published as <c>tuf/&lt;version&gt;.root.json</c> and must be signed by the root before it, so
+    /// trust walks them one version at a time up to the latest root's version, at most
+    /// <see cref="TufVerifier.MaxRootRotations"/> steps. The first missing version ends the walk; the latest root must
+    /// then be the root reached or be signed by it, which also lets a registry that publishes only <c>root.json</c>
+    /// rotate once between restores.
+    /// </remarks>
+    private async Task<TufTrustedRoot> WalkRootChainAsync(
+        TrustContext trust,
+        Uri registryUri,
+        TufTrustedRoot anchor,
+        TufRootCandidate latest,
+        CancellationToken cancellationToken)
+    {
+        var trusted = anchor;
+        for (var steps = 0; trusted.Version < latest.Version; steps++)
         {
-            throw new VelaRegistryRestoreException($"TUF targets metadata does not list '{targetPath}'.");
+            if (steps == TufVerifier.MaxRootRotations)
+            {
+                throw new TufVerificationException(
+                    $"Registry root metadata version {latest.Version} is more than {TufVerifier.MaxRootRotations} versions "
+                    + $"ahead of the trusted version {anchor.Version}.");
+            }
+
+            var nextJson = await TryReadVersionedRootAsync(trust, registryUri, trusted.Version + 1, cancellationToken).ConfigureAwait(false);
+            if (nextJson is null)
+            {
+                break;
+            }
+
+            trusted = TufVerifier.RotateRoot(trusted, TufVerifier.ParseRoot(nextJson));
         }
 
-        return target;
+        return TufVerifier.UpdateRoot(trusted, latest);
+    }
+
+    /// <summary>Reads <c>tuf/&lt;version&gt;.root.json</c>, or returns <see langword="null"/> when the registry does not publish it.</summary>
+    private async ValueTask<string?> TryReadVersionedRootAsync(
+        TrustContext trust,
+        Uri registryUri,
+        int version,
+        CancellationToken cancellationToken)
+    {
+        if (trust.IsHttp)
+        {
+            var url = new Uri(registryUri, string.Create(CultureInfo.InvariantCulture, $"{TufDirectoryName}/{version}.{RootFileName}"));
+            return await TryDownloadMetadataAsync(trust, url, allowMissing: true, cancellationToken).ConfigureAwait(false);
+        }
+
+        var path = Path.Combine(
+            registryUri.LocalPath,
+            TufDirectoryName,
+            string.Create(CultureInfo.InvariantCulture, $"{version}.{RootFileName}"));
+        return File.Exists(path) ? ReadMetadataFile(trust, path) : null;
+    }
+
+    private static TufTargetFile FindTarget(TufVerifiedTargets targets, string packageName, string versionText)
+    {
+        var targetPath = TufVerifier.BuildArchiveTargetPath(packageName, versionText);
+        return targets.Targets.TryGetValue(targetPath, out var target)
+            ? target
+            : throw new VelaRegistryRestoreException($"TUF targets metadata does not list '{targetPath}'.");
+    }
+
+    /// <summary>Picks the highest version of <paramref name="packageName"/> that the signed targets list and the range accepts.</summary>
+    private static (string VersionText, TufTargetFile Target) ResolveSignedVersion(
+        TrustContext trust,
+        TufVerifiedTargets targets,
+        string packageName,
+        string versionRange)
+    {
+        SemVer.VersionCore best = default;
+        TufTargetFile? bestTarget = null;
+        foreach (var (path, target) in targets.Targets)
+        {
+            // Only canonical major.minor.patch segments count: their text is the archive URL and cache segment.
+            if (TufVerifier.TryGetArchiveTargetVersion(path, packageName, out var versionText)
+                && SemVer.TryParseCanonical(versionText, out var candidate)
+                && (bestTarget is null || candidate.CompareTo(best) > 0)
+                && SemVer.Satisfies(candidate, versionRange))
+            {
+                best = candidate;
+                bestTarget = target;
+            }
+        }
+
+        if (bestTarget is null)
+        {
+            throw new VelaRegistryRestoreException(
+                $"No version of '{packageName}' in the signed TUF targets metadata of '{trust.Source}' satisfies '{versionRange}'.");
+        }
+
+        return (SemVer.FromCore(best).ToString(), bestTarget);
     }
 
     private static TufTrustedRoot LoadPinnedRoot(TrustContext trust, TufTrustRecord record)
@@ -524,7 +640,8 @@ public sealed class VelaRestoreClient : IDisposable
         return versions[0];
     }
 
-    private async Task<SemVer> ResolveHttpRegistryVersionAsync(
+    // Only for registries allowed to be unsigned: neither the manifest probe nor index.json is signed.
+    private async Task<SemVer> ResolveUnsignedHttpVersionAsync(
         string packageName,
         string versionRange,
         Uri registryUri,
@@ -575,13 +692,22 @@ public sealed class VelaRestoreClient : IDisposable
         return versions[0];
     }
 
-    private async Task<string> DownloadStringAsync(Uri url, CancellationToken cancellationToken)
+    private async Task<string> DownloadStringAsync(Uri url, CancellationToken cancellationToken) =>
+        (await TryDownloadStringAsync(url, allowMissing: false, cancellationToken).ConfigureAwait(false))!;
+
+    // With allowMissing, HTTP 404 (and 403, which static object stores return for missing keys) yields null.
+    private async Task<string?> TryDownloadStringAsync(Uri url, bool allowMissing, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         // Buffered reads are capped by HttpClient.MaxResponseContentBufferSize (endless-data protection).
         using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+        if (allowMissing && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
+
         if (!response.IsSuccessStatusCode)
         {
             throw new VelaRegistryRestoreException($"Registry request to '{url}' failed with HTTP {(int)response.StatusCode}.");

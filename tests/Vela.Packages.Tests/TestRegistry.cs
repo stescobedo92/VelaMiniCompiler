@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using Vela.Packages.Tuf;
 
@@ -52,6 +53,14 @@ internal static class TestRegistry
         Directory.CreateDirectory(tufDirectory);
         File.WriteAllText(Path.Combine(tufDirectory, "root.json"), rootJson);
         File.WriteAllText(Path.Combine(tufDirectory, "targets.json"), targetsJson);
+    }
+
+    /// <summary>Publishes one step of a root rotation chain as <c>tuf/&lt;version&gt;.root.json</c>.</summary>
+    public static void WriteVersionedRoot(string registryRoot, int version, string rootJson)
+    {
+        var tufDirectory = Path.Combine(registryRoot, "tuf");
+        Directory.CreateDirectory(tufDirectory);
+        File.WriteAllText(Path.Combine(tufDirectory, $"{version.ToString(CultureInfo.InvariantCulture)}.root.json"), rootJson);
     }
 
     public static void DeleteDirectory(string path)

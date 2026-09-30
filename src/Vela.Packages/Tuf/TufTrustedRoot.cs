@@ -60,5 +60,37 @@ internal sealed class TufTrustedRoot
     }
 }
 
+/// <summary>Root metadata that has been parsed but whose signatures have not been checked yet.</summary>
+internal sealed class TufRootCandidate
+{
+    public TufRootCandidate(
+        TufRootSigned signed,
+        int version,
+        DateTimeOffset expires,
+        byte[] canonicalSigned,
+        IReadOnlyList<TufSignature> signatures,
+        string json)
+    {
+        Signed = signed;
+        Version = version;
+        Expires = expires;
+        CanonicalSigned = canonicalSigned;
+        Signatures = signatures;
+        Json = json;
+    }
+
+    public TufRootSigned Signed { get; }
+
+    public int Version { get; }
+
+    public DateTimeOffset Expires { get; }
+
+    public byte[] CanonicalSigned { get; }
+
+    public IReadOnlyList<TufSignature> Signatures { get; }
+
+    public string Json { get; }
+}
+
 /// <summary>Targets metadata whose signatures and freshness have been checked.</summary>
 internal sealed record TufVerifiedTargets(int Version, IReadOnlyDictionary<string, TufTargetFile> Targets);
