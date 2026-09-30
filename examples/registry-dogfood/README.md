@@ -43,3 +43,19 @@ dotnet run --project src/Vela.Registry.Server
 ```
 
 TUF metadata is served from `/tuf/root.json` and `/tuf/targets.json`.
+
+## Trust pinning
+
+The first successful restore from a registry pins its TUF root in
+`~/.vela/trust/<sha256-of-source>.json`; later restores from that source require
+TUF metadata signed by the pinned keys (or a root rotation signed by them), and
+HTTP(S) registries without TUF metadata are rejected. Because `pack-registry.ps1`
+signs with a new ephemeral key on every run, restoring again after re-packing
+fails on the pin. For this development registry, either:
+
+- set `VELA_TRUST_DIR` to a throwaway directory for the session, or
+- delete the trust file named in the restore error before restoring again.
+
+`VELA_TUF_ROOT=/path/to/root.json` pins an explicit root for every source, and
+`VELA_ALLOW_UNSIGNED=1` allows an HTTP(S) registry without TUF metadata only
+while no root is pinned for it.

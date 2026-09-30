@@ -80,6 +80,19 @@
 - `SemVer.TryParse` never throws (an overflowing version directory aborted restores),
   HTTP registries with a base path no longer resolve requests against the host root,
   and registry credentials are created owner-only (0600) before any key is written.
+- TUF roots are pinned per registry source on first use
+  (`~/.vela/trust/`, relocatable with `VELA_TRUST_DIR`, or an explicit
+  `VELA_TUF_ROOT`). Pinned sources and HTTP(S) registries fail closed when TUF
+  metadata is missing (`VELA_ALLOW_UNSIGNED=1` opts out only while unpinned);
+  root rotation must be signed by the pinned keys, root/targets rollback and
+  expired metadata are rejected, and thresholds count distinct keys.
+- Cached packages are re-verified unless they were verified against the same
+  source, archive downloads are capped at the signed length, and extraction is
+  limited to 10,000 entries / 512 MiB.
+- Package names and versions are validated before any path or URL use (no `..`,
+  trailing dots, or Windows device names); the cache stages and moves atomically,
+  and the registry server rejects invalid routes instead of writing outside its root.
+- SemVer caret ranges follow npm/Cargo on 0.x (`^0.2.3` is `>=0.2.3 <0.3.0`).
 
 ## 0.3.1 — 2026-07-19
 
