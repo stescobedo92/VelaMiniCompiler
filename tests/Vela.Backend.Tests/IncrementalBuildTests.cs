@@ -1,0 +1,113 @@
+using System.Diagnostics;
+using Vela.Backend;
+using Vela.Core.Source;
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+public sealed class IncrementalBuildTests
+{
+    [Fact]
+    public async Task RunPreparationReusesAnUnchangedBuild()
+    {
+        var service = new VelaBuildService(RuntimeProjectPath());
+        var identity = Path.Combine(Path.GetTempPath(), "vela-backend-tests", "incremental-run.vela");
+        var marker = Guid.NewGuid().ToString("N");
+
+        using (var first = await service.PrepareRunAsync(Compile($"fn main() -> Void {{ print(\"{marker}\"); }}"), "IncrementalRun", identity))
+        {
+            Assert.True(first.Succeeded, first.BuildOutput.StandardOutput + first.BuildOutput.StandardError);
+            Assert.False(first.UpToDate);
+        }
+
+        using (var second = await service.PrepareRunAsync(Compile($"fn main() -> Void {{ print(\"{marker}\"); }}"), "IncrementalRun", identity))
+        {
+            Assert.True(second.Succeeded);
+            Assert.True(second.UpToDate);
+        }
+
+        using var changed = await service.PrepareRunAsync(Compile($"fn main() -> Void {{ print(\"{marker}-changed\"); }}"), "IncrementalRun", identity);
+        Assert.True(changed.Succeeded);
+        Assert.False(changed.UpToDate);
+    }
+
+    [Fact]
+    public async Task ConcurrentRunOfTheSameProgramUsesAPrivateWorkspace()
+    {
+        var service = new VelaBuildService(RuntimeProjectPath());
+        var identity = Path.Combine(Path.GetTempPath(), "vela-backend-tests", "concurrent-run.vela");
+        var compilation = Compile("fn main() -> Void { print(\"concurrent\"); }");
+
+        using var holder = await service.PrepareRunAsync(compilation, "ConcurrentRun", identity);
+        using var concurrent = await service.PrepareRunAsync(compilation, "ConcurrentRun", identity);
+
+        Assert.True(holder.Succeeded);
+        Assert.True(concurrent.Succeeded);
+        Assert.False(concurrent.UpToDate);
+        Assert.NotEqual(Path.GetDirectoryName(holder.EntryAssemblyPath), Path.GetDirectoryName(concurrent.EntryAssemblyPath));
+    }
+
+    [Fact]
+    public async Task CancellingARunningProgramKillsIt()
+    {
+        var service = new VelaBuildService(RuntimeProjectPath());
+        var identity = Path.Combine(Path.GetTempPath(), "vela-backend-tests", "endless-run.vela");
+        using var prepared = await service.PrepareRunAsync(
+            Compile("fn main() -> Void { var spins: Long = 0; while spins >= 0 { spins = spins + 1; } }"),
+            "EndlessRun",
+            identity);
+        Assert.True(prepared.Succeeded, prepared.BuildOutput.StandardOutput + prepared.BuildOutput.StandardError);
+
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        var timer = Stopwatch.StartNew();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, [], cancellation.Token));
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(15));
+    }
+
+    [Fact]
+    public async Task PublishIsSkippedWhileOutputsAreCurrent()
+    {
+        var service = new VelaBuildService(RuntimeProjectPath());
+        var output = Path.Combine(Path.GetTempPath(), "vela-backend-tests", "incremental-publish");
+        var marker = Guid.NewGuid().ToString("N");
+        var compilation = Compile($"fn main() -> Void {{ print(\"{marker}\"); }}");
+        var options = new BuildOptions("IncrementalPublish", output, Mode: ExecutableMode.FrameworkDependent);
+
+        var first = await service.BuildAsync(compilation, options);
+        Assert.True(first.Succeeded, first.StandardOutput + first.StandardError);
+        Assert.False(first.UpToDate);
+
+        var second = await service.BuildAsync(compilation, options);
+        Assert.True(second.Succeeded);
+        Assert.True(second.UpToDate);
+        Assert.Equal(first.ExecutablePath, second.ExecutablePath);
+
+        File.Delete(first.ExecutablePath!);
+        var repaired = await service.BuildAsync(compilation, options);
+        Assert.True(repaired.Succeeded);
+        Assert.False(repaired.UpToDate);
+        Assert.True(File.Exists(repaired.ExecutablePath));
+    }
+
+    private static VelaCompilation Compile(string code)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(code, "incremental.vela"));
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+        return compilation;
+    }
+
+    private static string RuntimeProjectPath()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, "src", "Vela.Runtime", "Vela.Runtime.csproj");
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new InvalidOperationException("Unable to locate the Vela runtime project.");
+    }
+}

@@ -21,6 +21,16 @@ internal static class VelaCommandLine
         }
 
         var renderer = new VelaConsoleRenderer(options);
+
+        // Ctrl+C cancels cooperatively: SDK and program process trees are killed and finally blocks
+        // still remove temporary directories, instead of the runtime terminating the process mid-build.
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
         try
         {
             if (options.Command is null or "help")
@@ -32,10 +42,11 @@ internal static class VelaCommandLine
             return options.Command switch
             {
                 "check" => Check(options, renderer),
-                "run" => await RunProgramAsync(options, renderer),
-                "build" => await BuildAsync(options, renderer),
+                "run" => await RunProgramAsync(options, renderer, cancellation.Token),
+                "build" => await BuildAsync(options, renderer, cancellation.Token),
                 "targets" => ShowTargets(options, renderer),
-                "package" => await PackageAsync(options, renderer),
+                "package" => await PackageAsync(options, renderer, cancellation.Token),
+                "clean" => Clean(renderer),
                 _ => Fail(renderer, $"Unknown command '{options.Command}'. Run 'vela --help' for usage.")
             };
         }
@@ -47,6 +58,11 @@ internal static class VelaCommandLine
         {
             return Fail(renderer, exception.Message);
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            renderer.Error("VEL9001", "The operation was cancelled.");
+            return CancelledExitCode;
+        }
         catch (OperationCanceledException)
         {
             return Fail(renderer, "The operation was cancelled.");
@@ -55,6 +71,33 @@ internal static class VelaCommandLine
         {
             return Fail(renderer, $"Internal compiler failure: {exception.Message}");
         }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+        }
+    }
+
+    // Conventional exit status of a process interrupted by SIGINT (128 + 2).
+    private const int CancelledExitCode = 130;
+
+    private static int Clean(VelaConsoleRenderer renderer)
+    {
+        var cache = VelaBuildService.CacheDirectory;
+        if (!Directory.Exists(cache))
+        {
+            renderer.Success("Finished", "the build cache is already empty");
+            return 0;
+        }
+
+        long bytes = 0;
+        foreach (var file in new DirectoryInfo(cache).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+        {
+            bytes += file.Length;
+        }
+
+        TryDeleteDirectory(cache);
+        renderer.Success("Finished", $"removed build cache {cache} ({FormatBytes(bytes)})");
+        return 0;
     }
 
     private static int Check(CommandOptions options, VelaConsoleRenderer renderer)
@@ -83,7 +126,7 @@ internal static class VelaCommandLine
         return 0;
     }
 
-    private static async Task<int> RunProgramAsync(CommandOptions options, VelaConsoleRenderer renderer)
+    private static async Task<int> RunProgramAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
         var input = ResolveInput(options, renderer, out var package);
         if (input is null)
@@ -109,27 +152,26 @@ internal static class VelaCommandLine
             return 1;
         }
 
+        renderer.Status("Building", Path.GetFileName(input));
+        using var prepared = await CreateBuildService().PrepareRunAsync(
+            compilation,
+            Path.GetFileNameWithoutExtension(input),
+            Path.GetFullPath(input),
+            cancellationToken);
+        if (!prepared.Succeeded)
+        {
+            // Generated C# that fails to build is a compiler defect, so always show the SDK diagnostics.
+            renderer.PrintProcessOutput(prepared.BuildOutput, raw: true);
+            return Fail(renderer, "The generated program failed to build.");
+        }
+
+        renderer.PrintProcessOutput(prepared.BuildOutput, raw: options.Verbosity >= 2);
+        renderer.Detail("Build", prepared.UpToDate ? "up to date (cached)" : "compiled");
         renderer.Status("Running", Path.GetFileName(input));
-        var temporaryDirectory = Path.Combine(Path.GetTempPath(), "vela", Guid.NewGuid().ToString("N"));
-        try
-        {
-            var buildService = CreateBuildService();
-            var generatedProject = buildService.WriteSourceProject(
-                compilation,
-                new BuildOptions(Path.GetFileNameWithoutExtension(input), temporaryDirectory, Mode: ExecutableMode.FrameworkDependent));
-            var result = await VelaBuildService.RunGeneratedProjectAsync(generatedProject, options.ProgramArguments);
-            VelaConsoleRenderer.PrintProgramOutput(result);
-            renderer.PrintProcessOutput(result, raw: options.Verbosity >= 2, includeStandardOutput: false, includeStandardError: false);
-            return result.ExitCode;
-        }
-        finally
-        {
-            // A cleanup failure must not replace the program's own exit code.
-            TryDeleteDirectory(temporaryDirectory);
-        }
+        return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, options.ProgramArguments, cancellationToken);
     }
 
-    private static async Task<int> BuildAsync(CommandOptions options, VelaConsoleRenderer renderer)
+    private static async Task<int> BuildAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
         var input = ResolveInput(options, renderer, out var package);
         if (input is null)
@@ -163,14 +205,13 @@ internal static class VelaCommandLine
 
         renderer.Status("Checking", input);
         var buildService = CreateBuildService();
+
+        // Native dependencies build into a stable per-package directory: their publish workspaces are cached,
+        // so an unchanged dependency is not re-published with Native AOT on every application build.
         var dependencyStagingDirectory = package is null
             ? null
-            : Path.Combine(Path.GetTempPath(), "vela", "dependencies", Guid.NewGuid().ToString("N"));
-        try
+            : Path.Combine(VelaBuildService.CacheDirectory, "dependencies", StableDirectoryName(package.Root.RootDirectory, resolvedTarget.RuntimeIdentifier));
         {
-            var imports = package is null
-                ? []
-                : await BuildDependenciesAsync(package, buildService, dependencyStagingDirectory!, target, renderer);
             if (isLibrary)
             {
                 var packageName = package?.Root.Name ?? Path.GetFileNameWithoutExtension(input);
@@ -186,14 +227,15 @@ internal static class VelaCommandLine
                 var result = await buildService.BuildLibraryAsync(
                     libraryCompilation,
                     new BuildOptions(packageName, outputDirectory, target, mode, VelaArtifactKind.SharedLibrary),
-                    package?.Root.Version ?? "0.1.0");
+                    package?.Root.Version ?? "0.1.0",
+                    cancellationToken);
                 renderer.PrintProcessOutput(new ProcessResult(result.Build.Succeeded ? 0 : 1, result.Build.StandardOutput, result.Build.StandardError), raw: options.Verbosity >= 2);
                 if (!result.Build.Succeeded)
                 {
                     return 1;
                 }
 
-                renderer.Success("Finished", $"native library {result.Build.LibraryPath}");
+                renderer.Success(result.Build.UpToDate ? "Up to date" : "Finished", $"native library {result.Build.LibraryPath}");
                 if (result.Manifest is not null)
                 {
                     var manifestName = Path.GetFileNameWithoutExtension(result.Build.LibraryPath!) + ".velaabi.json";
@@ -203,6 +245,9 @@ internal static class VelaCommandLine
                 return 0;
             }
 
+            var imports = package is null
+                ? []
+                : await BuildDependenciesAsync(package, buildService, dependencyStagingDirectory!, target, renderer, cancellationToken);
             var compilation = Compile(input, imports, package);
             renderer.PrintDiagnostics(compilation);
             if (compilation.HasErrors)
@@ -214,7 +259,8 @@ internal static class VelaCommandLine
             renderer.Status("Publishing", $"{resolvedTarget.RuntimeIdentifier} native executable");
             var build = await buildService.BuildAsync(
                 compilation,
-                new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode));
+                new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode),
+                cancellationToken);
             renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError), raw: options.Verbosity >= 2);
             if (!build.Succeeded)
             {
@@ -223,27 +269,32 @@ internal static class VelaCommandLine
 
             CopyDependencyArtifacts(imports, build.ExecutablePath!);
 
-            renderer.Success("Finished", $"native executable {build.ExecutablePath}");
+            renderer.Success(build.UpToDate ? "Up to date" : "Finished", $"native executable {build.ExecutablePath}");
             renderer.Detail("Target", build.RuntimeIdentifier);
             renderer.Detail("Size", DescribeArtifactSize(build.ExecutablePath!));
             renderer.Detail("Bundle", DescribeBundleSize(Path.GetDirectoryName(build.ExecutablePath!)!));
             return 0;
         }
-        finally
-        {
-            TryDeleteDirectory(dependencyStagingDirectory);
-        }
     }
 
-    private static async Task<int> PackageAsync(CommandOptions options, VelaConsoleRenderer renderer)
+    private static string StableDirectoryName(string packageRoot, string runtimeIdentifier)
+    {
+        Span<byte> digest = stackalloc byte[32];
+        _ = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(packageRoot) + "\0" + runtimeIdentifier),
+            digest);
+        return Convert.ToHexStringLower(digest[..16]);
+    }
+
+    private static async Task<int> PackageAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
         return options.SubCommand switch
         {
             "pack" => PackagePack(options, renderer),
             "login" => PackageLogin(options, renderer),
             "logout" => PackageLogout(options, renderer),
-            "push" => await PackagePushAsync(options, renderer),
-            "restore" => await PackageRestoreAsync(options, renderer),
+            "push" => await PackagePushAsync(options, renderer, cancellationToken),
+            "restore" => await PackageRestoreAsync(options, renderer, cancellationToken),
             null => Fail(renderer, "The package command requires a subcommand: pack, login, logout, push, or restore."),
             _ => Fail(renderer, $"Unknown package subcommand '{options.SubCommand}'. Use pack, login, logout, push, or restore.")
         };
@@ -302,7 +353,7 @@ internal static class VelaCommandLine
         return 0;
     }
 
-    private static async Task<int> PackageRestoreAsync(CommandOptions options, VelaConsoleRenderer renderer)
+    private static async Task<int> PackageRestoreAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
         if (options.InputPath is null)
         {
@@ -310,12 +361,13 @@ internal static class VelaCommandLine
         }
 
         var version = options.VersionOverride ?? "*";
-        var source = options.Source ?? "file://" + Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "registry"));
+        // Uri escapes characters such as '#' that would otherwise truncate a hand-built file:// URL.
+        var source = options.Source ?? new Uri(Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "registry"))).AbsoluteUri;
         renderer.Status("Restoring", $"{options.InputPath}@{version} from {source}");
         using var client = new Vela.Packages.VelaRestoreClient();
         try
         {
-            var restored = await client.RestoreAsync(options.InputPath, version, source);
+            var restored = await client.RestoreAsync(options.InputPath, version, source, cancellationToken);
             renderer.Success("Finished", $"{restored.Name} v{restored.Version}");
             renderer.Detail("Path", restored.Path);
             return 0;
@@ -326,7 +378,7 @@ internal static class VelaCommandLine
         }
     }
 
-    private static async Task<int> PackagePushAsync(CommandOptions options, VelaConsoleRenderer renderer)
+    private static async Task<int> PackagePushAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
         if (options.InputPath is null)
         {
@@ -351,9 +403,9 @@ internal static class VelaCommandLine
 
         renderer.Status("Resolving", $"publish endpoint from {VelaRegistryCredentialStore.NormalizeSource(source)}");
         using var client = new VelaRegistryClient();
-        var endpoint = await client.ResolvePublishEndpointAsync(source);
+        var endpoint = await client.ResolvePublishEndpointAsync(source, cancellationToken);
         renderer.Status("Publishing", $"{manifest.Name} v{manifest.Version} to {endpoint}");
-        var result = await client.PushAsync(archivePath, endpoint, apiKey.Trim());
+        var result = await client.PushAsync(archivePath, endpoint, apiKey.Trim(), cancellationToken);
         renderer.Success("Finished", result.Message);
         renderer.Detail("Archive", $"{Path.GetFileName(archivePath)} ({DescribeArtifactSize(archivePath)})");
         return 0;
@@ -455,7 +507,8 @@ internal static class VelaCommandLine
         VelaBuildService buildService,
         string dependencyOutput,
         string target,
-        VelaConsoleRenderer renderer)
+        VelaConsoleRenderer renderer,
+        CancellationToken cancellationToken)
     {
         var imports = new List<VelaLibraryImport>();
         foreach (var dependency in package.Packages.Where(candidate => !ReferenceEquals(candidate, package.Root)))
@@ -483,7 +536,8 @@ internal static class VelaCommandLine
             var result = await buildService.BuildLibraryAsync(
                 compilation,
                 new BuildOptions(dependency.Name, output, target, ExecutableMode.NativeAot, VelaArtifactKind.SharedLibrary),
-                dependency.Version);
+                dependency.Version,
+                cancellationToken);
             if (!result.Build.Succeeded || result.Build.LibraryPath is null || result.Manifest is null)
             {
                 throw new VelaPackageException($"Failed to build native dependency '{dependency.Name}': {result.Build.StandardError}");
@@ -531,11 +585,9 @@ internal static class VelaCommandLine
         }
     }
 
-    private static string DescribeArtifactSize(string path)
-    {
-        var length = new FileInfo(path).Length;
-        return $"{length:N0} bytes ({length / 1024d / 1024d:F2} MiB)";
-    }
+    private static string DescribeArtifactSize(string path) => FormatBytes(new FileInfo(path).Length);
+
+    private static string FormatBytes(long length) => $"{length:N0} bytes ({length / 1024d / 1024d:F2} MiB)";
 
     private static string DescribeBundleSize(string directory)
     {
@@ -630,6 +682,7 @@ internal static class VelaCommandLine
         renderer.Detail("run", "vela run [file.vela | package-directory] [-- program arguments]");
         renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
         renderer.Detail("targets", "vela targets");
+        renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
         renderer.Detail("package", "vela package pack [package-directory] [--version semver] [--output directory]");
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");

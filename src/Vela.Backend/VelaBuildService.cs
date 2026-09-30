@@ -93,40 +93,154 @@ public sealed class VelaBuildService
         var publishMode = compilation.RequiresFrameworkDependentPublish && options.Mode == ExecutableMode.NativeAot
             ? ExecutableMode.FrameworkDependent
             : options.Mode;
-        var stagingDirectory = Path.Combine(Path.GetTempPath(), "vela", "publish", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(stagingDirectory);
+        var outputDirectory = Path.GetFullPath(options.OutputDirectory);
 
+        // The staging workspace is stable per output/target/mode, so NuGet restore, the C# compiler and ILC
+        // reuse their intermediates, and an unchanged program skips the SDK entirely.
+        using var workspace = AcquireWorkspace(
+            "publish",
+            outputDirectory,
+            target.RuntimeIdentifier,
+            publishMode.ToString(),
+            options.ArtifactKind.ToString(),
+            options.ApplicationName);
+        var layout = WriteSourceProject(compilation, options with { OutputDirectory = workspace.Root, RuntimeIdentifier = target.RuntimeIdentifier });
+        var arguments = CreatePublishArguments(layout, target.RuntimeIdentifier, publishMode, options.ArtifactKind);
+        var fingerprint = VelaBuildCache.Key(layout.InputFingerprint, string.Join('\n', arguments));
+        var stampPath = Path.Combine(workspace.Root, OutputStampFileName);
+        if (TryGetCurrentArtifacts(stampPath, fingerprint) is { } cachedArtifact)
+        {
+            return options.ArtifactKind == VelaArtifactKind.Application
+                ? new BuildResult(true, target.RuntimeIdentifier, cachedArtifact, string.Empty, string.Empty, UpToDate: true)
+                : new BuildResult(true, target.RuntimeIdentifier, null, string.Empty, string.Empty, cachedArtifact, UpToDate: true);
+        }
+
+        VelaBuildCache.InvalidateStamp(stampPath);
+        ResetDirectory(layout.PublishDirectory);
+        var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken);
+        if (process.ExitCode != 0)
+        {
+            return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, process.StandardError);
+        }
+
+        var applicationName = SanitizeApplicationName(options.ApplicationName);
+        var primaryArtifact = options.ArtifactKind == VelaArtifactKind.Application
+            ? FindPrimaryExecutable(layout.PublishDirectory, applicationName)
+            : FindPrimaryLibrary(layout.PublishDirectory, applicationName);
+        if (primaryArtifact is null)
+        {
+            var kind = options.ArtifactKind == VelaArtifactKind.Application ? "executable" : "shared library";
+            var message = $"The publish output did not contain the expected {kind} for '{applicationName}'.";
+            return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, AppendError(process.StandardError, message));
+        }
+
+        var committed = CommitPublishedArtifacts(layout.PublishDirectory, primaryArtifact, outputDirectory);
+        WriteOutputStamp(stampPath, fingerprint, committed);
+        return options.ArtifactKind == VelaArtifactKind.Application
+            ? new BuildResult(true, target.RuntimeIdentifier, committed.Primary, process.StandardOutput, process.StandardError)
+            : new BuildResult(true, target.RuntimeIdentifier, null, process.StandardOutput, process.StandardError, committed.Primary);
+    }
+
+    /// <summary>
+    /// Builds a program for <c>vela run</c> in a stable per-input workspace. When neither the generated code
+    /// nor the linked runtime changed since the last successful build, the SDK is not invoked at all.
+    /// </summary>
+    /// <param name="compilation">The error-free compilation to run.</param>
+    /// <param name="applicationName">The program name.</param>
+    /// <param name="identity">A stable identity for the program, such as the full path of its entry file.</param>
+    /// <param name="cancellationToken">Cancels the build and kills the SDK process tree.</param>
+    /// <returns>The prepared program; dispose it after the program exits to release the workspace.</returns>
+    public async Task<VelaRunPreparation> PrepareRunAsync(
+        VelaCompilation compilation,
+        string applicationName,
+        string identity,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(compilation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(identity);
+
+        var workspace = AcquireWorkspace("run", identity, applicationName);
         try
         {
-            var layout = WriteSourceProject(compilation, options with { OutputDirectory = stagingDirectory, RuntimeIdentifier = target.RuntimeIdentifier });
-            var arguments = CreatePublishArguments(layout, target.RuntimeIdentifier, publishMode, options.ArtifactKind);
-            var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken);
-            if (process.ExitCode != 0)
+            var layout = WriteSourceProject(compilation, new BuildOptions(applicationName, workspace.Root, Mode: ExecutableMode.FrameworkDependent));
+            var outputDirectory = Path.Combine(workspace.Root, "app");
+            var entryAssembly = Path.Combine(outputDirectory, layout.AssemblyName + ".dll");
+            var stampPath = Path.Combine(workspace.Root, OutputStampFileName);
+            var stamp = VelaBuildCache.ReadStamp(stampPath);
+            if (string.Equals(stamp.GetValueOrDefault("fingerprint"), layout.InputFingerprint, StringComparison.Ordinal)
+                && string.Equals(stamp.GetValueOrDefault("entry"), VelaBuildCache.FileStamp(entryAssembly), StringComparison.Ordinal))
             {
-                return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, process.StandardError);
+                return new VelaRunPreparation(true, true, entryAssembly, EmptyProcessResult) { Lease = workspace };
             }
 
-            var applicationName = SanitizeApplicationName(options.ApplicationName);
-            var primaryArtifact = options.ArtifactKind == VelaArtifactKind.Application
-                ? FindPrimaryExecutable(layout.PublishDirectory, applicationName)
-                : FindPrimaryLibrary(layout.PublishDirectory, applicationName);
-            if (primaryArtifact is null)
+            VelaBuildCache.InvalidateStamp(stampPath);
+            var process = await RunDotnetAsync(
+                ["build", layout.ProjectPath, "--configuration", "Release", "--output", outputDirectory, "--nologo", "--verbosity", "quiet"],
+                layout.SourceDirectory,
+                cancellationToken);
+            if (process.ExitCode != 0 || !File.Exists(entryAssembly))
             {
-                var kind = options.ArtifactKind == VelaArtifactKind.Application ? "executable" : "shared library";
-                var message = $"The publish output did not contain the expected {kind} for '{applicationName}'.";
-                return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, AppendError(process.StandardError, message));
+                workspace.Dispose();
+                return new VelaRunPreparation(false, false, null, process);
             }
 
-            var finalArtifact = CommitPublishedArtifacts(layout.PublishDirectory, primaryArtifact, options.OutputDirectory);
-            return options.ArtifactKind == VelaArtifactKind.Application
-                ? new BuildResult(true, target.RuntimeIdentifier, finalArtifact, process.StandardOutput, process.StandardError)
-                : new BuildResult(true, target.RuntimeIdentifier, null, process.StandardOutput, process.StandardError, finalArtifact);
+            VelaBuildCache.WriteStamp(stampPath, new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["fingerprint"] = layout.InputFingerprint,
+                ["entry"] = VelaBuildCache.FileStamp(entryAssembly) ?? string.Empty
+            });
+            return new VelaRunPreparation(true, false, entryAssembly, process) { Lease = workspace };
         }
-        finally
+        catch
         {
-            TryDeleteDirectory(stagingDirectory);
+            workspace.Dispose();
+            throw;
         }
     }
+
+    /// <summary>
+    /// Runs a built program attached to the caller's console: output streams live, standard input works,
+    /// and the program's working directory is the caller's. Cancellation kills the program's process tree.
+    /// </summary>
+    /// <param name="entryAssemblyPath">The program assembly produced by <see cref="PrepareRunAsync"/>.</param>
+    /// <param name="programArguments">Arguments passed to the program.</param>
+    /// <param name="cancellationToken">Cancels the program.</param>
+    /// <returns>The program's exit code.</returns>
+    public static async Task<int> RunInteractiveAsync(
+        string entryAssemblyPath,
+        IReadOnlyList<string> programArguments,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryAssemblyPath);
+        ArgumentNullException.ThrowIfNull(programArguments);
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                WorkingDirectory = Environment.CurrentDirectory,
+                UseShellExecute = false
+            }
+        };
+        process.StartInfo.ArgumentList.Add("exec");
+        process.StartInfo.ArgumentList.Add(entryAssemblyPath);
+        foreach (var argument in programArguments)
+        {
+            process.StartInfo.ArgumentList.Add(argument);
+        }
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Unable to start the Vela program.");
+        }
+
+        await WaitForExitOrKillAsync(process, cancellationToken);
+        return process.ExitCode;
+    }
+
+    /// <summary>Returns the directory that holds Vela's reusable build workspaces.</summary>
+    public static string CacheDirectory => Path.Combine(Path.GetTempPath(), "vela");
 
     /// <summary>Publishes a Vela library and writes its ABI manifest beside the native artifact.</summary>
     public async Task<VelaLibraryBuildResult> BuildLibraryAsync(
@@ -186,14 +300,68 @@ public sealed class VelaBuildService
 
         var sourcePath = Path.Combine(sourceDirectory, "Program.g.cs");
         var projectPath = Path.Combine(sourceDirectory, "Vela.Generated.csproj");
-        File.WriteAllText(sourcePath, compilation.GeneratedSource);
-        File.WriteAllText(projectPath, CreateProjectFile(applicationName, options.ArtifactKind, compilation));
-        if (_globalJsonPath is not null)
+        var projectFile = CreateProjectFile(applicationName, options.ArtifactKind, compilation);
+        var globalJson = _globalJsonPath is null ? string.Empty : File.ReadAllText(_globalJsonPath);
+
+        // Unchanged files keep their timestamps so MSBuild and NuGet restore stay incremental in reused workspaces.
+        var inputsStampPath = Path.Combine(sourceDirectory, InputsStampFileName);
+        var previousInputs = VelaBuildCache.ReadStamp(inputsStampPath);
+        var inputs = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            File.Copy(_globalJsonPath, Path.Combine(sourceDirectory, "global.json"), overwrite: true);
+            ["source"] = WriteIfChanged(sourcePath, compilation.GeneratedSource, previousInputs.GetValueOrDefault("source")),
+            ["project"] = WriteIfChanged(projectPath, projectFile, previousInputs.GetValueOrDefault("project")),
+            ["global"] = globalJson.Length == 0
+                ? string.Empty
+                : WriteIfChanged(Path.Combine(sourceDirectory, "global.json"), globalJson, previousInputs.GetValueOrDefault("global"))
+        };
+        VelaBuildCache.WriteStamp(inputsStampPath, inputs);
+
+        var fingerprint = VelaBuildCache.Key(
+            inputs["source"],
+            inputs["project"],
+            inputs["global"],
+            VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation)));
+        return new GeneratedProject(sourceDirectory, sourcePath, projectPath, publishDirectory, applicationName, fingerprint);
+    }
+
+    private static string WriteIfChanged(string path, string content, string? previousHash)
+    {
+        var hash = VelaBuildCache.HashText(content);
+        if (!string.Equals(hash, previousHash, StringComparison.Ordinal) || !File.Exists(path))
+        {
+            File.WriteAllText(path, content);
         }
 
-        return new GeneratedProject(sourceDirectory, sourcePath, projectPath, publishDirectory);
+        return hash;
+    }
+
+    private IEnumerable<string> GetReferencedRuntimeProjects(VelaCompilation compilation)
+    {
+        yield return _runtimeProjectPath;
+        if (compilation.RequiresGui && _uiRuntimeProjectPath is not null)
+        {
+            yield return _uiRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresHttp && _httpRuntimeProjectPath is not null)
+        {
+            yield return _httpRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresGrpc && _grpcRuntimeProjectPath is not null)
+        {
+            yield return _grpcRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresSqlite && _sqliteRuntimeProjectPath is not null)
+        {
+            yield return _sqliteRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresPostgres && _postgresRuntimeProjectPath is not null)
+        {
+            yield return _postgresRuntimeProjectPath;
+        }
     }
 
     private static string? FindFileInAncestors(string startDirectory, string fileName)
@@ -404,7 +572,7 @@ public sealed class VelaBuildService
                    <Nullable>enable</Nullable>
                    <ImplicitUsings>enable</ImplicitUsings>
                    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-                   <NoWarn>$(NoWarn);CS0168;CS0219</NoWarn>
+                   <NoWarn>$(NoWarn);CS0162;CS0168;CS0219</NoWarn>
                    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
                    <IsAotCompatible>{aotCompatible}</IsAotCompatible>
                    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -463,7 +631,7 @@ public sealed class VelaBuildService
         return arguments;
     }
 
-    private static string CommitPublishedArtifacts(string publishDirectory, string executablePath, string outputDirectory)
+    private static CommittedArtifacts CommitPublishedArtifacts(string publishDirectory, string executablePath, string outputDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
         var normalizedPublishDirectory = Path.GetFullPath(publishDirectory);
@@ -497,7 +665,7 @@ public sealed class VelaBuildService
 
             var primary = temporaryFiles.Single(static artifact => artifact.IsPrimary);
             File.Move(primary.TemporaryPath, primary.DestinationPath, overwrite: true);
-            return primary.DestinationPath;
+            return new CommittedArtifacts(primary.DestinationPath, temporaryFiles.ConvertAll(static artifact => artifact.DestinationPath));
         }
         finally
         {
@@ -564,6 +732,80 @@ public sealed class VelaBuildService
         }
     }
 
+    /// <summary>
+    /// Returns the primary artifact when the stamp was written for <paramref name="fingerprint"/> and every
+    /// committed file is still exactly as the last build left it; otherwise null.
+    /// </summary>
+    private static string? TryGetCurrentArtifacts(string stampPath, string fingerprint)
+    {
+        var stamp = VelaBuildCache.ReadStamp(stampPath);
+        if (!string.Equals(stamp.GetValueOrDefault("fingerprint"), fingerprint, StringComparison.Ordinal)
+            || !stamp.TryGetValue("primary", out var primary)
+            || !int.TryParse(stamp.GetValueOrDefault("files"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count))
+        {
+            return null;
+        }
+
+        for (var index = 0; index < count; index++)
+        {
+            var entry = stamp.GetValueOrDefault(FileStampKey(index));
+            var separator = entry?.LastIndexOf('|') ?? -1;
+            if (separator < 0
+                || !string.Equals(VelaBuildCache.FileStamp(entry![..separator]), entry[(separator + 1)..], StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        return primary;
+    }
+
+    private static void WriteOutputStamp(string stampPath, string fingerprint, CommittedArtifacts committed)
+    {
+        var stamp = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["fingerprint"] = fingerprint,
+            ["primary"] = committed.Primary,
+            ["files"] = committed.Files.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+        for (var index = 0; index < committed.Files.Count; index++)
+        {
+            var file = committed.Files[index];
+            stamp[FileStampKey(index)] = file + "|" + VelaBuildCache.FileStamp(file);
+        }
+
+        VelaBuildCache.WriteStamp(stampPath, stamp);
+    }
+
+    private static string FileStampKey(int index) => "file." + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static void ResetDirectory(string directory)
+    {
+        if (Directory.Exists(directory))
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+
+        Directory.CreateDirectory(directory);
+    }
+
+    /// <summary>
+    /// Locks the stable workspace for <paramref name="identity"/>. If another Vela process is using it, a
+    /// private throwaway workspace is used instead of waiting or corrupting the shared one.
+    /// </summary>
+    private static Workspace AcquireWorkspace(string kind, params ReadOnlySpan<string> identity)
+    {
+        var shared = Path.Combine(CacheDirectory, kind, VelaBuildCache.Key(identity));
+        if (VelaBuildCache.TryLock(shared) is { } workspaceLock)
+        {
+            return new Workspace(shared, workspaceLock, IsPrivate: false);
+        }
+
+        var privateRoot = Path.Combine(CacheDirectory, kind, "private-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(privateRoot);
+        return new Workspace(privateRoot, null, IsPrivate: true);
+    }
+
     private static string AppendError(string standardError, string message) => string.IsNullOrWhiteSpace(standardError)
         ? message + Environment.NewLine
         : standardError + Environment.NewLine + message + Environment.NewLine;
@@ -620,10 +862,38 @@ public sealed class VelaBuildService
             throw new InvalidOperationException("Unable to start the .NET SDK process.");
         }
 
-        var standardOutputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var standardErrorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        // The readers finish when the process exits or is killed, so they need no token of their own.
+        var standardOutputTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var standardErrorTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        await WaitForExitOrKillAsync(process, cancellationToken);
         return new ProcessResult(process.ExitCode, await standardOutputTask, await standardErrorTask);
+    }
+
+    /// <summary>Waits for <paramref name="process"/>; on cancellation kills its whole tree before rethrowing.</summary>
+    private static async Task WaitForExitOrKillAsync(Process process, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+
+                await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException)
+            {
+                // The process already exited or cannot be signalled; the cancellation is still reported.
+            }
+
+            throw;
+        }
     }
 
     private static string SanitizeApplicationName(string name)
@@ -633,7 +903,24 @@ public sealed class VelaBuildService
         return string.IsNullOrWhiteSpace(sanitized) ? "VelaApplication" : sanitized;
     }
 
+    private const string InputsStampFileName = ".vela-inputs";
+    private const string OutputStampFileName = ".vela-output";
+    private static readonly ProcessResult EmptyProcessResult = new(0, string.Empty, string.Empty);
     private static readonly string[] DebugArtifactExtensions = [".pdb", ".xml", ".dbg"];
+
+    private sealed record CommittedArtifacts(string Primary, List<string> Files);
+
+    private sealed record Workspace(string Root, IDisposable? Lock, bool IsPrivate) : IDisposable
+    {
+        public void Dispose()
+        {
+            Lock?.Dispose();
+            if (IsPrivate)
+            {
+                TryDeleteDirectory(Root);
+            }
+        }
+    }
 
     private sealed record PublishedFile(string SourcePath, string RelativePath);
 
@@ -641,7 +928,28 @@ public sealed class VelaBuildService
 }
 
 /// <summary>Paths of generated project files prepared for run or publish.</summary>
-public sealed record GeneratedProject(string SourceDirectory, string SourcePath, string ProjectPath, string PublishDirectory);
+/// <param name="AssemblyName">The sanitized assembly name of the generated project.</param>
+/// <param name="InputFingerprint">Identifies the generated inputs and linked runtime sources for incremental builds.</param>
+public sealed record GeneratedProject(
+    string SourceDirectory,
+    string SourcePath,
+    string ProjectPath,
+    string PublishDirectory,
+    string AssemblyName = "",
+    string InputFingerprint = "");
+
+/// <summary>A generated program built for <c>vela run</c>, holding its workspace until disposed.</summary>
+/// <param name="Succeeded">Whether the program built successfully.</param>
+/// <param name="UpToDate">Whether the previous build was reused without invoking the .NET SDK.</param>
+/// <param name="EntryAssemblyPath">The program assembly to execute when the build succeeded.</param>
+/// <param name="BuildOutput">The captured SDK output, empty when the build was reused.</param>
+public sealed record VelaRunPreparation(bool Succeeded, bool UpToDate, string? EntryAssemblyPath, ProcessResult BuildOutput) : IDisposable
+{
+    internal IDisposable? Lease { get; init; }
+
+    /// <summary>Releases the workspace lock, deleting a private fallback workspace.</summary>
+    public void Dispose() => Lease?.Dispose();
+}
 
 /// <summary>Captured result from a local .NET SDK command.</summary>
 public sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);

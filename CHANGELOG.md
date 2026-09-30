@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+- Incremental builds. `vela run` and `vela build` reuse a stable workspace per
+  program/output (under the system temp directory's `vela` folder), rewrite only
+  changed generated files, and skip the .NET SDK entirely when the generated code,
+  project, `global.json`, linked runtime sources, and committed outputs are
+  unchanged: a repeated `vela run` drops from ~1.8 s to ~0.25 s, and native
+  dependencies are no longer re-published on every application build.
+- `vela clean` removes the incremental build cache.
+- `vela run` streams program output live and forwards standard input; the program
+  runs in the caller's working directory (it previously ran inside a temporary
+  directory that was deleted afterwards).
+- Ctrl+C cancels `run`, `build`, and `package` cooperatively: SDK and program
+  process trees are killed, temporary directories are removed, and the exit code
+  is 130.
+
 ### Performance
 - Checked arithmetic (`VelaNumeric`) no longer allocates a closure and delegate per
   operator: overflow is detected with branch checks and non-inlined throw helpers,

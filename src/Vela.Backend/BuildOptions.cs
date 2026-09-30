@@ -33,7 +33,8 @@ public sealed record BuildResult(
     string? ExecutablePath,
     string StandardOutput,
     string StandardError,
-    string? LibraryPath = null)
+    string? LibraryPath = null,
+    bool UpToDate = false)
 {
     /// <summary>Gets the executable or shared library produced by a successful build.</summary>
     public string? PrimaryArtifactPath => ExecutablePath ?? LibraryPath;
