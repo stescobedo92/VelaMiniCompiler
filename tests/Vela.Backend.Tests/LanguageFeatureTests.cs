@@ -288,6 +288,82 @@ public sealed class LanguageFeatureTests
         Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == "VELW004" && diagnostic.Message.Contains(message, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task MatchAndIfExpressionsProduceValues()
+    {
+        var lines = await RunAsync("""
+            enum State { Ready, Running, Failed }
+
+            const TEAPOT: Int = 418;
+
+            fn describe(state: State) -> Text {
+                return match state {
+                    case State.Ready => "ready",
+                    case State.Running => "running",
+                    case State.Failed => "failed",
+                };
+            }
+
+            fn status(code: Int) -> Text {
+                return match code {
+                    case 200 => "ok",
+                    case TEAPOT => "teapot",
+                    default => "other",
+                };
+            }
+
+            fn main() -> Void {
+                print(describe(State.Running));
+                print(status(418));
+                print(status(500));
+
+                let found: Int? = some<Int>(41);
+                let next: Int = match found {
+                    case Some(value) => value + 1,
+                    case None => 0,
+                };
+                print(next);
+
+                let parsed: Result<Int, Text> = err<Int, Text>("bad input");
+                print(match parsed { case Ok(value) => $"value {value}", case Err(problem) => $"error: {problem}" });
+
+                let score: Int = 85;
+                let grade: Text = if score >= 90 { "A" } else if score >= 80 { "B" } else { "C" };
+                print(grade);
+                let wide: Double = if score > 50 { 1 } else { 0.5 };
+                print(wide);
+            }
+            """);
+
+        Assert.Equal(["running", "teapot", "other", "42", "error: bad input", "B", "1"], lines);
+    }
+
+    [Fact]
+    public void MatchExpressionsLowerToSwitchExpressionsWithConstantPatterns()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            enum Light { Red, Green }
+            fn next(light: Light) -> Light {
+                return match light { case Light.Red => Light.Green, case Light.Green => Light.Red };
+            }
+            """, "light.vela"));
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+        Assert.Contains("(light switch { Light.Red => Light.Green, Light.Green => Light.Red, _ => throw new InvalidOperationException(", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("enum E { A, B } fn main() -> Void { let e = E.A; print(match e { case E.A => 1 }); }", "VEL3024", "not exhaustive; missing: B")]
+    [InlineData("fn main() -> Void { let n = 1; print(match n { case 1 => \"one\", default => 2 }); }", "VEL3002", "Type mismatch")]
+    [InlineData("fn nothing() -> Void { } fn main() -> Void { let n = 1; let x = if n > 0 { nothing() } else { nothing() }; }", "VEL3035", "must produce a value")]
+    [InlineData("fn main() -> Void { let n = 1; let x = if n > 0 { 1 }; }", "P017", "requires an else branch")]
+    public void InvalidMatchAndIfExpressionsReportDiagnostics(string code, string diagnosticCode, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(code, "expressions.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == diagnosticCode && diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]

@@ -675,9 +675,9 @@ internal sealed partial class CSharpEmitter
         foreach (var switchCase in selection.Cases)
         {
             var value = EmitExpression(switchCase.Value, scope);
-            if (!isEnum && switchCase.Value is not LiteralExpressionSyntax && value.IntConstant is null)
+            if (!isEnum && !value.IsConstant)
             {
-                Report("VEL3006", switchCase.Value.Span, "Switch case values must be literals.", "Use an Int, UInt, Long, Bool, or Text literal.");
+                Report("VEL3006", switchCase.Value.Span, "Switch case values must be constants.", "Use an Int, UInt, Long, Bool, or Text literal or const.");
             }
 
             if (isEnum && switchCase.Value is not MemberAccessExpressionSyntax)
@@ -784,9 +784,9 @@ internal sealed partial class CSharpEmitter
                     {
                         Report("VEL3024", valuePattern.Span, $"Enum match cases for '{subject.Type}' must use qualified members.", $"Use '{subject.Type}.Member'.");
                     }
-                    else if (!isEnum && valuePattern.Value is not LiteralExpressionSyntax && value.IntConstant is null)
+                    else if (!isEnum && !value.IsConstant)
                     {
-                        Report("VEL3024", valuePattern.Span, "Primitive match cases must be literals.", "Use a literal value or add a default block.");
+                        Report("VEL3024", valuePattern.Span, "Primitive match cases must be constants.", "Use a literal or const value, or add a default block.");
                     }
 
                     EnsureAssignable(subject.Type, value.Type, valuePattern.Span);
@@ -813,9 +813,7 @@ internal sealed partial class CSharpEmitter
             hasCase = true;
         }
 
-        var isExhaustive = isOption && seen.Contains("variant|Some") && seen.Contains("variant|None")
-            || isResult && seen.Contains("variant|Ok") && seen.Contains("variant|Err")
-            || isEnum && enumSymbol!.Syntax.Members.All(member => seen.Contains("value|" + EscapeIdentifier(subject.Type.Name) + "." + EscapeIdentifier(member.Identifier.Text)));
+        var isExhaustive = IsExhaustiveMatch(subject.Type, isOption, isResult, isEnum ? enumSymbol : null, seen);
 
         var defaultReturns = false;
         if (match.DefaultClause is not null)
@@ -902,6 +900,164 @@ internal sealed partial class CSharpEmitter
             "Err" => $"{subjectName}.IsFailure",
             _ => "false"
         };
+    }
+
+    private static bool IsExhaustiveMatch(VelaType subjectType, bool isOption, bool isResult, EnumSymbol? enumSymbol, HashSet<string> seen) =>
+        isOption && seen.Contains("variant|Some") && seen.Contains("variant|None")
+        || isResult && seen.Contains("variant|Ok") && seen.Contains("variant|Err")
+        || enumSymbol is not null && enumSymbol.Syntax.Members.All(member => seen.Contains("value|" + EscapeIdentifier(subjectType.Name) + "." + EscapeIdentifier(member.Identifier.Text)));
+
+    /// <summary>
+    /// Lowers a match expression to a C# switch expression, which evaluates the subject once and allocates
+    /// nothing. Literal and enum cases become constant patterns (so the C# compiler can build jump tables),
+    /// variants become property patterns that bind the payload, and a verified-exhaustive match without a
+    /// default gets an unreachable throwing arm to satisfy C#'s own exhaustiveness check.
+    /// </summary>
+    private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope)
+    {
+        var subject = EmitExpression(match.Subject, scope);
+        var isOption = subject.Type.IsOptional;
+        var isResult = subject.Type.Name == "Result" && subject.Type.TypeArguments.Count == 2;
+        var isEnum = _enums.TryGetValue(subject.Type.Name, out var enumSymbol);
+        if (!isOption && !isResult && !isEnum && subject.Type.Name is not ("Int" or "UInt" or "Long" or "Bool" or "Text") && !subject.Type.IsUnknown)
+        {
+            Report("VEL3024", match.Subject.Span, $"Match does not support values of type '{subject.Type}'.", "Use an enum, Option, Result, Int, UInt, Long, Bool, or Text value.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var patterns = new List<string>(match.Arms.Count);
+        var values = new List<(ExpressionResult Value, ExpressionSyntax Syntax)>(match.Arms.Count);
+        var hasDefault = false;
+        foreach (var arm in match.Arms)
+        {
+            if (hasDefault)
+            {
+                Report("VEL3024", arm.Span, "A match arm cannot follow the default arm.", "Move the default arm to the end.");
+            }
+
+            var armScope = new Scope(scope);
+            switch (arm.Pattern)
+            {
+                case null:
+                    hasDefault = true;
+                    patterns.Add("_");
+                    break;
+                case VariantMatchPatternSyntax variant:
+                    var designation = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
+                    _ = BindVariantPattern(variant, subject.Type, designation, isOption, isResult, armScope, seen);
+                    patterns.Add(variant.Variant.Text switch
+                    {
+                        "Some" => $"{{ HasValue: true }} {designation}",
+                        "None" => "{ IsNone: true }",
+                        "Ok" => $"{{ IsSuccess: true }} {designation}",
+                        "Err" => $"{{ IsFailure: true }} {designation}",
+                        _ => $"var {designation} when false"
+                    });
+                    break;
+                case ValueMatchPatternSyntax valuePattern:
+                    if (isOption || isResult)
+                    {
+                        Report("VEL3024", valuePattern.Span, $"Type '{subject.Type}' requires variant patterns.", isOption ? "Use Some(value) or None." : "Use Ok(value) or Err(error).");
+                    }
+
+                    var value = EmitExpression(valuePattern.Value, scope);
+                    if (isEnum && valuePattern.Value is not MemberAccessExpressionSyntax)
+                    {
+                        Report("VEL3024", valuePattern.Span, $"Enum match cases for '{subject.Type}' must use qualified members.", $"Use '{subject.Type}.Member'.");
+                    }
+                    else if (!isEnum && !value.IsConstant)
+                    {
+                        Report("VEL3024", valuePattern.Span, "Primitive match cases must be constants.", "Use a literal or a const, or add a default arm.");
+                    }
+
+                    EnsureAssignable(subject.Type, value.Type, valuePattern.Span);
+                    if (!seen.Add("value|" + value.Code))
+                    {
+                        Report("VEL3024", valuePattern.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
+                    }
+
+                    patterns.Add(CoerceCode(subject.Type, value, valuePattern));
+                    break;
+            }
+
+            values.Add((EmitExpression(arm.Value, armScope), arm.Value));
+        }
+
+        var isExhaustive = IsExhaustiveMatch(subject.Type, isOption, isResult, isEnum ? enumSymbol : null, seen);
+        if (hasDefault && isExhaustive)
+        {
+            Report("VEL3024", match.Span, "The default arm is unreachable because all variants are already matched.", "Remove the default arm or one of the exhaustive cases.");
+        }
+        else if (!hasDefault && !isExhaustive)
+        {
+            var missing = GetMissingMatchPatterns(subject.Type, isEnum ? enumSymbol : null, seen);
+            Report("VEL3024", match.Span, $"Match over '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every variant/member or add a default arm.");
+        }
+
+        var resultType = UnifyValueTypes(values);
+        var code = new StringBuilder("(").Append(subject.Code).Append(" switch { ");
+        for (var index = 0; index < patterns.Count; index++)
+        {
+            code.Append(patterns[index]).Append(" => ").Append(CoerceCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
+        }
+
+        if (!hasDefault)
+        {
+            code.Append("_ => throw new InvalidOperationException(\"Unreachable exhaustive Vela match.\"), ");
+        }
+
+        code.Append("})");
+        return new ExpressionResult(resultType, code.ToString());
+    }
+
+    /// <summary>Lowers an if expression to a C# conditional expression; else-if chains nest.</summary>
+    private ExpressionResult EmitIfExpression(IfExpressionSyntax conditional, Scope scope)
+    {
+        var condition = EmitExpression(conditional.Condition, scope);
+        EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
+        var whenTrue = EmitExpression(conditional.WhenTrue, scope);
+        var whenFalse = EmitExpression(conditional.WhenFalse, scope);
+        var type = UnifyValueTypes([(whenTrue, conditional.WhenTrue), (whenFalse, conditional.WhenFalse)]);
+        return new ExpressionResult(
+            type,
+            $"({condition.Code} ? {CoerceCode(type, whenTrue, conditional.WhenTrue)} : {CoerceCode(type, whenFalse, conditional.WhenFalse)})",
+            IsConstant: condition.IsConstant && whenTrue.IsConstant && whenFalse.IsConstant);
+    }
+
+    /// <summary>
+    /// Picks the type every branch converts to: numeric branches widen to their common numeric type, nil
+    /// branches adopt the optional type of the others, and anything else must match the first branch.
+    /// </summary>
+    private VelaType UnifyValueTypes(IReadOnlyList<(ExpressionResult Value, ExpressionSyntax Syntax)> branches)
+    {
+        var type = VelaType.Unknown;
+        foreach (var (value, syntax) in branches)
+        {
+            if (value.Type.IsSameAs(VelaType.Unit))
+            {
+                Report("VEL3035", syntax.Span, "Every branch of a match or if expression must produce a value.", "Return a value from the branch or use a statement instead.");
+                continue;
+            }
+
+            if (value.Type.IsUnknown || value.Type.IsSameAs(VelaType.Nil))
+            {
+                continue;
+            }
+
+            type = type.IsUnknown ? value.Type
+                : type.IsNumeric && value.Type.IsNumeric ? GetNumericResultType(type, value.Type, syntax.Span)
+                : type;
+        }
+
+        foreach (var (value, syntax) in branches)
+        {
+            if (!value.Type.IsSameAs(VelaType.Unit))
+            {
+                EnsureAssignable(type, value.Type, syntax.Span);
+            }
+        }
+
+        return type;
     }
 
     private static string[] GetMissingMatchPatterns(VelaType type, EnumSymbol? enumSymbol, HashSet<string> seen)

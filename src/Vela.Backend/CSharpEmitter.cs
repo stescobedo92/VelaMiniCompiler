@@ -83,6 +83,7 @@ internal sealed partial class CSharpEmitter
     private int _callbackIdentifier;
     private int _compoundIdentifier;
     private int _rangeIdentifier;
+    private int _armIdentifier;
     private bool _isEmittingAsyncFunction;
 
     /// <summary>Gets whether the compiled program imports the desktop GUI module.</summary>
@@ -447,6 +448,8 @@ internal sealed partial class CSharpEmitter
             LambdaExpressionSyntax lambda => EmitLambda(lambda, scope),
             RangeExpressionSyntax range => ReportRangeOutsideFor(range),
             InterpolatedStringExpressionSyntax interpolated => EmitInterpolatedString(interpolated, scope),
+            MatchExpressionSyntax match => EmitMatchExpression(match, scope),
+            IfExpressionSyntax conditional => EmitIfExpression(conditional, scope),
             _ => UnsupportedExpression(expression)
         };
     }

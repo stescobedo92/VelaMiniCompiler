@@ -1291,6 +1291,17 @@ public sealed class VelaParser
             return ParseInterpolatedString();
         }
 
+        // In expression position (initializers, arguments, returns), match and if produce values.
+        if (Current.Kind == TokenKind.MatchKeyword)
+        {
+            return ParseMatchExpression();
+        }
+
+        if (Current.Kind == TokenKind.IfKeyword)
+        {
+            return ParseIfExpression();
+        }
+
         if (Current.Kind == TokenKind.Identifier)
         {
             return new NameExpressionSyntax(NextToken());
@@ -1359,6 +1370,84 @@ public sealed class VelaParser
             "Use a literal, variable name, list, call, or parenthesized expression.");
         var unexpected = Current.Kind == TokenKind.EndOfFile ? SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start) : NextToken();
         return new LiteralExpressionSyntax(unexpected);
+    }
+
+    private MatchExpressionSyntax ParseMatchExpression()
+    {
+        var keyword = Match(TokenKind.MatchKeyword);
+        var subject = ParseExpression();
+        var leftBrace = Match(TokenKind.LeftBrace);
+        SkipNewLines();
+        var arms = new List<MatchArmSyntax>();
+        while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        {
+            SyntaxToken armKeyword;
+            MatchPatternSyntax? pattern = null;
+            if (Current.Kind == TokenKind.CaseKeyword)
+            {
+                armKeyword = NextToken();
+                pattern = ParseMatchPattern();
+            }
+            else if (Current.Kind == TokenKind.DefaultKeyword)
+            {
+                armKeyword = NextToken();
+            }
+            else
+            {
+                _diagnostics.ReportError("P015", Current.Span, "Expected 'case', 'default', or '}' in match expression.", "Write arms as 'case pattern => value,' or 'default => value'.");
+                _ = NextToken();
+                SkipNewLines();
+                continue;
+            }
+
+            var arrow = Match(TokenKind.FatArrow);
+            var value = ParseExpression();
+            arms.Add(new MatchArmSyntax(armKeyword, pattern, arrow, value));
+            SkipNewLines();
+            if (Current.Kind == TokenKind.Comma)
+            {
+                _ = NextToken();
+                SkipNewLines();
+            }
+            else if (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+            {
+                _diagnostics.ReportError("P015", Current.Span, "Expected ',' between match arms.", "Separate match arms with ','.");
+            }
+        }
+
+        return new MatchExpressionSyntax(keyword, subject, leftBrace, arms, Match(TokenKind.RightBrace));
+    }
+
+    private IfExpressionSyntax ParseIfExpression()
+    {
+        var ifKeyword = Match(TokenKind.IfKeyword);
+        var condition = ParseExpression();
+        var whenTrue = ParseBracedValue(out _);
+        SkipNewLines();
+        if (Current.Kind != TokenKind.ElseKeyword)
+        {
+            _diagnostics.ReportError("P017", Current.Span, "An if expression requires an else branch.", "Add 'else { value }' so the expression has a value on every path.");
+        }
+
+        var elseKeyword = Match(TokenKind.ElseKeyword);
+        if (Current.Kind == TokenKind.IfKeyword)
+        {
+            var chained = ParseIfExpression();
+            return new IfExpressionSyntax(ifKeyword, condition, whenTrue, elseKeyword, chained, chained.EndToken);
+        }
+
+        var whenFalse = ParseBracedValue(out var endBrace);
+        return new IfExpressionSyntax(ifKeyword, condition, whenTrue, elseKeyword, whenFalse, endBrace);
+    }
+
+    private ExpressionSyntax ParseBracedValue(out SyntaxToken rightBrace)
+    {
+        _ = Match(TokenKind.LeftBrace);
+        SkipNewLines();
+        var value = ParseExpression();
+        SkipNewLines();
+        rightBrace = Match(TokenKind.RightBrace);
+        return value;
     }
 
     private InterpolatedStringExpressionSyntax ParseInterpolatedString()
@@ -1641,6 +1730,7 @@ public sealed class VelaParser
         TokenKind.Greater => "'>'",
         TokenKind.GreaterOrEqual => "'>='",
         TokenKind.Arrow => "'->'",
+        TokenKind.FatArrow => "'=>'",
         TokenKind.Colon => "':'",
         TokenKind.Comma => "','",
         TokenKind.Semicolon => "';'",

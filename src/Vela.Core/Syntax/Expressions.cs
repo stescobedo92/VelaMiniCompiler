@@ -154,6 +154,44 @@ public sealed record InterpolatedStringExpressionSyntax(
     public override TextSpan Span => TextSpan.FromBounds(TextTokens[0].Span.Start, TextTokens[^1].Span.End);
 }
 
+/// <summary>A match that produces a value: <c>match subject { case pattern => value, default => value }</c>.</summary>
+public sealed record MatchExpressionSyntax(
+    SyntaxToken MatchKeyword,
+    ExpressionSyntax Subject,
+    SyntaxToken LeftBrace,
+    IReadOnlyList<MatchArmSyntax> Arms,
+    SyntaxToken RightBrace) : ExpressionSyntax
+{
+    public override TextSpan Span => TextSpan.FromBounds(MatchKeyword.Span.Start, RightBrace.Span.End);
+}
+
+/// <summary>One arm of a match expression; <see cref="Pattern"/> is null for the <c>default</c> arm.</summary>
+public sealed record MatchArmSyntax(
+    SyntaxToken Keyword,
+    MatchPatternSyntax? Pattern,
+    SyntaxToken Arrow,
+    ExpressionSyntax Value) : SyntaxNode
+{
+    public bool IsDefault => Pattern is null;
+
+    public override TextSpan Span => TextSpan.FromBounds(Keyword.Span.Start, Value.Span.End);
+}
+
+/// <summary>
+/// A conditional that produces a value: <c>if condition { a } else { b }</c>. <see cref="WhenFalse"/> is either the
+/// else branch's expression or, for <c>else if</c>, a nested <see cref="IfExpressionSyntax"/>.
+/// </summary>
+public sealed record IfExpressionSyntax(
+    SyntaxToken IfKeyword,
+    ExpressionSyntax Condition,
+    ExpressionSyntax WhenTrue,
+    SyntaxToken ElseKeyword,
+    ExpressionSyntax WhenFalse,
+    SyntaxToken EndToken) : ExpressionSyntax
+{
+    public override TextSpan Span => TextSpan.FromBounds(IfKeyword.Span.Start, Math.Max(EndToken.Span.End, WhenFalse.Span.End));
+}
+
 /// <summary>Represents an anonymous function value such as <c>fn() -&gt; Void { ... }</c>.</summary>
 public sealed record LambdaExpressionSyntax(
     SyntaxToken FnKeyword,

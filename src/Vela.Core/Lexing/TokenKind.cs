@@ -72,6 +72,7 @@ public enum TokenKind
     Greater,
     GreaterOrEqual,
     Arrow,
+    FatArrow,
     Colon,
     Comma,
     Semicolon,

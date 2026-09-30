@@ -680,6 +680,7 @@ public sealed class VelaLexer
             '%' when Peek(1) == '=' => (TokenKind.PercentEquals, "%="),
             '%' => (TokenKind.Percent, "%"),
             '=' when Peek(1) == '=' => (TokenKind.EqualsEquals, "=="),
+            '=' when Peek(1) == '>' => (TokenKind.FatArrow, "=>"),
             '=' => (TokenKind.Equals, "="),
             '!' when Peek(1) == '=' => (TokenKind.BangEquals, "!="),
             '!' => (TokenKind.Bang, "!"),

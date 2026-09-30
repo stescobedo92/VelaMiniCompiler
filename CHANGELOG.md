@@ -25,6 +25,10 @@
   inside blocks. Constants are evaluated at compile time and substituted at every
   use, so they cost nothing at run time and keep folding. Constant Int
   expressions that always overflow or divide by zero now warn (`VELW004`).
+- Match expressions (`match x { case A => 1, case B => 2, default => 0 }`) and
+  if expressions (`if c { a } else if d { b } else { e }`) that produce values,
+  lowered to C# switch and conditional expressions (constant patterns, no
+  allocation). Switch/match cases now accept any constant, including `const`s.
 - Incremental builds. `vela run` and `vela build` reuse a stable workspace per
   program/output (under the system temp directory's `vela` folder), rewrite only
   changed generated files, and skip the .NET SDK entirely when the generated code,
