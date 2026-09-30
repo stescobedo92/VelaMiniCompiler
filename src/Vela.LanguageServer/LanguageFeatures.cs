@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Vela.Backend.Semantics;
 using Vela.Core.Source;
 
@@ -16,6 +17,7 @@ internal enum RenameRejection
     NoIdentifier,
     Keyword,
     SyntaxErrors,
+    BuiltIn,
     Unresolved,
 }
 
@@ -43,11 +45,47 @@ internal static class LanguageFeatures
             {
                 return true;
             }
+
+            // 'self' has no declaration of its own: it names the class or struct whose body contains it.
+            if (Identifiers.TryGetWordAt(text, offset, out var start, out var end)
+                && text.AsSpan(start, end - start).SequenceEqual("self")
+                && view.Model.FindEnclosingType(view.Delta.ToOldClamped(start)) is { } enclosing)
+            {
+                symbol = enclosing;
+                currentSpan = new TextSpan(start, end - start);
+                return true;
+            }
         }
 
         symbol = null!;
         currentSpan = default;
         return false;
+    }
+
+    /// <summary>
+    /// Finds a built-in function named at <paramref name="offset"/> that no document symbol shadows, such as
+    /// <c>print</c>. A name after '.' is a member, never a built-in.
+    /// </summary>
+    public static bool TryFindBuiltin(in SemanticView view, int offset, [NotNullWhen(true)] out VelaBuiltin? builtin, out TextSpan currentSpan)
+    {
+        var text = view.Current.Text;
+        if (Identifiers.TryGetWordAt(text, offset, out var start, out var end)
+            && (start == 0 || text[start - 1] != '.')
+            && VelaBuiltins.TryGet(text.AsSpan(start, end - start), out builtin))
+        {
+            currentSpan = new TextSpan(start, end - start);
+            return true;
+        }
+
+        builtin = null;
+        currentSpan = default;
+        return false;
+    }
+
+    public static string BuildHover(VelaBuiltin builtin)
+    {
+        ArgumentNullException.ThrowIfNull(builtin);
+        return $"```vela\n{builtin.Signature}\n```\n\nbuilt-in function: {builtin.Summary}";
     }
 
     /// <summary>Returns the span of the symbol's declared name in the current text.</summary>
@@ -155,6 +193,14 @@ internal static class LanguageFeatures
             items.Add(new CompletionEntry(keyword, CompletionItemKinds.Keyword, null));
         }
 
+        // Before the document's symbols, so a declaration with the same name replaces the built-in entry.
+        var builtins = VelaBuiltins.All;
+        for (var i = 0; i < builtins.Count; i++)
+        {
+            itemByName[builtins[i].Name] = items.Count;
+            items.Add(new CompletionEntry(builtins[i].Name, CompletionItemKinds.Function, builtins[i].Signature));
+        }
+
         if (!view.HasModel)
         {
             return;
@@ -200,7 +246,7 @@ internal static class LanguageFeatures
 
         if (!TryFindSymbol(view, start, out symbol, out span) || !text.AsSpan(span.Start, span.Length).SequenceEqual(symbol.Name))
         {
-            return RenameRejection.Unresolved;
+            return VelaBuiltins.TryGet(text.AsSpan(start, end - start), out _) ? RenameRejection.BuiltIn : RenameRejection.Unresolved;
         }
 
         return RenameRejection.None;
@@ -381,9 +427,17 @@ internal static class LanguageFeatures
         return innermost ?? view.Index.FindTopLevel(name);
     }
 
-    /// <summary>The class or struct declared last before <paramref name="modelOffset"/> is the one <c>self</c> names.</summary>
+    /// <summary>
+    /// The class or struct whose declaration contains <paramref name="modelOffset"/> is the one <c>self</c> names; without
+    /// declaration extents, the one declared last before the offset.
+    /// </summary>
     private static string? FindEnclosingType(in SemanticView view, int modelOffset)
     {
+        if (view.Model.FindEnclosingType(modelOffset) is { } containing)
+        {
+            return containing.Name;
+        }
+
         string? enclosing = null;
         var topLevel = view.Index.TopLevel;
         for (var i = 0; i < topLevel.Count; i++)

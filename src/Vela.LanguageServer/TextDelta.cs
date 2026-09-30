@@ -98,6 +98,26 @@ internal readonly struct TextDelta
         return false;
     }
 
+    /// <summary>
+    /// Maps a span of the old text that may enclose the edit, such as a function whose body was edited: ends inside the
+    /// edit snap outward to the edited region, so the result still encloses everything the old span did.
+    /// </summary>
+    public TextSpan MapEnclosing(TextSpan oldSpan)
+    {
+        if (IsIdentity)
+        {
+            return oldSpan;
+        }
+
+        var start = oldSpan.Start < _prefix ? oldSpan.Start
+            : oldSpan.Start >= _oldSuffixStart ? oldSpan.Start - _oldSuffixStart + _newSuffixStart
+            : _prefix;
+        var end = oldSpan.End <= _prefix ? oldSpan.End
+            : oldSpan.End >= _oldSuffixStart ? oldSpan.End - _oldSuffixStart + _newSuffixStart
+            : _newSuffixStart;
+        return TextSpan.FromBounds(start, Math.Max(start, end));
+    }
+
     /// <summary>Whether the character at <paramref name="index"/> would continue an adjacent identifier.</summary>
     private static bool ContinuesWord(string text, int index)
         => index >= 0 && index < text.Length && Identifiers.IsPart(text[index]);

@@ -117,12 +117,22 @@ public sealed partial class LspServer
 
     private Task HandleHoverAsync(JsonElement id, SemanticView view, int offset, CancellationToken cancellationToken)
     {
-        if (!LanguageFeatures.TryFindSymbol(view, offset, out var symbol, out var span))
+        string markdown;
+        TextSpan span;
+        if (LanguageFeatures.TryFindSymbol(view, offset, out var symbol, out span))
+        {
+            markdown = LanguageFeatures.BuildHover(symbol);
+        }
+        else if (LanguageFeatures.TryFindBuiltin(view, offset, out var builtin, out span)
+            || (offset > 0 && LanguageFeatures.TryFindBuiltin(view, offset - 1, out builtin, out span)))
+        {
+            markdown = LanguageFeatures.BuildHover(builtin);
+        }
+        else
         {
             return SendNullResultAsync(id, cancellationToken);
         }
 
-        var markdown = LanguageFeatures.BuildHover(symbol);
         return SendAsync((Id: id, Markdown: markdown, Source: view.Current, Span: span), static (writer, state) =>
         {
             WriteResponseStart(writer, state.Id);
@@ -327,7 +337,11 @@ public sealed partial class LspServer
         writer.WriteString("name"u8, symbol.Name);
         writer.WriteString("detail"u8, symbol.Detail);
         writer.WriteNumber("kind"u8, LanguageFeatures.ToSymbolKind(symbol.Kind));
-        WriteRange(writer, "range"u8, view.Current, span);
+
+        // The range covers the whole declaration (body included) and must contain the selection range.
+        var range = symbol.Extent is { } extent ? view.Delta.MapEnclosing(extent) : span;
+        range = TextSpan.FromBounds(Math.Min(range.Start, span.Start), Math.Max(range.End, span.End));
+        WriteRange(writer, "range"u8, view.Current, range);
         WriteRange(writer, "selectionRange"u8, view.Current, span);
         if (children.Count > 0)
         {
@@ -353,7 +367,8 @@ public sealed partial class LspServer
         {
             RenameRejection.Keyword => $"'{word}' is a keyword and cannot be renamed.",
             RenameRejection.SyntaxErrors => "The document has syntax errors; fix them before renaming.",
-            RenameRejection.Unresolved => $"'{word}' is a built-in or unresolved name and cannot be renamed.",
+            RenameRejection.BuiltIn => $"'{word}' is a built-in and cannot be renamed.",
+            RenameRejection.Unresolved => $"'{word}' does not name a symbol of this document and cannot be renamed.",
             _ => "There is no symbol to rename at this position.",
         };
     }

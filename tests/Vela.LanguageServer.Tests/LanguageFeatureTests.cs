@@ -224,7 +224,7 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
-    public async Task CompletionWithoutAnyParsedVersionOffersKeywords()
+    public async Task CompletionWithoutAnyParsedVersionOffersKeywordsAndBuiltIns()
     {
         const string Broken = "fn main( {\n    ";
         var session = await RunAsync(
@@ -233,9 +233,100 @@ public sealed class LanguageFeatureTests
             DocumentRequest(2, "textDocument/hover", Uri, (0, 3)));
 
         var items = Labels(session.Result(1)!);
-        Assert.Contains("fn", items.Keys);
-        Assert.All(items.Values, static kind => Assert.Equal(14, kind));
+        Assert.Equal(14, items["fn"]);
+        Assert.Equal(3, items["print"]);
+        Assert.Equal(3, items["HashMap"]);
+        Assert.All(items.Values, static kind => Assert.True(kind is 3 or 14, $"unexpected kind {kind}"));
         Assert.Null(session.Result(2));
+    }
+
+    [Fact]
+    public async Task BuiltInsHaveHoverAndAreNotRenamed()
+    {
+        var session = await RunAsync(
+            DidOpen(Uri, Program),
+            DocumentRequest(1, "textDocument/hover", Uri, PositionOf(Program, "print(color)", 2)),
+            DocumentRequest(2, "textDocument/prepareRename", Uri, PositionOf(Program, "print(color)")));
+
+        var hover = (string?)session.Result(1)!["contents"]!["value"];
+        Assert.Equal("```vela\nfn print(value: Any) -> Void\n```\n\nbuilt-in function: Writes the value and a line break to standard output.", hover);
+        AssertRange(session.Result(1)!["range"], PositionOf(Program, "print(color)"), "print".Length);
+        Assert.Contains("'print' is a built-in and cannot be renamed", ErrorMessage(session, 2), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SelfResolvesToTheEnclosingTypeByItsDeclarationRange()
+    {
+        var complete = """
+            class First(start: Int) {
+                var value: Int = start;
+
+                fn read() -> Int {
+                    return self.value;
+                }
+            }
+
+            class Second(start: Text) {
+                var label: Text = start;
+
+                fn read() -> Text {
+                    return self.label;
+                }
+            }
+            """.ReplaceLineEndings("\n");
+        var typing = complete.Replace("return self.label;", "return self.", StringComparison.Ordinal);
+        var session = await RunAsync(
+            DidOpen(Uri, complete),
+            DocumentRequest(1, "textDocument/hover", Uri, PositionOf(complete, "self.value", 1)),
+            DocumentRequest(2, "textDocument/definition", Uri, PositionOf(complete, "self.value", 1)),
+            DidChange(Uri, typing, 2),
+            DocumentRequest(3, "textDocument/completion", Uri, PositionOf(typing, "return self.\n", "return self.".Length)));
+
+        Assert.Contains("class First", (string?)session.Result(1)!["contents"]!["value"], StringComparison.Ordinal);
+        AssertRange(session.Result(2)!["range"], PositionOf(complete, "First("), "First".Length);
+        var members = Labels(session.Result(3)!);
+        Assert.Contains("label", members.Keys);
+        Assert.DoesNotContain("value", members.Keys);
+    }
+
+    [Fact]
+    public async Task CompletionOnlyOffersBindingsWhoseBlockContainsThePosition()
+    {
+        var source = """
+            fn main() -> Void {
+                let outer = 1;
+                if outer > 0 {
+                    let inner = 2;
+                    print(inner);
+                }
+
+                for item in [1, 2] {
+                    print(item);
+                }
+
+                print(outer);
+                print(outer);
+            }
+            """.ReplaceLineEndings("\n");
+        var position = PositionOf(source, "print(outer);\n    print(outer);", "print(outer);\n    ".Length);
+        var session = await RunAsync(DidOpen(Uri, source), DocumentRequest(1, "textDocument/completion", Uri, position));
+
+        var items = Labels(session.Result(1)!);
+        Assert.Contains("outer", items.Keys);
+        Assert.DoesNotContain("inner", items.Keys);
+        Assert.DoesNotContain("item", items.Keys);
+    }
+
+    [Fact]
+    public async Task DocumentSymbolRangesCoverWholeDeclarations()
+    {
+        var session = await RunAsync(DidOpen(Uri, Program), DocumentRequest(1, "textDocument/documentSymbol", Uri));
+
+        var distance = session.Result(1)!.AsArray().Single(static symbol => (string?)symbol!["name"] == "distance")!;
+        var range = distance["range"]!;
+        Assert.Equal(PositionOf(Program, "fn distance").Line, (int)range["start"]!["line"]!);
+        Assert.Equal(PositionOf(Program, "fn distance").Line + 2, (int)range["end"]!["line"]!);
+        AssertRange(distance["selectionRange"], PositionOf(Program, "distance(p"), "distance".Length);
     }
 
     [Fact]

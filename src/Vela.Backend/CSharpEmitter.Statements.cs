@@ -27,6 +27,21 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitBlock(BlockSyntax block, Scope parent, VelaType returnType, bool isTailBlock)
     {
+        // Bindings declared here are visible only inside this block (tooling scope; C# scoping is separate).
+        var outerBindingScope = _bindingScope;
+        _bindingScope = block.Span;
+        try
+        {
+            return EmitBlockCore(block, parent, returnType, isTailBlock);
+        }
+        finally
+        {
+            _bindingScope = outerBindingScope;
+        }
+    }
+
+    private bool EmitBlockCore(BlockSyntax block, Scope parent, VelaType returnType, bool isTailBlock)
+    {
         var scope = new Scope(parent);
         if (!block.Statements.Any(static statement => statement is DeferStatementSyntax))
         {
@@ -319,7 +334,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var catchScope = new Scope(scope);
-            AddVariable(catchScope, catchClause.Identifier.Text, new VariableSymbol(exceptionType, false), catchClause.Identifier.Span, BindingKind.CatchVariable);
+            AddVariable(catchScope, catchClause.Identifier.Text, new VariableSymbol(exceptionType, false), catchClause.Identifier.Span, BindingKind.CatchVariable, catchClause.Span);
             _writer.WriteLine($"catch ({CSharpType(exceptionType)} {EscapeIdentifier(catchClause.Identifier.Text)})");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -534,7 +549,7 @@ internal sealed partial class CSharpEmitter
         var collection = EmitExpression(loop.Collection, scope);
         var elementType = GetIterationElementType(collection.Type, loop.Collection.Span);
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable);
+        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable, loop.Span);
 
         _writer.WriteLine($"foreach (var {EscapeIdentifier(loop.Identifier.Text)} in {collection.Code})");
         _writer.WriteLine("{");
@@ -581,7 +596,7 @@ internal sealed partial class CSharpEmitter
         var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var endName = "__velaRangeEnd" + identifier;
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable);
+        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable, loop.Span);
         var variable = EscapeIdentifier(loop.Identifier.Text);
 
         if (step is null && !range.IsInclusive)
@@ -781,8 +796,11 @@ internal sealed partial class CSharpEmitter
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var hasCase = false;
         var everyCaseReturns = match.Cases.Count > 0;
+        var outerBindingScope = _bindingScope;
         foreach (var matchCase in match.Cases)
         {
+            // Pattern bindings are visible in their case only.
+            _bindingScope = matchCase.Span;
             var caseScope = new Scope(scope);
             string condition;
             switch (matchCase.Pattern)
@@ -842,6 +860,8 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine("}");
             hasCase = true;
         }
+
+        _bindingScope = outerBindingScope;
 
         var isExhaustive = IsExhaustiveMatch(subject.Type, isOption, isResult, isEnum ? enumSymbol : null, seen);
 
@@ -1063,6 +1083,7 @@ internal sealed partial class CSharpEmitter
         var patterns = new List<string>(match.Arms.Count);
         var values = new List<(ExpressionResult Value, ExpressionSyntax Syntax)>(match.Arms.Count);
         var hasDefault = false;
+        var outerBindingScope = _bindingScope;
         foreach (var arm in match.Arms)
         {
             if (hasDefault)
@@ -1070,6 +1091,7 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3024", arm.Span, "A match arm cannot follow the default arm.", "Move the default arm to the end.");
             }
 
+            _bindingScope = arm.Span;
             var armScope = new Scope(scope);
             switch (arm.Pattern)
             {
@@ -1134,6 +1156,8 @@ internal sealed partial class CSharpEmitter
 
             values.Add((EmitExpression(arm.Value, armScope), arm.Value));
         }
+
+        _bindingScope = outerBindingScope;
 
         var isExhaustive = IsExhaustiveMatch(subject.Type, isOption, isResult, isEnum ? enumSymbol : null, seen);
         if (hasDefault && isExhaustive)

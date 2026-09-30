@@ -127,6 +127,45 @@ public sealed class SemanticModelTests
         Assert.Equal(2, model.GetMembers("Point").Count);
     }
 
+    [Fact]
+    public void BindingsAreScopedToTheConstructThatIntroducesThem()
+    {
+        const string Code = """
+            fn main() -> Void {
+                if true {
+                    let inner = 1;
+                    print(inner);
+                }
+
+                for item in [1, 2] {
+                    print(item);
+                }
+
+                let twice: Fn<(Int), Int> = fn(x: Int) -> Int { return x * 2; };
+                match some<Int>(3) {
+                    case Some(found) { print(twice(found)); }
+                    case None { print(0); }
+                }
+            }
+            """;
+        var compilation = VelaCompiler.Compile(new SourceText(Code, "scopes.vela"), new VelaCompileOptions(CollectSemanticModel: true));
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+        var model = compilation.SemanticModel!;
+
+        VelaSymbol Declared(string name) => model.Declarations.Single(symbol => symbol.Name == name);
+        string ScopeText(string name) => Code[Declared(name).Scope!.Value.Start..Declared(name).Scope!.Value.End];
+
+        Assert.StartsWith("{\n        let inner", ScopeText("inner").ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.StartsWith("for item in", ScopeText("item"), StringComparison.Ordinal);
+        Assert.StartsWith("fn(x: Int)", ScopeText("x"), StringComparison.Ordinal);
+        Assert.StartsWith("case Some(found)", ScopeText("found"), StringComparison.Ordinal);
+        Assert.StartsWith("{\n    if true", ScopeText("twice").ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain(model.GetVisibleSymbols(Code.IndexOf("let twice", StringComparison.Ordinal)), static symbol => symbol.Name is "inner" or "item");
+
+        var main = model.FindTopLevel("main")!;
+        Assert.Equal(new TextSpan(0, Code.Length), main.Extent);
+    }
+
     private static VelaCompilation Compile()
     {
         var compilation = VelaCompiler.Compile(new SourceText(Program, "semantic.vela"), new VelaCompileOptions(CollectSemanticModel: true));

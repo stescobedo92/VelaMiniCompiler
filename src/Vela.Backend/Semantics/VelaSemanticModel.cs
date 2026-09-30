@@ -49,7 +49,11 @@ public enum VelaSymbolKind
 /// <param name="Detail">A one-line, source-like description such as <c>fn add(a: Int, b: Int) -> Int</c>.</param>
 /// <param name="Declaration">The span of the declared name.</param>
 /// <param name="Container">The declaring type for members, or null for top-level symbols and locals.</param>
-/// <param name="Scope">For locals and parameters, the span of the enclosing function or script; otherwise null.</param>
+/// <param name="Scope">
+/// For locals and parameters, the span in which the binding is visible: its block, the loop, catch clause, match case,
+/// or lambda that introduces it, or the function for parameters. Null for top-level symbols and members.
+/// </param>
+/// <param name="Extent">For declarations other than locals, the whole declaration including its body.</param>
 public sealed record VelaSymbol(
     string Name,
     VelaSymbolKind Kind,
@@ -57,7 +61,8 @@ public sealed record VelaSymbol(
     string Detail,
     TextSpan Declaration,
     string? Container = null,
-    TextSpan? Scope = null)
+    TextSpan? Scope = null,
+    TextSpan? Extent = null)
 {
     /// <summary>
     /// Gets the type of the symbol: the declared type of a local, parameter, field, or constant, the return type of
@@ -150,6 +155,24 @@ public sealed class VelaSemanticModel
 
     /// <summary>Returns the symbol at <paramref name="position"/>, whether it is a use or a declaration.</summary>
     public VelaSymbol? FindSymbol(int position) => FindReference(position)?.Symbol ?? FindDeclaration(position);
+
+    /// <summary>Returns the innermost class or struct whose declaration contains <paramref name="position"/>.</summary>
+    public VelaSymbol? FindEnclosingType(int position)
+    {
+        VelaSymbol? innermost = null;
+        foreach (var symbol in _topLevel.Values)
+        {
+            if (symbol.Kind is VelaSymbolKind.Class or VelaSymbolKind.Struct
+                && symbol.Extent is { } extent
+                && extent.Start <= position && position <= extent.End
+                && (innermost is null || extent.Start >= innermost.Extent!.Value.Start))
+            {
+                innermost = symbol;
+            }
+        }
+
+        return innermost;
+    }
 
     /// <summary>Returns a top-level declaration by name.</summary>
     public VelaSymbol? FindTopLevel(string name) => _topLevel.GetValueOrDefault(name);
