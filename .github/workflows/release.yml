@@ -195,6 +195,7 @@ jobs:
         run: |
           dotnet publish .\src\Vela.Cli\Vela.Cli.csproj --configuration Release --runtime win-x64 --self-contained true "-p:PublishAot=true" "-p:StripSymbols=true" "-p:Version=$env:VERSION" --output $env:PUBLISH
           if (Test-Path "$env:PUBLISH\Vela.Cli.exe") { Move-Item "$env:PUBLISH\Vela.Cli.exe" "$env:PUBLISH\vela.exe" -Force }
+          dotnet publish .\src\Vela.LanguageServer\Vela.LanguageServer.csproj --configuration Release --runtime win-x64 --self-contained true "-p:PublishAot=true" "-p:StripSymbols=true" "-p:Version=$env:VERSION" --output $env:PUBLISH
 
       - name: Stage installed compiler runtime
         shell: pwsh
@@ -203,7 +204,7 @@ jobs:
       - name: Sign compiler binary
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: pwsh
-        run: .\eng\release\windows\sign.ps1 -Paths "$env:PUBLISH\vela.exe"
+        run: .\eng\release\windows\sign.ps1 -Paths "$env:PUBLISH\vela.exe","$env:PUBLISH\vela-lsp.exe"
 
       - name: Install WiX Toolset
         shell: pwsh
@@ -302,6 +303,14 @@ jobs:
             -p:Version="$VERSION" \
             --output "$PUBLISH"
           if [ -f "$PUBLISH/Vela.Cli" ]; then mv "$PUBLISH/Vela.Cli" "$PUBLISH/vela"; fi
+          dotnet publish src/Vela.LanguageServer/Vela.LanguageServer.csproj \
+            --configuration Release \
+            --runtime "${{ matrix.runtime }}" \
+            --self-contained true \
+            -p:PublishAot=true \
+            -p:StripSymbols=true \
+            -p:Version="$VERSION" \
+            --output "$PUBLISH"
 
       - name: Stage installed compiler runtime
         shell: bash
@@ -315,7 +324,9 @@ jobs:
       - name: Sign compiler binary
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
-        run: ./eng/release/macos/sign-binary.sh "$PUBLISH/vela"
+        run: |
+          ./eng/release/macos/sign-binary.sh "$PUBLISH/vela"
+          ./eng/release/macos/sign-binary.sh "$PUBLISH/vela-lsp"
 
       - name: Build PKG installer
         shell: bash
@@ -476,6 +487,14 @@ jobs:
             -p:Version="$VERSION" \
             --output "$PUBLISH"
           if [ -f "$PUBLISH/Vela.Cli" ]; then mv "$PUBLISH/Vela.Cli" "$PUBLISH/vela"; fi
+          dotnet publish src/Vela.LanguageServer/Vela.LanguageServer.csproj \
+            --configuration Release \
+            --runtime linux-x64 \
+            --self-contained true \
+            -p:PublishAot=true \
+            -p:StripSymbols=true \
+            -p:Version="$VERSION" \
+            --output "$PUBLISH"
 
       - name: Stage installed compiler runtime
         shell: bash

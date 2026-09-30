@@ -1,16 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Vela.LanguageServer;
 
 return await ProgramEntry.RunAsync(args);
 
 internal static class ProgramEntry
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false,
-    };
-
     public static async Task<int> RunAsync(string[] arguments)
     {
         if (arguments.Contains("--stdio", StringComparer.Ordinal))
@@ -46,7 +41,12 @@ internal static class ProgramEntry
 
         var compilation = VelaWorkspace.CompileFile(filePath);
         var reports = VelaWorkspace.BuildDiagnosticReports(compilation);
-        Console.WriteLine(JsonSerializer.Serialize(reports, JsonOptions));
+        Console.WriteLine(JsonSerializer.Serialize(reports, CheckFileJsonContext.Default.IReadOnlyListDiagnosticReport));
         return 0;
     }
 }
+
+/// <summary>Source-generated serialization for <c>--check-file</c>, so the server publishes with Native AOT.</summary>
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(IReadOnlyList<DiagnosticReport>))]
+internal sealed partial class CheckFileJsonContext : JsonSerializerContext;

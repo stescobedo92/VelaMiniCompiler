@@ -16,10 +16,13 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 compiler_path="$publish_directory/vela"
-if [[ ! -x "$compiler_path" ]]; then
-  echo "Expected executable '$compiler_path' was not found." >&2
-  exit 1
-fi
+language_server_path="$publish_directory/vela-lsp"
+for executable in "$compiler_path" "$language_server_path"; do
+  if [[ ! -x "$executable" ]]; then
+    echo "Expected executable '$executable' was not found." >&2
+    exit 1
+  fi
+done
 if [[ ! -f "$publish_directory/runtime/Vela.Runtime.csproj" || ! -f "$publish_directory/global.json" ]]; then
   echo "The staged compiler runtime support files are incomplete." >&2
   exit 1
@@ -30,9 +33,11 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 install -d "$stage/usr/local/lib/vela" "$stage/usr/local/bin"
 install -m 0755 "$compiler_path" "$stage/usr/local/lib/vela/vela"
+install -m 0755 "$language_server_path" "$stage/usr/local/lib/vela/vela-lsp"
 cp -R "$publish_directory/runtime" "$stage/usr/local/lib/vela/runtime"
 install -m 0644 "$publish_directory/global.json" "$stage/usr/local/lib/vela/global.json"
 ln -s ../lib/vela/vela "$stage/usr/local/bin/vela"
+ln -s ../lib/vela/vela-lsp "$stage/usr/local/bin/vela-lsp"
 
 repository="$GITHUB_REPOSITORY"
 if [[ -z "$repository" ]]; then

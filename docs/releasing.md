@@ -67,8 +67,9 @@ The Windows setup executable is a WiX Burn graphical wizard. It installs the
 MSI per-machine, requests elevation, supports repair/uninstall, and updates the
 machine `PATH`. The MSI remains suitable for enterprise deployment tools.
 
-The macOS installer stores the binary at `/usr/local/lib/vela/vela` and creates
-`/usr/local/bin/vela`. DEB and RPM packages use that same layout. Installers and
+The macOS installer stores the binaries at `/usr/local/lib/vela/vela` and
+`/usr/local/lib/vela/vela-lsp` and creates `/usr/local/bin/vela` and
+`/usr/local/bin/vela-lsp`. DEB and RPM packages use that same layout. Installers and
 portable archives include `runtime/` plus `global.json`; this support project is
 what lets an installed compiler lower and publish programs outside the Vela
 repository. The bare standalone binary is supplied for inspection, while the
@@ -163,10 +164,11 @@ sudo installer -pkg vela-0.2.0-macos-arm64.pkg -target /
 vela --help
 ```
 
-The installer creates the global `/usr/local/bin/vela` link. Uninstall with:
+The installer creates the global `/usr/local/bin/vela` and `/usr/local/bin/vela-lsp`
+links. Uninstall with:
 
 ```bash
-sudo rm -f /usr/local/bin/vela
+sudo rm -f /usr/local/bin/vela /usr/local/bin/vela-lsp
 sudo rm -rf /usr/local/lib/vela
 ```
 

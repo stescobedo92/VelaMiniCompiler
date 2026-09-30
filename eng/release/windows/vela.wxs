@@ -27,6 +27,9 @@
                          System="yes"
                          Permanent="no" />
           </Component>
+          <Component Id="VelaLanguageServerComponent" Guid="*" Win64="yes">
+            <File Id="VelaLanguageServer" Source="$(var.SourceDir)\vela-lsp.exe" KeyPath="yes" />
+          </Component>
           <Directory Id="RUNTIMEFOLDER" Name="runtime" />
           <Component Id="VelaSdkPinComponent" Guid="*" Win64="yes">
             <File Id="VelaSdkPin" Source="$(var.SourceDir)\global.json" KeyPath="yes" />
@@ -37,6 +40,7 @@
 
     <Feature Id="VelaCompiler" Title="Vela Compiler" Level="1">
       <ComponentRef Id="VelaCompilerComponent" />
+      <ComponentRef Id="VelaLanguageServerComponent" />
       <ComponentRef Id="VelaSdkPinComponent" />
       <ComponentGroupRef Id="VelaRuntimeComponents" />
     </Feature>

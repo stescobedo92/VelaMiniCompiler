@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes a local Native AOT `vela` compiler and installs a symlink into ~/.local/bin.
+# Publishes the local Native AOT `vela` compiler and `vela-lsp` language server and symlinks them into ~/.local/bin.
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,17 +33,29 @@ dotnet publish "$repository_root/src/Vela.Cli/Vela.Cli.csproj" \
   --output "$publish_directory" \
   --nologo
 
+echo "Publishing vela-lsp to $publish_directory ($rid)..."
+dotnet publish "$repository_root/src/Vela.LanguageServer/Vela.LanguageServer.csproj" \
+  --configuration Release \
+  --runtime "$rid" \
+  --self-contained true \
+  -p:PublishAot=true \
+  -p:InvariantGlobalization=true \
+  --output "$publish_directory" \
+  --nologo
+
 pwsh -File "$repository_root/eng/release/stage-runtime.ps1" -PublishDirectory "$publish_directory"
 
 if [[ -f "$publish_directory/Vela.Cli" && ! -f "$publish_directory/vela" ]]; then
   mv "$publish_directory/Vela.Cli" "$publish_directory/vela"
 fi
 
-chmod +x "$publish_directory/vela"
+chmod +x "$publish_directory/vela" "$publish_directory/vela-lsp"
 ln -sfn "$publish_directory/vela" "$bin_link_dir/vela"
+ln -sfn "$publish_directory/vela-lsp" "$bin_link_dir/vela-lsp"
 
 echo
 echo "Installed: $publish_directory/vela"
 echo "Symlink:   $bin_link_dir/vela"
+echo "Language server: $bin_link_dir/vela-lsp (configure your editor to run 'vela-lsp --stdio')"
 echo "Ensure $bin_link_dir is on your PATH, then run:"
 echo "  vela --help"

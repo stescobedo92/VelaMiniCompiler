@@ -112,13 +112,10 @@ The default source is `https://packages.vela.dev/v3/index.json`.
 
 ## Editor support
 
-`vela-lsp` is a Language Server Protocol server for Vela. The installers do not
-include it yet; publish it from a clone and point your editor at
-`vela-lsp --stdio` for `.vela` files:
-
-```text
-dotnet publish src/Vela.LanguageServer -c Release -o artifacts/vela-lsp
-```
+`vela-lsp` is a Language Server Protocol server for Vela. The installers, the
+portable archives, and `eng/install-local.ps1` / `eng/install-local.sh` put it
+next to `vela` (as a Native AOT binary) and on the `PATH`; point your editor at
+`vela-lsp --stdio` for `.vela` files.
 
 `vela-lsp --check-file <path>` prints a file's diagnostics as JSON instead.
 

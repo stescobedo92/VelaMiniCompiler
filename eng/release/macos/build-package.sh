@@ -17,10 +17,13 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 compiler_path="$publish_directory/vela"
-if [[ ! -x "$compiler_path" ]]; then
-  echo "Expected executable '$compiler_path' was not found." >&2
-  exit 1
-fi
+language_server_path="$publish_directory/vela-lsp"
+for executable in "$compiler_path" "$language_server_path"; do
+  if [[ ! -x "$executable" ]]; then
+    echo "Expected executable '$executable' was not found." >&2
+    exit 1
+  fi
+done
 if [[ ! -f "$publish_directory/runtime/Vela.Runtime.csproj" || ! -f "$publish_directory/global.json" ]]; then
   echo "The staged compiler runtime support files are incomplete." >&2
   exit 1
@@ -32,6 +35,7 @@ trap 'rm -rf "$root" "$scripts"' EXIT
 
 install -d "$root/usr/local/lib/vela" "$root/usr/local/bin"
 install -m 0755 "$compiler_path" "$root/usr/local/lib/vela/vela"
+install -m 0755 "$language_server_path" "$root/usr/local/lib/vela/vela-lsp"
 cp -R "$publish_directory/runtime" "$root/usr/local/lib/vela/runtime"
 install -m 0644 "$publish_directory/global.json" "$root/usr/local/lib/vela/global.json"
 
@@ -39,6 +43,7 @@ cat > "$scripts/postinstall" <<'SCRIPT'
 #!/bin/sh
 set -eu
 ln -sfn ../lib/vela/vela /usr/local/bin/vela
+ln -sfn ../lib/vela/vela-lsp /usr/local/bin/vela-lsp
 SCRIPT
 chmod 0755 "$scripts/postinstall"
 

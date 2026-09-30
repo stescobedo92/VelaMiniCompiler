@@ -3,6 +3,8 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>vela-lsp</AssemblyName>
     <RootNamespace>Vela.LanguageServer</RootNamespace>
+    <!-- Installers ship vela-lsp as a Native AOT binary next to vela; the analyzers keep it trim- and AOT-safe. -->
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>

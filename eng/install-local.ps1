@@ -1,4 +1,4 @@
-# Publishes a local Native AOT `vela` compiler and adds it to the current user's PATH.
+# Publishes the local Native AOT `vela` compiler and `vela-lsp` language server and adds them to the user's PATH.
 # Usage (from repo root):
 #   pwsh -File eng/install-local.ps1
 #   pwsh -File eng/install-local.ps1 -Prefix "$env:LOCALAPPDATA\Vela"
@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $cliProject = Join-Path $repositoryRoot 'src\Vela.Cli\Vela.Cli.csproj'
+$languageServerProject = Join-Path $repositoryRoot 'src\Vela.LanguageServer\Vela.LanguageServer.csproj'
 $publishDirectory = Join-Path $Prefix 'bin'
 
 if (-not (Test-Path -LiteralPath $cliProject -PathType Leaf)) {
@@ -32,6 +33,19 @@ dotnet publish $cliProject `
     --nologo
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
+}
+
+Write-Host "Publishing vela-lsp to $publishDirectory ($RuntimeIdentifier)..."
+dotnet publish $languageServerProject `
+    --configuration Release `
+    --runtime $RuntimeIdentifier `
+    --self-contained true `
+    "-p:PublishAot=true" `
+    "-p:InvariantGlobalization=true" `
+    --output $publishDirectory `
+    --nologo
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet publish of vela-lsp failed with exit code $LASTEXITCODE."
 }
 
 $stageScript = Join-Path $repositoryRoot 'eng\release\stage-runtime.ps1'
@@ -66,6 +80,7 @@ if ($pathParts -notcontains $publishDirectory) {
 $env:Path = "$publishDirectory;$env:Path"
 Write-Host ""
 Write-Host "Installed: $velaExe"
+Write-Host "Language server: $(Join-Path $publishDirectory 'vela-lsp.exe') (configure your editor to run 'vela-lsp --stdio')"
 Write-Host "Open a new terminal (or use this session) and run:"
 Write-Host "  vela --help"
 Write-Host "  vela run examples/ui-components.vela"
