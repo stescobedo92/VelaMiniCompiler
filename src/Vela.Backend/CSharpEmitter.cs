@@ -529,7 +529,7 @@ internal sealed partial class CSharpEmitter
         return token.Kind switch
         {
             TokenKind.IntegerLiteral => EmitIntegerLiteral(literal),
-            TokenKind.FloatLiteral => new ExpressionResult(VelaType.Double, $"{token.Text}d"),
+            TokenKind.FloatLiteral => EmitRealLiteral(token),
             TokenKind.StringLiteral => new ExpressionResult(VelaType.Text, QuoteString((string?)token.Value ?? string.Empty)),
             TokenKind.TrueKeyword => new ExpressionResult(VelaType.Bool, "true"),
             TokenKind.FalseKeyword => new ExpressionResult(VelaType.Bool, "false"),
@@ -541,13 +541,41 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitIntegerLiteral(LiteralExpressionSyntax literal)
     {
         var token = literal.LiteralToken;
-        if (token.Value is not long value || value > int.MaxValue)
+        var value = token.Value is long parsed ? parsed : 0L;
+        switch (token.Text[^1])
         {
-            Report("VEL3008", token.Span, "Integer literal is outside the Int range.", "Use an explicit Long, UInt, Decimal, Float, or Double conversion.");
+            case 'L' or 'l':
+                return new ExpressionResult(VelaType.Long, value.ToString(CultureInfo.InvariantCulture) + "L");
+            case 'U' or 'u':
+                if (value > uint.MaxValue)
+                {
+                    Report("VEL3008", token.Span, "Integer literal is outside the UInt range.", "Use an 'L' suffix for a Long literal.");
+                    value = 0;
+                }
+
+                return new ExpressionResult(VelaType.UInt, value.ToString(CultureInfo.InvariantCulture) + "U");
+        }
+
+        if (value > int.MaxValue)
+        {
+            Report("VEL3008", token.Span, "Integer literal is outside the Int range.", $"Add an 'L' suffix for a Long literal, for example {token.Text}L.");
             return new ExpressionResult(VelaType.Int, "0");
         }
 
         return IntConstantResult((int)value);
+    }
+
+    /// <summary>Emits a real literal in C# syntax: separators removed, the Vela suffix kept (C# uses the same f, d, m).</summary>
+    private static ExpressionResult EmitRealLiteral(SyntaxToken token)
+    {
+        var text = token.Text.Contains('_', StringComparison.Ordinal) ? token.Text.Replace("_", string.Empty, StringComparison.Ordinal) : token.Text;
+        return text[^1] switch
+        {
+            'f' or 'F' => new ExpressionResult(VelaType.Float, text),
+            'm' or 'M' => new ExpressionResult(VelaType.Decimal, text),
+            'd' or 'D' => new ExpressionResult(VelaType.Double, text),
+            _ => new ExpressionResult(VelaType.Double, text + "d")
+        };
     }
 
     /// <summary>Creates a folded Int constant; negative values are parenthesized so they compose safely.</summary>
@@ -741,6 +769,14 @@ internal sealed partial class CSharpEmitter
         if (unary.OperatorToken.Kind == TokenKind.Minus && operand.IntConstant is int constant && constant != int.MinValue)
         {
             return IntConstantResult(-constant);
+        }
+
+        if (unary.OperatorToken.Kind == TokenKind.Minus
+            && unary.Operand is LiteralExpressionSyntax
+            && operand.Type.Name is "Long" or "Float" or "Double" or "Decimal")
+        {
+            // A literal is at most the type's maximum, so its negation is always representable and finite.
+            return new ExpressionResult(operand.Type, $"(-{operand.Code})");
         }
 
         if (unary.OperatorToken.Kind == TokenKind.Bang)

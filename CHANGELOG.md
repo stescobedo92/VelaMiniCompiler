@@ -11,6 +11,10 @@
   overflows; division by zero raises `VelaArithmeticException`) and compound
   assignment statements `+=`, `-=`, `*=`, `/=`, `%=` on variables, fields, and
   indexed elements. A target with side effects is evaluated exactly once.
+- Numeric literals: hexadecimal `0xFF` and binary `0b1010` integers, `_` digit
+  separators (`1_000_000`), exponents (`2.5e-3`), and suffixes `L` (Long), `U`
+  (UInt), `f` (Float), `d` (Double), and `m` (Decimal). Out-of-range Int literals
+  suggest the `L` suffix.
 - Incremental builds. `vela run` and `vela build` reuse a stable workspace per
   program/output (under the system temp directory's `vela` folder), rewrite only
   changed generated files, and skip the .NET SDK entirely when the generated code,

@@ -91,6 +91,41 @@ public sealed class LanguageFeatureTests
         Assert.Equal(["3", "index-evaluated", "42", "Vela", "36", "42", "2", "-2", "2", "1.5"], lines);
     }
 
+    [Fact]
+    public async Task NumericLiteralsCarryTheirTypes()
+    {
+        var lines = await RunAsync("""
+            fn main() -> Void {
+                let mask: Int = 0xFF;
+                let flags: Int = 0b1010;
+                let population: Long = 8_100_000_000L;
+                let limit: UInt = 4_000_000_000u;
+                let tiny: Double = 2.5e-3;
+                let ratio: Float = 0.5f;
+                let price: Decimal = 19.99m;
+                let offset: Long = -40L;
+                print(mask + flags);
+                print(population + offset);
+                print(limit);
+                print(tiny * 1_000.0);
+                print(ratio * 4.0f);
+                print(price * 3);
+            }
+            """);
+
+        Assert.Equal(["265", "8099999960", "4000000000", "2.5", "2", "59.97"], lines);
+    }
+
+    [Theory]
+    [InlineData("let big: Int = 3000000000;", "Add an 'L' suffix for a Long literal, for example 3000000000L.")]
+    [InlineData("let big: UInt = 5_000_000_000u;", "Use an 'L' suffix for a Long literal.")]
+    public void OutOfRangeIntegerLiteralsSuggestASuffix(string statement, string help)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"fn main() -> Void {{ {statement} }}", "literal.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == "VEL3008" && diagnostic.Help == help);
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]

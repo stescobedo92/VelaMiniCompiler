@@ -247,42 +247,223 @@ public sealed class VelaLexer
         _ => (TokenKind.Identifier, null)
     };
 
+    /// <summary>
+    /// Scans decimal, hexadecimal (<c>0x</c>) and binary (<c>0b</c>) integers, reals with an optional fraction
+    /// and exponent, '_' digit separators, and the suffixes L and U (integers) or f, d and m (reals). The token
+    /// text keeps the source spelling; the value is parsed from a separator-free copy on the stack.
+    /// </summary>
     private void ScanNumber(int start)
     {
-        while (_position < _source.Length && char.IsAsciiDigit(Current))
+        if (Current == '0' && Peek(1) is 'x' or 'X' or 'b' or 'B')
         {
-            _position++;
-        }
-
-        var isFloat = _position < _source.Length && Current == '.' && char.IsAsciiDigit(Peek(1));
-        if (isFloat)
-        {
-            _position++;
-            while (_position < _source.Length && char.IsAsciiDigit(Current))
-            {
-                _position++;
-            }
-        }
-
-        var spelling = _source.Text.AsSpan(start, _position - start);
-        var span = TextSpan.FromBounds(start, _position);
-        if (isFloat)
-        {
-            if (!double.TryParse(spelling, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var floatingValue))
-            {
-                _diagnostics.ReportError("L006", span, "Floating-point literal is outside the supported range.");
-            }
-
-            _tokens.Add(new SyntaxToken(TokenKind.FloatLiteral, span, spelling.ToString(), floatingValue));
+            ScanRadixInteger(start, isHex: Peek(1) is 'x' or 'X');
             return;
         }
 
-        if (!long.TryParse(spelling, NumberStyles.None, CultureInfo.InvariantCulture, out var integerValue))
+        var validSeparators = ScanDigits(Radix.Decimal);
+        var isReal = false;
+        if (_position < _source.Length && Current == '.' && char.IsAsciiDigit(Peek(1)))
         {
-            _diagnostics.ReportError("L007", span, "Integer literal is outside the supported range.");
+            isReal = true;
+            _position++;
+            validSeparators &= ScanDigits(Radix.Decimal);
         }
 
-        _tokens.Add(new SyntaxToken(TokenKind.IntegerLiteral, span, spelling.ToString(), BoxInteger(integerValue)));
+        if (_position < _source.Length && Current is 'e' or 'E'
+            && (char.IsAsciiDigit(Peek(1)) || (Peek(1) is '+' or '-' && char.IsAsciiDigit(Peek(2)))))
+        {
+            isReal = true;
+            _position += Peek(1) is '+' or '-' ? 2 : 1;
+            validSeparators &= ScanDigits(Radix.Decimal);
+        }
+
+        var digitsEnd = _position;
+        var suffix = ScanSuffix();
+        var span = TextSpan.FromBounds(start, _position);
+        ReportInvalidSeparators(validSeparators, span);
+
+        if (suffix is 'f' or 'F' or 'd' or 'D' or 'm' or 'M')
+        {
+            isReal = true;
+        }
+        else if (isReal && suffix != '\0')
+        {
+            ReportIntegerSuffixOnReal(suffix, span);
+        }
+
+        var digits = _source.Text.AsSpan(start, digitsEnd - start);
+        if (isReal)
+        {
+            _tokens.Add(new SyntaxToken(TokenKind.FloatLiteral, span, Slice(start), ParseReal(digits, suffix, span)));
+            return;
+        }
+
+        var valid = TryParseInteger(digits, NumberStyles.None, out var integerValue);
+        AddInteger(start, span, valid, integerValue);
+    }
+
+    private void ReportIntegerSuffixOnReal(char suffix, TextSpan span) =>
+        _diagnostics.ReportError("L010", span, $"The suffix '{suffix}' applies only to integer literals.", "Use f, d, or m for Float, Double, or Decimal literals.");
+
+    private void ScanRadixInteger(int start, bool isHex)
+    {
+        _position += 2;
+        var digitsStart = _position;
+        var validSeparators = isHex
+            ? ScanDigits(Radix.Hexadecimal)
+            : ScanDigits(Radix.Binary);
+        var digitsEnd = _position;
+        _ = ScanSuffix(integerOnly: true);
+        var span = TextSpan.FromBounds(start, _position);
+        ReportInvalidSeparators(validSeparators && digitsEnd > digitsStart, span);
+
+        var digits = _source.Text.AsSpan(digitsStart, digitsEnd - digitsStart);
+        var style = isHex ? NumberStyles.AllowHexSpecifier : NumberStyles.AllowBinarySpecifier;
+        ulong integerValue = 0;
+        var valid = digits.Length > 0 && TryParseInteger(digits, style, out integerValue);
+        AddInteger(start, span, valid, integerValue);
+    }
+
+    private void AddInteger(int start, TextSpan span, bool valid, ulong value)
+    {
+        if (!valid || value > long.MaxValue)
+        {
+            _diagnostics.ReportError("L007", span, "Integer literal is outside the supported range.", "Integer literals must fit in a Long (at most 9223372036854775807).");
+            value = 0;
+        }
+
+        _tokens.Add(new SyntaxToken(TokenKind.IntegerLiteral, span, Slice(start), BoxInteger((long)value)));
+    }
+
+    // Literals rarely contain '_': the separator-free copy lives in a separate frame so the common path
+    // parses the source span directly without a zero-initialized stack buffer.
+    private static bool TryParseInteger(ReadOnlySpan<char> digits, NumberStyles style, out ulong value) =>
+        digits.Contains('_')
+            ? TryParseIntegerWithSeparators(digits, style, out value)
+            : ulong.TryParse(digits, style, CultureInfo.InvariantCulture, out value);
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool TryParseIntegerWithSeparators(ReadOnlySpan<char> digits, NumberStyles style, out ulong value)
+    {
+        Span<char> buffer = stackalloc char[128];
+        var cleaned = RemoveSeparators(digits, buffer);
+        value = 0;
+        return cleaned.Length > 0 && ulong.TryParse(cleaned, style, CultureInfo.InvariantCulture, out value);
+    }
+
+    private object ParseReal(ReadOnlySpan<char> digits, char suffix, TextSpan span)
+    {
+        var value = digits.Contains('_') ? ParseRealWithSeparators(digits, suffix) : ParseRealValue(digits, suffix);
+        if (value is null)
+        {
+            _diagnostics.ReportError("L006", span, "Floating-point literal is outside the supported range.");
+            return 0d;
+        }
+
+        return value;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static object? ParseRealWithSeparators(ReadOnlySpan<char> digits, char suffix)
+    {
+        Span<char> buffer = stackalloc char[128];
+        var cleaned = RemoveSeparators(digits, buffer);
+        return cleaned.IsEmpty ? null : ParseRealValue(cleaned, suffix);
+    }
+
+    private static object? ParseRealValue(ReadOnlySpan<char> digits, char suffix)
+    {
+        const NumberStyles Style = NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
+        return suffix switch
+        {
+            'm' or 'M' => decimal.TryParse(digits, Style, CultureInfo.InvariantCulture, out var decimalValue) ? decimalValue : null,
+            'f' or 'F' => float.TryParse(digits, Style, CultureInfo.InvariantCulture, out var floatValue) && float.IsFinite(floatValue) ? floatValue : null,
+            // TryParse succeeds with infinity for values beyond double's range, so finiteness is checked explicitly.
+            _ => double.TryParse(digits, Style, CultureInfo.InvariantCulture, out var doubleValue) && double.IsFinite(doubleValue) ? doubleValue : null
+        };
+    }
+
+    /// <summary>Consumes digits of <paramref name="radix"/> and '_' separators; returns false for a misplaced '_'.</summary>
+    private bool ScanDigits(Radix radix)
+    {
+        var valid = true;
+        var previousWasDigit = _position > 0 && IsDigit(_source[_position - 1], radix);
+        while (_position < _source.Length)
+        {
+            var character = Current;
+            if (IsDigit(character, radix))
+            {
+                previousWasDigit = true;
+            }
+            else if (character == '_')
+            {
+                valid &= previousWasDigit && _position + 1 < _source.Length && (IsDigit(Peek(1), radix) || Peek(1) == '_');
+                previousWasDigit = false;
+            }
+            else
+            {
+                break;
+            }
+
+            _position++;
+        }
+
+        return valid && (_position == 0 || _source[_position - 1] != '_');
+    }
+
+    /// <summary>Consumes a literal suffix only when it is not the start of a longer word.</summary>
+    private char ScanSuffix(bool integerOnly = false)
+    {
+        if (_position >= _source.Length)
+        {
+            return '\0';
+        }
+
+        var candidate = Current;
+        var isSuffix = integerOnly
+            ? candidate is 'L' or 'l' or 'U' or 'u'
+            : candidate is 'L' or 'l' or 'U' or 'u' or 'f' or 'F' or 'd' or 'D' or 'm' or 'M';
+        var next = Peek(1);
+        if (!isSuffix || char.IsLetterOrDigit(next) || next == '_')
+        {
+            return '\0';
+        }
+
+        _position++;
+        return candidate;
+    }
+
+    private void ReportInvalidSeparators(bool valid, TextSpan span)
+    {
+        if (!valid)
+        {
+            _diagnostics.ReportError("L010", span, "Malformed numeric literal.", "Separate digits with single '_' characters between digits, for example 1_000_000 or 0xFF_FF.");
+        }
+    }
+
+    private static ReadOnlySpan<char> RemoveSeparators(ReadOnlySpan<char> spelling, Span<char> buffer)
+    {
+        if (!spelling.Contains('_'))
+        {
+            return spelling;
+        }
+
+        var length = 0;
+        foreach (var character in spelling)
+        {
+            if (character != '_')
+            {
+                if (length == buffer.Length)
+                {
+                    // Longer than any representable literal: an empty span fails parsing and reports out of range.
+                    return [];
+                }
+
+                buffer[length++] = character;
+            }
+        }
+
+        return buffer[..length];
     }
 
     private void ScanString(int start)
@@ -429,6 +610,20 @@ public sealed class VelaLexer
         || (Current == '/' && Peek(1) is '/' or '*');
 
     private static bool IsLineBreakStart(char character) => character is '\r' or '\n';
+
+    private static bool IsDigit(char character, Radix radix) => radix switch
+    {
+        Radix.Hexadecimal => char.IsAsciiHexDigit(character),
+        Radix.Binary => character is '0' or '1',
+        _ => char.IsAsciiDigit(character)
+    };
+
+    private enum Radix
+    {
+        Decimal,
+        Hexadecimal,
+        Binary
+    }
 
     private static object BoxInteger(long value) => value is >= 0 and < SmallIntegerCacheSize
         ? SmallIntegers[value]
