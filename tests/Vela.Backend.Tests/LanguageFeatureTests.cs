@@ -126,6 +126,74 @@ public sealed class LanguageFeatureTests
         Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == "VEL3008" && diagnostic.Help == help);
     }
 
+    [Fact]
+    public async Task RangeLoopsCountWithoutAllocatingOrOverflowing()
+    {
+        var lines = await RunAsync("""
+            fn bound(label: Text, value: Int) -> Int {
+                print(label);
+                return value;
+            }
+
+            fn main() -> Void {
+                var total: Int = 0;
+                for i in bound("start", 0)..bound("end", 5) {
+                    if i == 2 {
+                        continue;
+                    }
+
+                    total += i;
+                }
+
+                print(total);
+                var countdown: Int = 0;
+                for i in 10..=0 step -5 {
+                    countdown = countdown * 100 + i;
+                }
+
+                print(countdown);
+                var edge: Long = 0L;
+                for i in 2147483645..=2147483647 {
+                    edge += Long(i);
+                }
+
+                print(edge);
+                var big: Long = 0L;
+                for i in 0L..9_000_000_000L step 3_000_000_000L {
+                    big += i;
+                }
+
+                print(big);
+                for i in 3..3 {
+                    print("never");
+                }
+            }
+            """);
+
+        Assert.Equal(["start", "end", "8", "100500", "6442450938", "9000000000"], lines);
+    }
+
+    [Theory]
+    [InlineData("let r = 0..3;", "A range is only valid as the collection of a for loop.")]
+    [InlineData("for i in 0.0..3.0 { }", "Range bounds and steps must be Int or Long, but found Double.")]
+    [InlineData("for i in 0..3 step 0 { }", "A range step cannot be zero.")]
+    public void InvalidRangesReportDiagnostics(string statement, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"fn main() -> Void {{ {statement} }}", "range.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Message == message);
+    }
+
+    [Fact]
+    public void ExclusiveUnitStepRangesUseTheCanonicalCSharpLoop()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { for i in 0..10 { print(i); } }", "range.vela"));
+
+        Assert.False(compilation.HasErrors);
+        Assert.Contains("for (int __velaRangeValue0 = __velaRangeStart0; __velaRangeValue0 < __velaRangeEnd0; __velaRangeValue0++)", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("VelaRange.Count", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]

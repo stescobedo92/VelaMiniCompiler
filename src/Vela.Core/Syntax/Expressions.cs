@@ -126,6 +126,23 @@ public sealed record ListExpressionSyntax(
     public override TextSpan Span => TextSpan.FromBounds(LeftBracket.Span.Start, RightBracket.Span.End);
 }
 
+/// <summary>
+/// An integer range such as <c>0..n</c> (end excluded) or <c>1..=n step 2</c> (end included). Ranges are
+/// iteration headers: they are valid only as the collection of a <c>for</c> loop.
+/// </summary>
+public sealed record RangeExpressionSyntax(
+    ExpressionSyntax Start,
+    SyntaxToken OperatorToken,
+    ExpressionSyntax End,
+    SyntaxToken? StepKeyword,
+    ExpressionSyntax? Step) : ExpressionSyntax
+{
+    /// <summary>Gets whether the end value is part of the range (<c>..=</c>).</summary>
+    public bool IsInclusive => OperatorToken.Kind == TokenKind.DotDotEquals;
+
+    public override TextSpan Span => TextSpan.FromBounds(Start.Span.Start, (Step ?? End).Span.End);
+}
+
 /// <summary>Represents an anonymous function value such as <c>fn() -&gt; Void { ... }</c>.</summary>
 public sealed record LambdaExpressionSyntax(
     SyntaxToken FnKeyword,

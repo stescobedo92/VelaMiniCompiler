@@ -81,6 +81,7 @@ internal sealed partial class CSharpEmitter
     private int _callArgumentIdentifier;
     private int _callbackIdentifier;
     private int _compoundIdentifier;
+    private int _rangeIdentifier;
     private bool _isEmittingAsyncFunction;
 
     /// <summary>Gets whether the compiled program imports the desktop GUI module.</summary>
@@ -434,6 +435,7 @@ internal sealed partial class CSharpEmitter
             CallExpressionSyntax call => EmitCall(call, scope),
             ListExpressionSyntax list => EmitList(list, scope),
             LambdaExpressionSyntax lambda => EmitLambda(lambda, scope),
+            RangeExpressionSyntax range => ReportRangeOutsideFor(range),
             _ => UnsupportedExpression(expression)
         };
     }
@@ -1593,6 +1595,12 @@ internal sealed partial class CSharpEmitter
 
     private string NextCallArgumentTemporary() => "__velaCallArg" + (_callArgumentIdentifier++).ToString(CultureInfo.InvariantCulture);
 
+
+    private ExpressionResult ReportRangeOutsideFor(RangeExpressionSyntax range)
+    {
+        Report("VEL3032", range.Span, "A range is only valid as the collection of a for loop.", "Write 'for value in start..end { ... }'.");
+        return new ExpressionResult(VelaType.Unknown, "default");
+    }
 
     private ExpressionResult UnsupportedExpression(ExpressionSyntax expression)
     {

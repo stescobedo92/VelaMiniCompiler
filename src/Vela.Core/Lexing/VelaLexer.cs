@@ -571,6 +571,8 @@ public sealed class VelaLexer
             ':' => (TokenKind.Colon, ":"),
             ',' => (TokenKind.Comma, ","),
             ';' => (TokenKind.Semicolon, ";"),
+            '.' when Peek(1) == '.' && Peek(2) == '=' => (TokenKind.DotDotEquals, "..="),
+            '.' when Peek(1) == '.' => (TokenKind.DotDot, ".."),
             '.' => (TokenKind.Dot, "."),
             '?' => (TokenKind.Question, "?"),
             '@' => (TokenKind.At, "@"),

@@ -72,6 +72,8 @@ public enum TokenKind
     Comma,
     Semicolon,
     Dot,
+    DotDot,
+    DotDotEquals,
     Question,
     At,
     LeftParen,

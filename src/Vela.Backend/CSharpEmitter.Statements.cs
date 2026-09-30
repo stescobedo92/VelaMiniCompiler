@@ -510,6 +510,12 @@ internal sealed partial class CSharpEmitter
 
     private void EmitFor(ForStatementSyntax loop, Scope scope, VelaType returnType)
     {
+        if (loop.Collection is RangeExpressionSyntax range)
+        {
+            EmitRangeFor(loop, range, scope, returnType);
+            return;
+        }
+
         var collection = EmitExpression(loop.Collection, scope);
         var elementType = GetIterationElementType(collection.Type, loop.Collection.Span);
         var loopScope = new Scope(scope);
@@ -529,6 +535,92 @@ internal sealed partial class CSharpEmitter
         }
         _writer.Unindent();
         _writer.WriteLine("}");
+    }
+
+    /// <summary>
+    /// Lowers a range loop to a plain counted C# loop with no allocation. Start, end and step are evaluated once,
+    /// in that order. An exclusive range with the default step uses the JIT's preferred shape
+    /// (<c>for (i = start; i &lt; end; i++)</c>), which cannot overflow because <c>i &lt; end</c>; every other range
+    /// iterates an unsigned counter up to <see cref="Vela.Runtime.VelaRange.Count"/>.
+    /// </summary>
+    private void EmitRangeFor(ForStatementSyntax loop, RangeExpressionSyntax range, Scope scope, VelaType returnType)
+    {
+        var start = EmitExpression(range.Start, scope);
+        var end = EmitExpression(range.End, scope);
+        var step = range.Step is null ? null : EmitExpression(range.Step, scope);
+        RequireRangeBound(start, range.Start);
+        RequireRangeBound(end, range.End);
+        if (step is not null)
+        {
+            RequireRangeBound(step, range.Step!);
+            if (step.IntConstant == 0)
+            {
+                Report("VEL3032", range.Step!.Span, "A range step cannot be zero.", "Use a positive step to count up or a negative step to count down.");
+            }
+        }
+
+        var elementType = start.Type.IsSameAs(VelaType.Long) || end.Type.IsSameAs(VelaType.Long) || step?.Type.IsSameAs(VelaType.Long) == true
+            ? VelaType.Long
+            : VelaType.Int;
+        var elementCSharp = CSharpType(elementType);
+        var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
+        var endName = "__velaRangeEnd" + identifier;
+        var loopScope = new Scope(scope);
+        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span);
+        var variable = EscapeIdentifier(loop.Identifier.Text);
+
+        if (step is null && !range.IsInclusive)
+        {
+            var cursor = "__velaRangeValue" + identifier;
+            var firstName = "__velaRangeStart" + identifier;
+            _writer.WriteLine($"{elementCSharp} {firstName} = {CoerceCode(elementType, start, range.Start)};");
+            _writer.WriteLine($"{elementCSharp} {endName} = {CoerceCode(elementType, end, range.End)};");
+            _writer.WriteLine($"for ({elementCSharp} {cursor} = {firstName}; {cursor} < {endName}; {cursor}++)");
+            _writer.WriteLine("{");
+            _writer.Indent();
+
+            // A fresh binding per iteration, so lambdas capture the value of their own iteration.
+            _writer.WriteLine($"{elementCSharp} {variable} = {cursor};");
+        }
+        else
+        {
+            var startName = "__velaRangeStart" + identifier;
+            var stepName = "__velaRangeStep" + identifier;
+            var countName = "__velaRangeCount" + identifier;
+            var indexName = "__velaRangeIndex" + identifier;
+            _writer.WriteLine($"long {startName} = {CoerceCode(VelaType.Long, start, range.Start)};");
+            _writer.WriteLine($"long {endName} = {CoerceCode(VelaType.Long, end, range.End)};");
+            _writer.WriteLine($"long {stepName} = {(step is null ? "1L" : CoerceCode(VelaType.Long, step, range.Step!))};");
+            _writer.WriteLine($"ulong {countName} = VelaRange.Count({startName}, {endName}, {stepName}, {(range.IsInclusive ? "true" : "false")}, {SourceLocationCode(range)});");
+            _writer.WriteLine($"for (ulong {indexName} = 0; {indexName} < {countName}; {indexName}++)");
+            _writer.WriteLine("{");
+            _writer.Indent();
+
+            // Wrapping arithmetic is exact here: every produced value lies between start and end.
+            var value = $"unchecked({startName} + (long){indexName} * {stepName})";
+            _writer.WriteLine($"{elementCSharp} {variable} = {(elementType.IsSameAs(VelaType.Int) ? $"(int){value}" : value)};");
+        }
+
+        _loopDepth++;
+        try
+        {
+            _ = EmitBlock(loop.Body, loopScope, returnType, isTailBlock: false);
+        }
+        finally
+        {
+            _loopDepth--;
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
+    }
+
+    private void RequireRangeBound(ExpressionResult value, SyntaxNode source)
+    {
+        if (!value.Type.IsUnknown && !value.Type.IsSameAs(VelaType.Int) && !value.Type.IsSameAs(VelaType.Long))
+        {
+            Report("VEL3032", source.Span, $"Range bounds and steps must be Int or Long, but found {value.Type}.", "Convert the value with Int(...) or Long(...).");
+        }
     }
 
     private void EmitWhile(WhileStatementSyntax loop, Scope scope, VelaType returnType)

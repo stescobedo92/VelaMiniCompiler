@@ -1073,7 +1073,32 @@ public sealed class VelaParser
         return new LambdaExpressionSyntax(fn, leftParenthesis, parameters, rightParenthesis, arrow, returnType, body);
     }
 
-    private ExpressionSyntax ParseExpression() => ParseAssignmentExpression();
+    /// <summary>
+    /// Parses an expression. A range (<c>start..end</c>, <c>start..=end</c>, optional <c>step</c>) binds loosest and
+    /// is parsed anywhere so that misuse outside a <c>for</c> header gets a precise semantic diagnostic.
+    /// </summary>
+    private ExpressionSyntax ParseExpression()
+    {
+        var expression = ParseAssignmentExpression();
+        if (Current.Kind is not (TokenKind.DotDot or TokenKind.DotDotEquals))
+        {
+            return expression;
+        }
+
+        var rangeOperator = NextToken();
+        var end = ParseAssignmentExpression();
+        SyntaxToken? stepKeyword = null;
+        ExpressionSyntax? step = null;
+
+        // 'step' is contextual so existing programs can keep using it as a name.
+        if (Current.Kind == TokenKind.Identifier && string.Equals(Current.Text, "step", StringComparison.Ordinal))
+        {
+            stepKeyword = NextToken();
+            step = ParseAssignmentExpression();
+        }
+
+        return new RangeExpressionSyntax(expression, rangeOperator, end, stepKeyword, step);
+    }
 
     private ExpressionSyntax ParseAssignmentExpression()
     {
@@ -1582,6 +1607,8 @@ public sealed class VelaParser
         TokenKind.Comma => "','",
         TokenKind.Semicolon => "';'",
         TokenKind.Dot => "'.'",
+        TokenKind.DotDot => "'..'",
+        TokenKind.DotDotEquals => "'..='",
         TokenKind.Question => "'?'",
         TokenKind.At => "'@'",
         TokenKind.LeftParen => "'('",
