@@ -1644,6 +1644,8 @@ internal sealed partial class CSharpEmitter
                     Report("VEL3023", argument.Name.Span, $"{callableDisplay} has no parameter named '{argument.Name.Text}'.", "Use one of the declared parameter names.");
                     continue;
                 }
+
+                _semantic?.AddReferenceToDeclaration(argument.Name.Span, parameters[parameterIndex].Identifier.Span);
             }
 
             if (values[parameterIndex] is not null)
@@ -1952,6 +1954,7 @@ internal sealed partial class CSharpEmitter
         {
             // Constants see only other constants: an empty scope rejects references to runtime values.
             constant.Value = EvaluateConstantInitializer(constant.Syntax, new Scope(null));
+            SetTopLevelType(constant.Syntax.Identifier.Text, constant.Value.Type);
             return constant.Value;
         }
         finally
@@ -2751,6 +2754,22 @@ internal sealed partial class CSharpEmitter
         if (symbol is not null)
         {
             _semantic?.AddReference(span, symbol);
+        }
+    }
+
+    private void SetTopLevelType(string name, VelaType type)
+    {
+        if (_semantic?.FindTopLevel(name) is { } symbol)
+        {
+            symbol.Type = type;
+        }
+    }
+
+    private void SetMemberType(string container, string name, VelaType type)
+    {
+        if (_semantic?.FindMember(container, name) is { } symbol)
+        {
+            symbol.Type = type;
         }
     }
 

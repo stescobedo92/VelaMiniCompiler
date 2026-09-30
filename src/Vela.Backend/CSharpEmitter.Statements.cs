@@ -98,10 +98,10 @@ internal sealed partial class CSharpEmitter
         switch (statement)
         {
             case LetStatementSyntax let:
-                EmitVariable(let.Identifier.Text, let.Type, let.Initializer, false, scope, let.Span);
+                EmitVariable(let.Identifier.Text, let.Type, let.Initializer, false, scope, let.Identifier.Span);
                 return false;
             case VarStatementSyntax variable:
-                EmitVariable(variable.Identifier.Text, variable.Type, variable.Initializer, true, scope, variable.Span);
+                EmitVariable(variable.Identifier.Text, variable.Type, variable.Initializer, true, scope, variable.Identifier.Span);
                 return false;
             case ConstStatementSyntax constant:
                 EmitLocalConstant(constant, scope);

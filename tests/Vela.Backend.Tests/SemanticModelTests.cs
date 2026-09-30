@@ -54,7 +54,7 @@ public sealed class SemanticModelTests
 
         var total = model.FindSymbol(At("total);"))!;
         Assert.Equal("var total: Int", total.Detail);
-        Assert.Equal(2, model.FindUses(total).Count());
+        Assert.Equal(2, model.FindUses(total).Count);
 
         Assert.Equal(VelaSymbolKind.Constant, model.FindSymbol(At("ORIGIN_X);"))!.Kind);
         Assert.Equal(VelaSymbolKind.Parameter, model.FindSymbol(At("a + b"))!.Kind);
@@ -96,6 +96,35 @@ public sealed class SemanticModelTests
         Assert.DoesNotContain(warnings, static warning => warning.Message.Contains("counter", StringComparison.Ordinal) && warning.Code == "VELW006");
         Assert.DoesNotContain(warnings, static warning => warning.Message.Contains("_ignored", StringComparison.Ordinal));
         Assert.DoesNotContain(warnings, static warning => warning.Message.Contains("'i'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void NamedArgumentsReferenceTheFieldsAndParametersTheyName()
+    {
+        var model = Compile().SemanticModel!;
+
+        // 'x' in 'Point(x: 1, ...)' is a use of the record field, so renaming the field also renames it.
+        var namedField = model.FindReference(At("x: 1"));
+        Assert.NotNull(namedField);
+        Assert.Equal(VelaSymbolKind.Field, namedField.Value.Symbol.Kind);
+        Assert.Equal("Point", namedField.Value.Symbol.Container);
+        Assert.Contains(model.FindUses(namedField.Value.Symbol), span => span.Start == At("x: 1"));
+    }
+
+    [Fact]
+    public void DeclarationsCarryNameSpansAndResolvedTypes()
+    {
+        var model = Compile().SemanticModel!;
+
+        var total = model.FindDeclaration(At("total: Int ="))!;
+        Assert.Equal("total", total.Name);
+        Assert.Equal("total".Length, total.Declaration.Length);
+        Assert.Null(model.FindDeclaration(At("add(point.x")));
+
+        Assert.Equal("Int", model.FindTopLevel("add")!.Type!.Name);
+        Assert.Equal("Int", model.FindTopLevel("ORIGIN_X")!.Type!.Name);
+        Assert.All(model.GetMembers("Point"), static field => Assert.Equal("Int", field.Type!.Name));
+        Assert.Equal(2, model.GetMembers("Point").Count);
     }
 
     private static VelaCompilation Compile()

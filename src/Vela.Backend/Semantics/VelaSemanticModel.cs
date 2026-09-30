@@ -57,7 +57,14 @@ public sealed record VelaSymbol(
     string Detail,
     TextSpan Declaration,
     string? Container = null,
-    TextSpan? Scope = null);
+    TextSpan? Scope = null)
+{
+    /// <summary>
+    /// Gets the type of the symbol: the declared type of a local, parameter, field, or constant, the return type of
+    /// a function or method, or the type itself for a type declaration. Null when it could not be resolved.
+    /// </summary>
+    public VelaType? Type { get; internal set; } = Type;
+}
 
 /// <summary>A use of a symbol at <paramref name="Span"/>.</summary>
 /// <param name="Span">The span of the name at the use site.</param>
@@ -74,6 +81,15 @@ public sealed class VelaSemanticModel
     private readonly Dictionary<string, VelaSymbol> _topLevel = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Container, string Name), VelaSymbol> _members = [];
     private List<VelaSymbolReference> _references = [];
+
+    // Uses whose symbol is known only by its declaration span, e.g. a named argument naming a parameter of a
+    // function that is compiled later. They are resolved once every declaration exists.
+    private List<(TextSpan Use, TextSpan Declaration)>? _pendingReferences;
+
+    // Built by Freeze: declarations sorted by name span, and members grouped by container.
+    private VelaSymbol[] _declarationsByPosition = [];
+    private Dictionary<string, VelaSymbol[]> _membersByContainer = new(StringComparer.Ordinal);
+    private Dictionary<VelaSymbol, List<TextSpan>>? _uses;
     private bool _frozen;
 
     /// <summary>Gets every declared symbol in declaration order.</summary>
@@ -111,15 +127,25 @@ public sealed class VelaSemanticModel
     /// <summary>Returns the symbol whose declared name contains <paramref name="position"/>.</summary>
     public VelaSymbol? FindDeclaration(int position)
     {
-        foreach (var symbol in _declarations)
+        // Name spans do not overlap, so the candidate is the last declaration that starts at or before the position.
+        var low = 0;
+        var high = _declarationsByPosition.Length - 1;
+        VelaSymbol? candidate = null;
+        while (low <= high)
         {
-            if (symbol.Declaration.Start <= position && position < symbol.Declaration.End)
+            var middle = low + ((high - low) / 2);
+            if (_declarationsByPosition[middle].Declaration.Start <= position)
             {
-                return symbol;
+                candidate = _declarationsByPosition[middle];
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
             }
         }
 
-        return null;
+        return candidate is not null && position < candidate.Declaration.End ? candidate : null;
     }
 
     /// <summary>Returns the symbol at <paramref name="position"/>, whether it is a use or a declaration.</summary>
@@ -129,16 +155,8 @@ public sealed class VelaSemanticModel
     public VelaSymbol? FindTopLevel(string name) => _topLevel.GetValueOrDefault(name);
 
     /// <summary>Returns the fields, methods, or variants declared by <paramref name="container"/>.</summary>
-    public IEnumerable<VelaSymbol> GetMembers(string container)
-    {
-        foreach (var symbol in _declarations)
-        {
-            if (string.Equals(symbol.Container, container, StringComparison.Ordinal))
-            {
-                yield return symbol;
-            }
-        }
-    }
+    public IReadOnlyList<VelaSymbol> GetMembers(string container) =>
+        _membersByContainer.TryGetValue(container, out var members) ? members : [];
 
     /// <summary>
     /// Returns the symbols usable at <paramref name="position"/>: every top-level declaration plus the locals and
@@ -165,15 +183,29 @@ public sealed class VelaSemanticModel
     }
 
     /// <summary>Returns every use of <paramref name="symbol"/>, in source order.</summary>
-    public IEnumerable<TextSpan> FindUses(VelaSymbol symbol)
+    public IReadOnlyList<TextSpan> FindUses(VelaSymbol symbol)
     {
-        foreach (var reference in _references)
+        ArgumentNullException.ThrowIfNull(symbol);
+        var uses = Volatile.Read(ref _uses);
+        if (uses is null)
         {
-            if (ReferenceEquals(reference.Symbol, symbol))
+            // Grouped on first use: rename and highlight then cost one lookup instead of a scan per request.
+            uses = new Dictionary<VelaSymbol, List<TextSpan>>(ReferenceEqualityComparer.Instance);
+            foreach (var reference in _references)
             {
-                yield return reference.Span;
+                if (!uses.TryGetValue(reference.Symbol, out var spans))
+                {
+                    spans = [];
+                    uses[reference.Symbol] = spans;
+                }
+
+                spans.Add(reference.Span);
             }
+
+            uses = Interlocked.CompareExchange(ref _uses, uses, null) ?? uses;
         }
+
+        return uses.TryGetValue(symbol, out var found) ? found : [];
     }
 
     internal VelaSymbol Declare(VelaSymbol symbol)
@@ -195,6 +227,10 @@ public sealed class VelaSemanticModel
 
     internal void AddReference(TextSpan span, VelaSymbol symbol) => _references.Add(new VelaSymbolReference(span, symbol));
 
+    /// <summary>Records a use of whatever symbol is declared at <paramref name="declaration"/>, resolved by <see cref="Freeze"/>.</summary>
+    internal void AddReferenceToDeclaration(TextSpan use, TextSpan declaration) =>
+        (_pendingReferences ??= []).Add((use, declaration));
+
     /// <summary>Sorts references and removes duplicates produced when an expression is analyzed more than once.</summary>
     internal void Freeze()
     {
@@ -204,6 +240,14 @@ public sealed class VelaSemanticModel
         }
 
         _frozen = true;
+        _declarationsByPosition = [.. _declarations];
+        Array.Sort(_declarationsByPosition, static (left, right) => left.Declaration.Start.CompareTo(right.Declaration.Start));
+        ResolvePendingReferences();
+        foreach (var group in _declarations.Where(static symbol => symbol.Container is not null).GroupBy(static symbol => symbol.Container!, StringComparer.Ordinal))
+        {
+            _membersByContainer[group.Key] = [.. group];
+        }
+
         _references.Sort(static (left, right) => left.Span.Start.CompareTo(right.Span.Start));
         var unique = new List<VelaSymbolReference>(_references.Count);
         foreach (var reference in _references)
@@ -215,5 +259,23 @@ public sealed class VelaSemanticModel
         }
 
         _references = unique;
+    }
+
+    private void ResolvePendingReferences()
+    {
+        if (_pendingReferences is null)
+        {
+            return;
+        }
+
+        foreach (var (use, declaration) in _pendingReferences)
+        {
+            if (FindDeclaration(declaration.Start) is { } symbol && symbol.Declaration == declaration)
+            {
+                _references.Add(new VelaSymbolReference(use, symbol));
+            }
+        }
+
+        _pendingReferences = null;
     }
 }

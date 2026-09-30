@@ -260,6 +260,41 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task RenamingAFieldOrParameterAlsoRenamesNamedArguments()
+    {
+        const string source = """
+            record Size {
+                width: Int;
+                height: Int;
+            }
+
+            fn area(width: Int, height: Int) -> Int {
+                return width * height;
+            }
+
+            fn main() -> Void {
+                let size = Size(width: 2, height: 3);
+                print(area(width: size.width, height: size.height));
+            }
+            """;
+        var session = await RunAsync(
+            DidOpen(Uri, source),
+            DocumentRequest(1, "textDocument/rename", Uri, PositionOf(source, "width: Int;"), new JsonObject { ["newName"] = "w" }),
+            DocumentRequest(2, "textDocument/rename", Uri, PositionOf(source, "width: Int, height"), new JsonObject { ["newName"] = "across" }));
+
+        var renamedField = ApplyEdits(source, session.Result(1)!["changes"]![Uri]!.AsArray());
+        Assert.Contains("w: Int;", renamedField, StringComparison.Ordinal);
+        Assert.Contains("Size(w: 2, height: 3)", renamedField, StringComparison.Ordinal);
+        Assert.Contains("area(width: size.w,", renamedField, StringComparison.Ordinal);
+
+        var renamedParameter = ApplyEdits(source, session.Result(2)!["changes"]![Uri]!.AsArray());
+        Assert.Contains("fn area(across: Int, height: Int)", renamedParameter, StringComparison.Ordinal);
+        Assert.Contains("return across * height;", renamedParameter, StringComparison.Ordinal);
+        Assert.Contains("area(across: size.width,", renamedParameter, StringComparison.Ordinal);
+        Assert.Contains("Size(width: 2,", renamedParameter, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task RenameRejectsKeywordsBuiltInsInvalidNamesAndUnparsedDocuments()
     {
         var broken = Program + "fn broken( {";

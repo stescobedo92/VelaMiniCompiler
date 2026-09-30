@@ -194,7 +194,11 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(record);
         var genericSuffix = FormatGenericParameterNames(genericNames);
         var parameters = string.Join(", ", fields.Select(field =>
-            $"{CSharpType(ResolveType(field.Type, genericNames, field.Type.Span))} {EscapeIdentifier(field.Identifier.Text)}"));
+        {
+            var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
+            SetMemberType(record.Identifier.Text, field.Identifier.Text, fieldType);
+            return $"{CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)}";
+        }));
         _writer.WriteLine($"public sealed record {EscapeIdentifier(record.Identifier.Text)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)};");
     }
 
@@ -241,6 +245,7 @@ internal sealed partial class CSharpEmitter
                 var parameters = string.Join(", ", method.Parameters.Select(parameter =>
                     $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {EscapeIdentifier(parameter.Identifier.Text)}"));
                 var returnType = ResolveType(method.ReturnType, genericNames, method.Identifier.Span, VelaType.Unit, allowVoid: true);
+                SetMemberType(declaration.Identifier.Text, method.Identifier.Text, returnType);
                 var emittedReturnType = method.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
                 _writer.WriteLine($"{emittedReturnType} {EscapeIdentifier(method.Identifier.Text)}({parameters});");
             }
@@ -288,6 +293,7 @@ internal sealed partial class CSharpEmitter
             ValidateAttributes(field.Attributes ?? [], AttributeTarget.Field);
             var modifier = field.IsMutable ? "public" : "public readonly";
             var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
+            SetMemberType(declaration.Identifier.Text, field.Identifier.Text, fieldType);
             _writer.WriteLine($"{modifier} {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)};");
         }
 
@@ -355,7 +361,7 @@ internal sealed partial class CSharpEmitter
             foreach (var method in declaration.Members.OfType<ObjectMethodSyntax>())
             {
                 _writer.WriteLine();
-                EmitObjectMethod(method.Function, genericNames, methodConstructorScope);
+                EmitObjectMethod(method.Function, declaration.Identifier.Text, genericNames, methodConstructorScope);
             }
         }
         finally
@@ -369,6 +375,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObjectMethod(
         FunctionDeclarationSyntax function,
+        string containerName,
         IReadOnlyCollection<string> objectGenericNames,
         Scope constructorScope)
     {
@@ -376,7 +383,7 @@ internal sealed partial class CSharpEmitter
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
         {
-            EmitObjectMethodCore(function, objectGenericNames, constructorScope);
+            EmitObjectMethodCore(function, containerName, objectGenericNames, constructorScope);
         }
         finally
         {
@@ -386,11 +393,13 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObjectMethodCore(
         FunctionDeclarationSyntax function,
+        string containerName,
         IReadOnlyCollection<string> objectGenericNames,
         Scope constructorScope)
     {
         var genericNames = function.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
         var returnType = ResolveType(function.ReturnType, genericNames.Concat(objectGenericNames).ToArray(), function.Identifier.Span, VelaType.Unit, allowVoid: true);
+        SetMemberType(containerName, function.Identifier.Text, returnType);
         var parameters = new List<string>();
         var scope = new Scope(constructorScope);
         _bindingScope = function.Span;
@@ -521,6 +530,7 @@ internal sealed partial class CSharpEmitter
         var symbol = _functions[function.Identifier.Text];
         var genericNames = symbol.GenericNames;
         var returnType = ResolveType(function.ReturnType, genericNames, function.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
+        SetTopLevelType(function.Identifier.Text, returnType);
         var parameters = new List<string>();
         var scope = new Scope(null);
         _bindingScope = function.Span;
