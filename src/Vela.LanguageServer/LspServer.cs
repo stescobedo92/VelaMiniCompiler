@@ -1,330 +1,591 @@
-using System.Text;
+using System.Buffers.Text;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Vela.LanguageServer;
 
 /// <summary>Minimal JSON-RPC language server over stdio with Content-Length framing.</summary>
-public sealed class LspServer
+/// <remarks>
+/// Every message is handled in isolation: malformed input yields a JSON-RPC error (requests) or a stderr line
+/// (notifications) and the server keeps serving. Diagnostics run on a background loop that compiles only the newest
+/// pending version of each document, and all output goes through a single serialized writer.
+/// </remarks>
+public sealed class LspServer : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false,
-    };
+    private const int ParseError = -32700;
+    private const int InvalidRequest = -32600;
+    private const int MethodNotFound = -32601;
+    private const int InternalError = -32603;
+
+    // Room for "Content-Length: " + int.MaxValue + "\r\n\r\n"; the header is patched in once the payload size is known.
+    private const int FrameHeaderReserve = 32;
+
+    private static readonly TimeSpan DefaultDiagnosticsDelay = TimeSpan.FromMilliseconds(100);
 
     private readonly VelaWorkspace _workspace = new();
+    private readonly PendingDiagnostics _pendingDiagnostics = new();
+    private readonly SemaphoreSlim _diagnosticsSignal = new(0);
+    private readonly CancellationTokenSource _flushDiagnostics = new();
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly PooledBufferWriter _frame = new(4096);
+    private readonly Utf8JsonWriter _json;
     private readonly Stream _input;
     private readonly Stream _output;
+    private readonly TextWriter _log;
+    private readonly int _maxContentLength;
+    private readonly TimeSpan _diagnosticsDelay;
     private bool _shutdownRequested;
+    private bool _exitRequested;
 
     public LspServer(Stream input, Stream output)
+        : this(input, output, Console.Error, LspMessageReader.DefaultMaxContentLength, DefaultDiagnosticsDelay)
+    {
+    }
+
+    internal LspServer(Stream input, Stream output, TextWriter log, int maxContentLength, TimeSpan diagnosticsDelay)
     {
         _input = input ?? throw new ArgumentNullException(nameof(input));
         _output = output ?? throw new ArgumentNullException(nameof(output));
+        ArgumentNullException.ThrowIfNull(log);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxContentLength);
+        ArgumentOutOfRangeException.ThrowIfLessThan(diagnosticsDelay, TimeSpan.Zero);
+        _log = TextWriter.Synchronized(log);
+        _maxContentLength = maxContentLength;
+        _diagnosticsDelay = diagnosticsDelay;
+        _json = new Utf8JsonWriter(_frame);
     }
 
-    public async Task RunAsync(CancellationToken cancellationToken = default)
+    /// <summary>Serves messages until <c>exit</c>, the end of the input or cancellation.</summary>
+    /// <returns>The process exit code: 0 when <c>shutdown</c> was received, otherwise 1.</returns>
+    public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
-        while (!cancellationToken.IsCancellationRequested && !_shutdownRequested)
+        using var stopDiagnostics = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var diagnosticsLoop = RunDiagnosticsLoopAsync(stopDiagnostics.Token);
+        var inputEnded = false;
+        try
         {
-            var message = await ReadMessageAsync(cancellationToken).ConfigureAwait(false);
-            if (message is null)
+            inputEnded = await ServeAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Pending diagnostics are still published when the input simply ended; exit and failures drop them.
+            if (!inputEnded)
             {
-                break;
+                await stopDiagnostics.CancelAsync().ConfigureAwait(false);
             }
 
-            await HandleMessageAsync(message, cancellationToken).ConfigureAwait(false);
+            if (_pendingDiagnostics.Complete())
+            {
+                _diagnosticsSignal.Release();
+            }
+
+            await _flushDiagnostics.CancelAsync().ConfigureAwait(false);
+            await diagnosticsLoop.ConfigureAwait(false);
         }
+
+        return _shutdownRequested ? 0 : 1;
     }
 
-    internal async Task HandleMessageAsync(JsonObject message, CancellationToken cancellationToken)
+    public void Dispose()
     {
-        var method = message["method"]?.GetValue<string>();
-        if (method is null)
+        _json.Dispose();
+        _frame.Dispose();
+        _writeLock.Dispose();
+        _diagnosticsSignal.Dispose();
+        _flushDiagnostics.Dispose();
+    }
+
+    /// <returns><see langword="true"/> when the input ended, <see langword="false"/> after exit or a transport failure.</returns>
+    private async Task<bool> ServeAsync(CancellationToken cancellationToken)
+    {
+        using var reader = new LspMessageReader(_input, _maxContentLength);
+        try
         {
-            if (message["id"] is JsonValue idValue)
+            while (!_exitRequested)
             {
-                await WriteResponseAsync(idValue, new JsonObject(), cancellationToken).ConfigureAwait(false);
-            }
-
-            return;
-        }
-
-        switch (method)
-        {
-            case "initialize":
-                await HandleInitializeAsync(message, cancellationToken).ConfigureAwait(false);
-                break;
-            case "initialized":
-                break;
-            case "textDocument/didOpen":
-                HandleDidOpen(message);
-                break;
-            case "textDocument/didChange":
-                HandleDidChange(message);
-                break;
-            case "textDocument/didClose":
-                HandleDidClose(message);
-                break;
-            case "shutdown":
-                _shutdownRequested = true;
-                await WriteResponseAsync(message["id"]!, new JsonObject(), cancellationToken).ConfigureAwait(false);
-                break;
-            case "exit":
-                Environment.Exit(0);
-                break;
-            default:
-                if (message["id"] is JsonValue unknownId)
+                var frame = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                if (frame.Kind == LspFrameKind.EndOfStream)
                 {
-                    await WriteErrorResponseAsync(
-                        unknownId,
-                        -32601,
-                        $"Method not found: {method}",
-                        cancellationToken).ConfigureAwait(false);
+                    return true;
                 }
 
-                break;
+                try
+                {
+                    await HandleFrameAsync(frame, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    reader.ReleaseBody();
+                }
+            }
+
+            return false;
+        }
+        catch (IOException exception)
+        {
+            _log.WriteLine($"vela-lsp: transport failure: {exception.Message}");
+            return false;
         }
     }
 
-    private async Task HandleInitializeAsync(JsonObject message, CancellationToken cancellationToken)
+    private async Task HandleFrameAsync(LspFrame frame, CancellationToken cancellationToken)
     {
-        var result = new JsonObject
+        if (frame.Kind == LspFrameKind.InvalidContentLength)
         {
-            ["capabilities"] = new JsonObject
+            _log.WriteLine("vela-lsp: dropped a message without a valid Content-Length header.");
+            await SendErrorAsync(default, InvalidRequest, "Missing or invalid Content-Length header.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        if (frame.Kind == LspFrameKind.ContentTooLarge)
+        {
+            _log.WriteLine($"vela-lsp: skipped a {frame.ContentLength}-byte message (limit {_maxContentLength} bytes).");
+            await SendErrorAsync(default, InvalidRequest, "Message exceeds the maximum Content-Length.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(frame.Body);
+        }
+        catch (JsonException exception)
+        {
+            _log.WriteLine($"vela-lsp: parse error: {exception.Message}");
+            await SendErrorAsync(default, ParseError, "Parse error.", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        using (document)
+        {
+            await HandleMessageAsync(document.RootElement, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandleMessageAsync(JsonElement message, CancellationToken cancellationToken)
+    {
+        if (message.ValueKind != JsonValueKind.Object)
+        {
+            _log.WriteLine("vela-lsp: dropped a message that is not a JSON object.");
+            await SendErrorAsync(default, InvalidRequest, "Invalid request: expected a JSON object.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var hasId = message.TryGetProperty("id"u8, out var id);
+        if (hasId && id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.Null))
+        {
+            _log.WriteLine("vela-lsp: dropped a message with an invalid id.");
+            await SendErrorAsync(default, InvalidRequest, "Invalid request: id must be a string, number or null.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var hasMethod = message.TryGetProperty("method"u8, out var method);
+        if (!hasMethod && hasId && (message.TryGetProperty("result"u8, out _) || message.TryGetProperty("error"u8, out _)))
+        {
+            // A response to a server-to-client request; this server never sends one, so there is nothing to match.
+            return;
+        }
+
+        if (!hasMethod || method.ValueKind != JsonValueKind.String)
+        {
+            _log.WriteLine("vela-lsp: dropped a message without a string method.");
+            await SendErrorAsync(id, InvalidRequest, "Invalid request: method must be a string.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await DispatchAsync(message, method, hasId, id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or IOException))
+        {
+            _log.WriteLine($"vela-lsp: '{method.GetString()}' failed: {exception}");
+            if (hasId)
             {
-                ["textDocumentSync"] = 1,
-            },
-            ["serverInfo"] = new JsonObject
+                await SendErrorAsync(id, InternalError, "Internal error.", cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task DispatchAsync(
+        JsonElement message,
+        JsonElement method,
+        bool hasId,
+        JsonElement id,
+        CancellationToken cancellationToken)
+    {
+        if (method.ValueEquals("exit"u8))
+        {
+            _exitRequested = true;
+            return;
+        }
+
+        if (_shutdownRequested)
+        {
+            // After shutdown only exit is honoured: requests fail with InvalidRequest and notifications are dropped.
+            if (hasId)
             {
-                ["name"] = "vela-language-server",
-                ["version"] = "0.1.0",
-            },
-        };
+                await SendErrorAsync(id, InvalidRequest, "Server is shutting down.", cancellationToken).ConfigureAwait(false);
+            }
 
-        await WriteResponseAsync(message["id"]!, result, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var isInitialize = method.ValueEquals("initialize"u8);
+        if (isInitialize || method.ValueEquals("shutdown"u8))
+        {
+            if (!hasId)
+            {
+                var name = method.GetString();
+                _log.WriteLine($"vela-lsp: '{name}' was sent without an id.");
+                await SendErrorAsync(default, InvalidRequest, $"{name} is a request and requires an id.", cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            if (isInitialize)
+            {
+                await SendInitializeResultAsync(id, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            _shutdownRequested = true;
+            _pendingDiagnostics.Clear();
+            await SendNullResultAsync(id, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        bool wellFormed;
+        if (method.ValueEquals("textDocument/didOpen"u8))
+        {
+            wellFormed = HandleDidOpen(message);
+        }
+        else if (method.ValueEquals("textDocument/didChange"u8))
+        {
+            wellFormed = HandleDidChange(message);
+        }
+        else if (method.ValueEquals("textDocument/didClose"u8))
+        {
+            wellFormed = HandleDidClose(message);
+        }
+        else
+        {
+            // Unknown notifications ("initialized", "$/cancelRequest", ...) are ignored; unknown requests are not.
+            if (hasId)
+            {
+                await SendErrorAsync(id, MethodNotFound, $"Method not found: {method.GetString()}", cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (!wellFormed)
+        {
+            _log.WriteLine($"vela-lsp: ignored malformed '{method.GetString()}' notification.");
+        }
     }
 
-    private void HandleDidOpen(JsonObject message)
+    private bool HandleDidOpen(JsonElement message)
     {
-        var textDocument = message["params"]?["textDocument"]?.AsObject();
-        if (textDocument is null)
+        if (!TryGetTextDocument(message, out _, out var textDocument)
+            || !TryGetString(textDocument, "uri"u8, out var uri)
+            || !TryGetString(textDocument, "text"u8, out var text)
+            || !TryGetVersion(textDocument, out var version))
         {
-            return;
+            return false;
         }
 
-        var uri = textDocument["uri"]?.GetValue<string>();
-        var text = textDocument["text"]?.GetValue<string>();
-        var version = textDocument["version"]?.GetValue<int>() ?? 1;
-        if (uri is null || text is null)
-        {
-            return;
-        }
-
-        _workspace.OpenDocument(uri, text, version);
-        PublishDiagnostics(uri);
+        ScheduleDiagnostics(_workspace.OpenDocument(uri, text, version));
+        return true;
     }
 
-    private void HandleDidChange(JsonObject message)
+    private bool HandleDidChange(JsonElement message)
     {
-        var parameters = message["params"]?.AsObject();
-        var textDocument = parameters?["textDocument"]?.AsObject();
-        var uri = textDocument?["uri"]?.GetValue<string>();
-        var version = textDocument?["version"]?.GetValue<int>() ?? 1;
-        if (uri is null)
+        if (!TryGetTextDocument(message, out var parameters, out var textDocument)
+            || !TryGetString(textDocument, "uri"u8, out var uri)
+            || !TryGetVersion(textDocument, out var version)
+            || !parameters.TryGetProperty("contentChanges"u8, out var changes)
+            || changes.ValueKind != JsonValueKind.Array)
         {
-            return;
+            return false;
         }
 
-        var contentChanges = parameters?["contentChanges"]?.AsArray();
-        var text = contentChanges?.FirstOrDefault()?["text"]?.GetValue<string>();
-        if (text is null)
+        // With full sync every change carries the whole document, so only the last one matters.
+        var last = default(JsonElement);
+        foreach (var change in changes.EnumerateArray())
         {
-            return;
+            last = change;
         }
 
-        _workspace.ChangeDocument(uri, text, version);
-        PublishDiagnostics(uri);
+        if (last.ValueKind == JsonValueKind.Undefined)
+        {
+            return true;
+        }
+
+        if (last.ValueKind != JsonValueKind.Object || !TryGetString(last, "text"u8, out var text))
+        {
+            return false;
+        }
+
+        if (_workspace.ChangeDocument(uri, text, version) is { } document)
+        {
+            ScheduleDiagnostics(document);
+        }
+
+        return true;
     }
 
-    private void HandleDidClose(JsonObject message)
+    private bool HandleDidClose(JsonElement message)
     {
-        var uri = message["params"]?["textDocument"]?["uri"]?.GetValue<string>();
-        if (uri is null)
+        if (!TryGetTextDocument(message, out _, out var textDocument) || !TryGetString(textDocument, "uri"u8, out var uri))
         {
-            return;
+            return false;
         }
 
         _workspace.CloseDocument(uri);
+        _pendingDiagnostics.Remove(uri);
+        return true;
     }
 
-    private void PublishDiagnostics(string uri)
+    private static bool TryGetTextDocument(JsonElement message, out JsonElement parameters, out JsonElement textDocument)
     {
-        var compilation = _workspace.CompileDocument(uri);
-        var diagnostics = new JsonArray();
-        foreach (var report in VelaWorkspace.BuildDiagnosticReports(compilation))
+        textDocument = default;
+        return message.TryGetProperty("params"u8, out parameters)
+            && parameters.ValueKind == JsonValueKind.Object
+            && parameters.TryGetProperty("textDocument"u8, out textDocument)
+            && textDocument.ValueKind == JsonValueKind.Object;
+    }
+
+    private static bool TryGetString(JsonElement element, ReadOnlySpan<byte> name, [NotNullWhen(true)] out string? value)
+    {
+        if (element.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.String)
         {
-            diagnostics.Add(new JsonObject
-            {
-                ["range"] = CreateRange(report),
-                ["severity"] = report.Severity == "error" ? 1 : 2,
-                ["code"] = report.Code,
-                ["source"] = "vela",
-                ["message"] = report.Message,
-            });
+            value = property.GetString()!;
+            return true;
         }
 
-        var notification = new JsonObject
-        {
-            ["jsonrpc"] = "2.0",
-            ["method"] = "textDocument/publishDiagnostics",
-            ["params"] = new JsonObject
-            {
-                ["uri"] = uri,
-                ["diagnostics"] = diagnostics,
-            },
-        };
-
-        WriteMessage(notification);
+        value = null;
+        return false;
     }
 
-    private static JsonObject CreateRange(DiagnosticReport report)
-        => new()
-        {
-            ["start"] = new JsonObject
-            {
-                ["line"] = Math.Max(0, report.Line - 1),
-                ["character"] = Math.Max(0, report.Column - 1),
-            },
-            ["end"] = new JsonObject
-            {
-                ["line"] = Math.Max(0, report.EndLine - 1),
-                ["character"] = Math.Max(0, report.EndColumn - 1),
-            },
-        };
-
-    private async Task WriteResponseAsync(JsonNode id, JsonNode result, CancellationToken cancellationToken)
+    private static bool TryGetVersion(JsonElement textDocument, out int version)
     {
-        var response = new JsonObject
+        if (!textDocument.TryGetProperty("version"u8, out var property) || property.ValueKind == JsonValueKind.Null)
         {
-            ["jsonrpc"] = "2.0",
-            ["id"] = id.DeepClone(),
-            ["result"] = result.DeepClone(),
-        };
-
-        await WriteMessageAsync(response, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task WriteErrorResponseAsync(JsonNode id, int code, string message, CancellationToken cancellationToken)
-    {
-        var response = new JsonObject
-        {
-            ["jsonrpc"] = "2.0",
-            ["id"] = id.DeepClone(),
-            ["error"] = new JsonObject
-            {
-                ["code"] = code,
-                ["message"] = message,
-            },
-        };
-
-        await WriteMessageAsync(response, cancellationToken).ConfigureAwait(false);
-    }
-
-    private void WriteMessage(JsonObject message)
-        => WriteMessageAsync(message, CancellationToken.None).GetAwaiter().GetResult();
-
-    private async Task WriteMessageAsync(JsonObject message, CancellationToken cancellationToken)
-    {
-        var payloadBytes = Encoding.UTF8.GetBytes(message.ToJsonString(JsonOptions));
-        var headerBytes = Encoding.ASCII.GetBytes($"Content-Length: {payloadBytes.Length}\r\n\r\n");
-        await _output.WriteAsync(headerBytes, cancellationToken).ConfigureAwait(false);
-        await _output.WriteAsync(payloadBytes, cancellationToken).ConfigureAwait(false);
-        await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<JsonObject?> ReadMessageAsync(CancellationToken cancellationToken)
-    {
-        var contentLength = await ReadContentLengthAsync(cancellationToken).ConfigureAwait(false);
-        if (contentLength is null)
-        {
-            return null;
+            version = 1;
+            return true;
         }
 
-        var buffer = new byte[contentLength.Value];
-        var read = 0;
-        while (read < buffer.Length)
+        if (property.ValueKind == JsonValueKind.Number && property.TryGetInt32(out version))
         {
-            var chunk = await _input.ReadAsync(buffer.AsMemory(read, buffer.Length - read), cancellationToken)
-                .ConfigureAwait(false);
-            if (chunk == 0)
-            {
-                return null;
-            }
-
-            read += chunk;
+            return true;
         }
 
-        return JsonNode.Parse(Encoding.UTF8.GetString(buffer))?.AsObject();
+        version = 0;
+        return false;
     }
 
-    private async Task<int?> ReadContentLengthAsync(CancellationToken cancellationToken)
+    private void ScheduleDiagnostics(DocumentState document)
     {
-        int? contentLength = null;
-
-        while (true)
+        if (_pendingDiagnostics.Enqueue(document))
         {
-            var line = await ReadHeaderLineAsync(cancellationToken).ConfigureAwait(false);
-            if (line is null)
-            {
-                return contentLength;
-            }
-
-            if (line.Length == 0)
-            {
-                return contentLength;
-            }
-
-            const string prefix = "Content-Length: ";
-            if (line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(line[prefix.Length..], out var length))
-            {
-                contentLength = length;
-            }
+            _diagnosticsSignal.Release();
         }
     }
 
-    private async Task<string?> ReadHeaderLineAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Single consumer of <see cref="_pendingDiagnostics"/>. After a wake-up it waits out the debounce delay so a burst
+    /// of edits lands first, then compiles the newest snapshot of every pending document.
+    /// </summary>
+    private async Task RunDiagnosticsLoopAsync(CancellationToken stopToken)
     {
-        var builder = new StringBuilder();
-        while (true)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var next = _input.ReadByte();
-            if (next == -1)
+            while (true)
             {
-                return builder.Length == 0 ? null : builder.ToString();
-            }
-
-            if (next == '\r')
-            {
-                var following = _input.ReadByte();
-                if (following == '\n')
+                await _diagnosticsSignal.WaitAsync(stopToken).ConfigureAwait(false);
+                if (_diagnosticsDelay > TimeSpan.Zero)
                 {
-                    return builder.ToString();
+                    await Task.Delay(_diagnosticsDelay, _flushDiagnostics.Token)
+                        .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 }
 
-                builder.Append('\r');
-                if (following != -1)
+                while (!stopToken.IsCancellationRequested && _pendingDiagnostics.TryDequeue(out var document))
                 {
-                    builder.Append((char)following);
+                    await PublishDiagnosticsAsync(document, stopToken).ConfigureAwait(false);
+                }
+
+                if (_pendingDiagnostics.IsCompleted)
+                {
+                    return;
                 }
             }
-            else
-            {
-                builder.Append((char)next);
-            }
         }
+        catch (OperationCanceledException) when (stopToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task PublishDiagnosticsAsync(DocumentState document, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var reports = VelaWorkspace.BuildDiagnosticReports(VelaWorkspace.Compile(document));
+
+            // The result is stale when a newer version was queued or the document closed while it compiled.
+            if (_pendingDiagnostics.Contains(document.Uri) || !_workspace.IsCurrent(document))
+            {
+                return;
+            }
+
+            await SendDiagnosticsAsync(document, reports, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _log.WriteLine($"vela-lsp: diagnostics for '{document.Uri}' failed: {exception}");
+        }
+    }
+
+    private Task SendInitializeResultAsync(JsonElement id, CancellationToken cancellationToken)
+        => SendAsync(id, static (writer, requestId) =>
+        {
+            WriteResponseStart(writer, requestId);
+            writer.WriteStartObject("result"u8);
+            writer.WriteStartObject("capabilities"u8);
+            writer.WriteNumber("textDocumentSync"u8, 1);
+            writer.WriteEndObject();
+            writer.WriteStartObject("serverInfo"u8);
+            writer.WriteString("name"u8, "vela-language-server"u8);
+            writer.WriteString("version"u8, "0.1.0"u8);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, cancellationToken);
+
+    private Task SendNullResultAsync(JsonElement id, CancellationToken cancellationToken)
+        => SendAsync(id, static (writer, requestId) =>
+        {
+            WriteResponseStart(writer, requestId);
+            writer.WriteNull("result"u8);
+            writer.WriteEndObject();
+        }, cancellationToken);
+
+    /// <summary>Sends an error response; a default <paramref name="id"/> is written as <c>null</c>.</summary>
+    private Task SendErrorAsync(JsonElement id, int code, string message, CancellationToken cancellationToken)
+        => SendAsync((Id: id, Code: code, Message: message), static (writer, error) =>
+        {
+            WriteResponseStart(writer, error.Id);
+            writer.WriteStartObject("error"u8);
+            writer.WriteNumber("code"u8, error.Code);
+            writer.WriteString("message"u8, error.Message);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, cancellationToken);
+
+    private Task SendDiagnosticsAsync(
+        DocumentState document,
+        IReadOnlyList<DiagnosticReport> reports,
+        CancellationToken cancellationToken)
+        => SendAsync((Document: document, Reports: reports), static (writer, state) =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("jsonrpc"u8, "2.0"u8);
+            writer.WriteString("method"u8, "textDocument/publishDiagnostics"u8);
+            writer.WriteStartObject("params"u8);
+            writer.WriteString("uri"u8, state.Document.Uri);
+            writer.WriteNumber("version"u8, state.Document.Version);
+            writer.WriteStartArray("diagnostics"u8);
+            for (var i = 0; i < state.Reports.Count; i++)
+            {
+                var report = state.Reports[i];
+                writer.WriteStartObject();
+                writer.WriteStartObject("range"u8);
+                WritePosition(writer, "start"u8, report.Line, report.Column);
+                WritePosition(writer, "end"u8, report.EndLine, report.EndColumn);
+                writer.WriteEndObject();
+                writer.WriteNumber("severity"u8, report.Severity == "error" ? 1 : 2);
+                writer.WriteString("code"u8, report.Code);
+                writer.WriteString("source"u8, "vela"u8);
+                writer.WriteString("message"u8, report.Message);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, cancellationToken);
+
+    private static void WriteResponseStart(Utf8JsonWriter writer, JsonElement id)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("jsonrpc"u8, "2.0"u8);
+        if (id.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+        {
+            writer.WritePropertyName("id"u8);
+            id.WriteTo(writer);
+        }
+        else
+        {
+            writer.WriteNull("id"u8);
+        }
+    }
+
+    private static void WritePosition(Utf8JsonWriter writer, ReadOnlySpan<byte> name, int line, int column)
+    {
+        writer.WriteStartObject(name);
+        writer.WriteNumber("line"u8, Math.Max(0, line - 1));
+        writer.WriteNumber("character"u8, Math.Max(0, column - 1));
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Serializes and writes one frame. Writers are serialized so frames from the diagnostics loop and
+    /// the message loop never interleave.</summary>
+    private async Task SendAsync<TState>(
+        TState state,
+        Action<Utf8JsonWriter, TState> writeMessage,
+        CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var frame = BuildFrame(state, writeMessage);
+            await _output.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+            await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>Writes the JSON payload after a reserved prefix, then patches the header in front of it so the
+    /// whole frame goes out in a single write from one pooled buffer. Caller must hold the write lock.</summary>
+    private ReadOnlyMemory<byte> BuildFrame<TState>(TState state, Action<Utf8JsonWriter, TState> writeMessage)
+    {
+        _frame.Reset();
+        _frame.GetSpan(FrameHeaderReserve);
+        _frame.Advance(FrameHeaderReserve);
+        _json.Reset(_frame);
+        writeMessage(_json, state);
+        _json.Flush();
+
+        Span<byte> header = stackalloc byte[FrameHeaderReserve];
+        "Content-Length: "u8.CopyTo(header);
+        var headerLength = "Content-Length: "u8.Length;
+        Utf8Formatter.TryFormat(_frame.WrittenCount - FrameHeaderReserve, header[headerLength..], out var digits);
+        headerLength += digits;
+        "\r\n\r\n"u8.CopyTo(header[headerLength..]);
+        headerLength += 4;
+
+        var start = FrameHeaderReserve - headerLength;
+        var frame = _frame.WrittenMemory;
+        header[..headerLength].CopyTo(frame.Span[start..]);
+        return frame[start..];
     }
 }

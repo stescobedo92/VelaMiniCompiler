@@ -6,6 +6,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Vela.LanguageServer.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Vela.Core\Vela.Core.csproj" />
     <ProjectReference Include="..\Vela.Backend\Vela.Backend.csproj" />
   </ItemGroup>

@@ -15,9 +15,8 @@ internal static class ProgramEntry
     {
         if (arguments.Contains("--stdio", StringComparer.Ordinal))
         {
-            var server = new LspServer(Console.OpenStandardInput(), Console.OpenStandardOutput());
-            await server.RunAsync().ConfigureAwait(false);
-            return 0;
+            using var server = new LspServer(Console.OpenStandardInput(), Console.OpenStandardOutput());
+            return await server.RunAsync().ConfigureAwait(false);
         }
 
         var checkFileIndex = Array.IndexOf(arguments, "--check-file");

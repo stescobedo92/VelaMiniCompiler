@@ -1,37 +1,84 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Vela.Backend;
 using Vela.Core.Diagnostics;
 using Vela.Core.Source;
 
 namespace Vela.LanguageServer;
 
-/// <summary>Tracks open Vela documents and recompiles them on change.</summary>
+/// <summary>Tracks open Vela documents as immutable snapshots; safe to use from several threads.</summary>
 public sealed class VelaWorkspace
 {
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, DocumentState> _documents = new(StringComparer.Ordinal);
 
-    public void OpenDocument(string uri, string text, int version)
-        => _documents[uri] = new DocumentState(uri, text, version);
-
-    public void ChangeDocument(string uri, string text, int version)
+    public DocumentState OpenDocument(string uri, string text, int version)
     {
-        if (_documents.ContainsKey(uri))
+        var document = new DocumentState(uri, text, version);
+        lock (_gate)
         {
-            _documents[uri] = new DocumentState(uri, text, version);
+            _documents[uri] = document;
+        }
+
+        return document;
+    }
+
+    /// <returns>The new snapshot, or <see langword="null"/> when the document is not open.</returns>
+    public DocumentState? ChangeDocument(string uri, string text, int version)
+    {
+        lock (_gate)
+        {
+            ref var slot = ref CollectionsMarshal.GetValueRefOrNullRef(_documents, uri);
+            if (Unsafe.IsNullRef(ref slot))
+            {
+                return null;
+            }
+
+            slot = new DocumentState(uri, text, version);
+            return slot;
         }
     }
 
-    public void CloseDocument(string uri) => _documents.Remove(uri);
+    public void CloseDocument(string uri)
+    {
+        lock (_gate)
+        {
+            _documents.Remove(uri);
+        }
+    }
 
-    public bool TryGetDocument(string uri, out DocumentState document) => _documents.TryGetValue(uri, out document!);
+    public bool TryGetDocument(string uri, out DocumentState document)
+    {
+        lock (_gate)
+        {
+            return _documents.TryGetValue(uri, out document!);
+        }
+    }
+
+    /// <summary>Whether <paramref name="document"/> is still the open snapshot of its URI (not closed or superseded).</summary>
+    public bool IsCurrent(DocumentState document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        lock (_gate)
+        {
+            return _documents.TryGetValue(document.Uri, out var current) && ReferenceEquals(current, document);
+        }
+    }
 
     public VelaCompilation CompileDocument(string uri)
     {
-        if (!_documents.TryGetValue(uri, out var document))
+        if (!TryGetDocument(uri, out var document))
         {
             throw new InvalidOperationException($"Document '{uri}' is not open.");
         }
 
-        var source = new SourceText(document.Text, DocumentPath.FromUri(uri));
+        return Compile(document);
+    }
+
+    public static VelaCompilation Compile(DocumentState document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var source = new SourceText(document.Text, DocumentPath.FromUri(document.Uri));
         return VelaCompiler.Compile(source);
     }
 
