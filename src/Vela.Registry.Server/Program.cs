@@ -8,8 +8,17 @@ var root = app.Configuration["RegistryRoot"]
     ?? Path.Combine(Directory.GetCurrentDirectory(), "registry-data");
 Directory.CreateDirectory(root);
 
+// Route values become directory names, so "..", separators and device names must never reach Path.Combine.
+static bool IsValidPackage(string name, string? version = null) =>
+    VelaPackageName.IsValid(name) && (version is null || VelaPackageName.IsValidVersion(version));
+
 app.MapGet("/packages/{name}/index.json", (string name) =>
 {
+    if (!IsValidPackage(name))
+    {
+        return Results.BadRequest();
+    }
+
     var packageDirectory = Path.Combine(root, name);
     if (!Directory.Exists(packageDirectory))
     {
@@ -26,6 +35,11 @@ app.MapGet("/packages/{name}/index.json", (string name) =>
 
 app.MapGet("/packages/{name}/{version}/manifest.json", (string name, string version) =>
 {
+    if (!IsValidPackage(name, version))
+    {
+        return Results.BadRequest();
+    }
+
     var packagePath = Path.Combine(root, name, version);
     var manifestPath = Path.Combine(packagePath, "manifest.json");
     if (File.Exists(manifestPath))
@@ -44,6 +58,11 @@ app.MapGet("/packages/{name}/{version}/manifest.json", (string name, string vers
 
 app.MapGet("/packages/{name}/{version}/package.vlpkg", (string name, string version) =>
 {
+    if (!IsValidPackage(name, version))
+    {
+        return Results.BadRequest();
+    }
+
     var archivePath = Path.Combine(root, name, version, $"package{VelaDependencyArchive.Extension}");
     return File.Exists(archivePath)
         ? Results.File(archivePath, "application/zip", $"package{VelaDependencyArchive.Extension}")
@@ -64,6 +83,11 @@ app.MapGet("/tuf/targets.json", () =>
 
 app.MapPost("/packages/{name}/{version}", async (string name, string version, HttpRequest request) =>
 {
+    if (!IsValidPackage(name, version))
+    {
+        return Results.BadRequest();
+    }
+
     var packageDirectory = Path.Combine(root, name, version);
     Directory.CreateDirectory(packageDirectory);
     var archivePath = Path.Combine(packageDirectory, $"package{VelaDependencyArchive.Extension}");
