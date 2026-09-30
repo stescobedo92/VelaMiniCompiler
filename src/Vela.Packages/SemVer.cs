@@ -1,14 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Text.RegularExpressions;
 
 namespace Vela.Packages;
 
 /// <summary>SemVer major.minor.patch with comparison and range matching.</summary>
-public sealed partial class SemVer : IComparable<SemVer>, IEquatable<SemVer>
+public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
 {
-    private static readonly Regex Pattern = SemVerRegex();
-
     /// <summary>Major version component.</summary>
     public int Major { get; }
 
@@ -44,56 +41,44 @@ public sealed partial class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     public static bool TryParse(string text, [NotNullWhen(true)] out SemVer? version)
     {
         version = null;
-        if (string.IsNullOrWhiteSpace(text))
+        if (text is null || !TryParseCore(text, out var core))
         {
             return false;
         }
 
-        var core = text.Split('+', 2)[0].Split('-', 2)[0];
-        var match = Pattern.Match(core);
-        if (!match.Success
-            || !TryParseComponent(match.Groups["major"].Value, out var major)
-            || !TryParseComponent(match.Groups["minor"].Value, out var minor)
-            || !TryParseComponent(match.Groups["patch"].Value, out var patch))
-        {
-            return false;
-        }
-
-        version = new SemVer(major, minor, patch);
+        version = new SemVer(core.Major, core.Minor, core.Patch);
         return true;
     }
 
     /// <summary>Returns whether <paramref name="version"/> satisfies <paramref name="range"/>.</summary>
+    /// <remarks>
+    /// Supports <c>*</c>, <c>latest</c>, exact versions, <c>&gt;</c>, <c>&gt;=</c>, <c>&lt;</c>, <c>&lt;=</c>,
+    /// space-separated AND clauses, <c>a - b</c> hyphen ranges and <c>||</c> alternatives. Caret and tilde follow
+    /// npm/Cargo: <c>^1.2.3</c> is <c>&gt;=1.2.3 &lt;2.0.0</c>, <c>^0.2.3</c> is <c>&gt;=0.2.3 &lt;0.3.0</c>,
+    /// <c>^0.0.3</c> is <c>&gt;=0.0.3 &lt;0.0.4</c> and <c>~1.2.3</c> is <c>&gt;=1.2.3 &lt;1.3.0</c>.
+    /// </remarks>
     public static bool Satisfies(SemVer version, string range)
     {
         ArgumentNullException.ThrowIfNull(version);
         ArgumentException.ThrowIfNullOrWhiteSpace(range);
-        range = range.Trim();
-
-        if (range.Contains("||", StringComparison.Ordinal))
+        var candidate = new VersionCore(version.Major, version.Minor, version.Patch);
+        var remaining = range.AsSpan();
+        while (true)
         {
-            var start = 0;
-            while (start <= range.Length)
+            var separator = remaining.IndexOf("||", StringComparison.Ordinal);
+            var group = separator >= 0 ? remaining[..separator] : remaining;
+            if (SatisfiesAndGroup(candidate, group.Trim()))
             {
-                var separator = range.IndexOf("||", start, StringComparison.Ordinal);
-                var segment = separator >= 0 ? range[start..separator] : range[start..];
-                if (SatisfiesAndGroup(version, segment.Trim()))
-                {
-                    return true;
-                }
-
-                if (separator < 0)
-                {
-                    break;
-                }
-
-                start = separator + 2;
+                return true;
             }
 
-            return false;
-        }
+            if (separator < 0)
+            {
+                return false;
+            }
 
-        return SatisfiesAndGroup(version, range);
+            remaining = remaining[(separator + 2)..];
+        }
     }
 
     /// <inheritdoc />
@@ -155,113 +140,161 @@ public sealed partial class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     /// <summary>Determines whether <paramref name="left"/> is greater than or equal to <paramref name="right"/>.</summary>
     public static bool operator >=(SemVer left, SemVer right) => Compare(left, right) >= 0;
 
-    private static bool SatisfiesAndGroup(SemVer version, string range)
+    private static bool SatisfiesAndGroup(VersionCore version, ReadOnlySpan<char> group)
     {
-        foreach (var clause in SplitAndClauses(range))
+        // A hyphen range ("1.2.0 - 1.3.0") is a single clause; otherwise space-separated clauses are ANDed.
+        var hyphen = group.IndexOf(" - ", StringComparison.Ordinal);
+        if (hyphen >= 0)
         {
-            if (!SatisfiesClause(version, clause))
+            var lower = ParseCore(group[..hyphen].Trim());
+            var upper = ParseCore(group[(hyphen + 3)..].Trim());
+            return version.CompareTo(lower) >= 0 && version.CompareTo(upper) <= 0;
+        }
+
+        while (!group.IsEmpty)
+        {
+            var space = group.IndexOf(' ');
+            if (!SatisfiesClause(version, space >= 0 ? group[..space] : group))
             {
                 return false;
             }
+
+            if (space < 0)
+            {
+                break;
+            }
+
+            group = group[(space + 1)..];
         }
 
         return true;
     }
 
-    private static IEnumerable<string> SplitAndClauses(string range)
-    {
-        if (range.Contains(" - ", StringComparison.Ordinal))
-        {
-            yield return range;
-            yield break;
-        }
-
-        var start = 0;
-        while (start < range.Length)
-        {
-            while (start < range.Length && range[start] == ' ')
-            {
-                start++;
-            }
-
-            if (start >= range.Length)
-            {
-                yield break;
-            }
-
-            var end = start;
-            while (end < range.Length && range[end] != ' ')
-            {
-                end++;
-            }
-
-            yield return range[start..end];
-            start = end + 1;
-        }
-    }
-
-    private static bool SatisfiesClause(SemVer version, string clause)
+    private static bool SatisfiesClause(VersionCore version, ReadOnlySpan<char> clause)
     {
         clause = clause.Trim();
-        if (clause.Length == 0)
+        if (clause.IsEmpty || clause is "*" or "latest")
         {
             return true;
         }
 
-        if (clause is "*" or "latest")
+        return clause[0] switch
         {
-            return true;
-        }
-
-        var hyphenIndex = clause.IndexOf(" - ", StringComparison.Ordinal);
-        if (hyphenIndex >= 0)
-        {
-            var lower = Parse(clause[..hyphenIndex].Trim());
-            var upper = Parse(clause[(hyphenIndex + 3)..].Trim());
-            return Compare(version, lower) >= 0 && Compare(version, upper) <= 0;
-        }
-
-        if (clause.StartsWith('^'))
-        {
-            var baseline = Parse(clause[1..]);
-            return version.Major == baseline.Major
-                && Compare(version, baseline) >= 0;
-        }
-
-        if (clause.StartsWith('~'))
-        {
-            var baseline = Parse(clause[1..]);
-            return version.Major == baseline.Major
-                && version.Minor == baseline.Minor
-                && version.Patch >= baseline.Patch;
-        }
-
-        if (clause.StartsWith(">=", StringComparison.Ordinal))
-        {
-            return Compare(version, Parse(clause[2..])) >= 0;
-        }
-
-        if (clause.StartsWith("<=", StringComparison.Ordinal))
-        {
-            return Compare(version, Parse(clause[2..])) <= 0;
-        }
-
-        if (clause.StartsWith('>'))
-        {
-            return Compare(version, Parse(clause[1..])) > 0;
-        }
-
-        if (clause.StartsWith('<'))
-        {
-            return Compare(version, Parse(clause[1..])) < 0;
-        }
-
-        return version.Equals(Parse(clause));
+            '^' => SatisfiesCaret(version, ParseCore(clause[1..])),
+            '~' => SatisfiesTilde(version, ParseCore(clause[1..])),
+            '>' when clause.Length > 1 && clause[1] == '=' => version.CompareTo(ParseCore(clause[2..])) >= 0,
+            '>' => version.CompareTo(ParseCore(clause[1..])) > 0,
+            '<' when clause.Length > 1 && clause[1] == '=' => version.CompareTo(ParseCore(clause[2..])) <= 0,
+            '<' => version.CompareTo(ParseCore(clause[1..])) < 0,
+            _ => version.CompareTo(ParseCore(clause)) == 0
+        };
     }
 
-    private static bool TryParseComponent(string digits, out int value) =>
-        int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    // The left-most non-zero component is fixed: ^1.2.3 := >=1.2.3 <2.0.0, ^0.2.3 := >=0.2.3 <0.3.0 and
+    // ^0.0.3 := >=0.0.3 <0.0.4. Comparing components instead of computing the exclusive bound avoids overflow.
+    private static bool SatisfiesCaret(VersionCore version, VersionCore baseline)
+    {
+        if (version.CompareTo(baseline) < 0)
+        {
+            return false;
+        }
 
-    [GeneratedRegex(@"^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
-    private static partial Regex SemVerRegex();
+        if (baseline.Major != 0)
+        {
+            return version.Major == baseline.Major;
+        }
+
+        return baseline.Minor != 0
+            ? version.Major == 0 && version.Minor == baseline.Minor
+            : version.Major == 0 && version.Minor == 0 && version.Patch == baseline.Patch;
+    }
+
+    // ~1.2.3 := >=1.2.3 <1.3.0 and ~0.2.3 := >=0.2.3 <0.3.0.
+    private static bool SatisfiesTilde(VersionCore version, VersionCore baseline) =>
+        version.CompareTo(baseline) >= 0
+        && version.Major == baseline.Major
+        && version.Minor == baseline.Minor;
+
+    private static VersionCore ParseCore(ReadOnlySpan<char> text) =>
+        TryParseCore(text, out var core)
+            ? core
+            : throw new FormatException($"Version '{text.ToString()}' is not a valid SemVer major.minor.patch value.");
+
+    private static bool TryParseCore(ReadOnlySpan<char> text, out VersionCore core)
+    {
+        core = default;
+
+        // Pre-release and build suffixes are accepted but ignored: only the numeric core takes part in matching.
+        var plus = text.IndexOf('+');
+        if (plus >= 0)
+        {
+            text = text[..plus];
+        }
+
+        var dash = text.IndexOf('-');
+        if (dash >= 0)
+        {
+            text = text[..dash];
+        }
+
+        if (!TryReadComponent(ref text, out var major)
+            || !TryReadDot(ref text)
+            || !TryReadComponent(ref text, out var minor)
+            || !TryReadDot(ref text)
+            || !TryReadComponent(ref text, out var patch)
+            || !text.IsEmpty)
+        {
+            return false;
+        }
+
+        core = new VersionCore(major, minor, patch);
+        return true;
+    }
+
+    private static bool TryReadComponent(ref ReadOnlySpan<char> text, out int value)
+    {
+        var length = 0;
+        while (length < text.Length && char.IsAsciiDigit(text[length]))
+        {
+            length++;
+        }
+
+        // SemVer forbids leading zeros; int.TryParse rejects components that overflow Int32.
+        if (length == 0
+            || (length > 1 && text[0] == '0')
+            || !int.TryParse(text[..length], NumberStyles.None, CultureInfo.InvariantCulture, out value))
+        {
+            value = 0;
+            return false;
+        }
+
+        text = text[length..];
+        return true;
+    }
+
+    private static bool TryReadDot(ref ReadOnlySpan<char> text)
+    {
+        if (text.IsEmpty || text[0] != '.')
+        {
+            return false;
+        }
+
+        text = text[1..];
+        return true;
+    }
+
+    private readonly record struct VersionCore(int Major, int Minor, int Patch)
+    {
+        public int CompareTo(VersionCore other)
+        {
+            var major = Major.CompareTo(other.Major);
+            if (major != 0)
+            {
+                return major;
+            }
+
+            var minor = Minor.CompareTo(other.Minor);
+            return minor != 0 ? minor : Patch.CompareTo(other.Patch);
+        }
+    }
 }
