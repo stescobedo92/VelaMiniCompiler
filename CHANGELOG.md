@@ -80,6 +80,9 @@
   are O(log n) without allocation (`last_key` was O(n)) and reads are O(1).
 - TCP receive decodes UTF-8 incrementally per connection, so a character split
   across reads is completed by the next read; send/receive use pooled buffers.
+- `vela.lock` manifest hashes ignore line endings and a UTF-8 BOM, and the lock
+  is written with LF only when it changes, so checkouts with CRLF no longer churn
+  it and read-only checkouts can be checked.
 - Unused local or catch bindings no longer fail the generated C# build, and NuGet
   vulnerability warnings no longer turn into build errors.
 

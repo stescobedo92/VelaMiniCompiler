@@ -236,16 +236,50 @@ public sealed partial class VelaPackageResolver
                 Path.GetRelativePath(graph.Root.RootDirectory, package.RootDirectory).Replace('\\', '/'),
                 HashManifest(package.ManifestPath)))
             .ToArray();
+        // LF everywhere, so the lock is byte-identical on every OS and git checkout setting.
         var content = JsonSerializer.Serialize(
             new VelaPackageLockDocument(1, entries),
-            VelaJsonSerializerContext.Default.VelaPackageLockDocument) + Environment.NewLine;
+            VelaJsonSerializerContext.Default.VelaPackageLockDocument).ReplaceLineEndings("\n") + "\n";
+
+        // Rewriting an unchanged lock churns version control and fails in read-only checkouts.
+        if (File.Exists(graph.LockFilePath)
+            && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    private static string HashManifest(string manifestPath)
+    /// <summary>
+    /// Hashes a manifest with line endings normalized to LF and without a UTF-8 BOM, so the same manifest
+    /// hashes identically whether git checked it out with CRLF or LF.
+    /// </summary>
+    internal static string HashManifest(string manifestPath)
     {
         var bytes = File.ReadAllBytes(manifestPath);
-        return Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        var read = bytes.AsSpan().StartsWith("﻿"u8) ? 3 : 0;
+        var written = 0;
+
+        // Compact in place: the normalized content is never longer than the original.
+        for (; read < bytes.Length; read++)
+        {
+            var value = bytes[read];
+            if (value == (byte)'\r')
+            {
+                bytes[written++] = (byte)'\n';
+                if (read + 1 < bytes.Length && bytes[read + 1] == (byte)'\n')
+                {
+                    read++;
+                }
+
+                continue;
+            }
+
+            bytes[written++] = value;
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(bytes.AsSpan(0, written)));
     }
 
     private static string StripComment(string value)
