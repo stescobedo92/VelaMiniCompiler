@@ -143,6 +143,17 @@ public sealed record RangeExpressionSyntax(
     public override TextSpan Span => TextSpan.FromBounds(Start.Span.Start, (Step ?? End).Span.End);
 }
 
+/// <summary>
+/// An interpolated string such as <c>$"Hello {name}!"</c>. <see cref="TextTokens"/> holds the literal text
+/// around the holes (one more entry than <see cref="Holes"/>), each token's value being its decoded text.
+/// </summary>
+public sealed record InterpolatedStringExpressionSyntax(
+    IReadOnlyList<SyntaxToken> TextTokens,
+    IReadOnlyList<ExpressionSyntax> Holes) : ExpressionSyntax
+{
+    public override TextSpan Span => TextSpan.FromBounds(TextTokens[0].Span.Start, TextTokens[^1].Span.End);
+}
+
 /// <summary>Represents an anonymous function value such as <c>fn() -&gt; Void { ... }</c>.</summary>
 public sealed record LambdaExpressionSyntax(
     SyntaxToken FnKeyword,

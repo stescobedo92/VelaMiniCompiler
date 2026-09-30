@@ -1273,6 +1273,11 @@ public sealed class VelaParser
             return ParseLambdaExpression();
         }
 
+        if (Current.Kind == TokenKind.InterpolatedStringStart)
+        {
+            return ParseInterpolatedString();
+        }
+
         if (Current.Kind == TokenKind.Identifier)
         {
             return new NameExpressionSyntax(NextToken());
@@ -1341,6 +1346,24 @@ public sealed class VelaParser
             "Use a literal, variable name, list, call, or parenthesized expression.");
         var unexpected = Current.Kind == TokenKind.EndOfFile ? SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start) : NextToken();
         return new LiteralExpressionSyntax(unexpected);
+    }
+
+    private InterpolatedStringExpressionSyntax ParseInterpolatedString()
+    {
+        var texts = new List<SyntaxToken> { NextToken() };
+        var holes = new List<ExpressionSyntax>();
+        while (true)
+        {
+            holes.Add(ParseExpression());
+            if (Current.Kind == TokenKind.InterpolatedStringMiddle)
+            {
+                texts.Add(NextToken());
+                continue;
+            }
+
+            texts.Add(Match(TokenKind.InterpolatedStringEnd));
+            return new InterpolatedStringExpressionSyntax(texts, holes);
+        }
     }
 
     private bool CanParseGenericCall()
@@ -1581,6 +1604,8 @@ public sealed class VelaParser
         TokenKind.IntegerLiteral => "an integer literal",
         TokenKind.FloatLiteral => "a floating-point literal",
         TokenKind.StringLiteral => "a string literal",
+        TokenKind.InterpolatedStringStart => "an interpolated string",
+        TokenKind.InterpolatedStringMiddle or TokenKind.InterpolatedStringEnd => "the rest of an interpolated string",
         TokenKind.BadToken => "an invalid character",
         TokenKind.Plus => "'+'",
         TokenKind.Minus => "'-'",

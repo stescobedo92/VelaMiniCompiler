@@ -28,6 +28,9 @@ public sealed class VelaLexer
     private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _nameLookup;
     private StringBuilder? _escapeBuilder;
+
+    // One entry per interpolated string whose hole is being lexed: the brace depth inside that hole.
+    private readonly Stack<int> _interpolationHoles = new();
     private int _position;
 
     public VelaLexer(SourceText source)
@@ -80,6 +83,18 @@ public sealed class VelaLexer
             if (current == '"')
             {
                 ScanString(start);
+                continue;
+            }
+
+            if (current == '$' && Peek(1) == '"')
+            {
+                _position += 2;
+                ScanInterpolatedSegment(start, isFirst: true);
+                continue;
+            }
+
+            if (_interpolationHoles.Count > 0 && current is '{' or '}' && TryTrackInterpolationBrace(start, current))
+            {
                 continue;
             }
 
@@ -496,24 +511,11 @@ public sealed class VelaLexer
 
             if (Current == '\\')
             {
-                var escapeStart = _position;
-                _position++;
-                if (_position >= _source.Length || IsLineBreakStart(Current))
+                if (!TryAppendEscape(builder))
                 {
                     break;
                 }
 
-                var escaped = Current;
-                builder.Append(escaped switch
-                {
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    '\\' => '\\',
-                    '"' => '"',
-                    _ => ReportInvalidEscape(escapeStart, escaped)
-                });
-                _position++;
                 continue;
             }
 
@@ -532,6 +534,124 @@ public sealed class VelaLexer
 
         _tokens.Add(new SyntaxToken(TokenKind.StringLiteral, TextSpan.FromBounds(start, _position), Slice(start), builder.ToString()));
     }
+
+    /// <summary>
+    /// Decodes the escape sequence starting at the current backslash into <paramref name="builder"/>. Returns
+    /// false, without consuming the line break, when the backslash ends the line or the file.
+    /// </summary>
+    private bool TryAppendEscape(StringBuilder builder)
+    {
+        var escapeStart = _position;
+        _position++;
+        if (_position >= _source.Length || IsLineBreakStart(Current))
+        {
+            return false;
+        }
+
+        var escaped = Current;
+        builder.Append(escaped switch
+        {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '\\' => '\\',
+            '"' => '"',
+            _ => ReportInvalidEscape(escapeStart, escaped)
+        });
+        _position++;
+        return true;
+    }
+
+    /// <summary>
+    /// Tracks braces inside an interpolation hole. Returns true when <paramref name="brace"/> closed the hole
+    /// and the string text that follows it has been scanned.
+    /// </summary>
+    private bool TryTrackInterpolationBrace(int start, char brace)
+    {
+        var depth = _interpolationHoles.Pop();
+        if (brace == '{')
+        {
+            _interpolationHoles.Push(depth + 1);
+            return false;
+        }
+
+        if (depth > 0)
+        {
+            _interpolationHoles.Push(depth - 1);
+            return false;
+        }
+
+        _position++;
+        ScanInterpolatedSegment(start, isFirst: false);
+        return true;
+    }
+
+    /// <summary>
+    /// Scans literal text of an interpolated string up to the next hole or the closing quote. The first segment
+    /// becomes <see cref="TokenKind.InterpolatedStringStart"/> (or a plain string literal when there is no hole),
+    /// later ones <see cref="TokenKind.InterpolatedStringMiddle"/> or <see cref="TokenKind.InterpolatedStringEnd"/>.
+    /// </summary>
+    private void ScanInterpolatedSegment(int start, bool isFirst)
+    {
+        var builder = _escapeBuilder ??= new StringBuilder();
+        builder.Clear();
+        while (_position < _source.Length && !IsLineBreakStart(Current))
+        {
+            var character = Current;
+            if (character == '"')
+            {
+                _position++;
+                AddInterpolatedToken(isFirst ? TokenKind.StringLiteral : TokenKind.InterpolatedStringEnd, start, builder.ToString());
+                return;
+            }
+
+            if (character is '{' or '}' && Peek(1) == character)
+            {
+                builder.Append(character);
+                _position += 2;
+                continue;
+            }
+
+            if (character == '{')
+            {
+                _position++;
+                _interpolationHoles.Push(0);
+                AddInterpolatedToken(isFirst ? TokenKind.InterpolatedStringStart : TokenKind.InterpolatedStringMiddle, start, builder.ToString());
+                return;
+            }
+
+            if (character == '}')
+            {
+                _diagnostics.ReportError("L011", new TextSpan(_position, 1), "A single '}' in an interpolated string must be doubled.", "Write '}}' for a literal closing brace.");
+                builder.Append('}');
+                _position++;
+                continue;
+            }
+
+            if (character == '\\')
+            {
+                if (!TryAppendEscape(builder))
+                {
+                    break;
+                }
+
+                continue;
+            }
+
+            builder.Append(character);
+            _position++;
+        }
+
+        _diagnostics.ReportError(
+            "L002",
+            TextSpan.FromBounds(start, _position),
+            "Unterminated interpolated string literal.",
+            "Close the string with a double quote before the end of the line.");
+        AddInterpolatedToken(isFirst ? TokenKind.StringLiteral : TokenKind.InterpolatedStringEnd, start, builder.ToString());
+    }
+
+    private void AddInterpolatedToken(TokenKind kind, int start, string value) =>
+        _tokens.Add(new SyntaxToken(kind, TextSpan.FromBounds(start, _position), Slice(start), value));
 
     private char ReportInvalidEscape(int start, char escaped)
     {

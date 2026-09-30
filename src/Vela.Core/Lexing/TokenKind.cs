@@ -10,6 +10,9 @@ public enum TokenKind
     IntegerLiteral,
     FloatLiteral,
     StringLiteral,
+    InterpolatedStringStart,
+    InterpolatedStringMiddle,
+    InterpolatedStringEnd,
 
     LetKeyword,
     VarKeyword,

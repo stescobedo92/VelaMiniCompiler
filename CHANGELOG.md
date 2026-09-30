@@ -18,6 +18,9 @@
 - Range loops: `for i in 0..n` (end excluded), `for i in 1..=n` (end included),
   and `step` (`for i in 10..=0 step -2`) over Int or Long, lowered to plain
   counted C# loops with no allocation and no overflow at the type's limits.
+- Interpolated strings `$"Hello {name}, you are {age}"` with nested holes and
+  `{{`/`}}` for literal braces, formatted with the invariant culture through
+  .NET's pooled interpolation handler (no boxing; only the result is allocated).
 - Incremental builds. `vela run` and `vela build` reuse a stable workspace per
   program/output (under the system temp directory's `vela` folder), rewrite only
   changed generated files, and skip the .NET SDK entirely when the generated code,

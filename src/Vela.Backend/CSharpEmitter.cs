@@ -436,6 +436,7 @@ internal sealed partial class CSharpEmitter
             ListExpressionSyntax list => EmitList(list, scope),
             LambdaExpressionSyntax lambda => EmitLambda(lambda, scope),
             RangeExpressionSyntax range => ReportRangeOutsideFor(range),
+            InterpolatedStringExpressionSyntax interpolated => EmitInterpolatedString(interpolated, scope),
             _ => UnsupportedExpression(expression)
         };
     }
@@ -1595,6 +1596,50 @@ internal sealed partial class CSharpEmitter
 
     private string NextCallArgumentTemporary() => "__velaCallArg" + (_callArgumentIdentifier++).ToString(CultureInfo.InvariantCulture);
 
+
+    /// <summary>
+    /// Emits a C# interpolated string formatted with the invariant culture. The interpolated string handler
+    /// formats into a pooled buffer without boxing value types, so the only allocation is the resulting string,
+    /// and output does not depend on the machine's culture.
+    /// </summary>
+    private ExpressionResult EmitInterpolatedString(InterpolatedStringExpressionSyntax interpolated, Scope scope)
+    {
+        var builder = new StringBuilder("string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\"");
+        for (var index = 0; index < interpolated.TextTokens.Count; index++)
+        {
+            AppendInterpolatedText(builder, interpolated.TextTokens[index].Value as string ?? string.Empty);
+            if (index >= interpolated.Holes.Count)
+            {
+                continue;
+            }
+
+            var hole = EmitExpression(interpolated.Holes[index], scope);
+            if (hole.Type.IsSameAs(VelaType.Unit))
+            {
+                Report("VEL3033", interpolated.Holes[index].Span, "A Void value cannot be interpolated.", "Interpolate an expression that produces a value.");
+            }
+
+            // Parentheses keep ':' and '?' in the hole from being read as a format specifier.
+            builder.Append("{(").Append(hole.Code).Append(")}");
+        }
+
+        builder.Append("\")");
+        return new ExpressionResult(VelaType.Text, builder.ToString());
+    }
+
+    private static void AppendInterpolatedText(StringBuilder builder, string text)
+    {
+        var quoted = QuoteString(text);
+        foreach (var character in quoted.AsSpan(1, quoted.Length - 2))
+        {
+            _ = character switch
+            {
+                '{' => builder.Append("{{"),
+                '}' => builder.Append("}}"),
+                _ => builder.Append(character)
+            };
+        }
+    }
 
     private ExpressionResult ReportRangeOutsideFor(RangeExpressionSyntax range)
     {

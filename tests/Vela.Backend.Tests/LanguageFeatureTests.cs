@@ -194,6 +194,37 @@ public sealed class LanguageFeatureTests
         Assert.DoesNotContain("VelaRange.Count", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task InterpolatedStringsFormatWithTheInvariantCulture()
+    {
+        var lines = await RunAsync("""
+            fn label(value: Int) -> Text {
+                return $"<{value}>";
+            }
+
+            fn main() -> Void {
+                let name: Text = "Ada";
+                let age: Int = 36;
+                let ratio: Double = 1.5;
+                let price: Decimal = 19.99m;
+                print($"Hola {name}, tienes {age} anios y {ratio}");
+                print($"{price * 2} {age > 18 && ratio < 2.0} {label(age + 1)}");
+                print($"{{literal}} \"quoted\" {name}");
+                print($"sin huecos");
+            }
+            """);
+
+        Assert.Equal(["Hola Ada, tienes 36 anios y 1.5", "39.98 True <37>", "{literal} \"quoted\" Ada", "sin huecos"], lines);
+    }
+
+    [Fact]
+    public void VoidValuesCannotBeInterpolated()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("fn nothing() -> Void { } fn main() -> Void { print($\"{nothing()}\"); }", "interp.vela"));
+
+        Assert.Contains(compilation.Diagnostics, static diagnostic => diagnostic.Code == "VEL3033");
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]
