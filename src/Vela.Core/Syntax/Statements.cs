@@ -240,14 +240,23 @@ public sealed record MatchCaseSyntax(
 /// <summary>Base syntax for a match pattern.</summary>
 public abstract record MatchPatternSyntax : SyntaxNode;
 
-/// <summary>Matches Some, None, Ok, or Err and optionally binds its payload.</summary>
+/// <summary>
+/// Matches a variant and binds its payload: Some, None, Ok, or Err, or a variant of an enum with data, optionally
+/// qualified by the enum name (<c>Shape.Rect(width, height)</c>).
+/// </summary>
 public sealed record VariantMatchPatternSyntax(
     SyntaxToken Variant,
     SyntaxToken? LeftParenthesis,
-    SyntaxToken? Binding,
-    SyntaxToken? RightParenthesis) : MatchPatternSyntax
+    IReadOnlyList<SyntaxToken> Bindings,
+    SyntaxToken? RightParenthesis,
+    SyntaxToken? Qualifier = null) : MatchPatternSyntax
 {
-    public override TextSpan Span => TextSpan.FromBounds(Variant.Span.Start, (RightParenthesis ?? Binding ?? Variant).Span.End);
+    /// <summary>Gets the first binding, the only one Option and Result variants allow.</summary>
+    public SyntaxToken? Binding => Bindings.Count > 0 ? Bindings[0] : null;
+
+    public override TextSpan Span => TextSpan.FromBounds(
+        (Qualifier ?? Variant).Span.Start,
+        (RightParenthesis ?? (Bindings.Count > 0 ? Bindings[^1] : Variant)).Span.End);
 }
 
 /// <summary>Matches an enum member or scalar literal.</summary>

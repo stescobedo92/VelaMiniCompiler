@@ -667,6 +667,11 @@ internal sealed partial class CSharpEmitter
     {
         var subject = EmitExpression(selection.Expression, scope);
         var isEnum = _enums.TryGetValue(subject.Type.Name, out var enumSymbol);
+        if (isEnum && enumSymbol!.IsAlgebraic)
+        {
+            Report("VEL3024", selection.Expression.Span, $"Switch does not support '{subject.Type}' because its variants carry data.", "Use match, which can bind the variant fields.");
+        }
+
         if (!isEnum && subject.Type.Name is not "Int" and not "UInt" and not "Long" and not "Bool" and not "Text")
         {
             Report("VEL3006", selection.Expression.Span, $"Switch does not support values of type '{subject.Type}'.", "Use Int, UInt, Long, Bool, Text, or an enum.");
@@ -775,6 +780,13 @@ internal sealed partial class CSharpEmitter
             string condition;
             switch (matchCase.Pattern)
             {
+                case VariantMatchPatternSyntax variant when isEnum && enumSymbol!.IsAlgebraic:
+                    condition = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, subjectName, caseScope, seen);
+                    break;
+                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax qualifier } unitVariant }
+                    when isEnum && enumSymbol!.IsAlgebraic:
+                    condition = BindAlgebraicPattern(qualifier.Identifier, unitVariant.Member, null, enumSymbol, subjectName, caseScope, seen);
+                    break;
                 case VariantMatchPatternSyntax variant:
                     condition = BindVariantPattern(variant, subject.Type, subjectName, isOption, isResult, caseScope, seen);
                     break;
@@ -907,6 +919,63 @@ internal sealed partial class CSharpEmitter
         };
     }
 
+    /// <summary>
+    /// Validates a pattern on an algebraic enum and binds its fields to <c>subject.slot</c> reads. A pattern
+    /// without a field list (<paramref name="pattern"/> is null or has no parentheses) only tests the variant.
+    /// Returns the C# condition that tests the variant's tag.
+    /// </summary>
+    private string BindAlgebraicPattern(
+        SyntaxToken? qualifier,
+        SyntaxToken variantName,
+        VariantMatchPatternSyntax? pattern,
+        EnumSymbol symbol,
+        string subjectName,
+        Scope caseScope,
+        HashSet<string> seen)
+    {
+        var enumName = symbol.Syntax.Identifier.Text;
+        if (qualifier is not null)
+        {
+            ReferenceTopLevel(qualifier);
+            if (!string.Equals(qualifier.Text, enumName, StringComparison.Ordinal))
+            {
+                Report("VEL3024", qualifier.Span, $"Pattern qualifier '{qualifier.Text}' does not match enum '{enumName}'.", $"Use '{enumName}.{variantName.Text}' or the unqualified variant name.");
+            }
+        }
+
+        ReferenceMember(variantName, enumName);
+        var layout = GetAlgebraicLayout(symbol);
+        if (!layout.Variants.TryGetValue(variantName.Text, out var variant))
+        {
+            Report("VEL3024", variantName.Span, $"Enum '{enumName}' has no variant '{variantName.Text}'.", "Use one of the declared variants.");
+            return "false";
+        }
+
+        if (!seen.Add("value|" + EscapeIdentifier(enumName) + "." + EscapeIdentifier(variantName.Text)))
+        {
+            Report("VEL3024", variantName.Span, $"Duplicate match pattern '{variantName.Text}'.", "Keep each variant pattern unique.");
+        }
+
+        if (pattern?.LeftParenthesis is not null)
+        {
+            if (pattern.Bindings.Count != variant.Fields.Count)
+            {
+                Report("VEL3024", pattern.Span, $"Variant '{enumName}.{variantName.Text}' has {variant.Fields.Count} field(s), but the pattern binds {pattern.Bindings.Count}.", "Bind every field in order, using '_' for the fields you do not need.");
+            }
+
+            for (var index = 0; index < Math.Min(pattern.Bindings.Count, variant.Fields.Count); index++)
+            {
+                var binding = pattern.Bindings[index];
+                if (binding.Text != "_")
+                {
+                    AddVariable(caseScope, binding.Text, new VariableSymbol(variant.FieldTypes[index], false, $"{subjectName}.{variant.SlotNames[index]}"), binding.Span, BindingKind.PatternVariable);
+                }
+            }
+        }
+
+        return $"{subjectName}.__velaCase == {EscapeIdentifier(enumName)}.__VelaCase.{EscapeIdentifier(variantName.Text)}";
+    }
+
     private static bool IsExhaustiveMatch(VelaType subjectType, bool isOption, bool isResult, EnumSymbol? enumSymbol, HashSet<string> seen) =>
         isOption && seen.Contains("variant|Some") && seen.Contains("variant|None")
         || isResult && seen.Contains("variant|Ok") && seen.Contains("variant|Err")
@@ -946,6 +1015,16 @@ internal sealed partial class CSharpEmitter
                 case null:
                     hasDefault = true;
                     patterns.Add("_");
+                    break;
+                case VariantMatchPatternSyntax variant when isEnum && enumSymbol!.IsAlgebraic:
+                    var armName = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
+                    _ = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, armName, armScope, seen);
+                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(variant.Variant.Text)} }} {armName}");
+                    break;
+                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax qualifier } unitVariant }
+                    when isEnum && enumSymbol!.IsAlgebraic:
+                    _ = BindAlgebraicPattern(qualifier.Identifier, unitVariant.Member, null, enumSymbol, "__velaUnused", armScope, seen);
+                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(unitVariant.Member.Text)} }}");
                     break;
                 case VariantMatchPatternSyntax variant:
                     var designation = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);

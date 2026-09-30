@@ -365,6 +365,92 @@ public sealed class LanguageFeatureTests
         Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == diagnosticCode && diagnostic.Message.Contains(message, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task EnumsWithDataAreValueTypesWithPatternMatching()
+    {
+        var lines = await RunAsync("""
+            enum Shape {
+                Circle(radius: Double),
+                Rect(width: Double, height: Double),
+                Empty,
+            }
+
+            fn area(shape: Shape) -> Double {
+                match shape {
+                    case Circle(r) { return 3.0 * r * r; }
+                    case Shape.Rect(w, h) { return w * h; }
+                    case Shape.Empty { return 0.0; }
+                }
+            }
+
+            fn label(shape: Shape) -> Text {
+                return match shape {
+                    case Circle(_) => "circle",
+                    case Rect(w, _) => $"rect {w}",
+                    case Shape.Empty => "empty",
+                };
+            }
+
+            fn main() -> Void {
+                let circle = Shape.Circle(2.0);
+                let square = Shape.Rect(width: 3.0, height: 3.0);
+                print(area(circle));
+                print(area(square));
+                print(area(Shape.Empty));
+                print(label(square));
+                print(circle);
+                print(square == Shape.Rect(3.0, 3.0));
+                print(square != Shape.Rect(3.0, 4.0));
+                var counts = HashMap<Shape, Int>();
+                counts[Shape.Empty] = 1;
+                counts[Shape.Circle(1.0)] = 2;
+                print(counts[Shape.Circle(1.0)]);
+            }
+            """);
+
+        Assert.Equal(["12", "9", "0", "rect 3", "Circle(radius: 2)", "True", "True", "2"], lines);
+    }
+
+    [Fact]
+    public void EnumVariantsShareFieldSlotsByType()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            enum Shape { Circle(radius: Double), Rect(width: Double, height: Double), Label(text: Text) }
+            fn main() -> Void { print(Shape.Circle(1.0)); }
+            """, "slots.vela"));
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+        Assert.Contains("internal readonly struct Shape : IEquatable<Shape>", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("internal readonly double __velaSlot0;", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("internal readonly double __velaSlot1;", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("internal readonly string __velaSlot2;", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("__velaSlot3", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("enum Tree { Leaf, Node(left: Tree, right: Tree) } fn main() -> Void { }", "VEL3036", "by value")]
+    [InlineData("enum Tree { Leaf, Node(child: Tree?) } fn main() -> Void { }", "VEL3036", "by value")]
+    [InlineData("enum S { A(x: Int, y: Int) } fn f(s: S) -> Int { match s { case A(x) { return x; } } } fn main() -> Void { }", "VEL3024", "has 2 field(s), but the pattern binds 1")]
+    [InlineData("enum S { A(x: Int), B } fn f(s: S) -> Int { match s { case A(x) { return x; } } } fn main() -> Void { }", "VEL3024", "not exhaustive; missing: B")]
+    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.A; }", "VEL3009", "carries data")]
+    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.B(); }", "VEL3006", "carries no data")]
+    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.C(1); }", "VEL3009", "has no variant 'C'")]
+    [InlineData("enum S { A(x: Int), B } fn f(s: S) -> Void { switch s { default { } } } fn main() -> Void { }", "VEL3024", "Use match")]
+    public void InvalidEnumsWithDataReportDiagnostics(string code, string diagnosticCode, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(code, "adt.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == diagnosticCode && (diagnostic.Message + diagnostic.Help).Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RecursionThroughAListIsAllowed()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("enum Tree { Leaf(value: Int), Node(children: List<Tree>) } fn main() -> Void { print(Tree.Leaf(1)); }", "tree.vela"));
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]

@@ -694,6 +694,11 @@ internal sealed partial class CSharpEmitter
             var enumMember = enumSymbol.Syntax.Members.FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
             ReferenceTopLevel(enumName.Identifier);
             ReferenceMember(member.Member, enumSymbol.Syntax.Identifier.Text);
+            if (enumMember is not null && enumMember.Fields is { Count: > 0 })
+            {
+                Report("VEL3009", member.Member.Span, $"Variant '{enumName.Identifier.Text}.{member.Member.Text}' carries data.", $"Construct it with '{enumName.Identifier.Text}.{member.Member.Text}(...)'.");
+            }
+
             if (enumMember is not null)
             {
                 ReportAttributeUse(enumSymbol.Syntax.Attributes ?? [], enumName.Identifier.Span, $"enum '{enumSymbol.Syntax.Identifier.Text}'");
@@ -1306,6 +1311,14 @@ internal sealed partial class CSharpEmitter
             return EmitSourcePackageFunctionCall(call, member, sourcePackage, scope);
         }
 
+        if (member.Receiver is NameExpressionSyntax { Identifier: var enumName }
+            && !scope.TryLookup(enumName.Text, out _)
+            && _enums.TryGetValue(enumName.Text, out var algebraic)
+            && algebraic.IsAlgebraic)
+        {
+            return EmitVariantConstruction(call, enumName, member.Member, algebraic, scope);
+        }
+
         var receiver = EmitExpression(member.Receiver, scope);
         if (_objects.TryGetValue(receiver.Type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind != ObjectDeclarationKind.Interface)
         {
@@ -1313,6 +1326,142 @@ internal sealed partial class CSharpEmitter
         }
 
         return EmitCollectionMethodCall(call, member, scope, receiver);
+    }
+
+    /// <summary>Emits <c>Enum.Variant(arguments)</c> as a call to the variant's static factory (no allocation).</summary>
+    private ExpressionResult EmitVariantConstruction(CallExpressionSyntax call, SyntaxToken enumName, SyntaxToken variantName, EnumSymbol symbol, Scope scope)
+    {
+        ReferenceTopLevel(enumName);
+        ReferenceMember(variantName, enumName.Text);
+        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+        var type = new VelaType(enumName.Text);
+        var layout = GetAlgebraicLayout(symbol);
+        if (!layout.Variants.TryGetValue(variantName.Text, out var variant))
+        {
+            Report("VEL3009", variantName.Span, $"Enum '{enumName.Text}' has no variant '{variantName.Text}'.", "Use one of the declared variants.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var target = $"{EscapeIdentifier(enumName.Text)}.{EscapeIdentifier(variantName.Text)}";
+        if (variant.Fields.Count == 0)
+        {
+            Report("VEL3006", call.Span, $"Variant '{enumName.Text}.{variantName.Text}' carries no data.", $"Write '{enumName.Text}.{variantName.Text}' without parentheses.");
+            return new ExpressionResult(type, target);
+        }
+
+        if (call.TypeArguments.Count != 0)
+        {
+            Report("VEL3006", call.Span, "Enum variants do not accept type arguments.");
+        }
+
+        var bound = BindCallArguments(call, variant.Fields, arguments, EmptyGenericNames, $"variant '{enumName.Text}.{variantName.Text}'");
+        for (var index = 0; index < bound.Values.Length; index++)
+        {
+            EnsureAssignable(variant.FieldTypes[index], bound.Values[index].Type, bound.Sources[index].Span);
+        }
+
+        var argumentCodes = bound.EmissionOrder.Select(index =>
+        {
+            var code = CoerceCode(variant.FieldTypes[index], bound.Values[index], bound.Sources[index]);
+            return bound.UseNamedEmission ? $"{EscapeIdentifier(variant.Fields[index].Identifier.Text)}: {code}" : code;
+        });
+        return WrapBoundCall(type, $"{target}({string.Join(", ", argumentCodes)})", bound);
+    }
+
+    /// <summary>Plans the storage of an algebraic enum once, sharing field slots by C# type across variants.</summary>
+    private AlgebraicLayout GetAlgebraicLayout(EnumSymbol symbol)
+    {
+        if (symbol.Layout is not null)
+        {
+            return symbol.Layout;
+        }
+
+        var layout = new AlgebraicLayout();
+        symbol.Layout = layout;
+        var slotsByType = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var used = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var member in symbol.Syntax.Members)
+        {
+            var fields = member.Fields ?? [];
+            var types = new VelaType[fields.Count];
+            var names = new string[fields.Count];
+            used.Clear();
+            for (var index = 0; index < fields.Count; index++)
+            {
+                types[index] = ResolveType(fields[index].Type, EmptyGenericNames, fields[index].Type.Span);
+                var csharpType = CSharpType(types[index]);
+                var ordinal = used.GetValueOrDefault(csharpType);
+                used[csharpType] = ordinal + 1;
+                if (!slotsByType.TryGetValue(csharpType, out var slots))
+                {
+                    slots = [];
+                    slotsByType[csharpType] = slots;
+                }
+
+                if (ordinal == slots.Count)
+                {
+                    var slotName = "__velaSlot" + layout.Slots.Count.ToString(CultureInfo.InvariantCulture);
+                    slots.Add(slotName);
+                    layout.Slots.Add((csharpType, slotName));
+                }
+
+                names[index] = slots[ordinal];
+            }
+
+            layout.Variants[member.Identifier.Text] = new AlgebraicVariant(member, types, names);
+        }
+
+        foreach (var variant in layout.Variants.Values)
+        {
+            for (var index = 0; index < variant.FieldTypes.Length; index++)
+            {
+                if (ContainsByValue(variant.FieldTypes[index], symbol.Syntax.Identifier.Text, []))
+                {
+                    Report(
+                        "VEL3036",
+                        variant.Fields[index].Type.Span,
+                        $"Variant '{symbol.Syntax.Identifier.Text}.{variant.Member.Identifier.Text}' contains '{symbol.Syntax.Identifier.Text}' by value, which would make it infinitely large.",
+                        $"Store it through a reference, for example List<{symbol.Syntax.Identifier.Text}> or a class field.");
+                }
+            }
+        }
+
+        return layout;
+    }
+
+    /// <summary>Returns whether <paramref name="type"/> embeds <paramref name="target"/> without a reference in between.</summary>
+    private bool ContainsByValue(VelaType type, string target, HashSet<string> visited)
+    {
+        if (string.Equals(type.Name, target, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!visited.Add(type.ToString()))
+        {
+            return false;
+        }
+
+        if (type.Name is "Option" or "Result" or "Tuple")
+        {
+            return type.TypeArguments.Any(argument => ContainsByValue(argument, target, visited));
+        }
+
+        if (_enums.TryGetValue(type.Name, out var other) && other.IsAlgebraic)
+        {
+            return other.Syntax.Members
+                .SelectMany(static member => member.Fields ?? [])
+                .Any(field => ContainsByValue(ResolveType(field.Type, EmptyGenericNames, field.Type.Span), target, visited));
+        }
+
+        if (_objects.TryGetValue(type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
+        {
+            return objectSymbol.Syntax.Members
+                .OfType<ObjectFieldSyntax>()
+                .Any(field => ContainsByValue(ResolveType(field.Type, objectSymbol.GenericNames, field.Type.Span), target, visited));
+        }
+
+        return false;
     }
 
     private ExpressionResult EmitSourcePackageFunctionCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, string packageName, Scope scope)
@@ -2401,7 +2550,7 @@ internal sealed partial class CSharpEmitter
                     _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, VelaSymbolKind.Enum, new VelaType(declaration.Identifier.Text), "enum " + declaration.Identifier.Text, declaration.Identifier.Span));
                     foreach (var enumMember in declaration.Members)
                     {
-                        _semantic.Declare(new VelaSymbol(enumMember.Identifier.Text, VelaSymbolKind.EnumMember, new VelaType(declaration.Identifier.Text), $"{declaration.Identifier.Text}.{DescribeSource(enumMember.Identifier.Span.Start, enumMember.Identifier.Span.End)}", enumMember.Identifier.Span, declaration.Identifier.Text));
+                        _semantic.Declare(new VelaSymbol(enumMember.Identifier.Text, VelaSymbolKind.EnumMember, new VelaType(declaration.Identifier.Text), $"{declaration.Identifier.Text}.{DescribeSource(enumMember.Identifier.Span.Start, (enumMember.RightParenthesis ?? enumMember.Identifier).Span.End)}", enumMember.Identifier.Span, declaration.Identifier.Text));
                     }
 
                     break;
@@ -2580,7 +2729,29 @@ internal sealed partial class CSharpEmitter
         public string[] GenericNames { get; } = Syntax.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
     }
 
-    private sealed record EnumSymbol(EnumDeclarationSyntax Syntax);
+    private sealed record EnumSymbol(EnumDeclarationSyntax Syntax)
+    {
+        /// <summary>Gets whether any variant carries data, making the enum an algebraic data type.</summary>
+        public bool IsAlgebraic { get; } = Syntax.Members.Any(static member => member.HasFields);
+
+        public AlgebraicLayout? Layout { get; set; }
+    }
+
+    /// <summary>
+    /// Storage plan of an algebraic enum: one tag plus fields shared by C# type across variants, since only one
+    /// variant is active at a time.
+    /// </summary>
+    private sealed class AlgebraicLayout
+    {
+        public List<(string CSharpType, string Name)> Slots { get; } = [];
+
+        public Dictionary<string, AlgebraicVariant> Variants { get; } = new(StringComparer.Ordinal);
+    }
+
+    private sealed record AlgebraicVariant(EnumMemberSyntax Member, VelaType[] FieldTypes, string[] SlotNames)
+    {
+        public IReadOnlyList<ParameterSyntax> Fields => Member.Fields ?? [];
+    }
 
     private enum AttributeTarget
     {

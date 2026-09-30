@@ -553,6 +553,23 @@ public sealed class VelaParser
                 _diagnostics.ReportError("P009", member.Span, $"Duplicate enum member '{member.Text}'.", "Use a unique name for each enum member.");
             }
 
+            SyntaxToken? fieldsLeft = null;
+            SyntaxToken? fieldsRight = null;
+            IReadOnlyList<ParameterSyntax>? fields = null;
+            if (Current.Kind == TokenKind.LeftParen)
+            {
+                fieldsLeft = NextToken();
+                fields = ParseParameters();
+                fieldsRight = Match(TokenKind.RightParen);
+                foreach (var field in fields)
+                {
+                    if (field.DefaultValue is not null)
+                    {
+                        _diagnostics.ReportError("P018", field.DefaultValue.Span, "Enum variant fields cannot have default values.", "Pass every field when constructing the variant.");
+                    }
+                }
+            }
+
             SyntaxToken? separator = null;
             if (Current.Kind is TokenKind.Comma or TokenKind.Semicolon)
             {
@@ -566,7 +583,7 @@ public sealed class VelaParser
             }
 
             UseDocumentation(memberDocumentation);
-            members.Add(new EnumMemberSyntax(member, separator, memberDocumentation, memberAttributes));
+            members.Add(new EnumMemberSyntax(member, separator, memberDocumentation, memberAttributes, fieldsLeft, fields, fieldsRight));
         }
 
         var rightBrace = Match(TokenKind.RightBrace);
@@ -814,28 +831,47 @@ public sealed class VelaParser
 
     private MatchPatternSyntax ParseMatchPattern()
     {
-        if (Current.Kind == TokenKind.Identifier
-            && (PeekToken(1).Kind == TokenKind.LeftParen || Current.Text is "Some" or "None" or "Ok" or "Err"))
+        // Enum.Variant(bindings) is a qualified variant pattern; Enum.Member without parentheses stays a value.
+        var qualified = Current.Kind == TokenKind.Identifier
+            && PeekToken(1).Kind == TokenKind.Dot
+            && PeekToken(2).Kind == TokenKind.Identifier
+            && PeekToken(3).Kind == TokenKind.LeftParen;
+        if (!qualified
+            && !(Current.Kind == TokenKind.Identifier
+                && (PeekToken(1).Kind == TokenKind.LeftParen || Current.Text is "Some" or "None" or "Ok" or "Err")))
         {
-            var variant = NextToken();
-            SyntaxToken? left = null;
-            SyntaxToken? binding = null;
-            SyntaxToken? right = null;
-            if (Current.Kind == TokenKind.LeftParen)
-            {
-                left = NextToken();
-                if (Current.Kind != TokenKind.RightParen)
-                {
-                    binding = Match(TokenKind.Identifier);
-                }
-
-                right = Match(TokenKind.RightParen);
-            }
-
-            return new VariantMatchPatternSyntax(variant, left, binding, right);
+            return new ValueMatchPatternSyntax(ParseExpression());
         }
 
-        return new ValueMatchPatternSyntax(ParseExpression());
+        SyntaxToken? qualifier = null;
+        if (qualified)
+        {
+            qualifier = NextToken();
+            _ = NextToken();
+        }
+
+        var variant = NextToken();
+        SyntaxToken? left = null;
+        SyntaxToken? right = null;
+        var bindings = new List<SyntaxToken>();
+        if (Current.Kind == TokenKind.LeftParen)
+        {
+            left = NextToken();
+            while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile)
+            {
+                bindings.Add(Match(TokenKind.Identifier));
+                if (Current.Kind != TokenKind.Comma)
+                {
+                    break;
+                }
+
+                _ = NextToken();
+            }
+
+            right = Match(TokenKind.RightParen);
+        }
+
+        return new VariantMatchPatternSyntax(variant, left, bindings, right, qualifier);
     }
 
     private ExpressionStatementSyntax ParseExpressionStatement()

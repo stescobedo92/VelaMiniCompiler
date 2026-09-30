@@ -14,6 +14,13 @@ internal sealed partial class CSharpEmitter
     {
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
         var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
+        var symbol = _enums[declaration.Identifier.Text];
+        if (symbol.IsAlgebraic)
+        {
+            EmitAlgebraicEnum(declaration, symbol, accessibility);
+            return;
+        }
+
         WriteLineDirective(declaration);
         _writer.WriteLine($"{accessibility} enum {EscapeIdentifier(declaration.Identifier.Text)}");
         _writer.WriteLine("{");
@@ -26,6 +33,144 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine(EscapeIdentifier(member.Identifier.Text) + suffix);
         }
 
+        _writer.Unindent();
+        _writer.WriteLine("}");
+    }
+
+    /// <summary>
+    /// Emits an enum with data as a readonly struct: a one-byte tag and shared field slots, static factories per
+    /// variant, value equality, hashing, and a readable ToString. Values never allocate.
+    /// </summary>
+    private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol, string accessibility)
+    {
+        var layout = GetAlgebraicLayout(symbol);
+        var name = EscapeIdentifier(declaration.Identifier.Text);
+        var tagType = declaration.Members.Count <= 256 ? "byte" : "int";
+        WriteLineDirective(declaration);
+        _writer.WriteLine($"{accessibility} readonly struct {name} : IEquatable<{name}>");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine($"internal enum __VelaCase : {tagType}");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        foreach (var member in declaration.Members)
+        {
+            ValidateAttributes(member.Attributes ?? [], AttributeTarget.EnumMember);
+            _writer.WriteLine(EscapeIdentifier(member.Identifier.Text) + ",");
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.WriteLine();
+        _writer.WriteLine("internal readonly __VelaCase __velaCase;");
+        foreach (var (csharpType, slotName) in layout.Slots)
+        {
+            _writer.WriteLine($"internal readonly {csharpType} {slotName};");
+        }
+
+        _writer.WriteLine();
+        var constructorParameters = string.Join(string.Empty, layout.Slots.Select(static slot => $", {slot.CSharpType} {slot.Name}"));
+        _writer.WriteLine($"private {name}(__VelaCase velaCase{constructorParameters})");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine("__velaCase = velaCase;");
+        foreach (var (_, slotName) in layout.Slots)
+        {
+            _writer.WriteLine($"this.{slotName} = {slotName};");
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
+
+        foreach (var member in declaration.Members)
+        {
+            var variant = layout.Variants[member.Identifier.Text];
+            var variantName = EscapeIdentifier(member.Identifier.Text);
+            var slotArguments = string.Join(string.Empty, layout.Slots.Select(slot =>
+            {
+                var fieldIndex = Array.IndexOf(variant.SlotNames, slot.Name);
+                return ", " + (fieldIndex < 0 ? "default" : EscapeIdentifier(variant.Fields[fieldIndex].Identifier.Text));
+            }));
+            _writer.WriteLine();
+            if (variant.Fields.Count == 0)
+            {
+                _writer.WriteLine($"public static {name} {variantName} => new(__VelaCase.{variantName}{slotArguments});");
+                continue;
+            }
+
+            var parameters = string.Join(", ", variant.Fields.Select((field, index) => $"{CSharpType(variant.FieldTypes[index])} {EscapeIdentifier(field.Identifier.Text)}"));
+            _writer.WriteLine($"public static {name} {variantName}({parameters}) => new(__VelaCase.{variantName}{slotArguments});");
+        }
+
+        _writer.WriteLine();
+        _writer.WriteLine($"public bool Equals({name} other)");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine("if (__velaCase != other.__velaCase)");
+        _writer.WriteLine("{");
+        _writer.WriteLine("    return false;");
+        _writer.WriteLine("}");
+        _writer.WriteLine();
+        _writer.WriteLine("switch (__velaCase)");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        foreach (var variant in layout.Variants.Values.Where(static variant => variant.Fields.Count > 0))
+        {
+            var comparisons = string.Join(" && ", variant.SlotNames.Select((slot, index) => $"EqualityComparer<{CSharpType(variant.FieldTypes[index])}>.Default.Equals({slot}, other.{slot})"));
+            _writer.WriteLine($"case __VelaCase.{EscapeIdentifier(variant.Member.Identifier.Text)}: return {comparisons};");
+        }
+
+        _writer.WriteLine("default: return true;");
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.WriteLine();
+        _writer.WriteLine($"public override bool Equals(object obj) => obj is {name} other && Equals(other);");
+        _writer.WriteLine();
+        _writer.WriteLine("public override int GetHashCode()");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine("var hash = new HashCode();");
+        _writer.WriteLine("hash.Add(__velaCase);");
+        _writer.WriteLine("switch (__velaCase)");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        foreach (var variant in layout.Variants.Values.Where(static variant => variant.Fields.Count > 0))
+        {
+            _writer.WriteLine($"case __VelaCase.{EscapeIdentifier(variant.Member.Identifier.Text)}: {string.Concat(variant.SlotNames.Select(static slot => $"hash.Add({slot}); "))}break;");
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.WriteLine();
+        _writer.WriteLine("return hash.ToHashCode();");
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.WriteLine();
+        _writer.WriteLine($"public static bool operator ==({name} left, {name} right) => left.Equals(right);");
+        _writer.WriteLine();
+        _writer.WriteLine($"public static bool operator !=({name} left, {name} right) => !left.Equals(right);");
+        _writer.WriteLine();
+        _writer.WriteLine("public override string ToString() => __velaCase switch");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        foreach (var variant in layout.Variants.Values)
+        {
+            var variantName = EscapeIdentifier(variant.Member.Identifier.Text);
+            if (variant.Fields.Count == 0)
+            {
+                _writer.WriteLine($"__VelaCase.{variantName} => {QuoteString(variant.Member.Identifier.Text)},");
+                continue;
+            }
+
+            var text = string.Join(", ", variant.Fields.Select((field, index) => $"{field.Identifier.Text}: {{{variant.SlotNames[index]}}}"));
+            _writer.WriteLine($"__VelaCase.{variantName} => string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\"{variant.Member.Identifier.Text}({text})\"),");
+        }
+
+        _writer.WriteLine("_ => string.Empty");
+        _writer.Unindent();
+        _writer.WriteLine("};");
         _writer.Unindent();
         _writer.WriteLine("}");
     }
