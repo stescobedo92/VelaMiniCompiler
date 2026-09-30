@@ -65,7 +65,15 @@
 - The language server serves hover, go to definition, references, document
   highlight, completion (members after `.`), rename, and document symbols from a
   semantic model the compiler collects on request; each document version is
-  compiled once and shared by diagnostics and requests.
+  compiled once and shared by diagnostics and requests. Bindings are scoped to
+  their block, loop, catch clause, match case, or lambda; `self` resolves to its
+  enclosing type; built-in functions (`print`, `some`, `List`, …) have hover and
+  completion; outline ranges cover whole declarations.
+- `vela-lsp` ships with every installer and portable archive as a Native AOT
+  binary next to `vela`, and `eng/install-local.*` installs it too.
+- `match` patterns may name enum members without the enum (`case Empty`,
+  `case Red`), for plain enums and enums with data.
+- `vela package restore` is listed in `vela --help`.
 
 ### Performance
 - Checked arithmetic (`VelaNumeric`) no longer allocates a closure and delegate per
@@ -147,6 +155,9 @@
   older signed version. Root rotation walks every published
   `tuf/<version>.root.json` (TUF 5.3), each step signed by the previous and the
   new root, and the registry server serves those files.
+- File registries with TUF metadata also choose the version from the signed
+  targets: deleting newer version directories no longer rolls a restore back to
+  an older signed version, and unsigned version directories are ignored.
 
 ## 0.3.1 — 2026-07-19
 

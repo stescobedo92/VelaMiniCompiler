@@ -90,7 +90,9 @@ fn main() -> Void {
 }
 ```
 
-- `_` skips a field (`case Shape.Rect(w, _)`); unit variants match as `case Shape.Empty`.
+- `_` skips a field (`case Shape.Rect(w, _)`). Patterns may drop the enum name
+  (`case Empty`, `case Red`) for plain enums too; a member name wins over a
+  constant with the same name.
 - An enum with data lowers to a readonly struct with a one-byte tag, and its
   variants share field slots by type. Values never allocate, compare and hash
   by value, and work with `==`/`!=` and as `HashMap` keys.

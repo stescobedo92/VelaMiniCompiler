@@ -207,8 +207,9 @@ Enum variants can also carry fields, which makes the enum an algebraic data
 type. Construct a variant with positional or named arguments
 (`Shape.Circle(1.5)`, `Shape.Rect(width: 2.0, height: 3.0)`) and a unit variant
 by name (`Shape.Empty`). `match` binds the fields by position, `_` discards one,
-and a unit variant is matched by its qualified name. Statement and expression
-matches must cover every variant.
+and a unit variant is matched by name. Patterns may be qualified (`case Shape.Empty`)
+or not (`case Empty`), for plain enums as well; a member name wins over a constant
+with the same name. Statement and expression matches must cover every variant.
 
 ```vela
 enum Shape {
