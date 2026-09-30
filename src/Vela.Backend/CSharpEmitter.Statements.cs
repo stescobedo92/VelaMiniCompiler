@@ -156,7 +156,7 @@ internal sealed partial class CSharpEmitter
         var initializerResult = EmitExpression(initializer, scope);
         var declaredType = declaredTypeSyntax is null
             ? initializerResult.Type
-            : ResolveType(declaredTypeSyntax, EmptyGenericNames, declaredTypeSyntax.Span);
+            : ResolveType(declaredTypeSyntax, CurrentGenericNames, declaredTypeSyntax.Span);
         EnsureAssignable(declaredType, initializerResult.Type, initializer.Span);
         AddVariable(scope, name, new VariableSymbol(declaredType, mutable), span);
         _writer.WriteLine($"{CSharpType(declaredType)} {EscapeIdentifier(name)} = {CoerceCode(declaredType, initializerResult, initializer)};");
@@ -291,7 +291,7 @@ internal sealed partial class CSharpEmitter
         var caughtBaseException = false;
         foreach (var catchClause in protectedStatement.Catches)
         {
-            var exceptionType = ResolveType(catchClause.ExceptionType, EmptyGenericNames, catchClause.ExceptionType.Span);
+            var exceptionType = ResolveType(catchClause.ExceptionType, CurrentGenericNames, catchClause.ExceptionType.Span);
             if (!RuntimeExceptionRanks.TryGetValue(exceptionType.Name, out var rank))
             {
                 Report("VEL3018", catchClause.ExceptionType.Span, $"Type '{exceptionType}' cannot be used in a Vela catch clause.", "Catch one of the documented Vela runtime exception types.");

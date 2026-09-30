@@ -359,6 +359,89 @@ public static class VelaNumeric
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Negate(double value, string location) => Finite(-value, "Double negation", location);
 
+    // Generic operators for type parameters constrained to Numeric (INumber<T>). Concrete Vela numbers keep the
+    // branch-checked overloads above, which C# overload resolution prefers over these.
+
+    public static T Add<T>(T left, T right, string location)
+        where T : INumber<T> => Finite(CheckedOperation(left, right, location, "addition", static (a, b) => checked(a + b)), "addition", location);
+
+    public static T Subtract<T>(T left, T right, string location)
+        where T : INumber<T> => Finite(CheckedOperation(left, right, location, "subtraction", static (a, b) => checked(a - b)), "subtraction", location);
+
+    public static T Multiply<T>(T left, T right, string location)
+        where T : INumber<T> => Finite(CheckedOperation(left, right, location, "multiplication", static (a, b) => checked(a * b)), "multiplication", location);
+
+    public static T Divide<T>(T left, T right, string location)
+        where T : INumber<T>
+    {
+        if (T.IsZero(right))
+        {
+            ThrowDivideByZero("division", location);
+        }
+
+        return Finite(CheckedOperation(left, right, location, "division", static (a, b) => checked(a / b)), "division", location);
+    }
+
+    public static T Remainder<T>(T left, T right, string location)
+        where T : INumber<T>
+    {
+        if (T.IsZero(right))
+        {
+            ThrowDivideByZero("remainder", location);
+        }
+
+        // x % -1 is always zero; computing MinValue % -1 would fault for signed integers.
+        if (T.IsNegative(right) && right == -T.One)
+        {
+            return T.Zero;
+        }
+
+        return Finite(left % right, "remainder", location);
+    }
+
+    public static T Negate<T>(T value, string location)
+        where T : INumber<T> => Finite(CheckedOperation(value, value, location, "negation", static (a, _) => checked(-a)), "negation", location);
+
+    /// <summary>Converts between numeric types with overflow detection, for values flowing into a Numeric type parameter.</summary>
+    public static TTarget ConvertTo<TTarget, TSource>(TSource value, string location)
+        where TTarget : INumberBase<TTarget>
+        where TSource : INumberBase<TSource>
+    {
+        try
+        {
+            return TTarget.CreateChecked(value);
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("numeric conversion", location, exception);
+        }
+    }
+
+    // Static lambdas are cached delegates, so the generic path allocates nothing on success.
+    private static T CheckedOperation<T>(T left, T right, string location, string operation, Func<T, T, T> operator_)
+        where T : INumber<T>
+    {
+        try
+        {
+            return operator_(left, right);
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException(operation, location, exception);
+        }
+    }
+
+    private static T Finite<T>(T value, string operation, string location)
+        where T : INumber<T>
+    {
+        if (!T.IsFinite(value))
+        {
+            ThrowOverflow(operation, location);
+        }
+
+        return value;
+    }
+
     /// <summary>Converts a numeric value to <see cref="int"/> with overflow detection.</summary>
     public static int ToInt<T>(T value, string location)
         where T : INumberBase<T>

@@ -55,8 +55,8 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        var returnType = ResolveType(function.ReturnType, EmptyGenericNames, function.Identifier.Span, VelaType.Unit, allowVoid: true);
-        var parameterTypes = function.Parameters.Select(parameter => ResolveType(parameter.Type, EmptyGenericNames, parameter.Type.Span)).ToArray();
+        var returnType = ResolveType(function.ReturnType, CurrentGenericNames, function.Identifier.Span, VelaType.Unit, allowVoid: true);
+        var parameterTypes = function.Parameters.Select(parameter => ResolveType(parameter.Type, CurrentGenericNames, parameter.Type.Span)).ToArray();
         if (!IsFfiSafe(returnType) || parameterTypes.Any(type => !IsFfiSafe(type)))
         {
             Report("VEL3010", function.Identifier.Span, $"FFI function '{function.Identifier.Text}' uses a type that is not ABI-safe.", "Use primitive values, Text, Decimal, or Unit at the shared-library boundary.");

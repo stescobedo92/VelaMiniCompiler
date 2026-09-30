@@ -451,6 +451,118 @@ public sealed class LanguageFeatureTests
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
     }
 
+    [Fact]
+    public async Task ConstrainedGenericsInterfacesAndGeneralLambdasRun()
+    {
+        var lines = await RunAsync("""
+            interface Named {
+                fn name() -> Text;
+            }
+
+            class Dog(label: Text) implements Named {
+                fn name() -> Text {
+                    return label;
+                }
+            }
+
+            record Point {
+                x: Int;
+                y: Int;
+            }
+
+            fn largest<T: Comparable>(a: T, b: T) -> T {
+                if a > b {
+                    return a;
+                }
+
+                return b;
+            }
+
+            fn sum<T: Numeric>(values: List<T>) -> T {
+                var total: T = 0;
+                for value in values {
+                    total += value;
+                }
+
+                return total * 2 - total;
+            }
+
+            fn describe<T: Named>(item: T) -> Text {
+                return $"I am {item.name()}";
+            }
+
+            fn same<T>(a: T, b: T) -> Bool {
+                return a == b;
+            }
+
+            fn main() -> Void {
+                print(largest(3, 7));
+                print(largest("pera", "manzana"));
+                let ints: List<Int> = [1, 2, 3, 4];
+                let reals: List<Double> = [0.5, 0.25];
+                print(sum(ints));
+                print(sum(reals));
+                print(describe(Dog("Rex")));
+                let named: Named = Dog("Fido");
+                print(named.name());
+                print(same(1, 1));
+                print(same("a", "b"));
+                let combine: Fn<(Int, Int, Int), Int> = fn(a: Int, b: Int, c: Int) -> Int {
+                    return a + b + c;
+                };
+                print(combine(1, 2, 3));
+                let format: Fn<(Point), Text> = fn(p: Point) -> Text {
+                    return $"({p.x}, {p.y})";
+                };
+                print(format(Point(1, 2)));
+            }
+            """);
+
+        Assert.Equal(["7", "pera", "10", "0.75", "I am Rex", "Fido", "True", "False", "6", "(1, 2)"], lines);
+    }
+
+    [Fact]
+    public void GenericConstraintsLowerToCSharpConstraintsOnlyWhereNeeded()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            interface Named { fn name() -> Text; }
+            fn twice<T: Numeric>(value: T) -> T { return value + value; }
+            fn label<T: Named>(item: T) -> Text { return item.name(); }
+            fn biggest<T: Comparable>(a: T, b: T) -> T { if a < b { return b; } return a; }
+            fn main() -> Void { print(twice(2)); }
+            """, "constraints.vela"));
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+        Assert.Contains("twice<T>(T value) where T : global::System.Numerics.INumber<T>", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("label<T>(T item) where T : Named", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("biggest<T>(T a, T b)\r\n".Replace("\r\n", Environment.NewLine, StringComparison.Ordinal), compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("VelaCompare.Compare(a, b) < 0", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("interface Named { fn name() -> Text; } class Dog(l: Text) { } fn largest<T: Comparable>(a: T, b: T) -> T { return a; } fn main() -> Void { let d = Dog(\"x\"); let e = largest(d, d); }", "VEL3037", "does not satisfy the 'Comparable' constraint")]
+    [InlineData("fn add<T>(a: T, b: T) -> T { return a + b; } fn main() -> Void { }", "VEL3002", "requires a Numeric constraint")]
+    [InlineData("fn less<T>(a: T, b: T) -> Bool { return a < b; } fn main() -> Void { }", "VEL3002", "requires a Comparable or Numeric constraint")]
+    [InlineData("fn f<T: Sortable>(a: T) -> T { return a; } fn main() -> Void { }", "VEL3010", "Unknown constraint 'Sortable'")]
+    [InlineData("interface Named { fn name() -> Text; } fn d<T: Named>(x: T) -> Text { return x.name(); } fn main() -> Void { let t = d(5); }", "VEL3037", "does not satisfy the 'Named' constraint")]
+    [InlineData("fn main() -> Void { let f = fn(a: Int, b: Int, c: Int, d: Int, e: Int, f1: Int, g: Int, h: Int, i: Int, j: Int, k: Int, l: Int, m: Int, n: Int, o: Int, p: Int, q: Int) -> Int { return a; }; }", "VEL3030", "at most 16 parameters")]
+    public void InvalidGenericsAndLambdasReportDiagnostics(string code, string diagnosticCode, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(code, "generics.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == diagnosticCode && diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void NonCapturingLambdasAreEmittedAsCacheableLambdaExpressions()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { let square: Fn<(Int), Int> = fn(x: Int) -> Int { return x * x; }; print(square(4)); }", "lambda.vela"));
+
+        Assert.False(compilation.HasErrors);
+        Assert.Contains("((Func<int, int>)((int x) =>", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("new Func<", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]

@@ -12,7 +12,6 @@ namespace Vela.Backend;
 /// <summary>Performs Vela semantic checks while emitting deterministic, Native AOT-safe C#.</summary>
 internal sealed partial class CSharpEmitter
 {
-    private static readonly string[] EmptyGenericNames = [];
     private static readonly string[] OptionMatchVariants = ["Some", "None"];
     private static readonly string[] ResultMatchVariants = ["Ok", "Err"];
     private static readonly CoreParameter[] SystemExecParameters =
@@ -65,7 +64,11 @@ internal sealed partial class CSharpEmitter
 
     // The function, method, or script body whose locals are being declared (for editor completion).
     private TextSpan? _bindingScope;
-    private readonly CodeWriter _writer = new();
+    private CodeWriter _writer = new();
+
+    // Type parameters in scope for the declaration being emitted, with their constraints.
+    private Dictionary<string, GenericConstraint> _genericContext = new(StringComparer.Ordinal);
+    private readonly Dictionary<IReadOnlyList<GenericParameterSyntax>, Dictionary<string, GenericConstraint>> _constraintCache = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, FunctionSymbol> _functions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RecordSymbol> _records = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ObjectSymbol> _objects = new(StringComparer.Ordinal);
@@ -89,7 +92,6 @@ internal sealed partial class CSharpEmitter
     private int _runtimeExceptionMemberIdentifier;
     private int _destructuringIdentifier;
     private int _callArgumentIdentifier;
-    private int _callbackIdentifier;
     private int _compoundIdentifier;
     private int _rangeIdentifier;
     private int _armIdentifier;
@@ -478,7 +480,7 @@ internal sealed partial class CSharpEmitter
         var lambdaScope = new Scope(scope);
         foreach (var parameter in lambda.Parameters)
         {
-            var parameterType = ResolveType(parameter.Type, EmptyGenericNames, parameter.Type.Span);
+            var parameterType = ResolveType(parameter.Type, CurrentGenericNames, parameter.Type.Span);
             parameterTypes.Add(parameterType);
             AddVariable(
                 lambdaScope,
@@ -488,45 +490,54 @@ internal sealed partial class CSharpEmitter
                 BindingKind.Parameter);
         }
 
-        var returnType = ResolveType(lambda.ReturnType, EmptyGenericNames, lambda.ReturnType.Span, allowVoid: true);
+        var returnType = ResolveType(lambda.ReturnType, CurrentGenericNames, lambda.ReturnType.Span, allowVoid: true);
         var functionType = CreateFunctionType(parameterTypes.ToArray(), returnType);
         if (!VelaCallbackEmitter.IsSupportedSignature(functionType))
         {
             Report(
                 "VEL3030",
                 lambda.Span,
-                "Supported lambdas accept up to two Bool/Int/UInt/Long/Float/Double/Decimal/Text parameters and return Void or those primitives.",
-                "Narrow the callback signature or split the work into a named function.");
+                $"Lambdas accept at most {VelaCallbackEmitter.MaximumParameters} parameters, none of type Void.",
+                "Group the values in a record or split the work into a named function.");
         }
 
-        var name = VelaCallbackEmitter.NextCallbackName(ref _callbackIdentifier);
+        // The body is emitted into its own writer and inlined as a C# lambda expression: the C# compiler caches
+        // lambdas that capture nothing, so they allocate a delegate once instead of on every evaluation.
         var previousAsync = _isEmittingAsyncFunction;
+        var previousLoopDepth = _loopDepth;
+        var outerWriter = _writer;
         _isEmittingAsyncFunction = false;
+        _loopDepth = 0;
+        _writer = new CodeWriter();
+        _writer.Indent();
+        string body;
+        try
+        {
+            var alwaysReturns = EmitBlock(lambda.Body, lambdaScope, returnType, isTailBlock: true);
+            if (!alwaysReturns && returnType.IsSameAs(VelaType.Unit))
+            {
+                _writer.WriteLine("return;");
+            }
+            else if (!alwaysReturns)
+            {
+                Report("VEL3007", lambda.Span, $"Lambda does not return {returnType} on every path.", "Return a value from every path.");
+                _writer.WriteLine($"return {DefaultValue(returnType)};");
+            }
+
+            body = _writer.ToString();
+        }
+        finally
+        {
+            _writer = outerWriter;
+            _isEmittingAsyncFunction = previousAsync;
+            _loopDepth = previousLoopDepth;
+        }
+
         var parameterList = string.Join(
             ", ",
-            lambda.Parameters.Select((parameter, index) =>
-                $"{CSharpType(parameterTypes[index])} {EscapeIdentifier(parameter.Identifier.Text)}"));
-        var returnCSharp = returnType.IsSameAs(VelaType.Unit) ? "void" : CSharpType(returnType);
-        _writer.WriteLine($"{returnCSharp} {name}({parameterList})");
-        _writer.WriteLine("{");
-        _writer.Indent();
-        var alwaysReturns = EmitBlock(lambda.Body, lambdaScope, returnType, isTailBlock: true);
-        if (!alwaysReturns && returnType.IsSameAs(VelaType.Unit))
-        {
-            _writer.WriteLine("return;");
-        }
-        else if (!alwaysReturns)
-        {
-            Report("VEL3007", lambda.Span, $"Lambda does not return {returnType} on every path.", "Return a value from every path.");
-            _writer.WriteLine($"return {DefaultValue(returnType)};");
-        }
-
-        _writer.Unindent();
-        _writer.WriteLine("}");
-        _isEmittingAsyncFunction = previousAsync;
-        // Local functions capture outer locals; wrap as a typed delegate for Fn assignments.
-        var delegateType = VelaCallbackEmitter.CSharpDelegateType(functionType);
-        return new ExpressionResult(functionType, delegateType == "Delegate" ? name : $"new {delegateType}({name})");
+            lambda.Parameters.Select((parameter, index) => $"{CSharpType(parameterTypes[index])} {EscapeIdentifier(parameter.Identifier.Text)}"));
+        var delegateType = VelaCallbackEmitter.CSharpDelegateType(functionType, CSharpType);
+        return new ExpressionResult(functionType, $"(({delegateType})(({parameterList}) =>{Environment.NewLine}{{{Environment.NewLine}{body}}}))");
     }
 
     private static VelaType CreateFunctionType(VelaType[] parameterTypes, VelaType returnType)
@@ -832,6 +843,11 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(operand.Type, $"(-{operand.Code})", IsConstant: true);
         }
 
+        if (unary.OperatorToken.Kind == TokenKind.Minus && IsNumericGeneric(operand.Type))
+        {
+            return new ExpressionResult(operand.Type, $"VelaNumeric.Negate({operand.Code}, {SourceLocationCode(unary)})");
+        }
+
         if (unary.OperatorToken.Kind == TokenKind.Bang)
         {
             RequireBoolOperand(operand, unary.Operand, "!");
@@ -868,6 +884,11 @@ internal sealed partial class CSharpEmitter
             RequireBoolOperand(left, binary.Left, binary.OperatorToken.Text);
             RequireBoolOperand(right, binary.Right, binary.OperatorToken.Text);
             return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+        }
+
+        if (IsGenericParameter(left.Type) || IsGenericParameter(right.Type))
+        {
+            return EmitGenericBinary(binary, left, right, operation);
         }
 
         if (operation is TokenKind.EqualsEquals or TokenKind.BangEquals)
@@ -1092,7 +1113,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
-        var explicitTypes = call.TypeArguments.Select(type => ResolveType(type, EmptyGenericNames, type.Span)).ToArray();
+        var explicitTypes = call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray();
         if (name.Identifier.Text == "print")
         {
             if (arguments.Length != 1)
@@ -1203,7 +1224,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var argument = arguments.Length == 0 ? new ExpressionResult(VelaType.Int, "0") : arguments[0];
-        if (!argument.Type.IsNumeric)
+        if (!argument.Type.IsNumeric && !IsNumericGeneric(argument.Type))
         {
             Report("VEL3002", call.Arguments.Count == 0 ? call.Span : call.Arguments[0].Span, $"Conversion '{targetType}' requires a numeric value.");
         }
@@ -1320,9 +1341,17 @@ internal sealed partial class CSharpEmitter
         }
 
         var receiver = EmitExpression(member.Receiver, scope);
-        if (_objects.TryGetValue(receiver.Type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind != ObjectDeclarationKind.Interface)
+        if (_objects.TryGetValue(receiver.Type.Name, out var objectSymbol))
         {
-            return EmitObjectMethodCall(call, receiver, objectSymbol, member.Member, scope);
+            return objectSymbol.Syntax.Kind == ObjectDeclarationKind.Interface
+                ? EmitInterfaceMethodCall(call, receiver, objectSymbol, receiver.Type, member.Member, scope)
+                : EmitObjectMethodCall(call, receiver, objectSymbol, member.Member, scope);
+        }
+
+        if (IsGenericParameter(receiver.Type) && _genericContext[receiver.Type.Name] is { Kind: ConstraintKind.Interface } constraint)
+        {
+            // A constrained call on a type parameter: no boxing for struct arguments.
+            return EmitInterfaceMethodCall(call, receiver, constraint.Interface!, constraint.InterfaceType!, member.Member, scope);
         }
 
         return EmitCollectionMethodCall(call, member, scope, receiver);
@@ -1354,7 +1383,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3006", call.Span, "Enum variants do not accept type arguments.");
         }
 
-        var bound = BindCallArguments(call, variant.Fields, arguments, EmptyGenericNames, $"variant '{enumName.Text}.{variantName.Text}'");
+        var bound = BindCallArguments(call, variant.Fields, arguments, CurrentGenericNames, $"variant '{enumName.Text}.{variantName.Text}'");
         for (var index = 0; index < bound.Values.Length; index++)
         {
             EnsureAssignable(variant.FieldTypes[index], bound.Values[index].Type, bound.Sources[index].Span);
@@ -1388,7 +1417,7 @@ internal sealed partial class CSharpEmitter
             used.Clear();
             for (var index = 0; index < fields.Count; index++)
             {
-                types[index] = ResolveType(fields[index].Type, EmptyGenericNames, fields[index].Type.Span);
+                types[index] = ResolveType(fields[index].Type, CurrentGenericNames, fields[index].Type.Span);
                 var csharpType = CSharpType(types[index]);
                 var ordinal = used.GetValueOrDefault(csharpType);
                 used[csharpType] = ordinal + 1;
@@ -1451,7 +1480,7 @@ internal sealed partial class CSharpEmitter
         {
             return other.Syntax.Members
                 .SelectMany(static member => member.Fields ?? [])
-                .Any(field => ContainsByValue(ResolveType(field.Type, EmptyGenericNames, field.Type.Span), target, visited));
+                .Any(field => ContainsByValue(ResolveType(field.Type, CurrentGenericNames, field.Type.Span), target, visited));
         }
 
         if (_objects.TryGetValue(type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
@@ -1471,7 +1500,7 @@ internal sealed partial class CSharpEmitter
         var functionName = module + "_" + member.Member.Text;
         if (_functions.TryGetValue(functionName, out var function))
         {
-            return EmitFunctionCall(call, function, arguments, call.TypeArguments.Select(type => ResolveType(type, EmptyGenericNames, type.Span)).ToArray());
+            return EmitFunctionCall(call, function, arguments, call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray());
         }
 
         Report("VEL3005", member.Member.Span, $"Source package '{packageName}' does not export function '{member.Member.Text}'.", $"Declare 'fn {functionName}(...)' in package '{packageName}'.");
@@ -1526,6 +1555,46 @@ internal sealed partial class CSharpEmitter
         });
         var code = $"{receiverCode}.{EscapeIdentifier(member.Text)}({string.Join(", ", argumentCodes)})";
         return WrapBoundCall(callableReturnType, code, bound, receiverStep);
+    }
+
+    private ExpressionResult EmitInterfaceMethodCall(CallExpressionSyntax call, ExpressionResult receiver, ObjectSymbol interfaceSymbol, VelaType interfaceType, SyntaxToken member, Scope scope)
+    {
+        var method = interfaceSymbol.Syntax.Members.OfType<InterfaceMethodSyntax>().FirstOrDefault(candidate => candidate.Identifier.Text == member.Text);
+        ReferenceMember(member, interfaceSymbol.Syntax.Identifier.Text);
+        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+        if (method is null)
+        {
+            Report("VEL3009", member.Span, $"Interface '{interfaceType}' does not declare method '{member.Text}'.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{interfaceSymbol.Syntax.Identifier.Text}.{member.Text}'");
+        var bound = BindCallArguments(call, method.Parameters, arguments, interfaceSymbol.GenericNames, $"method '{member.Text}'");
+        var substitutions = CreateGenericSubstitutions(interfaceSymbol.GenericNames, interfaceType.TypeArguments.ToArray());
+        var expectedTypes = method.Parameters
+            .Select(parameter => ResolveType(parameter.Type, interfaceSymbol.GenericNames, parameter.Type.Span).Substitute(substitutions))
+            .ToArray();
+        for (var index = 0; index < bound.Values.Length; index++)
+        {
+            EnsureAssignable(expectedTypes[index], bound.Values[index].Type, bound.Sources[index].Span);
+        }
+
+        var returnType = ResolveType(method.ReturnType, interfaceSymbol.GenericNames, method.Identifier.Span, VelaType.Unit, allowVoid: true).Substitute(substitutions);
+        var callableReturnType = method.AsyncKeyword is null ? returnType : new VelaType("Future", [returnType]);
+        CallEvaluationStep? receiverStep = null;
+        var receiverCode = receiver.Code;
+        if (bound.EvaluationSteps.Length > 0)
+        {
+            receiverCode = NextCallArgumentTemporary();
+            receiverStep = new CallEvaluationStep(receiverCode, receiver.Code);
+        }
+
+        var argumentCodes = bound.EmissionOrder.Select(index =>
+        {
+            var code = CoerceCode(expectedTypes[index], bound.Values[index], bound.Sources[index]);
+            return bound.UseNamedEmission ? $"{EscapeIdentifier(method.Parameters[index].Identifier.Text)}: {code}" : code;
+        });
+        return WrapBoundCall(callableReturnType, $"{receiverCode}.{EscapeIdentifier(member.Text)}({string.Join(", ", argumentCodes)})", bound, receiverStep);
     }
 
     private BoundCallArguments BindCallArguments(
@@ -1680,6 +1749,8 @@ internal sealed partial class CSharpEmitter
             }
         }
 
+        ValidateConstraintArguments(function.Syntax.GenericParameters, substitutions, call.Span);
+
         for (var index = 0; index < Math.Min(arguments.Length, function.Syntax.Parameters.Count); index++)
         {
             var expected = ResolveType(function.Syntax.Parameters[index].Type, function.GenericNames, function.Syntax.Parameters[index].Type.Span).Substitute(substitutions);
@@ -1727,6 +1798,8 @@ internal sealed partial class CSharpEmitter
             }
         }
 
+        ValidateConstraintArguments(record.Syntax.GenericParameters, substitutions, call.Span);
+
         for (var index = 0; index < Math.Min(arguments.Length, fields.Length); index++)
         {
             var expected = ResolveType(fields[index].Type, record.GenericNames, fields[index].Type.Span).Substitute(substitutions);
@@ -1771,6 +1844,8 @@ internal sealed partial class CSharpEmitter
                 substitutions[genericName] = VelaType.Unknown;
             }
         }
+
+        ValidateConstraintArguments(symbol.Syntax.GenericParameters, substitutions, call.Span);
 
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -1890,7 +1965,7 @@ internal sealed partial class CSharpEmitter
         var value = EmitExpression(constant.Initializer, scope);
         var type = constant.Type is null
             ? value.Type
-            : ResolveType(constant.Type, EmptyGenericNames, constant.Type.Span);
+            : ResolveType(constant.Type, CurrentGenericNames, constant.Type.Span);
         EnsureAssignable(type, value.Type, constant.Initializer.Span);
 
         string code;
@@ -2040,12 +2115,237 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void ValidateGenericConstraints(IReadOnlyList<GenericParameterSyntax> parameters)
+    private IReadOnlyCollection<string> CurrentGenericNames => _genericContext.Keys;
+
+    /// <summary>
+    /// Resolves the constraints of a generic parameter list once: Comparable, Equatable, Numeric, or an interface.
+    /// Unknown constraints are reported at the declaration.
+    /// </summary>
+    private Dictionary<string, GenericConstraint> GetConstraints(IReadOnlyList<GenericParameterSyntax> parameters)
     {
-        foreach (var parameter in parameters.Where(static parameter => parameter.Constraint is not null))
+        if (_constraintCache.TryGetValue(parameters, out var cached))
         {
-            Report("VEL3010", parameter.Span, $"Generic constraint on '{parameter.Identifier.Text}' is not available in this compiler version.", "Remove the constraint or enforce it through a runtime contract.");
+            return cached;
         }
+
+        var constraints = new Dictionary<string, GenericConstraint>(StringComparer.Ordinal);
+        _constraintCache[parameters] = constraints;
+        foreach (var parameter in parameters)
+        {
+            constraints[parameter.Identifier.Text] = GenericConstraint.Unconstrained;
+        }
+
+        var names = constraints.Keys.Concat(_genericContext.Keys).ToArray();
+        foreach (var parameter in parameters)
+        {
+            constraints[parameter.Identifier.Text] = parameter.Constraint switch
+            {
+                null => GenericConstraint.Unconstrained,
+                NamedTypeSyntax { Identifier.Text: "Comparable", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Comparable),
+                NamedTypeSyntax { Identifier.Text: "Equatable", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Equatable),
+                NamedTypeSyntax { Identifier.Text: "Numeric", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Numeric),
+                NamedTypeSyntax named when _objects.TryGetValue(named.Identifier.Text, out var candidate) && candidate.Syntax.Kind == ObjectDeclarationKind.Interface
+                    => new GenericConstraint(ConstraintKind.Interface, candidate, ResolveType(named, names, named.Span)),
+                var unknown => ReportUnknownConstraint(parameter, unknown)
+            };
+        }
+
+        return constraints;
+    }
+
+    private GenericConstraint ReportUnknownConstraint(GenericParameterSyntax parameter, TypeSyntax constraint)
+    {
+        Report("VEL3010", constraint.Span, $"Unknown constraint '{DescribeSource(constraint)}' on '{parameter.Identifier.Text}'.", "Use Comparable, Equatable, Numeric, or an interface.");
+        return GenericConstraint.Unconstrained;
+    }
+
+    /// <summary>Formats C# where clauses. Only Numeric (static operators) and interfaces need a C# constraint.</summary>
+    private string FormatWhereClauses(IReadOnlyList<GenericParameterSyntax> parameters)
+    {
+        if (parameters.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var constraints = GetConstraints(parameters);
+        var builder = new StringBuilder();
+        foreach (var parameter in parameters)
+        {
+            var name = EscapeIdentifier(parameter.Identifier.Text);
+            var constraint = constraints[parameter.Identifier.Text];
+            _ = constraint.Kind switch
+            {
+                ConstraintKind.Numeric => builder.Append(" where ").Append(name).Append(" : global::System.Numerics.INumber<").Append(name).Append('>'),
+                ConstraintKind.Interface => builder.Append(" where ").Append(name).Append(" : ").Append(CSharpType(constraint.InterfaceType!)),
+                _ => builder
+            };
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>Makes the parameters of a generic declaration and their constraints visible while emitting it.</summary>
+    private Dictionary<string, GenericConstraint> EnterGenericContext(IReadOnlyList<GenericParameterSyntax> parameters)
+    {
+        var previous = _genericContext;
+        if (parameters.Count > 0)
+        {
+            var merged = new Dictionary<string, GenericConstraint>(previous, StringComparer.Ordinal);
+            foreach (var (name, constraint) in GetConstraints(parameters))
+            {
+                merged[name] = constraint;
+            }
+
+            _genericContext = merged;
+        }
+
+        return previous;
+    }
+
+    private bool IsGenericParameter(VelaType type) => type.TypeArguments.Count == 0 && _genericContext.ContainsKey(type.Name);
+
+    private bool IsNumericGeneric(VelaType type) => IsGenericParameter(type) && _genericContext[type.Name].Kind == ConstraintKind.Numeric;
+
+    private void ValidateConstraintArguments(IReadOnlyList<GenericParameterSyntax> parameters, Dictionary<string, VelaType> substitutions, TextSpan span)
+    {
+        if (parameters.Count == 0)
+        {
+            return;
+        }
+
+        var constraints = GetConstraints(parameters);
+        foreach (var parameter in parameters)
+        {
+            var constraint = constraints[parameter.Identifier.Text];
+            if (substitutions.TryGetValue(parameter.Identifier.Text, out var argument) && !argument.IsUnknown && !Satisfies(argument, constraint))
+            {
+                Report(
+                    "VEL3037",
+                    span,
+                    $"Type '{argument}' does not satisfy the '{DescribeConstraint(constraint)}' constraint of '{parameter.Identifier.Text}'.",
+                    constraint.Kind == ConstraintKind.Interface ? $"Implement '{constraint.InterfaceType}' on '{argument}'." : "Pass a type that has the required capability.");
+            }
+        }
+    }
+
+    private static string DescribeConstraint(GenericConstraint constraint) => constraint.Kind switch
+    {
+        ConstraintKind.Interface => constraint.InterfaceType!.ToString(),
+        _ => constraint.Kind.ToString()
+    };
+
+    private bool Satisfies(VelaType type, GenericConstraint constraint)
+    {
+        var inner = IsGenericParameter(type) ? _genericContext[type.Name] : null;
+        return constraint.Kind switch
+        {
+            ConstraintKind.None => true,
+            ConstraintKind.Numeric => type.IsNumeric || inner?.Kind == ConstraintKind.Numeric,
+            ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text"
+                || (_enums.TryGetValue(type.Name, out var comparableEnum) && !comparableEnum.IsAlgebraic)
+                || inner?.Kind is ConstraintKind.Comparable or ConstraintKind.Numeric,
+            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Option" or "Result" or "Tuple"
+                || _records.ContainsKey(type.Name)
+                || _enums.ContainsKey(type.Name)
+                || (_objects.TryGetValue(type.Name, out var equatableObject) && equatableObject.Syntax.Kind == ObjectDeclarationKind.Struct)
+                || inner?.Kind is ConstraintKind.Equatable or ConstraintKind.Comparable or ConstraintKind.Numeric,
+            ConstraintKind.Interface => type.IsSameAs(constraint.InterfaceType!) || ImplementsInterface(type, constraint.InterfaceType!),
+            _ => false
+        };
+    }
+
+    /// <summary>Returns whether <paramref name="type"/> implements the interface type <paramref name="interfaceType"/>.</summary>
+    private bool ImplementsInterface(VelaType type, VelaType interfaceType)
+    {
+        if (IsGenericParameter(type))
+        {
+            var constraint = _genericContext[type.Name];
+            return constraint.Kind == ConstraintKind.Interface && constraint.InterfaceType!.IsSameAs(interfaceType);
+        }
+
+        if (!_objects.TryGetValue(type.Name, out var symbol) || symbol.Syntax.Kind == ObjectDeclarationKind.Interface)
+        {
+            return false;
+        }
+
+        var substitutions = CreateGenericSubstitutions(symbol.GenericNames, type.TypeArguments.ToArray());
+        foreach (var implemented in symbol.Syntax.ImplementedInterfaces)
+        {
+            if (ResolveType(implemented, symbol.GenericNames, implemented.Span).Substitute(substitutions).IsSameAs(interfaceType))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool IsInterfaceType(VelaType type) =>
+        _objects.TryGetValue(type.Name, out var symbol) && symbol.Syntax.Kind == ObjectDeclarationKind.Interface;
+
+    /// <summary>
+    /// Operators on values of a type parameter: equality always (EqualityComparer, devirtualized for value types),
+    /// ordering with Comparable or Numeric, arithmetic with Numeric (checked generic math). Numeric values of other
+    /// types convert to the parameter type with overflow checks.
+    /// </summary>
+    private ExpressionResult EmitGenericBinary(BinaryExpressionSyntax binary, ExpressionResult left, ExpressionResult right, TokenKind operation)
+    {
+        var genericType = IsGenericParameter(left.Type) ? left.Type : right.Type;
+        var constraint = _genericContext[genericType.Name];
+        var leftCode = CoerceToGeneric(genericType, left, binary.Left);
+        var rightCode = CoerceToGeneric(genericType, right, binary.Right);
+        var text = binary.OperatorToken.Text;
+        if (leftCode is null || rightCode is null)
+        {
+            Report("VEL3002", binary.Span, $"Operator '{text}' cannot be applied to {left.Type} and {right.Type}.", constraint.Kind == ConstraintKind.Numeric ? null : $"Constrain '{genericType}' as Numeric to mix it with numbers.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        switch (operation)
+        {
+            case TokenKind.EqualsEquals:
+                return new ExpressionResult(VelaType.Bool, $"VelaCompare.Equal({leftCode}, {rightCode})");
+            case TokenKind.BangEquals:
+                return new ExpressionResult(VelaType.Bool, $"!VelaCompare.Equal({leftCode}, {rightCode})");
+            case TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual:
+                if (constraint.Kind == ConstraintKind.Numeric)
+                {
+                    return new ExpressionResult(VelaType.Bool, $"({leftCode} {text} {rightCode})");
+                }
+
+                if (constraint.Kind == ConstraintKind.Comparable)
+                {
+                    return new ExpressionResult(VelaType.Bool, $"(VelaCompare.Compare({leftCode}, {rightCode}) {text} 0)");
+                }
+
+                Report("VEL3002", binary.OperatorToken.Span, $"Operator '{text}' requires a Comparable or Numeric constraint on '{genericType}'.", $"Declare the parameter as '<{genericType}: Comparable>'.");
+                return new ExpressionResult(VelaType.Bool, "false");
+            case TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent when constraint.Kind == ConstraintKind.Numeric:
+                var method = operation switch
+                {
+                    TokenKind.Plus => "Add",
+                    TokenKind.Minus => "Subtract",
+                    TokenKind.Star => "Multiply",
+                    TokenKind.Slash => "Divide",
+                    _ => "Remainder"
+                };
+                return new ExpressionResult(genericType, $"VelaNumeric.{method}({leftCode}, {rightCode}, {SourceLocationCode(binary.OperatorToken.Span)})");
+            default:
+                Report("VEL3002", binary.OperatorToken.Span, $"Operator '{text}' requires a Numeric constraint on '{genericType}'.", $"Declare the parameter as '<{genericType}: Numeric>'.");
+                return new ExpressionResult(genericType, "default");
+        }
+    }
+
+    private string? CoerceToGeneric(VelaType genericType, ExpressionResult value, SyntaxNode source)
+    {
+        if (value.Type.IsSameAs(genericType) || value.Type.IsUnknown)
+        {
+            return value.Code;
+        }
+
+        return IsNumericGeneric(genericType) && value.Type.IsNumeric
+            ? $"VelaNumeric.ConvertTo<{EscapeIdentifier(genericType.Name)}, {CSharpType(value.Type)}>({value.Code}, {SourceLocationCode(source)})"
+            : null;
     }
 
     private void ValidateParameterDefault(ParameterSyntax parameter, VelaType parameterType, Scope scope)
@@ -2318,6 +2618,11 @@ internal sealed partial class CSharpEmitter
             return CoerceNumeric(expected, actual, source);
         }
 
+        if (IsNumericGeneric(expected) && actual.Type.IsNumeric)
+        {
+            return CoerceToGeneric(expected, actual, source) ?? actual.Code;
+        }
+
         return actual.Code;
     }
 
@@ -2344,6 +2649,13 @@ internal sealed partial class CSharpEmitter
         }
 
         if (expected.IsUnknown || actual.IsUnknown || expected.IsSameAs(actual) || expected.IsSameAs(VelaType.Any) || (actual.IsSameAs(VelaType.Nil) && expected.IsOptional) || CanWidenNumeric(expected, actual))
+        {
+            return;
+        }
+
+        // A class, struct, or constrained type parameter converts implicitly to an interface it implements;
+        // numbers convert (checked) to a Numeric type parameter.
+        if ((IsInterfaceType(expected) && ImplementsInterface(actual, expected)) || (IsNumericGeneric(expected) && actual.IsNumeric))
         {
             return;
         }
@@ -2592,7 +2904,7 @@ internal sealed partial class CSharpEmitter
         "PostgresDatabase" => "VelaPostgresDatabase",
         "Cancellation" => "VelaCancellation",
         "ProcessResult" => "VelaProcessResult",
-        "Fn" => VelaCallbackEmitter.CSharpDelegateType(type),
+        "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Unit" => "void",
         "Option" when type.TypeArguments.Count == 1 => $"Option<{CSharpType(type.TypeArguments[0])}>",
         "Result" when type.TypeArguments.Count == 2 => $"Result<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
@@ -2691,6 +3003,21 @@ internal sealed partial class CSharpEmitter
         public bool IsAssigned { get; set; }
 
         public VelaSymbol? Semantic { get; set; }
+    }
+
+    private enum ConstraintKind
+    {
+        None,
+        Comparable,
+        Equatable,
+        Numeric,
+        Interface
+    }
+
+    /// <summary>The capability required of a generic type argument.</summary>
+    private sealed record GenericConstraint(ConstraintKind Kind, ObjectSymbol? Interface = null, VelaType? InterfaceType = null)
+    {
+        public static GenericConstraint Unconstrained { get; } = new(ConstraintKind.None);
     }
 
     /// <summary>How a binding was introduced; unused-binding lints apply to locals and constants only.</summary>

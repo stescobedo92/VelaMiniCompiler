@@ -24,7 +24,7 @@ public sealed class CallbackAndCapabilityTests
 
         Assert.False(compilation.HasErrors);
         Assert.Contains("Func<string, string>", compilation.GeneratedSource, StringComparison.Ordinal);
-        Assert.Contains("__velaCb", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("((Func<string, string>)((string name) =>", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]

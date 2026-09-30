@@ -1402,7 +1402,7 @@ public sealed class VelaBackendTests
 
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static d => d.Message)));
         Assert.NotNull(compilation.GeneratedSource);
-        Assert.Contains("void __velaCb", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("((Action)(() =>", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("VelaGuiComponents.OnClick(", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("VelaGuiComponents.Run(", compilation.GeneratedSource, StringComparison.Ordinal);
 

@@ -195,15 +195,28 @@ internal sealed partial class CSharpEmitter
         var genericSuffix = FormatGenericParameterNames(genericNames);
         var parameters = string.Join(", ", fields.Select(field =>
             $"{CSharpType(ResolveType(field.Type, genericNames, field.Type.Span))} {EscapeIdentifier(field.Identifier.Text)}"));
-        _writer.WriteLine($"public sealed record {EscapeIdentifier(record.Identifier.Text)}{genericSuffix}({parameters});");
+        _writer.WriteLine($"public sealed record {EscapeIdentifier(record.Identifier.Text)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)};");
     }
 
     private void EmitObject(ObjectDeclarationSyntax declaration)
     {
         var symbol = _objects[declaration.Identifier.Text];
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
-        ValidateGenericConstraints(declaration.GenericParameters);
+        var outerGenericContext = EnterGenericContext(declaration.GenericParameters);
+        try
+        {
+            EmitObjectCore(declaration, symbol);
+        }
+        finally
+        {
+            _genericContext = outerGenericContext;
+        }
+    }
+
+    private void EmitObjectCore(ObjectDeclarationSyntax declaration, ObjectSymbol symbol)
+    {
         var genericNames = symbol.GenericNames;
+        var whereClauses = FormatWhereClauses(declaration.GenericParameters);
         var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
         var genericSuffix = FormatGenericParameterNames(genericNames);
         var implementedTypes = declaration.ImplementedInterfaces
@@ -218,13 +231,13 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3006", declaration.ImplementsKeyword.Span, "An interface cannot implement another interface.", "List inherited interfaces after the interface name in a future language version.");
             }
 
-            _writer.WriteLine($"{accessibility} interface {EscapeIdentifier(declaration.Identifier.Text)}{genericSuffix}");
+            _writer.WriteLine($"{accessibility} interface {EscapeIdentifier(declaration.Identifier.Text)}{genericSuffix}{whereClauses}");
             _writer.WriteLine("{");
             _writer.Indent();
             foreach (var method in declaration.Members.OfType<InterfaceMethodSyntax>())
             {
                 ValidateAttributes(method.Attributes ?? [], AttributeTarget.Method);
-                ValidateGenericConstraints(method.GenericParameters);
+                _ = GetConstraints(method.GenericParameters);
                 var parameters = string.Join(", ", method.Parameters.Select(parameter =>
                     $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {EscapeIdentifier(parameter.Identifier.Text)}"));
                 var returnType = ResolveType(method.ReturnType, genericNames, method.Identifier.Span, VelaType.Unit, allowVoid: true);
@@ -240,7 +253,7 @@ internal sealed partial class CSharpEmitter
         ValidateImplementedInterfaces(symbol);
         var kind = declaration.Kind == ObjectDeclarationKind.Struct ? "struct" : "class";
         var suffix = implementedTypes.Length == 0 ? string.Empty : " : " + string.Join(", ", implementedTypes);
-        _writer.WriteLine($"{accessibility} {kind} {EscapeIdentifier(declaration.Identifier.Text)}{genericSuffix}{suffix}");
+        _writer.WriteLine($"{accessibility} {kind} {EscapeIdentifier(declaration.Identifier.Text)}{genericSuffix}{suffix}{whereClauses}");
         _writer.WriteLine("{");
         _writer.Indent();
 
@@ -360,7 +373,22 @@ internal sealed partial class CSharpEmitter
         Scope constructorScope)
     {
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Method);
-        ValidateGenericConstraints(function.GenericParameters);
+        var outerGenericContext = EnterGenericContext(function.GenericParameters);
+        try
+        {
+            EmitObjectMethodCore(function, objectGenericNames, constructorScope);
+        }
+        finally
+        {
+            _genericContext = outerGenericContext;
+        }
+    }
+
+    private void EmitObjectMethodCore(
+        FunctionDeclarationSyntax function,
+        IReadOnlyCollection<string> objectGenericNames,
+        Scope constructorScope)
+    {
         var genericNames = function.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
         var returnType = ResolveType(function.ReturnType, genericNames.Concat(objectGenericNames).ToArray(), function.Identifier.Span, VelaType.Unit, allowVoid: true);
         var parameters = new List<string>();
@@ -383,7 +411,7 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)})");
+        _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         var previousAsyncContext = _isEmittingAsyncFunction;
@@ -477,9 +505,21 @@ internal sealed partial class CSharpEmitter
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Function);
+        var outerGenericContext = EnterGenericContext(function.GenericParameters);
+        try
+        {
+            EmitFunctionCore(function);
+        }
+        finally
+        {
+            _genericContext = outerGenericContext;
+        }
+    }
+
+    private void EmitFunctionCore(FunctionDeclarationSyntax function)
+    {
         var symbol = _functions[function.Identifier.Text];
         var genericNames = symbol.GenericNames;
-        ValidateGenericConstraints(function.GenericParameters);
         var returnType = ResolveType(function.ReturnType, genericNames, function.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
         var parameters = new List<string>();
         var scope = new Scope(null);
@@ -501,7 +541,7 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)})");
+        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         var previousAsyncContext = _isEmittingAsyncFunction;
