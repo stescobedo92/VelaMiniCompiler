@@ -1078,7 +1078,8 @@ public sealed class VelaParser
     private ExpressionSyntax ParseAssignmentExpression()
     {
         var target = ParseBinaryExpression();
-        if (Current.Kind != TokenKind.Equals)
+        if (Current.Kind is not (TokenKind.Equals or TokenKind.PlusEquals or TokenKind.MinusEquals
+            or TokenKind.StarEquals or TokenKind.SlashEquals or TokenKind.PercentEquals))
         {
             return target;
         }
@@ -1542,7 +1543,7 @@ public sealed class VelaParser
         TokenKind.EqualsEquals or TokenKind.BangEquals => 3,
         TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual => 4,
         TokenKind.Plus or TokenKind.Minus => 5,
-        TokenKind.Star or TokenKind.Slash => 6,
+        TokenKind.Star or TokenKind.Slash or TokenKind.Percent => 6,
         _ => 0
     };
 
@@ -1560,6 +1561,12 @@ public sealed class VelaParser
         TokenKind.Minus => "'-'",
         TokenKind.Star => "'*'",
         TokenKind.Slash => "'/'",
+        TokenKind.Percent => "'%'",
+        TokenKind.PlusEquals => "'+='",
+        TokenKind.MinusEquals => "'-='",
+        TokenKind.StarEquals => "'*='",
+        TokenKind.SlashEquals => "'/='",
+        TokenKind.PercentEquals => "'%='",
         TokenKind.Equals => "'='",
         TokenKind.EqualsEquals => "'=='",
         TokenKind.BangEquals => "'!='",

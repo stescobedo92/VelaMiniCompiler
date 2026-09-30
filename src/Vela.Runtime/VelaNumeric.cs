@@ -67,6 +67,18 @@ public static class VelaNumeric
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Remainder(int left, int right, string location)
+    {
+        if (right == 0)
+        {
+            ThrowDivideByZero("Int remainder", location);
+        }
+
+        // x % -1 is always 0, and computing int.MinValue % -1 faults on x64.
+        return right == -1 ? 0 : left % right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Negate(int value, string location)
     {
         if (value == int.MinValue)
@@ -124,6 +136,17 @@ public static class VelaNumeric
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Remainder(uint left, uint right, string location)
+    {
+        if (right == 0)
+        {
+            ThrowDivideByZero("UInt remainder", location);
+        }
+
+        return left % right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Add(long left, long right, string location)
     {
         var result = unchecked(left + right);
@@ -174,6 +197,17 @@ public static class VelaNumeric
         }
 
         return left / right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Remainder(long left, long right, string location)
+    {
+        if (right == 0)
+        {
+            ThrowDivideByZero("Long remainder", location);
+        }
+
+        return right == -1 ? 0 : left % right;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -243,6 +277,18 @@ public static class VelaNumeric
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static decimal Remainder(decimal left, decimal right, string location)
+    {
+        if (right == 0m)
+        {
+            ThrowDivideByZero("Decimal remainder", location);
+        }
+
+        // The remainder's magnitude is below the divisor's, so decimal remainder cannot overflow.
+        return left % right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static decimal Negate(decimal value, string location) => decimal.Negate(value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -266,6 +312,17 @@ public static class VelaNumeric
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Remainder(float left, float right, string location)
+    {
+        if (right == 0f)
+        {
+            ThrowDivideByZero("Float remainder", location);
+        }
+
+        return Finite(left % right, "Float remainder", location);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Negate(float value, string location) => Finite(-value, "Float negation", location);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -286,6 +343,17 @@ public static class VelaNumeric
         }
 
         return Finite(left / right, "Double division", location);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Remainder(double left, double right, string location)
+    {
+        if (right == 0d)
+        {
+            ThrowDivideByZero("Double remainder", location);
+        }
+
+        return Finite(left % right, "Double remainder", location);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

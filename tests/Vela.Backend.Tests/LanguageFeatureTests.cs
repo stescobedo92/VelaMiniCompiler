@@ -36,6 +36,88 @@ public sealed class LanguageFeatureTests
         Assert.Equal(["True", "False", "True", "evaluated", "True", "True", "True", "regular"], lines);
     }
 
+    [Fact]
+    public async Task RemainderAndCompoundAssignmentEvaluateTargetsOnce()
+    {
+        var lines = await RunAsync("""
+            class Counter(start: Int) {
+                var value: Int = start;
+
+                fn bump() -> Int {
+                    self.value += 1;
+                    return self.value;
+                }
+            }
+
+            fn pick(label: Text, index: Int) -> Int {
+                print(label);
+                return index;
+            }
+
+            fn main() -> Void {
+                var total: Int = 10;
+                total += 5;
+                total -= 3;
+                total *= 4;
+                total /= 6;
+                total %= 5;
+                print(total);
+
+                var values = List<Int>();
+                values.append(1);
+                values.append(2);
+                values[pick("index-evaluated", 1)] += 40;
+                print(values[1]);
+
+                var name: Text = "Ve";
+                name += "la";
+                print(name);
+
+                var ages = HashMap<Text, Int>();
+                ages["ada"] = 35;
+                ages["ada"] += 1;
+                print(ages["ada"]);
+
+                let counter = Counter(41);
+                print(counter.bump());
+                print(17 % 5);
+                print(-17 % 5);
+                let divisor: Int = 4;
+                print(10 % divisor);
+                print(7.5 % 2.0);
+            }
+            """);
+
+        Assert.Equal(["3", "index-evaluated", "42", "Vela", "36", "42", "2", "-2", "2", "1.5"], lines);
+    }
+
+    [Theory]
+    [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
+    [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]
+    [InlineData("var label: Text = \"a\"; label -= \"b\";", "VEL3002")]
+    public void CompoundAssignmentReportsInvalidUses(string statements, string code)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"fn main() -> Void {{ {statements} }}", "compound.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == code);
+    }
+
+    [Fact]
+    public void RemainderConstantsFoldAndCompoundOperatorsReportTheirLocation()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            fn main() -> Void {
+                var total: Int = 17 % 5;
+                total %= 2;
+                print(total);
+            }
+            """, "remainder.vela"));
+
+        Assert.False(compilation.HasErrors);
+        Assert.Contains("int total = 2;", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("total = VelaNumeric.Remainder(total, 2, \"remainder.vela:3:11\");", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("print(1 && true);", "Operator '&&' requires Bool operands, but found Int.")]
     [InlineData("print(!5);", "Operator '!' requires Bool operands, but found Int.")]

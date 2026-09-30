@@ -366,11 +366,17 @@ public sealed class VelaLexer
     {
         var (kind, text) = Current switch
         {
+            '+' when Peek(1) == '=' => (TokenKind.PlusEquals, "+="),
             '+' => (TokenKind.Plus, "+"),
             '-' when Peek(1) == '>' => (TokenKind.Arrow, "->"),
+            '-' when Peek(1) == '=' => (TokenKind.MinusEquals, "-="),
             '-' => (TokenKind.Minus, "-"),
+            '*' when Peek(1) == '=' => (TokenKind.StarEquals, "*="),
             '*' => (TokenKind.Star, "*"),
+            '/' when Peek(1) == '=' => (TokenKind.SlashEquals, "/="),
             '/' => (TokenKind.Slash, "/"),
+            '%' when Peek(1) == '=' => (TokenKind.PercentEquals, "%="),
+            '%' => (TokenKind.Percent, "%"),
             '=' when Peek(1) == '=' => (TokenKind.EqualsEquals, "=="),
             '=' => (TokenKind.Equals, "="),
             '!' when Peek(1) == '=' => (TokenKind.BangEquals, "!="),

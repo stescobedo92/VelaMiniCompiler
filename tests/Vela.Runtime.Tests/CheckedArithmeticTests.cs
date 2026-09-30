@@ -73,6 +73,54 @@ public sealed class CheckedArithmeticTests
     }
 
     [Fact]
+    public void RemainderOperators_MatchTruncatedRemainderAndNeverOverflow()
+    {
+        foreach (var left in IntEdges)
+        {
+            foreach (var right in IntEdges)
+            {
+                if (right != 0)
+                {
+                    Assert.Equal(right == -1 ? 0 : left % right, VelaNumeric.Remainder(left, right, Location));
+                }
+            }
+        }
+
+        foreach (var left in LongEdges)
+        {
+            foreach (var right in LongEdges)
+            {
+                if (right != 0)
+                {
+                    Assert.Equal(right == -1 ? 0 : left % right, VelaNumeric.Remainder(left, right, Location));
+                }
+            }
+        }
+
+        foreach (var left in UIntEdges)
+        {
+            foreach (var right in UIntEdges)
+            {
+                if (right != 0)
+                {
+                    Assert.Equal(left % right, VelaNumeric.Remainder(left, right, Location));
+                }
+            }
+        }
+
+        Assert.Equal(0, VelaNumeric.Remainder(int.MinValue, -1, Location));
+        Assert.Equal(1.5d, VelaNumeric.Remainder(7.5d, 2d, Location));
+        Assert.Equal(-1.5f, VelaNumeric.Remainder(-7.5f, 2f, Location));
+        Assert.Equal(0.5m, VelaNumeric.Remainder(decimal.MaxValue, 1m, Location) + 0.5m);
+        AssertDivideByZero(() => VelaNumeric.Remainder(1, 0, Location), "Int remainder by zero");
+        AssertDivideByZero(() => VelaNumeric.Remainder(1U, 0U, Location), "UInt remainder by zero");
+        AssertDivideByZero(() => VelaNumeric.Remainder(1L, 0L, Location), "Long remainder by zero");
+        AssertDivideByZero(() => VelaNumeric.Remainder(1m, 0m, Location), "Decimal remainder by zero");
+        AssertDivideByZero(() => VelaNumeric.Remainder(1f, 0f, Location), "Float remainder by zero");
+        AssertDivideByZero(() => VelaNumeric.Remainder(1d, 0d, Location), "Double remainder by zero");
+    }
+
+    [Fact]
     public void DivisionByZero_RaisesArithmeticExceptionWithLocation()
     {
         AssertDivideByZero(() => VelaNumeric.Divide(1, 0, Location), "Int division by zero");

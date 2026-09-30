@@ -55,12 +55,27 @@ public sealed record BinaryExpressionSyntax(
     public override TextSpan Span => TextSpan.FromBounds(Left.Span.Start, Right.Span.End);
 }
 
+/// <summary>An assignment; <see cref="EqualsToken"/> is '=' or a compound operator such as '+='.</summary>
 public sealed record AssignmentExpressionSyntax(
     ExpressionSyntax Target,
     SyntaxToken EqualsToken,
     ExpressionSyntax Value) : ExpressionSyntax
 {
     public override TextSpan Span => TextSpan.FromBounds(Target.Span.Start, Value.Span.End);
+
+    /// <summary>Gets whether this is a compound assignment such as <c>x += 1</c>.</summary>
+    public bool IsCompound => EqualsToken.Kind != TokenKind.Equals;
+
+    /// <summary>Gets the binary operator a compound assignment applies, or <see cref="TokenKind.BadToken"/> for '='.</summary>
+    public TokenKind BinaryOperatorKind => EqualsToken.Kind switch
+    {
+        TokenKind.PlusEquals => TokenKind.Plus,
+        TokenKind.MinusEquals => TokenKind.Minus,
+        TokenKind.StarEquals => TokenKind.Star,
+        TokenKind.SlashEquals => TokenKind.Slash,
+        TokenKind.PercentEquals => TokenKind.Percent,
+        _ => TokenKind.BadToken
+    };
 }
 
 public sealed record ParenthesizedExpressionSyntax(

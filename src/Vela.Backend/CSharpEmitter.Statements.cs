@@ -402,6 +402,12 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitExpressionStatement(ExpressionSyntax expression, Scope scope, VelaType returnType, bool isTail)
     {
+        if (expression is AssignmentExpressionSyntax { IsCompound: true } compound)
+        {
+            EmitCompoundAssignment(compound, scope);
+            return false;
+        }
+
         var result = EmitExpression(expression, scope);
         if (isTail && !returnType.IsSameAs(VelaType.Unit))
         {
@@ -413,6 +419,60 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"{result.Code};");
         return false;
     }
+
+    /// <summary>
+    /// Lowers <c>target op= value</c> to <c>target = target op value</c>. A receiver or index that is not a
+    /// plain name, literal, or field read is evaluated once into a local first, so side effects in the target
+    /// run exactly once, left to right, without closures or allocations.
+    /// </summary>
+    private void EmitCompoundAssignment(AssignmentExpressionSyntax assignment, Scope scope)
+    {
+        var statementScope = new Scope(scope);
+        var target = assignment.Target switch
+        {
+            MemberAccessExpressionSyntax member => member with { Receiver = StabilizeOperand(member.Receiver, scope, statementScope, isFieldReceiver: true) },
+            IndexExpressionSyntax index => index with
+            {
+                Receiver = StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
+                Index = StabilizeOperand(index.Index, scope, statementScope, isFieldReceiver: false)
+            },
+            _ => assignment.Target
+        };
+
+        var operatorToken = new SyntaxToken(assignment.BinaryOperatorKind, assignment.EqualsToken.Span, assignment.EqualsToken.Text[..^1]);
+        var equalsToken = new SyntaxToken(TokenKind.Equals, assignment.EqualsToken.Span, "=");
+        var lowered = new AssignmentExpressionSyntax(target, equalsToken, new BinaryExpressionSyntax(target, operatorToken, assignment.Value));
+        _writer.WriteLine($"{EmitAssignment(lowered, statementScope).Code};");
+    }
+
+    private ExpressionSyntax StabilizeOperand(ExpressionSyntax operand, Scope scope, Scope statementScope, bool isFieldReceiver)
+    {
+        if (IsStableOperand(operand))
+        {
+            return operand;
+        }
+
+        var value = EmitExpression(operand, scope);
+        if (isFieldReceiver && _objects.TryGetValue(value.Type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
+        {
+            // Updating a field of a struct copy would silently lose the write.
+            Report("VEL3031", operand.Span, $"Cannot compound-assign a field of the struct value produced by this expression.", "Store the struct in a 'var' binding, update it, and assign it back.");
+        }
+
+        var name = "__velaCompound" + _compoundIdentifier++.ToString(CultureInfo.InvariantCulture);
+        _writer.WriteLine($"var {name} = {value.Code};");
+        _ = statementScope.TryAdd(name, new VariableSymbol(value.Type, false, name));
+        return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
+    }
+
+    private static bool IsStableOperand(ExpressionSyntax operand) => operand switch
+    {
+        NameExpressionSyntax or LiteralExpressionSyntax => true,
+        MemberAccessExpressionSyntax member => IsStableOperand(member.Receiver),
+        ParenthesizedExpressionSyntax parenthesized => IsStableOperand(parenthesized.Expression),
+        UnaryExpressionSyntax unary => IsStableOperand(unary.Operand),
+        _ => false
+    };
 
     private bool EmitIf(IfStatementSyntax conditional, Scope scope, VelaType returnType, bool isTail)
     {

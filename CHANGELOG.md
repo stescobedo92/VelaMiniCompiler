@@ -7,6 +7,10 @@
   `else if` chain.
 - Logical operators `&&`, `||`, and `!` with C-family precedence and
   short-circuit evaluation; a lone `&` or `|` suggests the logical operator.
+- Remainder operator `%` (truncated, like C#; `x % -1` is always 0 and never
+  overflows; division by zero raises `VelaArithmeticException`) and compound
+  assignment statements `+=`, `-=`, `*=`, `/=`, `%=` on variables, fields, and
+  indexed elements. A target with side effects is evaluated exactly once.
 - Incremental builds. `vela run` and `vela build` reuse a stable workspace per
   program/output (under the system temp directory's `vela` folder), rewrite only
   changed generated files, and skip the .NET SDK entirely when the generated code,

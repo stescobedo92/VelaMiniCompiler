@@ -80,6 +80,7 @@ internal sealed partial class CSharpEmitter
     private int _destructuringIdentifier;
     private int _callArgumentIdentifier;
     private int _callbackIdentifier;
+    private int _compoundIdentifier;
     private bool _isEmittingAsyncFunction;
 
     /// <summary>Gets whether the compiled program imports the desktop GUI module.</summary>
@@ -574,6 +575,9 @@ internal sealed partial class CSharpEmitter
             case TokenKind.Slash when right != 0:
                 value = (long)left / right;
                 break;
+            case TokenKind.Percent when right != 0:
+                value = (long)left % right;
+                break;
             default:
                 result = 0;
                 return false;
@@ -831,6 +835,7 @@ internal sealed partial class CSharpEmitter
                 TokenKind.Minus => "Subtract",
                 TokenKind.Star => "Multiply",
                 TokenKind.Slash => "Divide",
+                TokenKind.Percent => "Remainder",
                 _ => string.Empty
             };
             return new ExpressionResult(type, $"VelaNumeric.{method}({CoerceNumeric(type, left, binary.Left)}, {CoerceNumeric(type, right, binary.Right)}, {SourceLocationCode(binary.OperatorToken.Span)})");
@@ -850,6 +855,16 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
     {
+        if (assignment.IsCompound)
+        {
+            Report(
+                "VEL3031",
+                assignment.EqualsToken.Span,
+                $"Compound assignment '{assignment.EqualsToken.Text}' is a statement and has no value.",
+                "Write it as its own statement, for example 'total += value;'.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
         if (assignment.Target is IndexExpressionSyntax index)
         {
             return EmitIndexedAssignment(index, assignment.Value, scope);
