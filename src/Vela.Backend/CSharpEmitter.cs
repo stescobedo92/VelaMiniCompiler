@@ -739,6 +739,12 @@ internal sealed partial class CSharpEmitter
             return IntConstantResult(-constant);
         }
 
+        if (unary.OperatorToken.Kind == TokenKind.Bang)
+        {
+            RequireBoolOperand(operand, unary.Operand, "!");
+            return new ExpressionResult(VelaType.Bool, $"!({operand.Code})");
+        }
+
         if (unary.OperatorToken.Kind == TokenKind.Minus && operand.Type.IsNumeric && !operand.Type.IsSameAs(VelaType.UInt))
         {
             var operation = operand.Type.Name switch
@@ -762,6 +768,14 @@ internal sealed partial class CSharpEmitter
         var left = EmitExpression(binary.Left, scope);
         var right = EmitExpression(binary.Right, scope);
         var operation = binary.OperatorToken.Kind;
+
+        if (operation is TokenKind.AmpersandAmpersand or TokenKind.PipePipe)
+        {
+            // C#'s && and || short-circuit exactly like Vela's, so they are emitted directly.
+            RequireBoolOperand(left, binary.Left, binary.OperatorToken.Text);
+            RequireBoolOperand(right, binary.Right, binary.OperatorToken.Text);
+            return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
+        }
 
         if (operation is TokenKind.EqualsEquals or TokenKind.BangEquals)
         {
@@ -824,6 +838,14 @@ internal sealed partial class CSharpEmitter
 
         Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot be applied to {left.Type} and {right.Type}.");
         return new ExpressionResult(VelaType.Unknown, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
+    }
+
+    private void RequireBoolOperand(ExpressionResult operand, SyntaxNode source, string operatorText)
+    {
+        if (!operand.Type.IsUnknown && !operand.Type.IsSameAs(VelaType.Bool))
+        {
+            Report("VEL3002", source.Span, $"Operator '{operatorText}' requires Bool operands, but found {operand.Type}.", "Compare the value explicitly, for example 'count > 0'.");
+        }
     }
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)

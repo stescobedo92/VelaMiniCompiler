@@ -288,6 +288,21 @@ public sealed class VelaParserTests
     }
 
     [Fact]
+    public void ParseLogicalOperatorsUseCPrecedence()
+    {
+        var result = VelaParser.Parse(new SourceText("let value = !a || b && c == d;", "logical.vela"));
+
+        Assert.Empty(result.Diagnostics);
+        var let = Assert.IsType<LetStatementSyntax>(result.Root.Members[0]);
+        var or = Assert.IsType<BinaryExpressionSyntax>(let.Initializer);
+        Assert.Equal(TokenKind.PipePipe, or.OperatorToken.Kind);
+        Assert.Equal(TokenKind.Bang, Assert.IsType<UnaryExpressionSyntax>(or.Left).OperatorToken.Kind);
+        var and = Assert.IsType<BinaryExpressionSyntax>(or.Right);
+        Assert.Equal(TokenKind.AmpersandAmpersand, and.OperatorToken.Kind);
+        Assert.Equal(TokenKind.EqualsEquals, Assert.IsType<BinaryExpressionSyntax>(and.Right).OperatorToken.Kind);
+    }
+
+    [Fact]
     public void ParseElseIfChainsConditionals()
     {
         var result = VelaParser.Parse(new SourceText(

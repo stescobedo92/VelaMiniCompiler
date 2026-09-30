@@ -1104,7 +1104,7 @@ public sealed class VelaParser
         if (Current.Kind == TokenKind.AwaitKeyword)
         {
             var awaitKeyword = NextToken();
-            left = new AwaitExpressionSyntax(awaitKeyword, ParseBinaryExpression(7));
+            left = new AwaitExpressionSyntax(awaitKeyword, ParseBinaryExpression(UnaryPrecedence));
         }
         else if (unaryPrecedence != 0)
         {
@@ -1529,14 +1529,20 @@ public sealed class VelaParser
         return _tokens[index];
     }
 
-    private static int GetUnaryPrecedence(TokenKind kind) => kind == TokenKind.Minus ? 6 : 0;
+    // Binds tighter than every binary operator, so unary and await operands never absorb a binary expression.
+    private const int UnaryPrecedence = 7;
 
+    private static int GetUnaryPrecedence(TokenKind kind) => kind is TokenKind.Minus or TokenKind.Bang ? UnaryPrecedence : 0;
+
+    /// <summary>C-family precedence: || then &amp;&amp;, equality, relational, additive, multiplicative.</summary>
     private static int GetBinaryPrecedence(TokenKind kind) => kind switch
     {
-        TokenKind.EqualsEquals or TokenKind.BangEquals => 1,
-        TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual => 2,
-        TokenKind.Plus or TokenKind.Minus => 3,
-        TokenKind.Star or TokenKind.Slash => 4,
+        TokenKind.PipePipe => 1,
+        TokenKind.AmpersandAmpersand => 2,
+        TokenKind.EqualsEquals or TokenKind.BangEquals => 3,
+        TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual => 4,
+        TokenKind.Plus or TokenKind.Minus => 5,
+        TokenKind.Star or TokenKind.Slash => 6,
         _ => 0
     };
 
@@ -1557,6 +1563,9 @@ public sealed class VelaParser
         TokenKind.Equals => "'='",
         TokenKind.EqualsEquals => "'=='",
         TokenKind.BangEquals => "'!='",
+        TokenKind.Bang => "'!'",
+        TokenKind.AmpersandAmpersand => "'&&'",
+        TokenKind.PipePipe => "'||'",
         TokenKind.Less => "'<'",
         TokenKind.LessOrEqual => "'<='",
         TokenKind.Greater => "'>'",
