@@ -8,9 +8,10 @@ namespace Vela.LanguageServer;
 /// <remarks>
 /// Every message is handled in isolation: malformed input yields a JSON-RPC error (requests) or a stderr line
 /// (notifications) and the server keeps serving. Diagnostics run on a background loop that compiles only the newest
-/// pending version of each document, and all output goes through a single serialized writer.
+/// pending version of each document, and all output goes through a single serialized writer. Language feature
+/// requests reuse the same per-version compilation (see <see cref="VelaWorkspace"/>).
 /// </remarks>
-public sealed class LspServer : IDisposable
+public sealed partial class LspServer : IDisposable
 {
     private const int ParseError = -32700;
     private const int InvalidRequest = -32600;
@@ -250,13 +251,29 @@ public sealed class LspServer : IDisposable
 
             if (isInitialize)
             {
-                await SendInitializeResultAsync(id, cancellationToken).ConfigureAwait(false);
+                await SendInitializeResultAsync(id, ClientSupportsPrepareRename(message), cancellationToken).ConfigureAwait(false);
                 return;
             }
 
             _shutdownRequested = true;
             _pendingDiagnostics.Clear();
             await SendNullResultAsync(id, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var feature = GetFeature(method);
+        if (feature != Feature.None)
+        {
+            if (!hasId)
+            {
+                var name = method.GetString();
+                _log.WriteLine($"vela-lsp: '{name}' was sent without an id.");
+                await SendErrorAsync(default, InvalidRequest, $"{name} is a request and requires an id.", cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            await HandleFeatureAsync(feature, message, id, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -436,7 +453,14 @@ public sealed class LspServer : IDisposable
     {
         try
         {
-            var reports = VelaWorkspace.BuildDiagnosticReports(VelaWorkspace.Compile(document));
+            // The workspace compiles each version once and shares it with requests on that version. A snapshot that
+            // was superseded or closed before its turn is skipped: its diagnostics would be discarded anyway.
+            if (_workspace.Analyze(document) is not { } analysis)
+            {
+                return;
+            }
+
+            var reports = VelaWorkspace.BuildDiagnosticReports(analysis.Compilation);
 
             // The result is stale when a newer version was queued or the document closed while it compiled.
             if (_pendingDiagnostics.Contains(document.Uri) || !_workspace.IsCurrent(document))
@@ -452,14 +476,12 @@ public sealed class LspServer : IDisposable
         }
     }
 
-    private Task SendInitializeResultAsync(JsonElement id, CancellationToken cancellationToken)
-        => SendAsync(id, static (writer, requestId) =>
+    private Task SendInitializeResultAsync(JsonElement id, bool prepareRename, CancellationToken cancellationToken)
+        => SendAsync((Id: id, PrepareRename: prepareRename), static (writer, state) =>
         {
-            WriteResponseStart(writer, requestId);
+            WriteResponseStart(writer, state.Id);
             writer.WriteStartObject("result"u8);
-            writer.WriteStartObject("capabilities"u8);
-            writer.WriteNumber("textDocumentSync"u8, 1);
-            writer.WriteEndObject();
+            WriteCapabilities(writer, state.PrepareRename);
             writer.WriteStartObject("serverInfo"u8);
             writer.WriteString("name"u8, "vela-language-server"u8);
             writer.WriteString("version"u8, "0.1.0"u8);

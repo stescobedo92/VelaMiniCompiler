@@ -45,6 +45,47 @@ internal static class LspTestHost
             ["contentChanges"] = new JsonArray(new JsonObject { ["text"] = text }),
         }.ToJsonString());
 
+    /// <summary>A request on a document, with an optional position and extra params.</summary>
+    public static byte[] DocumentRequest(
+        int id,
+        string method,
+        string uri,
+        (int Line, int Character)? position = null,
+        JsonObject? extra = null)
+    {
+        var parameters = new JsonObject { ["textDocument"] = new JsonObject { ["uri"] = uri } };
+        if (position is { } at)
+        {
+            parameters["position"] = new JsonObject { ["line"] = at.Line, ["character"] = at.Character };
+        }
+
+        if (extra is not null)
+        {
+            foreach (var property in extra)
+            {
+                parameters[property.Key] = property.Value?.DeepClone();
+            }
+        }
+
+        return Request(id, method, parameters.ToJsonString());
+    }
+
+    /// <summary>The LSP position of <paramref name="fragment"/> in <paramref name="text"/>, moved by <paramref name="delta"/>.</summary>
+    public static (int Line, int Character) PositionOf(string text, string fragment, int delta = 0)
+    {
+        var offset = text.IndexOf(fragment, StringComparison.Ordinal);
+        Assert.True(offset >= 0, $"'{fragment}' does not occur in the document.");
+        return PositionAt(text, offset + delta);
+    }
+
+    /// <summary>Converts a UTF-16 offset of a '\n'-separated text to an LSP position.</summary>
+    public static (int Line, int Character) PositionAt(string text, int offset)
+    {
+        var lineStart = offset == 0 ? 0 : text.LastIndexOf('\n', offset - 1) + 1;
+        var line = text.AsSpan(0, lineStart).Count('\n');
+        return (line, offset - lineStart);
+    }
+
     public static Task<LspSession> RunAsync(params byte[][] frames)
         => RunAsync(frames, LspMessageReader.DefaultMaxContentLength, TimeSpan.Zero);
 
@@ -105,4 +146,13 @@ internal sealed record LspSession(int ExitCode, IReadOnlyList<JsonObject> Messag
         => [.. Messages.Where(static message => (string?)message["method"] == "textDocument/publishDiagnostics")];
 
     public static int ErrorCode(JsonObject response) => (int)response["error"]!["code"]!;
+
+    /// <summary>Gets the result of the response to <paramref name="id"/>, asserting it is not an error.</summary>
+    public JsonNode? Result(int id)
+    {
+        var response = Response(id);
+        Assert.False(response.ContainsKey("error"), response.ToJsonString());
+        Assert.True(response.TryGetPropertyValue("result", out var result));
+        return result;
+    }
 }

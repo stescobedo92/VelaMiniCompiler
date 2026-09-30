@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Vela.Backend;
 using Vela.Core.Diagnostics;
 using Vela.Core.Source;
@@ -7,17 +5,23 @@ using Vela.Core.Source;
 namespace Vela.LanguageServer;
 
 /// <summary>Tracks open Vela documents as immutable snapshots; safe to use from several threads.</summary>
+/// <remarks>
+/// Each snapshot is compiled at most once, with the semantic model, and the result is shared by the diagnostics loop
+/// and by requests on that version. The newest analysis that produced a model is kept per document so requests can
+/// still be answered while the current text does not parse.
+/// </remarks>
 public sealed class VelaWorkspace
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, DocumentState> _documents = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DocumentEntry> _documents = new(StringComparer.Ordinal);
 
     public DocumentState OpenDocument(string uri, string text, int version)
     {
         var document = new DocumentState(uri, text, version);
         lock (_gate)
         {
-            _documents[uri] = document;
+            // A reopened document starts over: a model from the previous session no longer describes it.
+            _documents[uri] = new DocumentEntry(document);
         }
 
         return document;
@@ -28,14 +32,14 @@ public sealed class VelaWorkspace
     {
         lock (_gate)
         {
-            ref var slot = ref CollectionsMarshal.GetValueRefOrNullRef(_documents, uri);
-            if (Unsafe.IsNullRef(ref slot))
+            if (!_documents.TryGetValue(uri, out var entry))
             {
                 return null;
             }
 
-            slot = new DocumentState(uri, text, version);
-            return slot;
+            var document = new DocumentState(uri, text, version);
+            entry.Current = new LazyDocumentAnalysis(document);
+            return document;
         }
     }
 
@@ -51,7 +55,14 @@ public sealed class VelaWorkspace
     {
         lock (_gate)
         {
-            return _documents.TryGetValue(uri, out document!);
+            if (_documents.TryGetValue(uri, out var entry))
+            {
+                document = entry.Current.Document;
+                return true;
+            }
+
+            document = null!;
+            return false;
         }
     }
 
@@ -61,20 +72,104 @@ public sealed class VelaWorkspace
         ArgumentNullException.ThrowIfNull(document);
         lock (_gate)
         {
-            return _documents.TryGetValue(document.Uri, out var current) && ReferenceEquals(current, document);
+            return _documents.TryGetValue(document.Uri, out var entry) && ReferenceEquals(entry.Current.Document, document);
         }
     }
 
+    /// <summary>Returns the shared compilation of the current snapshot of <paramref name="uri"/>.</summary>
     public VelaCompilation CompileDocument(string uri)
     {
-        if (!TryGetDocument(uri, out var document))
+        LazyDocumentAnalysis current;
+        lock (_gate)
         {
-            throw new InvalidOperationException($"Document '{uri}' is not open.");
+            if (!_documents.TryGetValue(uri, out var entry))
+            {
+                throw new InvalidOperationException($"Document '{uri}' is not open.");
+            }
+
+            current = entry.Current;
         }
 
-        return Compile(document);
+        return Analyze(current).Compilation;
     }
 
+    /// <summary>
+    /// Returns the shared analysis of <paramref name="document"/>, compiling it on first use, or
+    /// <see langword="null"/> when the snapshot was superseded or closed (its result would be discarded anyway).
+    /// </summary>
+    internal DocumentAnalysis? Analyze(DocumentState document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        LazyDocumentAnalysis current;
+        lock (_gate)
+        {
+            if (!_documents.TryGetValue(document.Uri, out var entry) || !ReferenceEquals(entry.Current.Document, document))
+            {
+                return null;
+            }
+
+            current = entry.Current;
+        }
+
+        return Analyze(current);
+    }
+
+    /// <summary>
+    /// Returns what a request on <paramref name="uri"/> sees: the current text plus the newest semantic model, which
+    /// is stale when the current text does not parse.
+    /// </summary>
+    internal bool TryGetView(string uri, out SemanticView view)
+    {
+        LazyDocumentAnalysis current;
+        lock (_gate)
+        {
+            if (!_documents.TryGetValue(uri, out var entry))
+            {
+                view = default;
+                return false;
+            }
+
+            current = entry.Current;
+        }
+
+        var analysis = Analyze(current);
+        if (analysis.Model is not null)
+        {
+            view = new SemanticView(current.Document, analysis.Source, analysis, TextDelta.Identity);
+            return true;
+        }
+
+        DocumentAnalysis? lastModel;
+        lock (_gate)
+        {
+            lastModel = _documents.TryGetValue(uri, out var entry) ? entry.LastModel : null;
+        }
+
+        var delta = lastModel is null ? TextDelta.Identity : TextDelta.Between(lastModel.Source.Text, current.Document.Text);
+        view = new SemanticView(current.Document, analysis.Source, lastModel, delta);
+        return true;
+    }
+
+    /// <summary>Compiles outside the workspace lock, then records the model if the snapshot is still current.</summary>
+    /// <remarks>Recording only current snapshots keeps <see cref="DocumentEntry.LastModel"/> moving forward.</remarks>
+    private DocumentAnalysis Analyze(LazyDocumentAnalysis lazy)
+    {
+        var analysis = lazy.GetValue();
+        if (analysis.Model is not null)
+        {
+            lock (_gate)
+            {
+                if (_documents.TryGetValue(lazy.Document.Uri, out var entry) && ReferenceEquals(entry.Current, lazy))
+                {
+                    entry.LastModel = analysis;
+                }
+            }
+        }
+
+        return analysis;
+    }
+
+    /// <summary>Compiles <paramref name="document"/> afresh, without a semantic model and without caching.</summary>
     public static VelaCompilation Compile(DocumentState document)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -100,6 +195,16 @@ public sealed class VelaWorkspace
         }
 
         return reports;
+    }
+
+    /// <summary>The open state of one URI. Mutated only under <see cref="_gate"/>.</summary>
+    private sealed class DocumentEntry(DocumentState document)
+    {
+        /// <summary>Gets or sets the current snapshot together with its compile-once analysis.</summary>
+        public LazyDocumentAnalysis Current { get; set; } = new(document);
+
+        /// <summary>Gets or sets the newest analysis of this document that produced a semantic model.</summary>
+        public DocumentAnalysis? LastModel { get; set; }
     }
 }
 
