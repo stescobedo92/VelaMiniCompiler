@@ -49,8 +49,11 @@ public sealed class VelaArray<T> : IEnumerable<T>
     /// <summary>Returns a defensive copy of the stored values.</summary>
     public T[] ToArray() => (T[])_items.Clone();
 
-    /// <inheritdoc />
-    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)_items).GetEnumerator();
+    /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
+    /// <returns>A value-type enumerator over the array elements in index order.</returns>
+    public ArraySegment<T>.Enumerator GetEnumerator() => new ArraySegment<T>(_items).GetEnumerator();
+
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

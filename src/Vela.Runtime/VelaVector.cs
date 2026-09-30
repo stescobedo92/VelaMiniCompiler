@@ -95,7 +95,11 @@ public sealed class VelaVector<T> : IEnumerable<T>
     /// <summary>Removes every element while retaining the allocated capacity.</summary>
     public void Clear() => _items.Clear();
 
-    IEnumerator<T> IEnumerable<T>.GetEnumerator() => _items.GetEnumerator();
+    /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
+    /// <returns>A value-type enumerator over the vector elements in index order.</returns>
+    public List<T>.Enumerator GetEnumerator() => _items.GetEnumerator();
 
-    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable)_items).GetEnumerator();
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

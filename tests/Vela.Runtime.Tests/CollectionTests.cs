@@ -81,6 +81,61 @@ public sealed class CollectionTests
     }
 
     [Fact]
+    public void Foreach_UsesValueEnumeratorsInCollectionOrder()
+    {
+        var ring = new RingBuffer<int>(3);
+        _ = ring.TryEnqueue(1);
+        _ = ring.TryEnqueue(2);
+        _ = ring.TryEnqueue(3);
+        _ = ring.Dequeue();
+        _ = ring.TryEnqueue(4);
+        var deque = new VelaDeque<int>(2);
+        deque.PushBack(2);
+        deque.PushFront(1);
+        deque.PushFront(0);
+        var vector = new VelaVector<int>();
+        vector.Append(5);
+        vector.Append(6);
+        var array = new VelaArray<int>(2);
+        array[0] = 7;
+        array[1] = 8;
+
+        Assert.Equal([2, 3, 4], Drain(ring.GetEnumerator()));
+        Assert.Equal([0, 1, 2], Drain(deque.GetEnumerator()));
+        Assert.Equal([5, 6], Drain(vector.GetEnumerator()));
+        Assert.Equal([7, 8], Drain(array.GetEnumerator()));
+        Assert.Empty(Drain(new RingBuffer<int>(1).GetEnumerator()));
+
+        var enumerator = ring.GetEnumerator();
+        Assert.True(enumerator.MoveNext());
+        enumerator.Reset();
+        Assert.Equal([2, 3, 4], Drain(enumerator));
+
+        var total = 0;
+        foreach (var value in ring)
+        {
+            total += value;
+        }
+
+        Assert.Equal(9, total);
+    }
+
+    private static List<T> Drain<TEnumerator, T>(TEnumerator enumerator)
+        where TEnumerator : IEnumerator<T>
+    {
+        var values = new List<T>();
+        while (enumerator.MoveNext())
+        {
+            values.Add(enumerator.Current);
+        }
+
+        return values;
+    }
+
+    private static List<int> Drain<TEnumerator>(TEnumerator enumerator)
+        where TEnumerator : IEnumerator<int> => Drain<TEnumerator, int>(enumerator);
+
+    [Fact]
     public void BitSet_PacksBitsAndGrowsOnlyWhenReserved()
     {
         var bits = new BitSet(65);

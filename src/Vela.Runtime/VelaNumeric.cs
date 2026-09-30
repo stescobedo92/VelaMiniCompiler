@@ -1,58 +1,337 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
 #pragma warning disable CS1591 // Numeric overloads are compiler intrinsics documented by the Vela language contract.
 
 /// <summary>Implements the checked numeric semantics used by generated Vela code.</summary>
+/// <remarks>
+/// Every generated arithmetic operator calls into this type, so the success path is kept free of
+/// allocations and exception handling: overflow is detected with branch checks and reported through
+/// non-inlined throw helpers, which lets the JIT/AOT compiler inline the operation at the call site.
+/// </remarks>
 public static class VelaNumeric
 {
-    public static int Add(int left, int right, string location) => Checked("Int addition", location, () => checked(left + right));
-    public static int Subtract(int left, int right, string location) => Checked("Int subtraction", location, () => checked(left - right));
-    public static int Multiply(int left, int right, string location) => Checked("Int multiplication", location, () => checked(left * right));
-    public static int Divide(int left, int right, string location) => DivideCore(left, right, location, "Int division", static (a, b) => checked(a / b));
-    public static int Negate(int value, string location) => Checked("Int negation", location, () => checked(-value));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Add(int left, int right, string location)
+    {
+        var result = unchecked(left + right);
+        if (((left ^ result) & (right ^ result)) < 0)
+        {
+            ThrowOverflow("Int addition", location);
+        }
 
-    public static uint Add(uint left, uint right, string location) => Checked("UInt addition", location, () => checked(left + right));
-    public static uint Subtract(uint left, uint right, string location) => Checked("UInt subtraction", location, () => checked(left - right));
-    public static uint Multiply(uint left, uint right, string location) => Checked("UInt multiplication", location, () => checked(left * right));
-    public static uint Divide(uint left, uint right, string location) => DivideCore(left, right, location, "UInt division", static (a, b) => checked(a / b));
+        return result;
+    }
 
-    public static long Add(long left, long right, string location) => Checked("Long addition", location, () => checked(left + right));
-    public static long Subtract(long left, long right, string location) => Checked("Long subtraction", location, () => checked(left - right));
-    public static long Multiply(long left, long right, string location) => Checked("Long multiplication", location, () => checked(left * right));
-    public static long Divide(long left, long right, string location) => DivideCore(left, right, location, "Long division", static (a, b) => checked(a / b));
-    public static long Negate(long value, string location) => Checked("Long negation", location, () => checked(-value));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Subtract(int left, int right, string location)
+    {
+        var result = unchecked(left - right);
+        if (((left ^ right) & (left ^ result)) < 0)
+        {
+            ThrowOverflow("Int subtraction", location);
+        }
 
-    public static decimal Add(decimal left, decimal right, string location) => Checked("Decimal addition", location, () => left + right);
-    public static decimal Subtract(decimal left, decimal right, string location) => Checked("Decimal subtraction", location, () => left - right);
-    public static decimal Multiply(decimal left, decimal right, string location) => Checked("Decimal multiplication", location, () => left * right);
-    public static decimal Divide(decimal left, decimal right, string location) => DivideCore(left, right, location, "Decimal division", static (a, b) => a / b);
-    public static decimal Negate(decimal value, string location) => Checked("Decimal negation", location, () => decimal.Negate(value));
+        return result;
+    }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Multiply(int left, int right, string location)
+    {
+        var result = (long)left * right;
+        if (result is < int.MinValue or > int.MaxValue)
+        {
+            ThrowOverflow("Int multiplication", location);
+        }
+
+        return (int)result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Divide(int left, int right, string location)
+    {
+        if (right == 0)
+        {
+            ThrowDivideByZero("Int division", location);
+        }
+
+        if (right == -1 && left == int.MinValue)
+        {
+            ThrowOverflow("Int division", location);
+        }
+
+        return left / right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Negate(int value, string location)
+    {
+        if (value == int.MinValue)
+        {
+            ThrowOverflow("Int negation", location);
+        }
+
+        return -value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Add(uint left, uint right, string location)
+    {
+        var result = unchecked(left + right);
+        if (result < left)
+        {
+            ThrowOverflow("UInt addition", location);
+        }
+
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Subtract(uint left, uint right, string location)
+    {
+        if (right > left)
+        {
+            ThrowOverflow("UInt subtraction", location);
+        }
+
+        return left - right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Multiply(uint left, uint right, string location)
+    {
+        var result = (ulong)left * right;
+        if (result > uint.MaxValue)
+        {
+            ThrowOverflow("UInt multiplication", location);
+        }
+
+        return (uint)result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint Divide(uint left, uint right, string location)
+    {
+        if (right == 0)
+        {
+            ThrowDivideByZero("UInt division", location);
+        }
+
+        return left / right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Add(long left, long right, string location)
+    {
+        var result = unchecked(left + right);
+        if (((left ^ result) & (right ^ result)) < 0)
+        {
+            ThrowOverflow("Long addition", location);
+        }
+
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Subtract(long left, long right, string location)
+    {
+        var result = unchecked(left - right);
+        if (((left ^ right) & (left ^ result)) < 0)
+        {
+            ThrowOverflow("Long subtraction", location);
+        }
+
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Multiply(long left, long right, string location)
+    {
+        // The 128-bit product fits in a long only when the high half is the sign extension of the low half.
+        var high = Math.BigMul(left, right, out long low);
+        if (high != (low >> 63))
+        {
+            ThrowOverflow("Long multiplication", location);
+        }
+
+        return low;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Divide(long left, long right, string location)
+    {
+        if (right == 0)
+        {
+            ThrowDivideByZero("Long division", location);
+        }
+
+        if (right == -1 && left == long.MinValue)
+        {
+            ThrowOverflow("Long division", location);
+        }
+
+        return left / right;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Negate(long value, string location)
+    {
+        if (value == long.MinValue)
+        {
+            ThrowOverflow("Long negation", location);
+        }
+
+        return -value;
+    }
+
+    // System.Decimal reports overflow only by throwing, so decimal operators keep a local handler.
+    // The handler lives directly in each method (no lambda), so the success path does not allocate.
+    public static decimal Add(decimal left, decimal right, string location)
+    {
+        try
+        {
+            return left + right;
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("Decimal addition", location, exception);
+        }
+    }
+
+    public static decimal Subtract(decimal left, decimal right, string location)
+    {
+        try
+        {
+            return left - right;
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("Decimal subtraction", location, exception);
+        }
+    }
+
+    public static decimal Multiply(decimal left, decimal right, string location)
+    {
+        try
+        {
+            return left * right;
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("Decimal multiplication", location, exception);
+        }
+    }
+
+    public static decimal Divide(decimal left, decimal right, string location)
+    {
+        if (right == 0m)
+        {
+            ThrowDivideByZero("Decimal division", location);
+        }
+
+        try
+        {
+            return left / right;
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("Decimal division", location, exception);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static decimal Negate(decimal value, string location) => decimal.Negate(value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Add(float left, float right, string location) => Finite(left + right, "Float addition", location);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Subtract(float left, float right, string location) => Finite(left - right, "Float subtraction", location);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Multiply(float left, float right, string location) => Finite(left * right, "Float multiplication", location);
-    public static float Divide(float left, float right, string location) => right == 0f ? throw new VelaArithmeticException("Float division by zero", location) : Finite(left / right, "Float division", location);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Divide(float left, float right, string location)
+    {
+        if (right == 0f)
+        {
+            ThrowDivideByZero("Float division", location);
+        }
+
+        return Finite(left / right, "Float division", location);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Negate(float value, string location) => Finite(-value, "Float negation", location);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Add(double left, double right, string location) => Finite(left + right, "Double addition", location);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Subtract(double left, double right, string location) => Finite(left - right, "Double subtraction", location);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Multiply(double left, double right, string location) => Finite(left * right, "Double multiplication", location);
-    public static double Divide(double left, double right, string location) => right == 0d ? throw new VelaArithmeticException("Double division by zero", location) : Finite(left / right, "Double division", location);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Divide(double left, double right, string location)
+    {
+        if (right == 0d)
+        {
+            ThrowDivideByZero("Double division", location);
+        }
+
+        return Finite(left / right, "Double division", location);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Negate(double value, string location) => Finite(-value, "Double negation", location);
 
     /// <summary>Converts a numeric value to <see cref="int"/> with overflow detection.</summary>
     public static int ToInt<T>(T value, string location)
-        where T : INumberBase<T> => Checked("conversion to Int", location, () => int.CreateChecked(value));
+        where T : INumberBase<T>
+    {
+        try
+        {
+            return int.CreateChecked(value);
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("conversion to Int", location, exception);
+        }
+    }
 
     /// <summary>Converts a numeric value to <see cref="uint"/> with overflow detection.</summary>
     public static uint ToUInt<T>(T value, string location)
-        where T : INumberBase<T> => Checked("conversion to UInt", location, () => uint.CreateChecked(value));
+        where T : INumberBase<T>
+    {
+        try
+        {
+            return uint.CreateChecked(value);
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("conversion to UInt", location, exception);
+        }
+    }
 
     /// <summary>Converts a numeric value to <see cref="long"/> with overflow detection.</summary>
     public static long ToLong<T>(T value, string location)
-        where T : INumberBase<T> => Checked("conversion to Long", location, () => long.CreateChecked(value));
+        where T : INumberBase<T>
+    {
+        try
+        {
+            return long.CreateChecked(value);
+        }
+        catch (OverflowException exception)
+        {
+            throw new VelaOverflowException("conversion to Long", location, exception);
+        }
+    }
 
     /// <summary>Converts a numeric value to a finite <see cref="float"/>.</summary>
     public static float ToFloat<T>(T value, string location)
@@ -64,38 +343,49 @@ public static class VelaNumeric
 
     /// <summary>Converts a numeric value to <see cref="decimal"/> with overflow detection.</summary>
     public static decimal ToDecimal<T>(T value, string location)
-        where T : INumberBase<T> => Checked("conversion to Decimal", location, () => decimal.CreateChecked(value));
-
-    private static T Checked<T>(string operation, string location, Func<T> operationFactory)
+        where T : INumberBase<T>
     {
         try
         {
-            return operationFactory();
+            return decimal.CreateChecked(value);
         }
         catch (OverflowException exception)
         {
-            throw new VelaOverflowException(operation, location, exception);
+            throw new VelaOverflowException("conversion to Decimal", location, exception);
         }
     }
 
-    private static T DivideCore<T>(T left, T right, string location, string operation, Func<T, T, T> division)
-        where T : INumberBase<T>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Finite(float value, string operation, string location)
     {
-        if (T.IsZero(right))
+        if (!float.IsFinite(value))
         {
-            throw new VelaArithmeticException(operation + " by zero", location);
+            ThrowOverflow(operation, location);
         }
 
-        return Checked(operation, location, () => division(left, right));
+        return value;
     }
 
-    private static float Finite(float value, string operation, string location) => float.IsFinite(value)
-        ? value
-        : throw new VelaOverflowException(operation, location);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double Finite(double value, string operation, string location)
+    {
+        if (!double.IsFinite(value))
+        {
+            ThrowOverflow(operation, location);
+        }
 
-    private static double Finite(double value, string operation, string location) => double.IsFinite(value)
-        ? value
-        : throw new VelaOverflowException(operation, location);
+        return value;
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowOverflow(string operation, string location) =>
+        throw new VelaOverflowException(operation, location);
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowDivideByZero(string operation, string location) =>
+        throw new VelaArithmeticException(operation + " by zero", location);
 }
 
 #pragma warning restore CS1591

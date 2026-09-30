@@ -57,9 +57,13 @@ public sealed class VelaQueue<T> : IEnumerable<T>
     /// <summary>Removes every element from the queue.</summary>
     public void Clear() => _items.Clear();
 
-    IEnumerator<T> IEnumerable<T>.GetEnumerator() => _items.GetEnumerator();
+    /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
+    /// <returns>A value-type enumerator over the queue elements from oldest to newest.</returns>
+    public Queue<T>.Enumerator GetEnumerator() => _items.GetEnumerator();
 
-    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable)_items).GetEnumerator();
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 /// <summary>Provides a last-in, first-out stack for generated Vela programs.</summary>
@@ -104,9 +108,13 @@ public sealed class VelaStack<T> : IEnumerable<T>
     /// <summary>Removes every value from the stack.</summary>
     public void Clear() => _items.Clear();
 
-    IEnumerator<T> IEnumerable<T>.GetEnumerator() => _items.GetEnumerator();
+    /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
+    /// <returns>A value-type enumerator over the stack elements from top to bottom.</returns>
+    public Stack<T>.Enumerator GetEnumerator() => _items.GetEnumerator();
 
-    IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable)_items).GetEnumerator();
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 /// <summary>Provides a fixed-capacity circular buffer with O(1) enqueue and dequeue operations.</summary>
@@ -181,15 +189,66 @@ public sealed class RingBuffer<T> : IEnumerable<T>
 
     /// <summary>Returns an enumerator from the oldest value to the newest value.</summary>
     /// <returns>An enumerator over the current buffer contents.</returns>
-    public IEnumerator<T> GetEnumerator()
-    {
-        for (var index = 0; index < _count; index++)
-        {
-            yield return _items[(_head + index) % _items.Length];
-        }
-    }
+    public Enumerator GetEnumerator() => new(_items, _head, _count);
+
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Enumerates a circular buffer snapshot without allocating or dividing per element.</summary>
+    public struct Enumerator : IEnumerator<T>
+    {
+        private readonly T[] _buffer;
+        private readonly int _head;
+        private readonly int _count;
+        private int _offset;
+        private T _current;
+
+        internal Enumerator(T[] buffer, int head, int count)
+        {
+            _buffer = buffer;
+            _head = head;
+            _count = count;
+            _offset = -1;
+            _current = default!;
+        }
+
+        /// <inheritdoc />
+        public readonly T Current => _current;
+
+        readonly object? IEnumerator.Current => _current;
+
+        /// <inheritdoc />
+        public bool MoveNext()
+        {
+            if (++_offset >= _count)
+            {
+                _offset = _count;
+                return false;
+            }
+
+            var index = _head + _offset;
+            if (index >= _buffer.Length)
+            {
+                index -= _buffer.Length;
+            }
+
+            _current = _buffer[index];
+            return true;
+        }
+
+        /// <inheritdoc />
+        public void Reset()
+        {
+            _offset = -1;
+            _current = default!;
+        }
+
+        /// <inheritdoc />
+        public readonly void Dispose()
+        {
+        }
+    }
 }
 
 #pragma warning restore CA1711

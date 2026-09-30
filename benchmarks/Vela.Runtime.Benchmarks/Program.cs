@@ -2,20 +2,27 @@ using System.Diagnostics;
 using Vela.Runtime;
 
 const int Iterations = 1_000_000;
+const string Location = "bench.vela:1:1";
 
-Console.WriteLine($"Vela runtime collection workloads ({Iterations:N0} iterations)");
+Console.WriteLine($"Vela runtime workloads ({Iterations:N0} iterations)");
 Measure("Vector append", BenchmarkVectorAppend);
 Measure("HashMap set and lookup", BenchmarkHashMapSetAndLookup);
 Measure("RingBuffer enqueue and dequeue", BenchmarkRingBuffer);
+Measure("Checked Int/Long arithmetic", BenchmarkCheckedArithmetic);
+Measure("Checked numeric conversion", BenchmarkCheckedConversion);
+Measure("Vector foreach (small vectors)", BenchmarkVectorIteration);
+Measure("Array foreach (small arrays)", BenchmarkArrayIteration);
 
 static void Measure(string name, Func<long> workload)
 {
     _ = workload();
+    var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
     var timer = Stopwatch.StartNew();
     var checksum = workload();
     timer.Stop();
+    var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
     GC.KeepAlive(checksum);
-    Console.WriteLine($"{name}: {timer.ElapsedMilliseconds} ms (checksum {checksum})");
+    Console.WriteLine($"{name}: {timer.ElapsedMilliseconds} ms, {allocated:N0} bytes allocated (checksum {checksum})");
 }
 
 static long BenchmarkVectorAppend()
@@ -62,6 +69,73 @@ static long BenchmarkRingBuffer()
     while (values.Dequeue().TryGetValue(out var value))
     {
         checksum += value;
+    }
+
+    return checksum;
+}
+
+// Mirrors the calls the compiler emits for `total = total + ((i % 1000) * 3 + 7 - 2) / 5`.
+static long BenchmarkCheckedArithmetic()
+{
+    long total = 0;
+    for (var index = 0; index < Iterations; index++)
+    {
+        var value = VelaNumeric.Multiply(index % 1000, 3, Location);
+        value = VelaNumeric.Subtract(VelaNumeric.Add(value, 7, Location), 2, Location);
+        value = VelaNumeric.Divide(value, 5, Location);
+        total = VelaNumeric.Add(total, VelaNumeric.Negate((long)value, Location), Location);
+    }
+
+    return total;
+}
+
+static long BenchmarkCheckedConversion()
+{
+    long total = 0;
+    for (var index = 0; index < Iterations; index++)
+    {
+        total += VelaNumeric.ToInt((long)index, Location);
+    }
+
+    return total;
+}
+
+// Generated `for value in items { ... }` loops lower to C# foreach over the runtime collection.
+static long BenchmarkVectorIteration()
+{
+    var values = new VelaVector<long>(16);
+    for (var index = 0; index < 16; index++)
+    {
+        values.Append(index);
+    }
+
+    long checksum = 0;
+    for (var pass = 0; pass < Iterations / 10; pass++)
+    {
+        foreach (var value in values)
+        {
+            checksum += value;
+        }
+    }
+
+    return checksum;
+}
+
+static long BenchmarkArrayIteration()
+{
+    var values = new VelaArray<long>(16);
+    for (var index = 0; index < 16; index++)
+    {
+        values[index] = index;
+    }
+
+    long checksum = 0;
+    for (var pass = 0; pass < Iterations / 10; pass++)
+    {
+        foreach (var value in values)
+        {
+            checksum += value;
+        }
     }
 
     return checksum;
