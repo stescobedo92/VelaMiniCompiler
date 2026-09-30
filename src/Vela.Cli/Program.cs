@@ -9,7 +9,17 @@ internal static class VelaCommandLine
 {
     public static async Task<int> RunAsync(string[] arguments)
     {
-        var options = CommandOptions.Parse(arguments);
+        CommandOptions options;
+        try
+        {
+            options = CommandOptions.Parse(arguments);
+        }
+        catch (ArgumentException exception)
+        {
+            // Invalid command lines are user errors: report VEL9000 instead of an unhandled stack trace.
+            return Fail(new VelaConsoleRenderer(CommandOptions.Parse([])), exception.Message);
+        }
+
         var renderer = new VelaConsoleRenderer(options);
         try
         {
@@ -114,10 +124,8 @@ internal static class VelaCommandLine
         }
         finally
         {
-            if (Directory.Exists(temporaryDirectory))
-            {
-                Directory.Delete(temporaryDirectory, recursive: true);
-            }
+            // A cleanup failure must not replace the program's own exit code.
+            TryDeleteDirectory(temporaryDirectory);
         }
     }
 
@@ -849,13 +857,11 @@ internal sealed class VelaConsoleRenderer
             var location = mapped.Source.GetLocation(mapped.Diagnostic.Span);
             var severity = mapped.Diagnostic.Severity == DiagnosticSeverity.Error ? "red" : "yellow";
             _console.MarkupLine($"[bold {severity}]{mapped.Diagnostic.Severity.ToString().ToLowerInvariant()} {Markup.Escape(mapped.Diagnostic.Code)}:[/] {Markup.Escape(mapped.Diagnostic.Message)} [dim]at {Markup.Escape(location.FilePath)}:{location.Line}:{location.Column}[/]");
-            var sourceLine = mapped.Source.Text.Split(["\r\n", "\n"], StringSplitOptions.None).ElementAtOrDefault(location.Line - 1);
-            if (sourceLine is not null)
-            {
-                _console.MarkupLine($"[dim]  |[/]");
-                _console.MarkupLine($"[dim]{location.Line,2} |[/] {Highlight(sourceLine)}");
-                _console.MarkupLine($"[dim]  |[/] [bold {severity}]{new string(' ', Math.Max(0, location.Column - 1))}^{new string('~', Math.Max(0, mapped.Diagnostic.Span.Length - 1))}[/]");
-            }
+            // SourceText keeps a line index: O(1) per diagnostic, and consistent with how locations are computed.
+            var sourceLine = mapped.Source.GetLineText(location.Line - 1);
+            _console.MarkupLine($"[dim]  |[/]");
+            _console.MarkupLine($"[dim]{location.Line,2} |[/] {Highlight(sourceLine)}");
+            _console.MarkupLine($"[dim]  |[/] [bold {severity}]{new string(' ', Math.Max(0, location.Column - 1))}^{new string('~', Math.Max(0, mapped.Diagnostic.Span.Length - 1))}[/]");
 
             if (!string.IsNullOrWhiteSpace(mapped.Diagnostic.Help))
             {

@@ -3,4 +3,7 @@
     <ProjectReference Include="..\Vela.Core\Vela.Core.csproj" />
     <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Vela.Backend.Tests" />
+  </ItemGroup>
 </Project>

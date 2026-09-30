@@ -467,13 +467,13 @@ public sealed class VelaBuildService
         var normalizedPublishDirectory = Path.GetFullPath(publishDirectory);
         var normalizedOutputDirectory = Path.GetFullPath(outputDirectory);
         Directory.CreateDirectory(normalizedOutputDirectory);
-        RemoveObsoleteDebugArtifacts(normalizedOutputDirectory);
 
         var primaryRelativePath = GetSafeRelativePath(normalizedPublishDirectory, executablePath);
         var stagedFiles = Directory.EnumerateFiles(normalizedPublishDirectory, "*", SearchOption.AllDirectories)
             .Where(static file => IsRuntimeArtifact(file))
             .Select(file => new PublishedFile(file, GetSafeRelativePath(normalizedPublishDirectory, file)))
             .ToArray();
+        RemoveObsoleteDebugArtifacts(normalizedOutputDirectory, stagedFiles.Select(static file => file.RelativePath));
 
         var temporaryFiles = new List<StagedArtifact>(stagedFiles.Length);
         try
@@ -527,11 +527,35 @@ public sealed class VelaBuildService
             && !string.Equals(extension, ".xml", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void RemoveObsoleteDebugArtifacts(string outputDirectory)
+    /// <summary>
+    /// Removes stale debug companions (<c>.pdb</c>, <c>.xml</c>, <c>.dbg</c>) of the artifacts this build publishes.
+    /// Other files in the output directory belong to the user and are never touched: previously every
+    /// top-level <c>*.xml</c> was deleted, so <c>--output .</c> could remove a project's own configuration.
+    /// </summary>
+    internal static void RemoveObsoleteDebugArtifacts(string outputDirectory, IEnumerable<string> publishedRelativePaths)
     {
-        foreach (var extension in new[] { "*.pdb", "*.xml", "*.dbg" })
+        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var relativePath in publishedRelativePaths)
         {
-            foreach (var path in Directory.EnumerateFiles(outputDirectory, extension, SearchOption.TopDirectoryOnly))
+            if (!string.IsNullOrEmpty(Path.GetDirectoryName(relativePath)))
+            {
+                continue;
+            }
+
+            var stem = Path.GetFileNameWithoutExtension(relativePath);
+            foreach (var extension in DebugArtifactExtensions)
+            {
+                _ = candidates.Add(stem + extension);
+            }
+
+            // Native AOT on Unix names shared-library symbols after the full file name (libapp.so.dbg).
+            _ = candidates.Add(relativePath + ".dbg");
+        }
+
+        foreach (var fileName in candidates)
+        {
+            var path = Path.Combine(outputDirectory, fileName);
+            if (File.Exists(path))
             {
                 File.Delete(path);
             }
@@ -606,6 +630,8 @@ public sealed class VelaBuildService
         var sanitized = new string(name.Select(static character => char.IsLetterOrDigit(character) || character is '_' or '-' ? character : '_').ToArray());
         return string.IsNullOrWhiteSpace(sanitized) ? "VelaApplication" : sanitized;
     }
+
+    private static readonly string[] DebugArtifactExtensions = [".pdb", ".xml", ".dbg"];
 
     private sealed record PublishedFile(string SourcePath, string RelativePath);
 
