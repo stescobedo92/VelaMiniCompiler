@@ -12,18 +12,35 @@ Runtime faults (overflow, division by zero, null, index, missing map key, cast,
 cancellation) become Vela exceptions with source locations when lowered through
 the checked runtime helpers. Arithmetic failures point at the failing operator.
 
-Compiler codes such as `VEL3002` (type mismatch) and `VEL3030` (unsupported
-lambda shape) point at the offending span. Recent additions:
+Compiler codes such as `VEL3002` (type mismatch) and `VEL3030` (a lambda with
+more than 16 parameters or a `Void` parameter) point at the offending span.
+`VEL3002` also reports an operator that a type parameter's constraint does not
+allow (`+` needs `Numeric`; `<` needs `Comparable` or `Numeric`), and `VEL3010`
+an unknown constraint (use `Comparable`, `Equatable`, `Numeric`, or an
+interface).
+
+The unused-binding lints `VELW005` and `VELW006` check local variables and
+constants; parameters and loop, `catch`, and pattern bindings are exempt, and a
+name that starts with `_` is never reported. Recent additions:
 
 | Code | Meaning |
 | --- | --- |
 | `L010` | Malformed numeric literal (misplaced `_`, integer suffix on a real) |
 | `L011` | Single `}` inside an interpolated string; write `}}` |
 | `P017` | An `if` expression needs an `else` branch |
+| `P018` | An enum variant field declares a default value |
 | `VEL3031` | Compound assignment used as a value, or through a struct copy |
 | `VEL3032` | Range outside a `for` header, non-integer bound, or zero step |
 | `VEL3033` | A `Void` value inside an interpolated string |
 | `VEL3034` | Constant initializer is not a compile-time constant, or is cyclic |
 | `VEL3035` | A `match`/`if` expression branch produces no value |
+| `VEL3036` | An enum variant contains its own enum by value; store it in a `List` or a class |
+| `VEL3037` | A type argument does not satisfy the constraint of a type parameter |
+| `VEL3038` | A `@test` function declares parameters or generic parameters, does not return `Void`, or is `main` |
 | `VELW004` | Warning: a constant `Int` expression always overflows or divides by zero |
+| `VELW005` | Warning: a local variable or constant is never used; prefix it with `_` to keep it |
+| `VELW006` | Warning: a `var` binding is never reassigned; declare it with `let` |
+| `VELW007` | Warning: `vela test` found no `@test` functions |
 | `VEL9001` | The command was cancelled (Ctrl+C); exit code 130 |
+| `VEL9002` | `vela fmt` left a file with syntax errors untouched |
+| `VEL9003` | `vela fmt --check` found unformatted files; exit code 1 |

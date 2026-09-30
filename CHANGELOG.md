@@ -42,6 +42,30 @@
 - Ctrl+C cancels `run`, `build`, and `package` cooperatively: SDK and program
   process trees are killed, temporary directories are removed, and the exit code
   is 130.
+- Enums with data: `enum Shape { Circle(radius: Double), Rect(width: Double,
+  height: Double), Empty }`, constructed with `Shape.Circle(2.0)` and matched with
+  `case Circle(r)` / `case Shape.Rect(w, _)` (exhaustive). They lower to readonly
+  structs with a one-byte tag and field slots shared by type, so values never
+  allocate and have value equality. An enum containing itself by value is `VEL3036`.
+- Generic constraints `<T: Comparable>`, `<T: Equatable>`, `<T: Numeric>`, and
+  `<T: SomeInterface>`, checked at every call and construction site (`VEL3037`).
+  Numeric parameters use checked generic math; `==` works on any type parameter.
+  Classes and structs convert to interfaces they implement, and interface methods
+  can be called on interface values and constrained type parameters.
+- Lambdas take up to 16 parameters of any type and return any type; lambdas that
+  capture nothing are cached instead of allocating a delegate per evaluation.
+- `vela test [path] [--filter text]` runs the `@test` functions of a program in
+  declaration order with per-test timing, failure locations, and a summary; the
+  test build is cached separately from `vela run`.
+- `vela fmt [path] [--check]` formats Vela sources (4-space indentation, normalized
+  spacing, comments and line breaks kept); `--check` fails in CI when a file is
+  not formatted.
+- Lints: `VELW005` for locals and constants that are never used (`_name` opts
+  out) and `VELW006` for `var` bindings that are never reassigned.
+- The language server serves hover, go to definition, references, document
+  highlight, completion (members after `.`), rename, and document symbols from a
+  semantic model the compiler collects on request; each document version is
+  compiled once and shared by diagnostics and requests.
 
 ### Performance
 - Checked arithmetic (`VelaNumeric`) no longer allocates a closure and delegate per
@@ -57,6 +81,9 @@
   constants to `Long`/`Double`/`Decimal` literals without runtime conversion calls.
   Expressions that would overflow or divide by zero keep their runtime check.
 - `VelaHandleTable` grows geometrically (issuing n handles was O(n²)).
+- `assert` builds its message only when the assertion fails (an interpolated
+  message was formatted on every check) and reports the failing location.
+- The formatter reuses the parser's tokens instead of lexing each file twice.
 
 ### Fixed
 - Runtime arithmetic errors report the column of the failing operator instead of
@@ -85,6 +112,11 @@
   it and read-only checkouts can be checked.
 - Unused local or catch bindings no longer fail the generated C# build, and NuGet
   vulnerability warnings no longer turn into build errors.
+- `let xs: List<Int>=[1]` parses: a `>=` right after a generic argument list is
+  split into `>` and `=`.
+- Assigning a class to a variable of an interface type it implements, calling
+  methods on interface-typed values, and `==` on unconstrained type parameters no
+  longer fail.
 
 ### Security
 - TUF verification deserializes only the exact `signed` element it verified and
@@ -110,6 +142,11 @@
   trailing dots, or Windows device names); the cache stages and moves atomically,
   and the registry server rejects invalid routes instead of writing outside its root.
 - SemVer caret ranges follow npm/Cargo on 0.x (`^0.2.3` is `>=0.2.3 <0.3.0`).
+- Signed HTTP registries resolve versions from the verified TUF targets metadata
+  instead of the unsigned `index.json`, so a registry cannot steer a restore to an
+  older signed version. Root rotation walks every published
+  `tuf/<version>.root.json` (TUF 5.3), each step signed by the previous and the
+  new root, and the registry server serves those files.
 
 ## 0.3.1 — 2026-07-19
 

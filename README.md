@@ -65,8 +65,8 @@ statements.
   `random`, expanded `io`, `encoding`, `env`, `system`, `console`,
   cross-platform Avalonia `gui`, REST/GraphQL (`http` / `graphql`), gRPC
   (`grpc`), SQLite/PostgreSQL (`sqlite` / `postgres`), and `vela.concurrent`.
-- Typed callbacks (`Fn<...>`) with capturing lambdas (up to two primitive
-  parameters) and function-value calls.
+- Typed callbacks (`Fn<...>`) with capturing lambdas (up to 16 parameters of
+  any type) and function-value calls.
 - Source-linked `vela.std.cli` and `vela.std.log` packages for typed command
   definitions, O(1) expected option lookup, level filtering, terminal-aware
   color, stderr routing, and structured JSON that reuses `vela.core.json`.
@@ -75,7 +75,8 @@ statements.
   and `Void`, including C11 header generation via `VelaAbiHeaderWriter`.
 - Package restore client (`vela package restore`) for `file://` and HTTP
   registries (`.vlpkg`), plus a minimal self-hosted registry server.
-- Language server foundation (`vela-lsp`) with `--stdio` and `--check-file`.
+- Language server (`vela-lsp`) with `--stdio` and `--check-file`: diagnostics,
+  hover, go to definition, references, completion, rename, and document symbols.
 
 ## Repository layout
 

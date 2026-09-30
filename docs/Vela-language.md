@@ -203,6 +203,40 @@ match result {
 }
 ```
 
+Enum variants can also carry fields, which makes the enum an algebraic data
+type. Construct a variant with positional or named arguments
+(`Shape.Circle(1.5)`, `Shape.Rect(width: 2.0, height: 3.0)`) and a unit variant
+by name (`Shape.Empty`). `match` binds the fields by position, `_` discards one,
+and a unit variant is matched by its qualified name. Statement and expression
+matches must cover every variant.
+
+```vela
+enum Shape {
+    Circle(radius: Double),
+    Rect(width: Double, height: Double),
+    Empty,
+}
+
+fn describe(shape: Shape) -> Text {
+    match shape {
+        case Circle(r) { return $"circle of radius {r}"; }
+        case Shape.Rect(w, _) { return $"rect {w} wide"; }
+        case Shape.Empty { return "empty"; }
+    }
+}
+
+let square = Shape.Rect(width: 2.0, height: 3.0);
+print(describe(square));
+print(square == Shape.Rect(2.0, 3.0));
+```
+
+An enum with data lowers to a readonly struct with a one-byte tag, and its
+variants share field slots by type, so values never allocate. They compare and
+hash by value, so `==`, `!=`, and `HashMap` keys work. An enum cannot contain
+itself by value (`VEL3036`); recurse through a `List` or a class instead.
+Variant fields cannot have default values (`P018`), and `switch` rejects enums
+with data: use `match`, which can bind the fields.
+
 ## Comments, documentation, cleanup, and exceptions
 
 Vela accepts regular line comments (`//`) and nested block comments
@@ -214,7 +248,7 @@ for future editor tooling and support `@param`, `@returns`, `@throws`,
 Declaration attributes `@since("version")`, `@deprecated("message")`,
 `@experimental`, and `@doc(hidden)` are validated metadata for documentation and
 future IDE integrations. Deprecated and experimental uses emit warnings without
-runtime reflection.
+runtime reflection. `@test` marks a test function (see [Tests](#tests)).
 
 `defer` evaluates its call target and arguments immediately, then executes the
 call in last-in-first-out order when its lexical block exits. It runs for normal
@@ -304,7 +338,60 @@ class Counter(start: Int) implements Printable, Resettable {
 Every class declares its constructor list at class level (`class Empty()`) and
 every class field is initialized. Constructor parameters remain available to
 field initializers and methods. The compiler merges and verifies every listed
-interface contract. Struct construction remains field-based.
+interface contract. Struct construction remains field-based. Classes and structs
+convert implicitly to the interfaces they implement, and interface methods can
+be called on interface-typed values.
+
+A generic parameter can declare one constraint: `Comparable` allows `<`, `<=`,
+`>`, `>=`, and `==`; `Equatable` allows `==` and `!=`; `Numeric` allows
+`+`, `-`, `*`, `/`, `%`, unary `-`, and comparisons; an interface makes its
+methods callable on `T`. `==` and `!=` work on every type parameter, even an
+unconstrained one. Under `Numeric`, numeric literals and values convert to `T`
+with overflow checks. Constraints are checked wherever a generic function is
+called or a generic type is constructed (`VEL3037`), and an operator the
+constraint does not allow is `VEL3002`.
+
+```vela
+fn largest<T: Comparable>(a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+
+    return b;
+}
+
+fn sum<T: Numeric>(values: List<T>) -> T {
+    var total: T = 0;
+    for value in values {
+        total += value;
+    }
+
+    return total;
+}
+
+fn show<T: Printable>(item: T) -> Text {
+    return item.render();
+}
+
+let printable: Printable = Counter(1);
+print(printable.render());
+print(show(Counter(2)));
+print(largest(3, 7));
+```
+
+Lambdas are function values typed as `Fn<(parameters), result>`. They take up to
+16 parameters of any type and return any type, including `Void`; more
+parameters, or a parameter of type `Void`, report `VEL3030`. A lambda that captures nothing is
+cached, so evaluating it again allocates nothing.
+
+```vela
+let square: Fn<(Int), Int> = fn(x: Int) -> Int { return x * x; };
+let label: Fn<(Point, Text), Text> = fn(p: Point, name: Text) -> Text {
+    return $"{name}=({p.x}, {p.y})";
+};
+print(square(4));
+print(label(Point(1, 2), "origin"));
+```
 
 Tuples contain two through eight fixed elements. Tuple and record destructuring
 creates immutable bindings, requires exact arity/fields, and allows `_` as a
@@ -422,6 +509,36 @@ Network and file failures are reported as source-aware Vela runtime exceptions.
 TCP offers bounded synchronous calls plus `connect_async`, `send_text_async`,
 and `receive_text_async`; async operations require a `Cancellation` handle.
 
+## Tests
+
+`@test` marks a top-level function as a test. A test takes no parameters or
+generic parameters, returns `Void` (it may be an `async fn`), and is not named
+`main` (`VEL3038`). It passes when it returns and fails when an `assert` fails or
+a runtime error escapes. The `assert` message is optional and is evaluated only
+when the assertion fails; without one, the failure quotes the condition.
+
+```vela
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+@test
+fn adds_small_numbers() -> Void {
+    assert add(2, 2) == 4, "2 + 2 must be 4";
+}
+
+@test
+fn adds_negative_numbers() -> Void {
+    assert add(-2, -3) == -5;
+}
+```
+
+`vela test` runs the application's tests in declaration order, without running
+`main` or top-level script statements, and prints per-test timing, failure
+locations, and a summary. `--filter text` selects the tests whose name contains
+`text` (ignoring case). The exit code is 0 when every selected test passes and 1
+otherwise.
+
 ## Diagnostics and build output
 
 `vela check` reports source locations, codes, snippets, and colored syntax in
@@ -448,3 +565,14 @@ with code 130.
 Reading a missing map key raises `VelaKeyNotFoundException`, and an out-of-range
 `BitSet` index raises `VelaIndexOutOfRangeException`; both carry the source
 location and can be caught like other Vela runtime exceptions.
+
+Unused bindings produce warnings: `VELW005` for a local variable or constant
+that is never read and `VELW006` for a `var` that is never reassigned (declare
+it with `let`). Parameters and loop, `catch`, and pattern bindings are exempt,
+and a name starting with `_` is never reported.
+
+`vela fmt` formats a file or every `.vela` file under a directory: four spaces
+per bracket nesting level, normalized spacing within each line, and the author's
+line breaks and comments kept. It is idempotent and leaves files with syntax
+errors untouched. `vela fmt --check` writes nothing and exits with code 1 when
+a file is not formatted, for CI.

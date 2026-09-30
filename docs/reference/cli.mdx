@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: vela check, run, build, package, and related flags.
+description: vela check, run, test, fmt, build, package, related flags, and editor support.
 ---
 
 # CLI reference
@@ -8,6 +8,8 @@ description: vela check, run, build, package, and related flags.
 ```text
 vela check <file|package>
 vela run <file|package> [-- program args]
+vela test <file|package> [--filter text]
+vela fmt [file|directory] [--check]
 vela build <file|package> [--output dir] [--mode native-aot|single-file|framework-dependent]
 vela targets
 vela clean
@@ -31,6 +33,60 @@ command, kills the SDK or program process tree, and exits with code 130.
 framework-dependent publish when AOT is requested, because those adapters are
 not AOT-trimmed in 0.3.0.
 
+`--check` is accepted only by `fmt` and `--filter` only by `test`; any other
+command reports `VEL9000`.
+
+## Tests
+
+`vela test` builds the program in test mode and runs its `@test` functions
+(top-level, no parameters or generic parameters, returning `Void`; `async fn` is
+allowed) one after another in declaration order. `main` and top-level script
+statements do not run. A test fails when an `assert` fails or a runtime error
+escapes it:
+
+```text
+running 2 tests
+test suma_funciona ... ok (0.23 ms)
+test suma_negativos ... FAILED (0.06 ms)
+
+failures:
+  suma_negativos (suma.vela:15:4)
+    assertion failed: suma(-2, -3) == -4 (at suma.vela:16:5)
+
+test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
+```
+
+- Locations print the source path the CLI resolved (shortened above).
+- `--filter text` runs only the tests whose name contains `text`, ignoring case;
+  the rest count as filtered out.
+- The exit code is 0 when every selected test passes and 1 otherwise.
+- Only the application's own tests run, not those of its source-library
+  dependencies.
+- The test build keeps its own cached workspace, separate from `vela run`, so
+  alternating the two commands rebuilds neither.
+- `VEL3038` rejects a test that takes parameters or generic parameters, does
+  not return `Void`, or is named `main`; `@test` with arguments, or on anything
+  other than a top-level function, is `VEL3026`. `VELW007` warns when there are
+  no tests.
+
+## Formatting
+
+`vela fmt` formats one file, or every `.vela` file under a directory (the
+current directory by default), skipping `bin`, `obj`, `artifacts`,
+`node_modules`, and hidden directories. It indents with four spaces per bracket
+nesting level and normalizes spacing within each line, but keeps the author's
+line breaks and comments. Runs of blank lines collapse to one, blank lines right
+after `{` or before `}` are removed, the dominant line ending and any UTF-8 BOM
+are kept, and the output ends with exactly one newline. Formatting is idempotent.
+
+A file with syntax errors is left untouched and reported as `VEL9002` (the
+command then exits with code 1). `--check` writes nothing: it lists the
+unformatted files and exits with code 1 (`VEL9003`), which suits CI:
+
+```text
+vela fmt src --check
+```
+
 ## Package publishing
 
 `vela package` implements the gallery publish workflow:
@@ -53,3 +109,30 @@ not AOT-trimmed in 0.3.0.
 - **logout** removes the stored credential for a source.
 
 The default source is `https://packages.vela.dev/v3/index.json`.
+
+## Editor support
+
+`vela-lsp` is a Language Server Protocol server for Vela. The installers do not
+include it yet; publish it from a clone and point your editor at
+`vela-lsp --stdio` for `.vela` files:
+
+```text
+dotnet publish src/Vela.LanguageServer -c Release -o artifacts/vela-lsp
+```
+
+`vela-lsp --check-file <path>` prints a file's diagnostics as JSON instead.
+
+Besides diagnostics, the server provides:
+
+- **Hover** with the declaration and type of a symbol.
+- **Go to definition**, **find references**, and **document highlight**.
+- **Completion**: after `.`, the members of the receiver's type (including
+  `self.`); elsewhere, keywords and the symbols in scope.
+- **Rename** with prepare support: rewrites the declaration and every use,
+  including named arguments such as `Point(x: 1)`. Keywords, built-ins, invalid
+  identifiers, and documents with syntax errors are rejected.
+- **Document symbols** for the outline.
+
+Positions use UTF-16. Each document version is compiled once and shared by
+diagnostics and requests; while a document does not parse, completion and
+navigation keep using its last successful analysis.

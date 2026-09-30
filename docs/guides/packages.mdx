@@ -1,6 +1,6 @@
 ---
 title: Packages
-description: Source libraries and the standard CLI/logging packages.
+description: Source libraries, the standard CLI/logging packages, and signed registries.
 ---
 
 # Packages
@@ -26,3 +26,30 @@ Shipped std packages:
 
 Hosted REST/GraphQL/gRPC use **core modules** (`vela.core.http`, …), not the
 plaintext client package.
+
+## Signed registries
+
+Package restores verify TUF (The Update Framework) metadata that a registry
+publishes under `tuf/` (`root.json` and `targets.json`). The first successful
+restore from a registry pins its root in `~/.vela/trust`; `VELA_TRUST_DIR`
+moves that directory and `VELA_TUF_ROOT` pins an explicit `root.json` for every
+source. HTTP(S) registries without TUF metadata are rejected unless
+`VELA_ALLOW_UNSIGNED=1` is set and no root is pinned for them.
+
+- **Version selection.** On a signed HTTP registry the version comes from the
+  verified targets metadata: the highest `<name>/<version>/package.vlpkg` target
+  that satisfies the requested range. The unsigned `packages/<name>/index.json`
+  is read only for registries explicitly allowed to be unsigned, so a registry
+  cannot steer a restore to an older version that is still signed.
+- **Root rotation** follows TUF §5.3. `tuf/root.json` is always the latest root,
+  and every rotation is also published as `tuf/<version>.root.json`. A client
+  that trusts version N fetches N+1, N+2, … up to the latest version, and each
+  step must be signed by a threshold of the previous root's keys and of its own
+  keys. The walk stops at the first missing version and is capped at 64 steps;
+  intermediate roots may have expired, but the final root may not, and the
+  client pins it. A registry that publishes only `root.json` can still rotate
+  one step at a time, because its new root must be signed by the root clients
+  already trust.
+
+The repository's `examples/registry-dogfood` builds a small signed registry for
+local testing.

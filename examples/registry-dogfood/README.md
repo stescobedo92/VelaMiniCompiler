@@ -27,10 +27,10 @@ The script:
 dotnet test tests/Vela.Packages.Tests/Vela.Packages.Tests.csproj --filter TufRestore
 ```
 
-Or from Vela once wired through CLI:
+Or from the CLI:
 
 ```text
-vela restore dogfood.lib --registry file:///absolute/path/to/examples/registry-dogfood/registry-data
+vela package restore dogfood.lib --version ^0.1.0 --source file:///absolute/path/to/examples/registry-dogfood/registry-data
 ```
 
 ## HTTP registry
@@ -42,7 +42,9 @@ $env:RegistryRoot = (Resolve-Path examples/registry-dogfood/registry-data)
 dotnet run --project src/Vela.Registry.Server
 ```
 
-TUF metadata is served from `/tuf/root.json` and `/tuf/targets.json`.
+TUF metadata is served from `/tuf/root.json` and `/tuf/targets.json`, and each
+published root version from `/tuf/{version}.root.json` (see
+[Root rotation](#root-rotation)).
 
 ## Trust pinning
 
@@ -59,3 +61,24 @@ fails on the pin. For this development registry, either:
 `VELA_TUF_ROOT=/path/to/root.json` pins an explicit root for every source, and
 `VELA_ALLOW_UNSIGNED=1` allows an HTTP(S) registry without TUF metadata only
 while no root is pinned for it.
+
+## Root rotation
+
+Root rotation follows TUF §5.3. `tuf/root.json` always holds the latest root,
+and every rotation is also published as `tuf/<version>.root.json` (for example
+`tuf/2.root.json`, `tuf/3.root.json`). A client whose pinned root is version N
+then:
+
+1. fetches versions N+1, N+2, … up to the version of `tuf/root.json`, stopping
+   at the first version the registry does not publish (HTTP 404/403 or a missing
+   file);
+2. accepts each step only when a threshold of the previous root's keys and of
+   the new root's own keys signed it, and the file holds exactly the next version;
+3. caps the walk at 64 steps;
+4. allows expired intermediate roots, but rejects an expired final root;
+5. pins the final root.
+
+A registry that publishes only `root.json` still rotates one step at a time: the
+new root must be signed by the root clients already pinned. Re-running
+`pack-registry.ps1` generates a new key rather than a rotation, so the
+trust-pinning workaround above still applies.

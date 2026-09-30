@@ -1,6 +1,6 @@
 ---
 title: Language tour
-description: Types, classes, match, async, and modules.
+description: Types, classes, enums with data, generics, match, async, tests, and modules.
 ---
 
 # Language tour
@@ -9,7 +9,10 @@ Vela uses brace-based syntax with mandatory primary constructors on classes,
 checked arithmetic, and exhaustive `match` for enums / `Option` / `Result`.
 
 ```vela
-record Point(x: Int, y: Int);
+record Point {
+    x: Int;
+    y: Int;
+}
 
 fn length_sq(p: Point) -> Int {
     return p.x * p.x + p.y * p.y;
@@ -23,7 +26,8 @@ Highlights:
 - `Text`, `Bool`, collections (`List`/`Vector`, `HashMap`, …)
 - `async fn` + `await` + `Cancellation`
 - `include vela.core.<module> as alias;`
-- Lambdas: Void UI callbacks and `Text`-returning API handlers
+- Lambdas such as `fn(x: Int) -> Int { return x * x; }`, typed as `Fn<(Int), Int>`
+- Enums with data, constrained generics, and `@test` functions (below)
 
 ## Expressions and control flow
 
@@ -57,6 +61,130 @@ fn main() -> Void {
   `case pattern => value` arms.
 - `$"…{expression}…"` formats with the invariant culture.
 - `const` values are computed at compile time and substituted at each use.
+
+## Enums with data
+
+Enum variants can carry fields. Build a variant with positional or named
+arguments; `match` binds its fields by position and checks that every variant is
+handled, in statement and expression form.
+
+```vela
+enum Shape {
+    Circle(radius: Double),
+    Rect(width: Double, height: Double),
+    Empty,
+}
+
+fn area(shape: Shape) -> Double {
+    return match shape {
+        case Circle(r) => 3.14159 * r * r,
+        case Shape.Rect(w, h) => w * h,
+        case Shape.Empty => 0.0,
+    };
+}
+
+fn main() -> Void {
+    let square = Shape.Rect(width: 2.0, height: 2.0);
+    print(area(square));
+    print(square == Shape.Rect(2.0, 2.0));
+}
+```
+
+- `_` skips a field (`case Shape.Rect(w, _)`); unit variants match as `case Shape.Empty`.
+- An enum with data lowers to a readonly struct with a one-byte tag, and its
+  variants share field slots by type. Values never allocate, compare and hash
+  by value, and work with `==`/`!=` and as `HashMap` keys.
+- An enum cannot contain itself by value (`VEL3036`); recurse through a `List`
+  or a class. Variant fields take no default values, and `switch` rejects enums
+  with data: use `match`.
+
+## Generics, interfaces, and lambdas
+
+A type parameter can take one constraint: `Comparable` (`<`, `<=`, `>`, `>=`,
+`==`), `Equatable` (`==`, `!=`), `Numeric` (`+ - * / %`, unary `-`, and
+comparisons), or an interface whose methods can then be called on `T`. `==` and
+`!=` work on any type parameter, even an unconstrained one.
+
+```vela
+interface Named {
+    fn name() -> Text;
+}
+
+class Dog(label: Text) implements Named {
+    fn name() -> Text {
+        return label;
+    }
+}
+
+fn largest<T: Comparable>(a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+
+    return b;
+}
+
+fn sum<T: Numeric>(values: List<T>) -> T {
+    var total: T = 0;
+    for value in values {
+        total += value;
+    }
+
+    return total;
+}
+
+fn describe<T: Named>(item: T) -> Text {
+    return $"I am {item.name()}";
+}
+
+fn main() -> Void {
+    let reals: List<Double> = [0.5, 0.25];
+    print(largest("pear", "apple"));
+    print(sum(reals));
+    print(describe(Dog("Rex")));
+
+    let named: Named = Dog("Fido");
+    let repeat: Fn<(Named, Int), Text> = fn(item: Named, times: Int) -> Text {
+        return $"{item.name()} x{times}";
+    };
+    print(repeat(named, 3));
+}
+```
+
+- Constraints are checked wherever a generic function is called or a generic
+  type is constructed (`VEL3037`).
+- Under `Numeric`, numeric literals and values convert to `T` with overflow
+  checks (`var total: T = 0;`).
+- Classes and structs convert implicitly to the interfaces they implement, and
+  interface methods can be called on interface-typed values.
+- Lambdas take up to 16 parameters of any type and return any type. A lambda
+  that captures nothing is cached instead of allocating on every evaluation.
+
+## Tests
+
+Mark top-level functions with `@test` and run them with
+[`vela test`](/reference/cli#tests). A test takes no parameters, returns
+`Void` (it may be an `async fn`), and fails when an `assert` fails or a runtime
+error escapes.
+
+```vela
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+@test
+fn adds_small_numbers() -> Void {
+    assert add(2, 2) == 4, "2 + 2 must be 4";
+}
+
+@test
+fn adds_negative_numbers() -> Void {
+    assert add(-2, -3) == -5;
+}
+```
+
+The `assert` message is optional and is evaluated only when the assertion
+fails; without one, the failure quotes the condition.
 
 Full grammar notes remain in the repository file `docs/Vela-language.md`
 (DocFX/API archive companion).
