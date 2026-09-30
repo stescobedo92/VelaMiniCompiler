@@ -280,11 +280,27 @@ public sealed class VelaParserTests
     [Fact]
     public void ParseErrorsDescribeTokensAsWrittenInSource()
     {
-        var result = VelaParser.Parse(new SourceText("fn main() -> Int { if true { } else if false { } return 0; }", "else-if.vela"));
+        var result = VelaParser.Parse(new SourceText("fn main() -> Int { while true if { } return 0; }", "while-if.vela"));
 
         var diagnostic = result.Diagnostics.First(static item => item.Code == "P001");
         Assert.Equal("Expected '{', found 'if'.", diagnostic.Message);
         Assert.Equal("Insert '{' here.", diagnostic.Help);
+    }
+
+    [Fact]
+    public void ParseElseIfChainsConditionals()
+    {
+        var result = VelaParser.Parse(new SourceText(
+            "fn grade(score: Int) -> Text { if score >= 90 { return \"A\"; } else if score >= 80 { return \"B\"; } else { return \"C\"; } }",
+            "else-if.vela"));
+
+        Assert.Empty(result.Diagnostics);
+        var function = Assert.IsType<FunctionDeclarationSyntax>(result.Root.Members[0]);
+        var outer = Assert.IsType<IfStatementSyntax>(function.Body.Statements[0]);
+        var elseIf = Assert.IsType<IfStatementSyntax>(outer.ElseClause!.ElseIf);
+        Assert.Same(elseIf, Assert.Single(outer.ElseClause.Block.Statements));
+        Assert.NotNull(elseIf.ElseClause);
+        Assert.Null(elseIf.ElseClause!.ElseIf);
     }
 
     [Fact]

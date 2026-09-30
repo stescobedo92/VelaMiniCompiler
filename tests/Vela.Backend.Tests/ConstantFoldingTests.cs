@@ -60,6 +60,32 @@ public sealed class ConstantFoldingTests
         Assert.Contains("== (-1)", generated, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ElseIfEmitsAFlatConditionalChainThatAlwaysReturns()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            fn grade(score: Int) -> Text {
+                if score >= 90 {
+                    return "A";
+                } else if score >= 80 {
+                    return "B";
+                } else if score >= 70 {
+                    return "C";
+                } else {
+                    return "F";
+                }
+            }
+            """, "grades.vela"));
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        var lines = compilation.GeneratedSource!.Split(Environment.NewLine).Select(static line => line.Trim()).ToArray();
+        var chained = Array.IndexOf(lines, "if (score >= 80)");
+        Assert.True(chained > 1);
+        Assert.Equal("#line 4 \"grades.vela\"", lines[chained - 1]);
+        Assert.Equal("else", lines[chained - 2]);
+        Assert.Equal(3, lines.Count(static line => line == "else"));
+    }
+
     private static string CompileMain(string statements)
     {
         var compilation = VelaCompiler.Compile(new SourceText(

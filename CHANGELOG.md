@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- `else if` chains (`if a { } else if b { } else { }`), emitted as a flat C#
+  `else if` chain.
 - Incremental builds. `vela run` and `vela build` reuse a stable workspace per
   program/output (under the system temp directory's `vela` folder), rewrite only
   changed generated files, and skip the .NET SDK entirely when the generated code,

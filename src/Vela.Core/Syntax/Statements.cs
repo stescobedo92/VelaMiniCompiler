@@ -240,10 +240,13 @@ public sealed record ValueMatchPatternSyntax(ExpressionSyntax Value) : MatchPatt
     public override TextSpan Span => Value.Span;
 }
 
+/// <summary>An <c>else</c> branch: either a block, or an <c>else if</c> chained conditional.</summary>
+/// <param name="ElseIf">The chained conditional of an <c>else if</c>; <paramref name="Block"/> then contains only it.</param>
 public sealed record ElseClauseSyntax(
     SyntaxToken ElseKeyword,
     SyntaxToken LeftBrace,
-    BlockSyntax Block) : SyntaxNode
+    BlockSyntax Block,
+    IfStatementSyntax? ElseIf = null) : SyntaxNode
 {
     public override TextSpan Span => TextSpan.FromBounds(ElseKeyword.Span.Start, Block.Span.End);
 }

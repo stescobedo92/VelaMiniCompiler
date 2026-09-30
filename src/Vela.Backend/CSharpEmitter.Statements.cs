@@ -430,6 +430,15 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
+        if (conditional.ElseClause.ElseIf is { } elseIf)
+        {
+            // Emit a real C# `else if` chain: no extra block, scope, or nesting per branch.
+            _writer.WriteLine("else");
+            WriteLineDirective(elseIf);
+            var chainReturns = EmitIf(elseIf, scope, returnType, isTail);
+            return isTail && thenReturns && chainReturns;
+        }
+
         _writer.WriteLine("else");
         _writer.WriteLine("{");
         _writer.Indent();

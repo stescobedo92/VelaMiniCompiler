@@ -650,8 +650,21 @@ public sealed class VelaParser
         if (Current.Kind == TokenKind.ElseKeyword)
         {
             var elseKeyword = NextToken();
-            var elseBlock = ParseBlock();
-            elseClause = new ElseClauseSyntax(elseKeyword, elseBlock.LeftBrace, elseBlock);
+            if (Current.Kind == TokenKind.IfKeyword)
+            {
+                // `else if` chains a conditional; the block form keeps consumers that only read Block working.
+                var elseIf = ParseIfStatement();
+                var chained = new BlockSyntax(
+                    SyntaxToken.Missing(TokenKind.LeftBrace, elseIf.Span.Start),
+                    [elseIf],
+                    SyntaxToken.Missing(TokenKind.RightBrace, elseIf.Span.End));
+                elseClause = new ElseClauseSyntax(elseKeyword, chained.LeftBrace, chained, elseIf);
+            }
+            else
+            {
+                var elseBlock = ParseBlock();
+                elseClause = new ElseClauseSyntax(elseKeyword, elseBlock.LeftBrace, elseBlock);
+            }
         }
 
         return new IfStatementSyntax(keyword, condition, thenBlock.LeftBrace, thenBlock, elseClause);
