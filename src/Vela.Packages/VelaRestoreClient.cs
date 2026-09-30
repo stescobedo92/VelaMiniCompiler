@@ -33,10 +33,10 @@ public sealed record VelaRestoredPackage(
 
 /// <summary>Registry client supporting local file registries and HTTP(S) registries verified with TUF metadata.</summary>
 /// <remarks>
-/// HTTP(S) registries must serve TUF metadata unless <see cref="VelaRestoreOptions.AllowUnsignedHttp"/> is set; a
-/// registry that serves it has its version chosen from the signed targets, and its unsigned
-/// <c>packages/&lt;name&gt;/index.json</c> is never read. A file registry is verified when it has a <c>tuf</c>
-/// directory. Either way, once a root is pinned for a source (see <see cref="VelaRestoreOptions"/>) missing or invalid
+/// HTTP(S) registries must serve TUF metadata unless <see cref="VelaRestoreOptions.AllowUnsignedHttp"/> is set. A file
+/// registry is verified when it has a <c>tuf</c> directory. A verified registry of either kind has its version chosen
+/// from the signed targets: the unsigned <c>packages/&lt;name&gt;/index.json</c> and the version directories on disk
+/// never choose it. Either way, once a root is pinned for a source (see <see cref="VelaRestoreOptions"/>) missing or invalid
 /// metadata fails the restore. <c>tuf/root.json</c> is the latest root; rotations are followed one version at a time
 /// through <c>tuf/&lt;version&gt;.root.json</c>.
 /// </remarks>
@@ -159,16 +159,40 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException($"Package '{packageName}' was not found in file registry '{root}'.");
         }
 
-        var version = ResolveFileRegistryVersion(packageRoot, versionRange);
-        var versionText = version.ToString();
+        var tufDirectory = Path.Combine(root, TufDirectoryName);
+        var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: Directory.Exists(tufDirectory));
+
+        // A verified registry chooses the version from its signed targets, exactly like an HTTP registry: removing the
+        // newer version directories must not steer the restore to an older version that is still signed.
+        string versionText;
+        TufTargetFile? target = null;
+        if (trust.Required)
+        {
+            var rootJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, RootFileName));
+            var targetsJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, TargetsFileName));
+            var targets = await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
+            if (!TryResolveSignedVersion(targets, packageName, versionRange, out versionText, out var signedTarget))
+            {
+                var message = NoSignedVersionMessage(trust, packageName, versionRange);
+                throw new VelaRegistryRestoreException(HasVersionDirectory(packageRoot, versionRange)
+                    ? $"{message} Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), so version "
+                      + "directories that its signed targets do not list are ignored; publish the version through the signed registry."
+                    : message);
+            }
+
+            target = signedTarget;
+        }
+        else
+        {
+            versionText = ResolveFileRegistryVersion(packageRoot, versionRange).ToString();
+        }
+
         var versionDirectory = Path.Combine(packageRoot, versionText);
         if (!Directory.Exists(versionDirectory))
         {
-            throw new VelaRegistryRestoreException($"Version '{version}' of '{packageName}' was not found in file registry.");
+            throw new VelaRegistryRestoreException($"Version '{versionText}' of '{packageName}' was not found in file registry.");
         }
 
-        var tufDirectory = Path.Combine(root, TufDirectoryName);
-        var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: Directory.Exists(tufDirectory));
         if (TryGetCached(packageName, versionText, trust, out var cached))
         {
             return cached;
@@ -189,21 +213,12 @@ public sealed class VelaRestoreClient : IDisposable
             if (!File.Exists(manifestPath))
             {
                 throw new VelaRegistryRestoreException(
-                    $"Version '{version}' of '{packageName}' has neither package{VelaDependencyArchive.Extension} nor vela.toml.");
+                    $"Version '{versionText}' of '{packageName}' has neither package{VelaDependencyArchive.Extension} nor vela.toml.");
             }
 
             var manifest = VelaPackageManifest.FromToml(manifestPath);
             var extractedPath = _cache.StoreExtracted(packageName, versionText, versionDirectory);
             return new VelaRestoredPackage(packageName, versionText, extractedPath, manifest);
-        }
-
-        TufTargetFile? target = null;
-        if (trust.Required)
-        {
-            var rootJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, RootFileName));
-            var targetsJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, TargetsFileName));
-            var targets = await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
-            target = FindTarget(targets, packageName, versionText);
         }
 
         using var workspace = RestoreWorkspace.Create();
@@ -538,43 +553,58 @@ public sealed class VelaRestoreClient : IDisposable
         return File.Exists(path) ? ReadMetadataFile(trust, path) : null;
     }
 
-    private static TufTargetFile FindTarget(TufVerifiedTargets targets, string packageName, string versionText)
-    {
-        var targetPath = TufVerifier.BuildArchiveTargetPath(packageName, versionText);
-        return targets.Targets.TryGetValue(targetPath, out var target)
-            ? target
-            : throw new VelaRegistryRestoreException($"TUF targets metadata does not list '{targetPath}'.");
-    }
-
     /// <summary>Picks the highest version of <paramref name="packageName"/> that the signed targets list and the range accepts.</summary>
     private static (string VersionText, TufTargetFile Target) ResolveSignedVersion(
         TrustContext trust,
         TufVerifiedTargets targets,
         string packageName,
-        string versionRange)
+        string versionRange) =>
+        TryResolveSignedVersion(targets, packageName, versionRange, out var versionText, out var target)
+            ? (versionText, target)
+            : throw new VelaRegistryRestoreException(NoSignedVersionMessage(trust, packageName, versionRange));
+
+    private static string NoSignedVersionMessage(TrustContext trust, string packageName, string versionRange) =>
+        $"No version of '{packageName}' in the signed TUF targets metadata of '{trust.Source}' satisfies '{versionRange}'.";
+
+    private static bool TryResolveSignedVersion(
+        TufVerifiedTargets targets,
+        string packageName,
+        string versionRange,
+        out string versionText,
+        [NotNullWhen(true)] out TufTargetFile? target)
     {
         SemVer.VersionCore best = default;
         TufTargetFile? bestTarget = null;
-        foreach (var (path, target) in targets.Targets)
+        foreach (var (path, candidateTarget) in targets.Targets)
         {
             // Only canonical major.minor.patch segments count: their text is the archive URL and cache segment.
-            if (TufVerifier.TryGetArchiveTargetVersion(path, packageName, out var versionText)
-                && SemVer.TryParseCanonical(versionText, out var candidate)
+            if (TufVerifier.TryGetArchiveTargetVersion(path, packageName, out var candidateText)
+                && SemVer.TryParseCanonical(candidateText, out var candidate)
                 && (bestTarget is null || candidate.CompareTo(best) > 0)
                 && SemVer.Satisfies(candidate, versionRange))
             {
                 best = candidate;
-                bestTarget = target;
+                bestTarget = candidateTarget;
             }
         }
 
-        if (bestTarget is null)
+        target = bestTarget;
+        versionText = bestTarget is null ? string.Empty : SemVer.FromCore(best).ToString();
+        return bestTarget is not null;
+    }
+
+    /// <summary>Only for error messages: whether an on-disk version directory satisfies the range.</summary>
+    private static bool HasVersionDirectory(string packageRoot, string versionRange)
+    {
+        foreach (var directory in Directory.EnumerateDirectories(packageRoot))
         {
-            throw new VelaRegistryRestoreException(
-                $"No version of '{packageName}' in the signed TUF targets metadata of '{trust.Source}' satisfies '{versionRange}'.");
+            if (SemVer.TryParse(Path.GetFileName(directory), out var version) && SemVer.Satisfies(version, versionRange))
+            {
+                return true;
+            }
         }
 
-        return (SemVer.FromCore(best).ToString(), bestTarget);
+        return false;
     }
 
     private static TufTrustedRoot LoadPinnedRoot(TrustContext trust, TufTrustRecord record)

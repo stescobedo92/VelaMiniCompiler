@@ -499,7 +499,7 @@ internal static class VelaCommandLine
     {
         if (options.InputPath is null)
         {
-            return Fail(renderer, "Usage: vela package restore <name> --version <range> [--source url]");
+            return Fail(renderer, "Usage: vela package restore <name> [--version range] [--source url]");
         }
 
         var version = options.VersionOverride ?? "*";
@@ -831,6 +831,7 @@ internal static class VelaCommandLine
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package logout [--source url]");
+        renderer.Detail(string.Empty, "vela package restore <name> [--version range] [--source url]  (default range '*')");
         renderer.Detail("output", "Detailed and colored by default; use -q or --quiet to reduce output.");
         renderer.Detail("color", "--color auto|always|never; use -vv to include raw .NET publishing output.");
     }

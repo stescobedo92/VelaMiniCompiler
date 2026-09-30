@@ -83,6 +83,57 @@ public sealed class TufRestoreTests
         privateKey.Dispose();
     }
 
+    [Fact]
+    public async Task FileRegistry_SignedTargetsChooseTheVersionNotTheDirectories()
+    {
+        var root = CreateTempDirectory();
+        var registryRoot = Path.Combine(root, "registry");
+        var older = TestRegistry.PackPackage(root, "dogfood.lib", "0.1.0", "pub fn v() -> str { \"old\" }");
+        var newer = TestRegistry.PackPackage(root, "dogfood.lib", "0.1.1", "pub fn v() -> str { \"new\" }");
+        TestRegistry.Publish(registryRoot, "dogfood.lib", "0.1.0", older);
+        var (privateKey, publicKey) = TufTestSigner.CreateTestKey();
+        var (rootJson, targetsJson) = TufTestSigner.SignTargets(privateKey, publicKey, new Dictionary<string, TufTargetFile>
+        {
+            [TufVerifier.BuildArchiveTargetPath("dogfood.lib", "0.1.0")] = TestRegistry.TargetFor(older),
+            [TufVerifier.BuildArchiveTargetPath("dogfood.lib", "0.1.1")] = TestRegistry.TargetFor(newer)
+        });
+        TestRegistry.WriteTuf(registryRoot, rootJson, targetsJson);
+        privateKey.Dispose();
+
+        // The newest signed version's directory was removed: the restore must fail instead of silently rolling back.
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(
+            () => client.RestoreAsync("dogfood.lib", "^0.1.0", new Uri(registryRoot).AbsoluteUri));
+        Assert.Contains("0.1.1", error.Message, StringComparison.Ordinal);
+
+        TestRegistry.Publish(registryRoot, "dogfood.lib", "0.1.1", newer);
+        var restored = await client.RestoreAsync("dogfood.lib", "^0.1.0", new Uri(registryRoot).AbsoluteUri);
+        Assert.Equal("0.1.1", restored.Version);
+    }
+
+    [Fact]
+    public async Task FileRegistry_UnsignedVersionDirectoriesAreIgnored()
+    {
+        var root = CreateTempDirectory();
+        var registryRoot = Path.Combine(root, "registry");
+        var signed = TestRegistry.PackPackage(root, "dogfood.lib", "0.1.0");
+        var unsigned = TestRegistry.PackPackage(root, "dogfood.lib", "0.9.0");
+        TestRegistry.Publish(registryRoot, "dogfood.lib", "0.1.0", signed);
+        TestRegistry.Publish(registryRoot, "dogfood.lib", "0.9.0", unsigned);
+        var (privateKey, publicKey) = TufTestSigner.CreateTestKey();
+        var (rootJson, targetsJson) = TufTestSigner.SignTargets(privateKey, publicKey, new Dictionary<string, TufTargetFile>
+        {
+            [TufVerifier.BuildArchiveTargetPath("dogfood.lib", "0.1.0")] = TestRegistry.TargetFor(signed)
+        });
+        TestRegistry.WriteTuf(registryRoot, rootJson, targetsJson);
+        privateKey.Dispose();
+
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root));
+        var restored = await client.RestoreAsync("dogfood.lib", "*", new Uri(registryRoot).AbsoluteUri);
+
+        Assert.Equal("0.1.0", restored.Version);
+    }
+
     private static string CreateTempDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), "vela-packages-tests", Guid.NewGuid().ToString("N"));

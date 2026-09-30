@@ -63,9 +63,10 @@ public sealed class TufTrustTests : IDisposable
         var missing = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.1.0"));
         Assert.Contains("requires TUF verification", missing.Message, StringComparison.Ordinal);
 
+        // Metadata is verified before any version directory is looked at, so an unarchived version fails on it too.
         WriteUnarchivedVersion("1.2.0");
         var unarchived = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.2.0"));
-        Assert.Contains("unarchived version directories cannot be verified", unarchived.Message, StringComparison.Ordinal);
+        Assert.Contains("requires TUF verification", unarchived.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -77,6 +78,7 @@ public sealed class TufTrustTests : IDisposable
 
         var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("2.0.0"));
         Assert.Contains("tuf directory", error.Message, StringComparison.Ordinal);
+        Assert.Contains("do not list are ignored", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -305,7 +307,8 @@ public sealed class TufTrustTests : IDisposable
 
         var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(
             () => RestoreAsync("1.0.0", TestRegistry.Options(_root, trustedRootPath: explicitRootPath)));
-        Assert.Contains("unarchived version directories cannot be verified", error.Message, StringComparison.Ordinal);
+        Assert.Contains("requires TUF verification", error.Message, StringComparison.Ordinal);
+        Assert.Contains(VelaRestoreOptions.TrustedRootVariable, error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
