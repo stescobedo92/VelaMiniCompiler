@@ -6,6 +6,27 @@ using Vela.Packages.Tuf;
 
 namespace Vela.Packages.Tests;
 
+/// <summary>A P-256 signing key with a TUF key id.</summary>
+internal sealed class TufTestKey : IDisposable
+{
+    private TufTestKey(string keyId, ECDsa privateKey)
+    {
+        KeyId = keyId;
+        PrivateKey = privateKey;
+        PublicKeyBase64 = Convert.ToBase64String(privateKey.ExportSubjectPublicKeyInfo());
+    }
+
+    public string KeyId { get; }
+
+    public ECDsa PrivateKey { get; }
+
+    public string PublicKeyBase64 { get; }
+
+    public static TufTestKey Create(string keyId) => new(keyId, ECDsa.Create(ECCurve.NamedCurves.nistP256));
+
+    public void Dispose() => PrivateKey.Dispose();
+}
+
 internal static class TufTestSigner
 {
     public const string TestKeyId = "dogfood-test-key";
@@ -23,37 +44,82 @@ internal static class TufTestSigner
         IReadOnlyDictionary<string, TufTargetFile> targets,
         DateTimeOffset? expires = null)
     {
-        expires ??= DateTimeOffset.UtcNow.AddYears(10);
-        var expiresText = expires.Value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        var rootSigned = RootSigned(1, [(TestKeyId, publicKeyBase64)], [TestKeyId], 1, [TestKeyId], 1, expires);
+        var targetsSigned = TargetsSigned(1, targets, expires);
+        return (SignEnvelope(rootSigned, [(TestKeyId, privateKey)]), SignEnvelope(targetsSigned, [(TestKeyId, privateKey)]));
+    }
 
-        var rootSigned = new Dictionary<string, object?>
+    /// <summary>Signs a root delegating both roles (threshold 1) to the given keys.</summary>
+    public static string SignRoot(
+        int version,
+        IReadOnlyList<TufTestKey> rootKeys,
+        IReadOnlyList<TufTestKey> targetsKeys,
+        IReadOnlyList<TufTestKey> signers,
+        DateTimeOffset? expires = null)
+    {
+        var keys = rootKeys.Concat(targetsKeys)
+            .DistinctBy(static key => key.KeyId)
+            .Select(static key => (key.KeyId, key.PublicKeyBase64))
+            .ToArray();
+        var signed = RootSigned(
+            version,
+            keys,
+            rootKeys.Select(static key => key.KeyId).ToArray(),
+            1,
+            targetsKeys.Select(static key => key.KeyId).ToArray(),
+            1,
+            expires);
+        return SignEnvelope(signed, signers.Select(static key => (key.KeyId, key.PrivateKey)).ToArray());
+    }
+
+    public static string SignTargetsMetadata(
+        int version,
+        IReadOnlyDictionary<string, TufTargetFile> targets,
+        IReadOnlyList<TufTestKey> signers,
+        DateTimeOffset? expires = null) =>
+        SignEnvelope(
+            TargetsSigned(version, targets, expires),
+            signers.Select(static key => (key.KeyId, key.PrivateKey)).ToArray());
+
+    public static Dictionary<string, object?> RootSigned(
+        int version,
+        IReadOnlyList<(string KeyId, string PublicKey)> keys,
+        IReadOnlyList<string> rootKeyIds,
+        int rootThreshold,
+        IReadOnlyList<string> targetsKeyIds,
+        int targetsThreshold,
+        DateTimeOffset? expires = null) =>
+        new()
         {
             ["_type"] = "root",
             ["spec_version"] = "1.0",
-            ["version"] = 1,
-            ["expires"] = expiresText,
-            ["keys"] = new Dictionary<string, object?>
-            {
-                [TestKeyId] = new Dictionary<string, object?>
+            ["version"] = version,
+            ["expires"] = FormatExpiry(expires),
+            ["keys"] = keys.ToDictionary(
+                static key => key.KeyId,
+                static key => (object?)new Dictionary<string, object?>
                 {
                     ["keytype"] = "ecdsa-sha2-nistp256",
-                    ["keyval"] = new Dictionary<string, object?> { ["public"] = publicKeyBase64 },
+                    ["keyval"] = new Dictionary<string, object?> { ["public"] = key.PublicKey },
                     ["scheme"] = "ecdsa-sha2-nistp256"
-                }
-            },
+                }),
             ["roles"] = new Dictionary<string, object?>
             {
-                ["root"] = new Dictionary<string, object?> { ["keyids"] = new[] { TestKeyId }, ["threshold"] = 1 },
-                ["targets"] = new Dictionary<string, object?> { ["keyids"] = new[] { TestKeyId }, ["threshold"] = 1 }
+                ["root"] = new Dictionary<string, object?> { ["keyids"] = rootKeyIds, ["threshold"] = rootThreshold },
+                ["targets"] = new Dictionary<string, object?> { ["keyids"] = targetsKeyIds, ["threshold"] = targetsThreshold }
             }
         };
 
-        var targetsSigned = new Dictionary<string, object?>
+    public static Dictionary<string, object?> TargetsSigned(
+        int version,
+        IReadOnlyDictionary<string, TufTargetFile> targets,
+        DateTimeOffset? expires = null) =>
+        new()
         {
             ["_type"] = "targets",
             ["spec_version"] = "1.0",
-            ["version"] = 1,
-            ["expires"] = expiresText,
+            ["version"] = version,
+            ["expires"] = FormatExpiry(expires),
             ["targets"] = targets.ToDictionary(
                 static pair => pair.Key,
                 static pair => (object?)new Dictionary<string, object?>
@@ -63,25 +129,26 @@ internal static class TufTestSigner
                 })
         };
 
-        return (SignEnvelope(privateKey, rootSigned), SignEnvelope(privateKey, targetsSigned));
-    }
-
-    private static string SignEnvelope(ECDsa privateKey, Dictionary<string, object?> signed)
+    public static string SignEnvelope(Dictionary<string, object?> signed, IReadOnlyList<(string KeyId, ECDsa PrivateKey)> signers)
     {
         var signedJson = JsonSerializer.Serialize(signed);
-        var signedBytes = Encoding.UTF8.GetBytes(signedJson);
         var envelopeBytes = Encoding.UTF8.GetBytes($"{{\"signed\":{signedJson}}}");
         var canonical = TufCanonicalJson.EncodeSignedPortion(envelopeBytes);
-        var signature = Convert.ToBase64String(privateKey.SignData(canonical, HashAlgorithmName.SHA256));
         var envelope = new Dictionary<string, object?>
         {
             ["signed"] = signed,
-            ["signatures"] = new[]
-            {
-                new Dictionary<string, object?> { ["keyid"] = TestKeyId, ["sig"] = signature }
-            }
+            ["signatures"] = signers
+                .Select(signer => new Dictionary<string, object?>
+                {
+                    ["keyid"] = signer.KeyId,
+                    ["sig"] = Convert.ToBase64String(signer.PrivateKey.SignData(canonical, HashAlgorithmName.SHA256))
+                })
+                .ToArray()
         };
 
         return JsonSerializer.Serialize(envelope);
     }
+
+    private static string FormatExpiry(DateTimeOffset? expires) =>
+        (expires ?? DateTimeOffset.UtcNow.AddYears(10)).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 }

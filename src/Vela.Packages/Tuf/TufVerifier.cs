@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -7,46 +8,26 @@ namespace Vela.Packages.Tuf;
 /// <summary>Verifies simplified single-role TUF root and targets metadata.</summary>
 public static class TufVerifier
 {
+    internal const string RootRole = "root";
+    internal const string TargetsRole = "targets";
+
     private const string ExpectedKeyType = "ecdsa-sha2-nistp256";
 
     private static readonly JsonDocumentOptions EnvelopeOptions = new() { AllowDuplicateProperties = false };
 
     /// <summary>Validates <paramref name="targetsJson"/> against <paramref name="rootJson"/> and returns the target map.</summary>
+    /// <remarks>
+    /// The root is only checked against its own keys, so this establishes no trust anchor by itself; registry
+    /// restores go through the pinned-root flow in <see cref="VelaRestoreClient"/> instead.
+    /// </remarks>
     public static IReadOnlyDictionary<string, TufTargetFile> VerifyTargets(string rootJson, string targetsJson)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootJson);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetsJson);
 
-        using var rootDocument = ParseEnvelope(rootJson);
-        using var targetsDocument = ParseEnvelope(targetsJson);
-
-        // Only the exact "signed" element whose canonical bytes are verified is ever deserialized, so
-        // unsigned sibling members (for example a case-variant "Signed") cannot reach the result.
-        var rootSigned = GetSignedElement(rootDocument);
-        var root = Deserialize(rootSigned, TufJsonContext.Default.TufRootSigned, "Root");
-        ValidateSignedEnvelope(
-            ReadSignatures(rootDocument),
-            rootSigned,
-            "root",
-            root.Roles,
-            root.Keys);
-
-        var targetsSigned = GetSignedElement(targetsDocument);
-        ValidateSignedEnvelope(
-            ReadSignatures(targetsDocument),
-            targetsSigned,
-            "targets",
-            root.Roles,
-            root.Keys,
-            roleName: "targets");
-        var targets = Deserialize(targetsSigned, TufJsonContext.Default.TufTargetsSigned, "Targets");
-
-        if (targets.Targets.Count == 0)
-        {
-            throw new TufVerificationException("Targets metadata does not contain any targets.");
-        }
-
-        return targets.Targets;
+        var root = LoadTrustedRoot(rootJson);
+        EnsureNotExpired(root.Expires);
+        return VerifyTargets(root, targetsJson, minimumVersion: 0).Targets;
     }
 
     /// <summary>Computes the lowercase hex SHA-256 digest of a file.</summary>
@@ -54,7 +35,7 @@ public static class TufVerifier
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         using var stream = File.OpenRead(filePath);
-        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     /// <summary>Builds the registry-relative archive path checked against targets metadata.</summary>
@@ -84,6 +65,106 @@ public static class TufVerifier
         {
             throw new TufVerificationException("Archive SHA-256 does not match signed TUF targets metadata.");
         }
+    }
+
+    /// <summary>Parses root metadata signed by a threshold of its own root keys; expiry is not checked.</summary>
+    /// <remarks>
+    /// Used for roots that are trusted by other means (a pinned or explicitly configured root) or as the
+    /// trust-on-first-use candidate. A locally trusted root may have expired; freshness is enforced on the
+    /// root the registry currently serves by <see cref="UpdateRoot"/>.
+    /// </remarks>
+    internal static TufTrustedRoot LoadTrustedRoot(string rootJson)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootJson);
+        using var document = ParseEnvelope(rootJson);
+        var signedElement = GetSignedElement(document);
+        var header = ReadHeader(signedElement, RootRole);
+        var signed = DeserializeRoot(signedElement);
+        var canonical = TufCanonicalJson.Encode(signedElement);
+        VerifyThreshold(ReadSignatures(document), canonical, signed, RootRole, "its own root keys");
+        return new TufTrustedRoot(signed, header.Version, header.Expires, canonical, rootJson);
+    }
+
+    /// <summary>Moves trust from <paramref name="trusted"/> to the root the registry serves now (TUF §5.3).</summary>
+    /// <returns>The root to trust from now on.</returns>
+    /// <exception cref="TufVerificationException">
+    /// The served root is older than the trusted one (rollback), differs from it at the same version, is not signed
+    /// by a threshold of both the trusted root's keys and its own keys, or has expired (freeze attack).
+    /// </exception>
+    internal static TufTrustedRoot UpdateRoot(TufTrustedRoot trusted, string newRootJson)
+    {
+        ArgumentNullException.ThrowIfNull(trusted);
+        ArgumentException.ThrowIfNullOrWhiteSpace(newRootJson);
+        using var document = ParseEnvelope(newRootJson);
+        var signedElement = GetSignedElement(document);
+        var header = ReadHeader(signedElement, RootRole);
+        var canonical = TufCanonicalJson.Encode(signedElement);
+
+        if (header.Version < trusted.Version)
+        {
+            throw new TufVerificationException(
+                $"Registry root metadata version {header.Version} is older than the trusted version {trusted.Version} (rollback).");
+        }
+
+        if (header.Version == trusted.Version)
+        {
+            if (!canonical.AsSpan().SequenceEqual(trusted.CanonicalSigned))
+            {
+                throw new TufVerificationException(
+                    $"Registry root metadata version {header.Version} differs from the trusted root with the same version.");
+            }
+
+            EnsureNotExpired(header.Expires);
+            return trusted;
+        }
+
+        var signed = DeserializeRoot(signedElement);
+        var signatures = ReadSignatures(document);
+        VerifyThreshold(signatures, canonical, trusted.Signed, RootRole, $"the trusted root (version {trusted.Version})");
+        VerifyThreshold(signatures, canonical, signed, RootRole, "its own root keys");
+        EnsureNotExpired(header.Expires);
+        return new TufTrustedRoot(signed, header.Version, header.Expires, canonical, newRootJson);
+    }
+
+    /// <summary>Verifies targets metadata against <paramref name="root"/>.</summary>
+    /// <param name="root">The trusted root.</param>
+    /// <param name="targetsJson">The targets metadata served by the registry.</param>
+    /// <param name="minimumVersion">The highest targets version seen before; lower versions are a rollback.</param>
+    internal static TufVerifiedTargets VerifyTargets(TufTrustedRoot root, string targetsJson, int minimumVersion)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetsJson);
+        using var document = ParseEnvelope(targetsJson);
+        var signedElement = GetSignedElement(document);
+        var header = ReadHeader(signedElement, TargetsRole);
+        var canonical = TufCanonicalJson.Encode(signedElement);
+        VerifyThreshold(ReadSignatures(document), canonical, root.Signed, TargetsRole, "the trusted root");
+
+        if (header.Version < minimumVersion)
+        {
+            throw new TufVerificationException(
+                $"Registry targets metadata version {header.Version} is older than the previously seen version {minimumVersion} (rollback).");
+        }
+
+        EnsureNotExpired(header.Expires);
+
+        // Only the exact "signed" element whose canonical bytes were verified is ever deserialized, so
+        // unsigned sibling members (for example a case-variant "Signed") cannot reach the result.
+        var targets = Deserialize(signedElement, TufJsonContext.Default.TufTargetsSigned, "Targets");
+        if (targets.Targets is null || targets.Targets.Count == 0)
+        {
+            throw new TufVerificationException("Targets metadata does not contain any targets.");
+        }
+
+        foreach (var (_, target) in targets.Targets)
+        {
+            if (target?.Hashes?.Sha256 is null || target.Length < 0)
+            {
+                throw new TufVerificationException("Targets metadata contains a malformed target entry.");
+            }
+        }
+
+        return new TufVerifiedTargets(header.Version, targets.Targets);
     }
 
     private static JsonDocument ParseEnvelope(string json)
@@ -117,6 +198,57 @@ public static class TufVerifier
             ? Deserialize(signatures, TufJsonContext.Default.IReadOnlyListTufSignature, "Signature")
             : throw new TufVerificationException("TUF metadata is missing signatures.");
 
+    private static (int Version, DateTimeOffset Expires) ReadHeader(JsonElement signed, string expectedType)
+    {
+        var type = signed.TryGetProperty("_type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
+            ? typeElement.GetString()
+            : null;
+        if (!string.Equals(type, expectedType, StringComparison.Ordinal))
+        {
+            throw new TufVerificationException($"Expected TUF metadata type '{expectedType}', got '{type}'.");
+        }
+
+        if (!signed.TryGetProperty("version", out var versionElement)
+            || versionElement.ValueKind != JsonValueKind.Number
+            || !versionElement.TryGetInt32(out var version)
+            || version < 1)
+        {
+            throw new TufVerificationException($"TUF {expectedType} metadata version must be a positive integer.");
+        }
+
+        if (!signed.TryGetProperty("expires", out var expiresElement)
+            || expiresElement.ValueKind != JsonValueKind.String
+            || !DateTimeOffset.TryParse(
+                expiresElement.GetString(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var expires))
+        {
+            throw new TufVerificationException("TUF metadata expiry is invalid.");
+        }
+
+        return (version, expires);
+    }
+
+    private static void EnsureNotExpired(DateTimeOffset expires)
+    {
+        if (expires <= DateTimeOffset.UtcNow)
+        {
+            throw new TufVerificationException("TUF metadata has expired.");
+        }
+    }
+
+    private static TufRootSigned DeserializeRoot(JsonElement signedElement)
+    {
+        var root = Deserialize(signedElement, TufJsonContext.Default.TufRootSigned, "Root");
+        if (root.Keys is null || root.Roles is null)
+        {
+            throw new TufVerificationException("Root metadata must define keys and roles.");
+        }
+
+        return root;
+    }
+
     private static T Deserialize<T>(JsonElement element, JsonTypeInfo<T> typeInfo, string description)
         where T : class
     {
@@ -131,36 +263,14 @@ public static class TufVerifier
         }
     }
 
-    private static void ValidateSignedEnvelope(
+    private static void VerifyThreshold(
         IReadOnlyList<TufSignature> signatures,
-        JsonElement signed,
-        string expectedType,
-        IReadOnlyDictionary<string, TufRoleDefinition> roles,
-        IReadOnlyDictionary<string, TufPublicKey> keys,
-        string? roleName = null)
+        ReadOnlySpan<byte> canonical,
+        TufRootSigned authority,
+        string roleName,
+        string authorityDescription)
     {
-        var type = signed.TryGetProperty("_type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
-            ? typeElement.GetString()
-            : null;
-        if (!string.Equals(type, expectedType, StringComparison.Ordinal))
-        {
-            throw new TufVerificationException($"Expected TUF metadata type '{expectedType}', got '{type}'.");
-        }
-
-        if (!signed.TryGetProperty("expires", out var expiresElement)
-            || expiresElement.ValueKind != JsonValueKind.String
-            || !DateTimeOffset.TryParse(expiresElement.GetString(), out var expires))
-        {
-            throw new TufVerificationException("TUF metadata expiry is invalid.");
-        }
-
-        if (expires <= DateTimeOffset.UtcNow)
-        {
-            throw new TufVerificationException("TUF metadata has expired.");
-        }
-
-        roleName ??= expectedType;
-        if (!roles.TryGetValue(roleName, out var role))
+        if (!authority.Roles.TryGetValue(roleName, out var role) || role?.KeyIds is null)
         {
             throw new TufVerificationException($"Root metadata does not define role '{roleName}'.");
         }
@@ -170,23 +280,17 @@ public static class TufVerifier
             throw new TufVerificationException($"Role '{roleName}' has an invalid signature threshold.");
         }
 
-        var canonical = TufCanonicalJson.Encode(signed);
-        var validSignatures = 0;
-        var seenKeyIds = new HashSet<string>(StringComparer.Ordinal);
-
+        // Count distinct key material, not key ids: ids are not derived from the key here, so one key listed
+        // under two ids must not satisfy a threshold of two.
+        var countedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var signature in signatures)
         {
-            if (!role.KeyIds.Contains(signature.KeyId, StringComparer.Ordinal))
+            if (signature?.KeyId is null || signature.Sig is null || !ContainsOrdinal(role.KeyIds, signature.KeyId))
             {
                 continue;
             }
 
-            if (!seenKeyIds.Add(signature.KeyId))
-            {
-                continue;
-            }
-
-            if (!keys.TryGetValue(signature.KeyId, out var key))
+            if (!authority.Keys.TryGetValue(signature.KeyId, out var key) || key?.KeyVal?.Public is null)
             {
                 throw new TufVerificationException($"Root metadata does not contain key '{signature.KeyId}'.");
             }
@@ -196,17 +300,30 @@ public static class TufVerifier
                 throw new TufVerificationException($"Unsupported TUF key type '{key.KeyType}'.");
             }
 
-            if (VerifySignature(key.KeyVal.Public, signature.Sig, canonical))
+            if (!countedKeys.Contains(key.KeyVal.Public)
+                && VerifySignature(key.KeyVal.Public, signature.Sig, canonical)
+                && countedKeys.Add(key.KeyVal.Public)
+                && countedKeys.Count >= role.Threshold)
             {
-                validSignatures++;
+                return;
             }
         }
 
-        if (validSignatures < role.Threshold)
+        throw new TufVerificationException(
+            $"TUF metadata for role '{roleName}' is not signed by a threshold of {authorityDescription}.");
+    }
+
+    private static bool ContainsOrdinal(IReadOnlyList<string> values, string value)
+    {
+        for (var i = 0; i < values.Count; i++)
         {
-            throw new TufVerificationException(
-                $"TUF metadata for role '{roleName}' has insufficient valid signatures.");
+            if (string.Equals(values[i], value, StringComparison.Ordinal))
+            {
+                return true;
+            }
         }
+
+        return false;
     }
 
     private static bool VerifySignature(string publicKeyBase64, string signatureBase64, ReadOnlySpan<byte> payload)

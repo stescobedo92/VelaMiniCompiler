@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Text;
 
@@ -11,6 +12,14 @@ public static class VelaDependencyArchive
 {
     /// <summary>The file extension used by Vela package archives.</summary>
     public const string Extension = ".vlpkg";
+
+    /// <summary>The maximum number of entries (files and directories) an archive may contain.</summary>
+    public const int MaxEntryCount = 10_000;
+
+    /// <summary>The maximum total uncompressed size of an archive's entries, in bytes (512 MiB).</summary>
+    public const long MaxUncompressedBytes = 512L * 1024 * 1024;
+
+    private const int CopyBufferSize = 81_920;
 
     private static readonly DateTimeOffset ArchiveTimestamp = new(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -47,7 +56,14 @@ public static class VelaDependencyArchive
     }
 
     /// <summary>Extracts a <c>.vlpkg</c> archive into <paramref name="destinationDirectory"/>.</summary>
-    public static string Unpack(string archivePath, string destinationDirectory)
+    /// <remarks>
+    /// Archives with more than <see cref="MaxEntryCount"/> entries or more than <see cref="MaxUncompressedBytes"/>
+    /// of uncompressed content are rejected, so a small hostile archive cannot exhaust disk space.
+    /// </remarks>
+    public static string Unpack(string archivePath, string destinationDirectory) =>
+        Unpack(archivePath, destinationDirectory, MaxEntryCount, MaxUncompressedBytes);
+
+    internal static string Unpack(string archivePath, string destinationDirectory, int maxEntries, long maxUncompressedBytes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(archivePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
@@ -60,28 +76,47 @@ public static class VelaDependencyArchive
         Directory.CreateDirectory(destination);
 
         using var archive = ZipFile.OpenRead(archivePath);
-        foreach (var entry in archive.Entries)
+        var entries = archive.Entries;
+        if (entries.Count > maxEntries)
         {
-            if (string.IsNullOrEmpty(entry.Name))
+            throw new VelaDependencyArchiveException(
+                $"Archive '{archivePath}' has {entries.Count} entries; at most {maxEntries} are allowed.");
+        }
+
+        // Reject on the declared sizes before writing anything; CopyEntry then enforces each declared size
+        // while extracting because the zip headers are attacker-controlled.
+        long declaredTotal = 0;
+        foreach (var entry in entries)
+        {
+            if (entry.Length > maxUncompressedBytes - declaredTotal)
             {
-                continue;
+                throw new VelaDependencyArchiveException(
+                    $"Archive '{archivePath}' expands to more than {maxUncompressedBytes} bytes.");
             }
 
-            var relative = entry.FullName.Replace('\\', '/');
-            if (relative.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
-            {
-                throw new VelaDependencyArchiveException($"Archive entry '{relative}' escapes the destination directory.");
-            }
+            declaredTotal += entry.Length;
+        }
 
-            var target = Path.GetFullPath(Path.Combine(destination, relative));
-            if (!target.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(target, destination, StringComparison.OrdinalIgnoreCase))
+        var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        try
+        {
+            foreach (var entry in entries)
             {
-                throw new VelaDependencyArchiveException($"Archive entry '{relative}' escapes the destination directory.");
-            }
+                if (string.IsNullOrEmpty(entry.Name))
+                {
+                    continue;
+                }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            entry.ExtractToFile(target, overwrite: true);
+                var target = ResolveEntryPath(destination, entry.FullName);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                using var source = entry.Open();
+                using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+                CopyEntry(source, output, entry.Length, buffer, entry.FullName);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
 
         var manifestPath = Path.Combine(destination, "vela.toml");
@@ -91,6 +126,42 @@ public static class VelaDependencyArchive
         }
 
         return destination;
+    }
+
+    private static string ResolveEntryPath(string destination, string entryName)
+    {
+        var relative = entryName.Replace('\\', '/');
+        if (relative.Contains("..", StringComparison.Ordinal)
+            || relative.Contains(':', StringComparison.Ordinal)
+            || Path.IsPathRooted(relative))
+        {
+            throw new VelaDependencyArchiveException($"Archive entry '{relative}' escapes the destination directory.");
+        }
+
+        var target = Path.GetFullPath(Path.Combine(destination, relative));
+        if (!target.StartsWith(destination + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(target, destination, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new VelaDependencyArchiveException($"Archive entry '{relative}' escapes the destination directory.");
+        }
+
+        return target;
+    }
+
+    private static void CopyEntry(Stream source, Stream destination, long declaredLength, byte[] buffer, string entryName)
+    {
+        long written = 0;
+        int read;
+        while ((read = source.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            written += read;
+            if (written > declaredLength)
+            {
+                throw new VelaDependencyArchiveException($"Archive entry '{entryName}' expands beyond its declared size.");
+            }
+
+            destination.Write(buffer, 0, read);
+        }
     }
 
     private static List<(string FullPath, string RelativePath)> CollectFiles(string rootDirectory)

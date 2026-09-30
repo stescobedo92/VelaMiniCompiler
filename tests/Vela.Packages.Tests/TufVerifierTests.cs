@@ -101,6 +101,117 @@ public sealed class TufVerifierTests
         privateKey.Dispose();
     }
 
+    [Fact]
+    public void UpdateRoot_AcceptsRotationSignedByTrustedAndNewKeys()
+    {
+        using var keyA = TufTestKey.Create("key-a");
+        using var keyB = TufTestKey.Create("key-b");
+        var trusted = TufVerifier.LoadTrustedRoot(TufTestSigner.SignRoot(1, [keyA], [keyA], [keyA]));
+
+        var rotated = TufVerifier.UpdateRoot(trusted, TufTestSigner.SignRoot(2, [keyB], [keyB], [keyA, keyB]));
+
+        Assert.Equal(2, rotated.Version);
+        Assert.False(rotated.HasSameRole(trusted, TufVerifier.TargetsRole));
+    }
+
+    [Fact]
+    public void UpdateRoot_RejectsRotationWithoutTrustedKeySignatures()
+    {
+        using var keyA = TufTestKey.Create("key-a");
+        using var keyB = TufTestKey.Create("key-b");
+        var trusted = TufVerifier.LoadTrustedRoot(TufTestSigner.SignRoot(1, [keyA], [keyA], [keyA]));
+
+        var error = Assert.Throws<TufVerificationException>(
+            () => TufVerifier.UpdateRoot(trusted, TufTestSigner.SignRoot(2, [keyB], [keyB], [keyB])));
+        Assert.Contains("trusted root", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UpdateRoot_RejectsRotationNotSignedByItsOwnKeys()
+    {
+        using var keyA = TufTestKey.Create("key-a");
+        using var keyB = TufTestKey.Create("key-b");
+        var trusted = TufVerifier.LoadTrustedRoot(TufTestSigner.SignRoot(1, [keyA], [keyA], [keyA]));
+
+        var error = Assert.Throws<TufVerificationException>(
+            () => TufVerifier.UpdateRoot(trusted, TufTestSigner.SignRoot(2, [keyB], [keyB], [keyA])));
+        Assert.Contains("its own root keys", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UpdateRoot_RejectsOlderOrDifferentSameVersionRoot()
+    {
+        using var keyA = TufTestKey.Create("key-a");
+        var trusted = TufVerifier.LoadTrustedRoot(TufTestSigner.SignRoot(3, [keyA], [keyA], [keyA]));
+
+        Assert.Contains(
+            "rollback",
+            Assert.Throws<TufVerificationException>(() => TufVerifier.UpdateRoot(trusted, TufTestSigner.SignRoot(2, [keyA], [keyA], [keyA]))).Message,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "differs",
+            Assert.Throws<TufVerificationException>(
+                () => TufVerifier.UpdateRoot(trusted, TufTestSigner.SignRoot(3, [keyA], [keyA], [keyA], DateTimeOffset.UtcNow.AddYears(5)))).Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UpdateRoot_RejectsExpiredRootEvenWhenItIsTheTrustedOne()
+    {
+        using var keyA = TufTestKey.Create("key-a");
+        var expiredRoot = TufTestSigner.SignRoot(1, [keyA], [keyA], [keyA], DateTimeOffset.UtcNow.AddDays(-1));
+        var trusted = TufVerifier.LoadTrustedRoot(expiredRoot);
+
+        Assert.Throws<TufVerificationException>(() => TufVerifier.UpdateRoot(trusted, expiredRoot));
+    }
+
+    [Fact]
+    public void VerifyTargets_RejectsRollbackAndExpiry()
+    {
+        using var keyA = TufTestKey.Create("key-a");
+        var root = TufVerifier.LoadTrustedRoot(TufTestSigner.SignRoot(1, [keyA], [keyA], [keyA]));
+        var targets = new Dictionary<string, TufTargetFile>
+        {
+            [TufVerifier.BuildArchiveTargetPath("acme.demo", "1.0.0")] = new(4, new TufTargetHashes(new string('a', 64)))
+        };
+
+        Assert.Equal(7, TufVerifier.VerifyTargets(root, TufTestSigner.SignTargetsMetadata(7, targets, [keyA]), minimumVersion: 7).Version);
+        Assert.Throws<TufVerificationException>(
+            () => TufVerifier.VerifyTargets(root, TufTestSigner.SignTargetsMetadata(6, targets, [keyA]), minimumVersion: 7));
+        Assert.Throws<TufVerificationException>(
+            () => TufVerifier.VerifyTargets(root, TufTestSigner.SignTargetsMetadata(8, targets, [keyA], DateTimeOffset.UtcNow.AddMinutes(-1)), minimumVersion: 7));
+    }
+
+    [Fact]
+    public void LoadTrustedRoot_CountsDistinctKeysTowardTheThreshold()
+    {
+        using var key = TufTestKey.Create("key-a");
+
+        // One key listed under two ids must not satisfy a threshold of two.
+        var signed = TufTestSigner.RootSigned(
+            1,
+            [("key-a", key.PublicKeyBase64), ("key-a-again", key.PublicKeyBase64)],
+            ["key-a", "key-a-again"],
+            2,
+            ["key-a"],
+            1);
+        var rootJson = TufTestSigner.SignEnvelope(signed, [("key-a", key.PrivateKey), ("key-a-again", key.PrivateKey)]);
+
+        Assert.Throws<TufVerificationException>(() => TufVerifier.LoadTrustedRoot(rootJson));
+    }
+
+    [Fact]
+    public void LoadTrustedRoot_RejectsMissingVersion()
+    {
+        using var key = TufTestKey.Create("key-a");
+        var signed = TufTestSigner.RootSigned(1, [("key-a", key.PublicKeyBase64)], ["key-a"], 1, ["key-a"], 1);
+        signed.Remove("version");
+
+        var error = Assert.Throws<TufVerificationException>(
+            () => TufVerifier.LoadTrustedRoot(TufTestSigner.SignEnvelope(signed, [("key-a", key.PrivateKey)])));
+        Assert.Contains("version", error.Message, StringComparison.Ordinal);
+    }
+
     private static string ForgedTargetsSigned(string targetPath) =>
         "{\"_type\":\"targets\",\"version\":1,\"expires\":\"2099-01-01T00:00:00Z\",\"targets\":{"
         + $"\"{targetPath}\":{{\"length\":3,\"hashes\":{{\"sha256\":\"{new string('b', 64)}\"}}}}}}}}";

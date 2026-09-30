@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using Vela.Packages;
@@ -34,7 +33,7 @@ public sealed class RegistryClientTests
         Directory.CreateDirectory(versionDirectory);
         File.Copy(archivePath, Path.Combine(versionDirectory, "package.vlpkg"));
 
-        using var client = new VelaRestoreClient(new VelaPackageCache(cacheRoot));
+        using var client = new VelaRestoreClient(new VelaPackageCache(cacheRoot), TestRegistry.Options(root));
         var restored = await client.RestoreAsync("acme.demo", "1.2.0", new Uri(registryRoot).AbsoluteUri);
 
         Assert.Equal("acme.demo", restored.Name);
@@ -65,7 +64,7 @@ public sealed class RegistryClientTests
             """);
         await File.WriteAllTextAsync(Path.Combine(versionDirectory, "src", "lib.vela"), "pub fn ok() -> bool { true }");
 
-        using var client = new VelaRestoreClient(new VelaPackageCache(cacheRoot));
+        using var client = new VelaRestoreClient(new VelaPackageCache(cacheRoot), TestRegistry.Options(root));
         var restored = await client.RestoreAsync("acme.local", ">=2.0.0", new Uri(registryRoot).AbsoluteUri);
 
         Assert.Equal("2.0.0", restored.Version);
@@ -89,10 +88,30 @@ public sealed class RegistryClientTests
             kind = "library"
             """);
 
-        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")));
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root));
         var restored = await client.RestoreAsync("acme.local", "*", new Uri(registryRoot).AbsoluteUri);
 
         Assert.Equal("1.0.0", restored.Version);
+    }
+
+    [Fact]
+    public async Task FileRegistry_CaretOnZeroMajorDoesNotCrossMinorVersions()
+    {
+        var root = CreateTempDirectory();
+        var registryRoot = Path.Combine(root, "registry");
+        foreach (var version in new[] { "0.2.3", "0.2.9", "0.9.0" })
+        {
+            var versionDirectory = Path.Combine(registryRoot, "acme.zero", version);
+            Directory.CreateDirectory(versionDirectory);
+            await File.WriteAllTextAsync(
+                Path.Combine(versionDirectory, "vela.toml"),
+                $"[package]\nname = \"acme.zero\"\nversion = \"{version}\"\nkind = \"library\"\n");
+        }
+
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root));
+        var restored = await client.RestoreAsync("acme.zero", "^0.2.3", new Uri(registryRoot).AbsoluteUri);
+
+        Assert.Equal("0.2.9", restored.Version);
     }
 
     [Theory]
@@ -136,7 +155,7 @@ public sealed class RegistryClientTests
             [$"{Base}tuf/root.json"] = Encoding.UTF8.GetBytes(rootJson),
             [$"{Base}tuf/targets.json"] = Encoding.UTF8.GetBytes(targetsJson)
         });
-        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), handler);
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root), handler);
         var restored = await client.RestoreAsync("acme.demo", "1.2.0", registryUrl);
 
         Assert.Equal("1.2.0", restored.Version);
@@ -170,21 +189,5 @@ public sealed class RegistryClientTests
         var path = Path.Combine(Path.GetTempPath(), "vela-packages-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
-    }
-
-    private sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> responses) : HttpMessageHandler
-    {
-        private readonly List<string> _requestedUris = [];
-
-        public IReadOnlyList<string> RequestedUris => _requestedUris;
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var uri = request.RequestUri!.AbsoluteUri;
-            _requestedUris.Add(uri);
-            return Task.FromResult(responses.TryGetValue(uri, out var body)
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) }
-                : new HttpResponseMessage(HttpStatusCode.NotFound));
-        }
     }
 }

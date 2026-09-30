@@ -1,0 +1,159 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Vela.Packages.Tuf;
+
+/// <summary>Trusted TUF state persisted for one registry source.</summary>
+/// <param name="Source">The normalized registry source the record belongs to.</param>
+/// <param name="Anchor">Fingerprint of the root this chain of trust started from (first use or explicit root).</param>
+/// <param name="RootVersion">Version of the currently trusted root.</param>
+/// <param name="TargetsVersion">Highest targets metadata version accepted so far.</param>
+/// <param name="Root">The currently trusted root metadata envelope.</param>
+internal sealed record TufTrustRecord(
+    string Source,
+    string Anchor,
+    int RootVersion,
+    int TargetsVersion,
+    JsonElement Root);
+
+/// <summary>Stores one <see cref="TufTrustRecord"/> per registry source in a per-user directory.</summary>
+internal sealed class TufTrustStore
+{
+    private const long MaxRecordBytes = 16L * 1024 * 1024;
+
+    public TufTrustStore(string directory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        RootDirectory = Path.GetFullPath(directory);
+    }
+
+    public string RootDirectory { get; }
+
+    /// <summary>Normalizes a registry URI so equivalent spellings share one trust record.</summary>
+    public static string NormalizeSource(Uri registryUri)
+    {
+        ArgumentNullException.ThrowIfNull(registryUri);
+        if (registryUri.IsFile)
+        {
+            var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(registryUri.LocalPath)).Replace('\\', '/');
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            {
+                // Case-insensitive file systems: "C:\Reg" and "c:\reg" are the same registry.
+                path = path.ToLowerInvariant();
+            }
+
+            return path.StartsWith('/') ? $"file://{path}/" : $"file:///{path}/";
+        }
+
+        // Scheme, host, non-default port and path only: user info, query and fragment never select a trust root.
+        var port = registryUri.IsDefaultPort ? string.Empty : ":" + registryUri.Port.ToString(CultureInfo.InvariantCulture);
+        var absolutePath = registryUri.AbsolutePath.EndsWith('/') ? registryUri.AbsolutePath : registryUri.AbsolutePath + "/";
+        return $"{registryUri.Scheme}://{registryUri.IdnHost.ToLowerInvariant()}{port}{absolutePath}";
+    }
+
+    public string GetRecordPath(string source)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(Encoding.UTF8.GetBytes(source), hash);
+        return Path.Combine(RootDirectory, Convert.ToHexStringLower(hash) + ".json");
+    }
+
+    /// <summary>Loads the record for <paramref name="source"/>, or <see langword="null"/> when none is pinned.</summary>
+    /// <exception cref="TufVerificationException">The record exists but cannot be read or is malformed.</exception>
+    public TufTrustRecord? TryLoad(string source)
+    {
+        var path = GetRecordPath(source);
+        TufTrustRecord? record;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                return null;
+            }
+
+            if (info.Length > MaxRecordBytes)
+            {
+                throw Corrupted(path, null);
+            }
+
+            using var stream = info.OpenRead();
+            record = JsonSerializer.Deserialize(stream, TufJsonContext.Default.TufTrustRecord);
+        }
+        catch (JsonException ex)
+        {
+            throw Corrupted(path, ex);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new TufVerificationException($"TUF trust record '{path}' could not be read: {ex.Message}", ex);
+        }
+
+        if (record is null
+            || !string.Equals(record.Source, source, StringComparison.Ordinal)
+            || string.IsNullOrEmpty(record.Anchor)
+            || record.RootVersion < 1
+            || record.TargetsVersion < 0
+            || record.Root.ValueKind != JsonValueKind.Object)
+        {
+            throw Corrupted(path, null);
+        }
+
+        return record;
+    }
+
+    /// <summary>Atomically replaces the record for <see cref="TufTrustRecord.Source"/>; the file is owner-only on Unix.</summary>
+    public void Save(TufTrustRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var path = GetRecordPath(record.Source);
+        var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            CreateOwnerOnlyDirectory(RootDirectory);
+            var content = JsonSerializer.SerializeToUtf8Bytes(record, TufJsonContext.Default.TufTrustRecord);
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            using (var stream = new FileStream(tempPath, options))
+            {
+                stream.Write(content);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new TufVerificationException($"TUF trust record '{path}' could not be written: {ex.Message}", ex);
+        }
+        finally
+        {
+            File.Delete(tempPath);
+        }
+    }
+
+    private static void CreateOwnerOnlyDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(directory);
+        }
+        else
+        {
+            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    private static TufVerificationException Corrupted(string path, Exception? inner)
+    {
+        var message = $"TUF trust record '{path}' is corrupted. Delete it to trust the registry's current root again.";
+        return inner is null ? new TufVerificationException(message) : new TufVerificationException(message, inner);
+    }
+}
