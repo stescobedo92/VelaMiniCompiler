@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Vela.Backend.Tests;
 
+[Collection(GeneratedBuildGroup.Name)]
 public sealed class VelaBackendTests
 {
     private static readonly string[] CliLogPackageNames = ["vela.std.cli", "vela.std.log"];

@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Vela.Backend.Tests;
 
+[Collection(GeneratedBuildGroup.Name)]
 public sealed class LanguageFeatureTests
 {
     [Fact]
