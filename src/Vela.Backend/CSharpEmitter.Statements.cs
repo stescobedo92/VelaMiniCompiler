@@ -98,6 +98,9 @@ internal sealed partial class CSharpEmitter
             case VarStatementSyntax variable:
                 EmitVariable(variable.Identifier.Text, variable.Type, variable.Initializer, true, scope, variable.Span);
                 return false;
+            case ConstStatementSyntax constant:
+                EmitLocalConstant(constant, scope);
+                return false;
             case TupleDestructuringStatementSyntax tupleDestructuring:
                 EmitTupleDestructuring(tupleDestructuring, scope);
                 return false;

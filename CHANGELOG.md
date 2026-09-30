@@ -21,6 +21,10 @@
 - Interpolated strings `$"Hello {name}, you are {age}"` with nested holes and
   `{{`/`}}` for literal braces, formatted with the invariant culture through
   .NET's pooled interpolation handler (no boxing; only the result is allocated).
+- `const NAME: Type = expression;` at top level (any order, cycles reported) or
+  inside blocks. Constants are evaluated at compile time and substituted at every
+  use, so they cost nothing at run time and keep folding. Constant Int
+  expressions that always overflow or divide by zero now warn (`VELW004`).
 - Incremental builds. `vela run` and `vela build` reuse a stable workspace per
   program/output (under the system temp directory's `vela` folder), rewrite only
   changed generated files, and skip the .NET SDK entirely when the generated code,

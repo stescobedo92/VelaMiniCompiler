@@ -16,6 +16,22 @@ public sealed record LetStatementSyntax(
     public override TextSpan Span => TextSpan.FromBounds(LetKeyword.Span.Start, Initializer.Span.End);
 }
 
+/// <summary>
+/// A compile-time constant, <c>const NAME: Type = expression;</c>. Its value is computed during compilation and
+/// substituted at every use, so constants cost nothing at run time and keep folding in larger expressions.
+/// </summary>
+public sealed record ConstStatementSyntax(
+    SyntaxToken ConstKeyword,
+    SyntaxToken Identifier,
+    SyntaxToken? ColonToken,
+    TypeSyntax? Type,
+    SyntaxToken EqualsToken,
+    ExpressionSyntax Initializer,
+    DocumentationCommentSyntax? Documentation = null) : StatementSyntax
+{
+    public override TextSpan Span => TextSpan.FromBounds(ConstKeyword.Span.Start, Initializer.Span.End);
+}
+
 public sealed record VarStatementSyntax(
     SyntaxToken VarKeyword,
     SyntaxToken Identifier,

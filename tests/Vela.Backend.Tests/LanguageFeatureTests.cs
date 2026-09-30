@@ -225,6 +225,69 @@ public sealed class LanguageFeatureTests
         Assert.Contains(compilation.Diagnostics, static diagnostic => diagnostic.Code == "VEL3033");
     }
 
+    [Fact]
+    public async Task ConstantsAreSubstitutedAndFolded()
+    {
+        var lines = await RunAsync("""
+            const SECONDS_PER_DAY: Long = MINUTES * 60 * 24;
+            const MINUTES: Int = 60;
+            const GREETING: Text = "Hola" + ", " + "Vela";
+            const DEBUG: Bool = !false && true;
+            const RATE: Double = -0.5;
+
+            fn main() -> Void {
+                const LIMIT: Int = MINUTES / 4;
+                var total: Int = 0;
+                for i in 0..LIMIT {
+                    total += i;
+                }
+
+                print(SECONDS_PER_DAY);
+                print(GREETING);
+                print(DEBUG);
+                print(RATE);
+                print(total);
+            }
+            """);
+
+        Assert.Equal(["86400", "Hola, Vela", "True", "-0.5", "105"], lines);
+    }
+
+    [Fact]
+    public void ConstantValuesAreInlinedWithoutRuntimeCalls()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("const SIZE: Int = 16 * 1024; fn main() -> Void { let bytes: Long = SIZE; print(bytes); }", "const.vela"));
+
+        Assert.False(compilation.HasErrors);
+        Assert.Contains("long bytes = 16384L;", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("VelaNumeric", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("const A: Int = B; const B: Int = A; fn main() -> Void { }", "VEL3034", "depends on itself")]
+    [InlineData("fn seed() -> Int { return 1; } const X: Int = seed(); fn main() -> Void { }", "VEL3034", "compile-time constant")]
+    [InlineData("fn main() -> Void { var n: Int = 1; const X: Int = n; }", "VEL3034", "compile-time constant")]
+    [InlineData("const X: Int = 1; fn main() -> Void { X = 2; }", "VEL3004", "Cannot assign to constant 'X'.")]
+    [InlineData("fn main() -> Void { const X: Int = 1; X = 2; }", "VEL3004", "immutable binding 'X'")]
+    public void InvalidConstantsReportDiagnostics(string code, string diagnosticCode, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(code, "const.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == diagnosticCode && diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("print(2147483647 + 1);", "always overflows Int")]
+    [InlineData("print(10 / 0);", "always divides by zero")]
+    [InlineData("print(10 % (5 - 5));", "always divides by zero")]
+    public void CertainConstantFailuresProduceWarnings(string statement, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"fn main() -> Void {{ {statement} }}", "const.vela"));
+
+        Assert.False(compilation.HasErrors);
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == "VELW004" && diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("let fixed: Int = 1; fixed += 1;", "VEL3004")]
     [InlineData("var total: Int = 1; let copy: Int = (total += 1);", "VEL3031")]

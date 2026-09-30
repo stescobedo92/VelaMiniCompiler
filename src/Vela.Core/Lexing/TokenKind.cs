@@ -16,6 +16,7 @@ public enum TokenKind
 
     LetKeyword,
     VarKeyword,
+    ConstKeyword,
     AsyncKeyword,
     AwaitKeyword,
     FnKeyword,

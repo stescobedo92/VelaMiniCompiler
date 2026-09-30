@@ -101,6 +101,7 @@ public sealed class VelaParser
             TokenKind.PublicKeyword => ParsePublicDeclaration(documentation, attributes),
             TokenKind.LetKeyword => ParseLetStatement(),
             TokenKind.VarKeyword => ParseVarStatement(),
+            TokenKind.ConstKeyword => ParseConstStatement(documentation),
             TokenKind.AsyncKeyword => ParseAsyncFunctionDeclaration(documentation: documentation, attributes: attributes),
             TokenKind.FnKeyword => ParseFunctionDeclaration(documentation: documentation, attributes: attributes),
             TokenKind.RecordKeyword => ParseRecordDeclaration(documentation, attributes),
@@ -243,6 +244,18 @@ public sealed class VelaParser
         while (Current.Kind != closingKind && Current.Kind != TokenKind.EndOfFile);
 
         return names;
+    }
+
+    private ConstStatementSyntax ParseConstStatement(DocumentationCommentSyntax? documentation)
+    {
+        var keyword = Match(TokenKind.ConstKeyword);
+        var identifier = Match(TokenKind.Identifier);
+        var (colon, type) = ParseOptionalTypeAnnotation();
+        var equals = Match(TokenKind.Equals);
+        var initializer = ParseExpression();
+        ConsumeStatementTerminator();
+        UseDocumentation(documentation);
+        return new ConstStatementSyntax(keyword, identifier, colon, type, equals, initializer, documentation);
     }
 
     private VarStatementSyntax ParseVarStatement()

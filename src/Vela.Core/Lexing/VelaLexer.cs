@@ -225,6 +225,7 @@ public sealed class VelaLexer
     {
         "let" => (TokenKind.LetKeyword, "let"),
         "var" => (TokenKind.VarKeyword, "var"),
+        "const" => (TokenKind.ConstKeyword, "const"),
         "async" => (TokenKind.AsyncKeyword, "async"),
         "await" => (TokenKind.AwaitKeyword, "await"),
         "fn" => (TokenKind.FnKeyword, "fn"),
