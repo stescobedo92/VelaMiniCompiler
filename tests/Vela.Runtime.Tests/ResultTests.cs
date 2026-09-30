@@ -58,4 +58,21 @@ public sealed class ResultTests
         Assert.True(mapped.IsFailure);
         Assert.Equal("invalid input".Length, mapped.Error);
     }
+
+    [Fact]
+    public void OptionAndResult_HaveValueEquality()
+    {
+        Assert.True(Option.Some(7) == Option.Some(7));
+        Assert.True(Option.Some(7) != Option.Some(8));
+        Assert.True(Option.None<int>() == default);
+        Assert.False(Option.Some(0) == Option.None<int>());
+        Assert.Equal(Option.Some("a").GetHashCode(), Option.Some("a").GetHashCode());
+
+        Assert.True(Result.Ok<int, string>(1) == Result.Ok<int, string>(1));
+        Assert.True(Result.Fail<int, string>("x") == Result.Fail<int, string>("x"));
+        Assert.False(Result.Ok<int, int>(1) == Result.Fail<int, int>(1));
+
+        var keys = new HashSet<Option<int>> { Option.Some(1), Option.Some(1), Option.None<int>() };
+        Assert.Equal(2, keys.Count);
+    }
 }

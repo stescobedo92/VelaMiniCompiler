@@ -7,7 +7,7 @@ namespace Vela.Runtime;
 /// </summary>
 /// <typeparam name="T">The successful value type.</typeparam>
 /// <typeparam name="TError">The error value type.</typeparam>
-public readonly struct Result<T, TError>
+public readonly struct Result<T, TError> : IEquatable<Result<T, TError>>
 {
     private readonly T? _value;
     private readonly TError? _error;
@@ -118,6 +118,34 @@ public readonly struct Result<T, TError>
             ? new Result<T, TNewError>(_value!)
             : new Result<T, TNewError>(mapper(_error!));
     }
+
+    /// <summary>
+    /// Determines whether both results have the same outcome and equal payloads.
+    /// </summary>
+    /// <param name="other">The result to compare with this result.</param>
+    /// <returns><see langword="true"/> when the results are equal; otherwise, <see langword="false"/>.</returns>
+    public bool Equals(Result<T, TError> other) => IsSuccess == other.IsSuccess
+        && (IsSuccess
+            ? EqualityComparer<T>.Default.Equals(_value!, other._value!)
+            : EqualityComparer<TError>.Default.Equals(_error!, other._error!));
+
+    /// <inheritdoc />
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is Result<T, TError> other && Equals(other);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => IsSuccess ? HashCode.Combine(true, _value) : HashCode.Combine(false, _error);
+
+    /// <summary>Determines whether two results are equal.</summary>
+    /// <param name="left">The first result.</param>
+    /// <param name="right">The second result.</param>
+    /// <returns><see langword="true"/> when the results are equal; otherwise, <see langword="false"/>.</returns>
+    public static bool operator ==(Result<T, TError> left, Result<T, TError> right) => left.Equals(right);
+
+    /// <summary>Determines whether two results differ.</summary>
+    /// <param name="left">The first result.</param>
+    /// <param name="right">The second result.</param>
+    /// <returns><see langword="true"/> when the results differ; otherwise, <see langword="false"/>.</returns>
+    public static bool operator !=(Result<T, TError> left, Result<T, TError> right) => !left.Equals(right);
 }
 
 /// <summary>

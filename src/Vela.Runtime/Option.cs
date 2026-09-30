@@ -8,7 +8,7 @@ namespace Vela.Runtime;
 /// Represents an optional value without using <see langword="null"/> as a control-flow signal.
 /// </summary>
 /// <typeparam name="T">The type of the optional value.</typeparam>
-public readonly struct Option<T>
+public readonly struct Option<T> : IEquatable<Option<T>>
 {
     private readonly T? _value;
 
@@ -87,6 +87,32 @@ public readonly struct Option<T>
 
         whenNone();
     }
+
+    /// <summary>
+    /// Determines whether both options are empty or both contain equal values.
+    /// </summary>
+    /// <param name="other">The option to compare with this option.</param>
+    /// <returns><see langword="true"/> when the options are equal; otherwise, <see langword="false"/>.</returns>
+    public bool Equals(Option<T> other) => HasValue == other.HasValue
+        && (!HasValue || EqualityComparer<T>.Default.Equals(_value!, other._value!));
+
+    /// <inheritdoc />
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is Option<T> other && Equals(other);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => HasValue ? HashCode.Combine(true, _value) : 0;
+
+    /// <summary>Determines whether two options are equal.</summary>
+    /// <param name="left">The first option.</param>
+    /// <param name="right">The second option.</param>
+    /// <returns><see langword="true"/> when the options are equal; otherwise, <see langword="false"/>.</returns>
+    public static bool operator ==(Option<T> left, Option<T> right) => left.Equals(right);
+
+    /// <summary>Determines whether two options differ.</summary>
+    /// <param name="left">The first option.</param>
+    /// <param name="right">The second option.</param>
+    /// <returns><see langword="true"/> when the options differ; otherwise, <see langword="false"/>.</returns>
+    public static bool operator !=(Option<T> left, Option<T> right) => !left.Equals(right);
 }
 
 /// <summary>

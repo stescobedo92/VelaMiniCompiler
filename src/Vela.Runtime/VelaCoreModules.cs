@@ -101,10 +101,10 @@ public static class VelaJson
 public static class VelaCrypto
 {
     /// <summary>Computes a lower-case hexadecimal SHA-256 digest of UTF-8 text.</summary>
-    public static string Sha256(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    public static string Sha256(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     /// <summary>Computes a lower-case hexadecimal HMAC-SHA256 digest of UTF-8 text.</summary>
-    public static string HmacSha256(string key, string value) => Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    public static string HmacSha256(string key, string value) => Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(value)));
 
     /// <summary>Compares UTF-8 text in fixed time when both encoded inputs have equal length.</summary>
     public static bool ConstantTimeEquals(string left, string right)
@@ -122,7 +122,7 @@ public static class VelaCrypto
             throw new VelaFormatException("Crypto random byte count must be between 1 and 1048576.", sourceLocation);
         }
 
-        return Convert.ToHexString(RandomNumberGenerator.GetBytes(byteCount)).ToLowerInvariant();
+        return Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(byteCount));
     }
 }
 
@@ -361,7 +361,7 @@ public static class VelaEncoding
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public static int Utf8ByteCount(string value) => Encoding.UTF8.GetByteCount(value);
-    public static string HexEncode(string value) => Convert.ToHexString(Encoding.UTF8.GetBytes(value)).ToLowerInvariant();
+    public static string HexEncode(string value) => Convert.ToHexStringLower(Encoding.UTF8.GetBytes(value));
     public static string Base64Encode(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
     public static string HexDecode(string value, string sourceLocation) => Decode(() => Convert.FromHexString(value), sourceLocation);
     public static string Base64Decode(string value, string sourceLocation) => Decode(() => Convert.FromBase64String(value), sourceLocation);

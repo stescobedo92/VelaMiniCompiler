@@ -21,4 +21,29 @@ public sealed class VelaTaskHandleTableTests
         Assert.True(tasks.Release(handle).IsSuccess);
         await observed.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
     }
+
+    [Fact]
+    public async Task ReleasingStaleHandleDoesNotCancelTaskThatReusedTheSlot()
+    {
+        using var tasks = new VelaTaskHandleTable(ownerId: 7);
+        var first = tasks.Create(static _ => Task.CompletedTask);
+        Assert.True(tasks.Release(first).IsSuccess);
+
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = tasks.Create(async token =>
+        {
+            using var registration = token.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), cancelled);
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+        });
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+
+        Assert.Equal(first.Slot, second.Slot);
+        Assert.Equal(VelaAbiStatus.StaleHandle, tasks.Release(first).Status);
+        Assert.False(cancelled.Task.IsCompleted);
+
+        Assert.True(tasks.Release(second).IsSuccess);
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+    }
 }

@@ -70,13 +70,15 @@ public sealed class VelaTaskHandleTable : IDisposable
             return VelaAbiResult.Fail(VelaAbiStatus.WrongType);
         }
 
-        TaskEntry? entry;
-        lock (_gate)
+        // Resolve through the generation-checked table: looking the entry up by slot alone let a stale
+        // or foreign handle cancel whichever live task had since been assigned the recycled slot.
+        var (status, entry) = _handles.Resolve<TaskEntry>(handle, VelaTypeContract.Task);
+        if (status != VelaAbiStatus.Success || entry is null)
         {
-            _tasks.TryGetValue(handle.Slot, out entry);
+            return VelaAbiResult.Fail(status == VelaAbiStatus.Success ? VelaAbiStatus.StaleHandle : status);
         }
 
-        if (entry is not null && !entry.IsCompleted)
+        if (!entry.IsCompleted)
         {
             entry.CancellationSource.Cancel();
         }
@@ -86,15 +88,15 @@ public sealed class VelaTaskHandleTable : IDisposable
         {
             lock (_gate)
             {
-                _tasks.Remove(handle.Slot);
+                // A concurrent Create may already own this slot; only remove the entry this handle referenced.
+                if (_tasks.TryGetValue(handle.Slot, out var tracked) && ReferenceEquals(tracked, entry))
+                {
+                    _tasks.Remove(handle.Slot);
+                }
             }
 
             // Keep the CTS alive until the worker observes cancellation; table Dispose cleans leftovers.
-            if (entry is null)
-            {
-                // No tracked entry.
-            }
-            else if (entry.Task is { IsCompleted: true })
+            if (entry.Task is { IsCompleted: true })
             {
                 entry.CancellationSource.Dispose();
             }

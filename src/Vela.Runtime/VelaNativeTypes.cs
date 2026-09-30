@@ -80,7 +80,8 @@ public readonly struct VelaDecimal
     /// <summary>Converts a managed decimal to its ABI representation.</summary>
     public static VelaDecimal FromDecimal(decimal value)
     {
-        var bits = decimal.GetBits(value);
+        Span<int> bits = stackalloc int[4];
+        _ = decimal.GetBits(value, bits);
         return new VelaDecimal(bits[0], bits[1], bits[2], bits[3]);
     }
 

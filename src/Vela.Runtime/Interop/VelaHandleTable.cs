@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+
 namespace Vela.Runtime.Interop;
 
 /// <summary>Generation-checked object handle table for ABI v2 ownership.</summary>
@@ -6,6 +8,7 @@ public sealed class VelaHandleTable : IDisposable
     private readonly ulong _ownerId;
     private readonly object _gate = new();
     private Slot[] _slots = [];
+    private int _slotCount;
     private readonly Stack<uint> _freeList = new();
     private bool _disposed;
 
@@ -22,11 +25,11 @@ public sealed class VelaHandleTable : IDisposable
     /// <returns>A handle referencing the stored value.</returns>
     public VelaHandle Create(object value, ulong typeContract)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(value);
 
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             var slotIndex = RentSlotIndex();
             ref var slot = ref _slots[slotIndex];
             slot.Value = value;
@@ -45,10 +48,9 @@ public sealed class VelaHandleTable : IDisposable
     /// <returns>The resolution status and value when successful.</returns>
     public (VelaAbiStatus Status, T? Value) Resolve<T>(VelaHandle handle, ulong expectedType)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!TryGetActiveSlot(handle, out var slot, out var status))
             {
                 return (status, default);
@@ -73,10 +75,9 @@ public sealed class VelaHandleTable : IDisposable
     /// <returns>The retain status.</returns>
     public VelaAbiResult Retain(VelaHandle handle)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!TryGetActiveSlotIndex(handle, out var slotIndex, out var status))
             {
                 return VelaAbiResult.Fail(status);
@@ -93,57 +94,90 @@ public sealed class VelaHandleTable : IDisposable
     /// <returns>The release status.</returns>
     public VelaAbiResult Release(VelaHandle handle)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
+        object? releasedValue;
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (!TryGetActiveSlotIndex(handle, out var slotIndex, out var status))
             {
                 return VelaAbiResult.Fail(status);
             }
 
             ref var slot = ref _slots[slotIndex];
-            slot.RefCount = checked(slot.RefCount - 1);
+            slot.RefCount--;
             if (slot.RefCount > 0)
             {
                 return VelaAbiResult.Ok();
             }
 
-            DisposeStoredValue(slot.Value);
+            releasedValue = slot.Value;
             slot.Value = null;
             slot.TypeContract = 0;
             slot.IsActive = false;
-            slot.Generation = checked(slot.Generation + 1);
-            _freeList.Push(handle.Slot);
-            return VelaAbiResult.Ok();
+
+            // A slot whose generation would wrap is retired rather than reused, so no old handle can match it again.
+            if (slot.Generation != uint.MaxValue)
+            {
+                slot.Generation++;
+                _freeList.Push(handle.Slot);
+            }
         }
+
+        // User cleanup runs outside the lock and after the slot is recycled, so a throwing Dispose
+        // cannot leave the table inconsistent or block other threads.
+        DisposeStoredValue(releasedValue);
+        return VelaAbiResult.Ok();
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
+        List<object> activeValues;
         lock (_gate)
         {
-            for (var index = 0; index < _slots.Length; index++)
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            activeValues = new List<object>(_slotCount);
+            for (var index = 0; index < _slotCount; index++)
             {
                 ref var slot = ref _slots[index];
-                if (!slot.IsActive)
+                if (slot.IsActive && slot.Value is not null)
                 {
-                    continue;
+                    activeValues.Add(slot.Value);
                 }
 
-                DisposeStoredValue(slot.Value);
-                slot.Value = null;
-                slot.IsActive = false;
+                slot = default;
             }
 
             _freeList.Clear();
-            _disposed = true;
+        }
+
+        // Every value is disposed even when an earlier one throws; failures are reported together.
+        List<Exception>? failures = null;
+        foreach (var value in activeValues)
+        {
+            try
+            {
+                DisposeStoredValue(value);
+            }
+            catch (Exception exception)
+            {
+                (failures ??= []).Add(exception);
+            }
+        }
+
+        if (failures is { Count: 1 })
+        {
+            ExceptionDispatchInfo.Throw(failures[0]);
+        }
+
+        if (failures is not null)
+        {
+            throw new AggregateException("Multiple handle values failed during disposal.", failures);
         }
     }
 
@@ -154,9 +188,13 @@ public sealed class VelaHandleTable : IDisposable
             return slotIndex;
         }
 
-        var nextIndex = (uint)_slots.Length;
-        Array.Resize(ref _slots, _slots.Length + 1);
-        return nextIndex;
+        // Grow geometrically: growing by one slot made issuing n handles O(n^2) in time and allocation.
+        if (_slotCount == _slots.Length)
+        {
+            Array.Resize(ref _slots, Math.Max(4, _slots.Length * 2));
+        }
+
+        return (uint)_slotCount++;
     }
 
     private bool TryGetActiveSlot(VelaHandle handle, out Slot slot, out VelaAbiStatus status)
@@ -180,7 +218,7 @@ public sealed class VelaHandleTable : IDisposable
             return false;
         }
 
-        if (handle.Slot >= _slots.Length)
+        if (handle.Slot >= _slotCount)
         {
             slotIndex = 0;
             status = VelaAbiStatus.StaleHandle;
