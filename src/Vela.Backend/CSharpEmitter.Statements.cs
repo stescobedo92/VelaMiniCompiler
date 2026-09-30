@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using Vela.Backend.Emission;
@@ -793,6 +794,12 @@ internal sealed partial class CSharpEmitter
                     when isEnum && enumSymbol!.IsAlgebraic:
                     condition = BindAlgebraicPattern(qualifier.Identifier, unitVariant.Member, null, enumSymbol, subjectName, caseScope, seen);
                     break;
+                case var bareUnit when isEnum && enumSymbol!.IsAlgebraic && IsBareEnumMember(bareUnit, enumSymbol, out var unitVariantName):
+                    condition = BindAlgebraicPattern(null, unitVariantName, null, enumSymbol, subjectName, caseScope, seen);
+                    break;
+                case var bareMember when isEnum && IsBareEnumMember(bareMember, enumSymbol, out var memberName):
+                    condition = $"{subjectName} == {BindBareEnumMember(memberName, enumSymbol!, seen)}";
+                    break;
                 case VariantMatchPatternSyntax variant:
                     condition = BindVariantPattern(variant, subject.Type, subjectName, isOption, isResult, caseScope, seen);
                     break;
@@ -805,7 +812,7 @@ internal sealed partial class CSharpEmitter
                     var value = EmitExpression(valuePattern.Value, scope);
                     if (isEnum && valuePattern.Value is not MemberAccessExpressionSyntax)
                     {
-                        Report("VEL3024", valuePattern.Span, $"Enum match cases for '{subject.Type}' must use qualified members.", $"Use '{subject.Type}.Member'.");
+                        Report("VEL3024", valuePattern.Span, $"'{DescribeSource(valuePattern)}' is not a member of enum '{subject.Type}'.", $"Use a member name such as '{FirstMemberName(enumSymbol!)}' or '{subject.Type}.{FirstMemberName(enumSymbol!)}'.");
                     }
                     else if (!isEnum && !value.IsConstant)
                     {
@@ -982,6 +989,54 @@ internal sealed partial class CSharpEmitter
         return $"{subjectName}.__velaCase == {EscapeIdentifier(enumName)}.__VelaCase.{EscapeIdentifier(variantName.Text)}";
     }
 
+    /// <summary>
+    /// A bare member name in a match over an enum names that member (<c>case Empty</c>), like the unqualified data
+    /// variants <c>case Circle(r)</c>. A member name takes precedence over a constant with the same name.
+    /// </summary>
+    private static bool IsBareEnumMember(MatchPatternSyntax pattern, EnumSymbol? symbol, [NotNullWhen(true)] out SyntaxToken? member)
+    {
+        if (symbol is not null && pattern is ValueMatchPatternSyntax { Value: NameExpressionSyntax name })
+        {
+            foreach (var candidate in symbol.Syntax.Members)
+            {
+                if (string.Equals(candidate.Identifier.Text, name.Identifier.Text, StringComparison.Ordinal))
+                {
+                    member = name.Identifier;
+                    return true;
+                }
+            }
+        }
+
+        member = null;
+        return false;
+    }
+
+    /// <summary>Binds <c>case Member</c> over a plain enum to the same constant the qualified form produces.</summary>
+    private string BindBareEnumMember(SyntaxToken member, EnumSymbol symbol, HashSet<string> seen)
+    {
+        var enumName = symbol.Syntax.Identifier.Text;
+        ReferenceMember(member, enumName);
+        foreach (var candidate in symbol.Syntax.Members)
+        {
+            if (string.Equals(candidate.Identifier.Text, member.Text, StringComparison.Ordinal))
+            {
+                ReportAttributeUse(candidate.Attributes ?? [], member.Span, $"enum member '{enumName}.{member.Text}'");
+                break;
+            }
+        }
+
+        var code = $"{EscapeIdentifier(enumName)}.{EscapeIdentifier(member.Text)}";
+        if (!seen.Add("value|" + code))
+        {
+            Report("VEL3024", member.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
+        }
+
+        return code;
+    }
+
+    private static string FirstMemberName(EnumSymbol symbol) =>
+        symbol.Syntax.Members.Count == 0 ? "Member" : symbol.Syntax.Members[0].Identifier.Text;
+
     private static bool IsExhaustiveMatch(VelaType subjectType, bool isOption, bool isResult, EnumSymbol? enumSymbol, HashSet<string> seen) =>
         isOption && seen.Contains("variant|Some") && seen.Contains("variant|None")
         || isResult && seen.Contains("variant|Ok") && seen.Contains("variant|Err")
@@ -1032,6 +1087,13 @@ internal sealed partial class CSharpEmitter
                     _ = BindAlgebraicPattern(qualifier.Identifier, unitVariant.Member, null, enumSymbol, "__velaUnused", armScope, seen);
                     patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(unitVariant.Member.Text)} }}");
                     break;
+                case var bareUnit when isEnum && enumSymbol!.IsAlgebraic && IsBareEnumMember(bareUnit, enumSymbol, out var unitVariantName):
+                    _ = BindAlgebraicPattern(null, unitVariantName, null, enumSymbol, "__velaUnused", armScope, seen);
+                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(unitVariantName.Text)} }}");
+                    break;
+                case var bareMember when isEnum && IsBareEnumMember(bareMember, enumSymbol, out var memberName):
+                    patterns.Add(BindBareEnumMember(memberName, enumSymbol!, seen));
+                    break;
                 case VariantMatchPatternSyntax variant:
                     var designation = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
                     _ = BindVariantPattern(variant, subject.Type, designation, isOption, isResult, armScope, seen);
@@ -1053,7 +1115,7 @@ internal sealed partial class CSharpEmitter
                     var value = EmitExpression(valuePattern.Value, scope);
                     if (isEnum && valuePattern.Value is not MemberAccessExpressionSyntax)
                     {
-                        Report("VEL3024", valuePattern.Span, $"Enum match cases for '{subject.Type}' must use qualified members.", $"Use '{subject.Type}.Member'.");
+                        Report("VEL3024", valuePattern.Span, $"'{DescribeSource(valuePattern)}' is not a member of enum '{subject.Type}'.", $"Use a member name such as '{FirstMemberName(enumSymbol!)}' or '{subject.Type}.{FirstMemberName(enumSymbol!)}'.");
                     }
                     else if (!isEnum && !value.IsConstant)
                     {

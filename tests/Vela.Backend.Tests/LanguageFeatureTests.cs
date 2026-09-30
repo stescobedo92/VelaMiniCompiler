@@ -412,6 +412,61 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task BareEnumMembersMatchInStatementsAndExpressions()
+    {
+        var lines = await RunAsync("""
+            enum Color { Red, Green, Blue }
+
+            enum Shape {
+                Circle(radius: Double),
+                Empty,
+            }
+
+            fn describe(color: Color) -> Text {
+                return match color {
+                    case Red => "warm",
+                    case Green => "fresh",
+                    case Color.Blue => "cold",
+                };
+            }
+
+            fn size(shape: Shape) -> Double {
+                match shape {
+                    case Circle(r) { return r; }
+                    case Empty { return 0.0; }
+                }
+            }
+
+            fn main() -> Void {
+                print(describe(Color.Red));
+                print(describe(Color.Blue));
+                match Color.Green {
+                    case Red { print("r"); }
+                    case Green { print("g"); }
+                    case Blue { print("b"); }
+                }
+
+                print(size(Shape.Empty));
+                print(match Shape.Circle(1.5) { case Empty => "none", case Circle(r) => $"r={r}" });
+            }
+            """);
+
+        Assert.Equal(["warm", "cold", "g", "0", "r=1.5"], lines);
+    }
+
+    [Theory]
+    [InlineData("enum Color { Red, Green } fn f(c: Color) -> Int { return match c { case Red => 1, case Red => 2, case Green => 3 }; } fn main() -> Void { }", "Duplicate match pattern")]
+    [InlineData("enum Color { Red, Green } fn f(c: Color) -> Int { return match c { case Red => 1 }; } fn main() -> Void { }", "missing: Green.")]
+    [InlineData("enum Color { Red, Green } const Purple: Int = 1; fn f(c: Color) -> Int { return match c { case Purple => 1, default => 2 }; } fn main() -> Void { }", "'Purple' is not a member of enum 'Color'")]
+    [InlineData("enum Shape { Circle(radius: Double), Empty } fn f(s: Shape) -> Int { return match s { case Empty => 1, case Shape.Empty => 2, default => 3 }; } fn main() -> Void { }", "Duplicate match pattern")]
+    public void BareEnumMemberPatternsKeepExhaustivenessAndDuplicateChecks(string code, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(code, "bare.vela"));
+
+        Assert.Contains(compilation.Diagnostics, diagnostic => diagnostic.Code == "VEL3024" && diagnostic.Message.Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void EnumVariantsShareFieldSlotsByType()
     {
         var compilation = VelaCompiler.Compile(new SourceText("""
