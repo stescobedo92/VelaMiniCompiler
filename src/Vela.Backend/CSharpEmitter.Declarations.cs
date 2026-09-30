@@ -109,9 +109,13 @@ internal sealed partial class CSharpEmitter
             {
                 var parameterType = ResolveType(parameter.Type, genericNames, parameter.Type.Span);
                 ValidateParameterDefault(parameter, parameterType, constructorScope);
-                AddVariable(constructorScope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span);
+                var constructorParameter = new VariableSymbol(parameterType, false);
+                _bindingScope = declaration.Span;
+                AddVariable(constructorScope, parameter.Identifier.Text, constructorParameter, parameter.Identifier.Span, BindingKind.Parameter);
                 var captureName = ConstructorCaptureName(parameter.Identifier.Text);
-                AddVariable(methodConstructorScope, parameter.Identifier.Text, new VariableSymbol(parameterType, false, $"this.{captureName}"), parameter.Identifier.Span);
+                var captured = new VariableSymbol(parameterType, false, $"this.{captureName}");
+                AddVariable(methodConstructorScope, parameter.Identifier.Text, captured, parameter.Identifier.Span, BindingKind.Synthetic);
+                captured.Semantic = constructorParameter.Semantic;
                 _writer.WriteLine($"private readonly {CSharpType(parameterType)} {captureName};");
             }
 
@@ -216,12 +220,13 @@ internal sealed partial class CSharpEmitter
         var returnType = ResolveType(function.ReturnType, genericNames.Concat(objectGenericNames).ToArray(), function.Identifier.Span, VelaType.Unit, allowVoid: true);
         var parameters = new List<string>();
         var scope = new Scope(constructorScope);
+        _bindingScope = function.Span;
 
         foreach (var parameter in function.Parameters)
         {
             var parameterType = ResolveType(parameter.Type, genericNames.Concat(objectGenericNames).ToArray(), parameter.Type.Span);
             ValidateParameterDefault(parameter, parameterType, scope);
-            AddVariable(scope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span);
+            AddVariable(scope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span, BindingKind.Parameter);
             parameters.Add($"{CSharpType(parameterType)} {EscapeIdentifier(parameter.Identifier.Text)}");
         }
 
@@ -321,8 +326,8 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private static string FormatInterfaceSignature(InterfaceMethodSyntax method) =>
-        $"{method.Identifier.Text}({string.Join(", ", method.Parameters.Select(static parameter => parameter.Type.ToString()))})";
+    private string FormatInterfaceSignature(InterfaceMethodSyntax method) =>
+        $"{method.Identifier.Text}({string.Join(", ", method.Parameters.Select(parameter => DescribeSource(parameter.Type)))})";
 
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
@@ -333,12 +338,13 @@ internal sealed partial class CSharpEmitter
         var returnType = ResolveType(function.ReturnType, genericNames, function.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
         var parameters = new List<string>();
         var scope = new Scope(null);
+        _bindingScope = function.Span;
 
         foreach (var parameter in function.Parameters)
         {
             var parameterType = ResolveType(parameter.Type, genericNames, parameter.Type.Span);
             ValidateParameterDefault(parameter, parameterType, scope);
-            AddVariable(scope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span);
+            AddVariable(scope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span, BindingKind.Parameter);
             parameters.Add($"{CSharpType(parameterType)} {EscapeIdentifier(parameter.Identifier.Text)}");
         }
 

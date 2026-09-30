@@ -10,13 +10,15 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
-    private void EmitScript(IReadOnlyList<StatementSyntax> statements)
+    private void EmitScript(StatementSyntax[] statements)
     {
         _writer.WriteLine("private static int __script()");
         _writer.WriteLine("{");
         _writer.Indent();
         var scope = new Scope(null);
+        _bindingScope = TextSpan.FromBounds(statements[0].Span.Start, statements[^1].Span.End);
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
+        ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
         _writer.Unindent();
         _writer.WriteLine("}");
@@ -27,7 +29,9 @@ internal sealed partial class CSharpEmitter
         var scope = new Scope(parent);
         if (!block.Statements.Any(static statement => statement is DeferStatementSyntax))
         {
-            return EmitStatements(block.Statements, scope, returnType, isTailBlock);
+            var blockReturns = EmitStatements(block.Statements, scope, returnType, isTailBlock);
+            ReportUnusedBindings(scope);
+            return blockReturns;
         }
 
         var identifier = _deferScopeIdentifier++.ToString(CultureInfo.InvariantCulture);
@@ -64,6 +68,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"{deferScope}.Run({primaryException});");
         _writer.Unindent();
         _writer.WriteLine("}");
+        ReportUnusedBindings(scope);
         return returns;
     }
 
@@ -307,7 +312,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var catchScope = new Scope(scope);
-            AddVariable(catchScope, catchClause.Identifier.Text, new VariableSymbol(exceptionType, false), catchClause.Identifier.Span);
+            AddVariable(catchScope, catchClause.Identifier.Text, new VariableSymbol(exceptionType, false), catchClause.Identifier.Span, BindingKind.CatchVariable);
             _writer.WriteLine($"catch ({CSharpType(exceptionType)} {EscapeIdentifier(catchClause.Identifier.Text)})");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -399,7 +404,7 @@ internal sealed partial class CSharpEmitter
     {
         var name = "__velaDeferValue" + _deferSnapshotIdentifier++.ToString(CultureInfo.InvariantCulture);
         _writer.WriteLine($"var {name} = {value.Code};");
-        AddVariable(scope, name, new VariableSymbol(value.Type, false), default);
+        AddVariable(scope, name, new VariableSymbol(value.Type, false), default, BindingKind.Synthetic);
         return name;
     }
 
@@ -464,7 +469,7 @@ internal sealed partial class CSharpEmitter
 
         var name = "__velaCompound" + _compoundIdentifier++.ToString(CultureInfo.InvariantCulture);
         _writer.WriteLine($"var {name} = {value.Code};");
-        _ = statementScope.TryAdd(name, new VariableSymbol(value.Type, false, name));
+        _ = statementScope.TryAdd(name, new VariableSymbol(value.Type, false, name) { Name = name, Kind = BindingKind.Synthetic });
         return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
     }
 
@@ -522,7 +527,7 @@ internal sealed partial class CSharpEmitter
         var collection = EmitExpression(loop.Collection, scope);
         var elementType = GetIterationElementType(collection.Type, loop.Collection.Span);
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span);
+        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable);
 
         _writer.WriteLine($"foreach (var {EscapeIdentifier(loop.Identifier.Text)} in {collection.Code})");
         _writer.WriteLine("{");
@@ -569,7 +574,7 @@ internal sealed partial class CSharpEmitter
         var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var endName = "__velaRangeEnd" + identifier;
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span);
+        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable);
         var variable = EscapeIdentifier(loop.Identifier.Text);
 
         if (step is null && !range.IsInclusive)
@@ -889,7 +894,7 @@ internal sealed partial class CSharpEmitter
                 _ => VelaType.Unknown
             };
             var bindingCode = variant == "Err" ? $"{subjectName}.Error" : $"{subjectName}.Value";
-            AddVariable(caseScope, pattern.Binding.Text, new VariableSymbol(bindingType, false, bindingCode), pattern.Binding.Span);
+            AddVariable(caseScope, pattern.Binding.Text, new VariableSymbol(bindingType, false, bindingCode), pattern.Binding.Span, BindingKind.PatternVariable);
         }
 
         return variant switch

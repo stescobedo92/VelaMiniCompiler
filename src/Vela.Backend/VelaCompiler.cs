@@ -10,27 +10,35 @@ public static class VelaCompiler
     public static VelaCompilation Compile(SourceText source)
         => Compile(source, []);
 
+    /// <summary>Compiles one Vela source document with explicit compiler options.</summary>
+    public static VelaCompilation Compile(SourceText source, VelaCompileOptions options)
+        => Compile(source, [], options);
+
     /// <summary>Compiles Vela source while binding the supplied locked native package manifests.</summary>
-    public static VelaCompilation Compile(SourceText source, IReadOnlyList<VelaLibraryImport> imports)
+    public static VelaCompilation Compile(SourceText source, IReadOnlyList<VelaLibraryImport> imports, VelaCompileOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(imports);
 
-        return CompileCore(source, imports, new HashSet<string>(StringComparer.Ordinal), null);
+        return CompileCore(source, imports, new HashSet<string>(StringComparer.Ordinal), null, options ?? VelaCompileOptions.Default);
     }
 
     /// <summary>Compiles dependency-ordered Vela source libraries together with an application source document.</summary>
-    public static VelaCompilation Compile(IReadOnlyList<VelaSourceDocument> documents, IReadOnlyList<VelaLibraryImport>? imports = null)
+    public static VelaCompilation Compile(
+        IReadOnlyList<VelaSourceDocument> documents,
+        IReadOnlyList<VelaLibraryImport>? imports = null,
+        VelaCompileOptions? options = null)
     {
         var bundle = VelaSourceBundle.Create(documents);
-        return CompileCore(bundle.CombinedSource, imports ?? [], bundle.SourcePackages, bundle);
+        return CompileCore(bundle.CombinedSource, imports ?? [], bundle.SourcePackages, bundle, options ?? VelaCompileOptions.Default);
     }
 
     private static VelaCompilation CompileCore(
         SourceText source,
         IReadOnlyList<VelaLibraryImport> imports,
         IReadOnlySet<string> sourcePackages,
-        VelaSourceBundle? sourceBundle)
+        VelaSourceBundle? sourceBundle,
+        VelaCompileOptions options)
     {
 
         var parseResult = VelaParser.Parse(source);
@@ -46,7 +54,8 @@ public static class VelaCompiler
             diagnostics,
             imports,
             sourcePackages,
-            sourceBundle is null ? null : sourceBundle.GetLocation);
+            sourceBundle is null ? null : sourceBundle.GetLocation,
+            options);
         var generatedSource = emitter.Emit(parseResult.Root);
         return new VelaCompilation(
             source,
@@ -58,7 +67,8 @@ public static class VelaCompiler
             emitter.RequiresHttp,
             emitter.RequiresGrpc,
             emitter.RequiresSqlite,
-            emitter.RequiresPostgres);
+            emitter.RequiresPostgres,
+            emitter.SemanticModel);
     }
 
     /// <summary>Compiles one Vela library source document and records its native FFI exports.</summary>

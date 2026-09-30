@@ -15,7 +15,8 @@ public sealed record VelaCompilation(
     bool RequiresHttp = false,
     bool RequiresGrpc = false,
     bool RequiresSqlite = false,
-    bool RequiresPostgres = false)
+    bool RequiresPostgres = false,
+    Semantics.VelaSemanticModel? SemanticModel = null)
 {
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
