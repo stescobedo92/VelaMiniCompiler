@@ -8,8 +8,22 @@ description: Compiler phases, colors, and runtime error locations.
 The CLI prints color-aware phases by default; use `--quiet` or `--color never`
 when scripting.
 
-Runtime faults (overflow, null, index, cast, cancellation) become Vela exceptions
-with source locations when lowered through the checked runtime helpers.
+Runtime faults (overflow, division by zero, null, index, missing map key, cast,
+cancellation) become Vela exceptions with source locations when lowered through
+the checked runtime helpers. Arithmetic failures point at the failing operator.
 
 Compiler codes such as `VEL3002` (type mismatch) and `VEL3030` (unsupported
-lambda shape) point at the offending span.
+lambda shape) point at the offending span. Recent additions:
+
+| Code | Meaning |
+| --- | --- |
+| `L010` | Malformed numeric literal (misplaced `_`, integer suffix on a real) |
+| `L011` | Single `}` inside an interpolated string; write `}}` |
+| `P017` | An `if` expression needs an `else` branch |
+| `VEL3031` | Compound assignment used as a value, or through a struct copy |
+| `VEL3032` | Range outside a `for` header, non-integer bound, or zero step |
+| `VEL3033` | A `Void` value inside an interpolated string |
+| `VEL3034` | Constant initializer is not a compile-time constant, or is cyclic |
+| `VEL3035` | A `match`/`if` expression branch produces no value |
+| `VELW004` | Warning: a constant `Int` expression always overflows or divides by zero |
+| `VEL9001` | The command was cancelled (Ctrl+C); exit code 130 |

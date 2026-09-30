@@ -18,11 +18,45 @@ fn length_sq(p: Point) -> Int {
 
 Highlights:
 
-- Numeric types: `Int`, `UInt`, `Long`, `Float`, `Double`, `Decimal`
+- Numeric types: `Int`, `UInt`, `Long`, `Float`, `Double`, `Decimal`, with
+  `0xFF`, `0b1010`, `1_000_000`, `1e-9`, and `L`/`U`/`f`/`d`/`m` literals
 - `Text`, `Bool`, collections (`List`/`Vector`, `HashMap`, …)
 - `async fn` + `await` + `Cancellation`
 - `include vela.core.<module> as alias;`
 - Lambdas: Void UI callbacks and `Text`-returning API handlers
+
+## Expressions and control flow
+
+```vela
+const LIMIT: Int = 60 * 60;
+
+fn main() -> Void {
+    var total: Int = 0;
+    for i in 0..LIMIT step 5 {
+        if i % 2 == 0 && i != 10 || i > 100 {
+            total += i;
+        }
+    }
+
+    let size: Text = if total > 1000 { "large" } else if total > 0 { "small" } else { "empty" };
+    let found: Int? = some<Int>(7);
+    let next: Int = match found {
+        case Some(value) => value + 1,
+        case None => 0,
+    };
+
+    print($"total={total} size={size} next={next}");
+}
+```
+
+- `&&`, `||`, and `!` short-circuit; `%` is the truncated remainder.
+- `+=`, `-=`, `*=`, `/=`, and `%=` are statements.
+- `for i in a..b`, `a..=b`, and `step n` compile to allocation-free loops.
+- `if … else if … else` works as a statement and as an expression
+  (`let x = if c { a } else { b };`); `match` expressions use
+  `case pattern => value` arms.
+- `$"…{expression}…"` formats with the invariant culture.
+- `const` values are computed at compile time and substituted at each use.
 
 Full grammar notes remain in the repository file `docs/Vela-language.md`
 (DocFX/API archive companion).

@@ -42,6 +42,50 @@ Integer, decimal, and conversion overflow checks are explicit runtime operations
 Division by zero, non-finite floating results, invalid conversion, and invalid
 array access report a Vela runtime exception with the originating source location.
 
+Numeric literals accept hexadecimal (`0xFF`) and binary (`0b1010`) integers,
+`_` digit separators between digits, exponents, and type suffixes: `L` (Long),
+`U` (UInt), `f` (Float), `d` (Double), and `m` (Decimal). An unsuffixed integer
+is an `Int` and an unsuffixed real is a `Double`.
+
+```vela
+let mask: Int = 0xFF_FF;
+let population: Long = 8_100_000_000L;
+let epsilon: Double = 1e-9;
+let price: Decimal = 19.99m;
+```
+
+`const` declares a compile-time constant, at top level (in any order) or inside a
+block. The initializer may use literals, other constants, `Int` arithmetic, text
+concatenation, and logical operators; the value is substituted at every use, so a
+constant costs nothing at run time.
+
+```vela
+const SECONDS_PER_DAY: Long = 60 * 60 * 24;
+const GREETING: Text = "Hola" + ", Vela";
+```
+
+Arithmetic operators are `+`, `-`, `*`, `/`, and `%` (truncated remainder, as in
+C#). Compound assignments `+=`, `-=`, `*=`, `/=`, and `%=` are statements; a
+target with side effects, such as `values[next()] += 1`, is evaluated once.
+Logical operators `&&`, `||`, and `!` take `Bool` operands and short-circuit;
+precedence follows C: `||`, then `&&`, equality, relational, additive,
+multiplicative, and unary operators.
+
+```vela
+var total: Int = 0;
+total += 10 % 3;
+if total > 0 && !(total == 2) || total < -5 {
+    print("positive");
+}
+```
+
+Interpolated strings evaluate `{expression}` holes and format them with the
+invariant culture; `{{` and `}}` produce literal braces.
+
+```vela
+print($"Hola {name}, tienes {age} años");
+```
+
 ## Functions and control flow
 
 Functions use `fn`, typed parameters, and an optional return type. Statements in
@@ -70,12 +114,38 @@ connect("localhost", timeout_ms: 1000);
 connect(timeout_ms: 2500, host: "localhost", port: 9000);
 ```
 
-`if`/`else` and `for` use the same brace model:
+`if`/`else if`/`else` and `for` use the same brace model. A `for` loop iterates a
+collection or an integer range: `start..end` excludes the end, `start..=end`
+includes it, and `step` sets the distance (negative steps count down). Ranges
+compile to plain counted loops and allocate nothing.
 
 ```vela
 for value in values {
     print(value);
 }
+
+if score >= 90 {
+    print("A");
+} else if score >= 80 {
+    print("B");
+} else {
+    print("C");
+}
+
+for i in 0..10 { print(i); }
+for i in 10..=0 step -2 { print(i); }
+```
+
+`if` and `match` also produce values in expression position. An `if` expression
+requires an `else` branch, and match arms use `=>`:
+
+```vela
+let grade: Text = if score >= 90 { "A" } else if score >= 80 { "B" } else { "C" };
+let label: Text = match state {
+    case State.Ready => "ready",
+    case State.Running => "running",
+    default => "other",
+};
 ```
 
 `while`, `break`, `continue`, and `switch` add compact imperative control flow.
@@ -104,8 +174,8 @@ switch index {
 }
 ```
 
-Switch subjects and literal cases support `Int`, `UInt`, `Long`, `Bool`, and
-`Text`. The compiler rejects duplicate case values and multiple `default` blocks.
+Switch subjects and constant cases (literals or `const` values) support `Int`,
+`UInt`, `Long`, `Bool`, and `Text`. The compiler rejects duplicate case values and multiple `default` blocks.
 `enum` values are strongly typed and require an exhaustive switch when no
 `default` branch is present:
 
@@ -367,3 +437,14 @@ dotnet run --project .\src\Vela.Cli -- run .\examples\packages\vela-cli-app -- -
 
 The compiler selects the host runtime identifier by default. Use `vela targets`
 to inspect it or `--target <rid>` for an explicit supported Native AOT target.
+
+Builds are incremental: `vela run` and `vela build` reuse a workspace per program
+and output, and skip the .NET SDK entirely when neither the generated code nor the
+linked runtime changed. `vela clean` removes that cache. `vela run` streams the
+program's output live, forwards standard input, and runs the program in the
+current working directory. Ctrl+C cancels a build or a running program and exits
+with code 130.
+
+Reading a missing map key raises `VelaKeyNotFoundException`, and an out-of-range
+`BitSet` index raises `VelaIndexOutOfRangeException`; both carry the source
+location and can be caught like other Vela runtime exceptions.
