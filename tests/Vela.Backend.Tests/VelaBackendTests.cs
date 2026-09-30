@@ -109,6 +109,67 @@ public sealed class VelaBackendTests
     }
 
     [Fact]
+    public async Task MissingMapKeysAndBitIndexesAreCatchableVelaFailures()
+    {
+        var compilation = Compile("""
+            include vela.core;
+
+            fn main() -> Int {
+                var ages = HashMap<Text, Int>();
+                ages["ada"] = 36;
+                var ordered = SortedMap<Int, Text>();
+                ordered[3] = "three";
+                var bits = BitSet(8);
+                print(ages["ada"]);
+                try {
+                    print(ages["grace"]);
+                }
+                catch VelaKeyNotFoundException error {
+                    print(error.message);
+                }
+
+                try {
+                    print(ordered[4]);
+                }
+                catch VelaRuntimeException error {
+                    print("ordered-missing");
+                }
+
+                try {
+                    bits.set(8);
+                }
+                catch VelaIndexOutOfRangeException error {
+                    print("bit-bounds");
+                }
+
+                return 0;
+            }
+            """, "map-failures.vela");
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+        Assert.Contains("ages.Get(\"ada\", \"map-failures.vela:", compilation.GeneratedSource, StringComparison.Ordinal);
+
+        var outputDirectory = CreateTemporaryDirectory();
+        try
+        {
+            var project = new VelaBuildService(GetRuntimeProjectPath()).WriteSourceProject(
+                compilation,
+                new BuildOptions("MapFailureProgram", outputDirectory, Mode: ExecutableMode.FrameworkDependent));
+            var result = await VelaBuildService.RunGeneratedProjectAsync(project);
+
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+            var lines = result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal("36", lines[0]);
+            Assert.StartsWith("Key 'grace' was not found in the map. (map-failures.vela:11:", lines[1], StringComparison.Ordinal);
+            Assert.Equal(["ordered-missing", "bit-bounds"], lines[2..]);
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(outputDirectory);
+        }
+    }
+
+    [Fact]
     public async Task CompileObjectNumericAndSafetyFeaturesRuns()
     {
         var compilation = Compile("""

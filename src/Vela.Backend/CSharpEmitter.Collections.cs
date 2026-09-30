@@ -48,7 +48,7 @@ internal sealed partial class CSharpEmitter
         var keyType = receiver.Type.TypeArguments[0];
         EnsureAssignable(keyType, indexValue.Type, index.Index.Span);
         EnsureHashable(keyType, index.Index.Span);
-        return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}]");
+        return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}.Get({CoerceCode(keyType, indexValue, index.Index)}, {SourceLocationCode(index)})");
     }
 
     private ExpressionResult EmitSortedMapIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
@@ -61,7 +61,7 @@ internal sealed partial class CSharpEmitter
         var keyType = receiver.Type.TypeArguments[0];
         EnsureAssignable(keyType, indexValue.Type, index.Index.Span);
         EnsureOrdered(keyType, index.Index.Span);
-        return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}]");
+        return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}.Get({CoerceCode(keyType, indexValue, index.Index)}, {SourceLocationCode(index)})");
     }
 
     private ExpressionResult ReportUnsupportedIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
@@ -299,8 +299,10 @@ internal sealed partial class CSharpEmitter
             EnsureAssignable(VelaType.WholeNumber, arguments[0].Type, call.Arguments[0].Span);
         }
 
-        var argumentCode = arguments.Length == 0 ? "0" : $"checked((int){arguments[0].Code})";
-        return new ExpressionResult(returnType, $"{receiver.Code}.{runtimeMember}({argumentCode})");
+        // The argument is already checked to be an Int; index operations report bounds failures as Vela errors.
+        var argumentCode = arguments.Length == 0 ? "0" : arguments[0].Code;
+        var location = expectsIndex ? ", " + SourceLocationCode(call) : string.Empty;
+        return new ExpressionResult(returnType, $"{receiver.Code}.{runtimeMember}({argumentCode}{location})");
     }
 
     private ExpressionResult EmitCollectionOperation(

@@ -48,6 +48,7 @@ internal sealed partial class CSharpEmitter
         ["VelaArithmeticException"] = 1,
         ["VelaNullReferenceException"] = 1,
         ["VelaIndexOutOfRangeException"] = 1,
+        ["VelaKeyNotFoundException"] = 1,
         ["VelaInvalidCastException"] = 1,
         ["VelaCancellationException"] = 1,
         ["VelaCleanupException"] = 1,

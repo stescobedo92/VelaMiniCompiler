@@ -22,7 +22,16 @@ public sealed class BitSet
     public void Set(int index)
     {
         ValidateIndex(index);
-        _words[index / 64] |= 1UL << (index % 64);
+        _words[(uint)index >> 6] |= 1UL << index;
+    }
+
+    /// <summary>Sets the bit at <paramref name="index"/>, reporting a Vela bounds failure at <paramref name="sourceLocation"/>.</summary>
+    /// <param name="index">The zero-based bit index.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    public void Set(int index, string sourceLocation)
+    {
+        VelaGuards.RequireIndex(index, Capacity, sourceLocation);
+        _words[(uint)index >> 6] |= 1UL << index;
     }
 
     /// <summary>Clears the bit at <paramref name="index"/>.</summary>
@@ -30,7 +39,16 @@ public sealed class BitSet
     public void Clear(int index)
     {
         ValidateIndex(index);
-        _words[index / 64] &= ~(1UL << (index % 64));
+        _words[(uint)index >> 6] &= ~(1UL << index);
+    }
+
+    /// <summary>Clears the bit at <paramref name="index"/>, reporting a Vela bounds failure at <paramref name="sourceLocation"/>.</summary>
+    /// <param name="index">The zero-based bit index.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    public void Clear(int index, string sourceLocation)
+    {
+        VelaGuards.RequireIndex(index, Capacity, sourceLocation);
+        _words[(uint)index >> 6] &= ~(1UL << index);
     }
 
     /// <summary>Determines whether the bit at <paramref name="index"/> is set.</summary>
@@ -39,7 +57,17 @@ public sealed class BitSet
     public bool Contains(int index)
     {
         ValidateIndex(index);
-        return (_words[index / 64] & (1UL << (index % 64))) != 0;
+        return (_words[(uint)index >> 6] & (1UL << index)) != 0;
+    }
+
+    /// <summary>Determines whether the bit at <paramref name="index"/> is set, reporting a Vela bounds failure at <paramref name="sourceLocation"/>.</summary>
+    /// <param name="index">The zero-based bit index.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    /// <returns><see langword="true"/> when the bit is set; otherwise, <see langword="false"/>.</returns>
+    public bool Contains(int index, string sourceLocation)
+    {
+        VelaGuards.RequireIndex(index, Capacity, sourceLocation);
+        return (_words[(uint)index >> 6] & (1UL << index)) != 0;
     }
 
     /// <summary>Ensures that the bit set can address at least <paramref name="capacity"/> bits.</summary>

@@ -404,6 +404,8 @@ public sealed class VelaBuildService
                    <Nullable>enable</Nullable>
                    <ImplicitUsings>enable</ImplicitUsings>
                    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+                   <NoWarn>$(NoWarn);CS0168;CS0219</NoWarn>
+                   <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
                    <IsAotCompatible>{aotCompatible}</IsAotCompatible>
                    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
                {nativeLibraryProperty}{propertyExtras}

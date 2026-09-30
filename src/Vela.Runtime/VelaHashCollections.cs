@@ -39,6 +39,20 @@ public sealed class VelaHashMap<TKey, TValue>
         set => _items[key] = value;
     }
 
+    /// <summary>Reads the value for <paramref name="key"/>, raising a catchable Vela failure when it is absent.</summary>
+    /// <param name="key">The key to read.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    /// <returns>The value associated with <paramref name="key"/>.</returns>
+    public TValue Get(TKey key, string sourceLocation)
+    {
+        if (!_items.TryGetValue(key, out var value))
+        {
+            VelaGuards.ThrowKeyNotFound(key, sourceLocation);
+        }
+
+        return value;
+    }
+
     /// <summary>Adds or replaces the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to add or update.</param>
     /// <param name="value">The value to associate with the key.</param>

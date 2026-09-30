@@ -400,7 +400,12 @@ public static class VelaEnvironment
 /// <summary>Owns a synchronous TCP connection exposed through the Vela TCP module.</summary>
 public sealed class TcpConnection : IDisposable
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     private readonly TcpClient _client;
+
+    // Stateful per connection: a multi-byte character split across two reads is completed by the next read.
+    private readonly Decoder _decoder = StrictUtf8.GetDecoder();
     private bool _disposed;
 
     private TcpConnection(TcpClient client) => _client = client;
@@ -459,15 +464,24 @@ public sealed class TcpConnection : IDisposable
     /// <summary>Sends UTF-8 text synchronously.</summary>
     public void SendText(string value, string sourceLocation)
     {
+        byte[]? rented = null;
         try
         {
             ThrowIfDisposed(sourceLocation);
-            var bytes = Encoding.UTF8.GetBytes(value);
-            _client.GetStream().Write(bytes);
+            rented = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(value.Length));
+            var length = StrictUtf8.GetBytes(value, rented);
+            _client.GetStream().Write(rented, 0, length);
         }
-        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or EncoderFallbackException)
         {
             throw new VelaNetworkException("TCP send failed.", sourceLocation, exception);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
     }
 
@@ -475,39 +489,56 @@ public sealed class TcpConnection : IDisposable
     public async Task SendTextAsync(string value, VelaCancellation cancellation, string sourceLocation)
     {
         ArgumentNullException.ThrowIfNull(cancellation);
+        byte[]? rented = null;
         try
         {
             ThrowIfDisposed(sourceLocation);
-            await _client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(value), cancellation.Token).ConfigureAwait(false);
+            rented = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(value.Length));
+            var length = StrictUtf8.GetBytes(value, rented);
+            await _client.GetStream().WriteAsync(rented.AsMemory(0, length), cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
             throw new VelaCancellationException(sourceLocation, exception);
         }
-        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException)
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or EncoderFallbackException)
         {
             throw new VelaNetworkException("TCP send failed.", sourceLocation, exception);
         }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
     }
 
-    /// <summary>Reads one bounded UTF-8 chunk synchronously.</summary>
+    /// <summary>Reads one bounded UTF-8 chunk synchronously; an empty result means the peer closed the connection.</summary>
     public string ReceiveText(int maximumBytes, string sourceLocation)
     {
-        if (maximumBytes is < 1 or > 1_048_576)
-        {
-            throw new VelaNetworkException("TCP receive size must be between 1 and 1048576 bytes.", sourceLocation);
-        }
-
+        ValidateReceiveSize(maximumBytes, sourceLocation);
+        var buffer = ArrayPool<byte>.Shared.Rent(maximumBytes);
         try
         {
             ThrowIfDisposed(sourceLocation);
-            var buffer = GC.AllocateUninitializedArray<byte>(maximumBytes);
-            var count = _client.GetStream().Read(buffer, 0, buffer.Length);
-            return new UTF8Encoding(false, true).GetString(buffer, 0, count);
+            var stream = _client.GetStream();
+            while (true)
+            {
+                var count = stream.Read(buffer, 0, maximumBytes);
+                if (TryDecode(buffer, count, out var text))
+                {
+                    return text;
+                }
+            }
         }
         catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or DecoderFallbackException)
         {
             throw new VelaNetworkException("TCP receive failed.", sourceLocation, exception);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -516,12 +547,19 @@ public sealed class TcpConnection : IDisposable
     {
         ArgumentNullException.ThrowIfNull(cancellation);
         ValidateReceiveSize(maximumBytes, sourceLocation);
+        var buffer = ArrayPool<byte>.Shared.Rent(maximumBytes);
         try
         {
             ThrowIfDisposed(sourceLocation);
-            var buffer = GC.AllocateUninitializedArray<byte>(maximumBytes);
-            var count = await _client.GetStream().ReadAsync(buffer.AsMemory(), cancellation.Token).ConfigureAwait(false);
-            return new UTF8Encoding(false, true).GetString(buffer, 0, count);
+            var stream = _client.GetStream();
+            while (true)
+            {
+                var count = await stream.ReadAsync(buffer.AsMemory(0, maximumBytes), cancellation.Token).ConfigureAwait(false);
+                if (TryDecode(buffer, count, out var text))
+                {
+                    return text;
+                }
+            }
         }
         catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
@@ -531,6 +569,34 @@ public sealed class TcpConnection : IDisposable
         {
             throw new VelaNetworkException("TCP receive failed.", sourceLocation, exception);
         }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Decodes <paramref name="count"/> received bytes directly into the result string. Returns false when the
+    /// bytes only started a multi-byte character, so the caller reads again instead of reporting an empty
+    /// chunk, which Vela programs treat as end of stream. At end of stream the decoder is flushed, and a
+    /// truncated trailing character is reported as invalid UTF-8.
+    /// </summary>
+    private bool TryDecode(byte[] buffer, int count, out string text)
+    {
+        var flush = count == 0;
+        var bytes = new ReadOnlySpan<byte>(buffer, 0, count);
+        // GetCharCount only measures; the bytes must still be fed to the decoder so a partial character is kept.
+        var charCount = _decoder.GetCharCount(bytes, flush);
+        if (charCount == 0)
+        {
+            _ = _decoder.GetChars(bytes, Span<char>.Empty, flush);
+            text = string.Empty;
+            return flush;
+        }
+
+        text = string.Create(charCount, (Decoder: _decoder, Buffer: buffer, Count: count, Flush: flush), static (chars, state) =>
+            _ = state.Decoder.GetChars(new ReadOnlySpan<byte>(state.Buffer, 0, state.Count), chars, state.Flush));
+        return true;
     }
 
     /// <inheritdoc />

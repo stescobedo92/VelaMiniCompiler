@@ -17,23 +17,31 @@ internal static class VelaOrdering
 
 /// <summary>
 /// Provides a key-ordered map for generated Vela programs, comparable to C++ std::map,
-/// Java TreeMap, and Rust BTreeMap. Lookup, insertion, and removal are O(log n).
+/// Java TreeMap, and Rust BTreeMap. Reads and updates of existing keys are O(1) expected;
+/// inserting or removing a key and reading the first or last key are O(log n).
 /// </summary>
+/// <remarks>
+/// Keys are kept in an ordered tree for the ordering operations and values in a hash map for
+/// lookups. Ordered keys are restricted by the compiler to numbers, Bool, and Text, whose default
+/// equality agrees with the deterministic ordering comparer.
+/// </remarks>
 /// <typeparam name="TKey">The non-null, ordered key type.</typeparam>
 /// <typeparam name="TValue">The value type.</typeparam>
 public sealed class VelaSortedMap<TKey, TValue>
     where TKey : notnull
 {
-    private readonly SortedDictionary<TKey, TValue> _items;
+    private readonly SortedSet<TKey> _keys;
+    private readonly Dictionary<TKey, TValue> _values;
 
     /// <summary>Initializes an empty sorted map ordered by the deterministic key comparer.</summary>
     public VelaSortedMap()
     {
-        _items = new SortedDictionary<TKey, TValue>(VelaOrdering.Comparer<TKey>());
+        _keys = new SortedSet<TKey>(VelaOrdering.Comparer<TKey>());
+        _values = new Dictionary<TKey, TValue>(EqualityComparer<TKey>.Default);
     }
 
     /// <summary>Gets the number of key-value pairs stored in the map.</summary>
-    public int Count => _items.Count;
+    public int Count => _values.Count;
 
     /// <summary>Gets or sets the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to read or write.</param>
@@ -41,61 +49,78 @@ public sealed class VelaSortedMap<TKey, TValue>
     /// <exception cref="KeyNotFoundException">Thrown when the key is not present during a read.</exception>
     public TValue this[TKey key]
     {
-        get => _items[key];
-        set => _items[key] = value;
+        get => _values[key];
+        set => Set(key, value);
+    }
+
+    /// <summary>Reads the value for <paramref name="key"/>, raising a catchable Vela failure when it is absent.</summary>
+    /// <param name="key">The key to read.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    /// <returns>The value associated with <paramref name="key"/>.</returns>
+    public TValue Get(TKey key, string sourceLocation)
+    {
+        if (!_values.TryGetValue(key, out var value))
+        {
+            VelaGuards.ThrowKeyNotFound(key, sourceLocation);
+        }
+
+        return value;
     }
 
     /// <summary>Adds or replaces the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to add or update.</param>
     /// <param name="value">The value to associate with the key.</param>
-    public void Set(TKey key, TValue value) => _items[key] = value;
+    public void Set(TKey key, TValue value)
+    {
+        // One hash probe for both cases; the ordered tree is touched only when the key is new.
+        ref var slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_values, key, out var exists);
+        slot = value;
+        if (!exists)
+        {
+            _ = _keys.Add(key);
+        }
+    }
 
     /// <summary>Looks up a value without throwing when <paramref name="key"/> is absent.</summary>
     /// <param name="key">The key to look up.</param>
     /// <returns>An option containing the associated value, or an empty option.</returns>
-    public Option<TValue> TryGet(TKey key) => _items.TryGetValue(key, out var value)
+    public Option<TValue> TryGet(TKey key) => _values.TryGetValue(key, out var value)
         ? Option.Some(value)
         : Option.None<TValue>();
 
     /// <summary>Determines whether <paramref name="key"/> is present.</summary>
     /// <param name="key">The key to test.</param>
     /// <returns><see langword="true"/> when the key is present; otherwise, <see langword="false"/>.</returns>
-    public bool Contains(TKey key) => _items.ContainsKey(key);
+    public bool Contains(TKey key) => _values.ContainsKey(key);
 
     /// <summary>Removes the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to remove.</param>
     /// <returns><see langword="true"/> when an entry was removed; otherwise, <see langword="false"/>.</returns>
-    public bool Remove(TKey key) => _items.Remove(key);
+    public bool Remove(TKey key)
+    {
+        if (!_values.Remove(key))
+        {
+            return false;
+        }
+
+        _ = _keys.Remove(key);
+        return true;
+    }
 
     /// <summary>Returns the smallest key when the map is not empty.</summary>
     /// <returns>An option containing the smallest key, or an empty option.</returns>
-    public Option<TKey> FirstKey()
-    {
-        foreach (var pair in _items)
-        {
-            return Option.Some(pair.Key);
-        }
-
-        return Option.None<TKey>();
-    }
+    public Option<TKey> FirstKey() => _keys.Count == 0 ? Option.None<TKey>() : Option.Some(_keys.Min!);
 
     /// <summary>Returns the largest key when the map is not empty.</summary>
     /// <returns>An option containing the largest key, or an empty option.</returns>
-    public Option<TKey> LastKey()
-    {
-        var found = false;
-        TKey last = default!;
-        foreach (var pair in _items)
-        {
-            last = pair.Key;
-            found = true;
-        }
-
-        return found ? Option.Some(last) : Option.None<TKey>();
-    }
+    public Option<TKey> LastKey() => _keys.Count == 0 ? Option.None<TKey>() : Option.Some(_keys.Max!);
 
     /// <summary>Removes all entries from the map.</summary>
-    public void Clear() => _items.Clear();
+    public void Clear()
+    {
+        _keys.Clear();
+        _values.Clear();
+    }
 }
 
 /// <summary>

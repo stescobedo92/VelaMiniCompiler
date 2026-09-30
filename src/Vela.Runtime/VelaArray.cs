@@ -74,6 +74,21 @@ public static class VelaGuards
         }
     }
 
+    /// <summary>Raises a source-aware missing-key failure; formatting happens only on this cold path.</summary>
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal static void ThrowKeyNotFound<TKey>(TKey key, string sourceLocation)
+    {
+        const int MaximumKeyLength = 64;
+        var text = Convert.ToString(key, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        if (text.Length > MaximumKeyLength)
+        {
+            text = string.Concat(text.AsSpan(0, MaximumKeyLength), "...");
+        }
+
+        throw new VelaKeyNotFoundException(text, sourceLocation);
+    }
+
     /// <summary>Returns an optional value or raises a Vela null-reference failure when it is empty.</summary>
     public static T RequireValue<T>(Option<T> value, string sourceLocation) => value.HasValue
         ? value.Value

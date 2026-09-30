@@ -41,6 +41,14 @@ public sealed class VelaIndexOutOfRangeException(int index, int length, string? 
     public int Length { get; } = length;
 }
 
+/// <summary>Thrown when a map is read with a key it does not contain.</summary>
+public sealed class VelaKeyNotFoundException(string key, string? sourceLocation = null)
+    : VelaRuntimeException($"Key '{key}' was not found in the map.", sourceLocation)
+{
+    /// <summary>Gets a bounded, culture-invariant rendering of the missing key.</summary>
+    public string Key { get; } = key;
+}
+
 /// <summary>Thrown when a boxed Vela value cannot be converted to the requested type.</summary>
 public sealed class VelaInvalidCastException(string expectedType, string actualType, string? sourceLocation = null)
     : VelaRuntimeException($"Cannot unbox value of type '{actualType}' as '{expectedType}'.", sourceLocation);

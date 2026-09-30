@@ -32,6 +32,15 @@
 - Invalid command-line options report `VEL9000` instead of crashing, and a temporary
   directory cleanup failure no longer replaces a program's exit code.
 - Parser diagnostics describe tokens as written in source (`Expected '{', found 'if'`).
+- Reading a missing `HashMap`/`SortedMap` key raises `VelaKeyNotFoundException`
+  (catchable, with source location) instead of .NET's `KeyNotFoundException`, and
+  out-of-range `BitSet` indexes raise `VelaIndexOutOfRangeException`.
+- `SortedMap` keeps an ordered key tree beside a hash map: `first_key`/`last_key`
+  are O(log n) without allocation (`last_key` was O(n)) and reads are O(1).
+- TCP receive decodes UTF-8 incrementally per connection, so a character split
+  across reads is completed by the next read; send/receive use pooled buffers.
+- Unused local or catch bindings no longer fail the generated C# build, and NuGet
+  vulnerability warnings no longer turn into build errors.
 
 ### Security
 - TUF verification deserializes only the exact `signed` element it verified and
