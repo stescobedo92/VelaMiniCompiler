@@ -398,8 +398,90 @@ internal sealed partial class CSharpEmitter
         }
     }
 
+    /// <summary>
+    /// Gets or sets the offset where the application document starts in a source bundle. <c>vela test</c> runs only
+    /// the tests declared from here on, not those of source dependencies.
+    /// </summary>
+    internal int TestScopeStart { get; init; }
+
+    private static bool IsTestFunction(FunctionDeclarationSyntax function)
+    {
+        foreach (var attribute in function.Attributes ?? [])
+        {
+            if (string.Equals(attribute.Name.Text, "test", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>A test takes no parameters and returns Void; it passes when it returns and fails when it throws.</summary>
+    private void ValidateTestFunction(FunctionDeclarationSyntax function)
+    {
+        if (function.Parameters.Count != 0 || function.GenericParameters.Count != 0)
+        {
+            Report("VEL3038", function.Identifier.Span, $"Test function '{function.Identifier.Text}' cannot declare parameters or generic parameters.", "Build the inputs inside the test.");
+        }
+
+        if (function.ReturnType is not (null or NamedTypeSyntax { Identifier.Text: "Void", TypeArguments.Count: 0 }))
+        {
+            Report("VEL3038", function.ReturnType.Span, $"Test function '{function.Identifier.Text}' must return Void.", "Signal failure with 'assert' instead of a return value.");
+        }
+
+        if (string.Equals(function.Identifier.Text, "main", StringComparison.Ordinal))
+        {
+            Report("VEL3038", function.Identifier.Span, "The entry function 'main' cannot be a test.", "Move the checks into a separate '@test' function.");
+        }
+    }
+
+    /// <summary>
+    /// In test mode the entry point runs the application's <c>@test</c> functions in declaration order instead of
+    /// <c>main</c> or the top-level script. Each case is a static lambda, so the table allocates no closures.
+    /// </summary>
+    private void EmitTestEntryPoint(CompilationUnitSyntax root)
+    {
+        _writer.WriteLine("public static int Main(string[] args)");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine("VelaEnvironment.Initialize(args);");
+        _writer.WriteLine("VelaTestCase[] tests =");
+        _writer.WriteLine("[");
+        _writer.Indent();
+        var count = 0;
+        foreach (var member in root.Members)
+        {
+            if (member is not FunctionDeclarationSyntax function || !IsTestFunction(function) || function.Span.Start < TestScopeStart)
+            {
+                continue;
+            }
+
+            var name = EscapeIdentifier(function.Identifier.Text);
+            var invocation = function.AsyncKeyword is null ? $"{name}()" : $"{name}().GetAwaiter().GetResult()";
+            _writer.WriteLine($"new VelaTestCase({QuoteString(function.Identifier.Text)}, {SourceLocationCode(function.Identifier.Span)}, static () => {invocation}),");
+            count++;
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("];");
+        _writer.WriteLine("return VelaTestRunner.Run(args, tests);");
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        if (count == 0)
+        {
+            _diagnostics.ReportWarning("VELW007", root.EndOfFileToken.Span, "No '@test' functions were found.", "Mark test functions with '@test'.");
+        }
+    }
+
     private void EmitEntryPoint(CompilationUnitSyntax root)
     {
+        if (_options.TestMode)
+        {
+            EmitTestEntryPoint(root);
+            return;
+        }
+
         _writer.WriteLine("public static int Main(string[] args)");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -2399,8 +2481,16 @@ internal sealed partial class CSharpEmitter
                     }
 
                     break;
+                case "test":
+                    RequireAttributeArgumentCount(attribute, 0);
+                    if (target != AttributeTarget.Function)
+                    {
+                        Report("VEL3026", attribute.Span, "Attribute '@test' is valid only on top-level functions.", "Move the test into a top-level function.");
+                    }
+
+                    break;
                 default:
-                    Report("VEL3026", attribute.Name.Span, $"Unknown attribute '@{attribute.Name.Text}'.", "Use @deprecated, @experimental, @since, or @doc(hidden).");
+                    Report("VEL3026", attribute.Name.Span, $"Unknown attribute '@{attribute.Name.Text}'.", "Use @deprecated, @experimental, @since, @doc(hidden), or @test.");
                     break;
             }
 

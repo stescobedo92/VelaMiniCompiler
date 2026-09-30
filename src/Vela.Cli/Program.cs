@@ -43,6 +43,7 @@ internal static class VelaCommandLine
             {
                 "check" => Check(options, renderer),
                 "run" => await RunProgramAsync(options, renderer, cancellation.Token),
+                "test" => await RunTestsAsync(options, renderer, cancellation.Token),
                 "build" => await BuildAsync(options, renderer, cancellation.Token),
                 "targets" => ShowTargets(options, renderer),
                 "package" => await PackageAsync(options, renderer, cancellation.Token),
@@ -265,6 +266,51 @@ internal static class VelaCommandLine
         renderer.Detail("Build", prepared.UpToDate ? "up to date (cached)" : "compiled");
         renderer.Status("Running", Path.GetFileName(input));
         return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, options.ProgramArguments, cancellationToken);
+    }
+
+    /// <summary>
+    /// Compiles the program in test mode, whose entry point runs the '@test' functions, and runs it. The test build
+    /// uses its own cached workspace, so alternating 'vela run' and 'vela test' does not rebuild either one.
+    /// </summary>
+    private static async Task<int> RunTestsAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        var input = ResolveInput(options, renderer, out var package);
+        if (input is null)
+        {
+            return 2;
+        }
+
+        if (package is not null && package.Packages.Any(candidate => !ReferenceEquals(candidate, package.Root) && candidate.Kind == VelaPackageKind.Library))
+        {
+            return Fail(renderer, "Test package dependencies with 'vela build' first when the package uses native libraries.");
+        }
+
+        renderer.Status("Checking", input);
+        var compilation = Compile(input, [], package, new VelaCompileOptions(TestMode: true));
+        renderer.PrintDiagnostics(compilation);
+        if (compilation.HasErrors)
+        {
+            return 1;
+        }
+
+        var name = Path.GetFileNameWithoutExtension(input) + ".Tests";
+        renderer.Status("Building", name);
+        using var prepared = await CreateBuildService().PrepareRunAsync(
+            compilation,
+            name,
+            Path.GetFullPath(input) + "#test",
+            cancellationToken);
+        if (!prepared.Succeeded)
+        {
+            renderer.PrintProcessOutput(prepared.BuildOutput, raw: true);
+            return Fail(renderer, "The generated test program failed to build.");
+        }
+
+        renderer.PrintProcessOutput(prepared.BuildOutput, raw: options.Verbosity >= 2);
+        renderer.Detail("Build", prepared.UpToDate ? "up to date (cached)" : "compiled");
+        renderer.Status("Testing", Path.GetFileName(input));
+        string[] arguments = options.Filter is null ? [.. options.ProgramArguments] : ["--filter", options.Filter, .. options.ProgramArguments];
+        return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, arguments, cancellationToken);
     }
 
     private static async Task<int> BuildAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
@@ -554,11 +600,11 @@ internal static class VelaCommandLine
         return Path.Combine(root, "target", runtimeIdentifier, profile, name);
     }
 
-    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null)
+    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null)
     {
         if (package is null)
         {
-            return VelaCompiler.Compile(new SourceText(File.ReadAllText(inputPath), inputPath), imports ?? []);
+            return VelaCompiler.Compile(new SourceText(File.ReadAllText(inputPath), inputPath), imports ?? [], options);
         }
 
         var documents = package.BuildOrder
@@ -568,7 +614,7 @@ internal static class VelaCommandLine
                 candidate.Name))
             .Append(new VelaSourceDocument(new SourceText(File.ReadAllText(inputPath), inputPath)))
             .ToArray();
-        return VelaCompiler.Compile(documents, imports ?? []);
+        return VelaCompiler.Compile(documents, imports ?? [], options);
     }
 
     private static List<VelaLibraryImport> CreateCheckImports(VelaPackageGraph package, string runtimeIdentifier)

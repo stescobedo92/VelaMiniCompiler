@@ -514,6 +514,11 @@ internal sealed partial class CSharpEmitter
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Function);
+        if (IsTestFunction(function))
+        {
+            ValidateTestFunction(function);
+        }
+
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
         {

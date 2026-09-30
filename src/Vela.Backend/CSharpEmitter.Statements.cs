@@ -266,7 +266,7 @@ internal sealed partial class CSharpEmitter
     {
         var condition = EmitExpression(assertion.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, assertion.Condition.Span);
-        var messageCode = QuoteString("Vela assertion failed.");
+        var messageCode = QuoteString($"assertion failed: {DescribeSource(assertion.Condition)}");
         if (assertion.Message is not null)
         {
             var messageExpression = EmitExpression(assertion.Message, scope);
@@ -274,7 +274,13 @@ internal sealed partial class CSharpEmitter
             messageCode = messageExpression.Code;
         }
 
-        _writer.WriteLine($"Contract.Require({condition.Code}, {messageCode});");
+        // The message is built only when the assertion fails, so a passing assert allocates nothing.
+        _writer.WriteLine($"if (!({condition.Code}))");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine($"Contract.Fail({messageCode}, {SourceLocationCode(assertion)});");
+        _writer.Unindent();
+        _writer.WriteLine("}");
     }
 
     private bool EmitTry(TryStatementSyntax protectedStatement, Scope scope, VelaType returnType, bool isTail)

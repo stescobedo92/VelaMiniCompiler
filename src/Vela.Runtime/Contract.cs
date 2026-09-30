@@ -1,12 +1,19 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
 /// <summary>
-/// The exception thrown when a Vela contract is violated at runtime.
+/// The exception thrown when a Vela contract or assertion is violated at runtime.
 /// </summary>
-public sealed class VelaContractException(string message) : Exception(message)
+/// <param name="message">What was violated.</param>
+/// <param name="location">The Vela source location as <c>file:line:column</c>, when known.</param>
+public sealed class VelaContractException(string message, string? location = null)
+    : Exception(location is null ? message : $"{message} (at {location})")
 {
+    /// <summary>Gets the Vela source location of the violated assertion, when known.</summary>
+    public string? Location { get; } = location;
 }
 
 /// <summary>
@@ -28,6 +35,17 @@ public static class Contract
             throw new VelaContractException(message);
         }
     }
+
+    /// <summary>
+    /// Throws <see cref="VelaContractException"/> for a failed <c>assert</c>. The compiler emits
+    /// <c>if (!condition) Contract.Fail(message, location);</c>, so a passing assertion never builds its message.
+    /// </summary>
+    /// <param name="message">The assertion message.</param>
+    /// <param name="location">The Vela source location of the assertion.</param>
+    [DoesNotReturn]
+    [StackTraceHidden]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Fail(string message, string location) => throw new VelaContractException(message, location);
 
     /// <summary>
     /// Returns a non-null reference or throws <see cref="ArgumentNullException"/>.

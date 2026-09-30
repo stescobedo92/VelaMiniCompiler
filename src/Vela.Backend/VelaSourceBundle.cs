@@ -73,6 +73,9 @@ public sealed class VelaSourceBundle
         return new VelaSourceBundle(combined, segments, sourcePackages);
     }
 
+    /// <summary>Gets the offset where the application document, the last one in the bundle, starts.</summary>
+    internal int ApplicationStart => _segments[^1].Start;
+
     /// <summary>Resolves an internal span to its original document location.</summary>
     public TextLocation GetLocation(TextSpan span)
     {

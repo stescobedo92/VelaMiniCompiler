@@ -269,7 +269,8 @@ public sealed class VelaBackendTests
         var compilation = Compile("fn main() -> Int { assert 2 > 0, \"positive\"; return 0; }", "assertion.vela");
 
         Assert.False(compilation.HasErrors);
-        Assert.Contains("Contract.Require(2 > 0, \"positive\");", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("if (!(2 > 0))", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("Contract.Fail(\"positive\", \"assertion.vela:1:20\");", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -55,7 +55,10 @@ public static class VelaCompiler
             imports,
             sourcePackages,
             sourceBundle is null ? null : sourceBundle.GetLocation,
-            options);
+            options)
+        {
+            TestScopeStart = sourceBundle?.ApplicationStart ?? 0
+        };
         var generatedSource = emitter.Emit(parseResult.Root);
         return new VelaCompilation(
             source,
