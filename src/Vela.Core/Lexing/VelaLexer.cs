@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using Vela.Core.Diagnostics;
@@ -5,36 +6,46 @@ using Vela.Core.Source;
 
 namespace Vela.Core.Lexing;
 
-/// <summary>Converts Vela source into tokens, including indentation boundaries.</summary>
+/// <summary>Converts Vela source into tokens and preserves comments as trivia.</summary>
+/// <remarks>
+/// The lexer allocates only what the syntax tree keeps: punctuation, keywords, and line breaks reuse
+/// constant spellings, repeated identifiers share one interned string, literal values are cached for
+/// the common cases, and string literals without escapes are sliced directly from the source.
+/// </remarks>
 public sealed class VelaLexer
 {
+    private const int SmallIntegerCacheSize = 256;
+
+    private static readonly object BoxedTrue = true;
+    private static readonly object BoxedFalse = false;
+    private static readonly object[] SmallIntegers = CreateSmallIntegers();
+    private static readonly SearchValues<char> StringTerminators = SearchValues.Create("\"\\\r\n");
+
     private readonly SourceText _source;
     private readonly DiagnosticBag _diagnostics = new();
-    private readonly List<SyntaxToken> _tokens = [];
+    private readonly List<SyntaxToken> _tokens;
     private readonly List<SyntaxTrivia> _trivia = [];
+    private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _nameLookup;
+    private StringBuilder? _escapeBuilder;
     private int _position;
-    private bool _atLineStart = true;
 
     public VelaLexer(SourceText source)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
+        _nameLookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
+
+        // Source averages well over four characters per token; sizing up front avoids repeated list growth.
+        _tokens = new List<SyntaxToken>(Math.Max(16, source.Length / 4));
     }
 
     public LexResult Lex()
     {
-        while (_position < _source.Length)
+        var text = _source.Text;
+        while (_position < text.Length)
         {
-            if (_atLineStart)
-            {
-                ScanIndentation();
-                if (_position >= _source.Length)
-                {
-                    break;
-                }
-            }
-
             var start = _position;
-            var current = Current;
+            var current = text[_position];
 
             if (current is ' ' or '\t')
             {
@@ -60,7 +71,7 @@ public sealed class VelaLexer
                 continue;
             }
 
-            if (char.IsDigit(current))
+            if (char.IsAsciiDigit(current))
             {
                 ScanNumber(start);
                 continue;
@@ -76,36 +87,28 @@ public sealed class VelaLexer
         }
 
         _tokens.Add(new SyntaxToken(TokenKind.EndOfFile, new TextSpan(_position, 0), string.Empty));
-        return new LexResult(_tokens, _diagnostics.Items.ToArray(), _trivia.ToArray());
+        return new LexResult(_tokens, _diagnostics.Items, _trivia);
     }
 
     private char Current => _source[_position];
 
     private char Peek(int offset) => _position + offset < _source.Length ? _source[_position + offset] : '\0';
 
-    private void ScanIndentation()
-    {
-        while (_position < _source.Length && (Current == ' ' || Current == '\t'))
-        {
-            _position++;
-        }
-
-        _atLineStart = false;
-    }
-
     private void ScanNewLine(int start)
     {
+        string text;
         if (Current == '\r' && Peek(1) == '\n')
         {
             _position += 2;
+            text = "\r\n";
         }
         else
         {
+            text = Current == '\r' ? "\r" : "\n";
             _position++;
         }
 
-        _tokens.Add(new SyntaxToken(TokenKind.NewLine, TextSpan.FromBounds(start, _position), _source.Text[start.._position]));
-        _atLineStart = true;
+        _tokens.Add(new SyntaxToken(TokenKind.NewLine, TextSpan.FromBounds(start, _position), text));
     }
 
     private void SkipComment(int start)
@@ -113,12 +116,8 @@ public sealed class VelaLexer
         if (Current == '#')
         {
             _position++;
-            while (_position < _source.Length && !IsLineBreakStart(Current))
-            {
-                _position++;
-            }
-
-            _trivia.Add(new SyntaxTrivia(SyntaxTriviaKind.LineComment, TextSpan.FromBounds(start, _position), _source.Text[start.._position]));
+            SkipToLineEnd();
+            _trivia.Add(new SyntaxTrivia(SyntaxTriviaKind.LineComment, TextSpan.FromBounds(start, _position), Slice(start)));
             return;
         }
 
@@ -126,15 +125,11 @@ public sealed class VelaLexer
         {
             var isDocumentation = Peek(2) == '/';
             _position += 2;
-            while (_position < _source.Length && !IsLineBreakStart(Current))
-            {
-                _position++;
-            }
-
+            SkipToLineEnd();
             _trivia.Add(new SyntaxTrivia(
                 isDocumentation ? SyntaxTriviaKind.DocumentationLineComment : SyntaxTriviaKind.LineComment,
                 TextSpan.FromBounds(start, _position),
-                _source.Text[start.._position]));
+                Slice(start)));
             return;
         }
 
@@ -169,7 +164,14 @@ public sealed class VelaLexer
         _trivia.Add(new SyntaxTrivia(
             documentationBlock ? SyntaxTriviaKind.DocumentationBlockComment : SyntaxTriviaKind.BlockComment,
             span,
-            _source.Text[start.._position]));
+            Slice(start)));
+    }
+
+    private void SkipToLineEnd()
+    {
+        var remaining = _source.Text.AsSpan(_position);
+        var lineBreak = remaining.IndexOfAny('\r', '\n');
+        _position = lineBreak < 0 ? _source.Length : _position + lineBreak;
     }
 
     private void ScanIdentifierOrKeyword(int start)
@@ -180,99 +182,126 @@ public sealed class VelaLexer
             _position++;
         }
 
-        var text = _source.Text[start.._position];
-        var kind = text switch
+        var spelling = _source.Text.AsSpan(start, _position - start);
+        var (kind, keywordText) = ClassifyWord(spelling);
+        string text;
+        if (kind != TokenKind.Identifier)
         {
-            "let" => TokenKind.LetKeyword,
-            "var" => TokenKind.VarKeyword,
-            "async" => TokenKind.AsyncKeyword,
-            "await" => TokenKind.AwaitKeyword,
-            "fn" => TokenKind.FnKeyword,
-            "record" => TokenKind.RecordKeyword,
-            "enum" => TokenKind.EnumKeyword,
-            "include" => TokenKind.IncludeKeyword,
-            "public" => TokenKind.PublicKeyword,
-            "ffi" => TokenKind.FfiKeyword,
-            "class" => TokenKind.ClassKeyword,
-            "struct" => TokenKind.StructKeyword,
-            "interface" => TokenKind.InterfaceKeyword,
-            "implements" => TokenKind.ImplementsKeyword,
-            "as" => TokenKind.AsKeyword,
-            "return" => TokenKind.ReturnKeyword,
-            "assert" => TokenKind.AssertKeyword,
-            "defer" => TokenKind.DeferKeyword,
-            "try" => TokenKind.TryKeyword,
-            "catch" => TokenKind.CatchKeyword,
-            "finally" => TokenKind.FinallyKeyword,
-            "if" => TokenKind.IfKeyword,
-            "else" => TokenKind.ElseKeyword,
-            "for" => TokenKind.ForKeyword,
-            "in" => TokenKind.InKeyword,
-            "while" => TokenKind.WhileKeyword,
-            "break" => TokenKind.BreakKeyword,
-            "continue" => TokenKind.ContinueKeyword,
-            "switch" => TokenKind.SwitchKeyword,
-            "match" => TokenKind.MatchKeyword,
-            "case" => TokenKind.CaseKeyword,
-            "default" => TokenKind.DefaultKeyword,
-            "true" => TokenKind.TrueKeyword,
-            "false" => TokenKind.FalseKeyword,
-            "nil" or "null" => TokenKind.NilKeyword,
-            _ => TokenKind.Identifier
-        };
+            text = keywordText!;
+        }
+        else if (!_nameLookup.TryGetValue(spelling, out text!))
+        {
+            // Identifiers repeat heavily across a file; every occurrence shares the first allocation.
+            text = spelling.ToString();
+            _names.Add(text, text);
+        }
 
         object? value = kind switch
         {
-            TokenKind.TrueKeyword => true,
-            TokenKind.FalseKeyword => false,
-            TokenKind.NilKeyword => null,
+            TokenKind.TrueKeyword => BoxedTrue,
+            TokenKind.FalseKeyword => BoxedFalse,
             _ => null
         };
 
         _tokens.Add(new SyntaxToken(kind, TextSpan.FromBounds(start, _position), text, value));
     }
 
+    private static (TokenKind Kind, string? Text) ClassifyWord(ReadOnlySpan<char> word) => word switch
+    {
+        "let" => (TokenKind.LetKeyword, "let"),
+        "var" => (TokenKind.VarKeyword, "var"),
+        "async" => (TokenKind.AsyncKeyword, "async"),
+        "await" => (TokenKind.AwaitKeyword, "await"),
+        "fn" => (TokenKind.FnKeyword, "fn"),
+        "record" => (TokenKind.RecordKeyword, "record"),
+        "enum" => (TokenKind.EnumKeyword, "enum"),
+        "include" => (TokenKind.IncludeKeyword, "include"),
+        "public" => (TokenKind.PublicKeyword, "public"),
+        "ffi" => (TokenKind.FfiKeyword, "ffi"),
+        "class" => (TokenKind.ClassKeyword, "class"),
+        "struct" => (TokenKind.StructKeyword, "struct"),
+        "interface" => (TokenKind.InterfaceKeyword, "interface"),
+        "implements" => (TokenKind.ImplementsKeyword, "implements"),
+        "as" => (TokenKind.AsKeyword, "as"),
+        "return" => (TokenKind.ReturnKeyword, "return"),
+        "assert" => (TokenKind.AssertKeyword, "assert"),
+        "defer" => (TokenKind.DeferKeyword, "defer"),
+        "try" => (TokenKind.TryKeyword, "try"),
+        "catch" => (TokenKind.CatchKeyword, "catch"),
+        "finally" => (TokenKind.FinallyKeyword, "finally"),
+        "if" => (TokenKind.IfKeyword, "if"),
+        "else" => (TokenKind.ElseKeyword, "else"),
+        "for" => (TokenKind.ForKeyword, "for"),
+        "in" => (TokenKind.InKeyword, "in"),
+        "while" => (TokenKind.WhileKeyword, "while"),
+        "break" => (TokenKind.BreakKeyword, "break"),
+        "continue" => (TokenKind.ContinueKeyword, "continue"),
+        "switch" => (TokenKind.SwitchKeyword, "switch"),
+        "match" => (TokenKind.MatchKeyword, "match"),
+        "case" => (TokenKind.CaseKeyword, "case"),
+        "default" => (TokenKind.DefaultKeyword, "default"),
+        "true" => (TokenKind.TrueKeyword, "true"),
+        "false" => (TokenKind.FalseKeyword, "false"),
+        "nil" => (TokenKind.NilKeyword, "nil"),
+        "null" => (TokenKind.NilKeyword, "null"),
+        _ => (TokenKind.Identifier, null)
+    };
+
     private void ScanNumber(int start)
     {
-        while (_position < _source.Length && char.IsDigit(Current))
+        while (_position < _source.Length && char.IsAsciiDigit(Current))
         {
             _position++;
         }
 
-        var isFloat = _position < _source.Length && Current == '.' && char.IsDigit(Peek(1));
+        var isFloat = _position < _source.Length && Current == '.' && char.IsAsciiDigit(Peek(1));
         if (isFloat)
         {
             _position++;
-            while (_position < _source.Length && char.IsDigit(Current))
+            while (_position < _source.Length && char.IsAsciiDigit(Current))
             {
                 _position++;
             }
         }
 
-        var text = _source.Text[start.._position];
+        var spelling = _source.Text.AsSpan(start, _position - start);
+        var span = TextSpan.FromBounds(start, _position);
         if (isFloat)
         {
-            if (!double.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var floatingValue))
+            if (!double.TryParse(spelling, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var floatingValue))
             {
-                _diagnostics.ReportError("L006", TextSpan.FromBounds(start, _position), "Floating-point literal is outside the supported range.");
+                _diagnostics.ReportError("L006", span, "Floating-point literal is outside the supported range.");
             }
 
-            _tokens.Add(new SyntaxToken(TokenKind.FloatLiteral, TextSpan.FromBounds(start, _position), text, floatingValue));
+            _tokens.Add(new SyntaxToken(TokenKind.FloatLiteral, span, spelling.ToString(), floatingValue));
             return;
         }
 
-        if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var integerValue))
+        if (!long.TryParse(spelling, NumberStyles.None, CultureInfo.InvariantCulture, out var integerValue))
         {
-            _diagnostics.ReportError("L007", TextSpan.FromBounds(start, _position), "Integer literal is outside the supported range.");
+            _diagnostics.ReportError("L007", span, "Integer literal is outside the supported range.");
         }
 
-        _tokens.Add(new SyntaxToken(TokenKind.IntegerLiteral, TextSpan.FromBounds(start, _position), text, integerValue));
+        _tokens.Add(new SyntaxToken(TokenKind.IntegerLiteral, span, spelling.ToString(), BoxInteger(integerValue)));
     }
 
     private void ScanString(int start)
     {
-        var builder = new StringBuilder();
         _position++;
+        var contentStart = _position;
+
+        // Fast path: most literals have no escapes, so the value is one slice of the source.
+        var terminator = _source.Text.AsSpan(contentStart).IndexOfAny(StringTerminators);
+        if (terminator >= 0 && _source[contentStart + terminator] == '"')
+        {
+            var value = _source.Text.Substring(contentStart, terminator);
+            _position = contentStart + terminator + 1;
+            _tokens.Add(new SyntaxToken(TokenKind.StringLiteral, TextSpan.FromBounds(start, _position), Slice(start), value));
+            return;
+        }
+
+        var builder = _escapeBuilder ??= new StringBuilder();
+        builder.Clear();
         var terminated = false;
 
         while (_position < _source.Length && !IsLineBreakStart(Current))
@@ -320,7 +349,7 @@ public sealed class VelaLexer
                 "Close the string with a double quote before the end of the line.");
         }
 
-        _tokens.Add(new SyntaxToken(TokenKind.StringLiteral, TextSpan.FromBounds(start, _position), _source.Text[start.._position], builder.ToString()));
+        _tokens.Add(new SyntaxToken(TokenKind.StringLiteral, TextSpan.FromBounds(start, _position), Slice(start), builder.ToString()));
     }
 
     private char ReportInvalidEscape(int start, char escaped)
@@ -335,48 +364,69 @@ public sealed class VelaLexer
 
     private void ScanPunctuation(int start)
     {
-        var (kind, width) = Current switch
+        var (kind, text) = Current switch
         {
-            '+' => (TokenKind.Plus, 1),
-            '-' when Peek(1) == '>' => (TokenKind.Arrow, 2),
-            '-' => (TokenKind.Minus, 1),
-            '*' => (TokenKind.Star, 1),
-            '/' => (TokenKind.Slash, 1),
-            '=' when Peek(1) == '=' => (TokenKind.EqualsEquals, 2),
-            '=' => (TokenKind.Equals, 1),
-            '!' when Peek(1) == '=' => (TokenKind.BangEquals, 2),
-            '<' when Peek(1) == '=' => (TokenKind.LessOrEqual, 2),
-            '<' => (TokenKind.Less, 1),
-            '>' when Peek(1) == '=' => (TokenKind.GreaterOrEqual, 2),
-            '>' => (TokenKind.Greater, 1),
-            ':' => (TokenKind.Colon, 1),
-            ',' => (TokenKind.Comma, 1),
-            ';' => (TokenKind.Semicolon, 1),
-            '.' => (TokenKind.Dot, 1),
-            '?' => (TokenKind.Question, 1),
-            '@' => (TokenKind.At, 1),
-            '(' => (TokenKind.LeftParen, 1),
-            ')' => (TokenKind.RightParen, 1),
-            '[' => (TokenKind.LeftBracket, 1),
-            ']' => (TokenKind.RightBracket, 1),
-            '{' => (TokenKind.LeftBrace, 1),
-            '}' => (TokenKind.RightBrace, 1),
-            _ => (TokenKind.BadToken, 1)
+            '+' => (TokenKind.Plus, "+"),
+            '-' when Peek(1) == '>' => (TokenKind.Arrow, "->"),
+            '-' => (TokenKind.Minus, "-"),
+            '*' => (TokenKind.Star, "*"),
+            '/' => (TokenKind.Slash, "/"),
+            '=' when Peek(1) == '=' => (TokenKind.EqualsEquals, "=="),
+            '=' => (TokenKind.Equals, "="),
+            '!' when Peek(1) == '=' => (TokenKind.BangEquals, "!="),
+            '<' when Peek(1) == '=' => (TokenKind.LessOrEqual, "<="),
+            '<' => (TokenKind.Less, "<"),
+            '>' when Peek(1) == '=' => (TokenKind.GreaterOrEqual, ">="),
+            '>' => (TokenKind.Greater, ">"),
+            ':' => (TokenKind.Colon, ":"),
+            ',' => (TokenKind.Comma, ","),
+            ';' => (TokenKind.Semicolon, ";"),
+            '.' => (TokenKind.Dot, "."),
+            '?' => (TokenKind.Question, "?"),
+            '@' => (TokenKind.At, "@"),
+            '(' => (TokenKind.LeftParen, "("),
+            ')' => (TokenKind.RightParen, ")"),
+            '[' => (TokenKind.LeftBracket, "["),
+            ']' => (TokenKind.RightBracket, "]"),
+            '{' => (TokenKind.LeftBrace, "{"),
+            '}' => (TokenKind.RightBrace, "}"),
+            _ => (TokenKind.BadToken, null)
         };
 
-        _position += width;
-        var span = TextSpan.FromBounds(start, _position);
-        var text = _source.Text[start.._position];
         if (kind == TokenKind.BadToken)
         {
-            _diagnostics.ReportError("L001", span, $"Unexpected character '{text}'.");
+            // Keep a surrogate pair together so the diagnostic shows the real character.
+            _position += char.IsHighSurrogate(Current) && char.IsLowSurrogate(Peek(1)) ? 2 : 1;
+            text = Slice(start);
+            _diagnostics.ReportError("L001", TextSpan.FromBounds(start, _position), $"Unexpected character '{text}'.");
+        }
+        else
+        {
+            _position += text!.Length;
         }
 
-        _tokens.Add(new SyntaxToken(kind, span, text));
+        _tokens.Add(new SyntaxToken(kind, TextSpan.FromBounds(start, _position), text));
     }
+
+    private string Slice(int start) => _source.Text.Substring(start, _position - start);
 
     private bool StartsComment() => Current == '#'
         || (Current == '/' && Peek(1) is '/' or '*');
 
     private static bool IsLineBreakStart(char character) => character is '\r' or '\n';
+
+    private static object BoxInteger(long value) => value is >= 0 and < SmallIntegerCacheSize
+        ? SmallIntegers[value]
+        : value;
+
+    private static object[] CreateSmallIntegers()
+    {
+        var values = new object[SmallIntegerCacheSize];
+        for (var index = 0; index < values.Length; index++)
+        {
+            values[index] = (long)index;
+        }
+
+        return values;
+    }
 }
