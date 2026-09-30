@@ -185,14 +185,7 @@ public sealed class VelaRegistryCredentialStore
             .OrderBy(static entry => entry.Source, StringComparer.Ordinal)
             .ToArray();
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var content = JsonSerializer.Serialize(
-            new VelaRegistryCredentialsDocument(1, entries),
-            VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument) + Environment.NewLine;
-        File.WriteAllText(_path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(_path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+        Write(new VelaRegistryCredentialsDocument(1, entries));
     }
 
     /// <summary>Looks up the stored API key for <paramref name="source"/>.</summary>
@@ -221,10 +214,7 @@ public sealed class VelaRegistryCredentialStore
             return false;
         }
 
-        var content = JsonSerializer.Serialize(
-            new VelaRegistryCredentialsDocument(1, remaining),
-            VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument) + Environment.NewLine;
-        File.WriteAllText(_path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        Write(new VelaRegistryCredentialsDocument(1, remaining));
         return true;
     }
 
@@ -249,6 +239,41 @@ public sealed class VelaRegistryCredentialStore
         catch (JsonException)
         {
             throw new VelaRegistryException($"Credential file '{_path}' is corrupted. Delete it and run 'vela package login' again.");
+        }
+    }
+
+    private void Write(VelaRegistryCredentialsDocument document)
+    {
+        var content = JsonSerializer.Serialize(document, VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument)
+            + Environment.NewLine;
+        var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        if (OperatingSystem.IsWindows())
+        {
+            File.WriteAllText(_path, content, encoding);
+            return;
+        }
+
+        // Create the replacement owner-only from the first byte (a chmod after writing leaves a window where
+        // other users can read the keys), then swap it in atomically.
+        var tempPath = $"{_path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+            };
+            using (var stream = new FileStream(tempPath, options))
+            {
+                stream.Write(encoding.GetBytes(content));
+            }
+
+            File.Move(tempPath, _path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(tempPath);
         }
     }
 }

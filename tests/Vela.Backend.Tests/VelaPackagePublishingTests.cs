@@ -106,6 +106,31 @@ public sealed class VelaPackagePublishingTests
     }
 
     [Fact]
+    public void CredentialStoreWritesOwnerOnlyFileWithoutLeftovers()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"vela-credentials-{Guid.NewGuid():N}");
+        var path = Path.Combine(directory, "credentials.json");
+        try
+        {
+            var store = new VelaRegistryCredentialStore(path);
+            store.Save("https://packages.vela.dev/v3/index.json", "first-key");
+            store.Save("https://other.example/v3/index.json", "other-key");
+            Assert.True(store.Remove("https://other.example/v3/index.json"));
+
+            Assert.Equal([path], Directory.GetFiles(directory));
+            Assert.Equal("first-key", store.Find("https://packages.vela.dev/v3/index.json"));
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ResolvePublishEndpointReadsServiceIndexAndPassesThroughDirectUrls()
     {
         var handler = new StubHttpHandler(request => request.Method == HttpMethod.Get

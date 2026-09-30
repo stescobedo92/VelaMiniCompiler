@@ -4,6 +4,7 @@ using System.Text.Json;
 
 namespace Vela.Packages.Tuf;
 
+/// <summary>OLPC / securesystemslib canonical JSON: sorted keys, no whitespace, integer numbers, raw UTF-8 strings.</summary>
 internal static class TufCanonicalJson
 {
     public static byte[] EncodeSignedPortion(ReadOnlySpan<byte> metadataJson)
@@ -14,8 +15,22 @@ internal static class TufCanonicalJson
             throw new TufVerificationException("TUF metadata is missing the signed portion.");
         }
 
+        return Encode(signed);
+    }
+
+    public static byte[] Encode(JsonElement element)
+    {
         using var stream = new MemoryStream();
-        WriteElement(stream, signed);
+        try
+        {
+            WriteElement(stream, element);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // System.Text.Json refuses to materialize names or strings that contain unpaired surrogates.
+            throw new TufVerificationException("TUF metadata contains a string that is not valid Unicode.", ex);
+        }
+
         return stream.ToArray();
     }
 
@@ -99,55 +114,12 @@ internal static class TufCanonicalJson
 
     private static void WriteString(Stream stream, string value)
     {
+        // Canonical JSON escapes only '"' and '\'; everything else, control characters included, is raw UTF-8.
+        var escaped = value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal);
         stream.WriteByte((byte)'"');
-        foreach (var ch in value)
-        {
-            switch (ch)
-            {
-                case '"':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'"');
-                    break;
-                case '\\':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'\\');
-                    break;
-                case '\b':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'b');
-                    break;
-                case '\f':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'f');
-                    break;
-                case '\n':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'n');
-                    break;
-                case '\r':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'r');
-                    break;
-                case '\t':
-                    stream.WriteByte((byte)'\\');
-                    stream.WriteByte((byte)'t');
-                    break;
-                default:
-                    if (ch < 0x20)
-                    {
-                        stream.WriteByte((byte)'\\');
-                        stream.WriteByte((byte)'u');
-                        stream.Write(Encoding.UTF8.GetBytes(((int)ch).ToString("x4", CultureInfo.InvariantCulture)));
-                    }
-                    else
-                    {
-                        stream.WriteByte((byte)ch);
-                    }
-
-                    break;
-            }
-        }
-
+        stream.Write(Encoding.UTF8.GetBytes(escaped));
         stream.WriteByte((byte)'"');
     }
 

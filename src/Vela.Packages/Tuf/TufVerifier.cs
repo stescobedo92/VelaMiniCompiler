@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Vela.Packages.Tuf;
 
@@ -9,39 +9,44 @@ public static class TufVerifier
 {
     private const string ExpectedKeyType = "ecdsa-sha2-nistp256";
 
+    private static readonly JsonDocumentOptions EnvelopeOptions = new() { AllowDuplicateProperties = false };
+
     /// <summary>Validates <paramref name="targetsJson"/> against <paramref name="rootJson"/> and returns the target map.</summary>
     public static IReadOnlyDictionary<string, TufTargetFile> VerifyTargets(string rootJson, string targetsJson)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootJson);
         ArgumentException.ThrowIfNullOrWhiteSpace(targetsJson);
 
-        var rootBytes = Encoding.UTF8.GetBytes(rootJson);
-        var targetsBytes = Encoding.UTF8.GetBytes(targetsJson);
-        var root = JsonSerializer.Deserialize(rootBytes, TufJsonContext.Default.TufRootMetadata)
-            ?? throw new TufVerificationException("Root metadata is empty.");
-        var targets = JsonSerializer.Deserialize(targetsBytes, TufJsonContext.Default.TufTargetsMetadata)
-            ?? throw new TufVerificationException("Targets metadata is empty.");
+        using var rootDocument = ParseEnvelope(rootJson);
+        using var targetsDocument = ParseEnvelope(targetsJson);
 
+        // Only the exact "signed" element whose canonical bytes are verified is ever deserialized, so
+        // unsigned sibling members (for example a case-variant "Signed") cannot reach the result.
+        var rootSigned = GetSignedElement(rootDocument);
+        var root = Deserialize(rootSigned, TufJsonContext.Default.TufRootSigned, "Root");
         ValidateSignedEnvelope(
-            root.Signatures,
-            rootBytes,
+            ReadSignatures(rootDocument),
+            rootSigned,
             "root",
-            root.SignedPayload.Roles,
-            root.SignedPayload.Keys);
-        ValidateSignedEnvelope(
-            targets.Signatures,
-            targetsBytes,
-            "targets",
-            root.SignedPayload.Roles,
-            root.SignedPayload.Keys,
-            roleName: "targets");
+            root.Roles,
+            root.Keys);
 
-        if (targets.SignedPayload.Targets.Count == 0)
+        var targetsSigned = GetSignedElement(targetsDocument);
+        ValidateSignedEnvelope(
+            ReadSignatures(targetsDocument),
+            targetsSigned,
+            "targets",
+            root.Roles,
+            root.Keys,
+            roleName: "targets");
+        var targets = Deserialize(targetsSigned, TufJsonContext.Default.TufTargetsSigned, "Targets");
+
+        if (targets.Targets.Count == 0)
         {
             throw new TufVerificationException("Targets metadata does not contain any targets.");
         }
 
-        return targets.SignedPayload.Targets;
+        return targets.Targets;
     }
 
     /// <summary>Computes the lowercase hex SHA-256 digest of a file.</summary>
@@ -81,20 +86,59 @@ public static class TufVerifier
         }
     }
 
+    private static JsonDocument ParseEnvelope(string json)
+    {
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json, EnvelopeOptions);
+        }
+        catch (JsonException ex)
+        {
+            throw new TufVerificationException("TUF metadata is not valid JSON or contains duplicate members.", ex);
+        }
+
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            document.Dispose();
+            throw new TufVerificationException("TUF metadata must be a JSON object.");
+        }
+
+        return document;
+    }
+
+    private static JsonElement GetSignedElement(JsonDocument document) =>
+        document.RootElement.TryGetProperty("signed", out var signed) && signed.ValueKind == JsonValueKind.Object
+            ? signed
+            : throw new TufVerificationException("TUF metadata is missing the signed portion.");
+
+    private static IReadOnlyList<TufSignature> ReadSignatures(JsonDocument document) =>
+        document.RootElement.TryGetProperty("signatures", out var signatures)
+            ? Deserialize(signatures, TufJsonContext.Default.IReadOnlyListTufSignature, "Signature")
+            : throw new TufVerificationException("TUF metadata is missing signatures.");
+
+    private static T Deserialize<T>(JsonElement element, JsonTypeInfo<T> typeInfo, string description)
+        where T : class
+    {
+        try
+        {
+            return element.Deserialize(typeInfo)
+                ?? throw new TufVerificationException($"{description} metadata is empty.");
+        }
+        catch (JsonException ex)
+        {
+            throw new TufVerificationException($"{description} metadata is malformed.", ex);
+        }
+    }
+
     private static void ValidateSignedEnvelope(
         IReadOnlyList<TufSignature> signatures,
-        ReadOnlySpan<byte> metadataJson,
+        JsonElement signed,
         string expectedType,
         IReadOnlyDictionary<string, TufRoleDefinition> roles,
         IReadOnlyDictionary<string, TufPublicKey> keys,
         string? roleName = null)
     {
-        using var document = JsonDocument.Parse(metadataJson.ToArray());
-        if (!document.RootElement.TryGetProperty("signed", out var signed))
-        {
-            throw new TufVerificationException("TUF metadata is missing the signed portion.");
-        }
-
         var type = signed.TryGetProperty("_type", out var typeElement) && typeElement.ValueKind == JsonValueKind.String
             ? typeElement.GetString()
             : null;
@@ -126,7 +170,7 @@ public static class TufVerifier
             throw new TufVerificationException($"Role '{roleName}' has an invalid signature threshold.");
         }
 
-        var canonical = TufCanonicalJson.EncodeSignedPortion(metadataJson);
+        var canonical = TufCanonicalJson.Encode(signed);
         var validSignatures = 0;
         var seenKeyIds = new HashSet<string>(StringComparer.Ordinal);
 

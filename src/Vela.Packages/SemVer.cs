@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -34,21 +35,13 @@ public sealed partial class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     public static SemVer Parse(string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
-        var core = text.Split('+', 2)[0].Split('-', 2)[0];
-        var match = Pattern.Match(core);
-        if (!match.Success)
-        {
-            throw new FormatException($"Version '{text}' is not a valid SemVer major.minor.patch value.");
-        }
-
-        return new SemVer(
-            int.Parse(match.Groups["major"].Value, CultureInfo.InvariantCulture),
-            int.Parse(match.Groups["minor"].Value, CultureInfo.InvariantCulture),
-            int.Parse(match.Groups["patch"].Value, CultureInfo.InvariantCulture));
+        return TryParse(text, out var version)
+            ? version
+            : throw new FormatException($"Version '{text}' is not a valid SemVer major.minor.patch value.");
     }
 
-    /// <summary>Tries to parse a version string.</summary>
-    public static bool TryParse(string text, out SemVer? version)
+    /// <summary>Tries to parse a version string; never throws, including for components that overflow <see cref="int"/>.</summary>
+    public static bool TryParse(string text, [NotNullWhen(true)] out SemVer? version)
     {
         version = null;
         if (string.IsNullOrWhiteSpace(text))
@@ -56,15 +49,18 @@ public sealed partial class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             return false;
         }
 
-        try
-        {
-            version = Parse(text);
-            return true;
-        }
-        catch (FormatException)
+        var core = text.Split('+', 2)[0].Split('-', 2)[0];
+        var match = Pattern.Match(core);
+        if (!match.Success
+            || !TryParseComponent(match.Groups["major"].Value, out var major)
+            || !TryParseComponent(match.Groups["minor"].Value, out var minor)
+            || !TryParseComponent(match.Groups["patch"].Value, out var patch))
         {
             return false;
         }
+
+        version = new SemVer(major, minor, patch);
+        return true;
     }
 
     /// <summary>Returns whether <paramref name="version"/> satisfies <paramref name="range"/>.</summary>
@@ -262,6 +258,9 @@ public sealed partial class SemVer : IComparable<SemVer>, IEquatable<SemVer>
 
         return version.Equals(Parse(clause));
     }
+
+    private static bool TryParseComponent(string digits, out int value) =>
+        int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 
     [GeneratedRegex(@"^(?<major>0|[1-9]\d*)\.(?<minor>0|[1-9]\d*)\.(?<patch>0|[1-9]\d*)$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
     private static partial Regex SemVerRegex();

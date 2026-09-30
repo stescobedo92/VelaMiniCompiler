@@ -66,7 +66,7 @@ public sealed class VelaRestoreClient : IDisposable
         return registryUri.Scheme switch
         {
             "file" => await RestoreFromFileRegistryAsync(packageName, versionRange, registryUri, cancellationToken).ConfigureAwait(false),
-            "http" or "https" => await RestoreFromHttpRegistryAsync(packageName, versionRange, registryUri, cancellationToken).ConfigureAwait(false),
+            "http" or "https" => await RestoreFromHttpRegistryAsync(packageName, versionRange, WithTrailingSlash(registryUri), cancellationToken).ConfigureAwait(false),
             _ => throw new VelaRegistryRestoreException($"Registry scheme '{registryUri.Scheme}' is not supported.")
         };
     }
@@ -79,6 +79,13 @@ public sealed class VelaRestoreClient : IDisposable
             _http.Dispose();
         }
     }
+
+    // Relative references replace the base's last segment unless it ends in '/', so "https://host/vela"
+    // would otherwise send package and TUF requests to the host root instead of "/vela/".
+    private static Uri WithTrailingSlash(Uri registryUri) =>
+        registryUri.AbsolutePath.EndsWith('/')
+            ? registryUri
+            : new Uri(registryUri.GetLeftPart(UriPartial.Path) + "/", UriKind.Absolute);
 
     private async Task<VelaRestoredPackage> RestoreFromFileRegistryAsync(
         string packageName,

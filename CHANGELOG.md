@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### Performance
+- Checked arithmetic (`VelaNumeric`) no longer allocates a closure and delegate per
+  operator: overflow is detected with branch checks and non-inlined throw helpers,
+  so generated `+ - * /` calls inline. Runtime benchmark: 48 ms / 544 MB → 2 ms /
+  0 MB per million iterations; numeric conversions no longer allocate.
+- Runtime collections expose value-type enumerators (`VelaVector`, `VelaArray`,
+  `VelaHashSet`, `VelaQueue`, `VelaStack`, `VelaSortedSet`, `VelaLinkedList`,
+  `RingBuffer`, `VelaDeque`), so generated `for` loops no longer box an enumerator.
+- Parser documentation lookup is O(log n) per declaration instead of sorting every
+  comment for every statement: a 24k-line file now parses in ~41 ms instead of ~2.6 s.
+- The emitter folds Int constant expressions (`60 * 60 * 24`, `-3`) and widens Int
+  constants to `Long`/`Double`/`Decimal` literals without runtime conversion calls.
+  Expressions that would overflow or divide by zero keep their runtime check.
+- `VelaHandleTable` grows geometrically (issuing n handles was O(n²)).
+
+### Fixed
+- Runtime arithmetic errors report the column of the failing operator instead of
+  the start of the whole expression.
+- `-2147483648` is accepted as an Int literal, and negative constants are valid
+  `switch`/`match` case values.
+- `Option`/`Result` implement value equality, so `==` and hash-set/map keys work;
+  comparing an `Option` with `nil` tests for emptiness.
+- Releasing a stale ABI task handle no longer cancels the live task that reused its
+  slot; a throwing `Dispose` no longer corrupts `VelaHandleTable`, and table disposal
+  disposes every value.
+- `vela build --output` removes only stale debug files of the artifacts it
+  publishes instead of every `*.pdb`/`*.xml`/`*.dbg` in the output directory.
+- Invalid command-line options report `VEL9000` instead of crashing, and a temporary
+  directory cleanup failure no longer replaces a program's exit code.
+- Parser diagnostics describe tokens as written in source (`Expected '{', found 'if'`).
+
+### Security
+- TUF verification deserializes only the exact `signed` element it verified and
+  rejects duplicate members; an appended case-variant `"Signed"` member could
+  previously override signed target hashes.
+- TUF canonical JSON writes strings as raw UTF-8 (escaping only `"` and `\`, as in
+  securesystemslib); non-ASCII characters were truncated to one byte, so distinct
+  paths shared a signature. Metadata signed with escaped control characters must be
+  re-signed.
+- `SemVer.TryParse` never throws (an overflowing version directory aborted restores),
+  HTTP registries with a base path no longer resolve requests against the host root,
+  and registry credentials are created owner-only (0600) before any key is written.
+
 ## 0.3.1 — 2026-07-19
 
 ### Added
