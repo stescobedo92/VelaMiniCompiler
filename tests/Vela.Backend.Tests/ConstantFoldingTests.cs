@@ -1,0 +1,72 @@
+using Vela.Backend;
+using Vela.Core.Source;
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+public sealed class ConstantFoldingTests
+{
+    [Theory]
+    [InlineData("let value: Int = 2 * 3 + -4;", "int value = 2;")]
+    [InlineData("let value: Int = (10 - 4) / 3;", "int value = 2;")]
+    [InlineData("let value: Int = -(7);", "int value = (-7);")]
+    [InlineData("let value: Int = -2147483648;", "int value = (-2147483648);")]
+    [InlineData("let value: Long = 60 * 60 * 24;", "long value = 86400L;")]
+    [InlineData("let value: Double = -3;", "double value = (-3d);")]
+    [InlineData("let value: Decimal = 5;", "decimal value = 5m;")]
+    public void IntConstantExpressionsAreEvaluatedAtCompileTime(string statement, string expectedDeclaration)
+    {
+        var generated = CompileMain(statement);
+
+        Assert.Contains(expectedDeclaration, generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("VelaNumeric", generated, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("let value: Int = 2147483647 + 1;", "VelaNumeric.Add(2147483647, 1,")]
+    [InlineData("let value: Int = 1 / 0;", "VelaNumeric.Divide(1, 0,")]
+    [InlineData("let value: Int = -2147483648 / -1;", "VelaNumeric.Divide((-2147483648), (-1),")]
+    [InlineData("let value: Float = 16777217;", "VelaNumeric.ToFloat(16777217,")]
+    public void FailingOrInexactConstantsKeepTheirRuntimeCheck(string statement, string expectedCall)
+    {
+        var generated = CompileMain(statement);
+
+        Assert.Contains(expectedCall, generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ArithmeticFailuresReportTheOperatorLocation()
+    {
+        var generated = CompileMain("let a: Int = 5;\n    let value: Int = a * 60 * 24;");
+
+        Assert.Contains("VelaNumeric.Multiply(VelaNumeric.Multiply(a, 60, \"folding.vela:3:24\"), 24, \"folding.vela:3:29\")", generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NegativeIntegerConstantsAreValidSwitchAndMatchCases()
+    {
+        var generated = CompileMain("""
+            let code: Int = -1;
+                switch code {
+                    case -1 { print("switch"); }
+                    default { print("other"); }
+                }
+                match code {
+                    case -1 { print("match"); }
+                    default { print("other"); }
+                }
+            """);
+
+        Assert.Contains("== (-1)", generated, StringComparison.Ordinal);
+    }
+
+    private static string CompileMain(string statements)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText(
+            $"fn main() -> Int {{\n    {statements}\n    return 0;\n}}",
+            "folding.vela"));
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        return compilation.GeneratedSource!;
+    }
+}

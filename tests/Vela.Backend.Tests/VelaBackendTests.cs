@@ -44,6 +44,71 @@ public sealed class VelaBackendTests
     }
 
     [Fact]
+    public async Task FoldedConstantsOptionEqualityAndValueEnumeratorsRun()
+    {
+        var compilation = Compile("""
+            include vela.core;
+
+            fn classify(code: Int) -> Text {
+                switch code {
+                    case -1 { return "negative-one"; }
+                    default { return "other"; }
+                }
+            }
+
+            fn main() -> Int {
+                print(2 * 3 + -4);
+                print(-2147483648);
+                let day: Long = 60 * 60 * 24;
+                print(day);
+                print(classify(-1));
+
+                let first: Int? = some<Int>(7);
+                let empty: Int? = nil;
+                print(first == some<Int>(7));
+                print(first != some<Int>(8));
+                print(empty == nil);
+                print(first == nil);
+
+                var seen = HashSet<Option<Int>>();
+                print(seen.add(some<Int>(1)));
+                print(seen.add(some<Int>(1)));
+
+                var values = List<Int>();
+                values.append(40);
+                values.append(2);
+                var total: Int = 0;
+                for value in values {
+                    total = total + value;
+                }
+                print(total);
+                return 0;
+            }
+            """, "optimizations.vela");
+
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
+
+        var outputDirectory = CreateTemporaryDirectory();
+        try
+        {
+            var project = new VelaBuildService(GetRuntimeProjectPath()).WriteSourceProject(
+                compilation,
+                new BuildOptions("OptimizationProgram", outputDirectory, Mode: ExecutableMode.FrameworkDependent));
+            var result = await VelaBuildService.RunGeneratedProjectAsync(project);
+
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+            var lines = result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(
+                ["2", "-2147483648", "86400", "negative-one", "True", "True", "True", "False", "True", "False", "42"],
+                lines);
+        }
+        finally
+        {
+            DeleteTemporaryDirectory(outputDirectory);
+        }
+    }
+
+    [Fact]
     public async Task CompileObjectNumericAndSafetyFeaturesRuns()
     {
         var compilation = Compile("""

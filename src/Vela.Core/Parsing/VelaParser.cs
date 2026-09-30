@@ -10,7 +10,7 @@ public sealed class VelaParser
 {
     private readonly SourceText _source;
     private readonly IReadOnlyList<SyntaxToken> _tokens;
-    private readonly IReadOnlyList<SyntaxTrivia> _trivia;
+    private readonly SyntaxTrivia[] _documentation;
     private readonly DiagnosticBag _diagnostics = new();
     private readonly HashSet<int> _usedDocumentation = [];
     private int _position;
@@ -21,7 +21,8 @@ public sealed class VelaParser
         _source = source;
         var lexResult = new VelaLexer(source).Lex();
         _tokens = lexResult.Tokens;
-        _trivia = lexResult.Trivia;
+        // The lexer records trivia in source order, so this array is sorted by span and can be binary searched.
+        _documentation = lexResult.Trivia.Where(static trivia => trivia.IsDocumentation).ToArray();
         _diagnostics.AddRange(lexResult.Diagnostics);
     }
 
@@ -1297,7 +1298,7 @@ public sealed class VelaParser
         _diagnostics.ReportError(
             "P004",
             Current.Span,
-            $"Expected an expression, found '{Current.Kind}'.",
+            $"Expected an expression, found {GetDisplayText(Current.Kind)}.",
             "Use a literal, variable name, list, call, or parenthesized expression.");
         var unexpected = Current.Kind == TokenKind.EndOfFile ? SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start) : NextToken();
         return new LiteralExpressionSyntax(unexpected);
@@ -1371,42 +1372,48 @@ public sealed class VelaParser
         SkipNewLines();
     }
 
+    /// <summary>
+    /// Finds the contiguous documentation comments that end immediately before <paramref name="declarationStart"/>.
+    /// Runs in O(log n) per lookup; the parser calls this for every statement and member.
+    /// </summary>
     private DocumentationCommentSyntax? FindDocumentation(int declarationStart)
     {
-        var candidates = _trivia
-            .Where(trivia => trivia.IsDocumentation && trivia.Span.End <= declarationStart)
-            .OrderBy(trivia => trivia.Span.Start)
-            .ToArray();
-        if (candidates.Length == 0)
+        var last = FindLastDocumentationEndingAtOrBefore(declarationStart);
+        if (last < 0 || !ContainsOnlyWhitespace(_documentation[last].Span.End, declarationStart))
         {
             return null;
         }
 
-        var last = candidates[^1];
-        if (!ContainsOnlyWhitespace(last.Span.End, declarationStart))
+        var first = last;
+        while (first > 0 && ContainsOnlyWhitespace(_documentation[first - 1].Span.End, _documentation[first].Span.Start))
         {
-            return null;
+            first--;
         }
 
-        var comments = new List<SyntaxTrivia> { last };
-        var groupStart = last.Span.Start;
-        for (var index = candidates.Length - 2; index >= 0; index--)
-        {
-            var candidate = candidates[index];
-            if (!ContainsOnlyWhitespace(candidate.Span.End, groupStart))
-            {
-                break;
-            }
-
-            comments.Add(candidate);
-            groupStart = candidate.Span.Start;
-        }
-
-        comments.Reverse();
-        return new DocumentationCommentSyntax(comments);
+        return new DocumentationCommentSyntax(_documentation[first..(last + 1)]);
     }
 
-    private bool ContainsOnlyWhitespace(int start, int end) => _source.Text[start..end].All(char.IsWhiteSpace);
+    private int FindLastDocumentationEndingAtOrBefore(int position)
+    {
+        var low = 0;
+        var high = _documentation.Length - 1;
+        while (low <= high)
+        {
+            var middle = low + ((high - low) / 2);
+            if (_documentation[middle].Span.End <= position)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return high;
+    }
+
+    private bool ContainsOnlyWhitespace(int start, int end) => _source.Text.AsSpan(start, end - start).IsWhiteSpace();
 
     private void UseDocumentation(DocumentationCommentSyntax? documentation)
     {
@@ -1423,7 +1430,7 @@ public sealed class VelaParser
 
     private void ReportOrphanDocumentation()
     {
-        foreach (var comment in _trivia.Where(trivia => trivia.IsDocumentation && !_usedDocumentation.Contains(trivia.Span.Start)))
+        foreach (var comment in _documentation.Where(trivia => !_usedDocumentation.Contains(trivia.Span.Start)))
         {
             _diagnostics.ReportWarning(
                 "DOC001",
@@ -1485,8 +1492,8 @@ public sealed class VelaParser
         _diagnostics.ReportError(
             "P001",
             Current.Span,
-            $"Expected '{expectedKind}', found '{Current.Kind}'.",
-            $"Insert '{GetDisplayText(expectedKind)}' here.");
+            $"Expected {GetDisplayText(expectedKind)}, found {GetDisplayText(Current.Kind)}.",
+            $"Insert {GetDisplayText(expectedKind)} here.");
         return SyntaxToken.Missing(expectedKind, Current.Span.Start);
     }
 
@@ -1520,14 +1527,41 @@ public sealed class VelaParser
         _ => 0
     };
 
+    /// <summary>Describes a token kind the way it is written in Vela source, for user-facing diagnostics.</summary>
     private static string GetDisplayText(TokenKind kind) => kind switch
     {
         TokenKind.NewLine => "a new line",
+        TokenKind.EndOfFile => "the end of the file",
+        TokenKind.Identifier => "an identifier",
+        TokenKind.IntegerLiteral => "an integer literal",
+        TokenKind.FloatLiteral => "a floating-point literal",
+        TokenKind.StringLiteral => "a string literal",
+        TokenKind.BadToken => "an invalid character",
+        TokenKind.Plus => "'+'",
+        TokenKind.Minus => "'-'",
+        TokenKind.Star => "'*'",
+        TokenKind.Slash => "'/'",
+        TokenKind.Equals => "'='",
+        TokenKind.EqualsEquals => "'=='",
+        TokenKind.BangEquals => "'!='",
+        TokenKind.Less => "'<'",
+        TokenKind.LessOrEqual => "'<='",
+        TokenKind.Greater => "'>'",
+        TokenKind.GreaterOrEqual => "'>='",
+        TokenKind.Arrow => "'->'",
+        TokenKind.Colon => "':'",
+        TokenKind.Comma => "','",
         TokenKind.Semicolon => "';'",
+        TokenKind.Dot => "'.'",
+        TokenKind.Question => "'?'",
+        TokenKind.At => "'@'",
+        TokenKind.LeftParen => "'('",
+        TokenKind.RightParen => "')'",
+        TokenKind.LeftBracket => "'['",
+        TokenKind.RightBracket => "']'",
         TokenKind.LeftBrace => "'{'",
         TokenKind.RightBrace => "'}'",
-        TokenKind.Identifier => "an identifier",
-        TokenKind.EndOfFile => "the end of the file",
-        _ => kind.ToString()
+        // Every keyword kind is named after its lowercase spelling, e.g. IfKeyword -> 'if'.
+        _ => $"'{kind.ToString()[..^"Keyword".Length].ToLowerInvariant()}'"
     };
 }

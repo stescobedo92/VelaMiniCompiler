@@ -511,7 +511,7 @@ internal sealed partial class CSharpEmitter
         foreach (var switchCase in selection.Cases)
         {
             var value = EmitExpression(switchCase.Value, scope);
-            if (!isEnum && switchCase.Value is not LiteralExpressionSyntax)
+            if (!isEnum && switchCase.Value is not LiteralExpressionSyntax && value.IntConstant is null)
             {
                 Report("VEL3006", switchCase.Value.Span, "Switch case values must be literals.", "Use an Int, UInt, Long, Bool, or Text literal.");
             }
@@ -620,7 +620,7 @@ internal sealed partial class CSharpEmitter
                     {
                         Report("VEL3024", valuePattern.Span, $"Enum match cases for '{subject.Type}' must use qualified members.", $"Use '{subject.Type}.Member'.");
                     }
-                    else if (!isEnum && valuePattern.Value is not LiteralExpressionSyntax)
+                    else if (!isEnum && valuePattern.Value is not LiteralExpressionSyntax && value.IntConstant is null)
                     {
                         Report("VEL3024", valuePattern.Span, "Primitive match cases must be literals.", "Use a literal value or add a default block.");
                     }

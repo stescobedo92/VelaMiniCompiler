@@ -545,7 +545,48 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Int, "0");
         }
 
-        return new ExpressionResult(VelaType.Int, token.Text);
+        return IntConstantResult((int)value);
+    }
+
+    /// <summary>Creates a folded Int constant; negative values are parenthesized so they compose safely.</summary>
+    private static ExpressionResult IntConstantResult(int value)
+    {
+        var literal = value.ToString(CultureInfo.InvariantCulture);
+        return new ExpressionResult(VelaType.Int, value < 0 ? $"({literal})" : literal, value);
+    }
+
+    /// <summary>Evaluates Int arithmetic at compile time when the result is exact and cannot fail at runtime.</summary>
+    private static bool TryFoldIntArithmetic(TokenKind operation, int left, int right, out int result)
+    {
+        long value;
+        switch (operation)
+        {
+            case TokenKind.Plus:
+                value = (long)left + right;
+                break;
+            case TokenKind.Minus:
+                value = (long)left - right;
+                break;
+            case TokenKind.Star:
+                value = (long)left * right;
+                break;
+            case TokenKind.Slash when right != 0:
+                value = (long)left / right;
+                break;
+            default:
+                result = 0;
+                return false;
+        }
+
+        // Overflowing or dividing expressions keep their runtime check so program behavior is unchanged.
+        if (value is < int.MinValue or > int.MaxValue)
+        {
+            result = 0;
+            return false;
+        }
+
+        result = (int)value;
+        return true;
     }
 
     private ExpressionResult EmitName(NameExpressionSyntax name, Scope scope)
@@ -684,7 +725,19 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitUnary(UnaryExpressionSyntax unary, Scope scope)
     {
+        if (unary.OperatorToken.Kind == TokenKind.Minus
+            && unary.Operand is LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long magnitude } }
+            && magnitude == -(long)int.MinValue)
+        {
+            return IntConstantResult(int.MinValue);
+        }
+
         var operand = EmitExpression(unary.Operand, scope);
+        if (unary.OperatorToken.Kind == TokenKind.Minus && operand.IntConstant is int constant && constant != int.MinValue)
+        {
+            return IntConstantResult(-constant);
+        }
+
         if (unary.OperatorToken.Kind == TokenKind.Minus && operand.Type.IsNumeric && !operand.Type.IsSameAs(VelaType.UInt))
         {
             var operation = operand.Type.Name switch
@@ -712,6 +765,16 @@ internal sealed partial class CSharpEmitter
         if (operation is TokenKind.EqualsEquals or TokenKind.BangEquals)
         {
             EnsureComparable(left.Type, right.Type, binary.Span);
+            var optionComparedWithNil = left.Type.IsOptional && right.Type.IsSameAs(VelaType.Nil) ? left
+                : right.Type.IsOptional && left.Type.IsSameAs(VelaType.Nil) ? right
+                : null;
+            if (optionComparedWithNil is not null)
+            {
+                // Option is a struct with no null representation: comparing it with nil tests for emptiness.
+                var test = operation == TokenKind.EqualsEquals ? "IsNone" : "HasValue";
+                return new ExpressionResult(VelaType.Bool, $"({optionComparedWithNil.Code}).{test}");
+            }
+
             if (left.Type.IsNumeric && right.Type.IsNumeric)
             {
                 var comparisonType = GetNumericResultType(left.Type, right.Type, binary.Span);
@@ -740,6 +803,13 @@ internal sealed partial class CSharpEmitter
         if (left.Type.IsNumeric && right.Type.IsNumeric)
         {
             var type = GetNumericResultType(left.Type, right.Type, binary.Span);
+            if (left.IntConstant is int leftConstant
+                && right.IntConstant is int rightConstant
+                && TryFoldIntArithmetic(operation, leftConstant, rightConstant, out var folded))
+            {
+                return IntConstantResult(folded);
+            }
+
             var method = operation switch
             {
                 TokenKind.Plus => "Add",
@@ -748,7 +818,7 @@ internal sealed partial class CSharpEmitter
                 TokenKind.Slash => "Divide",
                 _ => string.Empty
             };
-            return new ExpressionResult(type, $"VelaNumeric.{method}({CoerceNumeric(type, left, binary.Left)}, {CoerceNumeric(type, right, binary.Right)}, {SourceLocationCode(binary)})");
+            return new ExpressionResult(type, $"VelaNumeric.{method}({CoerceNumeric(type, left, binary.Left)}, {CoerceNumeric(type, right, binary.Right)}, {SourceLocationCode(binary.OperatorToken.Span)})");
         }
 
         Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot be applied to {left.Type} and {right.Type}.");
@@ -850,7 +920,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitParenthesized(ParenthesizedExpressionSyntax expression, Scope scope)
     {
         var inner = EmitExpression(expression.Expression, scope);
-        return new ExpressionResult(inner.Type, $"({inner.Code})");
+        return inner.IntConstant is not null ? inner : new ExpressionResult(inner.Type, $"({inner.Code})");
     }
 
     private ExpressionResult EmitTuple(TupleExpressionSyntax tuple, Scope scope)
@@ -1782,6 +1852,11 @@ internal sealed partial class CSharpEmitter
             return expression.Code;
         }
 
+        if (expression.IntConstant is int constant && TryFormatWidenedConstant(targetType, constant, out var literal))
+        {
+            return literal;
+        }
+
         var conversion = targetType.Name switch
         {
             "Int" => "ToInt",
@@ -1795,6 +1870,31 @@ internal sealed partial class CSharpEmitter
         return string.IsNullOrEmpty(conversion)
             ? expression.Code
             : $"VelaNumeric.{conversion}({expression.Code}, {SourceLocationCode(source)})";
+    }
+
+    /// <summary>Formats an Int constant as an exact literal of a wider numeric type.</summary>
+    private static bool TryFormatWidenedConstant(VelaType targetType, int value, out string literal)
+    {
+        const int MaxExactFloatInteger = 1 << 24;
+        var suffix = targetType.Name switch
+        {
+            "Long" => "L",
+            "Double" => "d",
+            "Decimal" => "m",
+            "Float" when value is >= -MaxExactFloatInteger and <= MaxExactFloatInteger => "f",
+            "UInt" when value >= 0 => "U",
+            _ => null
+        };
+
+        if (suffix is null)
+        {
+            literal = string.Empty;
+            return false;
+        }
+
+        var digits = value.ToString(CultureInfo.InvariantCulture) + suffix;
+        literal = value < 0 ? $"({digits})" : digits;
+        return true;
     }
 
     private string CoerceCode(VelaType expected, ExpressionResult actual, SyntaxNode source)
@@ -1818,9 +1918,11 @@ internal sealed partial class CSharpEmitter
         || actual.IsSameAs(VelaType.Long) && expected.Name is "Float" or "Double" or "Decimal"
         || actual.IsSameAs(VelaType.Float) && expected.IsSameAs(VelaType.Double);
 
-    private string SourceLocationCode(SyntaxNode syntax)
+    private string SourceLocationCode(SyntaxNode syntax) => SourceLocationCode(syntax.Span);
+
+    private string SourceLocationCode(TextSpan span)
     {
-        var location = _getLocation(syntax.Span);
+        var location = _getLocation(span);
         return QuoteString($"{location.FilePath}:{location.Line}:{location.Column}");
     }
 
@@ -1978,7 +2080,8 @@ internal sealed partial class CSharpEmitter
 
     private void Report(string code, TextSpan span, string message, string? help = null) => _diagnostics.ReportError(code, span, message, help);
 
-    private sealed record ExpressionResult(VelaType Type, string Code);
+    /// <param name="IntConstant">The compile-time value when the expression is a foldable Int constant.</param>
+    private sealed record ExpressionResult(VelaType Type, string Code, int? IntConstant = null);
 
     private sealed record BoundCallArguments(
         ExpressionResult[] Values,

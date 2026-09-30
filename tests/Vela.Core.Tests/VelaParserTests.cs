@@ -253,6 +253,41 @@ public sealed class VelaParserTests
     }
 
     [Fact]
+    public void ParseDocumentationGroupsOnlyAdjacentCommentsAndReportsOrphans()
+    {
+        const string code = """
+            /// First line.
+            /// Second line.
+            fn first() -> Void { return; }
+
+            /// Detached by a regular comment.
+            // plain comment
+            fn second() -> Void { return; }
+            /// Third.
+            fn third() -> Void { return; }
+            """;
+
+        var result = VelaParser.Parse(new SourceText(code, "doc-groups.vela"));
+
+        var functions = result.Root.Members.OfType<FunctionDeclarationSyntax>().ToArray();
+        Assert.Equal("First line.\nSecond line.", functions[0].Documentation!.Text);
+        Assert.Null(functions[1].Documentation);
+        Assert.Equal("Third.", functions[2].Documentation!.Text);
+        var orphan = Assert.Single(result.Diagnostics, static diagnostic => diagnostic.Code == "DOC001");
+        Assert.Equal(code.IndexOf("/// Detached", StringComparison.Ordinal), orphan.Span.Start);
+    }
+
+    [Fact]
+    public void ParseErrorsDescribeTokensAsWrittenInSource()
+    {
+        var result = VelaParser.Parse(new SourceText("fn main() -> Int { if true { } else if false { } return 0; }", "else-if.vela"));
+
+        var diagnostic = result.Diagnostics.First(static item => item.Code == "P001");
+        Assert.Equal("Expected '{', found 'if'.", diagnostic.Message);
+        Assert.Equal("Insert '{' here.", diagnostic.Help);
+    }
+
+    [Fact]
     public void ParseUnterminatedBlockCommentReportsLexerDiagnostic()
     {
         var result = VelaParser.Parse(new SourceText("/* never closes", "unterminated-comment.vela"));
