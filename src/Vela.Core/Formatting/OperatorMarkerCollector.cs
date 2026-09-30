@@ -362,7 +362,8 @@ internal sealed class OperatorMarkerCollector
         for (var index = _binarySpine.Count - 1; index >= spineStart; index--)
         {
             var link = _binarySpine[index];
-            if (link.OperatorToken.Kind is TokenKind.Less or TokenKind.Greater)
+            // '>=' is marked too: an unmarked '>=' token is a generic '>' the parser split from a following '='.
+            if (link.OperatorToken.Kind is TokenKind.Less or TokenKind.Greater or TokenKind.GreaterOrEqual)
             {
                 _positions.Add(link.OperatorToken.Span.Start);
             }

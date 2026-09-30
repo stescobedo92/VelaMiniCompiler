@@ -11,15 +11,20 @@ public sealed class VelaParser
     private readonly SourceText _source;
     private readonly IReadOnlyList<SyntaxToken> _tokens;
     private readonly SyntaxTrivia[] _documentation;
+    private readonly LexResult _lexResult;
     private readonly DiagnosticBag _diagnostics = new();
     private readonly HashSet<int> _usedDocumentation = [];
     private int _position;
+
+    // The second half of a token split by MatchGenericClose, consumed before the next lexer token.
+    private SyntaxToken? _splitRemainder;
 
     public VelaParser(SourceText source)
     {
         ArgumentNullException.ThrowIfNull(source);
         _source = source;
         var lexResult = new VelaLexer(source).Lex();
+        _lexResult = lexResult;
         _tokens = lexResult.Tokens;
         // The lexer records trivia in source order, so this array is sorted by span and can be binary searched.
         _documentation = lexResult.Trivia.Where(static trivia => trivia.IsDocumentation).ToArray();
@@ -46,7 +51,7 @@ public sealed class VelaParser
 
         var endOfFile = Match(TokenKind.EndOfFile);
         ReportOrphanDocumentation();
-        return new ParseResult(new CompilationUnitSyntax(members, endOfFile), _diagnostics.Items.ToArray());
+        return new ParseResult(new CompilationUnitSyntax(members, endOfFile), _diagnostics.Items.ToArray(), _lexResult);
     }
 
     private List<AttributeSyntax> ParseAttributes()
@@ -912,7 +917,7 @@ public sealed class VelaParser
         _ = Match(TokenKind.Less);
         SkipNewLines();
         var parameters = new List<GenericParameterSyntax>();
-        if (Current.Kind != TokenKind.Greater)
+        if (!AtGenericClose)
         {
             do
             {
@@ -934,10 +939,10 @@ public sealed class VelaParser
                 NextToken();
                 SkipNewLines();
             }
-            while (Current.Kind is not TokenKind.Greater and not TokenKind.EndOfFile);
+            while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
         }
 
-        _ = Match(TokenKind.Greater);
+        _ = MatchGenericClose();
         return parameters;
     }
 
@@ -1051,7 +1056,7 @@ public sealed class VelaParser
             less = NextToken();
             var arguments = new List<TypeSyntax>();
             SkipNewLines();
-            if (Current.Kind != TokenKind.Greater)
+            if (!AtGenericClose)
             {
                 do
                 {
@@ -1064,10 +1069,10 @@ public sealed class VelaParser
                     NextToken();
                     SkipNewLines();
                 }
-                while (Current.Kind is not TokenKind.Greater and not TokenKind.EndOfFile);
+                while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
             }
 
-            greater = Match(TokenKind.Greater);
+            greater = MatchGenericClose();
             typeArguments = arguments;
         }
 
@@ -1106,7 +1111,7 @@ public sealed class VelaParser
         SkipNewLines();
         var returnType = ParseType();
         SkipNewLines();
-        var greater = Match(TokenKind.Greater);
+        var greater = MatchGenericClose();
         return new FunctionTypeSyntax(fn, less, leftParen, parameterTypes, rightParen, comma, returnType, greater);
     }
 
@@ -1289,7 +1294,7 @@ public sealed class VelaParser
         var less = Match(TokenKind.Less);
         var arguments = new List<TypeSyntax>();
         SkipNewLines();
-        if (Current.Kind != TokenKind.Greater)
+        if (!AtGenericClose)
         {
             do
             {
@@ -1302,11 +1307,11 @@ public sealed class VelaParser
                 NextToken();
                 SkipNewLines();
             }
-            while (Current.Kind is not TokenKind.Greater and not TokenKind.EndOfFile);
+            while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
         }
 
         SkipNewLines();
-        var greater = Match(TokenKind.Greater);
+        var greater = MatchGenericClose();
         return (less, arguments, greater);
     }
 
@@ -1699,7 +1704,13 @@ public sealed class VelaParser
 
     private SyntaxToken NextToken()
     {
-        var current = Current;
+        if (_splitRemainder is { } remainder)
+        {
+            _splitRemainder = null;
+            return remainder;
+        }
+
+        var current = _tokens[_position];
         if (_position < _tokens.Count - 1)
         {
             _position++;
@@ -1708,12 +1719,40 @@ public sealed class VelaParser
         return current;
     }
 
-    private SyntaxToken Current => _tokens[_position];
+    private SyntaxToken Current => _splitRemainder ?? _tokens[_position];
 
     private SyntaxToken PeekToken(int offset)
     {
+        if (_splitRemainder is not null)
+        {
+            if (offset == 0)
+            {
+                return _splitRemainder;
+            }
+
+            offset--;
+        }
+
         var index = Math.Min(_position + offset, _tokens.Count - 1);
         return _tokens[index];
+    }
+
+    private bool AtGenericClose => Current.Kind is TokenKind.Greater or TokenKind.GreaterOrEqual;
+
+    /// <summary>
+    /// Matches the '>' that closes a generic list. In <c>List&lt;Int&gt;=</c> the lexer produced '>=', so the token is
+    /// split: '>' closes the list and the '=' remains as the current token.
+    /// </summary>
+    private SyntaxToken MatchGenericClose()
+    {
+        if (Current.Kind != TokenKind.GreaterOrEqual || _splitRemainder is not null)
+        {
+            return Match(TokenKind.Greater);
+        }
+
+        var combined = NextToken();
+        _splitRemainder = new SyntaxToken(TokenKind.Equals, new TextSpan(combined.Span.Start + 1, 1), "=");
+        return new SyntaxToken(TokenKind.Greater, new TextSpan(combined.Span.Start, 1), ">");
     }
 
     // Binds tighter than every binary operator, so unary and await operands never absorb a binary expression.

@@ -47,6 +47,7 @@ internal static class VelaCommandLine
                 "targets" => ShowTargets(options, renderer),
                 "package" => await PackageAsync(options, renderer, cancellation.Token),
                 "clean" => Clean(renderer),
+                "fmt" => FormatSources(options, renderer),
                 _ => Fail(renderer, $"Unknown command '{options.Command}'. Run 'vela --help' for usage.")
             };
         }
@@ -79,6 +80,101 @@ internal static class VelaCommandLine
 
     // Conventional exit status of a process interrupted by SIGINT (128 + 2).
     private const int CancelledExitCode = 130;
+
+    /// <summary>
+    /// Formats one file or every .vela file under a directory. Files are formatted in parallel (they are
+    /// independent) and reported in path order; --check reports unformatted files without writing them.
+    /// </summary>
+    private static int FormatSources(CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        var target = Path.GetFullPath(options.InputPath ?? Directory.GetCurrentDirectory());
+        string[] files;
+        if (File.Exists(target))
+        {
+            files = [target];
+        }
+        else if (Directory.Exists(target))
+        {
+            files = EnumerateVelaFiles(target);
+        }
+        else
+        {
+            return Fail(renderer, $"'{target}' is not a file or directory.");
+        }
+
+        var outcomes = new FormatOutcome[files.Length];
+        Parallel.For(0, files.Length, index => outcomes[index] = FormatFile(files[index], options.Check));
+
+        var changed = 0;
+        var failed = 0;
+        foreach (var outcome in outcomes)
+        {
+            if (outcome.Error is not null)
+            {
+                failed++;
+                renderer.Error("VEL9002", $"{outcome.Path}: {outcome.Error}");
+            }
+            else if (outcome.Changed)
+            {
+                changed++;
+                renderer.Detail(options.Check ? "Unformatted" : "Formatted", outcome.Path);
+            }
+        }
+
+        var unchanged = files.Length - changed - failed;
+        if (options.Check && changed > 0)
+        {
+            renderer.Error("VEL9003", $"{changed} of {files.Length} file(s) are not formatted; run 'vela fmt' to fix them.");
+            return 1;
+        }
+
+        renderer.Success("Finished", options.Check
+            ? $"{files.Length - failed} file(s) already formatted"
+            : $"{changed} formatted, {unchanged} unchanged");
+        return failed > 0 ? 1 : 0;
+    }
+
+    private static FormatOutcome FormatFile(string path, bool check)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var hasBom = bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]);
+        var text = System.Text.Encoding.UTF8.GetString(bytes.AsSpan(hasBom ? 3 : 0));
+        var result = Vela.Core.Formatting.VelaFormatter.FormatWithDiagnostics(new SourceText(text, path));
+        if (result.HasErrors)
+        {
+            var first = result.Errors[0];
+            return new FormatOutcome(path, false, $"cannot format a file with syntax errors ({first.Code}: {first.Message}).");
+        }
+
+        if (result.IsChanged && !check)
+        {
+            File.WriteAllText(path, result.Text, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: hasBom));
+        }
+
+        return new FormatOutcome(path, result.IsChanged, null);
+    }
+
+    private static string[] EnumerateVelaFiles(string root)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden };
+        var files = new System.IO.Enumeration.FileSystemEnumerable<string>(
+            root,
+            static (ref System.IO.Enumeration.FileSystemEntry entry) => entry.ToFullPath(),
+            options)
+        {
+            ShouldIncludePredicate = static (ref System.IO.Enumeration.FileSystemEntry entry) =>
+                !entry.IsDirectory && entry.FileName.EndsWith(".vela", StringComparison.OrdinalIgnoreCase),
+            ShouldRecursePredicate = static (ref System.IO.Enumeration.FileSystemEntry entry) =>
+                !(entry.FileName.Equals("bin", StringComparison.OrdinalIgnoreCase)
+                    || entry.FileName.Equals("obj", StringComparison.OrdinalIgnoreCase)
+                    || entry.FileName.Equals("artifacts", StringComparison.OrdinalIgnoreCase)
+                    || entry.FileName.Equals("node_modules", StringComparison.OrdinalIgnoreCase))
+        }.ToArray();
+        Array.Sort(files, StringComparer.Ordinal);
+        return files;
+    }
+
+    private sealed record FormatOutcome(string Path, bool Changed, string? Error);
 
     private static int Clean(VelaConsoleRenderer renderer)
     {
@@ -683,6 +779,8 @@ internal static class VelaCommandLine
         renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
+        renderer.Detail("fmt", "vela fmt [file.vela | directory] [--check]");
+        renderer.Detail("test", "vela test [file.vela | package-directory] [--filter text]");
         renderer.Detail("package", "vela package pack [package-directory] [--version semver] [--output directory]");
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");
@@ -706,7 +804,9 @@ internal sealed record CommandOptions(
     bool Quiet,
     int Verbosity,
     ColorMode ColorMode,
-    IReadOnlyList<string> ProgramArguments)
+    IReadOnlyList<string> ProgramArguments,
+    bool Check = false,
+    string? Filter = null)
 {
     public static CommandOptions Parse(string[] arguments)
     {
@@ -725,6 +825,8 @@ internal sealed record CommandOptions(
         var color = ColorMode.Auto;
         var programArguments = Array.Empty<string>();
         var hasProgramArgumentSeparator = false;
+        var check = false;
+        string? filter = null;
 
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -762,6 +864,23 @@ internal sealed record CommandOptions(
             if (argument == "--lib")
             {
                 buildLibrary = true;
+                continue;
+            }
+
+            if (argument == "--check")
+            {
+                check = true;
+                continue;
+            }
+
+            if (argument == "--filter")
+            {
+                if (index + 1 >= arguments.Length)
+                {
+                    throw new ArgumentException("Option '--filter' requires a value.");
+                }
+
+                filter = arguments[++index];
                 continue;
             }
 
@@ -820,7 +939,17 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Options --source, --api-key, and --version are supported only by 'vela package'.");
         }
 
-        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments);
+        if (check && command != "fmt")
+        {
+            throw new ArgumentException("Option --check is supported only by 'vela fmt'.");
+        }
+
+        if (filter is not null && command != "test")
+        {
+            throw new ArgumentException("Option --filter is supported only by 'vela test'.");
+        }
+
+        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments, check, filter);
     }
 
     private static ExecutableMode ParseMode(string value) => value switch

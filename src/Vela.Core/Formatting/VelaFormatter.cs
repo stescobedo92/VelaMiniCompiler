@@ -35,8 +35,7 @@ public static class VelaFormatter
         ArgumentNullException.ThrowIfNull(source);
 
         // The parser decides which '<'/'>' are comparisons and which '-' are unary; it also rejects files the
-        // formatter must not touch. Its own token list is not exposed, so the formatter lexes once more to get
-        // the line breaks and comments.
+        // formatter must not touch. Its tokens and comments are reused, so the source is lexed only once.
         var parse = VelaParser.Parse(source);
         var errors = CollectErrors(parse.Diagnostics);
         if (errors is not null)
@@ -44,8 +43,9 @@ public static class VelaFormatter
             return new FormatResult(source.Text, isChanged: false, errors);
         }
 
-        var lex = new VelaLexer(source).Lex();
+        var lex = parse.Lex ?? new VelaLexer(source).Lex();
         var markers = OperatorMarkerCollector.Collect(parse.Root);
+        lex = SplitGenericCloses(lex, markers);
         var formatted = FormattingWriter.Write(source.Text, lex, markers);
         return new FormatResult(formatted, !string.Equals(formatted, source.Text, StringComparison.Ordinal), []);
     }
@@ -55,6 +55,39 @@ public static class VelaFormatter
     /// errors return false; use <see cref="FormatWithDiagnostics"/> to tell the two cases apart.
     /// </summary>
     public static bool IsFormatted(SourceText source) => FormatWithDiagnostics(source).IsFormatted;
+
+    /// <summary>
+    /// In <c>List&lt;Int&gt;=</c> the lexer produced one '>=' token that the parser split into a generic '>' and an
+    /// '='. Every '>=' that is not a marked comparison is split the same way, so the writer closes the generic
+    /// list and spaces the assignment. The token list is copied only when such a token exists.
+    /// </summary>
+    private static LexResult SplitGenericCloses(LexResult lex, List<int> markers)
+    {
+        List<SyntaxToken>? split = null;
+        for (var index = 0; index < lex.Tokens.Count; index++)
+        {
+            var token = lex.Tokens[index];
+            if (token.Kind == TokenKind.GreaterOrEqual && markers.BinarySearch(token.Span.Start) < 0)
+            {
+                if (split is null)
+                {
+                    split = new List<SyntaxToken>(lex.Tokens.Count + 4);
+                    for (var copied = 0; copied < index; copied++)
+                    {
+                        split.Add(lex.Tokens[copied]);
+                    }
+                }
+
+                split.Add(new SyntaxToken(TokenKind.Greater, new TextSpan(token.Span.Start, 1), ">"));
+                split.Add(new SyntaxToken(TokenKind.Equals, new TextSpan(token.Span.Start + 1, 1), "="));
+                continue;
+            }
+
+            split?.Add(token);
+        }
+
+        return split is null ? lex : lex with { Tokens = split };
+    }
 
     private static List<Diagnostic>? CollectErrors(IReadOnlyList<Diagnostic> diagnostics)
     {
