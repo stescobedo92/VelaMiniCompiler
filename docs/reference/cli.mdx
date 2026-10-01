@@ -75,9 +75,13 @@ test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 current directory by default), skipping `bin`, `obj`, `artifacts`,
 `node_modules`, and hidden directories. It indents with four spaces per bracket
 nesting level and normalizes spacing within each line, but keeps the author's
-line breaks and comments. Runs of blank lines collapse to one, blank lines right
-after `{` or before `}` are removed, the dominant line ending and any UTF-8 BOM
-are kept, and the output ends with exactly one newline. Formatting is idempotent.
+line breaks and comments. A line longer than 100 characters is wrapped at its
+outermost `(...)` or `[...]` list that has a comma: one element per line, with
+the closing bracket on its own line (nested lists wrap the same way while a line
+is still too long; a line with no such list stays long). Runs of blank lines
+collapse to one, blank lines right after `{`, `(`, `[` or before `}`, `)`, `]`
+are removed, the dominant line ending and any UTF-8 BOM are kept, and the output
+ends with exactly one newline. Formatting is idempotent.
 
 A file with syntax errors is left untouched and reported as `VEL9002` (the
 command then exits with code 1). `--check` writes nothing: it lists the

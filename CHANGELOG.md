@@ -58,8 +58,9 @@
   declaration order with per-test timing, failure locations, and a summary; the
   test build is cached separately from `vela run`.
 - `vela fmt [path] [--check]` formats Vela sources (4-space indentation, normalized
-  spacing, comments and line breaks kept); `--check` fails in CI when a file is
-  not formatted.
+  spacing, comments and line breaks kept, lines over 100 characters wrapped at
+  their outermost comma-separated `(...)`/`[...]` list); `--check` fails in CI
+  when a file is not formatted.
 - Lints: `VELW005` for locals and constants that are never used (`_name` opts
   out) and `VELW006` for `var` bindings that are never reassigned.
 - The language server serves hover, go to definition, references, document
