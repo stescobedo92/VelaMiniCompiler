@@ -19,7 +19,12 @@ fn main() -> Int {
     let executable = system.which("dotnet");
     match executable {
         case Some(path) {
-            let result = system.exec(path, ["--version"], timeout_ms: 5000, max_output_bytes: 65536);
+            let result = system.exec(
+                path,
+                ["--version"],
+                timeout_ms: 5000,
+                max_output_bytes: 65536
+            );
             if result.exit_code != 0 {
                 logger.with_field("stderr", result.stderr).error("runtime probe failed");
                 return result.exit_code;

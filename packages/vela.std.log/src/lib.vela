@@ -4,10 +4,22 @@ include vela.core.json as json;
 include vela.core.console as console;
 include vela.core.text as text;
 
-class VelaLogger(logger_name: Text, minimum_level: Int = 2, json_mode: Bool = false, color_enabled: Bool = true, context_json: Text = "") {
+class VelaLogger(
+    logger_name: Text,
+    minimum_level: Int = 2,
+    json_mode: Bool = false,
+    color_enabled: Bool = true,
+    context_json: Text = ""
+) {
     fn with_field(key: Text, value: Text) -> VelaLogger {
         let field = "," + json.quote(key) + ":" + json.quote(value);
-        return VelaLogger(logger_name, minimum_level, json_mode, color_enabled, context_json + field);
+        return VelaLogger(
+            logger_name,
+            minimum_level,
+            json_mode,
+            color_enabled,
+            context_json + field
+        );
     }
 
     fn trace(message: Text) -> Void { self.write(0, "trace", message); }
@@ -51,7 +63,12 @@ class VelaLogger(logger_name: Text, minimum_level: Int = 2, json_mode: Bool = fa
 }
 
 /// Creates a configurable logger. Levels are Trace=0, Debug=1, Info=2, Warn=3, Error=4.
-fn log_logger(name: Text, min_level: Int = 2, json: Bool = false, color: Bool = true) -> VelaLogger {
+fn log_logger(
+    name: Text,
+    min_level: Int = 2,
+    json: Bool = false,
+    color: Bool = true
+) -> VelaLogger {
     return VelaLogger(name, min_level, json, color);
 }
 
@@ -66,5 +83,8 @@ fn log_json(payload: Text) -> Void { console.write_line(json.compact(payload)); 
 
 /// Writes an informational message with the current Unix timestamp.
 fn log_timed(message: Text) -> Void {
-    log_logger("app").with_field("timestamp", text.from_long(time.utc_unix_milliseconds())).info(message);
+    log_logger("app").with_field(
+        "timestamp",
+        text.from_long(time.utc_unix_milliseconds())
+    ).info(message);
 }

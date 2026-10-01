@@ -6,15 +6,24 @@ using Vela.Core.Source;
 namespace Vela.Core.Formatting;
 
 /// <summary>
-/// Formats Vela source: re-indents with four spaces per nesting level and normalizes spacing within each line
-/// while keeping the author's line breaks, comments, literal spellings, and token sequence.
+/// Formats Vela source: re-indents with four spaces per nesting level, normalizes spacing within each line, and
+/// wraps lines longer than <see cref="MaxLineWidth"/> at a bracketed list, while keeping the author's line breaks,
+/// comments, literal spellings, and token sequence.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Indentation follows brackets: every line that opens '{', '(' or '[' indents the lines up to the matching
-/// closer by one level, a line that starts with a closer aligns with the line that opened it, and a line that
-/// continues an expression (it starts with, or the previous line ends with, a binary operator or '.') gets one
-/// extra level. Runs of blank lines collapse to one; blank lines directly after '{' or before '}' are removed.
+/// closer by one level, and a line whose first token is a closer (even after a leading block comment) aligns
+/// with the line that opened it. A comment on its own line before a closer keeps the inner level, as in gofmt
+/// and rustfmt. Runs of blank lines collapse to one; blank lines directly after an opening bracket or before a
+/// closing one are removed.
+/// </para>
+/// <para>
+/// A line longer than <see cref="MaxLineWidth"/> is wrapped at the outermost '(' or '[' list, first from the
+/// left, that opens and closes on it and has a top-level ',': each element moves to its own line one level
+/// deeper and the closer to a line of its own. Lines that are still too long are wrapped the same way. Lists
+/// inside braces, generic brackets, or interpolated strings, and the name lists of <c>let (a, b)</c> and variant
+/// patterns, are never wrapped; lines without a wrappable list stay long. No trailing comma is added.
 /// </para>
 /// <para>
 /// The output uses the line ending that dominates the input and ends with exactly one line break. Formatting
@@ -25,6 +34,12 @@ public static class VelaFormatter
 {
     /// <summary>The number of spaces per indentation level.</summary>
     public const int IndentSize = 4;
+
+    /// <summary>
+    /// The longest line, in characters including indentation, that the formatter leaves alone. A longer line is
+    /// wrapped when it contains a '(' or '[' list with a top-level ',' that opens and closes on it.
+    /// </summary>
+    public const int MaxLineWidth = 100;
 
     /// <summary>Formats <paramref name="source"/>, or returns its text unchanged when it has syntax errors.</summary>
     public static string Format(SourceText source) => FormatWithDiagnostics(source).Text;

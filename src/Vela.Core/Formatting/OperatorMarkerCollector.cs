@@ -5,14 +5,17 @@ using Vela.Core.Syntax;
 namespace Vela.Core.Formatting;
 
 /// <summary>
-/// Collects the source positions of tokens whose spacing depends on grammar rather than on their kind alone:
+/// Collects the source positions of tokens whose formatting depends on grammar rather than on their kind alone:
 /// '&lt;' and '&gt;' used as comparison operators (every other '&lt;'/'&gt;' is a generic bracket), '-' used as a
-/// unary operator, and the contextual <c>step</c> keyword of a range.
+/// unary operator, the contextual <c>step</c> keyword of a range, and the '(' of name lists that the parser only
+/// accepts on one line (<c>let (a, b) = ...</c> and variant patterns such as <c>case Some(x)</c>), which the
+/// formatter must never wrap.
 /// </summary>
 /// <remarks>
-/// Only expressions can contain these tokens, so the walk never descends into types. Positions come out in
-/// source order for almost every tree; the caller still sorts them because switch and match clauses may be
-/// written in any order.
+/// Only expressions, destructuring statements, and patterns contain these tokens, so the walk never descends into
+/// types. The kinds never share a position, so one sorted list serves every lookup. Positions come out in source
+/// order for almost every tree; the caller still sorts them because switch and match clauses may be written in
+/// any order.
 /// </remarks>
 internal sealed class OperatorMarkerCollector
 {
@@ -25,7 +28,9 @@ internal sealed class OperatorMarkerCollector
     {
     }
 
-    /// <summary>Returns the sorted positions of comparison '&lt;'/'&gt;', unary '-', and range <c>step</c> tokens.</summary>
+    /// <summary>
+    /// Returns the sorted positions of comparison '&lt;'/'&gt;', unary '-', range <c>step</c>, and one-line '(' tokens.
+    /// </summary>
     public static List<int> Collect(CompilationUnitSyntax root)
     {
         var collector = new OperatorMarkerCollector();
@@ -52,6 +57,8 @@ internal sealed class OperatorMarkerCollector
                 VisitExpression(constant.Initializer);
                 break;
             case TupleDestructuringStatementSyntax tuple:
+                // The parser reads the names of 'let (a, b) = ...' without skipping line breaks.
+                _positions.Add(tuple.LeftParenthesis.Span.Start);
                 VisitExpression(tuple.Initializer);
                 break;
             case RecordDestructuringStatementSyntax record:
@@ -171,9 +178,15 @@ internal sealed class OperatorMarkerCollector
 
     private void VisitPattern(MatchPatternSyntax? pattern)
     {
-        if (pattern is ValueMatchPatternSyntax value)
+        switch (pattern)
         {
-            VisitExpression(value.Value);
+            case ValueMatchPatternSyntax value:
+                VisitExpression(value.Value);
+                break;
+            case VariantMatchPatternSyntax { LeftParenthesis: { } left }:
+                // Variant bindings are read without skipping line breaks, like destructuring names.
+                _positions.Add(left.Span.Start);
+                break;
         }
     }
 

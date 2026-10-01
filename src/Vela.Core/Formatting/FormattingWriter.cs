@@ -6,11 +6,21 @@ namespace Vela.Core.Formatting;
 
 /// <summary>
 /// Re-emits a lexed Vela file in one pass over its tokens and comments: indentation is recomputed from bracket
-/// nesting, spacing between the items of a line is normalized, and line breaks stay where the author put them.
+/// nesting, spacing between the items of a line is normalized, line breaks stay where the author put them, and
+/// lines longer than <see cref="VelaFormatter.MaxLineWidth"/> are wrapped at a bracketed list when they have one.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Output goes to a single <see cref="StringBuilder"/> sized from the source. Token and comment text is appended
 /// straight from the lexer's strings or from spans of the source, so the pass allocates nothing per token.
+/// </para>
+/// <para>
+/// Every output line remembers where it starts and the writer state just before it. When a finished line is too
+/// long and contains a '(' or '[' list that opens and closes on it, the writer records line breaks after the
+/// opener, after each top-level ',', and before the closer, truncates the output back to the start of the line,
+/// and writes the line again. The new lines are checked the same way, so nested lists wrap recursively; lines
+/// before the rewound one are never touched, and short lines cost one length comparison.
+/// </para>
 /// </remarks>
 internal sealed class FormattingWriter
 {
@@ -19,6 +29,7 @@ internal sealed class FormattingWriter
 
     private readonly string _source;
     private readonly List<int> _markers;
+    private readonly IReadOnlyList<SyntaxTrivia> _trivia;
     private readonly string _newLine;
     private readonly StringBuilder _output;
 
@@ -27,6 +38,11 @@ internal sealed class FormattingWriter
     private int[] _openers = new int[32];
     private int _openerCount;
     private int _markerIndex;
+    private int _interpolationDepth;
+
+    // The next token and comment to write.
+    private int _tokenIndex;
+    private int _triviaIndex;
 
     private bool _hasOutput;
     private bool _atLineStart = true;
@@ -42,12 +58,24 @@ internal sealed class FormattingWriter
     // The last token (not comment) on the current line, remembered when the line ends.
     private bool _lineHasToken;
     private TokenKind _lineLastKind;
-    private bool _previousLineOpenedBrace;
+    private bool _previousLineOpenedBracket;
 
-    private FormattingWriter(string source, List<int> markers)
+    // Where the current output line starts and the state just before it, so a too-long line can be rewritten.
+    private LineStart _line;
+    private int[] _lineOpeners = new int[32];
+    private bool _lineSpansLines;
+
+    // Token indices before which a wrapping line break goes, sorted; created by the first line that wraps.
+    private List<int>? _breaks;
+    private int _breakCursor;
+    private int _nextBreak = -1;
+    private Group[]? _groups;
+
+    private FormattingWriter(string source, List<int> markers, IReadOnlyList<SyntaxTrivia> trivia)
     {
         _source = source;
         _markers = markers;
+        _trivia = trivia;
         _newLine = DetectNewLine(source);
 
         // Formatting mostly moves whitespace around; a little headroom covers files that gain indentation.
@@ -63,42 +91,80 @@ internal sealed class FormattingWriter
         ContextualKeyword
     }
 
-    /// <summary>Formats the tokens and comments of <paramref name="lex"/>, which was produced from <paramref name="source"/>.</summary>
-    /// <param name="markers">Sorted positions from <see cref="OperatorMarkerCollector"/>.</param>
-    public static string Write(string source, LexResult lex, List<int> markers) =>
-        new FormattingWriter(source, markers).Run(lex);
-
-    private string Run(LexResult lex)
+    private enum GroupKind : byte
     {
-        ReadOnlySpan<SyntaxToken> tokens = lex.Tokens is List<SyntaxToken> list
-            ? CollectionsMarshal.AsSpan(list)
-            : lex.Tokens.ToArray();
-        var trivia = lex.Trivia;
-        var triviaIndex = 0;
+        Parenthesis,
+        Bracket,
+        Brace,
+        Generic,
+        Interpolation
+    }
 
-        foreach (var token in tokens)
+    /// <summary>Formats the tokens and comments of <paramref name="lex"/>, which was produced from <paramref name="source"/>.</summary>
+    /// <param name="markers">
+    /// Sorted positions from <see cref="OperatorMarkerCollector"/>: operators whose role depends on the grammar,
+    /// and the '(' of lists that must stay on one line.
+    /// </param>
+    public static string Write(string source, LexResult lex, List<int> markers) =>
+        new FormattingWriter(source, markers, lex.Trivia).Run(lex.Tokens);
+
+    private string Run(IReadOnlyList<SyntaxToken> tokenList)
+    {
+        ReadOnlySpan<SyntaxToken> tokens = tokenList is List<SyntaxToken> list
+            ? CollectionsMarshal.AsSpan(list)
+            : tokenList.ToArray();
+        var trivia = _trivia;
+
+        while (_tokenIndex < tokens.Length)
         {
-            while (triviaIndex < trivia.Count && trivia[triviaIndex].Span.Start < token.Span.Start)
+            var token = tokens[_tokenIndex];
+
+            // A wrapping break before a closer comes after the comments that precede it, so they stay with the
+            // last element; any other break comes first, so the comments move down with their element.
+            var closesList = token.Kind is TokenKind.RightParen or TokenKind.RightBracket;
+            if (_tokenIndex == _nextBreak && !closesList && BreakLine(tokens))
             {
-                WriteComment(trivia[triviaIndex++]);
+                continue;
+            }
+
+            while (_triviaIndex < trivia.Count && trivia[_triviaIndex].Span.Start < token.Span.Start)
+            {
+                WriteComment(trivia[_triviaIndex], token);
+                _triviaIndex++;
+            }
+
+            if (_tokenIndex == _nextBreak && closesList && BreakLine(tokens))
+            {
+                continue;
             }
 
             switch (token.Kind)
             {
                 case TokenKind.NewLine:
-                    EndLine();
+                    if (EndLine(tokens))
+                    {
+                        continue;
+                    }
+
                     break;
                 case TokenKind.EndOfFile:
+                    if (WrapIfTooLong(tokens))
+                    {
+                        continue;
+                    }
+
                     break;
                 default:
                     WriteToken(token);
                     break;
             }
+
+            _tokenIndex++;
         }
 
-        while (triviaIndex < trivia.Count)
+        while (_triviaIndex < trivia.Count)
         {
-            WriteComment(trivia[triviaIndex++]);
+            WriteComment(trivia[_triviaIndex++], next: null);
         }
 
         if (_hasOutput)
@@ -132,7 +198,8 @@ internal sealed class FormattingWriter
         _lineLastKind = kind;
     }
 
-    private void WriteComment(SyntaxTrivia comment)
+    /// <summary>Writes a comment; <paramref name="next"/> is the token that follows it, if any.</summary>
+    private void WriteComment(SyntaxTrivia comment, SyntaxToken? next)
     {
         var start = comment.Span.Start;
         var text = _source.AsSpan(start, comment.Span.Length);
@@ -140,7 +207,20 @@ internal sealed class FormattingWriter
         var startsLine = _atLineStart;
         if (startsLine)
         {
-            BeginLine(TokenKind.BadToken, TokenRole.None);
+            // A line such as '/* end */ }' is indented by its first token: the closer, not the comment.
+            var closer = TokenKind.BadToken;
+            var role = TokenRole.None;
+            if (!isLineComment && next is not null)
+            {
+                var nextRole = Classify(next);
+                if (IsCloser(next.Kind, nextRole))
+                {
+                    closer = next.Kind;
+                    role = nextRole;
+                }
+            }
+
+            BeginLine(closer, role);
         }
         else if (isLineComment || IsBlank(start - 1))
         {
@@ -174,6 +254,7 @@ internal sealed class FormattingWriter
             return;
         }
 
+        _lineSpansLines = true;
         var shift = startsLine ? (_lineIndent * VelaFormatter.IndentSize) - VisualWidth(OriginalLinePrefix(start)) : 0;
         _output.Append(comment[..lineBreak].TrimEnd(Blanks));
         var rest = comment[lineBreak..];
@@ -203,7 +284,11 @@ internal sealed class FormattingWriter
         }
     }
 
-    private void EndLine()
+    /// <summary>
+    /// Ends the current line at a source line break. Returns true when the line was too long and has been rewound
+    /// for wrapping; the caller then continues from <see cref="_tokenIndex"/>.
+    /// </summary>
+    private bool EndLine(ReadOnlySpan<SyntaxToken> tokens)
     {
         if (_atLineStart)
         {
@@ -213,37 +298,250 @@ internal sealed class FormattingWriter
                 _pendingLineBreaks++;
             }
 
-            return;
+            return false;
+        }
+
+        if (WrapIfTooLong(tokens))
+        {
+            return true;
         }
 
         _atLineStart = true;
         _pendingLineBreaks = 1;
-        _previousLineOpenedBrace = _lineHasToken && _lineLastKind == TokenKind.LeftBrace;
+        _previousLineOpenedBracket = _lineHasToken
+            && _lineLastKind is TokenKind.LeftBrace or TokenKind.LeftParen or TokenKind.LeftBracket;
         _lineHasToken = false;
+        if (_breaks is not null && _breakCursor == _breaks.Count)
+        {
+            // Every wrapping break has been written; later lines start from an empty list.
+            _breaks.Clear();
+            _breakCursor = 0;
+        }
+
+        return false;
+    }
+
+    /// <summary>Consumes the wrapping break at the current token and ends the line there.</summary>
+    private bool BreakLine(ReadOnlySpan<SyntaxToken> tokens)
+    {
+        AdvanceBreak(_breakCursor + 1);
+        return !_atLineStart && EndLine(tokens);
+    }
+
+    private void AdvanceBreak(int cursor)
+    {
+        _breakCursor = cursor;
+        _nextBreak = _breaks is not null && cursor < _breaks.Count ? _breaks[cursor] : -1;
     }
 
     /// <summary>
-    /// Starts an output line: writes the line break (plus at most one blank line, never right after '{' or right
-    /// before '}') and the indentation. <paramref name="closer"/> is the closing bracket that starts the line, or
-    /// <see cref="TokenKind.BadToken"/> when the line starts with anything else.
+    /// Starts an output line: writes the line break (plus at most one blank line, never right after an opening
+    /// bracket or right before a closing one) and the indentation. <paramref name="closer"/> is the closing bracket
+    /// that starts the line, or <see cref="TokenKind.BadToken"/> when the line starts with anything else.
     /// </summary>
     private void BeginLine(TokenKind closer, TokenRole role)
     {
+        SaveLineStart();
+
         var indent = closer == TokenKind.BadToken ? EnclosingIndent() : ClosingIndent(closer, role);
         if (_hasOutput)
         {
             _output.Append(_newLine);
-            if (_pendingLineBreaks > 1 && !_previousLineOpenedBrace && closer != TokenKind.RightBrace)
+            if (_pendingLineBreaks > 1
+                && !_previousLineOpenedBracket
+                && closer is not (TokenKind.RightBrace or TokenKind.RightParen or TokenKind.RightBracket))
             {
                 _output.Append(_newLine);
             }
         }
 
+        _line.TextStart = _output.Length;
         _output.Append(' ', indent * VelaFormatter.IndentSize);
         _lineIndent = indent;
         _atLineStart = false;
         _hasOutput = true;
     }
+
+    private void SaveLineStart()
+    {
+        _line.OutputStart = _output.Length;
+        _line.TokenIndex = _tokenIndex;
+        _line.TriviaIndex = _triviaIndex;
+        _line.MarkerIndex = _markerIndex;
+        _line.BreakCursor = _breakCursor;
+        _line.InterpolationDepth = _interpolationDepth;
+        _line.PendingLineBreaks = _pendingLineBreaks;
+        _line.HadOutput = _hasOutput;
+        _line.PreviousLineOpenedBracket = _previousLineOpenedBracket;
+        _line.OpenerCount = _openerCount;
+        if (_lineOpeners.Length < _openerCount)
+        {
+            _lineOpeners = new int[_openers.Length];
+        }
+
+        _openers.AsSpan(0, _openerCount).CopyTo(_lineOpeners);
+        _lineSpansLines = false;
+    }
+
+    private void RestoreLineStart()
+    {
+        _output.Length = _line.OutputStart;
+        _tokenIndex = _line.TokenIndex;
+        _triviaIndex = _line.TriviaIndex;
+        _markerIndex = _line.MarkerIndex;
+        AdvanceBreak(_line.BreakCursor);
+        _interpolationDepth = _line.InterpolationDepth;
+        _pendingLineBreaks = _line.PendingLineBreaks;
+        _hasOutput = _line.HadOutput;
+        _previousLineOpenedBracket = _line.PreviousLineOpenedBracket;
+        _openerCount = _line.OpenerCount;
+        _lineOpeners.AsSpan(0, _openerCount).CopyTo(_openers);
+        _atLineStart = true;
+        _lineHasToken = false;
+    }
+
+    /// <summary>
+    /// When the current line is longer than <see cref="VelaFormatter.MaxLineWidth"/> and has a list to wrap, records
+    /// the wrapping breaks, rewinds to the start of the line, and returns true.
+    /// </summary>
+    private bool WrapIfTooLong(ReadOnlySpan<SyntaxToken> tokens)
+    {
+        if (_atLineStart || _lineSpansLines || _output.Length - _line.TextStart <= VelaFormatter.MaxLineWidth)
+        {
+            return false;
+        }
+
+        if (!AddWrapBreaks(tokens[_line.TokenIndex.._tokenIndex], _line.TokenIndex))
+        {
+            return false;
+        }
+
+        RestoreLineStart();
+        return true;
+    }
+
+    /// <summary>
+    /// Finds the list to wrap on a line: the outermost '(' or '[' group, first from the left, that opens and closes
+    /// on the line and has a top-level ','. Groups inside braces, generic brackets, or interpolated strings, and
+    /// lists marked as unbreakable, never qualify. Records a break after its opener, after each top-level ',', and
+    /// before its closer; <paramref name="offset"/> is the index of the line's first token.
+    /// </summary>
+    private bool AddWrapBreaks(ReadOnlySpan<SyntaxToken> line, int offset)
+    {
+        var groups = _groups ??= new Group[16];
+        var count = 0;
+
+        // An interpolated string that started on an earlier line is still open: everything up to its end is text.
+        var openInterpolations = _line.InterpolationDepth;
+        var open = -1;
+        var close = -1;
+        var bestDepth = int.MaxValue;
+        for (var index = 0; index < line.Length; index++)
+        {
+            var token = line[index];
+            var kind = token.Kind;
+            switch (kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace or TokenKind.InterpolatedStringStart:
+                case TokenKind.Less when IsGeneric(token):
+                    var groupKind = kind switch
+                    {
+                        TokenKind.LeftParen => GroupKind.Parenthesis,
+                        TokenKind.LeftBracket => GroupKind.Bracket,
+                        TokenKind.LeftBrace => GroupKind.Brace,
+                        TokenKind.InterpolatedStringStart => GroupKind.Interpolation,
+                        _ => GroupKind.Generic
+                    };
+                    var blocked = groupKind is GroupKind.Brace or GroupKind.Generic or GroupKind.Interpolation
+                        || openInterpolations > 0
+                        || (count > 0 && groups[count - 1].Blocked)
+                        || (kind == TokenKind.LeftParen && _markers.BinarySearch(token.Span.Start) >= 0);
+                    if (count == groups.Length)
+                    {
+                        Array.Resize(ref groups, count * 2);
+                        _groups = groups;
+                    }
+
+                    groups[count++] = new Group(index, groupKind, blocked);
+                    break;
+                case TokenKind.Greater when IsGeneric(token):
+                    if (count > 0 && groups[count - 1].Kind == GroupKind.Generic)
+                    {
+                        count--;
+                    }
+
+                    break;
+                case TokenKind.Comma:
+                    if (count > 0)
+                    {
+                        groups[count - 1].HasComma = true;
+                    }
+
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace or TokenKind.InterpolatedStringEnd:
+                    while (count > 0 && groups[count - 1].Kind == GroupKind.Generic)
+                    {
+                        count--;
+                    }
+
+                    if (count == 0)
+                    {
+                        // Closes a bracket opened on an earlier line.
+                        if (kind == TokenKind.InterpolatedStringEnd && openInterpolations > 0)
+                        {
+                            openInterpolations--;
+                        }
+
+                        break;
+                    }
+
+                    var group = groups[--count];
+                    if (!group.Blocked && group.HasComma && count < bestDepth
+                        && group.Kind == (kind == TokenKind.RightParen ? GroupKind.Parenthesis : GroupKind.Bracket))
+                    {
+                        open = group.Open;
+                        close = index;
+                        bestDepth = count;
+                    }
+
+                    break;
+            }
+        }
+
+        if (open < 0)
+        {
+            return false;
+        }
+
+        var breaks = _breaks ??= [];
+        var at = _line.BreakCursor;
+        breaks.Insert(at++, offset + open + 1);
+        var depth = 0;
+        for (var index = open + 1; index < close; index++)
+        {
+            var token = line[index];
+            switch (token.Kind)
+            {
+                case TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.LeftBrace or TokenKind.InterpolatedStringStart:
+                case TokenKind.Less when IsGeneric(token):
+                    depth++;
+                    break;
+                case TokenKind.RightParen or TokenKind.RightBracket or TokenKind.RightBrace or TokenKind.InterpolatedStringEnd:
+                case TokenKind.Greater when IsGeneric(token):
+                    depth--;
+                    break;
+                case TokenKind.Comma when depth == 0 && index + 1 < close:
+                    breaks.Insert(at++, offset + index + 1);
+                    break;
+            }
+        }
+
+        breaks.Insert(at, offset + close);
+        return true;
+    }
+
+    /// <summary>Whether a '&lt;' or '&gt;' is a generic bracket; used off the hot path, so it searches the markers.</summary>
+    private bool IsGeneric(SyntaxToken token) => _markers.BinarySearch(token.Span.Start) < 0;
 
     private int EnclosingIndent() => _openerCount == 0 ? 0 : (_openers[_openerCount - 1] >> 1) + 1;
 
@@ -297,6 +595,12 @@ internal sealed class FormattingWriter
                 }
 
                 break;
+            case TokenKind.InterpolatedStringStart:
+                _interpolationDepth++;
+                break;
+            case TokenKind.InterpolatedStringEnd:
+                _interpolationDepth--;
+                break;
         }
     }
 
@@ -335,7 +639,10 @@ internal sealed class FormattingWriter
         }
     }
 
-    /// <summary>Tokens arrive in source order, so the sorted markers are consumed with a forward-only cursor.</summary>
+    /// <summary>
+    /// Tokens arrive in source order, so the sorted markers are consumed with a forward-only cursor. Asking again
+    /// for the same position gives the same answer, which is what a rewound line relies on.
+    /// </summary>
     private bool IsMarked(int position)
     {
         while (_markerIndex < _markers.Count && _markers[_markerIndex] < position)
@@ -431,5 +738,33 @@ internal sealed class FormattingWriter
         }
 
         return lone > lineFeeds && lone > pairs ? "\r" : "\n";
+    }
+
+    /// <summary>The start of the current output line and the writer state just before it was begun.</summary>
+    private struct LineStart
+    {
+        public int OutputStart;
+        public int TextStart;
+        public int TokenIndex;
+        public int TriviaIndex;
+        public int MarkerIndex;
+        public int BreakCursor;
+        public int InterpolationDepth;
+        public int PendingLineBreaks;
+        public int OpenerCount;
+        public bool HadOutput;
+        public bool PreviousLineOpenedBracket;
+    }
+
+    /// <summary>A bracket opened on the line being wrapped.</summary>
+    private struct Group(int open, GroupKind kind, bool blocked)
+    {
+        public readonly int Open = open;
+        public readonly GroupKind Kind = kind;
+
+        /// <summary>Neither this group nor any group inside it may be wrapped.</summary>
+        public readonly bool Blocked = blocked;
+
+        public bool HasComma;
     }
 }

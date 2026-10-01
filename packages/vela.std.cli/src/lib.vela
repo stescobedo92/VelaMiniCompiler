@@ -96,7 +96,14 @@ class VelaCliCommand(command_name: Text, command_description: Text, command_vers
         }
 
         let index = self.options.count;
-        self.options.append(VelaCliOption(name, alias, description, default_value, required, is_flag));
+        self.options.append(VelaCliOption(
+            name,
+            alias,
+            description,
+            default_value,
+            required,
+            is_flag
+        ));
         self.option_indexes.set(name, index);
         if alias != "" { self.option_indexes.set(alias, index); }
         return self;
@@ -141,7 +148,14 @@ class VelaCliCommand(command_name: Text, command_description: Text, command_vers
 
             let option_index = active.option_indexes.try_get(token);
             if option_index.has_value == false {
-                return VelaCliResult(active.name(), values, "Unknown option: " + token, true, false, false);
+                return VelaCliResult(
+                    active.name(),
+                    values,
+                    "Unknown option: " + token,
+                    true,
+                    false,
+                    false
+                );
             }
 
             let definition = active.options[option_index.value];
@@ -152,7 +166,14 @@ class VelaCliCommand(command_name: Text, command_description: Text, command_vers
             }
 
             if index + 1 >= env.argument_count() {
-                return VelaCliResult(active.name(), values, "Missing value for option: " + token, true, false, false);
+                return VelaCliResult(
+                    active.name(),
+                    values,
+                    "Missing value for option: " + token,
+                    true,
+                    false,
+                    false
+                );
             }
             let next = env.argument(index + 1);
             assert next.has_value, "CLI option value index became invalid.";
@@ -163,7 +184,14 @@ class VelaCliCommand(command_name: Text, command_description: Text, command_vers
         for definition in active.options {
             if values.contains(definition.name) == false {
                 if definition.required {
-                    return VelaCliResult(active.name(), values, "Missing required option: " + definition.name, true, false, false);
+                    return VelaCliResult(
+                        active.name(),
+                        values,
+                        "Missing required option: " + definition.name,
+                        true,
+                        false,
+                        false
+                    );
                 }
                 values.set(definition.name, definition.default_value);
             }
