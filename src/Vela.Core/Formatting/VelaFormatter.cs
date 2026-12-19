@@ -73,8 +73,10 @@ public static class VelaFormatter
 
     /// <summary>
     /// In <c>List&lt;Int&gt;=</c> the lexer produced one '>=' token that the parser split into a generic '>' and an
-    /// '='. Every '>=' that is not a marked comparison is split the same way, so the writer closes the generic
-    /// list and spaces the assignment. The token list is copied only when such a token exists.
+    /// '='. Every '>=' that is not a marked comparison is split the same way, and so are the '>>' and '>>='
+    /// tokens that are not a marked shift or compound assignment (they close two generic lists), so the
+    /// writer closes the generic lists and spaces the assignment. The token list is copied only when such
+    /// a token exists.
     /// </summary>
     private static LexResult SplitGenericCloses(LexResult lex, List<int> markers)
     {
@@ -82,7 +84,8 @@ public static class VelaFormatter
         for (var index = 0; index < lex.Tokens.Count; index++)
         {
             var token = lex.Tokens[index];
-            if (token.Kind == TokenKind.GreaterOrEqual && markers.BinarySearch(token.Span.Start) < 0)
+            if (token.Kind is TokenKind.GreaterOrEqual or TokenKind.GreaterGreater or TokenKind.GreaterGreaterEquals
+                && markers.BinarySearch(token.Span.Start) < 0)
             {
                 if (split is null)
                 {
@@ -94,7 +97,16 @@ public static class VelaFormatter
                 }
 
                 split.Add(new SyntaxToken(TokenKind.Greater, new TextSpan(token.Span.Start, 1), ">"));
-                split.Add(new SyntaxToken(TokenKind.Equals, new TextSpan(token.Span.Start + 1, 1), "="));
+                if (token.Kind != TokenKind.GreaterOrEqual)
+                {
+                    split.Add(new SyntaxToken(TokenKind.Greater, new TextSpan(token.Span.Start + 1, 1), ">"));
+                }
+
+                if (token.Kind != TokenKind.GreaterGreater)
+                {
+                    split.Add(new SyntaxToken(TokenKind.Equals, new TextSpan(token.Span.Start + (token.Kind == TokenKind.GreaterOrEqual ? 1 : 2), 1), "="));
+                }
+
                 continue;
             }
 

@@ -1,0 +1,90 @@
+using System.Threading.Channels;
+
+namespace Vela.Runtime;
+
+/// <summary>
+/// Provides a typed communication channel for generated Vela programs, comparable to Go channels and Rust
+/// <c>mpsc</c>. A capacity of zero (or no capacity) creates an unbounded channel; a positive capacity bounds
+/// the buffer so fast producers apply backpressure to themselves instead of growing memory without limit.
+/// </summary>
+/// <typeparam name="T">The value type carried by the channel.</typeparam>
+public sealed class VelaChannel<T>
+{
+    private readonly Channel<T> _channel;
+
+    /// <summary>Initializes an unbounded channel.</summary>
+    public VelaChannel()
+        : this(0)
+    {
+    }
+
+    /// <summary>Initializes a channel whose buffer holds at most <paramref name="capacity"/> values; zero means unbounded.</summary>
+    /// <param name="capacity">The maximum buffered values, or zero for an unbounded channel.</param>
+    public VelaChannel(int capacity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(capacity);
+        _channel = capacity == 0
+            ? Channel.CreateUnbounded<T>(new UnboundedChannelOptions { SingleReader = false, SingleWriter = false })
+            : Channel.CreateBounded<T>(new BoundedChannelOptions(capacity) { SingleReader = false, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
+    }
+
+    /// <summary>Gets the number of values currently buffered and available to receive.</summary>
+    public int Count => _channel.Reader.Count;
+
+    /// <summary>Attempts to send <paramref name="value"/> without waiting.</summary>
+    /// <param name="value">The value to send.</param>
+    /// <returns><see langword="true"/> when the value was accepted; <see langword="false"/> when the buffer is full or the channel is closed.</returns>
+    public bool TrySend(T value) => _channel.Writer.TryWrite(value);
+
+    /// <summary>Sends <paramref name="value"/>, waiting for buffer space while honoring <paramref name="cancellation"/>.</summary>
+    /// <param name="value">The value to send.</param>
+    /// <param name="cancellation">The cooperative cancellation handle.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    /// <returns>A task that completes when the value has been accepted.</returns>
+    public async Task SendAsync(T value, VelaCancellation cancellation, string sourceLocation)
+    {
+        ArgumentNullException.ThrowIfNull(cancellation);
+        try
+        {
+            await _channel.Writer.WriteAsync(value, cancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
+        {
+            throw new VelaCancellationException(sourceLocation, exception);
+        }
+        catch (ChannelClosedException exception)
+        {
+            throw new VelaConcurrencyException("Cannot send on a closed channel.", sourceLocation, exception);
+        }
+    }
+
+    /// <summary>Attempts to receive a buffered value without waiting.</summary>
+    /// <returns>An option containing the oldest buffered value, or an empty option when none is available.</returns>
+    public Option<T> TryReceive() => _channel.Reader.TryRead(out var value)
+        ? Option.Some(value)
+        : Option.None<T>();
+
+    /// <summary>Receives the oldest value, waiting for one while honoring <paramref name="cancellation"/>.</summary>
+    /// <param name="cancellation">The cooperative cancellation handle.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    /// <returns>A task containing the received value.</returns>
+    public async Task<T> ReceiveAsync(VelaCancellation cancellation, string sourceLocation)
+    {
+        ArgumentNullException.ThrowIfNull(cancellation);
+        try
+        {
+            return await _channel.Reader.ReadAsync(cancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
+        {
+            throw new VelaCancellationException(sourceLocation, exception);
+        }
+        catch (ChannelClosedException exception)
+        {
+            throw new VelaConcurrencyException("Cannot receive from a closed and drained channel.", sourceLocation, exception);
+        }
+    }
+
+    /// <summary>Closes the channel to new sends; buffered values remain available to receivers.</summary>
+    public void Close() => _channel.Writer.TryComplete();
+}

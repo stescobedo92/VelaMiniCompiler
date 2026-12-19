@@ -328,6 +328,12 @@ internal sealed partial class CSharpEmitter
         "client_post" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaHttp.ClientPost({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
         "request_get" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Get({values[0]}, {values[1]})"),
         "request_post" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Post({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
+        "request_send" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int, VelaType.Int], values => $"VelaHttpClient.Send({values[0]}, {values[1]}, {values[2]}, {values[3]}, {values[4]}, {values[5]})"),
+        "request_get_detailed" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Send(\"GET\", {values[0]}, null, {values[1]}, {values[2]}, 10)"),
+        "request_post_detailed" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Send(\"POST\", {values[0]}, {values[1]}, {values[2]}, {values[3]}, 10)"),
+        "request_stream" => EmitCoreFunction(call, operation, arguments, VelaType.HttpStream, [VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.OpenStream({values[0]}, {values[1]}, {values[2]}, 10)"),
+        "stream_read" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpStream, VelaType.Int], values => $"{values[0]}.ReadText({values[1]})"),
+        "stream_close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpStream], values => $"{values[0]}.Dispose()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.http")
     };
 
@@ -524,6 +530,20 @@ internal sealed partial class CSharpEmitter
         "create" => EmitCoreFunction(call, operation, arguments, VelaType.Cancellation, [], _ => "VelaCancellation.Create()"),
         "cancel" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Cancellation], values => $"{values[0]}.Cancel()"),
         "is_cancelled" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Cancellation], values => $"{values[0]}.IsCancellationRequested"),
+        "sleep_async" => EmitCoreFunction(call, operation, arguments, new VelaType("Future", [VelaType.Unit]), [VelaType.Int, VelaType.Cancellation], values => $"VelaConcurrency.SleepAsync({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
+        "mutex_create" => EmitCoreFunction(call, operation, arguments, VelaType.Mutex, [], _ => "VelaMutex.Create()"),
+        "mutex_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Mutex], values => $"{values[0]}.Lock()"),
+        "mutex_try_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Mutex], values => $"{values[0]}.TryLock()"),
+        "mutex_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Mutex], values => $"{values[0]}.Unlock({SourceLocationCode(call)})"),
+        "rwlock_create" => EmitCoreFunction(call, operation, arguments, VelaType.RwLock, [], _ => "VelaRwLock.Create()"),
+        "rwlock_read_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadLock()"),
+        "rwlock_read_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadUnlock({SourceLocationCode(call)})"),
+        "rwlock_write_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteLock()"),
+        "rwlock_write_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteUnlock({SourceLocationCode(call)})"),
+        "task_group_create" => EmitCoreFunction(call, operation, arguments, VelaType.TaskGroup, [VelaType.Cancellation], values => $"VelaTaskGroup.Create({values[0]})"),
+        "task_group_cancellation" => EmitCoreFunction(call, operation, arguments, VelaType.Cancellation, [VelaType.TaskGroup], values => $"{values[0]}.Cancellation"),
+        "task_group_spawn" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.TaskGroup, new VelaType("Fn", [VelaType.Unit])], values => $"{values[0]}.Spawn({values[1]}, {SourceLocationCode(call)})"),
+        "task_group_join_async" => EmitCoreFunction(call, operation, arguments, new VelaType("Future", [VelaType.Unit]), [VelaType.TaskGroup, VelaType.Cancellation], values => $"{values[0]}.JoinAsync({values[1]}, {SourceLocationCode(call)})"),
         _ => ReportUnknownCoreOperation(operation, "vela.concurrent")
     };
 

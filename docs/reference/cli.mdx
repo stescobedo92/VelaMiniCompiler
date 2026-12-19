@@ -8,9 +8,10 @@ description: vela check, run, test, fmt, build, package, related flags, and edit
 ```text
 vela check <file|package>
 vela run <file|package> [-- program args]
-vela test <file|package> [--filter text]
+vela test <file|package> [--filter text] [--coverage]
 vela fmt [file|directory] [--check]
-vela build <file|package> [--output dir] [--mode native-aot|single-file|framework-dependent]
+vela doc [file|directory] [--output directory | file.md]
+vela build <file|package> [--output dir] [--target rid] [--mode native-aot|single-file|framework-dependent]
 vela targets
 vela clean
 vela package pack [package-directory] [--version semver] [--output dir]
@@ -31,10 +32,15 @@ command, kills the SDK or program process tree, and exits with code 130.
 
 `build` defaults to Native AOT. GUI/HTTP/gRPC programs force
 framework-dependent publish when AOT is requested, because those adapters are
-not AOT-trimmed in 0.3.0.
+not AOT-trimmed in 0.3.0. `--target` accepts .NET runtime identifiers plus the
+aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
+lists the known targets and whether Native AOT can publish each from the current
+host. Native AOT does not cross operating systems, so cross-OS requests fail
+early and should use a matching host or a portable publish mode. WebAssembly
+targets require the experimental .NET workload and `VELA_WASM_EXPERIMENTAL=1`.
 
-`--check` is accepted only by `fmt` and `--filter` only by `test`; any other
-command reports `VEL9000`.
+`--check` is accepted only by `fmt`, while `--filter` and `--coverage` are
+accepted only by `test`; any other command reports `VEL9000`.
 
 ## Tests
 
@@ -62,6 +68,9 @@ test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 - The exit code is 0 when every selected test passes and 1 otherwise.
 - Only the application's own tests run, not those of its source-library
   dependencies.
+- `--coverage` builds an instrumented test program in its own workspace, prints
+  per-file statement coverage and uncovered lines, and writes `coverage.json`
+  under `coverage/` (or `--output`). It preserves the test run's exit code.
 - The test build keeps its own cached workspace, separate from `vela run`, so
   alternating the two commands rebuilds neither.
 - `VEL3038` rejects a test that takes parameters or generic parameters, does
@@ -90,6 +99,17 @@ unformatted files and exits with code 1 (`VEL9003`), which suits CI:
 ```text
 vela fmt src --check
 ```
+
+## Documentation
+
+`vela doc` turns validated `///` and `/** */` comments into Markdown API pages.
+Given a file it documents that file; given a directory it documents every
+`.vela` file below it. By default it writes one page per source file plus an
+`index.md` under `docs/api`; `--output` selects another directory, or a single
+combined file when the path ends in `.md`. `@param`, `@returns`, and `@throws`
+become structured sections, signatures are copied verbatim from source, and
+declarations marked `@doc(hidden)` are omitted. A file with parse errors stops
+the command with exit code 1.
 
 ## Package publishing
 
@@ -133,7 +153,19 @@ Besides diagnostics, the server provides:
   including named arguments such as `Point(x: 1)`. Keywords, built-ins, invalid
   identifiers, and documents with syntax errors are rejected.
 - **Document symbols** for the outline.
+- **Signature help** while typing a call, tracking the active parameter.
+- **Code actions**: quick fixes for out-of-range integer literals (`VEL3008`),
+  unused bindings (`VELW005`), and never-reassigned `var` bindings (`VELW006`),
+  plus a format-document source action.
+- **Inlay hints** with inferred types for unannotated local bindings.
+- **Semantic tokens** and document formatting backed by `vela fmt`.
 
 Positions use UTF-16. Each document version is compiled once and shared by
 diagnostics and requests; while a document does not parse, completion and
 navigation keep using its last successful analysis.
+
+`vela-dap --stdio` is a Debug Adapter Protocol server. Its launch configuration
+takes `program` (a `.vela` file or package directory), optional `args`, `cwd`,
+`stopOnEntry`, and `velaPath`; it launches through `vela run` with statement
+hooks and provides breakpoints, continue/step, pause, stack trace, and output
+events. This first version does not inspect variables and rejects evaluation.

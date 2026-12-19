@@ -28,6 +28,7 @@ internal static class VelaOrdering
 /// <typeparam name="TKey">The non-null, ordered key type.</typeparam>
 /// <typeparam name="TValue">The value type.</typeparam>
 public sealed class VelaSortedMap<TKey, TValue>
+    : IEnumerable<(TKey Key, TValue Value)>
     where TKey : notnull
 {
     private readonly SortedSet<TKey> _keys;
@@ -120,6 +121,41 @@ public sealed class VelaSortedMap<TKey, TValue>
     {
         _keys.Clear();
         _values.Clear();
+    }
+
+    /// <summary>Returns an enumerator over the entries in ascending key order as key/value tuples.</summary>
+    /// <returns>A value-type enumerator over the sorted entries.</returns>
+    public Enumerator GetEnumerator() => new(_keys.GetEnumerator(), _values);
+
+    IEnumerator<(TKey Key, TValue Value)> IEnumerable<(TKey Key, TValue Value)>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Enumerates sorted-map entries in ascending key order without allocating an enumerator object.</summary>
+    public struct Enumerator : IEnumerator<(TKey Key, TValue Value)>
+    {
+        private SortedSet<TKey>.Enumerator _keys;
+        private readonly Dictionary<TKey, TValue> _values;
+
+        internal Enumerator(SortedSet<TKey>.Enumerator keys, Dictionary<TKey, TValue> values)
+        {
+            _keys = keys;
+            _values = values;
+        }
+
+        /// <summary>Gets the current key/value entry.</summary>
+        public (TKey Key, TValue Value) Current => (_keys.Current, _values[_keys.Current]);
+
+        object IEnumerator.Current => Current;
+
+        /// <summary>Advances to the next entry in ascending key order.</summary>
+        /// <returns><see langword="true"/> while entries remain.</returns>
+        public bool MoveNext() => _keys.MoveNext();
+
+        void IEnumerator.Reset() => throw new NotSupportedException();
+
+        /// <summary>Releases the wrapped key enumerator.</summary>
+        public void Dispose() => _keys.Dispose();
     }
 }
 
@@ -383,7 +419,7 @@ public sealed class VelaDeque<T> : IEnumerable<T>
 /// Push and pop are O(log n); peek is O(1). The smallest value is served first.
 /// </summary>
 /// <typeparam name="T">The ordered element type.</typeparam>
-public sealed class VelaPriorityQueue<T>
+public sealed class VelaPriorityQueue<T> : IEnumerable<T>
 {
     private readonly PriorityQueue<T, T> _items;
 
@@ -433,6 +469,27 @@ public sealed class VelaPriorityQueue<T>
 
     /// <summary>Removes every element from the queue.</summary>
     public void Clear() => _items.Clear();
+
+    /// <summary>
+    /// Returns an enumerator over a sorted snapshot in pop order (smallest first) without draining the queue.
+    /// Taking the snapshot costs O(n log n) and allocates one array.
+    /// </summary>
+    /// <returns>An enumerator over the sorted snapshot.</returns>
+    public List<T>.Enumerator GetEnumerator()
+    {
+        var snapshot = new List<T>(_items.Count);
+        foreach (var (element, _) in _items.UnorderedItems)
+        {
+            snapshot.Add(element);
+        }
+
+        snapshot.Sort(VelaOrdering.Comparer<T>());
+        return snapshot.GetEnumerator();
+    }
+
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 /// <summary>

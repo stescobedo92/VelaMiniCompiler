@@ -1,7 +1,10 @@
+using System.Collections;
+using System.Numerics;
+
 namespace Vela.Runtime;
 
 /// <summary>Provides packed bit storage with O(1) access to individual bits.</summary>
-public sealed class BitSet
+public sealed class BitSet : IEnumerable<int>
 {
     private ulong[] _words;
 
@@ -86,6 +89,64 @@ public sealed class BitSet
 
     /// <summary>Clears every bit while retaining the allocated capacity.</summary>
     public void Clear() => Array.Clear(_words);
+
+    /// <summary>Returns an enumerator over the indexes of the set bits in ascending order.</summary>
+    /// <returns>A value-type enumerator over the set bit indexes.</returns>
+    public Enumerator GetEnumerator() => new(this);
+
+    IEnumerator<int> IEnumerable<int>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Enumerates set bit indexes in ascending order, skipping clear words in O(1) each.</summary>
+    public struct Enumerator : IEnumerator<int>
+    {
+        private readonly BitSet _owner;
+        private int _wordIndex;
+        private ulong _word;
+
+        internal Enumerator(BitSet owner)
+        {
+            _owner = owner;
+            _wordIndex = -1;
+            _word = 0;
+            Current = -1;
+        }
+
+        /// <summary>Gets the current set bit index.</summary>
+        public int Current { get; private set; }
+
+        object IEnumerator.Current => Current;
+
+        /// <summary>Advances to the next set bit.</summary>
+        /// <returns><see langword="true"/> while set bits remain.</returns>
+        public bool MoveNext()
+        {
+            while (_word == 0)
+            {
+                _wordIndex++;
+                if (_wordIndex >= _owner._words.Length)
+                {
+                    Current = -1;
+                    return false;
+                }
+
+                _word = _owner._words[_wordIndex];
+            }
+
+            var bit = BitOperations.TrailingZeroCount(_word);
+            _word &= _word - 1;
+            Current = (_wordIndex << 6) + bit;
+            return Current < _owner.Capacity;
+        }
+
+        void IEnumerator.Reset() => throw new NotSupportedException();
+
+        /// <summary>Releases the enumerator; it owns no resources.</summary>
+        public void Dispose()
+        {
+        }
+    }
 
     private static int WordCount(int capacity) => checked((capacity + 63) / 64);
 

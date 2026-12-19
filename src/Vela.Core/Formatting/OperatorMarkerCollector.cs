@@ -288,6 +288,12 @@ internal sealed class OperatorMarkerCollector
                 VisitExpression(awaited.Expression);
                 break;
             case AssignmentExpressionSyntax assignment:
+                // A marked '>>=' is a compound assignment; an unmarked one is two generic closes and '='.
+                if (assignment.EqualsToken.Kind == TokenKind.GreaterGreaterEquals)
+                {
+                    _positions.Add(assignment.EqualsToken.Span.Start);
+                }
+
                 VisitExpression(assignment.Target);
                 VisitExpression(assignment.Value);
                 break;
@@ -376,7 +382,8 @@ internal sealed class OperatorMarkerCollector
         {
             var link = _binarySpine[index];
             // '>=' is marked too: an unmarked '>=' token is a generic '>' the parser split from a following '='.
-            if (link.OperatorToken.Kind is TokenKind.Less or TokenKind.Greater or TokenKind.GreaterOrEqual)
+            // '>>' is marked as well: an unmarked '>>' token is two generic closing brackets, not a shift.
+            if (link.OperatorToken.Kind is TokenKind.Less or TokenKind.Greater or TokenKind.GreaterOrEqual or TokenKind.GreaterGreater)
             {
                 _positions.Add(link.OperatorToken.Span.Start);
             }

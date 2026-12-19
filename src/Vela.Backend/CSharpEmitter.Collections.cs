@@ -92,6 +92,7 @@ internal sealed partial class CSharpEmitter
             "Deque" when receiver.Type.TypeArguments.Count == 1 => EmitDequeMethod(call, receiver, member.Member, arguments),
             "PriorityQueue" when receiver.Type.TypeArguments.Count == 1 => EmitPriorityQueueMethod(call, receiver, member.Member, arguments),
             "LinkedList" when receiver.Type.TypeArguments.Count == 1 => EmitLinkedListMethod(call, receiver, member.Member, arguments),
+            "Channel" when receiver.Type.TypeArguments.Count == 1 => EmitChannelMethod(call, receiver, member.Member, arguments),
             "Array" when receiver.Type.TypeArguments.Count == 1 => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments)
         };
@@ -266,6 +267,46 @@ internal sealed partial class CSharpEmitter
         };
     }
 
+    private ExpressionResult EmitChannelMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    {
+        var element = receiver.Type.TypeArguments[0];
+        return member.Text switch
+        {
+            "try_send" => EmitCollectionOperation(call, receiver, member, "TrySend", VelaType.Bool, arguments, [element]),
+            "try_receive" => EmitCollectionOperation(call, receiver, member, "TryReceive", new VelaType("Option", [element]), arguments, []),
+            "close" => EmitCollectionOperation(call, receiver, member, "Close", VelaType.Unit, arguments, []),
+            "send_async" => EmitChannelAsyncOperation(call, receiver, member, "SendAsync", new VelaType("Future", [VelaType.Unit]), arguments, [element, VelaType.Cancellation]),
+            "receive_async" => EmitChannelAsyncOperation(call, receiver, member, "ReceiveAsync", new VelaType("Future", [element]), arguments, [VelaType.Cancellation]),
+            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+        };
+    }
+
+    /// <summary>Channel async operations also receive the call-site location so cancellation and closed-channel failures stay source-aware.</summary>
+    private ExpressionResult EmitChannelAsyncOperation(
+        CallExpressionSyntax call,
+        ExpressionResult receiver,
+        SyntaxToken member,
+        string runtimeMember,
+        VelaType returnType,
+        ExpressionResult[] arguments,
+        IReadOnlyList<VelaType> parameterTypes)
+    {
+        if (arguments.Length != parameterTypes.Count)
+        {
+            Report("VEL3006", call.Span, $"Method '{member.Text}' expects {parameterTypes.Count} argument(s), but received {arguments.Length}.");
+        }
+
+        var codes = new List<string>(parameterTypes.Count + 1);
+        for (var index = 0; index < Math.Min(arguments.Length, parameterTypes.Count); index++)
+        {
+            EnsureAssignable(parameterTypes[index], arguments[index].Type, call.Arguments[index].Span);
+            codes.Add(CoerceCode(parameterTypes[index], arguments[index], call.Arguments[index]));
+        }
+
+        codes.Add(SourceLocationCode(call));
+        return new ExpressionResult(returnType, $"{receiver.Code}.{runtimeMember}({string.Join(", ", codes)})");
+    }
+
     private ExpressionResult EmitBitSetMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
     {
         return member.Text switch
@@ -353,6 +394,7 @@ internal sealed partial class CSharpEmitter
             "Deque" => EmitGenericCollectionConstruction(call, name, "VelaDeque", "Deque", 1, arguments, explicitTypes, capacityRequired: false),
             "PriorityQueue" => EmitGenericCollectionConstruction(call, name, "VelaPriorityQueue", "PriorityQueue", 1, arguments, explicitTypes, capacityRequired: false),
             "LinkedList" => EmitGenericCollectionConstruction(call, name, "VelaLinkedList", "LinkedList", 1, arguments, explicitTypes, capacityRequired: false, capacitySupported: false),
+            "Channel" => EmitGenericCollectionConstruction(call, name, "VelaChannel", "Channel", 1, arguments, explicitTypes, capacityRequired: false),
             _ => throw new InvalidOperationException($"Unsupported collection constructor '{name}'.")
         };
     }
@@ -482,18 +524,31 @@ internal sealed partial class CSharpEmitter
     }
     private VelaType GetIterationElementType(VelaType collectionType, TextSpan span)
     {
-        if (collectionType.Name is "List" or "Array" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "LinkedList" && collectionType.TypeArguments.Count == 1)
+        if (collectionType.Name is "List" or "Array" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList"
+            && collectionType.TypeArguments.Count == 1)
         {
             return collectionType.TypeArguments[0];
         }
 
-        Report("VEL3006", span, $"Type '{collectionType}' cannot be iterated.", "Use Vector, HashSet, SortedSet, Queue, Stack, RingBuffer, Deque, or LinkedList in a for loop.");
+        if (collectionType.Name is "HashMap" or "SortedMap" && collectionType.TypeArguments.Count == 2)
+        {
+            // Map entries iterate as (key, value) tuples, so 'for entry in map' and 'for (k, v) in map' share one path.
+            return new VelaType("Tuple", collectionType.TypeArguments);
+        }
+
+        if (collectionType.Name == "BitSet")
+        {
+            // A bit set iterates the indexes of its set bits in ascending order.
+            return VelaType.Int;
+        }
+
+        Report("VEL3006", span, $"Type '{collectionType}' cannot be iterated.", "Use Vector, HashSet, SortedSet, Queue, Stack, RingBuffer, Deque, LinkedList, PriorityQueue, HashMap, SortedMap, or BitSet in a for loop.");
         return VelaType.Unknown;
     }
 
-    private static bool HasCountProperty(VelaType type) => type.Name is "List" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList";
+    private static bool HasCountProperty(VelaType type) => type.Name is "List" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel";
 
     private static bool HasCapacityProperty(VelaType type) => type.Name is "List" or "Queue" or "RingBuffer" or "BitSet" or "Deque" or "PriorityQueue";
 
-    private static bool IsCollectionConstructor(string name) => name is "List" or "Vector" or "Array" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList";
+    private static bool IsCollectionConstructor(string name) => name is "List" or "Vector" or "Array" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel";
 }

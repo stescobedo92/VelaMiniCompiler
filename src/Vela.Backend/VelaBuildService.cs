@@ -93,6 +93,12 @@ public sealed class VelaBuildService
         var publishMode = compilation.RequiresFrameworkDependentPublish && options.Mode == ExecutableMode.NativeAot
             ? ExecutableMode.FrameworkDependent
             : options.Mode;
+        if (publishMode == ExecutableMode.NativeAot
+            && BuildTargetResolver.NativeAotSupport(target) is (false, var unsupportedReason))
+        {
+            // Fail in milliseconds with the actionable reason instead of after minutes of raw SDK errors.
+            return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty, unsupportedReason);
+        }
         var outputDirectory = Path.GetFullPath(options.OutputDirectory);
 
         // The staging workspace is stable per output/target/mode, so NuGet restore, the C# compiler and ILC
@@ -273,7 +279,8 @@ public sealed class VelaBuildService
             packageVersion,
             build.RuntimeIdentifier,
             Path.GetFileName(build.LibraryPath),
-            compilation.Exports);
+            compilation.Exports,
+            VelaAbiManifest.RequiredVersion(compilation.Exports));
         var manifestPath = Path.Combine(artifactDirectory, $"{sanitizedName}.velaabi.json");
         manifest.Write(manifestPath);
         File.WriteAllText(

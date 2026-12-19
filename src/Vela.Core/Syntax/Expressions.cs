@@ -74,6 +74,11 @@ public sealed record AssignmentExpressionSyntax(
         TokenKind.StarEquals => TokenKind.Star,
         TokenKind.SlashEquals => TokenKind.Slash,
         TokenKind.PercentEquals => TokenKind.Percent,
+        TokenKind.AmpersandEquals => TokenKind.Ampersand,
+        TokenKind.PipeEquals => TokenKind.Pipe,
+        TokenKind.CaretEquals => TokenKind.Caret,
+        TokenKind.LessLessEquals => TokenKind.LessLess,
+        TokenKind.GreaterGreaterEquals => TokenKind.GreaterGreater,
         _ => TokenKind.BadToken
     };
 }

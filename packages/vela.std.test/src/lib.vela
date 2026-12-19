@@ -1,5 +1,6 @@
 // Lightweight test assertions for Vela applications and package fixtures.
 include vela.core.time as time;
+include vela.core.text as text;
 
 /// Fails when two integer values differ.
 /// @param expected Expected value.
@@ -20,6 +21,134 @@ fn test_equal_text(expected: Text, actual: Text, name: Text) -> Void {
 /// Returns a monotonic timestamp for caller-owned performance measurements.
 fn test_start_timer() -> Long {
     return time.monotonic_ticks();
+}
+
+/// Advances a deterministic xorshift64 generator. The state must be non-zero; the
+/// sequence depends only on the seed, so a failing property run reproduces exactly.
+/// @param state Current generator state (seed on the first call, never 0).
+/// @returns The next generator state, also usable as a random Long.
+fn test_rng_next(state: Long) -> Long {
+    var next = state;
+    next ^= next << 13;
+    next ^= next >> 7;
+    next ^= next << 17;
+    return next;
+}
+
+/// Finds a smaller failing Int for a property, preferring the smallest value in range.
+/// Small ranges are scanned from the minimum; large ranges keep halving the distance
+/// toward the minimum while a smaller failing value is found.
+/// @param min_value Smallest value the property is generated from.
+/// @param failing A value known to fail the property.
+/// @param property The property under test.
+/// @returns The smallest failing value the shrinker could find.
+fn test_shrink_int(min_value: Int, failing: Int, property: Fn<(Int), Bool>) -> Int {
+    if !property(min_value) {
+        return min_value;
+    }
+    var best = failing;
+    if Long(failing) - Long(min_value) <= 1000L {
+        var candidate = min_value;
+        while candidate < best {
+            if !property(candidate) {
+                return candidate;
+            }
+            candidate += 1;
+        }
+        return best;
+    }
+    var distance = (Long(best) - Long(min_value)) / 2L;
+    while distance >= 1L {
+        let candidate = Int(Long(best) - distance);
+        if candidate >= min_value && !property(candidate) {
+            best = candidate;
+        }
+        distance = distance / 2L;
+    }
+    return best;
+}
+
+/// Checks a property over deterministic pseudo-random Int values in a range. On failure
+/// the counter-example is shrunk toward the range minimum and the assertion message
+/// reports the seed, so the run reproduces by passing the same seed.
+/// @param seed Generator seed (never 0).
+/// @param iterations How many generated values to check.
+/// @param min_value Smallest generated value (inclusive).
+/// @param max_value Largest generated value (inclusive).
+/// @param property Returns true for every acceptable value.
+/// @param name Test name included in diagnostics.
+fn test_forall_int(
+    seed: Long,
+    iterations: Int,
+    min_value: Int,
+    max_value: Int,
+    property: Fn<(Int), Bool>,
+    name: Text
+) -> Void {
+    assert seed != 0L, name + ": seed must not be 0";
+    assert max_value >= min_value, name + ": empty range";
+    var state = seed;
+    let range = Long(max_value) - Long(min_value) + 1L;
+    var index = 0;
+    while index < iterations {
+        state = test_rng_next(state);
+        let offset = (state & 9223372036854775807L) % range;
+        let value = Int(Long(min_value) + offset);
+        if !property(value) {
+            let shrunk = test_shrink_int(min_value, value, property);
+            assert property(shrunk), $"{name}: property failed for {shrunk} (seed {seed}, iteration {index})";
+        }
+        index += 1;
+    }
+}
+
+/// Checks a property over deterministic pseudo-random lowercase Text values. On failure
+/// the counter-example is shrunk toward the empty string by dropping trailing halves.
+/// @param seed Generator seed (never 0).
+/// @param iterations How many generated values to check.
+/// @param max_length Maximum generated length in characters.
+/// @param property Returns true for every acceptable value.
+/// @param name Test name included in diagnostics.
+fn test_forall_text(
+    seed: Long,
+    iterations: Int,
+    max_length: Int,
+    property: Fn<(Text), Bool>,
+    name: Text
+) -> Void {
+    assert seed != 0L, name + ": seed must not be 0";
+    assert max_length >= 0, name + ": max_length must not be negative";
+    var state = seed;
+    var index = 0;
+    while index < iterations {
+        state = test_rng_next(state);
+        let length = Int((state & 9223372036854775807L) % (Long(max_length) + 1L));
+        var value = "";
+        var position = 0;
+        while position < length {
+            state = test_rng_next(state);
+            let code = 97 + Int((state & 9223372036854775807L) % 26L);
+            value = value + text.from_code_point(code);
+            position += 1;
+        }
+        if !property(value) {
+            var shrunk = value;
+            if !property("") {
+                shrunk = "";
+            } else {
+                var keep = text.length(shrunk) / 2;
+                while keep >= 1 {
+                    let candidate = text.slice(shrunk, 0, keep);
+                    if !property(candidate) {
+                        shrunk = candidate;
+                    }
+                    keep = keep / 2;
+                }
+            }
+            assert property(shrunk), $"{name}: property failed for \"{shrunk}\" (seed {seed}, iteration {index})";
+        }
+        index += 1;
+    }
 }
 
 /// Validates a non-negative elapsed duration.

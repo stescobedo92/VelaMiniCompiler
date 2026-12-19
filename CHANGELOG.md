@@ -3,10 +3,62 @@
 ## Unreleased
 
 ### Added
+- Bitwise operators `&`, `|`, `^`, unary `~`, shifts `<<`/`>>`, and the compound
+  assignments `&=`, `|=`, `^=`, `<<=`, `>>=` on Int, UInt, and Long (plus
+  non-short-circuit `&`/`|`/`^` on Bool), with C-family precedence
+  (`|` < `^` < `&` < equality < relational < shift < additive). Shift counts are
+  validated by `VelaNumeric` instead of being masked like C#, so an out-of-range
+  count is a source-located arithmetic error. This supersedes the old lexer
+  diagnostic that suggested `&&`/`||` for a lone `&` or `|`.
+- Uniform collection iteration: `HashMap` and `SortedMap` iterate as
+  `(key, value)` tuples, `PriorityQueue` iterates a sorted snapshot in pop
+  order without draining, and `BitSet` iterates its set bit indexes. The new
+  loop form `for (key, value) in map { }` destructures tuple elements.
+- Debug adapter `vela-dap` (`--stdio`): statement-level breakpoints and
+  stepping over a loopback hook connection (`vela run` compiles debug hooks
+  when `VELA_DEBUG_PORT` is set), with stack trace, pause, and output
+  forwarding. Variable inspection is not part of this first version.
+- Structured concurrency: typed `Channel<T>` (bounded with a positive
+  capacity, unbounded otherwise) with `try_send`/`send_async`/`try_receive`/
+  `receive_async`/`close`, plus `vela.concurrent` mutexes, reader/writer
+  locks, `sleep_async`, and task groups whose first failure cancels siblings
+  while `task_group_join_async` waits for every spawned item.
+- Full HTTP client in `vela.core.http`: `request_send`,
+  `request_get_detailed`, and `request_post_detailed` return `HttpResponse`
+  (`status`, `body`, `headers`, `url`), following redirects up to a
+  caller-supplied limit over one pooled handler; `request_stream` with
+  `stream_read`/`stream_close` streams bodies as incrementally decoded UTF-8.
+  `vela.std.http` gains header-aware `http_get_with_headers` and `http_post`
+  while staying on plaintext TCP.
+- ABI v3: `Array<T>` and `Option<T>` of one scalar type cross the native
+  boundary as bounds-checked `VelaAbiCodec` buffer payloads through the
+  status/result-pointer protocol, and manifests pick version 3 only when a
+  signature needs it. C headers expose them as `vela_buffer`. Native exports
+  now correctly receive those results through pointers (managed `out`
+  parameters are not legal on `UnmanagedCallersOnly` methods), matching the C
+  headers and managed `LibraryImport` callers.
+- Language-server wave 2: signature help, quick fixes for VEL3008/VELW005/
+  VELW006 plus a format-document source action, inferred-type inlay hints,
+  full semantic tokens, and document formatting.
+- `vela doc` generates a Markdown API page per source file (or one combined
+  `.md` file) from the validated documentation comments, rendering
+  `@param`/`@returns`/`@throws` sections and omitting `@doc(hidden)`.
+- `vela test --coverage` reports statement coverage (per file, uncovered
+  lines, and `coverage.json`) from an instrumented test build, and
+  `vela.std.test` gains deterministic property-based testing
+  (`test_forall_int`/`test_forall_text`) with seeded replay and shrinking.
+- Cross-target publishing: friendly target aliases (`wasm32`, `windows`,
+  `linux`, `macos`, ...), a target catalog with per-host Native AOT support
+  in `vela targets`, early rejection of cross-OS Native AOT builds with an
+  actionable message, and shared-library file names chosen by target RID
+  (including `.dylib` on macOS). WebAssembly targets stay opt-in behind the
+  experimental workload and `VELA_WASM_EXPERIMENTAL=1`.
+- `global.json` now rolls forward to the latest major SDK, so .NET 11 SDK
+  hosts can build the net10.0 projects.
 - `else if` chains (`if a { } else if b { } else { }`), emitted as a flat C#
   `else if` chain.
 - Logical operators `&&`, `||`, and `!` with C-family precedence and
-  short-circuit evaluation; a lone `&` or `|` suggests the logical operator.
+  short-circuit evaluation.
 - Remainder operator `%` (truncated, like C#; `x % -1` is always 0 and never
   overflows; division by zero raises `VelaArithmeticException`) and compound
   assignment statements `+=`, `-=`, `*=`, `/=`, `%=` on variables, fields, and

@@ -49,6 +49,7 @@ internal static class VelaCommandLine
                 "package" => await PackageAsync(options, renderer, cancellation.Token),
                 "clean" => Clean(renderer),
                 "fmt" => FormatSources(options, renderer),
+                "doc" => GenerateDocs(options, renderer),
                 _ => Fail(renderer, $"Unknown command '{options.Command}'. Run 'vela --help' for usage.")
             };
         }
@@ -133,6 +134,79 @@ internal static class VelaCommandLine
             ? $"{files.Length - failed} file(s) already formatted"
             : $"{changed} formatted, {unchanged} unchanged");
         return failed > 0 ? 1 : 0;
+    }
+
+    /// <summary>
+    /// Generates one Markdown API page per source file (plus an index) from the documentation comments the
+    /// parser already validates. With an <c>--output</c> path ending in <c>.md</c> every page is combined
+    /// into that single file instead.
+    /// </summary>
+    private static int GenerateDocs(CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        var target = Path.GetFullPath(options.InputPath ?? Directory.GetCurrentDirectory());
+        string[] files;
+        if (File.Exists(target))
+        {
+            files = [target];
+        }
+        else if (Directory.Exists(target))
+        {
+            files = EnumerateVelaFiles(target);
+        }
+        else
+        {
+            return Fail(renderer, $"'{target}' is not a file or directory.");
+        }
+
+        if (files.Length == 0)
+        {
+            return Fail(renderer, $"No .vela files found under '{target}'.");
+        }
+
+        var pages = new List<(string Name, string Markdown)>();
+        var failed = 0;
+        foreach (var file in files)
+        {
+            var result = VelaDocumentationGenerator.Generate(new SourceText(File.ReadAllText(file), file));
+            if (result.HasErrors)
+            {
+                failed++;
+                var first = result.Diagnostics.First(static diagnostic => diagnostic.Severity == Vela.Core.Diagnostics.DiagnosticSeverity.Error);
+                renderer.Error(first.Code, $"{file}: {first.Message}");
+                continue;
+            }
+
+            pages.Add((Path.GetFileNameWithoutExtension(file), result.Markdown));
+        }
+
+        if (failed > 0)
+        {
+            return 1;
+        }
+
+        var output = options.OutputDirectory ?? Path.Combine(Directory.GetCurrentDirectory(), "docs", "api");
+        if (output.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+            File.WriteAllText(output, string.Join(Environment.NewLine, pages.Select(static page => page.Markdown)), new System.Text.UTF8Encoding(false));
+            renderer.Success("Finished", $"documentation for {pages.Count} file(s) in {output}");
+            return 0;
+        }
+
+        Directory.CreateDirectory(output);
+        var index = new System.Text.StringBuilder();
+        index.AppendLine("# API index");
+        index.AppendLine();
+        foreach (var (name, markdown) in pages)
+        {
+            File.WriteAllText(Path.Combine(output, name + ".md"), markdown, new System.Text.UTF8Encoding(false));
+            index.Append("- [").Append(name).Append("](").Append(name).AppendLine(".md)");
+            renderer.Detail("Documented", name + ".md");
+        }
+
+        File.WriteAllText(Path.Combine(output, "index.md"), index.ToString(), new System.Text.UTF8Encoding(false));
+        renderer.Success("Finished", $"documentation for {pages.Count} file(s) in {output}");
+        return 0;
     }
 
     private static FormatOutcome FormatFile(string path, bool check)
@@ -242,7 +316,10 @@ internal static class VelaCommandLine
             return Fail(renderer, "Run package dependencies with 'vela build' first when the package uses native libraries.");
         }
 
-        var compilation = Compile(input, [], package);
+        // vela-dap launches `vela run` with VELA_DEBUG_PORT set: the program is then compiled with
+        // statement hooks in its own cached workspace, and the variable flows to the child process.
+        var debugHooks = Environment.GetEnvironmentVariable("VELA_DEBUG_PORT") is not null;
+        var compilation = Compile(input, [], package, new VelaCompileOptions(DebugHooks: debugHooks));
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
@@ -253,7 +330,7 @@ internal static class VelaCommandLine
         using var prepared = await CreateBuildService().PrepareRunAsync(
             compilation,
             Path.GetFileNameWithoutExtension(input),
-            Path.GetFullPath(input),
+            Path.GetFullPath(input) + (debugHooks ? "#debug" : string.Empty),
             cancellationToken);
         if (!prepared.Succeeded)
         {
@@ -286,7 +363,7 @@ internal static class VelaCommandLine
         }
 
         renderer.Status("Checking", input);
-        var compilation = Compile(input, [], package, new VelaCompileOptions(TestMode: true));
+        var compilation = Compile(input, [], package, new VelaCompileOptions(TestMode: true, Coverage: options.Coverage));
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
@@ -298,7 +375,7 @@ internal static class VelaCommandLine
         using var prepared = await CreateBuildService().PrepareRunAsync(
             compilation,
             name,
-            Path.GetFullPath(input) + "#test",
+            Path.GetFullPath(input) + (options.Coverage ? "#test-coverage" : "#test"),
             cancellationToken);
         if (!prepared.Succeeded)
         {
@@ -309,8 +386,70 @@ internal static class VelaCommandLine
         renderer.PrintProcessOutput(prepared.BuildOutput, raw: options.Verbosity >= 2);
         renderer.Detail("Build", prepared.UpToDate ? "up to date (cached)" : "compiled");
         renderer.Status("Testing", Path.GetFileName(input));
-        string[] arguments = options.Filter is null ? [.. options.ProgramArguments] : ["--filter", options.Filter, .. options.ProgramArguments];
-        return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, arguments, cancellationToken);
+        var arguments = new List<string>();
+        if (options.Filter is not null)
+        {
+            arguments.Add("--filter");
+            arguments.Add(options.Filter);
+        }
+
+        string? coverageHitsPath = null;
+        if (options.Coverage)
+        {
+            coverageHitsPath = Path.Combine(Path.GetTempPath(), $"vela-coverage-{Guid.NewGuid():N}.txt");
+            arguments.Add("--coverage-output");
+            arguments.Add(coverageHitsPath);
+        }
+
+        arguments.AddRange(options.ProgramArguments);
+        var exitCode = await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, arguments, cancellationToken);
+        if (coverageHitsPath is not null)
+        {
+            WriteCoverageReport(options, renderer, compilation, coverageHitsPath);
+        }
+
+        return exitCode;
+    }
+
+    /// <summary>Writes the JSON coverage report and prints one summary line per file.</summary>
+    private static void WriteCoverageReport(CommandOptions options, VelaConsoleRenderer renderer, VelaCompilation compilation, string coverageHitsPath)
+    {
+        try
+        {
+            var hits = File.Exists(coverageHitsPath)
+                ? new HashSet<string>(File.ReadAllLines(coverageHitsPath), StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+            var report = VelaCoverageAnalyzer.Analyze(compilation.GeneratedSource ?? string.Empty, hits);
+            var directory = options.OutputDirectory ?? Path.Combine(Directory.GetCurrentDirectory(), "coverage");
+            Directory.CreateDirectory(directory);
+            var reportPath = Path.Combine(directory, "coverage.json");
+            File.WriteAllText(reportPath, report.ToJson(), new System.Text.UTF8Encoding(false));
+            foreach (var file in report.Files)
+            {
+                var percent = file.Percent.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                var uncovered = file.UncoveredLines.Count == 0
+                    ? string.Empty
+                    : $" (uncovered lines: {string.Join(", ", file.UncoveredLines)})";
+                renderer.Detail("Coverage", $"{Path.GetFileName(file.FilePath)}: {file.CoveredStatements}/{file.TotalStatements} statements, {percent}%{uncovered}");
+            }
+
+            renderer.Success("Coverage", $"{report.CoveredStatements}/{report.TotalStatements} statements, {report.Percent.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}% -> {reportPath}");
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            renderer.Error("VEL9004", $"Could not write the coverage report: {exception.Message}");
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(coverageHitsPath);
+            }
+            catch (IOException)
+            {
+                // The hits file is a temporary hand-off; leaving it behind is harmless.
+            }
+        }
     }
 
     private static async Task<int> BuildAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
@@ -562,7 +701,15 @@ internal static class VelaCommandLine
 
         var target = BuildTargetResolver.Resolve(BuildTargetResolver.Auto);
         renderer.Status("Target", $"auto = {target.RuntimeIdentifier}");
-        renderer.Detail("Usage", "vela build [path] --target <rid>");
+        renderer.Detail("Usage", "vela build [path] --target <rid | wasm32>");
+        foreach (var rid in BuildTargetResolver.KnownRuntimeIdentifiers)
+        {
+            var candidate = BuildTargetResolver.Resolve(rid);
+            var (supported, reason) = BuildTargetResolver.NativeAotSupport(candidate);
+            var marker = string.Equals(rid, target.RuntimeIdentifier, StringComparison.OrdinalIgnoreCase) ? " (host)" : string.Empty;
+            renderer.Detail(rid, supported ? $"Native AOT from this host: yes{marker}" : $"Native AOT from this host: no — {reason}");
+        }
+
         return 0;
     }
 
@@ -634,10 +781,10 @@ internal static class VelaCommandLine
                 continue;
             }
 
-            var libraryFileName = OperatingSystem.IsWindows()
-                ? dependency.Name.Replace(".", "_", StringComparison.Ordinal) + ".dll"
-                : "lib" + dependency.Name.Replace(".", "_", StringComparison.Ordinal) + ".so";
-            var manifest = VelaAbiManifest.Create(dependency.Name, dependency.Version, runtimeIdentifier, libraryFileName, compilation.Exports);
+            // The file name follows the target RID, not the checking host (osx libraries are .dylib).
+            var libraryFileName = BuildTargetResolver.Resolve(runtimeIdentifier)
+                .SharedLibraryFileName(dependency.Name.Replace(".", "_", StringComparison.Ordinal));
+            var manifest = VelaAbiManifest.Create(dependency.Name, dependency.Version, runtimeIdentifier, libraryFileName, compilation.Exports, VelaAbiManifest.RequiredVersion(compilation.Exports));
             imports.Add(new VelaLibraryImport(dependency.Name, libraryFileName, manifest));
         }
 
@@ -826,7 +973,8 @@ internal static class VelaCommandLine
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
         renderer.Detail("fmt", "vela fmt [file.vela | directory] [--check]");
-        renderer.Detail("test", "vela test [file.vela | package-directory] [--filter text]");
+        renderer.Detail("test", "vela test [file.vela | package-directory] [--filter text] [--coverage]");
+        renderer.Detail("doc", "vela doc [file.vela | directory] [--output directory | file.md]");
         renderer.Detail("package", "vela package pack [package-directory] [--version semver] [--output directory]");
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");
@@ -853,7 +1001,8 @@ internal sealed record CommandOptions(
     ColorMode ColorMode,
     IReadOnlyList<string> ProgramArguments,
     bool Check = false,
-    string? Filter = null)
+    string? Filter = null,
+    bool Coverage = false)
 {
     public static CommandOptions Parse(string[] arguments)
     {
@@ -874,6 +1023,7 @@ internal sealed record CommandOptions(
         var hasProgramArgumentSeparator = false;
         var check = false;
         string? filter = null;
+        var coverage = false;
 
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -917,6 +1067,12 @@ internal sealed record CommandOptions(
             if (argument == "--check")
             {
                 check = true;
+                continue;
+            }
+
+            if (argument == "--coverage")
+            {
+                coverage = true;
                 continue;
             }
 
@@ -996,7 +1152,12 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Option --filter is supported only by 'vela test'.");
         }
 
-        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments, check, filter);
+        if (coverage && command != "test")
+        {
+            throw new ArgumentException("Option --coverage is supported only by 'vela test'.");
+        }
+
+        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments, check, filter, coverage);
     }
 
     private static ExecutableMode ParseMode(string value) => value switch

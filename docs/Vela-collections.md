@@ -174,13 +174,15 @@ O(1) removal of already-located nodes; contiguous storage is faster in practice.
 
 Vectors, hash sets, sorted sets, queues, stacks, ring buffers, deques, and
 linked lists support `for`. Sorted sets iterate in ascending order; deques and
-linked lists iterate from front to back. Hash maps, sorted maps, priority
-queues, and bit sets do not yet expose a Vela iteration element type; use their
-lookup APIs instead.
+linked lists iterate from front to back. Hash maps and sorted maps iterate as
+`(key, value)` tuple entries (sorted maps in ascending key order), priority
+queues iterate a sorted snapshot in pop order without draining, and bit sets
+iterate the indexes of their set bits. The destructuring loop form
+`for (key, value) in map` binds tuple elements directly:
 
 ```vela
-for value in values {
-    print(value);
+for (key, value) in scores {
+    print($"{key}: {value}");
 }
 ```
 

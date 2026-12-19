@@ -708,11 +708,27 @@ public sealed class VelaParser
     private ForStatementSyntax ParseForStatement()
     {
         var keyword = Match(TokenKind.ForKeyword);
-        var identifier = Match(TokenKind.Identifier);
+        SyntaxToken identifier;
+        IReadOnlyList<SyntaxToken>? bindings = null;
+        SyntaxToken? leftParenthesis = null;
+        SyntaxToken? rightParenthesis = null;
+        if (Current.Kind == TokenKind.LeftParen)
+        {
+            leftParenthesis = NextToken();
+            var names = ParseDestructuringNames(TokenKind.RightParen);
+            rightParenthesis = Match(TokenKind.RightParen);
+            bindings = names;
+            identifier = names.Count > 0 ? names[0] : SyntaxToken.Missing(TokenKind.Identifier, rightParenthesis.Span.Start);
+        }
+        else
+        {
+            identifier = Match(TokenKind.Identifier);
+        }
+
         var inKeyword = Match(TokenKind.InKeyword);
         var collection = ParseExpression();
         var body = ParseBlock();
-        return new ForStatementSyntax(keyword, identifier, inKeyword, collection, body.LeftBrace, body);
+        return new ForStatementSyntax(keyword, identifier, inKeyword, collection, body.LeftBrace, body, bindings, leftParenthesis, rightParenthesis);
     }
 
     private WhileStatementSyntax ParseWhileStatement()
@@ -1158,7 +1174,9 @@ public sealed class VelaParser
     {
         var target = ParseBinaryExpression();
         if (Current.Kind is not (TokenKind.Equals or TokenKind.PlusEquals or TokenKind.MinusEquals
-            or TokenKind.StarEquals or TokenKind.SlashEquals or TokenKind.PercentEquals))
+            or TokenKind.StarEquals or TokenKind.SlashEquals or TokenKind.PercentEquals
+            or TokenKind.AmpersandEquals or TokenKind.PipeEquals or TokenKind.CaretEquals
+            or TokenKind.LessLessEquals or TokenKind.GreaterGreaterEquals))
         {
             return target;
         }
@@ -1526,10 +1544,28 @@ public sealed class VelaParser
                     depth++;
                     break;
                 case TokenKind.Greater:
+                case TokenKind.GreaterOrEqual:
                     depth--;
                     if (depth == 0)
                     {
                         return index + 1 < _tokens.Count && _tokens[index + 1].Kind == TokenKind.LeftParen;
+                    }
+
+                    break;
+                case TokenKind.GreaterGreater:
+                case TokenKind.GreaterGreaterEquals:
+                    // '>>' closes two nested generic lists ('HashMap<Text, List<Int>>(...)' calls included).
+                    depth -= 2;
+                    if (depth == 0)
+                    {
+                        return kind == TokenKind.GreaterGreater
+                            && index + 1 < _tokens.Count
+                            && _tokens[index + 1].Kind == TokenKind.LeftParen;
+                    }
+
+                    if (depth < 0)
+                    {
+                        return false;
                     }
 
                     break;
@@ -1737,38 +1773,72 @@ public sealed class VelaParser
         return _tokens[index];
     }
 
-    private bool AtGenericClose => Current.Kind is TokenKind.Greater or TokenKind.GreaterOrEqual;
+    private bool AtGenericClose => Current.Kind is TokenKind.Greater or TokenKind.GreaterOrEqual
+        or TokenKind.GreaterGreater or TokenKind.GreaterGreaterEquals;
 
     /// <summary>
-    /// Matches the '>' that closes a generic list. In <c>List&lt;Int&gt;=</c> the lexer produced '>=', so the token is
-    /// split: '>' closes the list and the '=' remains as the current token.
+    /// Matches the '>' that closes a generic list. In <c>List&lt;Int&gt;=</c> the lexer produced '>=', and in
+    /// <c>List&lt;List&lt;Int&gt;&gt;</c> it produced '>>' (or '>>=' before an assignment), so those tokens are
+    /// split: the first '>' closes the list and the remainder stays as the current token for the next close
+    /// or for the surrounding expression.
     /// </summary>
     private SyntaxToken MatchGenericClose()
     {
-        if (Current.Kind != TokenKind.GreaterOrEqual || _splitRemainder is not null)
+        // The second half of a split '>>=' is a '>=' remainder, which itself splits into '>' and '='.
+        if (_splitRemainder is { Kind: TokenKind.GreaterOrEqual } remainder)
+        {
+            _splitRemainder = new SyntaxToken(TokenKind.Equals, new TextSpan(remainder.Span.Start + 1, 1), "=");
+            return new SyntaxToken(TokenKind.Greater, new TextSpan(remainder.Span.Start, 1), ">");
+        }
+
+        if (_splitRemainder is not null)
         {
             return Match(TokenKind.Greater);
         }
 
-        var combined = NextToken();
-        _splitRemainder = new SyntaxToken(TokenKind.Equals, new TextSpan(combined.Span.Start + 1, 1), "=");
-        return new SyntaxToken(TokenKind.Greater, new TextSpan(combined.Span.Start, 1), ">");
+        switch (Current.Kind)
+        {
+            case TokenKind.GreaterOrEqual:
+            {
+                var combined = NextToken();
+                _splitRemainder = new SyntaxToken(TokenKind.Equals, new TextSpan(combined.Span.Start + 1, 1), "=");
+                return new SyntaxToken(TokenKind.Greater, new TextSpan(combined.Span.Start, 1), ">");
+            }
+            case TokenKind.GreaterGreater:
+            {
+                var combined = NextToken();
+                _splitRemainder = new SyntaxToken(TokenKind.Greater, new TextSpan(combined.Span.Start + 1, 1), ">");
+                return new SyntaxToken(TokenKind.Greater, new TextSpan(combined.Span.Start, 1), ">");
+            }
+            case TokenKind.GreaterGreaterEquals:
+            {
+                var combined = NextToken();
+                _splitRemainder = new SyntaxToken(TokenKind.GreaterOrEqual, new TextSpan(combined.Span.Start + 1, 2), ">=");
+                return new SyntaxToken(TokenKind.Greater, new TextSpan(combined.Span.Start, 1), ">");
+            }
+            default:
+                return Match(TokenKind.Greater);
+        }
     }
 
     // Binds tighter than every binary operator, so unary and await operands never absorb a binary expression.
-    private const int UnaryPrecedence = 7;
+    private const int UnaryPrecedence = 11;
 
-    private static int GetUnaryPrecedence(TokenKind kind) => kind is TokenKind.Minus or TokenKind.Bang ? UnaryPrecedence : 0;
+    private static int GetUnaryPrecedence(TokenKind kind) => kind is TokenKind.Minus or TokenKind.Bang or TokenKind.Tilde ? UnaryPrecedence : 0;
 
-    /// <summary>C-family precedence: || then &amp;&amp;, equality, relational, additive, multiplicative.</summary>
+    /// <summary>C-family precedence: ||, &amp;&amp;, |, ^, &amp;, equality, relational, shift, additive, multiplicative.</summary>
     private static int GetBinaryPrecedence(TokenKind kind) => kind switch
     {
         TokenKind.PipePipe => 1,
         TokenKind.AmpersandAmpersand => 2,
-        TokenKind.EqualsEquals or TokenKind.BangEquals => 3,
-        TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual => 4,
-        TokenKind.Plus or TokenKind.Minus => 5,
-        TokenKind.Star or TokenKind.Slash or TokenKind.Percent => 6,
+        TokenKind.Pipe => 3,
+        TokenKind.Caret => 4,
+        TokenKind.Ampersand => 5,
+        TokenKind.EqualsEquals or TokenKind.BangEquals => 6,
+        TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual => 7,
+        TokenKind.LessLess or TokenKind.GreaterGreater => 8,
+        TokenKind.Plus or TokenKind.Minus => 9,
+        TokenKind.Star or TokenKind.Slash or TokenKind.Percent => 10,
         _ => 0
     };
 
@@ -1800,6 +1870,17 @@ public sealed class VelaParser
         TokenKind.Bang => "'!'",
         TokenKind.AmpersandAmpersand => "'&&'",
         TokenKind.PipePipe => "'||'",
+        TokenKind.Ampersand => "'&'",
+        TokenKind.Pipe => "'|'",
+        TokenKind.Caret => "'^'",
+        TokenKind.Tilde => "'~'",
+        TokenKind.AmpersandEquals => "'&='",
+        TokenKind.PipeEquals => "'|='",
+        TokenKind.CaretEquals => "'^='",
+        TokenKind.LessLess => "'<<'",
+        TokenKind.GreaterGreater => "'>>'",
+        TokenKind.LessLessEquals => "'<<='",
+        TokenKind.GreaterGreaterEquals => "'>>='",
         TokenKind.Less => "'<'",
         TokenKind.LessOrEqual => "'<='",
         TokenKind.Greater => "'>'",

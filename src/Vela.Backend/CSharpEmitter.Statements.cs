@@ -111,6 +111,17 @@ internal sealed partial class CSharpEmitter
     private bool EmitStatement(StatementSyntax statement, Scope scope, VelaType returnType, bool isTail)
     {
         WriteLineDirective(statement);
+        if (_options.Coverage)
+        {
+            // Statement-granularity coverage: the key matches the analyzer's statement locations exactly.
+            _writer.WriteLine($"VelaCoverage.Hit({SourceLocationCode(statement)});");
+        }
+
+        if (_options.DebugHooks)
+        {
+            _writer.WriteLine($"VelaDebugger.Statement({SourceLocationCode(statement)});");
+        }
+
         switch (statement)
         {
             case LetStatementSyntax let:
@@ -542,6 +553,11 @@ internal sealed partial class CSharpEmitter
     {
         if (loop.Collection is RangeExpressionSyntax range)
         {
+            if (loop.IsDestructuring)
+            {
+                Report("VEL3032", loop.LeftParenthesis!.Span, "A range yields one number per iteration and cannot be destructured.", "Bind one name, for example 'for i in 0..n { ... }'.");
+            }
+
             EmitRangeFor(loop, range, scope, returnType);
             return;
         }
@@ -549,11 +565,48 @@ internal sealed partial class CSharpEmitter
         var collection = EmitExpression(loop.Collection, scope);
         var elementType = GetIterationElementType(collection.Type, loop.Collection.Span);
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable, loop.Span);
+        string entryName;
+        if (loop.DestructuringBindings is { } bindings)
+        {
+            if (elementType.Name != "Tuple")
+            {
+                Report("VEL3025", loop.Collection.Span, $"Cannot destructure elements of type '{elementType}' in a for loop.", "Destructuring needs tuple elements, such as the (key, value) entries of a HashMap or SortedMap.");
+            }
+            else if (elementType.TypeArguments.Count != bindings.Count)
+            {
+                Report("VEL3025", loop.LeftParenthesis!.Span, $"Loop destructuring expects {bindings.Count} element(s), but each entry contains {elementType.TypeArguments.Count}.", "Use exactly one binding per tuple element, or '_' to discard one.");
+            }
 
-        _writer.WriteLine($"foreach (var {EscapeIdentifier(loop.Identifier.Text)} in {collection.Code})");
+            entryName = "__velaEntry" + _destructuringIdentifier++.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable, loop.Span);
+            entryName = EscapeIdentifier(loop.Identifier.Text);
+        }
+
+        _writer.WriteLine($"foreach (var {entryName} in {collection.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
+        if (loop.DestructuringBindings is { } destructured)
+        {
+            // Fresh bindings per iteration, matching tuple destructuring of a let statement.
+            for (var index = 0; index < destructured.Count; index++)
+            {
+                var binding = destructured[index];
+                if (binding.Text == "_")
+                {
+                    continue;
+                }
+
+                var bindingType = elementType.Name == "Tuple" && index < elementType.TypeArguments.Count
+                    ? elementType.TypeArguments[index]
+                    : VelaType.Unknown;
+                AddVariable(loopScope, binding.Text, new VariableSymbol(bindingType, false), binding.Span, BindingKind.LoopVariable, loop.Span);
+                _writer.WriteLine($"{CSharpType(bindingType)} {EscapeIdentifier(binding.Text)} = {entryName}.Item{(index + 1).ToString(CultureInfo.InvariantCulture)};");
+            }
+        }
+
         _loopDepth++;
         try
         {

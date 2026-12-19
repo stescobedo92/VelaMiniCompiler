@@ -7,7 +7,13 @@ namespace Vela.Backend;
 /// <param name="TestMode">
 /// Emits a test runner entry point that executes every <c>@test</c> function instead of <c>main</c>.
 /// </param>
-public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool TestMode = false)
+/// <param name="Coverage">
+/// Emits a <c>VelaCoverage.Hit</c> call before every statement so a test run can report statement coverage.
+/// </param>
+/// <param name="DebugHooks">
+/// Emits a <c>VelaDebugger.Statement</c> call before every statement so <c>vela-dap</c> can stop execution.
+/// </param>
+public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool TestMode = false, bool Coverage = false, bool DebugHooks = false)
 {
     /// <summary>Gets the options used when none are supplied.</summary>
     public static VelaCompileOptions Default { get; } = new();

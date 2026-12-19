@@ -23,6 +23,11 @@ public sealed class VelaType
     public static readonly VelaType SqliteDatabase = new("SqliteDatabase");
     public static readonly VelaType PostgresDatabase = new("PostgresDatabase");
     public static readonly VelaType Cancellation = new("Cancellation");
+    public static readonly VelaType Mutex = new("Mutex");
+    public static readonly VelaType RwLock = new("RwLock");
+    public static readonly VelaType TaskGroup = new("TaskGroup");
+    public static readonly VelaType HttpResponse = new("HttpResponse");
+    public static readonly VelaType HttpStream = new("HttpStream");
     public static readonly VelaType ProcessResult = new("ProcessResult");
     public static readonly VelaType Unit = new("Unit");
     public static readonly VelaType Nil = new("Nil");

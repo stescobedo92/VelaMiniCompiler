@@ -43,6 +43,7 @@ public static class VelaBuiltins
         new("LinkedList", "fn LinkedList<T>() -> LinkedList<T>", "Creates an empty doubly linked list."),
         new("RingBuffer", "fn RingBuffer<T>(capacity: Int) -> RingBuffer<T>", "Creates a fixed-capacity buffer that overwrites its oldest element."),
         new("BitSet", "fn BitSet(length: Int) -> BitSet", "Creates a fixed-length set of bits, all cleared."),
+        new("Channel", "fn Channel<T>(capacity: Int = 0) -> Channel<T>", "Creates a typed communication channel; capacity 0 means unbounded, a positive capacity bounds the buffer."),
     ];
 
     private static readonly FrozenDictionary<string, VelaBuiltin> ByName = Entries.ToFrozenDictionary(static entry => entry.Name, StringComparer.Ordinal);

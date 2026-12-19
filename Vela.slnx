@@ -12,6 +12,7 @@
     <Project Path="src/Vela.Http.Runtime/Vela.Http.Runtime.csproj" />
     <Project Path="src/Vela.Grpc.Runtime/Vela.Grpc.Runtime.csproj" />
     <Project Path="src/Vela.LanguageServer/Vela.LanguageServer.csproj" />
+    <Project Path="src/Vela.DebugAdapter/Vela.DebugAdapter.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Vela.Backend.Tests/Vela.Backend.Tests.csproj" />
@@ -24,6 +25,7 @@
     <Project Path="tests/Vela.Http.Runtime.Tests/Vela.Http.Runtime.Tests.csproj" />
     <Project Path="tests/Vela.Grpc.Runtime.Tests/Vela.Grpc.Runtime.Tests.csproj" />
     <Project Path="tests/Vela.LanguageServer.Tests/Vela.LanguageServer.Tests.csproj" />
+    <Project Path="tests/Vela.DebugAdapter.Tests/Vela.DebugAdapter.Tests.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/Vela.Runtime.Benchmarks/Vela.Runtime.Benchmarks.csproj" />

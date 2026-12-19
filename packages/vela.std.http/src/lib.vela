@@ -1,6 +1,10 @@
 // Bounded plaintext HTTP/1.1 helpers written in Vela over the asynchronous core TCP API.
+// For TLS, redirect handling, and streamed response bodies use vela.core.http
+// (http.request_send / http.request_stream), which is backed by the .NET HTTP stack.
 include vela.core.tcp as tcp;
 include vela.core.json as json;
+include vela.core.text as text;
+include vela.core.encoding as encoding;
 
 /// Performs a bounded plaintext HTTP/1.1 GET request.
 /// @param host Remote host name.
@@ -14,6 +18,57 @@ async fn http_get(host: Text, port: Int, path: Text, cancellation: Cancellation)
     let connection = await tcp.connect_async(host, port, 5000, cancellation);
     defer tcp.close(connection);
     let request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n";
+    await tcp.send_text_async(connection, request, cancellation);
+    return await tcp.receive_text_async(connection, 1048576, cancellation);
+}
+
+/// Performs a bounded plaintext HTTP/1.1 GET request with caller-supplied headers.
+/// @param host Remote host name.
+/// @param port Remote plaintext HTTP port.
+/// @param path Absolute request path.
+/// @param headers Extra request headers as "Name: Value" lines separated by CRLF, or empty.
+/// @param cancellation Cooperative cancellation handle.
+/// @returns The raw HTTP response bytes decoded as UTF-8 text.
+/// @throws VelaNetworkException When the TCP request fails.
+/// @throws VelaCancellationException When cancellation is requested.
+async fn http_get_with_headers(
+    host: Text,
+    port: Int,
+    path: Text,
+    headers: Text,
+    cancellation: Cancellation
+) -> Text {
+    let connection = await tcp.connect_async(host, port, 5000, cancellation);
+    defer tcp.close(connection);
+    let extra = if headers == "" { "" } else { headers + "\r\n" };
+    let request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + extra + "Connection: close\r\n\r\n";
+    await tcp.send_text_async(connection, request, cancellation);
+    return await tcp.receive_text_async(connection, 1048576, cancellation);
+}
+
+/// Performs a bounded plaintext HTTP/1.1 POST request with a UTF-8 text body.
+/// @param host Remote host name.
+/// @param port Remote plaintext HTTP port.
+/// @param path Absolute request path.
+/// @param body Request body encoded as UTF-8; Content-Length counts its bytes, not its characters.
+/// @param content_type Value of the Content-Type header.
+/// @param cancellation Cooperative cancellation handle.
+/// @returns The raw HTTP response bytes decoded as UTF-8 text.
+/// @throws VelaNetworkException When the TCP request fails.
+/// @throws VelaCancellationException When cancellation is requested.
+async fn http_post(
+    host: Text,
+    port: Int,
+    path: Text,
+    body: Text,
+    content_type: Text,
+    cancellation: Cancellation
+) -> Text {
+    let connection = await tcp.connect_async(host, port, 5000, cancellation);
+    defer tcp.close(connection);
+    let length = text.from_int(encoding.utf8_byte_count(body));
+    let head = "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: " + content_type;
+    let request = head + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n" + body;
     await tcp.send_text_async(connection, request, cancellation);
     return await tcp.receive_text_async(connection, 1048576, cancellation);
 }

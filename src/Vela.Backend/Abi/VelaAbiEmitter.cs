@@ -5,33 +5,37 @@ namespace Vela.Backend.Abi;
 /// <summary>ABI v2 export/import lowering helpers (status + out-buffer protocol).</summary>
 public static class VelaAbiEmitter
 {
-    /// <summary>Returns whether <paramref name="returnType"/> uses the ABI v2 status/out-result protocol.</summary>
+    /// <summary>Returns whether <paramref name="returnType"/> uses the ABI v2/v3 status/out-result protocol.</summary>
     public static bool UsesStatusOutProtocol(VelaType returnType) =>
         returnType.IsSameAs(VelaType.Unit)
         || returnType.IsSameAs(VelaType.Text)
-        || returnType.IsSameAs(VelaType.Decimal);
+        || returnType.IsSameAs(VelaType.Decimal)
+        || returnType.Name is "Array" or "Option";
 
     /// <summary>Formats the C# export signature return type for ABI v2.</summary>
     public static string ExportReturnCSharpType(VelaType returnType) =>
         UsesStatusOutProtocol(returnType) ? "int" : FfiScalarCSharpType(returnType);
 
-    /// <summary>Formats additional out-parameter clauses for ABI v2 exports.</summary>
+    /// <summary>
+    /// Formats additional result-pointer clauses for ABI v2/v3 exports. Unmanaged exports cannot use managed
+    /// <c>out</c> parameters, so callers pass the address of their result slot exactly as in the C header.
+    /// </summary>
     public static string ExportOutParameterClause(VelaType returnType) => returnType.Name switch
     {
-        "Text" => ", out VelaAbiBuffer result",
-        "Decimal" => ", out VelaDecimal result",
+        "Text" or "Array" or "Option" => ", VelaAbiBuffer* result",
+        "Decimal" => ", VelaDecimal* result",
         _ => string.Empty
     };
 
     /// <summary>Maps a runtime exception to a compact ABI status code without allocating.</summary>
     public static string StatusFromCatchArm() => """
-        catch (ArgumentException)
-                {
-                    return (int)VelaAbiStatus.InvalidArgument;
-                }
-                catch (DecoderFallbackException)
+        catch (DecoderFallbackException)
                 {
                     return (int)VelaAbiStatus.InvalidUtf8;
+                }
+                catch (ArgumentException)
+                {
+                    return (int)VelaAbiStatus.InvalidArgument;
                 }
                 catch (OperationCanceledException)
                 {
@@ -61,7 +65,7 @@ public static class VelaAbiEmitter
     /// <summary>Formats a C export prototype for ABI v2 headers.</summary>
     public static string FormatCPrototype(string symbol, IReadOnlyList<string> parameters, string returnType, int abiVersion)
     {
-        if (abiVersion < 2 || returnType is not ("Text" or "Decimal" or "Unit"))
+        if (abiVersion < 2 || !(returnType is "Text" or "Decimal" or "Unit" || IsComposite(returnType)))
         {
             var cReturn = ToCType(returnType);
             var cParams = parameters.Count == 0
@@ -71,7 +75,7 @@ public static class VelaAbiEmitter
         }
 
         var inputs = parameters.Select((type, index) => $"{ToCType(type)} arg{index.ToString(CultureInfo.InvariantCulture)}").ToList();
-        if (returnType == "Text")
+        if (returnType == "Text" || IsComposite(returnType))
         {
             inputs.Add("vela_buffer* result");
         }
@@ -84,7 +88,12 @@ public static class VelaAbiEmitter
         return $"vela_status {symbol}({joined});";
     }
 
-    private static string ToCType(string velaType) => velaType switch
+    private static bool IsComposite(string type) =>
+        type.StartsWith("Array<", StringComparison.Ordinal) || type.StartsWith("Option<", StringComparison.Ordinal);
+
+    private static string ToCType(string velaType) => IsComposite(velaType)
+        ? "vela_buffer"
+        : velaType switch
     {
         "Bool" => "uint8_t",
         "Int" => "int32_t",

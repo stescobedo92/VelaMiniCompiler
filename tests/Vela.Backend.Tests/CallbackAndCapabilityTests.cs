@@ -127,7 +127,7 @@ public sealed class CallbackAndCapabilityTests
             "acme.echo");
 
         Assert.False(library.Compilation.HasErrors, string.Join(Environment.NewLine, library.Compilation.Diagnostics.Select(static item => item.Message)));
-        Assert.Contains("out VelaAbiBuffer result", library.Compilation.GeneratedSource!, StringComparison.Ordinal);
+        Assert.Contains("VelaAbiBuffer* result", library.Compilation.GeneratedSource!, StringComparison.Ordinal);
         Assert.Contains("VelaAbiBuffer.FromUtf8", library.Compilation.GeneratedSource!, StringComparison.Ordinal);
         Assert.Contains("vela_buffer_release", library.Compilation.GeneratedSource!, StringComparison.Ordinal);
         Assert.Contains("(int)VelaAbiStatus.Success", library.Compilation.GeneratedSource!, StringComparison.Ordinal);

@@ -656,12 +656,13 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
-    public void SingleAmpersandSuggestsTheLogicalOperator()
+    public void SingleAmpersandIsBitwiseAndOnBool()
     {
+        // Since bitwise operators landed, '&' is the non-short-circuit and on Bool.
         var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { print(true & false); }", "bitwise.vela"));
 
-        var diagnostic = Assert.Single(compilation.Diagnostics, static item => item.Code == "L001");
-        Assert.Contains("'&&'", diagnostic.Help, StringComparison.Ordinal);
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => item.Message)));
+        Assert.Contains("(true & false)", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     internal static async Task<string[]> RunAsync(string code)

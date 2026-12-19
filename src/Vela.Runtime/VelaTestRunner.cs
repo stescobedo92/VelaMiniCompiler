@@ -88,7 +88,30 @@ public static class VelaTestRunner
             CultureInfo.InvariantCulture,
             $"test result: {(failed == 0 ? "ok" : "FAILED")}. {passed} passed; {failed} failed; {tests.Length - selected} filtered out; finished in {FormatElapsed(Stopwatch.GetElapsedTime(suiteStart))}"));
         output.Flush();
+        WriteCoverageHits(args);
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>Writes executed statement locations when <c>--coverage-output path</c> was supplied.</summary>
+    private static void WriteCoverageHits(string[] args)
+    {
+        for (var index = 0; index < args.Length - 1; index++)
+        {
+            if (!string.Equals(args[index], "--coverage-output", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var path = args[index + 1];
+            var directory = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (directory is not null)
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllLines(path, VelaCoverage.Snapshot());
+            return;
+        }
     }
 
     private static string? ReadFilter(string[] args)

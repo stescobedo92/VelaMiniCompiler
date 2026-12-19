@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Vela.Backend.Semantics;
+using Vela.Core.Diagnostics;
+using Vela.Core.Formatting;
 using Vela.Core.Source;
 
 namespace Vela.LanguageServer;
@@ -18,6 +20,8 @@ public sealed partial class LspServer
     private readonly List<Occurrence> _occurrences = [];
     private readonly List<CompletionEntry> _completions = [];
     private readonly Dictionary<string, int> _completionIndex = new(StringComparer.Ordinal);
+    private readonly List<InlayHintEntry> _inlayHints = [];
+    private readonly List<int> _semanticTokens = [];
 
     private enum Feature
     {
@@ -30,6 +34,11 @@ public sealed partial class LspServer
         PrepareRename,
         Rename,
         DocumentSymbol,
+        SignatureHelp,
+        CodeAction,
+        InlayHint,
+        SemanticTokens,
+        Formatting,
     }
 
     private static Feature GetFeature(JsonElement method)
@@ -69,7 +78,32 @@ public sealed partial class LspServer
             return Feature.Rename;
         }
 
-        return method.ValueEquals("textDocument/documentSymbol"u8) ? Feature.DocumentSymbol : Feature.None;
+        if (method.ValueEquals("textDocument/documentSymbol"u8))
+        {
+            return Feature.DocumentSymbol;
+        }
+
+        if (method.ValueEquals("textDocument/signatureHelp"u8))
+        {
+            return Feature.SignatureHelp;
+        }
+
+        if (method.ValueEquals("textDocument/codeAction"u8))
+        {
+            return Feature.CodeAction;
+        }
+
+        if (method.ValueEquals("textDocument/inlayHint"u8))
+        {
+            return Feature.InlayHint;
+        }
+
+        if (method.ValueEquals("textDocument/semanticTokens/full"u8))
+        {
+            return Feature.SemanticTokens;
+        }
+
+        return method.ValueEquals("textDocument/formatting"u8) ? Feature.Formatting : Feature.None;
     }
 
     private Task HandleFeatureAsync(Feature feature, JsonElement message, JsonElement id, CancellationToken cancellationToken)
@@ -84,6 +118,23 @@ public sealed partial class LspServer
             return _workspace.TryGetView(uri, out var documentView)
                 ? SendDocumentSymbolsAsync(id, documentView, cancellationToken)
                 : SendNullResultAsync(id, cancellationToken);
+        }
+
+        // These requests carry a range (or no position at all) instead of a single position.
+        if (feature is Feature.CodeAction or Feature.InlayHint or Feature.SemanticTokens or Feature.Formatting)
+        {
+            if (!_workspace.TryGetView(uri, out var rangeView))
+            {
+                return SendNullResultAsync(id, cancellationToken);
+            }
+
+            return feature switch
+            {
+                Feature.CodeAction => HandleCodeActionAsync(id, rangeView, parameters, cancellationToken),
+                Feature.InlayHint => HandleInlayHintAsync(id, rangeView, parameters, cancellationToken),
+                Feature.SemanticTokens => HandleSemanticTokensAsync(id, rangeView, cancellationToken),
+                _ => HandleFormattingAsync(id, rangeView, cancellationToken),
+            };
         }
 
         if (!TryGetPosition(parameters, out var line, out var character))
@@ -110,6 +161,7 @@ public sealed partial class LspServer
             Feature.References => HandleReferencesAsync(id, view, offset, IncludesDeclaration(parameters), cancellationToken),
             Feature.DocumentHighlight => HandleDocumentHighlightAsync(id, view, offset, cancellationToken),
             Feature.Completion => HandleCompletionAsync(id, view, offset, cancellationToken),
+            Feature.SignatureHelp => HandleSignatureHelpAsync(id, view, offset, cancellationToken),
             Feature.PrepareRename => HandlePrepareRenameAsync(id, view, offset, cancellationToken),
             _ => HandleRenameAsync(id, view, offset, newName!, cancellationToken),
         };
@@ -303,6 +355,262 @@ public sealed partial class LspServer
         }, cancellationToken);
     }
 
+    private Task HandleSignatureHelpAsync(JsonElement id, SemanticView view, int offset, CancellationToken cancellationToken)
+    {
+        if (!AdvancedLanguageFeatures.TryGetSignatureHelp(view, offset, out var info))
+        {
+            return SendNullResultAsync(id, cancellationToken);
+        }
+
+        return SendAsync((Id: id, Info: info), static (writer, state) =>
+        {
+            WriteResponseStart(writer, state.Id);
+            writer.WriteStartObject("result"u8);
+            writer.WriteStartArray("signatures"u8);
+            writer.WriteStartObject();
+            writer.WriteString("label"u8, state.Info.Label);
+            writer.WriteStartArray("parameters"u8);
+            foreach (var parameter in state.Info.Parameters)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("label"u8, parameter);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            writer.WriteEndArray();
+            writer.WriteNumber("activeSignature"u8, 0);
+            writer.WriteNumber("activeParameter"u8, state.Info.ActiveParameter);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, cancellationToken);
+    }
+
+    private Task HandleInlayHintAsync(JsonElement id, SemanticView view, JsonElement parameters, CancellationToken cancellationToken)
+    {
+        if (!TryGetRangeOffsets(parameters, view.Current, out var rangeStart, out var rangeEnd))
+        {
+            return SendErrorAsync(id, InvalidParams, "Invalid params: range must hold start and end positions.", cancellationToken);
+        }
+
+        AdvancedLanguageFeatures.CollectInlayHints(view, rangeStart, rangeEnd, _inlayHints);
+        return SendAsync((Id: id, View: view, Hints: _inlayHints), static (writer, state) =>
+        {
+            WriteResponseStart(writer, state.Id);
+            writer.WriteStartArray("result"u8);
+            foreach (var hint in state.Hints)
+            {
+                writer.WriteStartObject();
+                WriteLspPosition(writer, "position"u8, LspPositions.ToPosition(state.View.Current, hint.Offset));
+                writer.WriteString("label"u8, hint.Label);
+                writer.WriteNumber("kind"u8, 1);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }, cancellationToken);
+    }
+
+    private Task HandleSemanticTokensAsync(JsonElement id, SemanticView view, CancellationToken cancellationToken)
+    {
+        AdvancedLanguageFeatures.CollectSemanticTokens(view, _semanticTokens);
+        return SendAsync((Id: id, Data: _semanticTokens), static (writer, state) =>
+        {
+            WriteResponseStart(writer, state.Id);
+            writer.WriteStartObject("result"u8);
+            writer.WriteStartArray("data"u8);
+            foreach (var value in state.Data)
+            {
+                writer.WriteNumberValue(value);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }, cancellationToken);
+    }
+
+    private Task HandleFormattingAsync(JsonElement id, SemanticView view, CancellationToken cancellationToken)
+    {
+        var result = VelaFormatter.FormatWithDiagnostics(view.Current);
+        var formatted = !result.HasErrors && result.IsChanged ? result.Text : null;
+        return SendAsync((Id: id, View: view, Formatted: formatted), static (writer, state) =>
+        {
+            WriteResponseStart(writer, state.Id);
+            writer.WriteStartArray("result"u8);
+            if (state.Formatted is not null)
+            {
+                writer.WriteStartObject();
+                WriteRange(writer, "range"u8, state.View.Current, new TextSpan(0, state.View.Current.Length));
+                writer.WriteString("newText"u8, state.Formatted);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }, cancellationToken);
+    }
+
+    private Task HandleCodeActionAsync(JsonElement id, SemanticView view, JsonElement parameters, CancellationToken cancellationToken)
+    {
+        var rangeStart = 0;
+        var rangeEnd = view.Current.Length;
+        if (parameters.TryGetProperty("range"u8, out _)
+            && !TryGetRangeOffsets(parameters, view.Current, out rangeStart, out rangeEnd))
+        {
+            return SendErrorAsync(id, InvalidParams, "Invalid params: range must hold start and end positions.", cancellationToken);
+        }
+
+        var fixes = new List<QuickFix>();
+        if (ContextAllows(parameters, "quickfix") && view.Analysis is { } analysis)
+        {
+            foreach (var diagnostic in analysis.Compilation.Diagnostics)
+            {
+                if (AdvancedLanguageFeatures.TryCreateQuickFix(view, diagnostic, _occurrences, out var fix)
+                    && fix.DiagnosticSpan.Start <= rangeEnd
+                    && fix.DiagnosticSpan.End >= rangeStart)
+                {
+                    fixes.Add(fix);
+                }
+            }
+        }
+
+        string? formatted = null;
+        if (ContextAllows(parameters, "source.formatDocument"))
+        {
+            var result = VelaFormatter.FormatWithDiagnostics(view.Current);
+            if (!result.HasErrors && result.IsChanged)
+            {
+                formatted = result.Text;
+            }
+        }
+
+        return SendAsync((Id: id, View: view, Fixes: fixes, Formatted: formatted), static (writer, state) =>
+        {
+            WriteResponseStart(writer, state.Id);
+            writer.WriteStartArray("result"u8);
+            foreach (var fix in state.Fixes)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("title"u8, fix.Title);
+                writer.WriteString("kind"u8, "quickfix"u8);
+                writer.WriteStartArray("diagnostics"u8);
+                WriteCodeActionDiagnostic(writer, state.View.Current, fix);
+                writer.WriteEndArray();
+                writer.WriteStartObject("edit"u8);
+                writer.WriteStartObject("changes"u8);
+                writer.WriteStartArray(state.View.Document.Uri);
+                foreach (var edit in fix.Edits)
+                {
+                    writer.WriteStartObject();
+                    WriteRange(writer, "range"u8, state.View.Current, edit.Span);
+                    writer.WriteString("newText"u8, edit.NewText);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            if (state.Formatted is not null)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("title"u8, "Format document"u8);
+                writer.WriteString("kind"u8, "source.formatDocument"u8);
+                writer.WriteStartObject("edit"u8);
+                writer.WriteStartObject("changes"u8);
+                writer.WriteStartArray(state.View.Document.Uri);
+                writer.WriteStartObject();
+                WriteRange(writer, "range"u8, state.View.Current, new TextSpan(0, state.View.Current.Length));
+                writer.WriteString("newText"u8, state.Formatted);
+                writer.WriteEndObject();
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }, cancellationToken);
+    }
+
+    private static void WriteCodeActionDiagnostic(Utf8JsonWriter writer, SourceText source, QuickFix fix)
+    {
+        writer.WriteStartObject();
+        WriteRange(writer, "range"u8, source, fix.DiagnosticSpan);
+        writer.WriteNumber("severity"u8, fix.Diagnostic.Severity == DiagnosticSeverity.Error ? 1 : 2);
+        writer.WriteString("code"u8, fix.Diagnostic.Code);
+        writer.WriteString("source"u8, "vela"u8);
+        writer.WriteString("message"u8, fix.Diagnostic.Message);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Reads an LSP <c>range</c> parameter as current-text offsets.</summary>
+    private static bool TryGetRangeOffsets(JsonElement parameters, SourceText source, out int start, out int end)
+    {
+        start = 0;
+        end = 0;
+        if (!parameters.TryGetProperty("range"u8, out var range) || range.ValueKind != JsonValueKind.Object
+            || !TryReadPosition(range, "start"u8, out var startLine, out var startCharacter)
+            || !TryReadPosition(range, "end"u8, out var endLine, out var endCharacter))
+        {
+            return false;
+        }
+
+        start = LspPositions.ToOffset(source, startLine, startCharacter);
+        end = LspPositions.ToOffset(source, endLine, endCharacter);
+        if (end < start)
+        {
+            (start, end) = (end, start);
+        }
+
+        return true;
+
+        static bool TryReadPosition(JsonElement range, ReadOnlySpan<byte> name, out int line, out int character)
+        {
+            line = 0;
+            character = 0;
+            return range.TryGetProperty(name, out var position)
+                && position.ValueKind == JsonValueKind.Object
+                && TryGetNonNegativeInt(position, "line"u8, out line)
+                && TryGetNonNegativeInt(position, "character"u8, out character);
+        }
+    }
+
+    /// <summary>Whether a code-action request's <c>context.only</c> filter admits <paramref name="kind"/>.</summary>
+    private static bool ContextAllows(JsonElement parameters, string kind)
+    {
+        if (!parameters.TryGetProperty("context"u8, out var context) || context.ValueKind != JsonValueKind.Object
+            || !context.TryGetProperty("only"u8, out var only) || only.ValueKind != JsonValueKind.Array)
+        {
+            return true;
+        }
+
+        var any = false;
+        foreach (var requested in only.EnumerateArray())
+        {
+            if (requested.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            any = true;
+            var value = requested.GetString()!;
+            if (string.Equals(value, kind, StringComparison.Ordinal)
+                || kind.StartsWith(value + ".", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return !any;
+    }
+
     private Task SendDocumentSymbolsAsync(JsonElement id, SemanticView view, CancellationToken cancellationToken)
         => SendAsync((Id: id, View: view), static (writer, state) =>
         {
@@ -420,6 +728,37 @@ public sealed partial class LspServer
         writer.WriteBoolean("referencesProvider"u8, true);
         writer.WriteBoolean("documentHighlightProvider"u8, true);
         writer.WriteBoolean("documentSymbolProvider"u8, true);
+        writer.WriteBoolean("documentFormattingProvider"u8, true);
+        writer.WriteBoolean("inlayHintProvider"u8, true);
+        writer.WriteStartObject("signatureHelpProvider"u8);
+        writer.WriteStartArray("triggerCharacters"u8);
+        writer.WriteStringValue("("u8);
+        writer.WriteStringValue(","u8);
+        writer.WriteEndArray();
+        writer.WriteStartArray("retriggerCharacters"u8);
+        writer.WriteStringValue(","u8);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteStartObject("codeActionProvider"u8);
+        writer.WriteStartArray("codeActionKinds"u8);
+        writer.WriteStringValue("quickfix"u8);
+        writer.WriteStringValue("source.formatDocument"u8);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteStartObject("semanticTokensProvider"u8);
+        writer.WriteStartObject("legend"u8);
+        writer.WriteStartArray("tokenTypes"u8);
+        foreach (var tokenType in AdvancedLanguageFeatures.SemanticTokenTypes)
+        {
+            writer.WriteStringValue(tokenType);
+        }
+
+        writer.WriteEndArray();
+        writer.WriteStartArray("tokenModifiers"u8);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteBoolean("full"u8, true);
+        writer.WriteEndObject();
         writer.WriteStartObject("completionProvider"u8);
         writer.WriteStartArray("triggerCharacters"u8);
         writer.WriteStringValue("."u8);

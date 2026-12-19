@@ -34,8 +34,24 @@ public sealed record VelaAbiManifest(
     IReadOnlyList<VelaFfiExport> Exports,
     string ContractHash)
 {
+    /// <summary>
+    /// Returns the lowest ABI version that can carry <paramref name="exports"/>: 3 when any signature uses a
+    /// composite <c>Array&lt;T&gt;</c>/<c>Option&lt;T&gt;</c> type, otherwise 2.
+    /// </summary>
+    public static int RequiredVersion(IReadOnlyList<VelaFfiExport> exports)
+    {
+        ArgumentNullException.ThrowIfNull(exports);
+        return exports.Any(static exportItem =>
+            IsComposite(exportItem.ReturnType) || exportItem.Parameters.Any(IsComposite))
+            ? 3
+            : 2;
+
+        static bool IsComposite(string type) =>
+            type.StartsWith("Array<", StringComparison.Ordinal) || type.StartsWith("Option<", StringComparison.Ordinal);
+    }
+
     /// <summary>Creates a canonical ABI manifest with a content-derived contract hash.</summary>
-    /// <param name="abiVersion">Use 2 for status/out-buffer Text/Decimal exports; 1 for legacy direct returns.</param>
+    /// <param name="abiVersion">Use 3 for composite Array/Option exports, 2 for status/out-buffer Text/Decimal exports; 1 for legacy direct returns.</param>
     public static VelaAbiManifest Create(
         string package,
         string version,
@@ -49,9 +65,9 @@ public sealed record VelaAbiManifest(
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeIdentifier);
         ArgumentException.ThrowIfNullOrWhiteSpace(libraryFileName);
         ArgumentNullException.ThrowIfNull(exports);
-        if (abiVersion is not (1 or 2))
+        if (abiVersion is not (1 or 2 or 3))
         {
-            throw new ArgumentOutOfRangeException(nameof(abiVersion), "ABI version must be 1 or 2.");
+            throw new ArgumentOutOfRangeException(nameof(abiVersion), "ABI version must be 1, 2, or 3.");
         }
 
         var versionText = abiVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);

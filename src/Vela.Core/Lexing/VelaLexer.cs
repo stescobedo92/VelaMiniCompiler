@@ -685,9 +685,20 @@ public sealed class VelaLexer
             '!' when Peek(1) == '=' => (TokenKind.BangEquals, "!="),
             '!' => (TokenKind.Bang, "!"),
             '&' when Peek(1) == '&' => (TokenKind.AmpersandAmpersand, "&&"),
+            '&' when Peek(1) == '=' => (TokenKind.AmpersandEquals, "&="),
+            '&' => (TokenKind.Ampersand, "&"),
             '|' when Peek(1) == '|' => (TokenKind.PipePipe, "||"),
+            '|' when Peek(1) == '=' => (TokenKind.PipeEquals, "|="),
+            '|' => (TokenKind.Pipe, "|"),
+            '^' when Peek(1) == '=' => (TokenKind.CaretEquals, "^="),
+            '^' => (TokenKind.Caret, "^"),
+            '~' => (TokenKind.Tilde, "~"),
+            '<' when Peek(1) == '<' && Peek(2) == '=' => (TokenKind.LessLessEquals, "<<="),
+            '<' when Peek(1) == '<' => (TokenKind.LessLess, "<<"),
             '<' when Peek(1) == '=' => (TokenKind.LessOrEqual, "<="),
             '<' => (TokenKind.Less, "<"),
+            '>' when Peek(1) == '>' && Peek(2) == '=' => (TokenKind.GreaterGreaterEquals, ">>="),
+            '>' when Peek(1) == '>' => (TokenKind.GreaterGreater, ">>"),
             '>' when Peek(1) == '=' => (TokenKind.GreaterOrEqual, ">="),
             '>' => (TokenKind.Greater, ">"),
             ':' => (TokenKind.Colon, ":"),
@@ -712,13 +723,7 @@ public sealed class VelaLexer
             // Keep a surrogate pair together so the diagnostic shows the real character.
             _position += char.IsHighSurrogate(Current) && char.IsLowSurrogate(Peek(1)) ? 2 : 1;
             text = Slice(start);
-            var help = text switch
-            {
-                "&" => "Vela has no bitwise operators; use '&&' for a logical and.",
-                "|" => "Vela has no bitwise operators; use '||' for a logical or.",
-                _ => null
-            };
-            _diagnostics.ReportError("L001", TextSpan.FromBounds(start, _position), $"Unexpected character '{text}'.", help);
+            _diagnostics.ReportError("L001", TextSpan.FromBounds(start, _position), $"Unexpected character '{text}'.");
         }
         else
         {

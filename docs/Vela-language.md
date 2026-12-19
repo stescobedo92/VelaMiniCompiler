@@ -68,13 +68,24 @@ Arithmetic operators are `+`, `-`, `*`, `/`, and `%` (truncated remainder, as in
 C#). Compound assignments `+=`, `-=`, `*=`, `/=`, and `%=` are statements; a
 target with side effects, such as `values[next()] += 1`, is evaluated once.
 Logical operators `&&`, `||`, and `!` take `Bool` operands and short-circuit;
-precedence follows C: `||`, then `&&`, equality, relational, additive,
-multiplicative, and unary operators.
+precedence follows C: `||`, then `&&`, bitwise `|`, `^`, `&`, equality,
+relational, shift, additive, multiplicative, and unary operators.
+
+Bitwise operators `&`, `|`, `^`, unary `~`, and shifts `<<`/`>>` (with compound
+assignments `&=`, `|=`, `^=`, `<<=`, `>>=`) apply to `Int`, `UInt`, and `Long`;
+on `Bool`, `&`/`|`/`^` evaluate both operands like C#. Integer literals widen
+to the other operand's type as in arithmetic, and mixing different integer
+types otherwise is an error. The shift count must be a non-negative `Int`
+smaller than the operand width; unlike C#, an out-of-range count is a
+predictable arithmetic error instead of being masked.
 
 ```vela
 var total: Int = 0;
 total += 10 % 3;
-if total > 0 && !(total == 2) || total < -5 {
+var flags: Int = 0b1010;
+flags |= 0b0101;
+flags &= ~0b0010;
+if total > 0 && !(total == 2) || flags << 1 > 20 {
     print("positive");
 }
 ```
@@ -290,6 +301,12 @@ finally {
 `async fn` declares its eventual result type, while callers observe a
 `Future<T>`. `await` is legal only within an async function. `Cancellation` is
 created explicitly through `vela.concurrent` and passed to asynchronous I/O.
+The same module provides mutexes, reader/writer locks, `sleep_async`, and task
+groups: spawn synchronous work into a group, observe the group's cancellation
+handle inside the work, and await `task_group_join_async` so no spawned work
+outlives the group. A failure cancels its siblings and surfaces from the join.
+Typed `Channel<T>` values connect producers and consumers; use `try_send` and
+`try_receive` for non-blocking handoffs or the `_async` forms with cancellation.
 
 ```vela
 include vela.core.tcp as tcp;
@@ -454,10 +471,12 @@ fn main() -> Int {
 ```
 
 `vela build --lib` emits a platform-native shared library and a
-`.velaabi.json` manifest. The current cross-package importer supports scalar
-`Bool`, `Int`, `UInt`, `Long`, `Float`, `Double`, and `Void` signatures. Text,
-decimal, objects, arrays, and collections are intentionally not passed across
-the ABI boundary yet.
+`.velaabi.json` manifest. The cross-package importer supports scalar `Bool`,
+`Int`, `UInt`, `Long`, `Float`, `Double`, `Text`, `Decimal`, and `Void`
+signatures (ABI v2 status/out-buffer protocol). ABI v3 also passes `Array<T>`
+and `Option<T>` of one scalar type as bounds-checked buffer payloads; records,
+objects, and other collections are intentionally not passed across the ABI
+boundary yet. Manifests use version 3 only when a signature needs it.
 
 Use `kind = "source-library"` for Vela libraries that expose rich Vela types.
 The compiler links their `src/lib.vela` source into the consuming application,
@@ -492,7 +511,8 @@ them. Their aliases default to the final module name.
 | `vela.core.system` | direct bounded process execution, executable lookup, process metadata |
 | `vela.core.console` | stdout/stderr output, redirection and color capability |
 | `vela.core.gui` | Windows desktop UI: dialogs, demos, and component API (`create_form`, `add_button`, `was_clicked`, …) |
-| `vela.concurrent` | explicit cancellation creation, request, and state |
+| `vela.concurrent` | cancellation, `sleep_async`, mutex/RwLock operations, and task-group create/spawn/join |
+| `vela.core.http` | hosted HTTP/REST alongside simple and detailed TLS client requests, redirect limits, and streamed bodies |
 
 ```vela
 include vela.core.json;

@@ -89,6 +89,74 @@ public static class VelaNumeric
         return -value;
     }
 
+    // Shifts validate the count instead of masking it the way C# does (x << 32 silently meaning x << 0),
+    // so an out-of-range count is a source-located Vela arithmetic failure like every other numeric error.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int ShiftLeft(int value, int count, string location)
+    {
+        if ((uint)count >= 32)
+        {
+            ThrowOverflow("Int shift left count", location);
+        }
+
+        return value << count;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int ShiftRight(int value, int count, string location)
+    {
+        if ((uint)count >= 32)
+        {
+            ThrowOverflow("Int shift right count", location);
+        }
+
+        return value >> count;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint ShiftLeft(uint value, int count, string location)
+    {
+        if ((uint)count >= 32)
+        {
+            ThrowOverflow("UInt shift left count", location);
+        }
+
+        return value << count;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static uint ShiftRight(uint value, int count, string location)
+    {
+        if ((uint)count >= 32)
+        {
+            ThrowOverflow("UInt shift right count", location);
+        }
+
+        return value >> count;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long ShiftLeft(long value, int count, string location)
+    {
+        if ((uint)count >= 64)
+        {
+            ThrowOverflow("Long shift left count", location);
+        }
+
+        return value << count;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long ShiftRight(long value, int count, string location)
+    {
+        if ((uint)count >= 64)
+        {
+            ThrowOverflow("Long shift right count", location);
+        }
+
+        return value >> count;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint Add(uint left, uint right, string location)
     {

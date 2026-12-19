@@ -620,9 +620,9 @@ internal sealed class FormattingWriter
         {
             case TokenKind.Minus:
                 return IsMarked(token.Span.Start) ? TokenRole.Unary : TokenRole.Binary;
-            case TokenKind.Less or TokenKind.Greater:
+            case TokenKind.Less or TokenKind.Greater or TokenKind.GreaterGreater:
                 return IsMarked(token.Span.Start) ? TokenRole.Binary : TokenRole.Generic;
-            case TokenKind.Bang:
+            case TokenKind.Bang or TokenKind.Tilde:
                 return TokenRole.Unary;
             case TokenKind.Identifier:
                 return string.Equals(token.Text, "step", StringComparison.Ordinal) && IsMarked(token.Span.Start)
@@ -631,8 +631,12 @@ internal sealed class FormattingWriter
             case TokenKind.Plus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
                 or TokenKind.EqualsEquals or TokenKind.BangEquals or TokenKind.LessOrEqual or TokenKind.GreaterOrEqual
                 or TokenKind.AmpersandAmpersand or TokenKind.PipePipe
+                or TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret
+                or TokenKind.LessLess
                 or TokenKind.Equals or TokenKind.PlusEquals or TokenKind.MinusEquals or TokenKind.StarEquals
-                or TokenKind.SlashEquals or TokenKind.PercentEquals or TokenKind.Arrow or TokenKind.FatArrow:
+                or TokenKind.SlashEquals or TokenKind.PercentEquals
+                or TokenKind.AmpersandEquals or TokenKind.PipeEquals or TokenKind.CaretEquals
+                or TokenKind.LessLessEquals or TokenKind.GreaterGreaterEquals or TokenKind.Arrow or TokenKind.FatArrow:
                 return TokenRole.Binary;
             default:
                 return TokenRole.None;

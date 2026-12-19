@@ -50,7 +50,11 @@ statements.
 - Brace-based `if`/`else`, `for`, `while`, `break`, `continue`, exhaustive
   `match`, and literal
   `switch` cases with no fall-through. Strongly typed `enum` values require an
-  exhaustive `switch` unless a `default` branch is present.
+  exhaustive `switch` unless a `default` branch is present. Bitwise `&`, `|`,
+  `^`, `~`, `<<`, `>>` (and their compound assignments) work on integer types
+  with validated shift counts, maps iterate as `(key, value)` entries
+  (`for (k, v) in map`), `PriorityQueue` iterates in pop order, and `BitSet`
+  iterates its set bit indexes.
 - Comments for editor tooling: `//`, nested `/* ... */`, `///`, and `/** ... */`.
   Documentation is preserved with exact spans and validates `@param` and
   `@returns` where applicable.
@@ -59,6 +63,9 @@ statements.
   exceptions and exposes `error.message` plus `error.source_location`.
 - `async fn`, `await`, `Future<T>`, and explicit `Cancellation`. Async TCP keeps
   sync programs unchanged and emits .NET async state machines only when used.
+  Structured concurrency adds typed `Channel<T>` plus `vela.concurrent`
+  mutexes, reader/writer locks, `sleep_async`, and task groups that cancel
+  siblings on the first failure.
 - `include vela.core;` for the core surface and `include package.name as alias;`
   for manifest-declared native or source-linked package dependencies.
 - Explicit core modules: `json`, `crypto`, `tcp`, `text`, `math`, `time`,
@@ -72,11 +79,19 @@ statements.
   color, stderr routing, and structured JSON that reuses `vela.core.json`.
 - `public ffi fn` exports scalar native ABI functions. Cross-package imports
   support `Bool`, `Int`, `UInt`, `Long`, `Float`, `Double`, `Decimal`, `Text`,
-  and `Void`, including C11 header generation via `VelaAbiHeaderWriter`.
+  and `Void`, including C11 header generation via `VelaAbiHeaderWriter`. ABI v3
+  also carries `Array<T>` and `Option<T>` of one scalar type as bounds-checked
+  buffer payloads.
 - Package restore client (`vela package restore`) for `file://` and HTTP
   registries (`.vlpkg`), plus a minimal self-hosted registry server.
 - Language server (`vela-lsp`) with `--stdio` and `--check-file`: diagnostics,
   hover, go to definition, references, completion, rename, and document symbols.
+  It also serves signature help, quick fixes, inlay hints, semantic tokens, and
+  document formatting.
+- Debug adapter (`vela-dap`) with `--stdio`: statement-level breakpoints and
+  stepping for programs launched through `vela run` (variable inspection is not
+  part of this first version), plus `vela doc` for Markdown API pages and
+  `vela test --coverage` for statement coverage with uncovered-line reporting.
 
 ## Repository layout
 
@@ -244,10 +259,12 @@ Check the async plaintext HTTP example without contacting a remote endpoint:
 dotnet run --project .\src\Vela.Cli -- check .\examples\packages\vela-http-app
 ```
 
-`vela.std.http` is an opt-in, bounded HTTP/1.1-over-TCP helper. Its first
-version intentionally supports trusted plaintext endpoints only; TLS, redirects,
-headers, and streaming remain later work so minimal applications keep their
-small runtime footprint.
+`vela.std.http` is an opt-in, bounded HTTP/1.1-over-TCP helper for trusted
+plaintext endpoints, with caller-supplied headers and POST bodies, so minimal
+applications keep their small runtime footprint. For TLS, redirect limits,
+response headers/status, and streamed bodies use `vela.core.http`
+(`http.request_send`, `http.request_stream`), which is backed by the .NET
+HTTP stack over one pooled handler.
 
 Try the progressive examples:
 

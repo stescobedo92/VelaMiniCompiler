@@ -59,7 +59,7 @@ internal sealed partial class CSharpEmitter
         var parameterTypes = function.Parameters.Select(parameter => ResolveType(parameter.Type, CurrentGenericNames, parameter.Type.Span)).ToArray();
         if (!IsFfiSafe(returnType) || parameterTypes.Any(type => !IsFfiSafe(type)))
         {
-            Report("VEL3010", function.Identifier.Span, $"FFI function '{function.Identifier.Text}' uses a type that is not ABI-safe.", "Use primitive values, Text, Decimal, or Unit at the shared-library boundary.");
+            Report("VEL3010", function.Identifier.Span, $"FFI function '{function.Identifier.Text}' uses a type that is not ABI-safe.", "Use primitive values, Text, Decimal, Unit, or Array/Option of one scalar type at the shared-library boundary.");
             return;
         }
 
@@ -71,8 +71,9 @@ internal sealed partial class CSharpEmitter
         var exportReturn = VelaAbiEmitter.ExportReturnCSharpType(returnType);
         var arguments = function.Parameters.Select((parameter, index) => FfiIncomingCode(parameterTypes[index], EscapeIdentifier(parameter.Identifier.Text)));
         var invocation = $"Program.{EscapeIdentifier(function.Identifier.Text)}({string.Join(", ", arguments)})";
+        var hasResultPointer = returnType.IsSameAs(VelaType.Text) || returnType.IsSameAs(VelaType.Decimal) || returnType.Name is "Array" or "Option";
         _writer.WriteLine($"[UnmanagedCallersOnly(EntryPoint = \"{symbol}\", CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
-        _writer.WriteLine($"public static {exportReturn} {EscapeIdentifier(function.Identifier.Text)}({parameters}{outClause})");
+        _writer.WriteLine($"public static {(hasResultPointer ? "unsafe " : string.Empty)}{exportReturn} {EscapeIdentifier(function.Identifier.Text)}({parameters}{outClause})");
         _writer.WriteLine("{");
         _writer.Indent();
         if (!VelaAbiEmitter.UsesStatusOutProtocol(returnType))
@@ -85,9 +86,9 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (returnType.IsSameAs(VelaType.Text) || returnType.IsSameAs(VelaType.Decimal))
+        if (hasResultPointer)
         {
-            _writer.WriteLine("result = default;");
+            _writer.WriteLine("if (result is not null) { *result = default; }");
         }
 
         _writer.WriteLine("try");
@@ -100,12 +101,26 @@ internal sealed partial class CSharpEmitter
         }
         else if (returnType.IsSameAs(VelaType.Text))
         {
-            _writer.WriteLine($"result = VelaAbiBuffer.FromUtf8({invocation});");
+            _writer.WriteLine($"var __value = {invocation};");
+            _writer.WriteLine("if (result is not null) { *result = VelaAbiBuffer.FromUtf8(__value); }");
+            _writer.WriteLine("return (int)VelaAbiStatus.Success;");
+        }
+        else if (returnType.Name == "Array")
+        {
+            _writer.WriteLine($"var __value = {invocation};");
+            _writer.WriteLine("if (result is not null) { *result = VelaAbiCodec.EncodeArray(__value); }");
+            _writer.WriteLine("return (int)VelaAbiStatus.Success;");
+        }
+        else if (returnType.Name == "Option")
+        {
+            _writer.WriteLine($"var __value = {invocation};");
+            _writer.WriteLine("if (result is not null) { *result = VelaAbiCodec.EncodeOption(__value); }");
             _writer.WriteLine("return (int)VelaAbiStatus.Success;");
         }
         else
         {
-            _writer.WriteLine($"result = VelaDecimal.FromDecimal({invocation});");
+            _writer.WriteLine($"var __value = {invocation};");
+            _writer.WriteLine("if (result is not null) { *result = VelaDecimal.FromDecimal(__value); }");
             _writer.WriteLine("return (int)VelaAbiStatus.Success;");
         }
 
@@ -127,7 +142,8 @@ internal sealed partial class CSharpEmitter
             {
                 var returnType = ParseAbiType(exportItem.ReturnType);
                 var parameterTypes = exportItem.Parameters.Select(ParseAbiType).ToArray();
-                if (!IsInteropImportSafe(returnType) || parameterTypes.Any(type => !IsInteropImportSafe(type)))
+                if (!IsInteropImportSafe(returnType) || parameterTypes.Any(type => !IsInteropImportSafe(type))
+                    || ((IsCompositeType(returnType) || parameterTypes.Any(IsCompositeType)) && pair.Value.Manifest.AbiVersion < 3))
                 {
                     continue;
                 }
@@ -148,7 +164,7 @@ internal sealed partial class CSharpEmitter
 
                 var rawName = methodName + "_Raw";
                 var rawParameters = string.Join(", ", parameterTypes.Select((type, index) => $"{FfiCSharpType(type)} value{index.ToString(CultureInfo.InvariantCulture)}"));
-                if (abiV2 && returnType.IsSameAs(VelaType.Text))
+                if (abiV2 && (returnType.IsSameAs(VelaType.Text) || IsCompositeType(returnType)))
                 {
                     rawParameters = string.IsNullOrEmpty(rawParameters) ? "out VelaAbiBuffer result" : rawParameters + ", out VelaAbiBuffer result";
                 }
@@ -178,9 +194,18 @@ internal sealed partial class CSharpEmitter
                     {
                         _writer.WriteLine($"var __wire{index.ToString(CultureInfo.InvariantCulture)} = VelaDecimal.FromDecimal(value{index.ToString(CultureInfo.InvariantCulture)});");
                     }
+                    else if (parameterTypes[index].Name == "Array")
+                    {
+                        _writer.WriteLine($"var __wire{index.ToString(CultureInfo.InvariantCulture)} = VelaAbiCodec.EncodeArray(value{index.ToString(CultureInfo.InvariantCulture)});");
+                    }
+                    else if (parameterTypes[index].Name == "Option")
+                    {
+                        _writer.WriteLine($"var __wire{index.ToString(CultureInfo.InvariantCulture)} = VelaAbiCodec.EncodeOption(value{index.ToString(CultureInfo.InvariantCulture)});");
+                    }
                 }
 
-                var textParams = Enumerable.Range(0, parameterTypes.Length).Where(index => parameterTypes[index].IsSameAs(VelaType.Text)).ToArray();
+                // Wire values that own unmanaged memory are released after the call, on success and on failure.
+                var textParams = Enumerable.Range(0, parameterTypes.Length).Where(index => parameterTypes[index].IsSameAs(VelaType.Text) || IsCompositeType(parameterTypes[index])).ToArray();
                 if (textParams.Length > 0)
                 {
                     _writer.WriteLine("try");
@@ -189,11 +214,22 @@ internal sealed partial class CSharpEmitter
                 }
 
                 var callArgs = string.Join(", ", parameterTypes.Select((type, index) =>
-                    type.IsSameAs(VelaType.Text) || type.IsSameAs(VelaType.Decimal)
+                    type.IsSameAs(VelaType.Text) || type.IsSameAs(VelaType.Decimal) || IsCompositeType(type)
                         ? $"__wire{index.ToString(CultureInfo.InvariantCulture)}"
                         : $"value{index.ToString(CultureInfo.InvariantCulture)}"));
 
-                if (abiV2 && returnType.IsSameAs(VelaType.Text))
+                if (abiV2 && IsCompositeType(returnType))
+                {
+                    var statusCall = string.IsNullOrEmpty(callArgs) ? $"{rawName}(out var __buf)" : $"{rawName}({callArgs}, out var __buf)";
+                    var decode = returnType.Name == "Array"
+                        ? $"VelaAbiCodec.DecodeArray<{CSharpType(returnType.TypeArguments[0])}>(__buf)"
+                        : $"VelaAbiCodec.DecodeOption<{CSharpType(returnType.TypeArguments[0])}>(__buf)";
+                    _writer.WriteLine($"var __status = {statusCall};");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { __buf.Free(); throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine($"try {{ return {decode}; }}");
+                    _writer.WriteLine("finally { __buf.Free(); }");
+                }
+                else if (abiV2 && returnType.IsSameAs(VelaType.Text))
                 {
                     var statusCall = string.IsNullOrEmpty(callArgs) ? $"{rawName}(out var __buf)" : $"{rawName}({callArgs}, out var __buf)";
                     _writer.WriteLine($"var __status = {statusCall};");
@@ -242,7 +278,9 @@ internal sealed partial class CSharpEmitter
                     _writer.Indent();
                     foreach (var index in textParams)
                     {
-                        _writer.WriteLine($"VelaText.Free(__wire{index.ToString(CultureInfo.InvariantCulture)});");
+                        _writer.WriteLine(parameterTypes[index].IsSameAs(VelaType.Text)
+                            ? $"VelaText.Free(__wire{index.ToString(CultureInfo.InvariantCulture)});"
+                            : $"__wire{index.ToString(CultureInfo.InvariantCulture)}.Free();");
                     }
 
                     _writer.Unindent();
@@ -259,7 +297,9 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
     }
 
-    private static bool RequiresWireWrapper(VelaType type) => type.IsSameAs(VelaType.Text) || type.IsSameAs(VelaType.Decimal);
+    private static bool RequiresWireWrapper(VelaType type) => type.IsSameAs(VelaType.Text) || type.IsSameAs(VelaType.Decimal) || IsCompositeType(type);
+
+    private static bool IsCompositeType(VelaType type) => type.Name is "Array" or "Option" && type.TypeArguments.Count == 1;
     private ExpressionResult EmitImportedFunctionCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, VelaLibraryImport importItem, Scope scope)
     {
         if (call.TypeArguments.Count != 0)
@@ -276,9 +316,10 @@ internal sealed partial class CSharpEmitter
 
         var returnType = ParseAbiType(exportItem.ReturnType);
         var parameterTypes = exportItem.Parameters.Select(ParseAbiType).ToArray();
-        if (!IsInteropImportSafe(returnType) || parameterTypes.Any(type => !IsInteropImportSafe(type)))
+        if (!IsInteropImportSafe(returnType) || parameterTypes.Any(type => !IsInteropImportSafe(type))
+            || ((IsCompositeType(returnType) || parameterTypes.Any(IsCompositeType)) && importItem.Manifest.AbiVersion < 3))
         {
-            Report("VEL3010", member.Member.Span, $"Package function '{member.Member.Text}' uses an ABI type not supported by the current native importer.", "Use Bool, Int, UInt, Long, Float, Double, Decimal, Text, or Unit at the ABI boundary.");
+            Report("VEL3010", member.Member.Span, $"Package function '{member.Member.Text}' uses an ABI type not supported by the current native importer.", "Use Bool, Int, UInt, Long, Float, Double, Decimal, Text, Unit, or (with ABI v3) Array/Option of one scalar type at the ABI boundary.");
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
@@ -300,23 +341,40 @@ internal sealed partial class CSharpEmitter
         });
         return new ExpressionResult(returnType, $"VelaImports.{ImportedMethodName(member.Receiver is NameExpressionSyntax receiver ? receiver.Identifier.Text : string.Empty, exportItem.Name)}({string.Join(", ", argumentCodes)})");
     }
-    private static bool IsFfiSafe(VelaType type) => type.Name is "Bool" or "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Text" or "Unit";
+    private static bool IsFfiScalar(VelaType type) => type.Name is "Bool" or "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Text";
 
-    private static bool IsInteropImportSafe(VelaType type) => type.Name is "Bool" or "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Text" or "Unit";
+    private static bool IsFfiSafe(VelaType type) =>
+        IsFfiScalar(type)
+        || type.IsSameAs(VelaType.Unit)
+        || (IsCompositeType(type) && IsFfiScalar(type.TypeArguments[0]));
 
-    private static VelaType ParseAbiType(string value) => value switch
+    private static bool IsInteropImportSafe(VelaType type) => IsFfiSafe(type);
+
+    private static VelaType ParseAbiType(string value)
     {
-        "Bool" => VelaType.Bool,
-        "Int" => VelaType.Int,
-        "UInt" => VelaType.UInt,
-        "Long" => VelaType.Long,
-        "Float" => VelaType.Float,
-        "Double" => VelaType.Double,
-        "Decimal" => VelaType.Decimal,
-        "Text" => VelaType.Text,
-        "Unit" => VelaType.Unit,
-        _ => VelaType.Unknown
-    };
+        // Composite ABI types carry exactly one scalar argument: Array<Int>, Option<Text>, and so on.
+        var open = value.IndexOf('<', StringComparison.Ordinal);
+        if (open > 0 && value.EndsWith('>'))
+        {
+            var name = value[..open];
+            var inner = value[(open + 1)..^1].Trim();
+            return name is "Array" or "Option" ? new VelaType(name, [ParseAbiType(inner)]) : VelaType.Unknown;
+        }
+
+        return value switch
+        {
+            "Bool" => VelaType.Bool,
+            "Int" => VelaType.Int,
+            "UInt" => VelaType.UInt,
+            "Long" => VelaType.Long,
+            "Float" => VelaType.Float,
+            "Double" => VelaType.Double,
+            "Decimal" => VelaType.Decimal,
+            "Text" => VelaType.Text,
+            "Unit" => VelaType.Unit,
+            _ => VelaType.Unknown
+        };
+    }
 
     private static string ImportedMethodName(string alias, string name) => "Import_" + SanitizeNativeName(alias) + "_" + SanitizeNativeName(name);
 
@@ -332,6 +390,7 @@ internal sealed partial class CSharpEmitter
         "Double" => "double",
         "Decimal" => "VelaDecimal",
         "Text" => "VelaText",
+        "Array" or "Option" => "VelaAbiBuffer",
         "Unit" => "void",
         "Tuple" when type.TypeArguments.Count is >= 2 and <= 8 => $"({string.Join(", ", type.TypeArguments.Select(CSharpType))})",
         _ => "nint"
@@ -342,6 +401,8 @@ internal sealed partial class CSharpEmitter
         "Bool" => $"{code} != 0",
         "Decimal" => $"{code}.ToDecimal()",
         "Text" => $"{code}.ToManagedString()",
+        "Array" => $"VelaAbiCodec.DecodeArray<{CSharpType(type.TypeArguments[0])}>({code})",
+        "Option" => $"VelaAbiCodec.DecodeOption<{CSharpType(type.TypeArguments[0])}>({code})",
         _ => code
     };
 

@@ -50,6 +50,35 @@ public readonly struct VelaAbiBuffer
         return new VelaAbiBuffer(allocation, checked((nuint)bytes.Length), checked((nuint)bytes.Length), allocatorId: 0);
     }
 
+    /// <summary>Copies managed bytes into a CoTaskMem allocation.</summary>
+    /// <param name="bytes">The bytes to copy.</param>
+    /// <returns>A buffer that owns the copied bytes; an empty span yields an empty buffer.</returns>
+    public static VelaAbiBuffer FromBytes(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.IsEmpty)
+        {
+            return default;
+        }
+
+        var allocation = Marshal.AllocCoTaskMem(bytes.Length);
+        Marshal.Copy(bytes.ToArray(), 0, allocation, bytes.Length);
+        return new VelaAbiBuffer(allocation, checked((nuint)bytes.Length), checked((nuint)bytes.Length), allocatorId: 0);
+    }
+
+    /// <summary>Copies the buffer contents into a new managed array without transferring ownership.</summary>
+    /// <returns>The buffer bytes, or an empty array when <see cref="Data"/> is zero.</returns>
+    public byte[] ToArray()
+    {
+        if (Data == 0 || Length == 0)
+        {
+            return [];
+        }
+
+        var bytes = new byte[checked((int)Length)];
+        Marshal.Copy(Data, bytes, 0, bytes.Length);
+        return bytes;
+    }
+
     /// <summary>Decodes the buffer as UTF-8 without transferring ownership.</summary>
     /// <returns>The decoded string, or <see cref="string.Empty"/> when <see cref="Data"/> is zero.</returns>
     public string ToUtf8String()

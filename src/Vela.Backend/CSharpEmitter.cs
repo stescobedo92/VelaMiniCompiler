@@ -735,6 +735,21 @@ internal sealed partial class CSharpEmitter
             case TokenKind.Percent when right != 0:
                 value = (long)left % right;
                 break;
+            case TokenKind.Ampersand:
+                value = left & right;
+                break;
+            case TokenKind.Pipe:
+                value = left | right;
+                break;
+            case TokenKind.Caret:
+                value = left ^ right;
+                break;
+            case TokenKind.LessLess when right is >= 0 and < 32:
+                value = left << right;
+                break;
+            case TokenKind.GreaterGreater when right is >= 0 and < 32:
+                value = left >> right;
+                break;
             default:
                 result = 0;
                 return false;
@@ -825,6 +840,18 @@ internal sealed partial class CSharpEmitter
                 "stderr" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.StandardError"),
                 "timed_out" => new ExpressionResult(VelaType.Bool, $"{receiver.Code}.TimedOut"),
                 "truncated" => new ExpressionResult(VelaType.Bool, $"{receiver.Code}.Truncated"),
+                _ => ReportUnsupportedMember(member, receiver)
+            };
+        }
+
+        if (receiver.Type.IsSameAs(VelaType.HttpResponse) || receiver.Type.IsSameAs(VelaType.HttpStream))
+        {
+            return member.Member.Text switch
+            {
+                "status" => new ExpressionResult(VelaType.Int, $"{receiver.Code}.StatusCode"),
+                "body" when receiver.Type.IsSameAs(VelaType.HttpResponse) => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Body"),
+                "headers" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Headers"),
+                "url" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.FinalUrl"),
                 _ => ReportUnsupportedMember(member, receiver)
             };
         }
@@ -937,6 +964,23 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Bool, $"!({operand.Code})", IsConstant: operand.IsConstant);
         }
 
+        if (unary.OperatorToken.Kind == TokenKind.Tilde)
+        {
+            if (operand.IntConstant is int intValue)
+            {
+                return IntConstantResult(~intValue);
+            }
+
+            if (IsIntegralType(operand.Type))
+            {
+                // Bitwise complement cannot overflow, so it lowers to the plain C# operator.
+                return new ExpressionResult(operand.Type, $"~({operand.Code})", IsConstant: operand.IsConstant);
+            }
+
+            Report("VEL3002", unary.Span, $"Operator '~' cannot be applied to {operand.Type}.", "Use '~' with Int, UInt, or Long values.");
+            return new ExpressionResult(VelaType.Unknown, $"~({operand.Code})");
+        }
+
         if (unary.OperatorToken.Kind == TokenKind.Minus && operand.Type.IsNumeric && !operand.Type.IsSameAs(VelaType.UInt))
         {
             var operation = operand.Type.Name switch
@@ -972,6 +1016,12 @@ internal sealed partial class CSharpEmitter
         if (IsGenericParameter(left.Type) || IsGenericParameter(right.Type))
         {
             return EmitGenericBinary(binary, left, right, operation);
+        }
+
+        if (operation is TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret
+            or TokenKind.LessLess or TokenKind.GreaterGreater)
+        {
+            return EmitBitwise(binary, left, right, operation);
         }
 
         if (operation is TokenKind.EqualsEquals or TokenKind.BangEquals)
@@ -1044,6 +1094,71 @@ internal sealed partial class CSharpEmitter
 
         Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot be applied to {left.Type} and {right.Type}.");
         return new ExpressionResult(VelaType.Unknown, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
+    }
+
+    private static bool IsIntegralType(VelaType type) =>
+        type.IsSameAs(VelaType.Int) || type.IsSameAs(VelaType.UInt) || type.IsSameAs(VelaType.Long);
+
+    /// <summary>
+    /// Lowers <c>&amp;</c>, <c>|</c>, <c>^</c>, <c>&lt;&lt;</c> and <c>&gt;&gt;</c>. And/or/xor cannot overflow, so they
+    /// emit the plain C# operator; shifts go through <c>VelaNumeric</c> because Vela validates the shift count
+    /// instead of masking it like C#. Integer literals widen to the other operand's type, as in arithmetic.
+    /// </summary>
+    private ExpressionResult EmitBitwise(BinaryExpressionSyntax binary, ExpressionResult left, ExpressionResult right, TokenKind operation)
+    {
+        if (operation is TokenKind.LessLess or TokenKind.GreaterGreater)
+        {
+            if (!IsIntegralType(left.Type) || !right.Type.IsSameAs(VelaType.Int))
+            {
+                Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' requires an Int, UInt, or Long value and an Int shift count.", "Write for example 'flags << 2' or 'value >> 1'.");
+                return new ExpressionResult(VelaType.Unknown, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
+            }
+
+            if (left.IntConstant is int leftConstant && right.IntConstant is int countConstant
+                && TryFoldIntArithmetic(operation, leftConstant, countConstant, out var foldedShift))
+            {
+                return IntConstantResult(foldedShift);
+            }
+
+            var shiftMethod = operation == TokenKind.LessLess ? "ShiftLeft" : "ShiftRight";
+            return new ExpressionResult(left.Type, $"VelaNumeric.{shiftMethod}({left.Code}, {right.Code}, {SourceLocationCode(binary.OperatorToken.Span)})");
+        }
+
+        if (left.Type.IsSameAs(VelaType.Bool) && right.Type.IsSameAs(VelaType.Bool))
+        {
+            // Bool &, | and ^ evaluate both operands, unlike the short-circuiting && and ||.
+            return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+        }
+
+        if (!IsIntegralType(left.Type) || !IsIntegralType(right.Type))
+        {
+            Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot be applied to {left.Type} and {right.Type}.", "Use bitwise operators with Int, UInt, Long, or Bool values; use '&&' or '||' for short-circuit logic.");
+            return new ExpressionResult(VelaType.Unknown, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
+        }
+
+        if (left.IntConstant is int leftValue && right.IntConstant is int rightValue
+            && TryFoldIntArithmetic(operation, leftValue, rightValue, out var folded))
+        {
+            return IntConstantResult(folded);
+        }
+
+        var resultType = left.Type.IsSameAs(right.Type)
+            ? left.Type
+            : left.IntConstant is not null
+                ? right.Type
+                : right.IntConstant is not null
+                    ? left.Type
+                    : null;
+        if (resultType is null)
+        {
+            Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot combine {left.Type} with {right.Type}.", "Convert one operand explicitly so both operands share one integer type.");
+            return new ExpressionResult(VelaType.Unknown, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
+        }
+
+        return new ExpressionResult(
+            resultType,
+            $"({CoerceNumeric(resultType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(resultType, right, binary.Right)})",
+            IsConstant: left.IsConstant && right.IsConstant);
     }
 
     private void RequireBoolOperand(ExpressionResult operand, SyntaxNode source, string operatorText)
@@ -2150,11 +2265,16 @@ internal sealed partial class CSharpEmitter
             "SqliteDatabase" => VelaType.SqliteDatabase,
             "PostgresDatabase" => VelaType.PostgresDatabase,
             "Cancellation" => VelaType.Cancellation,
+            "Mutex" => VelaType.Mutex,
+            "RwLock" => VelaType.RwLock,
+            "TaskGroup" => VelaType.TaskGroup,
+            "HttpResponse" => VelaType.HttpResponse,
+            "HttpStream" => VelaType.HttpStream,
             "ProcessResult" => VelaType.ProcessResult,
             "Void" or "Unit" when allowVoid => VelaType.Unit,
             "Void" or "Unit" => ReportVoidValueType(named),
             "List" or "Vector" => new VelaType("List", arguments),
-            "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" => new VelaType(named.Identifier.Text, arguments),
+            "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" => new VelaType(named.Identifier.Text, arguments),
             _ when RuntimeExceptionRanks.ContainsKey(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ when genericNames.Contains(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ when _records.ContainsKey(named.Identifier.Text) || _objects.ContainsKey(named.Identifier.Text) || _enums.ContainsKey(named.Identifier.Text) => ReferenceType(named, arguments),
@@ -2186,7 +2306,7 @@ internal sealed partial class CSharpEmitter
     {
         int expected = type.Name switch
         {
-            "List" or "Array" or "Option" or "Future" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" => 1,
+            "List" or "Array" or "Option" or "Future" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" => 1,
             "Result" or "HashMap" or "SortedMap" => 2,
             "BitSet" => 0,
             _ when _records.TryGetValue(type.Name, out var record) => record.GenericNames.Length,
@@ -3014,6 +3134,11 @@ internal sealed partial class CSharpEmitter
         "SqliteDatabase" => "VelaSqliteDatabase",
         "PostgresDatabase" => "VelaPostgresDatabase",
         "Cancellation" => "VelaCancellation",
+        "Mutex" => "VelaMutex",
+        "RwLock" => "VelaRwLock",
+        "TaskGroup" => "VelaTaskGroup",
+        "HttpResponse" => "VelaHttpDetailedResponse",
+        "HttpStream" => "VelaHttpResponseReader",
         "ProcessResult" => "VelaProcessResult",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Unit" => "void",
@@ -3033,6 +3158,7 @@ internal sealed partial class CSharpEmitter
         "Deque" when type.TypeArguments.Count == 1 => $"VelaDeque<{CSharpType(type.TypeArguments[0])}>",
         "PriorityQueue" when type.TypeArguments.Count == 1 => $"VelaPriorityQueue<{CSharpType(type.TypeArguments[0])}>",
         "LinkedList" when type.TypeArguments.Count == 1 => $"VelaLinkedList<{CSharpType(type.TypeArguments[0])}>",
+        "Channel" when type.TypeArguments.Count == 1 => $"VelaChannel<{CSharpType(type.TypeArguments[0])}>",
         "Nil" => "object?",
         "<unknown>" => "object",
         _ when type.TypeArguments.Count == 0 => EscapeIdentifier(type.Name),

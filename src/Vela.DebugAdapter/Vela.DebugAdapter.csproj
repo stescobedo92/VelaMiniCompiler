@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>vela-dap</AssemblyName>
+    <RootNamespace>Vela.DebugAdapter</RootNamespace>
+    <!-- The adapter only speaks DAP and launches the vela CLI, so it stays dependency-free and AOT-safe. -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Vela.DebugAdapter.Tests" />
+  </ItemGroup>
+</Project>

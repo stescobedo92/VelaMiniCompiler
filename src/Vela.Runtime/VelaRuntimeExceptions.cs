@@ -69,6 +69,10 @@ public sealed class VelaNetworkException(string message, string? sourceLocation 
 public sealed class VelaProcessException(string message, string? sourceLocation = null, Exception? innerException = null)
     : VelaRuntimeException(message, sourceLocation, innerException);
 
+/// <summary>Thrown when a Vela concurrency primitive is used after completion or in an unbalanced way.</summary>
+public sealed class VelaConcurrencyException(string message, string? sourceLocation = null, Exception? innerException = null)
+    : VelaRuntimeException(message, sourceLocation, innerException);
+
 /// <summary>Thrown when a Vela operation observes explicitly requested cancellation.</summary>
 public sealed class VelaCancellationException(string? sourceLocation = null, Exception? innerException = null)
     : VelaRuntimeException("The operation was cancelled.", sourceLocation, innerException);

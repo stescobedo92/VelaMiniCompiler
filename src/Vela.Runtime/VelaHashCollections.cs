@@ -8,6 +8,7 @@ namespace Vela.Runtime;
 /// <typeparam name="TKey">The non-null key type.</typeparam>
 /// <typeparam name="TValue">The value type.</typeparam>
 public sealed class VelaHashMap<TKey, TValue>
+    : IEnumerable<(TKey Key, TValue Value)>
     where TKey : notnull
 {
     private readonly Dictionary<TKey, TValue> _items;
@@ -85,6 +86,36 @@ public sealed class VelaHashMap<TKey, TValue>
 
     /// <summary>Removes all entries from the map.</summary>
     public void Clear() => _items.Clear();
+
+    /// <summary>Returns an enumerator over the entries as key/value tuples; generated <c>for</c> loops bind to it.</summary>
+    /// <returns>A value-type enumerator over the map entries.</returns>
+    public Enumerator GetEnumerator() => new(_items.GetEnumerator());
+
+    IEnumerator<(TKey Key, TValue Value)> IEnumerable<(TKey Key, TValue Value)>.GetEnumerator() => GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Enumerates hash-map entries as key/value tuples without allocating an enumerator object.</summary>
+    public struct Enumerator : IEnumerator<(TKey Key, TValue Value)>
+    {
+        private Dictionary<TKey, TValue>.Enumerator _inner;
+
+        internal Enumerator(Dictionary<TKey, TValue>.Enumerator inner) => _inner = inner;
+
+        /// <summary>Gets the current key/value entry.</summary>
+        public (TKey Key, TValue Value) Current => (_inner.Current.Key, _inner.Current.Value);
+
+        object IEnumerator.Current => Current;
+
+        /// <summary>Advances to the next entry.</summary>
+        /// <returns><see langword="true"/> while entries remain.</returns>
+        public bool MoveNext() => _inner.MoveNext();
+
+        void IEnumerator.Reset() => throw new NotSupportedException();
+
+        /// <summary>Releases the wrapped enumerator.</summary>
+        public void Dispose() => _inner.Dispose();
+    }
 }
 
 /// <summary>

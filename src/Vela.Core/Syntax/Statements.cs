@@ -154,14 +154,25 @@ public sealed record IfStatementSyntax(
     public override TextSpan Span => TextSpan.FromBounds(IfKeyword.Span.Start, (ElseClause?.Span ?? ThenBlock.Span).End);
 }
 
+/// <summary>
+/// Iterates a collection or a range, binding either one name (<see cref="Identifier"/>) or, when
+/// <see cref="DestructuringBindings"/> is present, the elements of each tuple entry as in
+/// <c>for (key, value) in map { ... }</c>.
+/// </summary>
 public sealed record ForStatementSyntax(
     SyntaxToken ForKeyword,
     SyntaxToken Identifier,
     SyntaxToken InKeyword,
     ExpressionSyntax Collection,
     SyntaxToken LeftBrace,
-    BlockSyntax Body) : StatementSyntax
+    BlockSyntax Body,
+    IReadOnlyList<SyntaxToken>? DestructuringBindings = null,
+    SyntaxToken? LeftParenthesis = null,
+    SyntaxToken? RightParenthesis = null) : StatementSyntax
 {
+    /// <summary>Gets whether the loop binds tuple elements instead of a single name.</summary>
+    public bool IsDestructuring => DestructuringBindings is not null;
+
     public override TextSpan Span => TextSpan.FromBounds(ForKeyword.Span.Start, Body.Span.End);
 }
 
