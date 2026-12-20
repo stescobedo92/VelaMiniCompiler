@@ -236,7 +236,7 @@ jobs:
           "DIRECT_ARTIFACT=$env:DIST\vela-$env:VERSION-win-x64.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Attest compiler provenance
-        uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ${{ env.DIRECT_ARTIFACT }}
 
@@ -361,7 +361,7 @@ jobs:
           echo "DIRECT_ARTIFACT=$DIST/vela-$VERSION-macos-${{ matrix.architecture }}" >> "$GITHUB_ENV"
 
       - name: Attest compiler provenance
-        uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ${{ env.DIRECT_ARTIFACT }}
 
@@ -517,7 +517,7 @@ jobs:
         run: ./eng/release/linux/sign-artifacts.sh "$DIRECT_ARTIFACT" "$DIST/vela_${VERSION}_amd64.deb" "$DIST/vela-$VERSION-1.x86_64.rpm" "$DIST/vela-$VERSION-linux-x64.tar.gz"
 
       - name: Attest compiler provenance
-        uses: actions/attest@a1948c3f048ba23858d222213b7c278aabede763 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: ${{ env.DIRECT_ARTIFACT }}
 
