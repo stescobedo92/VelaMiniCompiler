@@ -1,0 +1,64 @@
+include vela.core.http as http;
+include vela.core.text as text;
+include vela.core.env as env;
+include vela.concurrent as concurrent;
+
+@controller("/api")
+class StatusController() {
+    @route("GET", "/items/{id}")
+    fn find(req: HttpRequest) -> HttpResponse {
+        let id = http.param_int(req, "id");
+        if !id.has_value {
+            return http.response(400, "{}");
+        }
+        return http.response(200, text.from_int(id.value));
+    }
+}
+
+@controller("/private")
+class Administration() {
+    @role("admin")
+    @route("GET", "/profile")
+    fn profile(req: HttpRequest) -> HttpResponse {
+        return http.response(200, "{\"ok\":true}");
+    }
+}
+
+async fn check_access(req: HttpRequest) -> Option<HttpResponse> {
+    await concurrent.sleep_async(1, concurrent.create());
+    if req.path == "/api/items/1" {
+        return some<HttpResponse>(http.response(403, "{}"));
+    }
+    return none<HttpResponse>();
+}
+
+@test
+fn pipeline() -> Void {
+    let server = http.create_server("127.0.0.1", 0);
+    http.allow_origin(server, "https://client.example");
+    http.rate_limit(server, 10, 60);
+    http.health(server, fn() -> Bool { return true; });
+    http.controller(server, StatusController());
+    http.middleware(server, fn(req: HttpRequest) -> Option<HttpResponse> {
+        if req.path == "/api/items/0" {
+            return some<HttpResponse>(http.response(403, "{}"));
+        }
+        return none<HttpResponse>();
+    });
+    http.middleware_async(server, check_access);
+    http.websocket(server, "/chat", fn(message: Text) -> Text { return "ack:" + message; });
+    let url = "http://127.0.0.1:" + text.from_int(http.start(server));
+    defer http.stop(server);
+    assert http.request_get_detailed(url + "/api/items/22", "", 5000).body == "22";
+    assert http.request_get_detailed(url + "/api/items/0", "", 5000).status == 403;
+    assert http.request_get_detailed(url + "/api/items/1", "", 5000).status == 403;
+    assert http.request_get_detailed(url + "/health/ready", "", 5000).status == 204;
+}
+
+fn main() -> Int {
+    let server = http.create_server("127.0.0.1", 8093);
+    http.use_jwt(server, "vela-demo", "admin-api", env.get_or("VELA_JWT_SECRET", ""));
+    http.use_logging(server);
+    http.controller(server, Administration());
+    return http.run(server);
+}

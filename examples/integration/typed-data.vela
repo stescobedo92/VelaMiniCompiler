@@ -1,0 +1,72 @@
+include vela.core.json as json;
+include vela.core.sqlite as db;
+include vela.core.uuid as uuid;
+include vela.core.date as date;
+include vela.core.bytes as bytes;
+
+record Attachment {
+    id: Uuid;
+    due: Date;
+    content: Bytes;
+}
+
+record Product {
+    id: Int;
+    @required
+    name: Text;
+}
+
+record Basket {
+    featured: Product;
+    products: List<Product>;
+    labels: List<Text>;
+}
+
+record Filter {
+    id: Int;
+}
+
+fn main() -> Void {
+    nested_json();
+    query_records();
+    print("typed data OK");
+}
+
+@test
+fn nested_json() -> Void {
+    let apple = Product(1, "Apple");
+    let basket = Basket(apple, [apple, Product(2, "Pear")], ["fruit"]);
+    let decoded = json.deserialize<Basket>(json.serialize(basket)).value;
+    assert decoded.products[1].name == "Pear";
+    assert decoded.featured == apple;
+    assert json.deserialize<List<Product>>(json.serialize(decoded.products)).value.count == 2;
+    assert !json.deserialize<List<Product>>("[null]").has_value;
+    assert !json.deserialize<List<Product>>("[{\"id\":1,\"name\":\"  \"}]").has_value;
+    assert !json.deserialize<List<Product>>("[{\"id\":1,\"name\":\"X\",\"other\":1}]").has_value;
+}
+
+@test
+fn query_records() -> Void {
+    let conn = db.open(":memory:");
+    defer db.close(conn);
+    let attachment = Attachment(uuid.generate(), date.parse("2028-02-29").value, bytes.encode("café"));
+    let roundtrip = db.query_one<Attachment>(conn, "SELECT $1 AS id, $2 AS due, $3 AS content", attachment).value;
+    assert roundtrip.id == attachment.id;
+    assert roundtrip.due == attachment.due;
+    assert bytes.decode(roundtrip.content).value == "café";
+    db.migrate(conn, "migrations");
+    db.execute(conn, "INSERT INTO catalog (id, label) VALUES (1, 'first')");
+    assert db.revert(conn, "migrations");
+    assert !db.revert(conn, "migrations");
+    db.migrate(conn, "migrations");
+    assert db.query(conn, "SELECT * FROM catalog") == "[]";
+    db.execute(conn, "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+    let insert = "INSERT INTO products(id, name) VALUES ($1, $2)";
+    assert db.execute_typed(conn, insert, Product(1, "O'Brien")) == 1;
+    db.execute_typed(conn, insert, Product(2, "Pear"));
+    let rows = db.query_many<Product>(conn, "SELECT name,id FROM products WHERE id >= $1 ORDER BY id", Filter(1));
+    assert rows.count == 2;
+    assert rows[0].name == "O'Brien";
+    assert db.select_where<Product>(conn, "products", Filter(2))[0].name == "Pear";
+    assert !db.query_one<Product>(conn, "SELECT * FROM products WHERE id = $1", Filter(3)).has_value;
+}

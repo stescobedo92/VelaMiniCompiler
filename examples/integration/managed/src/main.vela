@@ -1,0 +1,14 @@
+include vela.core.nuget as net;
+
+fn plural(word: Text) -> Text {
+    return net.call<Text>("Humanizer.Core", "Humanizer.InflectorExtensions.Pluralize", word, true);
+}
+
+fn main() -> Void {
+    print(plural("task"));
+}
+
+@test
+fn EnglishPlural() -> Void {
+    assert plural("task") == "tasks";
+}

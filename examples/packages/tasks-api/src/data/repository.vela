@@ -1,15 +1,27 @@
 module tareas.datos;
 include tareas.modelos;
 include vela.core.sqlite as db;
-include vela.core.text as text;
 include vela.concurrent as concurrent;
+
+private record PorId {
+    id: Int;
+}
+
+private record PorEstado {
+    estado: Text;
+    id: Int;
+}
+
+private record Pagina {
+    limite: Int;
+}
 
 public interface Repositorio {
     fn crear(titulo: Text) -> Tarea;
     fn buscar(id: Int) -> Option<Tarea>;
     fn cambiar(id: Int, estado: Text) -> Option<Tarea>;
     fn borrar(id: Int) -> Bool;
-    fn recientes(limite: Int) -> Text;
+    fn recientes(limite: Int) -> List<Tarea>;
 }
 
 /// Serializa el acceso a una conexión compartida. Las consultas siempre usan parámetros.
@@ -18,33 +30,33 @@ public class TareasSqlite(conexion: SqliteDatabase, acceso: Mutex) implements Re
         concurrent.mutex_lock(acceso);
         defer concurrent.mutex_unlock(acceso);
         let sql = "INSERT INTO tareas(titulo) VALUES ($1) RETURNING id, titulo, estado";
-        return db.query_one<Tarea>(conexion, sql, [titulo]).value;
+        return db.query_one<Tarea>(conexion, sql, NuevaTarea(titulo)).value;
     }
 
     fn buscar(id: Int) -> Option<Tarea> {
         concurrent.mutex_lock(acceso);
         defer concurrent.mutex_unlock(acceso);
         let sql = "SELECT id, titulo, estado FROM tareas WHERE id = $1";
-        return db.query_one<Tarea>(conexion, sql, [text.from_int(id)]);
+        return db.query_one<Tarea>(conexion, sql, PorId(id));
     }
 
     fn cambiar(id: Int, estado: Text) -> Option<Tarea> {
         concurrent.mutex_lock(acceso);
         defer concurrent.mutex_unlock(acceso);
         let sql = "UPDATE tareas SET estado = $1 WHERE id = $2 RETURNING id, titulo, estado";
-        return db.query_one<Tarea>(conexion, sql, [estado, text.from_int(id)]);
+        return db.query_one<Tarea>(conexion, sql, PorEstado(estado, id));
     }
 
     fn borrar(id: Int) -> Bool {
         concurrent.mutex_lock(acceso);
         defer concurrent.mutex_unlock(acceso);
-        return db.execute_params(conexion, "DELETE FROM tareas WHERE id = $1", [text.from_int(id)]) == 1;
+        return db.execute_typed(conexion, "DELETE FROM tareas WHERE id = $1", PorId(id)) == 1;
     }
 
-    fn recientes(limite: Int) -> Text {
+    fn recientes(limite: Int) -> List<Tarea> {
         concurrent.mutex_lock(acceso);
         defer concurrent.mutex_unlock(acceso);
         let sql = "SELECT id, titulo, estado FROM tareas ORDER BY id DESC LIMIT $1";
-        return db.query_params(conexion, sql, [text.from_int(limite)]);
+        return db.query_many<Tarea>(conexion, sql, Pagina(limite));
     }
 }

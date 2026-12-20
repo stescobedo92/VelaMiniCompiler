@@ -1,8 +1,26 @@
 include vela.core.env;
 include vela.core.postgres as db;
+include vela.core.uuid as uuid;
+include vela.core.date as date;
+include vela.core.bytes as bytes;
+
+record Attachment {
+    id: Uuid;
+    due: Date;
+    content: Bytes;
+}
 
 record Entry {
     label: Text;
+}
+
+record Note {
+    id: Int;
+    label: Text;
+}
+
+record Key {
+    id: Int;
 }
 
 @test
@@ -11,6 +29,23 @@ fn commits_and_rolls_back() -> Void {
     assert connection != "", "Set VELA_TEST_POSTGRES to a test database connection string.";
     let database = db.open(connection);
     defer db.close(database);
+    let attachment = Attachment(uuid.generate(), date.parse("2028-02-29").value, bytes.encode("café"));
+    let roundtrip = db.query_one<Attachment>(database, "SELECT $1 AS id, $2 AS due, $3 AS content", attachment).value;
+    assert roundtrip.id == attachment.id;
+    assert roundtrip.due == attachment.due;
+    assert bytes.decode(roundtrip.content).value == "café";
+    db.execute(database, "CREATE TEMP TABLE messages(id integer PRIMARY KEY, label text NOT NULL)");
+    db.execute(database, "SET search_path TO pg_temp");
+    db.migrate(database, "examples/integration/migrations");
+    assert db.revert(database, "examples/integration/migrations");
+    assert !db.revert(database, "examples/integration/migrations");
+    db.migrate(database, "examples/integration/migrations");
+    assert db.query(database, "SELECT * FROM pg_temp.catalog") == "[]";
+    db.execute_typed(database, "INSERT INTO pg_temp.messages VALUES ($1, $2)", Note(3, "typed"));
+    let rows = db.query_many<Note>(database, "SELECT label, id FROM pg_temp.messages WHERE id = $1", Key(3));
+    assert rows.count == 1;
+    assert rows[0].label == "typed";
+    assert db.select_where<Note>(database, "messages", Key(3))[0].id == 3;
     db.execute(database, "CREATE TEMP TABLE notes(label text PRIMARY KEY) ON COMMIT PRESERVE ROWS");
     let insert = "INSERT INTO pg_temp.notes(label) VALUES ($1)";
     let select_one = "SELECT label FROM pg_temp.notes WHERE label = $1";

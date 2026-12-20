@@ -1,0 +1,42 @@
+include vela.core.bytes as bytes;
+include vela.core.date as date;
+include vela.core.uuid as uuid;
+include vela.core.stream as stream;
+include vela.core.simd as simd;
+include vela.core.xml as xml;
+include vela.core.regex as regex;
+include vela.core.json as json;
+
+record Delivery {
+    key: Uuid;
+    due: Date;
+    payload: Bytes;
+}
+
+@test
+fn data_types() -> Void {
+    let id = uuid.generate();
+    assert uuid.parse(uuid.to_text(id)).value == id;
+    let tomorrow = date.add_days(date.parse("2028-02-28").value, 1);
+    assert date.to_text(tomorrow) == "2028-02-29";
+    assert !date.parse("2027-02-29").has_value;
+    let item = Delivery(id, tomorrow, bytes.encode("café"));
+    let decoded = json.deserialize<Delivery>(json.serialize(item)).value;
+    assert decoded.key == id;
+    assert bytes.decode(decoded.payload).value == "café";
+    let file = stream.memory();
+    defer stream.close(file);
+    stream.write(file, bytes.slice(item.payload, 0, 3));
+    stream.rewind(file);
+    assert bytes.decode(stream.read(file, 3)).value == "caf";
+    assert bytes.length(stream.read(file, 3)) == 0;
+    assert simd.sum_bytes(bytes.encode("1234567890123456789012345678901234567890")) == 2100L;
+}
+
+@test
+fn bounded_parsers() -> Void {
+    assert regex.matches("INV-42", "^INV-[0-9]+$").value;
+    assert !regex.matches("test", "[").has_value;
+    assert xml.element("<root><id>43</id></root>", "id").value == "43";
+    assert !xml.element("<!DOCTYPE root><root/>", "id").has_value;
+}

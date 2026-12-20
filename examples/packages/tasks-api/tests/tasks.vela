@@ -61,7 +61,11 @@ fn ciclo_de_vida() -> Void {
     assert cambio.status == 200;
     assert json.deserialize<Tarea>(cambio.body).value.estado == "completada";
     assert http.request_get_detailed(url, "", 5000).status == 200;
-    assert http.request_get_detailed(url + "?limite=1", "", 5000).status == 200;
+    let pagina = http.request_get_detailed(url + "?limite=1", "", 5000);
+    assert pagina.status == 200;
+    let lista = json.deserialize<List<Tarea>>(pagina.body).value;
+    assert lista.count == 1;
+    assert lista[0] == json.deserialize<Tarea>(cambio.body).value;
     assert http.request_send("PUT", recurso, "{}", "Content-Type: text/plain", 5000, 0).status == 415;
     assert http.request_send("PUT", recurso, "{}", tipo, 5000, 0).status == 400;
     assert http.request_send("PUT", recurso, "{\"estado\":\"anulada\"}", tipo, 5000, 0).status == 400;

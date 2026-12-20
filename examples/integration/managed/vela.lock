@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.managed",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "adcac9409feca296f6960b03e76b4d65b424322605da8779071845a0dc1ffdaa"
+    }
+  ]
+}

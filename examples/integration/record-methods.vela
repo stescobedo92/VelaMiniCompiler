@@ -1,0 +1,18 @@
+record Item {
+    private cost: Int;
+    units: Int;
+
+    private fn price() -> Int {
+        return self.cost;
+    }
+
+    public fn total() -> Int {
+        return self.price() * self.units;
+    }
+}
+
+@test
+fn record_behavior() -> Void {
+    let item = Item(3, 4);
+    assert item.total() == 12;
+}

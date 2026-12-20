@@ -42,13 +42,13 @@ public fn servidor(puerto: Int, repo: Repositorio) -> HttpServer {
 
     http.route(servidor, "GET", "/tareas", fn(req: HttpRequest) -> HttpResponse {
         if http.query(req, "limite") == "" {
-            return http.response(200, repo.recientes(20));
+            return http.response(200, json.serialize(repo.recientes(20)));
         }
         let limite = http.query_int(req, "limite");
         if !limite.has_value || limite.value < 1 || limite.value > 100 {
             return error_http(400, "limite_invalido");
         }
-        return http.response(200, repo.recientes(limite.value));
+        return http.response(200, json.serialize(repo.recientes(limite.value)));
     });
 
     http.route(servidor, "GET", "/tareas/{id}", fn(req: HttpRequest) -> HttpResponse {
