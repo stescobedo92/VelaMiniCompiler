@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.stock",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "eff2c2ec17bd6234ec4e4f2ad7641a0045d3c5cfc8f1a40548cdcbcb0e49d2f1"
+    }
+  ]
+}

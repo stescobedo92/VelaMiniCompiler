@@ -1,0 +1,13 @@
+include inventory.rules as stock;
+
+@test
+fn accepts_exact_stock() -> Void {
+    assert stock.reserve(5, 5).value == 0;
+}
+
+@test
+fn rejects_invalid_reservations() -> Void {
+    assert !stock.reserve(5, 6).has_value;
+    assert !stock.reserve(5, 0).has_value;
+    assert !stock.reserve(5, -1).has_value;
+}

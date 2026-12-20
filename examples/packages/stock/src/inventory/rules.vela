@@ -1,0 +1,13 @@
+module inventory.rules;
+
+private fn valid(units: Int) -> Bool {
+    return units > 0;
+}
+
+/// Returns the remaining stock when a reservation is possible.
+public fn reserve(available: Int, units: Int) -> Option<Int> {
+    if !valid(units) || units > available {
+        return none<Int>();
+    }
+    return some<Int>(available - units);
+}

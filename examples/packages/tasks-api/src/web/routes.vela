@@ -1,0 +1,102 @@
+module tareas.api;
+include tareas.modelos;
+include tareas.datos;
+include vela.core.http as http;
+include vela.core.json as json;
+include vela.core.text as text;
+
+private fn error_http(estado: Int, codigo: Text) -> HttpResponse {
+    return http.response(estado, json.serialize(Problema(codigo)));
+}
+
+private fn es_json(req: HttpRequest) -> Bool {
+    let tipo = text.to_lower_invariant(http.header(req, "Content-Type"));
+    return tipo == "application/json" || text.starts_with(tipo, "application/json;");
+}
+
+private fn encontrada(tarea: Option<Tarea>) -> HttpResponse {
+    if !tarea.has_value {
+        return error_http(404, "tarea_no_encontrada");
+    }
+    return http.response(200, json.serialize(tarea.value));
+}
+
+public fn servidor(puerto: Int, repo: Repositorio) -> HttpServer {
+    let servidor = http.create_server("127.0.0.1", puerto);
+    http.set_max_body(servidor, 8192);
+    http.use_swagger(servidor, "Tareas", "v1", "Crea una tarea y usa su id para consultarla o actualizarla.");
+
+    http.get(servidor, "/health", fn() -> Text { return "{\"ok\":true}"; });
+
+    http.route(servidor, "POST", "/tareas", fn(req: HttpRequest) -> HttpResponse {
+        if !es_json(req) {
+            return error_http(415, "se_requiere_json");
+        }
+        let entrada = json.deserialize<NuevaTarea>(req.body);
+        if !entrada.has_value || text.contains(entrada.value.titulo, text.from_code_point(0)) {
+            return error_http(400, "titulo_invalido");
+        }
+        let creada = repo.crear(text.trim(entrada.value.titulo));
+        return http.created("/tareas/" + text.from_int(creada.id), json.serialize(creada));
+    });
+
+    http.route(servidor, "GET", "/tareas", fn(req: HttpRequest) -> HttpResponse {
+        if http.query(req, "limite") == "" {
+            return http.response(200, repo.recientes(20));
+        }
+        let limite = http.query_int(req, "limite");
+        if !limite.has_value || limite.value < 1 || limite.value > 100 {
+            return error_http(400, "limite_invalido");
+        }
+        return http.response(200, repo.recientes(limite.value));
+    });
+
+    http.route(servidor, "GET", "/tareas/{id}", fn(req: HttpRequest) -> HttpResponse {
+        let id = http.param_int(req, "id");
+        if !id.has_value || id.value < 1 {
+            return error_http(400, "id_invalido");
+        }
+        return encontrada(repo.buscar(id.value));
+    });
+
+    http.route(servidor, "PUT", "/tareas/{id}", fn(req: HttpRequest) -> HttpResponse {
+        if !es_json(req) {
+            return error_http(415, "se_requiere_json");
+        }
+        let id = http.param_int(req, "id");
+        let entrada = json.deserialize<Cambio>(req.body);
+        if !id.has_value || id.value < 1 || !entrada.has_value {
+            return error_http(400, "solicitud_invalida");
+        }
+        let estado = entrada.value.estado;
+        if estado != "completada" && estado != "pendiente" {
+            return error_http(400, "estado_invalido");
+        }
+        return encontrada(repo.cambiar(id.value, estado));
+    });
+
+    http.route(servidor, "DELETE", "/tareas/{id}", fn(req: HttpRequest) -> HttpResponse {
+        let id = http.param_int(req, "id");
+        if !id.has_value || id.value < 1 {
+            return error_http(400, "id_invalido");
+        }
+        if !repo.borrar(id.value) {
+            return error_http(404, "tarea_no_encontrada");
+        }
+        return http.response(204, "");
+    });
+
+    let ejemplo = "{\"id\":1,\"titulo\":\"Revisar informe\",\"estado\":\"pendiente\"}";
+    http.describe(servidor, "POST", "/tareas", "Crear una tarea", "Título de 1 a 120 caracteres.", "Tareas", "{\"titulo\":\"Revisar informe\"}", ejemplo, false);
+    http.contract<NuevaTarea, Tarea>(servidor, "POST", "/tareas", 201);
+    http.describe(servidor, "GET", "/tareas", "Listar tareas", "Usa ?limite=1 hasta 100. Por defecto 20.", "Tareas", "", "[" + ejemplo + "]", false);
+    http.contract<List<Tarea>>(servidor, "GET", "/tareas", 200);
+    http.describe_query_int(servidor, "GET", "/tareas", "limite", 1, 100, 20);
+    http.describe(servidor, "GET", "/tareas/{id}", "Buscar por id", "Devuelve 404 si la tarea no existe.", "Tareas", "", ejemplo, false);
+    http.contract<Tarea>(servidor, "GET", "/tareas/{id}", 200);
+    http.describe(servidor, "PUT", "/tareas/{id}", "Cambiar estado", "Admite pendiente o completada.", "Tareas", "{\"estado\":\"completada\"}", "{\"id\":1,\"titulo\":\"Revisar informe\",\"estado\":\"completada\"}", false);
+    http.contract<Cambio, Tarea>(servidor, "PUT", "/tareas/{id}", 200);
+    http.describe(servidor, "DELETE", "/tareas/{id}", "Borrar una tarea", "Devuelve 204 al borrar.", "Tareas", "", "", false);
+    http.contract<Tarea>(servidor, "DELETE", "/tareas/{id}", 204);
+    return servidor;
+}

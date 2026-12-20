@@ -7,6 +7,9 @@ on:
       - feat/vela-0.5-features
     paths:
       - 'docs/**'
+      - 'examples/packages/stock/**'
+      - 'examples/packages/tasks-api/**'
+      - 'examples/packages/vela.workspace.json'
       - 'VERSION'
       - '.github/workflows/docs.yml'
   workflow_dispatch:

@@ -1,0 +1,28 @@
+include tareas.datos;
+include tareas.api as api;
+include vela.core.sqlite as db;
+include vela.core.di as di;
+include vela.core.http as http;
+include vela.concurrent as concurrent;
+
+/// La aplicación controla el ciclo de vida de la conexión.
+fn proveedor(conexion: SqliteDatabase) -> ServiceProvider {
+    db.migrate(conexion, "migrations");
+    let servicios = di.create_collection();
+    di.add_singleton_instance<SqliteDatabase>(servicios, conexion);
+    di.add_singleton_factory<Mutex>(servicios, fn(p: ServiceProvider) -> Mutex {
+        return concurrent.mutex_create();
+    });
+    di.add_singleton<Repositorio, TareasSqlite>(servicios);
+    return di.build_provider(servicios, true);
+}
+
+fn main() -> Int {
+    let conexion = db.open("ejemplo-tareas.db");
+    defer db.close(conexion);
+    let servicios = proveedor(conexion);
+    defer di.dispose(servicios);
+    let servidor = api.servidor(8081, di.get_required<Repositorio>(servicios));
+    print("Swagger disponible en http://127.0.0.1:8081/swagger");
+    return http.run(servidor);
+}

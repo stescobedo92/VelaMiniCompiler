@@ -1,0 +1,8 @@
+include inventory.rules as stock;
+
+fn main() -> Void {
+    match stock.reserve(12, 5) {
+        case Some(remaining) { print(remaining); }
+        case None { print("Reserva rechazada"); }
+    }
+}

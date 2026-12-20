@@ -10,6 +10,9 @@ hero:
       text: Quick start
       link: /getting-started/first-program
     - theme: alt
+      text: Overview
+      link: /overview/
+    - theme: alt
       text: View on GitHub
       link: https://github.com/stescobedo92/VelaMiniCompiler
     - theme: alt

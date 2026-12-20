@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.tasks",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "eba316752de5e228ab4ec918f38fe5f26745ca1483fe4052bd118ee2143ed8f3"
+    }
+  ]
+}

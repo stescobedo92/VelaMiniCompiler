@@ -87,6 +87,17 @@ jobs:
           dotnet test tests/Vela.DebugAdapter.Tests/Vela.DebugAdapter.Tests.csproj --configuration Release --logger "trx;LogFileName=dap.trx"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Test projects included in Overview
+        shell: pwsh
+        run: |
+          $compiler = 'src/Vela.Cli/bin/Release/net10.0/vela.dll'
+          dotnet $compiler doctor
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet $compiler workspace check examples/packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet $compiler workspace test examples/packages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check representative Vela programs
         shell: pwsh
         run: |

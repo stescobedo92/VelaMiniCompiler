@@ -1,0 +1,106 @@
+---
+title: Proyectos, módulos y pruebas
+description: Un ejemplo completo de inventario con funciones públicas y privadas, diagnóstico por archivo, pruebas y dos paquetes en un workspace.
+lang: es-MX
+---
+
+# Proyectos, módulos y pruebas
+
+::: info Compilador en desarrollo
+El código de esta página se compila desde [master](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/stock). Para probarlo sin sustituir tu instalación de Vela 0.5.0, usa la CLI del repositorio.
+:::
+
+## Preparar la CLI
+
+Instala el [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) compatible con el `global.json` del repositorio. En una consola de PowerShell, ejecuta lo siguiente. Si ya tienes el repositorio, empieza en su raíz y omite la clonación.
+
+~~~powershell
+git clone https://github.com/stescobedo92/VelaMiniCompiler.git
+Set-Location VelaMiniCompiler
+dotnet build Vela.slnx -c Release
+$vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
+dotnet $vela doctor
+~~~
+
+En Bash puedes guardar la ruta con `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/vela.dll"` y usar `dotnet "$vela"`. El diagnóstico localiza el SDK, el catálogo firmado y los proyectos de runtime. Comprueba también el enlazador y las herramientas nativas de tu plataforma si vas a [publicar con Native AOT](/guides/targets).
+
+## Construir una reserva de inventario
+
+El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
+
+### 1. Declarar el paquete
+
+El manifiesto `examples/packages/stock/vela.toml` determina qué archivo es el punto de entrada.
+
+<<< ../../examples/packages/stock/vela.toml
+
+### 2. Separar las reglas
+
+El módulo de `src/inventory/rules.vela` expone una función pública. La comprobación interna de cantidades queda en el mismo archivo.
+
+<<< ../../examples/packages/stock/src/inventory/rules.vela
+
+### 3. Importar y usar las reglas
+
+En `src/main.vela`, el alias `stock` solo se aplica a este archivo. El programa imprime `7` porque reserva cinco unidades de doce.
+
+<<< ../../examples/packages/stock/src/main.vela
+
+### 4. Especificar los límites con pruebas
+
+En `tests/reservations.vela` se comprueban el límite superior, el exceso, cero y los valores negativos.
+
+<<< ../../examples/packages/stock/tests/reservations.vela
+
+Desde la raíz del repositorio ejecuta los siguientes comandos.
+
+~~~powershell
+dotnet $vela check examples/packages/stock
+dotnet $vela run examples/packages/stock
+dotnet $vela test examples/packages/stock
+dotnet $vela test examples/packages/stock --watch
+~~~
+
+El último comando repite las pruebas al guardar. Pulsa `Ctrl+C` para salir. Se reutiliza el análisis sintáctico de archivos cuyo texto y desplazamiento permanecen iguales. Las referencias y los tipos se comprueban de nuevo en cada ejecución.
+
+## Cómo se resuelven los archivos
+
+| Entrada | Unidades que se compilan |
+| --- | --- |
+| Ruta a un archivo `.vela` | Solo ese archivo. Es útil para scripts autocontenidos. |
+| Directorio con `vela.toml` | Dependencias de código fuente y archivos `.vela` de `src/`, incluidas sus subcarpetas. |
+| `test` sobre el directorio | También incorpora `tests/` del paquete raíz. Los tests de las dependencias quedan fuera del ejecutor. |
+| Biblioteca | Usa `src/lib.vela` como entrada y descubre las demás unidades de `src/`. |
+
+El orden de los archivos es determinista y el punto de entrada va al final. Cada archivo se analiza de forma independiente. Una llave sin cerrar en un archivo no se puede completar en otro. Se omiten enlaces, directorios con su propio `vela.toml`, nombres que empiezan con punto y carpetas `bin`, `obj`, `target` y `artifacts`.
+
+::: warning Al migrar desde 0.5.0
+Revisa si guardabas borradores o copias de funciones en `src/`. Ahora se compilan junto con el punto de entrada. Para ejecutar este ejemplo pasa la carpeta del paquete. Una ruta directa a `src/main.vela` deja fuera el módulo de inventario.
+:::
+
+## Visibilidad y límites
+
+| Declaración | Acceso |
+| --- | --- |
+| `private` | Solo desde el archivo de la declaración. |
+| `internal` | Desde el mismo paquete, con el módulo importado cuando corresponde. |
+| `public` | Desde otros archivos o paquetes de código fuente que importen el módulo. |
+| Sin modificador | En un módulo explícito se limita al paquete. Los archivos sin módulo mantienen las convenciones anteriores. |
+
+Un archivo admite un único `module` y varios archivos pueden contribuir al mismo módulo. Las funciones de módulos distintos pueden tener el mismo nombre. Para llamarlas desde otro módulo usa `include nombre as alias` y `alias.funcion()`. Los nombres de tipos y constantes siguen siendo únicos en la compilación. Los alias de módulos de la biblioteca estándar y paquetes externos conservan el ámbito compartido de la compilación. `public` por sí solo no crea una exportación de [ABI nativa](/guides/native-interop).
+
+Prueba reemplazar `stock.reserve(12, 5)` por `stock.valid(5)` en una copia del programa. El compilador debe señalar el archivo del llamador con `VEL3043`. Los ciclos entre módulos producen `VEL3042`. Una operación inexistente en un módulo importado produce `VEL3044`.
+
+## Verificar varios proyectos
+
+El archivo `examples/packages/vela.workspace.json` agrupa el inventario y la [API de tareas](./tareas).
+
+<<< ../../examples/packages/vela.workspace.json
+
+~~~powershell
+dotnet $vela workspace check examples/packages
+dotnet $vela workspace test examples/packages
+dotnet $vela workspace build examples/packages --mode framework-dependent
+~~~
+
+Los miembros se procesan secuencialmente en el orden declarado. Cada paquete conserva su manifiesto, su bloqueo, su directorio de trabajo y su salida. Usa rutas relativas separadas por `/`. El comando rechaza rutas absolutas, enlaces, segmentos `..` y nombres de paquete duplicados. Un fallo de compilación o de pruebas en un miembro hace fallar el comando.

@@ -33,6 +33,7 @@ export default defineConfig({
     logo: { light: '/logo/light.svg', dark: '/logo/dark.svg', alt: 'Vela' },
 
     nav: [
+      { text: 'Overview', link: '/overview/' },
       { text: 'Guide', link: '/getting-started/install' },
       { text: 'Language', link: '/language/tour' },
       { text: 'Examples', link: '/examples/' },
@@ -49,6 +50,16 @@ export default defineConfig({
 
     sidebar: {
       '/': [
+        {
+          text: 'Overview',
+          items: [
+            { text: 'Alcance y soporte', link: '/overview/' },
+            { text: 'Preparación para producción', link: '/overview/produccion' },
+            { text: 'Proyectos y módulos', link: '/overview/modulos' },
+            { text: 'API de tareas', link: '/overview/tareas' },
+            { text: 'Evolución del compilador', link: '/overview/evolucion' },
+          ],
+        },
         {
           text: 'Getting started',
           items: [
@@ -139,7 +150,7 @@ export default defineConfig({
 
     editLink: {
       pattern:
-        'https://github.com/stescobedo92/VelaMiniCompiler/edit/feat/vela-0.5-features/docs/:path',
+        'https://github.com/stescobedo92/VelaMiniCompiler/edit/master/docs/:path',
       text: 'Edit this page on GitHub',
     },
 

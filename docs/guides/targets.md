@@ -10,8 +10,14 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 | Mode | Flag | Output |
 | --- | --- | --- |
 | Native AOT (default) | `--mode native-aot` | Self-contained native executable |
-| Single file | `--mode single-file` | One-file framework-dependent executable |
+| Single file | `--mode single-file` | Self-contained single-file executable |
 | Framework-dependent | `--mode framework-dependent` | Requires the .NET runtime |
+
+When a program imports the GUI, HTTP, gRPC, SQLite or PostgreSQL adapter, a
+Native AOT request for that application falls back to framework-dependent
+publishing. GraphQL also activates the HTTP adapter. A platform-specific
+executable name alone does not establish that the artifact is self-contained.
+See [the deployment checklist](/overview/produccion).
 
 ## Runtime identifiers and aliases
 

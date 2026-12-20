@@ -1,0 +1,86 @@
+---
+title: Preparación para producción
+description: Límites y evidencia de pruebas de la CLI, los módulos, la API de tareas y la publicación de Vela.
+lang: es-MX
+---
+
+# Preparación para producción
+
+**No hay una certificación de que Vela sea 100 % apto para producción en todos los entornos.** Lo que sí se puede comprobar es que un conjunto concreto de operaciones funciona en una plataforma y con unas entradas determinadas. Usa las siguientes comprobaciones para decidir si ese conjunto cubre tu aplicación.
+
+## Evidencia de esta revisión
+
+Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NET 10.0.403, configuración Release y ejemplos del [árbol de desarrollo](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
+
+| Componente | Comprobación realizada | Límite del resultado |
+| --- | --- | --- |
+| Suite de la solución | 1 155 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
+| Ejemplos | `check` pasó en 39 archivos y 9 paquetes. El ejemplo negativo `diagnostics.vela` terminó con código 1. | Comprobar un programa no implica ejecutar todos sus caminos. |
+| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y cinco adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
+| Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
+| Inventario | Dos pruebas, incluida la reserva del último artículo y el rechazo de cantidades inválidas. Publicación Native AOT en Windows x64 y ejecución con salida `7`. | Un ejecutable de consola de este ejemplo. |
+| API de tareas | Tres pruebas con JSON, transacciones SQLite, servidor HTTP, lectura de OpenAPI y ciclo CRUD. Ejecución del binario publicado y uso de Swagger UI desde el navegador | Loopback y datos de prueba. Sin prueba de carga sostenida, alta disponibilidad ni acceso público. |
+| Publicación HTTP + SQLite | `win-x64` con modo efectivo `framework-dependent` | Instala el runtime compatible y distribuye el directorio de salida. |
+| PostgreSQL | Compilación del adaptador y pruebas del repositorio | No se ha verificado en esta revisión una transacción de extremo a extremo contra un servidor PostgreSQL real. |
+
+### Cómo interpretar el 100 %
+
+`vela test . --coverage` cuenta **sentencias ejecutadas**. En la API de esta revisión se obtuvieron los siguientes valores.
+
+| Archivo | Sentencias ejecutadas | Cobertura |
+| --- | ---: | ---: |
+| `src/data/repository.vela` | 19 de 19 | 100 % |
+| `src/web/routes.vela` | 62 de 62 | 100 % |
+| `src/main.vela` | 7 de 14 | 50 % |
+| `tests/tasks.vela` | 63 de 63 | 100 % |
+| **Total del informe** | **151 de 158** | **95,6 %** |
+| Código de la aplicación, excluyendo el archivo de pruebas | 88 de 95 | 92,6 % |
+
+El ejecutor de pruebas sustituye `main` para controlar el puerto y la conexión. Las siete sentencias de arranque se comprobaron aparte mediante el ejecutable. El informe no mide todas las ramas posibles, combinaciones de entradas, condiciones de carrera ni recuperación tras una caída.
+
+## Repetir las verificaciones
+
+Desde la raíz, con la [CLI de desarrollo](./modulos#preparar-la-cli), ejecuta lo siguiente.
+
+~~~powershell
+dotnet build Vela.slnx -c Release
+dotnet test Vela.slnx -c Release --no-build
+dotnet $vela doctor
+dotnet $vela workspace check examples/packages
+dotnet $vela workspace test examples/packages
+Push-Location examples/packages/tasks-api
+try {
+    dotnet $vela test . --coverage
+    dotnet $vela build . --mode framework-dependent
+} finally {
+    Pop-Location
+}
+~~~
+
+El proyecto genera `coverage/coverage.json`. Para verificar los paquetes de instalación, consulta las [pruebas de instaladores](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/package-smoke.yml). Comprueba también el [flujo CI](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/ci.yml) de la revisión que estés evaluando. Los resultados de una ejecución local y los de la matriz remota pueden diferir. Conserva el identificador de commit, la plataforma, las versiones de SDK, el informe y el artefacto que hayas probado.
+
+## Elegir cómo publicar
+
+| Modo | Qué distribuir | Cuándo usarlo |
+| --- | --- | --- |
+| `native-aot` | Artefacto nativo y las bibliotecas externas que necesite | CLI y bibliotecas compatibles. Usa un host de compilación admitido y comprueba la cadena de herramientas nativas. |
+| `framework-dependent` | Carpeta publicada y runtime compatible en el destino | API del ejemplo, GUI y otros proyectos con adaptadores |
+| `single-file` | Ejecutable autocontenido y archivos externos de la aplicación | Si necesitas agrupar el runtime en un archivo. Conserva aparte migraciones, configuración y datos. |
+
+Al solicitar Native AOT en una aplicación con GUI, HTTP, GraphQL, gRPC, SQLite o PostgreSQL, el publicador de Vela selecciona el modo dependiente del framework. La CLI de desarrollo muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+
+## Antes de exponer una API
+
+| Área | Criterio de aceptación propuesto |
+| --- | --- |
+| Acceso | Define quién puede leer y cambiar cada recurso. Prueba usuarios sin sesión y usuarios sin permisos. Documentar Bearer en Swagger solo publica metadatos. |
+| Transporte | Configura TLS y el proxy según tu entorno. Limita la exposición de Swagger, los orígenes autorizados y el tamaño, frecuencia y tiempo de las solicitudes. |
+| Datos | Usa parámetros SQL. Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
+| Operación | Mide latencia, errores, saturación y consumo de memoria con la carga prevista. Separa la comprobación de vida de la disponibilidad de la base de datos. Evita registrar credenciales y cuerpos sensibles. |
+| Distribución | Prueba el artefacto en un equipo limpio. Conserva la versión anterior, la configuración y un procedimiento de reversión probado. |
+
+Las guías de [seguridad de ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-10.0), [copias de SQLite](https://www.sqlite.org/backup.html) y [seguridad de Vela](/reference/security) permiten profundizar en esos controles.
+
+## Qué sigue pendiente
+
+Para comparar Vela con .NET, C++ o Rust en un proyecto concreto, mide el mismo programa en el mismo entorno y con el mismo conjunto de datos. Registra compilación en frío y en caliente, arranque, tamaño distribuido, memoria y latencias bajo carga. Esta revisión no demuestra equivalencia de rendimiento ni garantías de propiedad de memoria. Consulta la [evolución del compilador](./evolucion).

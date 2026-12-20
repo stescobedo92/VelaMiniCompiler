@@ -1,0 +1,4 @@
+[package]
+name = "examples.stock"
+version = "0.1.0"
+kind = "application"
