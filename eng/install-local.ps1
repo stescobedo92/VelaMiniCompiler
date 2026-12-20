@@ -15,6 +15,7 @@ $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Pat
 $cliProject = Join-Path $repositoryRoot 'src\Vela.Cli\Vela.Cli.csproj'
 $languageServerProject = Join-Path $repositoryRoot 'src\Vela.LanguageServer\Vela.LanguageServer.csproj'
 $publishDirectory = Join-Path $Prefix 'bin'
+$dotnetPath = (Get-Command -Name dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 
 if (-not (Test-Path -LiteralPath $cliProject -PathType Leaf)) {
     throw "Vela CLI project not found at '$cliProject'."
@@ -23,7 +24,7 @@ if (-not (Test-Path -LiteralPath $cliProject -PathType Leaf)) {
 Write-Host "Publishing vela to $publishDirectory ($RuntimeIdentifier)..."
 New-Item -ItemType Directory -Force -Path $publishDirectory | Out-Null
 
-dotnet publish $cliProject `
+& $dotnetPath publish $cliProject `
     --configuration Release `
     --runtime $RuntimeIdentifier `
     --self-contained true `
@@ -36,7 +37,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Publishing vela-lsp to $publishDirectory ($RuntimeIdentifier)..."
-dotnet publish $languageServerProject `
+& $dotnetPath publish $languageServerProject `
     --configuration Release `
     --runtime $RuntimeIdentifier `
     --self-contained true `
@@ -50,6 +51,15 @@ if ($LASTEXITCODE -ne 0) {
 
 $stageScript = Join-Path $repositoryRoot 'eng\release\stage-runtime.ps1'
 & $stageScript -PublishDirectory $publishDirectory
+
+# Remember this SDK for local installs that use a version manager. Release packages stay portable.
+$sdkRoot = Split-Path -Parent $dotnetPath
+if (Test-Path -LiteralPath (Join-Path $sdkRoot 'sdk') -PathType Container) {
+    $pin = Join-Path $publishDirectory 'global.json'
+    $settings = Get-Content -LiteralPath $pin -Raw | ConvertFrom-Json
+    $settings.sdk | Add-Member -MemberType NoteProperty -Name paths -Value @('$host$', $sdkRoot) -Force
+    [System.IO.File]::WriteAllText($pin, ($settings | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
+}
 
 $velaExe = Join-Path $publishDirectory 'vela.exe'
 if (-not (Test-Path -LiteralPath $velaExe -PathType Leaf)) {

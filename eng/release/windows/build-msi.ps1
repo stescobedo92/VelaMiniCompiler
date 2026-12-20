@@ -44,7 +44,19 @@ if ($LASTEXITCODE -ne 0) { throw "candle.exe failed for the product source with 
 & $candle '-nologo' '-arch' 'x64' "-dRuntimeDir=$runtimeDirectory" '-out' $runtimeWixObject $runtimeWixSource
 if ($LASTEXITCODE -ne 0) { throw "candle.exe failed with exit code $LASTEXITCODE." }
 
-& $light '-nologo' '-ext' 'WixUtilExtension' '-out' $msiPath $wixObject $runtimeWixObject
+$adapters = @()
+foreach ($name in 'ui', 'http', 'grpc', 'sqlite', 'postgres') {
+    $directory = Join-Path $sourceDirectory "$name-runtime"
+    $fragment = Join-Path $outputPath "vela-$name.wxs"
+    $object = Join-Path $outputPath "vela-$name.wixobj"
+    & $heat 'dir' $directory '-nologo' '-cg' "Vela_${name}_Components" '-dr' 'INSTALLFOLDER' '-ag' '-sfrag' '-var' 'var.AdapterDir' '-out' $fragment
+    if ($LASTEXITCODE -ne 0) { throw "heat.exe failed for $name." }
+    & $candle '-nologo' '-arch' 'x64' "-dAdapterDir=$directory" '-out' $object $fragment
+    if ($LASTEXITCODE -ne 0) { throw "candle.exe failed for $name." }
+    $adapters += $object
+}
+
+& $light '-nologo' '-ext' 'WixUtilExtension' '-out' $msiPath $wixObject $runtimeWixObject @adapters
 if ($LASTEXITCODE -ne 0) { throw "light.exe failed with exit code $LASTEXITCODE." }
 
 Remove-Item -LiteralPath $wixObject, $runtimeWixObject, $runtimeWixSource -Force

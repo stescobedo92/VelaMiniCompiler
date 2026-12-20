@@ -43,7 +43,8 @@ function Copy-AdapterProject {
         $from = Join-Path $Source $dirName
         if (Test-Path -LiteralPath $from -PathType Container) {
             $to = Join-Path $Destination $dirName
-            Copy-Item -LiteralPath $from -Destination $to -Recurse -Force
+            [System.IO.Directory]::CreateDirectory($to) | Out-Null
+            Get-ChildItem -LiteralPath $from | Copy-Item -Destination $to -Recurse -Force
         }
     }
 
@@ -73,9 +74,15 @@ Get-ChildItem -LiteralPath $runtimeSource -File |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $runtimeDestination -Force }
 $interopSource = Join-Path $runtimeSource 'Interop'
 if (Test-Path -LiteralPath $interopSource -PathType Container) {
-    Copy-Item -LiteralPath $interopSource -Destination (Join-Path $runtimeDestination 'Interop') -Recurse -Force
+    $interopDestination = Join-Path $runtimeDestination 'Interop'
+    [System.IO.Directory]::CreateDirectory($interopDestination) | Out-Null
+    Get-ChildItem -LiteralPath $interopSource | Copy-Item -Destination $interopDestination -Recurse -Force
 }
 Copy-Item -LiteralPath $globalJson -Destination (Join-Path $publishPath 'global.json') -Force
+
+$catalogDirectory = Join-Path $publishPath 'eng/capabilities'
+[System.IO.Directory]::CreateDirectory($catalogDirectory) | Out-Null
+Copy-Item -LiteralPath (Join-Path $repositoryRoot 'eng/capabilities/vela-capabilities.json') -Destination $catalogDirectory -Force
 
 $expectedProject = Join-Path $runtimeDestination 'Vela.Runtime.csproj'
 if (-not (Test-Path -LiteralPath $expectedProject -PathType Leaf)) {

@@ -31,6 +31,13 @@
             <File Id="VelaLanguageServer" Source="$(var.SourceDir)\vela-lsp.exe" KeyPath="yes" />
           </Component>
           <Directory Id="RUNTIMEFOLDER" Name="runtime" />
+          <Directory Id="ENGINEERING" Name="eng">
+            <Directory Id="CAPABILITIES" Name="capabilities">
+              <Component Id="VelaCatalogComponent" Guid="*" Win64="yes">
+                <File Id="VelaCatalog" Source="$(var.SourceDir)\eng\capabilities\vela-capabilities.json" KeyPath="yes" />
+              </Component>
+            </Directory>
+          </Directory>
           <Component Id="VelaSdkPinComponent" Guid="*" Win64="yes">
             <File Id="VelaSdkPin" Source="$(var.SourceDir)\global.json" KeyPath="yes" />
           </Component>
@@ -42,6 +49,12 @@
       <ComponentRef Id="VelaCompilerComponent" />
       <ComponentRef Id="VelaLanguageServerComponent" />
       <ComponentRef Id="VelaSdkPinComponent" />
+      <ComponentRef Id="VelaCatalogComponent" />
+      <ComponentGroupRef Id="Vela_ui_Components" />
+      <ComponentGroupRef Id="Vela_http_Components" />
+      <ComponentGroupRef Id="Vela_grpc_Components" />
+      <ComponentGroupRef Id="Vela_sqlite_Components" />
+      <ComponentGroupRef Id="Vela_postgres_Components" />
       <ComponentGroupRef Id="VelaRuntimeComponents" />
     </Feature>
   </Product>

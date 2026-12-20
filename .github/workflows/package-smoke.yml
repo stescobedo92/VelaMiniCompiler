@@ -63,6 +63,8 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "MSI administrative extraction failed with exit code $($process.ExitCode)." }
           $compiler = Get-ChildItem -LiteralPath $target -Filter vela.exe -Recurse | Select-Object -First 1
           if ($null -eq $compiler) { throw 'The MSI did not contain vela.exe.' }
+          & $compiler.FullName doctor --color never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $compiler.FullName targets --color never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -120,6 +122,7 @@ jobs:
           compiler="$(find .release/expanded -type f -path '*/usr/local/lib/vela/vela' -print -quit)"
           test -n "$compiler"
           chmod +x "$compiler"
+          "$compiler" doctor --color never
           "$compiler" targets --color never
 
       - name: Upload unsigned smoke artifacts
@@ -171,6 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           dpkg-deb --extract ".release/dist/vela_${VERSION}_amd64.deb" .release/installed
+          .release/installed/usr/local/lib/vela/vela doctor --color never
           .release/installed/usr/local/lib/vela/vela targets --color never
 
       - name: Upload unsigned smoke artifacts

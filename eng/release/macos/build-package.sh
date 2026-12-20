@@ -36,7 +36,11 @@ trap 'rm -rf "$root" "$scripts"' EXIT
 install -d "$root/usr/local/lib/vela" "$root/usr/local/bin"
 install -m 0755 "$compiler_path" "$root/usr/local/lib/vela/vela"
 install -m 0755 "$language_server_path" "$root/usr/local/lib/vela/vela-lsp"
-cp -R "$publish_directory/runtime" "$root/usr/local/lib/vela/runtime"
+for component in runtime ui-runtime http-runtime grpc-runtime sqlite-runtime postgres-runtime; do
+  cp -R "$publish_directory/$component" "$root/usr/local/lib/vela/$component"
+done
+install -d "$root/usr/local/lib/vela/eng/capabilities"
+install -m 0644 "$publish_directory/eng/capabilities/vela-capabilities.json" "$root/usr/local/lib/vela/eng/capabilities/"
 install -m 0644 "$publish_directory/global.json" "$root/usr/local/lib/vela/global.json"
 
 cat > "$scripts/postinstall" <<'SCRIPT'
