@@ -40,6 +40,13 @@ jobs:
       - name: Restore
         run: dotnet restore Vela.slnx
 
+      - name: Fail on vulnerable packages
+        shell: pwsh
+        run: |
+          $report = dotnet list Vela.slnx package --vulnerable --include-transitive | Out-String
+          Write-Host $report
+          if ($report -match 'has the following vulnerable packages') { exit 1 }
+
       - name: Build with warnings as errors
         run: dotnet build Vela.slnx --configuration Release --no-restore
 
@@ -52,7 +59,7 @@ jobs:
       - name: Test runtime and core modules
         run: dotnet test tests/Vela.Runtime.Tests/Vela.Runtime.Tests.csproj --configuration Release --no-build --no-restore --logger "trx;LogFileName=runtime.trx"
 
-      - name: Test UI / HTTP / gRPC adapters
+      - name: Test UI / HTTP / gRPC / DAP adapters
         shell: pwsh
         run: |
           dotnet test tests/Vela.Ui.Runtime.Tests/Vela.Ui.Runtime.Tests.csproj --configuration Release --logger "trx;LogFileName=ui.trx"
@@ -68,6 +75,8 @@ jobs:
           dotnet test tests/Vela.Packages.Tests/Vela.Packages.Tests.csproj --configuration Release --logger "trx;LogFileName=packages.trx"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet test tests/Vela.LanguageServer.Tests/Vela.LanguageServer.Tests.csproj --configuration Release --logger "trx;LogFileName=lsp.trx"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test tests/Vela.DebugAdapter.Tests/Vela.DebugAdapter.Tests.csproj --configuration Release --logger "trx;LogFileName=dap.trx"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check representative Vela programs

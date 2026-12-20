@@ -35,6 +35,25 @@ public sealed class DapServerTests
         Assert.Equal(column, parsedColumn);
     }
 
+    [Theory]
+    [InlineData("{\"type\":\"hello\",\"token\":\"abc123\"}", true)]
+    [InlineData("{\"type\":\"hello\",\"token\":\"wrong\"}", false)]
+    [InlineData("{\"type\":\"hello\",\"pid\":1}", false)]
+    [InlineData("{\"type\":\"stopped\",\"token\":\"abc123\"}", false)]
+    [InlineData("not json", false)]
+    public void IsValidHelloRequiresTheSessionToken(string hello, bool expected) =>
+        Assert.Equal(expected, DapServer.IsValidHello(hello, "abc123"));
+
+    [Fact]
+    public async Task OversizedFrameIsRejectedBeforeReadingTheBody()
+    {
+        using var input = new MemoryStream(Encoding.ASCII.GetBytes($"Content-Length: {DapServer.MaxMessageBytes + 1}\r\n\r\n"));
+        using var output = new MemoryStream();
+        using var server = new DapServer(input, output);
+        Assert.Equal(1, await server.RunAsync());
+        Assert.Equal(0, output.Length);
+    }
+
     [Fact]
     public async Task InitializeAndSetBreakpointsRoundTrip()
     {

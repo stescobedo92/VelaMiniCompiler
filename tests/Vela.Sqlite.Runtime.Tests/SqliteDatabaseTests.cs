@@ -50,6 +50,34 @@ public sealed class SqliteDatabaseTests
     }
 
     [Fact]
+    public void Params_AreBoundNotInterpolated()
+    {
+        using var database = VelaSqlite.Open(":memory:");
+        VelaSqlite.Execute(database, "CREATE TABLE note(id INTEGER PRIMARY KEY, text TEXT NOT NULL);");
+
+        // The classic injection payload must be stored as data, leaving the table intact.
+        const string payload = "x'); DROP TABLE note;--";
+        Assert.Equal(1, VelaSqlite.ExecuteParams(database, "INSERT INTO note(text) VALUES ($1);", [payload]));
+        Assert.Equal(1, VelaSqlite.ExecuteParams(database, "INSERT INTO note(text) VALUES ($1);", ["second"]));
+
+        var found = VelaSqlite.QueryParams(database, "SELECT text FROM note WHERE text = $1;", [payload]);
+        Assert.Contains("DROP TABLE", found, StringComparison.Ordinal);
+        var all = VelaSqlite.Query(database, "SELECT COUNT(*) AS n FROM note;");
+        Assert.Contains("\"n\":2", all, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void NativeSqlite_IsNotVulnerableToCve20256965()
+    {
+        using var database = VelaSqlite.Open(":memory:");
+        var rows = VelaSqlite.Query(database, "SELECT sqlite_version() AS v;");
+        var versionText = rows.Split('"')[3];
+        Assert.True(
+            Version.Parse(versionText) >= new Version(3, 50, 2),
+            $"Bundled SQLite {versionText} predates the CVE-2025-6965 fix (3.50.2).");
+    }
+
+    [Fact]
     public void MigrationFiles_AreSortedByName()
     {
         var migrationsDirectory = Path.Combine(Path.GetTempPath(), $"vela-migration-order-{Guid.NewGuid():N}");

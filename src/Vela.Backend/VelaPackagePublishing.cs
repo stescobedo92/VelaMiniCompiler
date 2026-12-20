@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -152,6 +153,10 @@ public sealed record VelaRegistryCredentialsDocument(int Version, IReadOnlyList<
 /// <summary>Stores registry API keys per source under the user profile.</summary>
 public sealed class VelaRegistryCredentialStore
 {
+    private const string ProtectedPrefix = "dpapi:";
+
+    private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("Vela.Registry.Credentials.v1");
+
     private readonly string _path;
 
     /// <summary>Initializes a store rooted at the default per-user location.</summary>
@@ -230,26 +235,90 @@ public sealed class VelaRegistryCredentialStore
             return new VelaRegistryCredentialsDocument(1, []);
         }
 
+        VelaRegistryCredentialsDocument document;
         try
         {
             using var stream = File.OpenRead(_path);
-            return JsonSerializer.Deserialize(stream, VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument)
+            document = JsonSerializer.Deserialize(stream, VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument)
                 ?? new VelaRegistryCredentialsDocument(1, []);
         }
         catch (JsonException)
         {
             throw new VelaRegistryException($"Credential file '{_path}' is corrupted. Delete it and run 'vela package login' again.");
         }
+
+        // Keys written on Windows are DPAPI-encrypted for the current user; legacy
+        // plaintext entries still load and are re-encrypted on the next write.
+        var entries = document.Sources.Select(entry => entry with { ApiKey = UnprotectApiKey(entry.ApiKey) }).ToArray();
+        return document with { Sources = entries };
+    }
+
+    private string UnprotectApiKey(string stored)
+    {
+        if (!stored.StartsWith(ProtectedPrefix, StringComparison.Ordinal))
+        {
+            return stored;
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            throw new VelaRegistryException($"Credential file '{_path}' holds Windows DPAPI-encrypted keys that cannot be read on this OS. Delete it and run 'vela package login' again.");
+        }
+
+        try
+        {
+            var encrypted = Convert.FromBase64String(stored[ProtectedPrefix.Length..]);
+            var plain = ProtectedData.Unprotect(encrypted, DpapiEntropy, DataProtectionScope.CurrentUser);
+            return Encoding.UTF8.GetString(plain);
+        }
+        catch (Exception exception) when (exception is FormatException or CryptographicException)
+        {
+            throw new VelaRegistryException($"Credential file '{_path}' cannot be decrypted for this user. Delete it and run 'vela package login' again.");
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static string ProtectApiKey(string apiKey)
+    {
+        var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(apiKey), DpapiEntropy, DataProtectionScope.CurrentUser);
+        return ProtectedPrefix + Convert.ToBase64String(encrypted);
+    }
+
+    private static VelaRegistryCredentialsDocument ProtectDocument(VelaRegistryCredentialsDocument document)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return document;
+        }
+
+        var entries = new VelaRegistryCredential[document.Sources.Count];
+        for (var index = 0; index < entries.Length; index++)
+        {
+            entries[index] = document.Sources[index] with { ApiKey = ProtectApiKey(document.Sources[index].ApiKey) };
+        }
+
+        return document with { Sources = entries };
     }
 
     private void Write(VelaRegistryCredentialsDocument document)
     {
-        var content = JsonSerializer.Serialize(document, VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument)
+        var content = JsonSerializer.Serialize(ProtectDocument(document), VelaJsonSerializerContext.Default.VelaRegistryCredentialsDocument)
             + Environment.NewLine;
         var encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         if (OperatingSystem.IsWindows())
         {
-            File.WriteAllText(_path, content, encoding);
+            // Content is DPAPI-encrypted; still swap atomically so a crash cannot corrupt the store.
+            var windowsTempPath = $"{_path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(windowsTempPath, content, encoding);
+                File.Move(windowsTempPath, _path, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(windowsTempPath);
+            }
+
             return;
         }
 
@@ -306,6 +375,7 @@ public sealed class VelaRegistryClient(HttpMessageHandler? handler = null) : IDi
     public async Task<string> ResolvePublishEndpointAsync(string source, CancellationToken cancellationToken = default)
     {
         var normalized = VelaRegistryCredentialStore.NormalizeSource(source);
+        EnsureSecureTransport(normalized, "registry source");
         if (!normalized.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
         {
             return normalized;
@@ -338,7 +408,10 @@ public sealed class VelaRegistryClient(HttpMessageHandler? handler = null) : IDi
                         && resource.TryGetProperty("@id", out var id)
                         && id.ValueKind == JsonValueKind.String)
                     {
-                        return VelaRegistryCredentialStore.NormalizeSource(id.GetString()!);
+                        // A service index must not downgrade publishing (and the API key) to cleartext.
+                        var endpoint = VelaRegistryCredentialStore.NormalizeSource(id.GetString()!);
+                        EnsureSecureTransport(endpoint, "publish endpoint");
+                        return endpoint;
                     }
                 }
             }
@@ -364,6 +437,7 @@ public sealed class VelaRegistryClient(HttpMessageHandler? handler = null) : IDi
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
+        EnsureSecureTransport(publishEndpoint, "publish endpoint");
         var manifest = VelaPackageArchive.ReadManifest(archivePath);
 
         using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(publishEndpoint));
@@ -405,4 +479,20 @@ public sealed class VelaRegistryClient(HttpMessageHandler? handler = null) : IDi
 
     /// <inheritdoc />
     public void Dispose() => _http.Dispose();
+
+    private static void EnsureSecureTransport(string url, string purpose)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            throw new VelaRegistryException($"The {purpose} '{url}' is not a valid absolute URL.");
+        }
+
+        if (uri.Scheme == Uri.UriSchemeHttps || uri.IsLoopback)
+        {
+            return;
+        }
+
+        throw new VelaRegistryException(
+            $"Refusing to send registry credentials over insecure transport: the {purpose} '{url}' must use HTTPS (plain HTTP is only allowed for loopback development registries).");
+    }
 }

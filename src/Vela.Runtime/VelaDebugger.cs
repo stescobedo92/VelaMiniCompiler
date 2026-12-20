@@ -10,9 +10,10 @@ namespace Vela.Runtime;
 /// Statement-level debug hook used by <c>vela-dap</c>. Code compiled with the debug-hooks option calls
 /// <see cref="Statement"/> before every statement; when the <c>VELA_DEBUG_PORT</c> environment variable is
 /// absent the hook returns immediately. When present, the first call connects to the debug adapter over a
-/// loopback socket, receives the breakpoint set, and from then on stops execution at breakpoints (or at
-/// every statement while stepping) until the adapter replies with continue or step. Any protocol failure
-/// disables the hook so a broken debug session can never hang or crash the program being debugged.
+/// loopback socket, proves the session with the <c>VELA_DEBUG_TOKEN</c> secret, receives the breakpoint set,
+/// and from then on stops execution at breakpoints (or at every statement while stepping) until the adapter
+/// replies with continue or step. Any protocol failure disables the hook so a broken debug session can
+/// never hang or crash the program being debugged.
 /// </summary>
 public static class VelaDebugger
 {
@@ -78,12 +79,31 @@ public static class VelaDebugger
         }
 
         _client = new TcpClient();
-        _client.Connect("127.0.0.1", port);
+        try
+        {
+            // A filtered or wrong endpoint must not stall the first statement indefinitely.
+            if (!_client.ConnectAsync("127.0.0.1", port).Wait(TimeSpan.FromSeconds(5)))
+            {
+                return false;
+            }
+        }
+        catch (Exception exception) when (exception is AggregateException or SocketException or IOException)
+        {
+            return false;
+        }
+
         var stream = _client.GetStream();
         _reader = new StreamReader(stream, Encoding.UTF8);
         _writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-        Send("{\"type\":\"hello\",\"pid\":" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + "}");
+        var token = Environment.GetEnvironmentVariable("VELA_DEBUG_TOKEN");
+        var tokenJson = string.IsNullOrEmpty(token) ? string.Empty : ",\"token\":\"" + Escape(token) + "\"";
+        Send("{\"type\":\"hello\",\"pid\":" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + tokenJson + "}");
+
+        // The handshake is time-bounded; the session that follows deliberately is not,
+        // because a program stopped at a breakpoint waits for the user, not the clock.
+        stream.ReadTimeout = 10_000;
         var config = _reader.ReadLine() ?? throw new InvalidOperationException("The debug adapter closed the connection.");
+        stream.ReadTimeout = Timeout.Infinite;
         ApplyConfig(config);
         return true;
     }

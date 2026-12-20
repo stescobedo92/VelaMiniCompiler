@@ -451,6 +451,19 @@ public sealed class VelaRestoreClient : IDisposable
         }
         else
         {
+            // Anchoring a self-presented root over plain HTTP would let an on-path attacker
+            // become the trust anchor, so first trust requires HTTPS (loopback dev registries excepted).
+            if (trust.IsHttp
+                && string.Equals(registryUri.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal)
+                && !registryUri.IsLoopback
+                && !_options.AllowInsecureTrustOnFirstUse)
+            {
+                throw new VelaRegistryRestoreException(
+                    $"Refusing to establish first trust for registry '{trust.Source}' over plain HTTP. "
+                    + $"Use its HTTPS endpoint, pin a root with {VelaRestoreOptions.TrustedRootVariable}, "
+                    + $"or set {VelaRestoreOptions.AllowInsecureTofuVariable}=1 to accept the risk explicitly.");
+            }
+
             latest = TufVerifier.ParseRoot(rootJson);
             anchor = TufVerifier.LoadTrustedRoot(latest);
             anchorFingerprint = anchor.Fingerprint;
@@ -485,12 +498,17 @@ public sealed class VelaRestoreClient : IDisposable
             || trust.Record.RootVersion != trusted.Version
             || trust.Record.TargetsVersion != targets.Version)
         {
+            var isFirstPin = trust.Record is null;
             _trustStore.Save(new TufTrustRecord(
                 trust.Source,
                 anchorFingerprint,
                 trusted.Version,
                 targets.Version,
                 ToJsonElement(trusted.Json)));
+            if (isFirstPin)
+            {
+                _options.OnTrustAnchored?.Invoke(trust.Source, anchorFingerprint);
+            }
         }
 
         return targets;

@@ -43,6 +43,49 @@ public sealed class VelaSqliteDatabase : IDisposable
         return VelaDbJson.FormatRows(reader);
     }
 
+    /// <summary>
+    /// Executes non-query SQL with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
+    /// <paramref name="parameters"/>, in order. Bound values are never interpolated into the SQL text,
+    /// so untrusted input cannot alter the statement.
+    /// </summary>
+    public int ExecuteParams(string sql, IEnumerable<string> parameters)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        using var command = _connection!.CreateCommand();
+        command.CommandText = sql;
+        Bind(command, parameters);
+        return command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Executes a query with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
+    /// <paramref name="parameters"/>, in order, and returns rows as a JSON array of objects.
+    /// </summary>
+    public string QueryParams(string sql, IEnumerable<string> parameters)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        using var command = _connection!.CreateCommand();
+        command.CommandText = sql;
+        Bind(command, parameters);
+        using var reader = command.ExecuteReader();
+        return VelaDbJson.FormatRows(reader);
+    }
+
+    private static void Bind(SqliteCommand command, IEnumerable<string> parameters)
+    {
+        var index = 0;
+        foreach (var value in parameters)
+        {
+            // Microsoft.Data.Sqlite binds named parameters only, so positional values map to $1, $2, …
+            var name = "$" + (++index).ToString(CultureInfo.InvariantCulture);
+            command.Parameters.Add(new SqliteParameter(name, (object?)value ?? DBNull.Value));
+        }
+    }
+
     /// <summary>Applies <c>*.sql</c> files from <paramref name="migrationsDirectory"/> in sorted file-name order.</summary>
     public void Migrate(string migrationsDirectory)
     {
@@ -97,6 +140,20 @@ public static class VelaSqlite
     {
         ArgumentNullException.ThrowIfNull(database);
         return database.Query(sql);
+    }
+
+    /// <summary>Executes non-query SQL with <c>$1…$n</c> placeholders bound from <paramref name="parameters"/>.</summary>
+    public static int ExecuteParams(VelaSqliteDatabase database, string sql, IEnumerable<string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        return database.ExecuteParams(sql, parameters);
+    }
+
+    /// <summary>Executes a query with <c>$1…$n</c> placeholders bound from <paramref name="parameters"/> and returns JSON rows.</summary>
+    public static string QueryParams(VelaSqliteDatabase database, string sql, IEnumerable<string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        return database.QueryParams(sql, parameters);
     }
 
     /// <summary>Applies SQL migrations from a directory.</summary>

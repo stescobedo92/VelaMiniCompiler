@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -80,6 +81,31 @@ public sealed class HttpDetailedClientTests
     }
 
     [Fact]
+    public async Task Send_StripsSensitiveHeadersOnCrossOriginRedirect()
+    {
+        using var target = new RawCaptureServer("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+        using var redirector = new RawCaptureServer($"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target.Port}/landing\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        var response = await Task.Run(() => VelaHttpClient.Send(
+            "GET", $"http://127.0.0.1:{redirector.Port}/start", null, "Authorization: Bearer s3cret\nX-Test: keep-me", timeoutMs: 10000, maxRedirects: 3));
+        Assert.Equal(200, response.StatusCode);
+        var targetRequest = await target.Captured.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.DoesNotContain("Authorization", targetRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("s3cret", targetRequest, StringComparison.Ordinal);
+        Assert.Contains("X-Test: keep-me", targetRequest, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Send_KeepsSensitiveHeadersOnSameOriginRedirect()
+    {
+        using var redirector = new RawRedirectServer();
+        var followed = await Task.Run(() => VelaHttpClient.Send(
+            "GET", $"http://127.0.0.1:{redirector.Port}/start", null, "Authorization: Bearer s3cret", timeoutMs: 10000, maxRedirects: 3));
+        Assert.Equal(200, followed.StatusCode);
+        Assert.Contains(redirector.Requests, request => request.Contains("Bearer s3cret", StringComparison.Ordinal));
+        Assert.Equal(2, redirector.Requests.Count(request => request.Contains("Bearer s3cret", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void Send_RejectsUnsupportedMethodsAndMalformedHeaders()
     {
         Assert.Throws<ArgumentException>(() => VelaHttpClient.Send("TRACE", "http://127.0.0.1/", null, string.Empty));
@@ -92,7 +118,10 @@ public sealed class HttpDetailedClientTests
     {
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _shutdown = new();
+        private readonly ConcurrentQueue<string> _requests = new();
         private readonly Task _serve;
+
+        public IReadOnlyCollection<string> Requests => _requests;
 
         public RawRedirectServer()
         {
@@ -134,6 +163,7 @@ public sealed class HttpDetailedClientTests
                 request.Append(Encoding.ASCII.GetString(buffer, 0, read));
             }
 
+            _requests.Enqueue(request.ToString());
             await stream.WriteAsync(Encoding.ASCII.GetBytes(response), _shutdown.Token);
         }
 
@@ -148,6 +178,70 @@ public sealed class HttpDetailedClientTests
             catch (AggregateException)
             {
                 // The accept loop observes cancellation as a fault on some platforms.
+            }
+
+            _shutdown.Dispose();
+        }
+    }
+
+    /// <summary>Accepts one connection, captures the request head, and replies with a fixed response.</summary>
+    private sealed class RawCaptureServer : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _shutdown = new();
+        private readonly TaskCompletionSource<string> _captured = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task _serve;
+
+        public RawCaptureServer(string response)
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _serve = ServeAsync(response);
+        }
+
+        public int Port { get; }
+
+        public Task<string> Captured => _captured.Task;
+
+        private async Task ServeAsync(string response)
+        {
+            try
+            {
+                using var client = await _listener.AcceptTcpClientAsync(_shutdown.Token);
+                await using var stream = client.GetStream();
+                var buffer = new byte[8192];
+                var request = new StringBuilder();
+                while (!request.ToString().Contains("\r\n\r\n", StringComparison.Ordinal))
+                {
+                    var read = await stream.ReadAsync(buffer.AsMemory(), _shutdown.Token);
+                    if (read == 0)
+                    {
+                        return;
+                    }
+
+                    request.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                }
+
+                _captured.TrySetResult(request.ToString());
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(response), _shutdown.Token);
+            }
+            catch (Exception exception) when (exception is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+            {
+                _captured.TrySetCanceled();
+            }
+        }
+
+        public void Dispose()
+        {
+            _shutdown.Cancel();
+            _listener.Dispose();
+            try
+            {
+                _serve.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch (AggregateException)
+            {
             }
 
             _shutdown.Dispose();

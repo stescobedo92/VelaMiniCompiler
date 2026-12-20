@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Security
+- Self-hosted registry publishing now requires the `Registry:ApiKey`
+  configuration (environment `Registry__ApiKey`); without it publishing is
+  disabled with 503. Published versions are immutable (409 on re-upload
+  unless `Registry:AllowOverwrite` is set), uploads are capped at 32 MiB,
+  and the archive must unpack safely with a manifest matching the route.
+- Registry credentials are DPAPI-encrypted for the current user on Windows
+  (legacy plaintext entries are re-encrypted on the next write), and
+  `vela package push` refuses plain HTTP outside loopback so API keys never
+  travel in cleartext. TUF trust on first use is never anchored over plain
+  HTTP either (opt in with `VELA_ALLOW_INSECURE_TOFU=1`), and hosts can
+  observe first-time pinning through `VelaRestoreOptions.OnTrustAnchored`.
+- `SQLitePCLRaw.lib.e_sqlite3` is pinned past CVE-2025-6965 (SQLite
+  3.50.2+) and `Tmds.DBus.Protocol` past CVE-2026-39959; NuGet audit now
+  covers the transitive graph and NU190x findings fail the build. CI runs a
+  vulnerable-package gate, CodeQL, Dependabot, and the debug-adapter tests.
+- `execute_params`/`query_params` in `vela.core.sqlite` and
+  `vela.core.postgres` bind `$1…$n` placeholders from a `List<Text>` instead
+  of interpolating values into SQL text.
+- The HTTP client follows redirects manually and drops credential headers
+  (`Authorization`, cookies, API keys) across origins or scheme downgrades;
+  buffered responses are capped at 32 MiB and each streamed read is
+  time-bounded. The HTTP server returns a generic `internal_error` instead
+  of exception messages, answers 413 for oversized bodies, and new
+  `*_with_headers` routes receive request headers so handlers can
+  authenticate callers.
+- `vela-dap` rejects DAP frames over 16 MiB, and the debug hook channel
+  requires a per-session token (`VELA_DEBUG_TOKEN`) with time-bounded
+  connect/handshake, so another local process cannot impersonate the
+  debuggee. `global.json` rolls forward within the pinned SDK major again.
+
 ### Added
 - Bitwise operators `&`, `|`, `^`, unary `~`, shifts `<<`/`>>`, and the compound
   assignments `&=`, `|=`, `^=`, `<<=`, `>>=` on Int, UInt, and Long (plus
@@ -53,8 +84,6 @@
   actionable message, and shared-library file names chosen by target RID
   (including `.dylib` on macOS). WebAssembly targets stay opt-in behind the
   experimental workload and `VELA_WASM_EXPERIMENTAL=1`.
-- `global.json` now rolls forward to the latest major SDK, so .NET 11 SDK
-  hosts can build the net10.0 projects.
 - `else if` chains (`if a { } else if b { } else { }`), emitted as a flat C#
   `else if` chain.
 - Logical operators `&&`, `||`, and `!` with C-family precedence and

@@ -18,18 +18,28 @@ public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, strin
 
 /// <summary>
 /// TLS-capable HTTP client for structured requests. Requests share one pooled handler (instead of a client
-/// per call, which exhausts sockets) that follows redirects and decompresses responses; per-request timeouts
-/// use a linked cancellation token so the shared client stays reusable.
+/// per call, which exhausts sockets) that decompresses responses; redirects are followed manually so
+/// credential headers are dropped when a redirect crosses origins, and buffered response bodies are capped.
 /// </summary>
 public static class VelaHttpClient
 {
     private const int DefaultMaxRedirects = 10;
     private const int MaxRedirectLimit = 50;
 
+    /// <summary>Maximum response body bytes buffered by <see cref="Send"/> (32 MiB); larger bodies must use <see cref="OpenStream"/>.</summary>
+    public const long MaxBufferedResponseBytes = 32L * 1024 * 1024;
+
+    // Headers that carry credentials or session state; they are never forwarded to a different
+    // origin (or across an https to http downgrade) while following redirects.
+    private static readonly string[] SensitiveHeaders =
+    [
+        "Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "X-Vela-ApiKey", "X-Auth-Token"
+    ];
+
     private static readonly SocketsHttpHandler SharedHandler = new()
     {
-        AllowAutoRedirect = true,
-        MaxAutomaticRedirections = DefaultMaxRedirects,
+        // Redirects are followed manually so sensitive headers can be dropped across origins.
+        AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
     };
@@ -85,23 +95,117 @@ public static class VelaHttpClient
         ValidateTimeout(timeoutMs);
         ValidateMaxRedirects(maxRedirects);
         ValidateHttpUrl(url);
-        using var request = BuildRequest(method, url, body, headersText);
         using var timeout = new CancellationTokenSource(timeoutMs);
-        // Not 'using': the pooled shared client must survive the call; only owned clients are disposed below.
-        var client = CreateClient(maxRedirects, out var ownsClient);
+        using var response = SendFollowingRedirects(method, url, body, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
+        var text = ReadBodyWithCap(response, timeout.Token);
+        return new VelaHttpDetailedResponse((int)response.StatusCode, text, FormatHeaders(response), finalUrl);
+    }
+
+    private static string ReadBodyWithCap(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        // The declared length is untrusted (and meaningless once decompressed), so the cap is
+        // enforced on bytes actually read; a hostile server cannot OOM the caller with one body.
+        using var stream = response.Content.ReadAsStream(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = ArrayPool<byte>.Shared.Rent(81_920);
         try
         {
-            using var response = client.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token).GetAwaiter().GetResult();
-            var text = response.Content.ReadAsStringAsync(timeout.Token).GetAwaiter().GetResult();
-            return new VelaHttpDetailedResponse((int)response.StatusCode, text, FormatHeaders(response), FinalUrl(response, url));
+            int read;
+            while ((read = stream.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken).AsTask().GetAwaiter().GetResult()) > 0)
+            {
+                if (buffer.Length + read > MaxBufferedResponseBytes)
+                {
+                    throw new HttpRequestException(
+                        $"Response body exceeds the {MaxBufferedResponseBytes} byte buffered limit; use request_stream to consume it in chunks.");
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
         }
         finally
         {
-            if (ownsClient)
-            {
-                client.Dispose();
-            }
+            ArrayPool<byte>.Shared.Return(chunk);
         }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private static HttpResponseMessage SendFollowingRedirects(
+        string method,
+        string url,
+        string? body,
+        Dictionary<string, string[]> headers,
+        int maxRedirects,
+        CancellationToken cancellationToken,
+        out string finalUrl)
+    {
+        var currentMethod = ParseMethod(method);
+        var currentUrl = new Uri(url);
+        var currentBody = body;
+        var currentHeaders = headers;
+        for (var followed = 0; ; followed++)
+        {
+            using var request = BuildRequest(currentMethod, currentUrl, currentBody, currentHeaders);
+            var response = SharedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).GetAwaiter().GetResult();
+            var status = (int)response.StatusCode;
+            if (status is not (301 or 302 or 303 or 307 or 308)
+                || followed >= maxRedirects
+                || response.Headers.Location is not { } location)
+            {
+                finalUrl = currentUrl.ToString();
+                return response;
+            }
+
+            var next = new Uri(currentUrl, location);
+            using (response)
+            {
+                ValidateHttpUrl(next.ToString());
+            }
+
+            if (!string.Equals(next.Authority, currentUrl.Authority, StringComparison.OrdinalIgnoreCase)
+                || (currentUrl.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp))
+            {
+                currentHeaders = WithoutSensitiveHeaders(currentHeaders);
+            }
+
+            // 303 always becomes a bodyless GET (except HEAD); 301/302 rewrite POST the same way, as browsers do.
+            if (status == 303 && currentMethod != HttpMethod.Head
+                || status is 301 or 302 && currentMethod == HttpMethod.Post)
+            {
+                currentMethod = HttpMethod.Get;
+                currentBody = null;
+                currentHeaders = WithoutContentHeaders(currentHeaders);
+            }
+
+            currentUrl = next;
+        }
+    }
+
+    private static Dictionary<string, string[]> WithoutSensitiveHeaders(Dictionary<string, string[]> headers)
+    {
+        var filtered = new Dictionary<string, string[]>(headers, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in SensitiveHeaders)
+        {
+            filtered.Remove(name);
+        }
+
+        return filtered;
+    }
+
+    private static Dictionary<string, string[]> WithoutContentHeaders(Dictionary<string, string[]> headers)
+    {
+        string[] contentHeaders =
+        [
+            "Content-Type", "Content-Length", "Content-Disposition", "Content-Encoding", "Content-Language",
+            "Content-Location", "Content-MD5", "Content-Range", "Expires", "Last-Modified"
+        ];
+        var filtered = new Dictionary<string, string[]>(headers, StringComparer.OrdinalIgnoreCase);
+        foreach (var name in contentHeaders)
+        {
+            filtered.Remove(name);
+        }
+
+        return filtered;
     }
 
     /// <summary>
@@ -110,7 +214,7 @@ public static class VelaHttpClient
     /// </summary>
     /// <param name="url">The absolute http or https URL.</param>
     /// <param name="headersText">Request headers, one <c>Name: Value</c> pair per line; empty for none.</param>
-    /// <param name="timeoutMs">Timeout applied until response headers arrive.</param>
+    /// <param name="timeoutMs">Timeout applied until response headers arrive and then to each individual read.</param>
     /// <param name="maxRedirects">The maximum redirects to follow (0 to 50).</param>
     /// <returns>A disposable response stream; dispose it when the body no longer needs reading.</returns>
     public static VelaHttpResponseReader OpenStream(string url, string headersText, int timeoutMs = 30000, int maxRedirects = DefaultMaxRedirects)
@@ -120,31 +224,34 @@ public static class VelaHttpClient
         ValidateTimeout(timeoutMs);
         ValidateMaxRedirects(maxRedirects);
         ValidateHttpUrl(url);
-        var request = BuildRequest("GET", url, body: null, headersText);
         var timeout = new CancellationTokenSource(timeoutMs);
-        var client = CreateClient(maxRedirects, out var ownsClient);
         try
         {
-            var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).GetAwaiter().GetResult();
-            var stream = response.Content.ReadAsStream(timeout.Token);
-            return new VelaHttpResponseReader(
-                response,
-                stream,
-                timeout,
-                ownsClient ? client : null,
-                (int)response.StatusCode,
-                FormatHeaders(response),
-                FinalUrl(response, url));
+            var response = SendFollowingRedirects("GET", url, body: null, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
+            try
+            {
+                var stream = response.Content.ReadAsStream(timeout.Token);
+                // Header phase is over: disarm the whole-request deadline; each read gets its own timeout.
+                timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                return new VelaHttpResponseReader(
+                    response,
+                    stream,
+                    timeout,
+                    ownedClient: null,
+                    (int)response.StatusCode,
+                    FormatHeaders(response),
+                    finalUrl,
+                    timeoutMs);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
         }
         catch
         {
-            request.Dispose();
             timeout.Dispose();
-            if (ownsClient)
-            {
-                client.Dispose();
-            }
-
             throw;
         }
     }
@@ -195,10 +302,8 @@ public static class VelaHttpClient
         return headers.ToDictionary(static pair => pair.Key, static pair => pair.Value.ToArray(), StringComparer.OrdinalIgnoreCase);
     }
 
-    private static HttpRequestMessage BuildRequest(string method, string url, string? body, string headersText)
+    private static HttpRequestMessage BuildRequest(HttpMethod httpMethod, Uri url, string? body, Dictionary<string, string[]> headers)
     {
-        var httpMethod = ParseMethod(method);
-        var headers = ParseHeaders(headersText);
         var request = new HttpRequestMessage(httpMethod, url);
         try
         {
@@ -217,7 +322,7 @@ public static class VelaHttpClient
 
                 if (!request.Headers.TryAddWithoutValidation(name, values))
                 {
-                    throw new ArgumentException($"HTTP header '{name}' is a content header and requires a request body.", nameof(headersText));
+                    throw new ArgumentException($"HTTP header '{name}' is a content header and requires a request body.", nameof(headers));
                 }
             }
 
@@ -251,27 +356,6 @@ public static class VelaHttpClient
         };
     }
 
-    private static HttpClient CreateClient(int maxRedirects, out bool ownsClient)
-    {
-        // The shared pooled client covers the default policy; a custom redirect cap needs its own handler.
-        if (maxRedirects == DefaultMaxRedirects)
-        {
-            ownsClient = false;
-            return SharedClient;
-        }
-
-        ownsClient = true;
-        return new HttpClient(new SocketsHttpHandler
-        {
-            AllowAutoRedirect = maxRedirects > 0,
-            MaxAutomaticRedirections = Math.Max(1, maxRedirects),
-            AutomaticDecompression = DecompressionMethods.All
-        })
-        {
-            Timeout = Timeout.InfiniteTimeSpan
-        };
-    }
-
     private static string FormatHeaders(HttpResponseMessage response)
     {
         var builder = new StringBuilder();
@@ -295,9 +379,6 @@ public static class VelaHttpClient
             }
         }
     }
-
-    private static string FinalUrl(HttpResponseMessage response, string requestedUrl) =>
-        response.RequestMessage?.RequestUri?.ToString() ?? requestedUrl;
 
     private static void ValidateTimeout(int timeoutMs)
     {
@@ -327,6 +408,7 @@ public sealed class VelaHttpResponseReader : IDisposable
     private readonly CancellationTokenSource _timeout;
     private readonly HttpClient? _ownedClient;
     private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
+    private readonly int _readTimeoutMs;
     private bool _ended;
     private bool _disposed;
 
@@ -337,12 +419,14 @@ public sealed class VelaHttpResponseReader : IDisposable
         HttpClient? ownedClient,
         int statusCode,
         string headers,
-        string finalUrl)
+        string finalUrl,
+        int readTimeoutMs = 30000)
     {
         _response = response;
         _stream = stream;
         _timeout = timeout;
         _ownedClient = ownedClient;
+        _readTimeoutMs = readTimeoutMs;
         StatusCode = statusCode;
         Headers = headers;
         FinalUrl = finalUrl;
@@ -380,7 +464,17 @@ public sealed class VelaHttpResponseReader : IDisposable
         var bytes = ArrayPool<byte>.Shared.Rent(maximumBytes);
         try
         {
-            var read = _stream.Read(bytes, 0, maximumBytes);
+            // Each read is time-bounded so a server that stalls mid-body cannot hang the caller forever.
+            using var readTimeout = new CancellationTokenSource(_readTimeoutMs);
+            int read;
+            try
+            {
+                read = _stream.ReadAsync(bytes.AsMemory(0, maximumBytes), readTimeout.Token).AsTask().GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException exception) when (readTimeout.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Reading the response body timed out after {_readTimeoutMs} ms.", exception);
+            }
             if (read == 0)
             {
                 _ended = true;

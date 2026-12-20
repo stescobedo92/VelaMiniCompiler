@@ -13,7 +13,8 @@ namespace Vela.Http;
 /// <summary>Bounded Kestrel HTTP server for Vela REST and GraphQL hosting.</summary>
 public sealed class HttpServer : IAsyncDisposable
 {
-    private readonly ConcurrentDictionary<string, Func<string, string>> _routes = new(StringComparer.Ordinal);
+    // Handlers receive (body, request headers as "Name: Value" lines) so routes can authenticate callers.
+    private readonly ConcurrentDictionary<string, Func<string, string, string>> _routes = new(StringComparer.Ordinal);
     private readonly List<(string Path, VelaGraphqlSchema Schema)> _graphqlMounts = [];
     private WebApplication? _app;
     private int _port;
@@ -37,6 +38,16 @@ public sealed class HttpServer : IAsyncDisposable
 
     /// <summary>Maps a route. Handler receives the request body (empty for GET/DELETE) and returns the response body.</summary>
     public void Map(string method, string path, Func<string, string> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Map(method, path, (body, _) => handler(body));
+    }
+
+    /// <summary>
+    /// Maps a route whose handler also receives the request headers (one <c>Name: Value</c> pair per line),
+    /// so it can check credentials such as <c>Authorization</c> before answering.
+    /// </summary>
+    public void Map(string method, string path, Func<string, string, string> handler)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -74,6 +85,18 @@ public sealed class HttpServer : IAsyncDisposable
 
     /// <summary>Maps DELETE <paramref name="path"/> with a body-aware handler.</summary>
     public void Delete(string path, Func<string, string> handler) => Map("DELETE", path, handler);
+
+    /// <summary>Maps GET <paramref name="path"/> to a handler receiving the body and request headers.</summary>
+    public void Get(string path, Func<string, string, string> handler) => Map("GET", path, handler);
+
+    /// <summary>Maps POST <paramref name="path"/> to a handler receiving the body and request headers.</summary>
+    public void Post(string path, Func<string, string, string> handler) => Map("POST", path, handler);
+
+    /// <summary>Maps PUT <paramref name="path"/> to a handler receiving the body and request headers.</summary>
+    public void Put(string path, Func<string, string, string> handler) => Map("PUT", path, handler);
+
+    /// <summary>Maps DELETE <paramref name="path"/> to a handler receiving the body and request headers.</summary>
+    public void Delete(string path, Func<string, string, string> handler) => Map("DELETE", path, handler);
 
     /// <summary>Mounts a GraphQL schema at <paramref name="path"/> (POST JSON {"query":"..."}).</summary>
     public void MountGraphql(string path, VelaGraphqlSchema schema)
@@ -135,15 +158,25 @@ public sealed class HttpServer : IAsyncDisposable
                 return Results.NotFound("{\"error\":\"not_found\"}");
             }
 
-            var body = await ReadBodyAsync(request, _maxBodyBytes, cancellationToken);
+            string body;
+            try
+            {
+                body = await ReadBodyAsync(request, _maxBodyBytes, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                return Results.Json(new { error = "payload_too_large" }, statusCode: StatusCodes.Status413PayloadTooLarge);
+            }
+
             string responseBody;
             try
             {
-                responseBody = handler(body);
+                responseBody = handler(body, FormatHeaders(request));
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                return Results.Json(new { error = ex.Message }, statusCode: 500);
+                // Exception messages can expose file paths, SQL, and other internals; clients get a generic error.
+                return Results.Json(new { error = "internal_error" }, statusCode: StatusCodes.Status500InternalServerError);
             }
 
             return Results.Content(responseBody ?? string.Empty, "application/json", Encoding.UTF8);
@@ -192,6 +225,20 @@ public sealed class HttpServer : IAsyncDisposable
             await _app.DisposeAsync();
             _app = null;
         }
+    }
+
+    private static string FormatHeaders(HttpRequest request)
+    {
+        var builder = new StringBuilder();
+        foreach (var (name, values) in request.Headers)
+        {
+            foreach (var value in values)
+            {
+                builder.Append(name).Append(": ").Append(value).Append('\n');
+            }
+        }
+
+        return builder.ToString();
     }
 
     private static string NormalizeHost(string host) =>
@@ -308,6 +355,34 @@ public static class VelaHttp
 
     /// <summary>Maps DELETE with a no-arg handler.</summary>
     public static void Delete(HttpServer server, string path, Func<string> handler)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        server.Delete(path, handler);
+    }
+
+    /// <summary>Maps GET with a handler receiving the body and request headers.</summary>
+    public static void GetWithHeaders(HttpServer server, string path, Func<string, string, string> handler)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        server.Get(path, handler);
+    }
+
+    /// <summary>Maps POST with a handler receiving the body and request headers.</summary>
+    public static void PostWithHeaders(HttpServer server, string path, Func<string, string, string> handler)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        server.Post(path, handler);
+    }
+
+    /// <summary>Maps PUT with a handler receiving the body and request headers.</summary>
+    public static void PutWithHeaders(HttpServer server, string path, Func<string, string, string> handler)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        server.Put(path, handler);
+    }
+
+    /// <summary>Maps DELETE with a handler receiving the body and request headers.</summary>
+    public static void DeleteWithHeaders(HttpServer server, string path, Func<string, string, string> handler)
     {
         ArgumentNullException.ThrowIfNull(server);
         server.Delete(path, handler);

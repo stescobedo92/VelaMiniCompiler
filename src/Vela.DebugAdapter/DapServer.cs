@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -16,6 +17,9 @@ namespace Vela.DebugAdapter;
 internal sealed class DapServer : IDisposable
 {
     private const int MainThreadId = 1;
+
+    /// <summary>Maximum accepted DAP message body (16 MiB); larger frames are rejected before allocating.</summary>
+    internal const int MaxMessageBytes = 16 * 1024 * 1024;
 
     private readonly Stream _input;
     private readonly Stream _output;
@@ -379,6 +383,29 @@ internal sealed class DapServer : IDisposable
         writer.WriteEndObject();
     }
 
+    /// <summary>Validates a debuggee hello line against the per-session token.</summary>
+    internal static bool IsValidHello(string hello, string sessionToken)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(hello);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("type", out var type) || !type.ValueEquals("hello"u8)
+                || !root.TryGetProperty("token", out var tokenElement) || tokenElement.GetString() is not { } presented)
+            {
+                return false;
+            }
+
+            return CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(presented),
+                Encoding.UTF8.GetBytes(sessionToken));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     internal static bool TryParseLocation(string location, out string path, out int line, out int column)
     {
         path = string.Empty;
@@ -503,15 +530,21 @@ internal sealed class DapServer : IDisposable
 
         foreach (var line in Encoding.ASCII.GetString([.. header]).Split("\r\n", StringSplitOptions.RemoveEmptyEntries))
         {
-            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                && !int.TryParse(line["Content-Length:".Length..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out contentLength))
             {
-                contentLength = int.Parse(line["Content-Length:".Length..].Trim(), CultureInfo.InvariantCulture);
+                throw new InvalidOperationException("DAP message with an invalid Content-Length.");
             }
         }
 
         if (contentLength < 0)
         {
             throw new InvalidOperationException("DAP message without Content-Length.");
+        }
+
+        if (contentLength > MaxMessageBytes)
+        {
+            throw new InvalidOperationException($"DAP message body of {contentLength} bytes exceeds the {MaxMessageBytes} byte limit.");
         }
 
         var body = new byte[contentLength];
@@ -533,6 +566,10 @@ internal sealed class DapServer : IDisposable
         private readonly DapServer _server;
         private readonly LaunchConfig _launch;
         private readonly Lock _debuggeeGate = new();
+
+        // Per-session secret the debuggee must present in its hello line; the listener is loopback,
+        // but any local process could otherwise connect first and impersonate the debuggee.
+        private readonly string _sessionToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         private TcpListener? _listener;
         private TcpClient? _debuggee;
         private StreamReader? _debuggeeReader;
@@ -579,6 +616,7 @@ internal sealed class DapServer : IDisposable
             }
 
             start.Environment["VELA_DEBUG_PORT"] = port.ToString(CultureInfo.InvariantCulture);
+            start.Environment["VELA_DEBUG_TOKEN"] = _sessionToken;
             _process = System.Diagnostics.Process.Start(start)
                 ?? throw new InvalidOperationException($"Could not start '{start.FileName}'.");
             _ = ForwardAsync(_process.StandardOutput, "stdout");
@@ -609,13 +647,14 @@ internal sealed class DapServer : IDisposable
         {
             try
             {
-                _debuggee = await _listener!.AcceptTcpClientAsync().ConfigureAwait(false);
-                var stream = _debuggee.GetStream();
-                _debuggeeReader = new StreamReader(stream, Encoding.UTF8);
-                _debuggeeWriter = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-                _ = await _debuggeeReader.ReadLineAsync().ConfigureAwait(false);
+                if (!await AcceptAuthenticatedAsync().ConfigureAwait(false))
+                {
+                    return;
+                }
+
                 SendConfig();
-                while (await _debuggeeReader.ReadLineAsync().ConfigureAwait(false) is { } line)
+                var reader = _debuggeeReader!;
+                while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
                     using var document = JsonDocument.Parse(line);
                     var root = document.RootElement;
@@ -643,6 +682,44 @@ internal sealed class DapServer : IDisposable
                 // The debuggee went away; the exit watcher reports the end of the session.
             }
         }
+
+        /// <summary>Accepts connections until one presents the session token in its hello line.</summary>
+        /// <returns>Whether an authenticated debuggee connected.</returns>
+        private async Task<bool> AcceptAuthenticatedAsync()
+        {
+            while (true)
+            {
+                var candidate = await _listener!.AcceptTcpClientAsync().ConfigureAwait(false);
+                var stream = candidate.GetStream();
+                var reader = new StreamReader(stream, Encoding.UTF8);
+                string? hello;
+                using (var helloTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                {
+                    try
+                    {
+                        hello = await reader.ReadLineAsync(helloTimeout.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // A connection that never says hello must not hold the session hostage.
+                        hello = null;
+                    }
+                }
+
+                if (hello is not null && IsValidHello(hello))
+                {
+                    _debuggee = candidate;
+                    _debuggeeReader = reader;
+                    _debuggeeWriter = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+                    return true;
+                }
+
+                reader.Dispose();
+                candidate.Dispose();
+            }
+        }
+
+        private bool IsValidHello(string hello) => DapServer.IsValidHello(hello, _sessionToken);
 
         private async Task ForwardAsync(StreamReader reader, string category)
         {

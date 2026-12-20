@@ -42,6 +42,46 @@ public sealed class VelaPostgresDatabase : IDisposable
         return VelaDbJson.FormatRows(reader);
     }
 
+    /// <summary>
+    /// Executes non-query SQL with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
+    /// <paramref name="parameters"/>, in order. Bound values are never interpolated into the SQL text.
+    /// </summary>
+    public int ExecuteParams(string sql, IEnumerable<string> parameters)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        using var command = _connection!.CreateCommand();
+        command.CommandText = sql;
+        Bind(command, parameters);
+        return command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Executes a query with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
+    /// <paramref name="parameters"/>, in order, and returns rows as a JSON array of objects.
+    /// </summary>
+    public string QueryParams(string sql, IEnumerable<string> parameters)
+    {
+        ThrowIfDisposed();
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        using var command = _connection!.CreateCommand();
+        command.CommandText = sql;
+        Bind(command, parameters);
+        using var reader = command.ExecuteReader();
+        return VelaDbJson.FormatRows(reader);
+    }
+
+    private static void Bind(NpgsqlCommand command, IEnumerable<string> parameters)
+    {
+        foreach (var value in parameters)
+        {
+            // Unnamed parameters bind positionally to $1, $2, … in order of addition.
+            command.Parameters.Add(new NpgsqlParameter { Value = (object?)value ?? DBNull.Value });
+        }
+    }
+
     /// <summary>Applies <c>*.sql</c> files from <paramref name="migrationsDirectory"/> in sorted file-name order.</summary>
     public void Migrate(string migrationsDirectory)
     {
@@ -96,6 +136,20 @@ public static class VelaPostgres
     {
         ArgumentNullException.ThrowIfNull(database);
         return database.Query(sql);
+    }
+
+    /// <summary>Executes non-query SQL with <c>$1…$n</c> placeholders bound from <paramref name="parameters"/>.</summary>
+    public static int ExecuteParams(VelaPostgresDatabase database, string sql, IEnumerable<string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        return database.ExecuteParams(sql, parameters);
+    }
+
+    /// <summary>Executes a query with <c>$1…$n</c> placeholders bound from <paramref name="parameters"/> and returns JSON rows.</summary>
+    public static string QueryParams(VelaPostgresDatabase database, string sql, IEnumerable<string> parameters)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        return database.QueryParams(sql, parameters);
     }
 
     /// <summary>Applies SQL migrations from a directory.</summary>

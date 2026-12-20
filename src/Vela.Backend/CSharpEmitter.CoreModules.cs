@@ -47,7 +47,9 @@ internal sealed partial class CSharpEmitter
     {
         "open" => EmitCoreFunction(call, operation, arguments, VelaType.SqliteDatabase, [VelaType.Text], values => $"VelaSqlite.Open({values[0]})"),
         "execute" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.SqliteDatabase, VelaType.Text], values => $"VelaSqlite.Execute({values[0]}, {values[1]})"),
+        "execute_params" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.SqliteDatabase, VelaType.Text, new VelaType("List", [VelaType.Text])], values => $"VelaSqlite.ExecuteParams({values[0]}, {values[1]}, {values[2]})"),
         "query" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.SqliteDatabase, VelaType.Text], values => $"VelaSqlite.Query({values[0]}, {values[1]})"),
+        "query_params" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.SqliteDatabase, VelaType.Text, new VelaType("List", [VelaType.Text])], values => $"VelaSqlite.QueryParams({values[0]}, {values[1]}, {values[2]})"),
         "migrate" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase, VelaType.Text], values => $"VelaSqlite.Migrate({values[0]}, {values[1]})"),
         "close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"VelaSqlite.Close({values[0]})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.sqlite")
@@ -57,7 +59,9 @@ internal sealed partial class CSharpEmitter
     {
         "open" => EmitCoreFunction(call, operation, arguments, VelaType.PostgresDatabase, [VelaType.Text], values => $"VelaPostgres.Open({values[0]})"),
         "execute" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.PostgresDatabase, VelaType.Text], values => $"VelaPostgres.Execute({values[0]}, {values[1]})"),
+        "execute_params" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.PostgresDatabase, VelaType.Text, new VelaType("List", [VelaType.Text])], values => $"VelaPostgres.ExecuteParams({values[0]}, {values[1]}, {values[2]})"),
         "query" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.PostgresDatabase, VelaType.Text], values => $"VelaPostgres.Query({values[0]}, {values[1]})"),
+        "query_params" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.PostgresDatabase, VelaType.Text, new VelaType("List", [VelaType.Text])], values => $"VelaPostgres.QueryParams({values[0]}, {values[1]}, {values[2]})"),
         "migrate" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase, VelaType.Text], values => $"VelaPostgres.Migrate({values[0]}, {values[1]})"),
         "close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"VelaPostgres.Close({values[0]})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.postgres")
@@ -320,6 +324,10 @@ internal sealed partial class CSharpEmitter
         "post" => EmitHttpRouteCallback(call, arguments, "post", CreateFunctionType([VelaType.Text], VelaType.Text), "Post"),
         "put" => EmitHttpRouteCallback(call, arguments, "put", CreateFunctionType([VelaType.Text], VelaType.Text), "Put"),
         "delete" => EmitHttpRouteCallback(call, arguments, "delete", CreateFunctionType([], VelaType.Text), "Delete"),
+        "get_with_headers" => EmitHttpRouteCallback(call, arguments, "get_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "GetWithHeaders"),
+        "post_with_headers" => EmitHttpRouteCallback(call, arguments, "post_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "PostWithHeaders"),
+        "put_with_headers" => EmitHttpRouteCallback(call, arguments, "put_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "PutWithHeaders"),
+        "delete_with_headers" => EmitHttpRouteCallback(call, arguments, "delete_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "DeleteWithHeaders"),
         "start" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.HttpServer], values => $"VelaHttp.Start({values[0]})"),
         "run" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.HttpServer], values => $"VelaHttp.Run({values[0]})"),
         "stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer], values => $"VelaHttp.Stop({values[0]})"),

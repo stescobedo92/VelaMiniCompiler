@@ -242,10 +242,17 @@ vela package push .\src\MyLib\artifacts\MyLib.1.0.0.vpkg
 
 The API key can also come from `--api-key` or the `VELA_API_KEY` environment
 variable; interactive logins prompt with hidden input. Credentials are stored
-per source in `~/.vela/credentials.json` (owner read/write only on
-Linux/macOS). A source ending in `.json` is treated as a NuGet-style service
-index and its `PackagePublish` resource is used as the upload endpoint; any
-other URL is used directly. `vela package logout` removes a stored credential.
+per source in `~/.vela/credentials.json` (DPAPI-encrypted for the current user
+on Windows; owner read/write only on Linux/macOS). Pushes require HTTPS
+except for loopback development registries. A source ending in `.json` is
+treated as a NuGet-style service index and its `PackagePublish` resource is
+used as the upload endpoint; any other URL is used directly.
+`vela package logout` removes a stored credential.
+
+The self-hosted registry server only accepts publishes when a publish key is
+configured (`Registry__ApiKey`), and published versions are immutable: set
+the same key with `vela package login` before pushing, and bump the version
+to publish a fix instead of overwriting an existing one.
 
 Pass arguments to a Vela program after `--`:
 
