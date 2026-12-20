@@ -95,4 +95,7 @@ Copy-AdapterProject -Source $grpcRuntimeSource -Destination $grpcRuntimeDestinat
 Copy-AdapterProject -Source $sqliteRuntimeSource -Destination $sqliteRuntimeDestination -ProjectFileName 'Vela.Sqlite.Runtime.csproj'
 Copy-AdapterProject -Source $postgresRuntimeSource -Destination $postgresRuntimeDestination -ProjectFileName 'Vela.Postgres.Runtime.csproj'
 
+Copy-AdapterProject -Source (Join-Path $repositoryRoot 'src\Vela.DuckDb.Runtime') -Destination (Join-Path $publishPath 'duckdb-runtime') -ProjectFileName 'Vela.DuckDb.Runtime.csproj'
+Copy-AdapterProject -Source (Join-Path $repositoryRoot 'src\Vela.Yaml.Runtime') -Destination (Join-Path $publishPath 'yaml-runtime') -ProjectFileName 'Vela.Yaml.Runtime.csproj'
+
 Write-Output $runtimeDestination

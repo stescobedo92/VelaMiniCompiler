@@ -152,6 +152,20 @@ internal sealed class VelaModuleIndex(
         }
     }
 
+    public void CheckMember(SyntaxToken use, SyntaxToken? visibility, string owner, string? caller)
+    {
+        if (visibility is null || visibility.Text == "public")
+        {
+            return;
+        }
+
+        var allowed = visibility.Text == "private" ? caller == owner : package?.Invoke(use.Span) == package?.Invoke(visibility.Span);
+        if (!allowed && _reported.Add(use.Span))
+        {
+            diagnostics.ReportError("VEL3043", use.Span, $"'{owner}.{use.Text}' is {visibility.Text}.");
+        }
+    }
+
     private void CheckAccess(SyntaxToken use, Declaration declaration)
     {
         var file = location(use.Span).FilePath;

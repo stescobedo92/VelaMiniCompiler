@@ -82,36 +82,42 @@ public sealed class VelaSqliteDatabase : IDisposable
     /// <paramref name="parameters"/>, in order. Bound values are never interpolated into the SQL text,
     /// so untrusted input cannot alter the statement.
     /// </summary>
-    public int ExecuteParams(string sql, IEnumerable<string> parameters)
+    public int ExecuteParams(string sql, IEnumerable<string> parameters) => ExecuteTyped(sql, parameters);
+
+    /// <summary>
+    /// Executes a query with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
+    /// <paramref name="parameters"/>, in order, and returns rows as a JSON array of objects.
+    /// </summary>
+    public string QueryParams(string sql, IEnumerable<string> parameters) =>
+        ReadRows(sql, parameters, VelaDbJson.FormatRows);
+
+    /// <summary>Maps a cursor inside the lifetime of its command and transaction.</summary>
+    public T ReadRows<T>(string sql, IEnumerable<object> parameters, Func<System.Data.Common.DbDataReader, T> map)
     {
-        var connection = GetOpenConnection();
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         ArgumentNullException.ThrowIfNull(parameters);
-        using var command = connection.CreateCommand();
+        ArgumentNullException.ThrowIfNull(map);
+        using var command = GetOpenConnection().CreateCommand();
+        command.Transaction = _transaction;
+        command.CommandText = sql;
+        Bind(command, parameters);
+        using var reader = command.ExecuteReader();
+        return map(reader);
+    }
+
+    /// <summary>Executes a command with the original scalar parameter types.</summary>
+    public int ExecuteTyped(string sql, IEnumerable<object> parameters)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        using var command = GetOpenConnection().CreateCommand();
         command.Transaction = _transaction;
         command.CommandText = sql;
         Bind(command, parameters);
         return command.ExecuteNonQuery();
     }
 
-    /// <summary>
-    /// Executes a query with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
-    /// <paramref name="parameters"/>, in order, and returns rows as a JSON array of objects.
-    /// </summary>
-    public string QueryParams(string sql, IEnumerable<string> parameters)
-    {
-        var connection = GetOpenConnection();
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        ArgumentNullException.ThrowIfNull(parameters);
-        using var command = connection.CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        Bind(command, parameters);
-        using var reader = command.ExecuteReader();
-        return VelaDbJson.FormatRows(reader);
-    }
-
-    private static void Bind(SqliteCommand command, IEnumerable<string> parameters)
+    private static void Bind(SqliteCommand command, IEnumerable<object> parameters)
     {
         var index = 0;
         foreach (var value in parameters)
@@ -133,6 +139,17 @@ public sealed class VelaSqliteDatabase : IDisposable
         }
 
         VelaDbMigrations.Apply(connection, migrationsDirectory);
+    }
+
+    /// <summary>Reverts the latest applied migration using its paired .down.sql file.</summary>
+    public bool Revert(string directory)
+    {
+        if (_transaction is not null)
+        {
+            throw new InvalidOperationException("Revert migrations outside a transaction.");
+        }
+
+        return VelaDbMigrations.Revert(GetOpenConnection(), directory);
     }
 
     /// <summary>Closes the database connection.</summary>
@@ -214,8 +231,42 @@ internal static class VelaDbMigrations
             .Select(Path.GetFileName)
             .Where(static name => name is not null)
             .Cast<string>()
+            .Where(static name => !name.EndsWith(".down.sql", StringComparison.OrdinalIgnoreCase))
             .OrderBy(static name => name, StringComparer.Ordinal)
             .ToArray();
+    }
+
+    internal static bool Revert(SqliteConnection connection, string directory)
+    {
+        var files = ListMigrationFiles(directory);
+        EnsureTable(connection);
+        var latest = LoadApplied(connection).Max(StringComparer.Ordinal);
+        if (latest is null)
+        {
+            return false;
+        }
+
+        if (!files.Contains(latest, StringComparer.Ordinal))
+        {
+            throw new VelaIoException("The latest applied migration is missing from the migration directory.");
+        }
+
+        var sql = File.ReadAllText(Path.Combine(directory, Path.ChangeExtension(latest, "down.sql")));
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+        command.CommandText = $"DELETE FROM {TableName} WHERE name = $name;";
+        command.Parameters.AddWithValue("$name", latest);
+        if (command.ExecuteNonQuery() != 1)
+        {
+            throw new VelaIoException("Migration history changed during rollback.");
+        }
+
+        transaction.Commit();
+        return true;
     }
 
     internal static void Apply(SqliteConnection connection, string migrationsDirectory)
@@ -290,7 +341,7 @@ internal static class VelaDbMigrations
 
 internal static class VelaDbJson
 {
-    internal static string FormatRows(SqliteDataReader reader)
+    internal static string FormatRows(System.Data.Common.DbDataReader reader)
     {
         var columns = Enumerable.Range(0, reader.FieldCount)
             .Select(reader.GetName)
@@ -334,7 +385,8 @@ internal static class VelaDbJson
         bool boolean => boolean ? "true" : "false",
         byte or sbyte or short or ushort or int or uint or long or ulong =>
             Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
-        float or double or decimal =>
+        decimal number => number.ToString(CultureInfo.InvariantCulture),
+        float or double =>
             Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
         byte[] bytes => $"\"{Convert.ToBase64String(bytes)}\"",
         string text => $"\"{EscapeJsonString(text)}\"",

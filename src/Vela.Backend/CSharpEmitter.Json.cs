@@ -32,22 +32,6 @@ internal sealed partial class CSharpEmitter
             values => $"VelaJson.Deserialize<{CSharpType(type)}>({values[0]}, __VelaJsonContext.Default, static dto => {contract.Validate})");
     }
 
-    private ExpressionResult EmitQueryOne(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments, VelaType database)
-    {
-        if (call.TypeArguments.Count != 1)
-        {
-            Report("VEL3006", call.Span, "Expected db.query_one<Record>(database, sql, parameters).");
-            return new ExpressionResult(VelaType.Unknown, "default");
-        }
-
-        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
-        var contract = JsonContract(type, call.Span);
-        _jsonRecords.Add(CSharpType(type));
-        return EmitCoreFunction(call, operation, arguments, new VelaType("Option", [type]),
-            [database, VelaType.Text, new VelaType("List", [VelaType.Text])],
-            values => $"VelaJson.SingleRow<{CSharpType(type)}>({values[0]}.QueryParams({values[1]}, {values[2]}), __VelaJsonContext.Default, static dto => {contract.Validate})");
-    }
-
     private ExpressionResult EmitHttpContract(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
     {
         if (call.TypeArguments.Count is < 1 or > 2)
@@ -59,12 +43,6 @@ internal sealed partial class CSharpEmitter
         var schemas = call.TypeArguments.Select(type =>
         {
             var resolved = ResolveType(type, CurrentGenericNames, type.Span);
-            if (resolved is { Name: "List", TypeArguments: [var item] })
-            {
-                var schema = new JsonObject { ["type"] = "array", ["items"] = JsonNode.Parse(JsonContract(item, type.Span).Schema) };
-                return QuoteString(schema.ToJsonString());
-            }
-
             return QuoteString(JsonContract(resolved, type.Span).Schema);
         }).ToArray();
         var request = schemas.Length == 2 ? schemas[0] : "null";
@@ -75,82 +53,120 @@ internal sealed partial class CSharpEmitter
 
     private (string Schema, string Validate) JsonContract(VelaType type, TextSpan span)
     {
-        if (!_records.TryGetValue(type.Name, out var record) || record.GenericNames.Length != 0)
+        if (type.Name != "List" && !_records.ContainsKey(type.Name))
         {
-            Report("VEL3045", span, $"JSON contracts require a non-generic record, received {type}.");
+            Report("VEL3045", span, $"Expected a record or list, received {type}.");
             return ("{}", "false");
         }
 
-        var properties = new JsonObject();
-        var required = new JsonArray();
+        var visiting = new HashSet<string>(StringComparer.Ordinal);
+        var nodes = 0;
         var checks = new List<string>();
-        foreach (var field in record.Syntax.Members.OfType<RecordFieldSyntax>())
+        var root = Visit(type, "dto", span, checks, 0);
+        return (root.ToJsonString(new() { MaxDepth = 128 }), Condition(checks));
+
+        static string Condition(List<string> parts) => parts.Count == 0 ? "true" : string.Join(" && ", parts);
+
+        JsonObject Visit(VelaType current, string access, TextSpan site, List<string> predicates, int depth)
         {
-            var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span);
-            var name = field.Identifier.Text;
-            var access = $"dto.{EscapeIdentifier(name)}";
-            var schema = new JsonObject();
-            switch (fieldType.Name)
+            if (++nodes > 2048 || depth > 32)
+            {
+                if (nodes <= 2049)
+                {
+                    Report("VEL3045", site, "JSON contract exceeds the maximum size or nesting depth.");
+                }
+
+                return new();
+            }
+
+            switch (current.Name)
             {
                 case "Text":
-                    schema["type"] = "string";
-                    checks.Add($"{access} is not null");
-                    foreach (var attribute in field.Attributes ?? [])
-                    {
-                        if (attribute.Name.Text == "required")
-                        {
-                            schema["minLength"] = 1;
-                            schema["pattern"] = @"\S";
-                            checks.Add($"!string.IsNullOrWhiteSpace({access})");
-                        }
-                        else if (attribute.Name.Text == "max_length" && MaxLength(attribute) is int max)
-                        {
-                            schema["maxLength"] = max;
-                            checks.Add($"{access}.Length <= {max.ToString(CultureInfo.InvariantCulture)}");
-                        }
-                    }
-
-                    break;
+                    predicates.Add($"{access} is not null");
+                    return new() { ["type"] = "string" };
+                case "Uuid":
+                    return new() { ["type"] = "string", ["format"] = "uuid" };
+                case "Date":
+                    return new() { ["type"] = "string", ["format"] = "date" };
+                case "Bytes":
+                    return new() { ["type"] = "string", ["format"] = "byte" };
                 case "Bool":
-                    schema["type"] = "boolean";
-                    break;
+                    return new() { ["type"] = "boolean" };
                 case "Int":
-                case "UInt":
                 case "Long":
-                    schema["type"] = "integer";
-                    schema["format"] = fieldType.Name == "Int" ? "int32" : "int64";
-                    if (fieldType.Name == "UInt")
-                    {
-                        schema["minimum"] = 0;
-                        schema["maximum"] = (long)uint.MaxValue;
-                    }
-
-                    break;
+                    return new() { ["type"] = "integer", ["format"] = current.Name == "Int" ? "int32" : "int64" };
+                case "UInt":
+                    return new() { ["type"] = "integer", ["format"] = "int64", ["minimum"] = 0, ["maximum"] = (long)uint.MaxValue };
                 case "Float":
                 case "Double":
                 case "Decimal":
-                    schema["type"] = "number";
-                    break;
-                default:
-                    Report("VEL3045", field.Type.Span, $"Field '{name}' has unsupported JSON type {fieldType}.",
-                        "Use scalar Text, Bool or numeric record fields.");
-                    break;
+                    return new() { ["type"] = "number" };
+                case "List" when current.TypeArguments is [var item]:
+                    predicates.Add($"{access} is not null");
+                    var element = $"__item{depth}";
+                    var conditions = new List<string>();
+                    var itemSchema = Visit(item, element, site, conditions, depth + 1);
+                    if (conditions.Count != 0)
+                    {
+                        predicates.Add($"global::System.Linq.Enumerable.All({access}, static {element} => {Condition(conditions)})");
+                    }
+
+                    return new() { ["type"] = "array", ["items"] = itemSchema };
             }
 
-            properties[name] = schema;
-            required.Add((JsonNode?)JsonValue.Create(name));
-        }
+            if (!_records.TryGetValue(current.Name, out var record) || record.GenericNames.Length != 0 ||
+                !visiting.Add(current.Name))
+            {
+                Report("VEL3045", site, $"Unsupported or recursive JSON type {current}.",
+                    "Use acyclic records, lists and scalar fields.");
+                return new();
+            }
 
-        var result = new JsonObject
-        {
-            ["title"] = type.Name, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false
-        };
-        if (required.Count != 0)
-        {
-            result["required"] = required;
-        }
+            predicates.Add($"{access} is not null");
+            var properties = new JsonObject();
+            var required = new JsonArray();
+            foreach (var field in record.Syntax.Members.OfType<RecordFieldSyntax>())
+            {
+                if (field.Visibility?.Text is "private" or "internal")
+                {
+                    Report("VEL3045", span, $"A public data contract cannot expose '{current.Name}.{field.Identifier.Text}'.");
+                }
 
-        return (result.ToJsonString(), checks.Count == 0 ? "true" : string.Join(" && ", checks));
+                var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span);
+                var name = field.Identifier.Text;
+                var fieldAccess = $"{access}.{EscapeIdentifier(name)}";
+                var schema = Visit(fieldType, fieldAccess, field.Type.Span, predicates, depth + 1);
+                foreach (var attribute in field.Attributes ?? [])
+                {
+                    if (attribute.Name.Text == "required")
+                    {
+                        schema["minLength"] = 1;
+                        schema["pattern"] = @"\S";
+                        predicates.Add($"!string.IsNullOrWhiteSpace({fieldAccess})");
+                    }
+                    else if (attribute.Name.Text == "max_length" && MaxLength(attribute) is int max)
+                    {
+                        schema["maxLength"] = max;
+                        predicates.Add($"{fieldAccess}.Length <= {max.ToString(CultureInfo.InvariantCulture)}");
+                    }
+                }
+
+                properties[name] = schema;
+                required.Add((JsonNode?)JsonValue.Create(name));
+            }
+
+            visiting.Remove(current.Name);
+            var result = new JsonObject
+            {
+                ["title"] = current.Name, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false
+            };
+            if (required.Count != 0)
+            {
+                result["required"] = required;
+            }
+
+            return result;
+        }
     }
 
     private static int? MaxLength(AttributeSyntax attribute) =>

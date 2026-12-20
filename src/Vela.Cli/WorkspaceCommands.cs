@@ -23,7 +23,9 @@ internal static partial class VelaCommandLine
         {
             ("HTTP", FindHttpRuntimeProject()), ("UI", FindUiRuntimeProject()),
             ("gRPC", FindGrpcRuntimeProject()), ("SQLite", FindSqliteRuntimeProject()),
-            ("PostgreSQL", FindPostgresRuntimeProject())
+            ("PostgreSQL", FindPostgresRuntimeProject()),
+            ("DuckDB", FindAdapterRuntimeProject("duckdb-runtime", "Vela.DuckDb.Runtime")),
+            ("YAML", FindAdapterRuntimeProject("yaml-runtime", "Vela.Yaml.Runtime"))
         };
         foreach (var (name, project) in adapters)
         {

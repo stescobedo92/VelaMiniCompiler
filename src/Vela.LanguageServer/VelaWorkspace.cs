@@ -52,6 +52,22 @@ public sealed class VelaWorkspace
         }
     }
 
+    internal Dictionary<string, DocumentState> SnapshotFiles()
+    {
+        var files = new Dictionary<string, DocumentState>(OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var entry in _documents.Values)
+            {
+                var document = entry.Current.Document;
+                files[DocumentPath.FromUri(document.Uri)] = document;
+            }
+        }
+
+        return files;
+    }
+
     public bool TryGetDocument(string uri, out DocumentState document)
     {
         lock (_gate)

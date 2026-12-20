@@ -3,6 +3,8 @@
 [Oo]bj/
 [Ll]og/
 artifacts/
+/target/portable/
+/examples/integration/target/
 dist/
 publish/
 .release/

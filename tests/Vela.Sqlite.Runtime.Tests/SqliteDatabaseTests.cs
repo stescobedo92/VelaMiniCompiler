@@ -7,6 +7,45 @@ namespace Vela.Sqlite.Runtime.Tests;
 public sealed class SqliteDatabaseTests
 {
     [Theory]
+    [InlineData("SELECT 1 AS other")]
+    [InlineData("SELECT NULL AS id")]
+    [InlineData("SELECT 2147483648 AS id")]
+    [InlineData("SELECT 1.5 AS id")]
+    [InlineData("SELECT 1 AS id UNION ALL SELECT 2")]
+    [InlineData("SELECT 1 AS id, 2 AS extra")]
+    public void TypedReadRejectsInvalidShapeRangeAndCardinality(string sql)
+    {
+        using var database = VelaSqlite.Open(":memory:");
+        Assert.Throws<VelaIoException>(() => database.ReadRows(sql, [], reader =>
+            VelaRow.One(reader, ["id"], row => row.Read<int>(0), static _ => true)));
+        Assert.Equal("[{\"ready\":1}]", database.Query("SELECT 1 AS ready"));
+    }
+
+    [Fact]
+    public void FailedInverseLeavesBothDataAndHistoryIntact()
+    {
+        using var database = VelaSqlite.Open(":memory:");
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var down = Path.Combine(directory.FullName, "001.down.sql");
+            File.WriteAllText(Path.Combine(directory.FullName, "001.sql"), "CREATE TABLE entries(id INTEGER);");
+            File.WriteAllText(down, "DROP TABLE entries; DROP TABLE missing_table;");
+            database.Migrate(directory.FullName);
+            database.Execute("INSERT INTO entries VALUES (42)");
+            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => database.Revert(directory.FullName));
+            Assert.Equal("[{\"id\":42}]", database.Query("SELECT id FROM entries"));
+            File.WriteAllText(down, "DROP TABLE entries;");
+            Assert.True(database.Revert(directory.FullName));
+            Assert.False(database.Revert(directory.FullName));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void ClosedDatabase_RejectsOperationsWithVelaError(bool dispose)

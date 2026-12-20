@@ -330,6 +330,40 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task CrossFileNavigationUsesUnsavedTextAndOnlyRenamesResolvedSymbols()
+    {
+        var folder = Directory.CreateTempSubdirectory("vela-lsp-package-");
+        try
+        {
+            var src = folder.CreateSubdirectory("src");
+            File.WriteAllText(Path.Combine(folder.FullName, "vela.toml"),
+                "[package]\nname = \"test.navigation\"\nversion = \"1.0.0\"\nkind = \"application\"\n");
+            var rules = Path.Combine(src.FullName, "rules.vela");
+            var entry = Path.Combine(src.FullName, "main.vela");
+            const string definition = "module rules; public fn price() -> Int { return 2; }";
+            const string caller = "include rules as r; fn main() -> Void { print(r.price()); }";
+            File.WriteAllText(rules, definition);
+            File.WriteAllText(entry, "fn main() -> Void {}");
+            File.WriteAllText(Path.Combine(src.FullName, "other.vela"), "module other; public fn price() -> Int { return 8; }");
+            var main = new System.Uri(entry).AbsoluteUri;
+            var imported = new System.Uri(rules).AbsoluteUri;
+            var session = await RunAsync(
+                DidOpen(main, caller),
+                DocumentRequest(1, "textDocument/definition", main, PositionOf(caller, "price")),
+                DocumentRequest(2, "textDocument/rename", main, PositionOf(caller, "price"), new JsonObject { ["newName"] = "cost" }));
+            Assert.Equal(imported, (string?)session.Result(1)!["uri"]);
+            var changes = session.Result(2)!["changes"]!.AsObject();
+            Assert.Equal(2, changes.Count);
+            Assert.Contains("r.cost()", ApplyEdits(caller, changes[main]!.AsArray()), StringComparison.Ordinal);
+            Assert.Contains("fn cost()", ApplyEdits(definition, changes[imported]!.AsArray()), StringComparison.Ordinal);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RenameRewritesTheDeclarationAndEveryUse()
     {
         var session = await RunAsync(

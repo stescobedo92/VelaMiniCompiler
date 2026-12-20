@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using Vela.Backend;
 
 namespace Vela.LanguageServer;
 
@@ -532,7 +533,27 @@ public sealed partial class LspServer : IDisposable
                 return;
             }
 
-            var reports = VelaWorkspace.BuildDiagnosticReports(analysis.Compilation);
+            var compilation = analysis.Compilation;
+            try
+            {
+                var project = LoadProject(document, cancellationToken);
+                if (project?.SourceBundle?.GetOffset(DocumentPath.FromUri(document.Uri), 0) >= 0)
+                {
+                    compilation = project;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or VelaPackageException or ArgumentException)
+            {
+                // Retain single-file diagnostics if a package is incomplete while the editor saves it.
+            }
+
+            var reports = VelaWorkspace.BuildDiagnosticReports(compilation);
+            if (compilation.SourceBundle is not null)
+            {
+                var path = DocumentPath.FromUri(document.Uri);
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                reports = reports.Where(r => r.File.Equals(path, comparison)).ToArray();
+            }
 
             // The result is stale when a newer version was queued or the document closed while it compiled.
             if (_pendingDiagnostics.Contains(document.Uri) || !_workspace.IsCurrent(document))

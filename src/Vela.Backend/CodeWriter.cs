@@ -18,6 +18,12 @@ internal sealed class CodeWriter
         _builder.AppendLine();
     }
 
+    public int Length => _builder.Length;
+
+    public string Since(int start) => _builder.ToString(start, _builder.Length - start);
+
+    public void AppendGenerated(string text) => _builder.Append(text);
+
     public void Indent() => _indentation++;
 
     public void Unindent()

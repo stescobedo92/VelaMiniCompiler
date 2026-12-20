@@ -257,7 +257,9 @@ internal sealed partial class CSharpEmitter
             Report("VEL3025", statement.Initializer.Span, $"Record destructuring expects '{statement.RecordType.Text}', but found '{value.Type}'.", "Use a value of the record type named by the pattern.");
         }
 
-        var fields = record.Syntax.Members.OfType<RecordFieldSyntax>().ToDictionary(static field => field.Identifier.Text, StringComparer.Ordinal);
+        ReferenceTopLevel(statement.RecordType);
+        var fields = record.Syntax.Members.OfType<RecordFieldSyntax>().DistinctBy(field => field.Identifier.Text)
+            .ToDictionary(static field => field.Identifier.Text, StringComparer.Ordinal);
         var namedFields = statement.Fields.Where(static field => field.Text != "_").Select(static field => field.Text).ToHashSet(StringComparer.Ordinal);
         var missing = fields.Keys.Where(name => !namedFields.Contains(name)).OrderBy(static name => name, StringComparer.Ordinal).ToArray();
         if (missing.Length > 0)
@@ -281,6 +283,7 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
+            _modules.CheckMember(binding, field.Visibility, record.Syntax.Identifier.Text, CurrentOwner);
             var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
             AddVariable(scope, binding.Text, new VariableSymbol(fieldType, false), binding.Span);
             _writer.WriteLine($"{CSharpType(fieldType)} {EscapeIdentifier(binding.Text)} = {temporary}.{EscapeIdentifier(binding.Text)};");

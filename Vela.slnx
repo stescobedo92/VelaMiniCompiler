@@ -5,6 +5,8 @@
     <Project Path="src/Vela.Core/Vela.Core.csproj" />
     <Project Path="src/Vela.Packages/Vela.Packages.csproj" />
     <Project Path="src/Vela.Postgres.Runtime/Vela.Postgres.Runtime.csproj" />
+    <Project Path="src/Vela.DuckDb.Runtime/Vela.DuckDb.Runtime.csproj" />
+    <Project Path="src/Vela.Yaml.Runtime/Vela.Yaml.Runtime.csproj" />
     <Project Path="src/Vela.Registry.Server/Vela.Registry.Server.csproj" />
     <Project Path="src/Vela.Runtime/Vela.Runtime.csproj" />
     <Project Path="src/Vela.Sqlite.Runtime/Vela.Sqlite.Runtime.csproj" />

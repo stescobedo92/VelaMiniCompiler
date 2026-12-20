@@ -86,9 +86,9 @@ public sealed class VelaSourceBundle
         var next = cache is null ? null : new VelaSyntaxCache();
         foreach (var segment in _segments)
         {
-            var result = cache?.Find(segment.Source, segment.Start)
+            var result = cache?.Find(segment.Source, segment.Start, segment.PackageName)
                 ?? VelaParser.ParseDocument(CombinedSource, segment.Source, segment.Start);
-            next?.Remember(segment.Source, segment.Start, result);
+            next?.Remember(segment.Source, segment.Start, segment.PackageName, result);
             members.AddRange(result.Root.Members);
             diagnostics.AddRange(result.Diagnostics);
             var lex = result.Lex!;
@@ -123,7 +123,16 @@ public sealed class VelaSourceBundle
 
     internal string? GetPackage(TextSpan span) => FindSegment(span.Start)?.PackageName;
 
-    private MappedSpan GetMappedSpan(TextSpan span)
+    /// <summary>Maps a physical source offset to this compilation's coordinates.</summary>
+    public int GetOffset(string file, int offset)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var segment = _segments.FirstOrDefault(s => s.Source.FilePath.Equals(file, comparison));
+        return segment is not null && offset >= 0 && offset <= segment.Source.Length ? segment.Start + offset : -1;
+    }
+
+    /// <summary>Returns the original document and file-relative span of a symbol or reference.</summary>
+    public MappedSpan GetMappedSpan(TextSpan span)
     {
         if (FindSegment(span.Start) is not { } segment)
         {
@@ -162,7 +171,7 @@ public sealed class VelaSourceBundle
 
     private sealed record Segment(int Start, SourceText Source, string? PackageName);
 
-    private sealed record MappedSpan(SourceText Source, TextSpan Span);
+    public sealed record MappedSpan(SourceText Source, TextSpan Span);
 }
 
 /// <summary>Pairs a diagnostic with the original Vela document used for rendering it.</summary>

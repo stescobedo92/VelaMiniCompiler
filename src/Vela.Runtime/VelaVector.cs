@@ -7,9 +7,17 @@ namespace Vela.Runtime;
 /// Indexing is O(1); appending and removing the last element are O(1) amortized.
 /// </summary>
 /// <typeparam name="T">The element type.</typeparam>
-public sealed class VelaVector<T> : IEnumerable<T>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1710", Justification = "VelaVector is part of the generated program ABI.")]
+public sealed class VelaVector<T> : ICollection<T>
 {
     private readonly List<T> _items;
+
+    // ICollection lets the source-generated JSON reader populate Vela lists without reflection.
+    bool ICollection<T>.IsReadOnly => false;
+    void ICollection<T>.Add(T item) => Append(item);
+    bool ICollection<T>.Remove(T item) => _items.Remove(item);
+    bool ICollection<T>.Contains(T item) => _items.Contains(item);
+    void ICollection<T>.CopyTo(T[] array, int arrayIndex) => _items.CopyTo(array, arrayIndex);
 
     /// <summary>Initializes an empty vector with the runtime default capacity.</summary>
     public VelaVector()

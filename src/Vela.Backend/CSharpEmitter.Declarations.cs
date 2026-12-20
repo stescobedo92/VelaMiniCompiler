@@ -181,6 +181,10 @@ internal sealed partial class CSharpEmitter
         var symbol = _records[record.Identifier.Text];
         var genericNames = symbol.GenericNames;
         var fields = record.Members.OfType<RecordFieldSyntax>().ToArray();
+        if (fields.DistinctBy(f => f.Identifier.Text).Count() != fields.Length)
+        {
+            Report("VEL3001", record.Span, "Record fields must have unique names.");
+        }
         foreach (var field in fields)
         {
             ValidateAttributes(field.Attributes ?? [], AttributeTarget.Field);
@@ -191,10 +195,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        foreach (var method in record.Members.OfType<RecordMethodSyntax>())
-        {
-            Report("VEL3010", method.Span, "Record methods are not available in this compiler version.", "Move the behavior to a generic function and pass the record as an argument.");
-        }
+        var methods = record.Members.OfType<RecordMethodSyntax>().ToArray();
 
         WriteLineDirective(record);
         var genericSuffix = FormatGenericParameterNames(genericNames);
@@ -204,7 +205,41 @@ internal sealed partial class CSharpEmitter
             SetMemberType(record.Identifier.Text, field.Identifier.Text, fieldType);
             return $"{CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)}";
         }));
-        _writer.WriteLine($"public sealed record {EscapeIdentifier(record.Identifier.Text)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)};");
+        var header = $"public sealed record {EscapeIdentifier(record.Identifier.Text)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)}";
+        if (methods.Length == 0)
+        {
+            _writer.WriteLine(header + ";");
+            return;
+        }
+
+        _writer.WriteLine(header);
+        _writer.WriteLine("{");
+        _writer.Indent();
+        var names = fields.Select(f => f.Identifier.Text).ToHashSet(StringComparer.Ordinal);
+        var instance = new Scope(null);
+        var type = new VelaType(record.Identifier.Text, genericNames.Select(n => new VelaType(n)).ToArray());
+        instance.TryAdd("self", new VariableSymbol(type, false, "this"));
+        _currentRecord = record.Identifier.Text;
+        try
+        {
+            foreach (var method in methods)
+            {
+                if (!names.Add(method.Function.Identifier.Text) || method.Function.Identifier.Text == record.Identifier.Text)
+                {
+                    Report("VEL3001", method.Span, $"Duplicate record member '{method.Function.Identifier.Text}'.");
+                    continue;
+                }
+
+                EmitObjectMethod(method.Function, record.Identifier.Text, genericNames, instance);
+            }
+        }
+        finally
+        {
+            _currentRecord = null;
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
     }
 
     private void EmitObject(ObjectDeclarationSyntax declaration)
@@ -488,6 +523,11 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
+                if (implementation.Visibility?.Text is "private" or "internal")
+                {
+                    Report("VEL3043", implementation.Identifier.Span, "Interface implementations must be publicly accessible.");
+                }
+
                 if ((required.AsyncKeyword is not null) != (implementation.AsyncKeyword is not null))
                 {
                     Report("VEL3022", implementation.Identifier.Span, $"Method '{implementation.Identifier.Text}' does not match the async contract required by '{interfaceSymbol.Syntax.Identifier.Text}'.", "Mark both declarations async or make both synchronous.");
@@ -517,6 +557,45 @@ internal sealed partial class CSharpEmitter
         $"{method.Identifier.Text}({string.Join(", ", method.Parameters.Select(parameter => DescribeSource(parameter.Type)))})";
 
     private void EmitFunction(FunctionDeclarationSyntax function)
+    {
+        // Binding for tooling, instrumentation and generated contracts must always visit every node.
+        var cache = _options.SyntaxCache;
+        if (cache is null || _semantic is not null || _options.Coverage || _options.DebugHooks ||
+            _imports.Count != 0 || _sourcePackages.Count != 0 || _libraryMode ||
+            function is not { AsyncKeyword: null, FfiKeyword: null, GenericParameters.Count: 0,
+                Body.Statements: [ReturnStatementSyntax { Expression: { } expression }] }
+            || function.Attributes is { Count: > 0 } || !IsReusable(expression))
+        {
+            EmitFunctionBody(function);
+            return;
+        }
+
+        if (cache.TryReuse(function, out var code))
+        {
+            _writer.AppendGenerated(code!);
+            return;
+        }
+
+        var start = _writer.Length;
+        var count = _diagnostics.Items.Count;
+        EmitFunctionBody(function);
+        if (_diagnostics.Items.Count == count)
+        {
+            cache.Save(function, _writer.Since(start));
+        }
+
+        static bool IsReusable(ExpressionSyntax value) => value switch
+        {
+            NameExpressionSyntax or LiteralExpressionSyntax => true,
+            BinaryExpressionSyntax binary => IsReusable(binary.Left) && IsReusable(binary.Right),
+            ParenthesizedExpressionSyntax grouped => IsReusable(grouped.Expression),
+            CallExpressionSyntax { Callee: NameExpressionSyntax, TypeArguments.Count: 0 } call =>
+                call.Arguments.All(a => !a.IsNamed && IsReusable(a.Expression)),
+            _ => false
+        };
+    }
+
+    private void EmitFunctionBody(FunctionDeclarationSyntax function)
     {
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Function);
         if (IsTestFunction(function))

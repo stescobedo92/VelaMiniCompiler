@@ -475,13 +475,20 @@ public sealed class VelaParser
         return declaration;
     }
 
+    private SyntaxToken? ParseMemberVisibility() =>
+        Current.Kind == TokenKind.PublicKeyword ||
+            Current.Kind == TokenKind.Identifier && Current.Text is "private" or "internal" && PeekToken(1).Kind != TokenKind.Colon
+            ? NextToken() : null;
+
     private ObjectMemberSyntax ParseObjectMember(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax>? attributes = null)
     {
+        var visibility = ParseMemberVisibility();
         if (Current.Kind is TokenKind.FnKeyword or TokenKind.AsyncKeyword)
         {
-            return new ObjectMethodSyntax(Current.Kind == TokenKind.AsyncKeyword
+            var method = Current.Kind == TokenKind.AsyncKeyword
                 ? ParseAsyncFunctionDeclaration(documentation: documentation, attributes: attributes)
-                : ParseFunctionDeclaration(documentation: documentation, attributes: attributes));
+                : ParseFunctionDeclaration(documentation: documentation, attributes: attributes);
+            return new ObjectMethodSyntax(method with { Visibility = visibility }) { Visibility = visibility };
         }
 
         var varKeyword = Current.Kind == TokenKind.VarKeyword ? NextToken() : null;
@@ -498,7 +505,7 @@ public sealed class VelaParser
 
         ConsumeStatementTerminator();
         UseDocumentation(documentation);
-        return new ObjectFieldSyntax(varKeyword, identifier, colon, type, equals, initializer, documentation, attributes ?? []);
+        return new ObjectFieldSyntax(varKeyword, identifier, colon, type, equals, initializer, documentation, attributes ?? []) { Visibility = visibility };
     }
 
     private InterfaceMethodSyntax ParseInterfaceMember(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax>? attributes = null)
@@ -554,9 +561,13 @@ public sealed class VelaParser
 
     private RecordMemberSyntax ParseRecordMember(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax>? attributes = null)
     {
-        if (Current.Kind == TokenKind.FnKeyword)
+        var visibility = ParseMemberVisibility();
+        if (Current.Kind is TokenKind.FnKeyword or TokenKind.AsyncKeyword)
         {
-            return new RecordMethodSyntax(ParseFunctionDeclaration(documentation: documentation, attributes: attributes));
+            var method = Current.Kind == TokenKind.AsyncKeyword
+                ? ParseAsyncFunctionDeclaration(documentation: documentation, attributes: attributes)
+                : ParseFunctionDeclaration(documentation: documentation, attributes: attributes);
+            return new RecordMethodSyntax(method with { Visibility = visibility }) { Visibility = visibility };
         }
 
         if (Current.Kind != TokenKind.Identifier)
@@ -576,7 +587,7 @@ public sealed class VelaParser
         var type = ParseType();
         ConsumeStatementTerminator();
         UseDocumentation(documentation);
-        return new RecordFieldSyntax(identifier, colon, type, documentation, attributes ?? []);
+        return new RecordFieldSyntax(identifier, colon, type, documentation, attributes ?? []) { Visibility = visibility };
     }
 
     private EnumDeclarationSyntax ParseEnumDeclaration(SyntaxToken? publicKeyword, DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax>? attributes = null)

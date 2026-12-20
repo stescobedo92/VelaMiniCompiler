@@ -55,7 +55,7 @@ public static class VelaCompiler
             imports,
             sourcePackages,
             sourceBundle is null ? null : sourceBundle.GetLocation,
-            options,
+            sourceBundle is null && options.SyntaxCache is not null ? options with { SyntaxCache = null } : options,
             sourceBundle is null ? null : sourceBundle.GetPackage)
         {
             TestScopeStart = sourceBundle?.ApplicationStart ?? 0
@@ -72,7 +72,12 @@ public static class VelaCompiler
             emitter.RequiresGrpc,
             emitter.RequiresSqlite,
             emitter.RequiresPostgres,
-            emitter.SemanticModel);
+            emitter.SemanticModel)
+        {
+            NuGet = options.NuGet,
+            RequiresDuckDb = emitter.RequiresDuckDb,
+            RequiresYaml = emitter.RequiresYaml
+        };
     }
 
     /// <summary>Compiles one Vela library source document and records its native FFI exports.</summary>

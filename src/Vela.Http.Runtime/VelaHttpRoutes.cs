@@ -16,6 +16,7 @@ public sealed class VelaHttpRequest
 
     internal VelaHttpRequest(HttpRequest request, string body)
     {
+        Subject = request.HttpContext.User.Identity?.Name ?? "";
         Method = request.Method;
         Path = request.Path.Value ?? "/";
         Body = body;
@@ -25,6 +26,8 @@ public sealed class VelaHttpRequest
         _headers = request.Headers.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Verified subject of the bearer token, empty for anonymous requests.</summary>
+    public string Subject { get; }
     /// <summary>Gets the HTTP verb.</summary>
     public string Method { get; }
     /// <summary>Gets the request path without its query string.</summary>
@@ -74,13 +77,30 @@ public static class VelaHttpResults
 
 public sealed partial class HttpServer
 {
-    private readonly Dictionary<string, Func<VelaHttpRequest, VelaHttpDetailedResponse>> _endpoints = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record Handler(Func<VelaHttpRequest, ValueTask<VelaHttpDetailedResponse>> Invoke, string? Role);
+    private readonly Dictionary<string, Handler> _endpoints = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _patterns = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Maps a request handler with explicit response status and required path parameters.</summary>
-    public void Route(string method, string path, Func<VelaHttpRequest, VelaHttpDetailedResponse> handler)
+    public void Route(string method, string path, Func<VelaHttpRequest, VelaHttpDetailedResponse> handler, string? role = null)
     {
         ArgumentNullException.ThrowIfNull(handler);
+        Register(method, path, new(request => ValueTask.FromResult(handler(request)), role));
+    }
+
+    /// <summary>Maps a task-returning route without blocking a worker thread.</summary>
+    public void RouteAsync(string method, string path, Func<VelaHttpRequest, Task<VelaHttpDetailedResponse>> handler, string? role = null)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Register(method, path, new(request => new ValueTask<VelaHttpDetailedResponse>(handler(request)), role));
+    }
+
+    private void Register(string method, string path, Handler handler)
+    {
+        if (handler.Role is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(handler.Role);
+        }
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var verb = method.ToUpperInvariant();
@@ -130,7 +150,7 @@ public sealed partial class HttpServer
         foreach (var (key, handler) in _endpoints)
         {
             var split = key.IndexOf(' ');
-            app.MapMethods(key[(split + 1)..], [key[..split]], async (HttpContext context) =>
+            var endpoint = app.MapMethods(key[(split + 1)..], [key[..split]], async (HttpContext context) =>
             {
                 string body;
                 try
@@ -144,7 +164,20 @@ public sealed partial class HttpServer
 
                 try
                 {
-                    var result = handler(new VelaHttpRequest(context.Request, body));
+                    var request = new VelaHttpRequest(context.Request, body);
+                    var filtered = default(Option<VelaHttpDetailedResponse>);
+                    foreach (var filter in _filters)
+                    {
+                        context.RequestAborted.ThrowIfCancellationRequested();
+                        filtered = await filter(request);
+                        if (filtered.HasValue)
+                        {
+                            break;
+                        }
+                    }
+
+                    context.RequestAborted.ThrowIfCancellationRequested();
+                    var result = filtered.HasValue ? filtered.Value : await handler.Invoke(request);
                     if (result.Location is not null)
                     {
                         context.Response.Headers.Location = result.Location;
@@ -154,11 +187,19 @@ public sealed partial class HttpServer
                         ? Results.StatusCode(result.StatusCode)
                         : Results.Content(result.Body, "application/json", Encoding.UTF8, result.StatusCode);
                 }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
                 catch (Exception)
                 {
                     return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: 500);
                 }
             });
+            if (handler.Role is { } role)
+            {
+                endpoint.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole(role));
+            }
         }
     }
 }

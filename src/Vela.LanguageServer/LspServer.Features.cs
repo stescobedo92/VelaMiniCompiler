@@ -154,6 +154,12 @@ public sealed partial class LspServer
         }
 
         var offset = LspPositions.ToOffset(view.Current, line, character);
+        if (feature is Feature.Definition or Feature.References or Feature.PrepareRename or Feature.Rename
+            && TryProjectRequest(id, view, offset, feature, newName, IncludesDeclaration(parameters), cancellationToken) is { } projectReply)
+        {
+            return projectReply;
+        }
+
         return feature switch
         {
             Feature.Hover => HandleHoverAsync(id, view, offset, cancellationToken),

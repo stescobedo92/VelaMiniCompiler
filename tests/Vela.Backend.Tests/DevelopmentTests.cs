@@ -1,0 +1,118 @@
+using Vela.Backend.Portable;
+using Vela.Core.Source;
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+public sealed class DevelopmentTests
+{
+    private static VelaSourceDocument Unit(string path, string text, string? package = null) =>
+        new(new SourceText(text, path), package);
+
+    [Theory]
+    [InlineData("record Item { private value: Int; }", "Item(3).value")]
+    [InlineData("record Item { private fn cost() -> Int { return 3; } }", "Item().cost()")]
+    [InlineData("class Item() { private fn cost() -> Int { return 3; } }", "Item().cost()")]
+    [InlineData("class Item() { private value: Int = 3; }", "Item().value")]
+    public void PrivateMembersAreLimitedToTheDeclaringType(string declaration, string use)
+    {
+        var result = VelaCompiler.Compile(new SourceText(declaration + " fn main() -> Int { return " + use + "; }"));
+        Assert.Contains(result.Diagnostics, d => d.Code == "VEL3043");
+    }
+
+    [Fact]
+    public void InternalMethodIsNotExportedWithPublicType()
+    {
+        var result = VelaCompiler.Compile([
+            Unit("price.vela", "module pricing; public record Item { internal fn cost() -> Int { return 5; } }", "pricing"),
+            Unit("main.vela", "include pricing; fn main() -> Int { return Item().cost(); }")]);
+        Assert.Contains(result.Diagnostics, d => d.Code == "VEL3043");
+    }
+
+    [Fact]
+    public void InvalidatingAFunctionAlsoInvalidatesAllTransitiveUsers()
+    {
+        var cache = new VelaSyntaxCache();
+        var options = new VelaCompileOptions { SyntaxCache = cache };
+        VelaSourceDocument[] inputs =
+        [
+            Unit("f.vela", "fn f() -> Int { return 1; }"),
+            Unit("g.vela", "fn g() -> Int { return f(); }"),
+            Unit("unrelated.vela", "fn unrelated() -> Int { return 8; }"),
+            Unit("main.vela", "fn main() -> Int { return g(); }")
+        ];
+        Assert.False(VelaCompiler.Compile(inputs, options: options).HasErrors);
+        inputs[0] = Unit("f.vela", "fn f() -> Int { return 2; }");
+        var changed = VelaCompiler.Compile(inputs, options: options);
+        Assert.Equal(1, cache.ReusedFunctions);
+        Assert.Equal(VelaCompiler.Compile(inputs).GeneratedSource, changed.GeneratedSource);
+        inputs[0] = Unit("f.vela", "fn z() -> Int { return 2; }");
+        Assert.True(VelaCompiler.Compile(inputs, options: options).HasErrors);
+    }
+
+    [Theory]
+    [InlineData("include vela.core.json as j; record Cycle { children: List<Cycle>; } fn main() -> Void { print(j.deserialize<Cycle>(\"{}\").has_value); }")]
+    [InlineData("include vela.core.json as j; record Private { private id: Int; } fn main() -> Void { print(j.serialize(Private(3))); }")]
+    [InlineData("include vela.core.sqlite as db; record Key { id: Int; } fn main() -> Void { let c = db.open(\":memory:\"); print(db.select_where<Key>(c, \"bad; name\", Key(1)).count); }")]
+    public void InvalidContractsFailBeforeCodeGeneration(string source)
+    {
+        var result = VelaCompiler.Compile(new SourceText(source));
+        Assert.Contains(result.Diagnostics, d => d.Code == "VEL3045");
+        Assert.Null(result.GeneratedSource);
+    }
+
+    [Theory]
+    [InlineData("@role(\"\")")]
+    [InlineData("@role(\"admin\") @role(\"reader\")")]
+    [InlineData("@route(\"GET\", \"/other\")")]
+    public void ControllerMetadataCannotSilentlyWeakenAuthorization(string metadata)
+    {
+        var result = VelaCompiler.Compile(new SourceText($$"""
+            include vela.core.http as http;
+            @controller("/api")
+            class Api() {
+                {{metadata}}
+                @route("GET", "/items")
+                fn index(req: HttpRequest) -> HttpResponse { return http.response(200, "{}"); }
+            }
+            fn main() -> Void { http.controller(http.create_server("127.0.0.1", 0), Api()); }
+            """));
+        Assert.Contains(result.Diagnostics, d => d.Code == "VEL3026");
+        Assert.Null(result.GeneratedSource);
+    }
+
+    [Theory]
+    [InlineData("Humanizer.Core = { version = \"2.*\" }")]
+    [InlineData("Humanizer.Core = { version = \"[2,3)\" }")]
+    [InlineData("Humanizer.Core = { version = \"2.14.1\", source = \"https://example.invalid\" }")]
+    [InlineData("Humanizer.Core = { version = \"2.14.1\" }\nhumanizer.core = { version = \"2.14.1\" }")]
+    public void NuGetRequiresAnUnambiguousPinnedIdentity(string reference)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "src"));
+            File.WriteAllText(Path.Combine(directory.FullName, "src", "main.vela"), "fn main() -> Void {}");
+            File.WriteAllText(Path.Combine(directory.FullName, "vela.toml"),
+                "[package]\nname = \"app\"\nversion = \"1.0.0\"\nkind = \"application\"\n[nuget]\n" + reference);
+            var error = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.LoadManifest(directory.FullName));
+            Assert.Contains("NuGet", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PortableLoweringFoldsConstantsAndRetainsCheckedOperations()
+    {
+        var result = VelaCompiler.Compile(new SourceText("public fn scale(n: Int) -> Int { return n * (4 + 2); } fn main() -> Int { return scale(7); }"));
+        var module = VelaPortable.Emit(result);
+        Assert.Contains("@llvm.smul.with.overflow.i32(i32 %v0, i32 6)", module.Ir, StringComparison.Ordinal);
+        Assert.Contains("call void @llvm.trap()", module.Ir, StringComparison.Ordinal);
+        Assert.Contains("int32_t vela_scale(int32_t);", module.Header, StringComparison.Ordinal);
+        var unsupported = VelaCompiler.Compile(new SourceText("fn main() -> Int { print(7); return 0; }"));
+        Assert.Throws<NotSupportedException>(() => VelaPortable.Emit(unsupported));
+    }
+}

@@ -34,6 +34,9 @@ public sealed record VelaPackageManifest(
     string ManifestPath,
     IReadOnlyList<VelaPackageDependency> Dependencies)
 {
+    /// <summary>Exact NuGet dependencies explicitly requested by the application.</summary>
+    public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
+
     /// <summary>Gets the conventional Vela entry source path for this package.</summary>
     public string EntryPointPath => Path.Combine(RootDirectory, "src", Kind is VelaPackageKind.Library or VelaPackageKind.SourceLibrary ? "lib.vela" : "main.vela");
 }
@@ -87,6 +90,7 @@ public sealed partial class VelaPackageResolver
         var rootDirectory = Path.GetDirectoryName(manifestPath) ?? throw new VelaPackageException("A manifest must be contained in a directory.");
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var dependencies = new List<VelaPackageDependency>();
+        var managed = new List<VelaNuGetReference>();
         var dependencyNames = new HashSet<string>(StringComparer.Ordinal);
         var section = string.Empty;
 
@@ -103,7 +107,7 @@ public sealed partial class VelaPackageResolver
             if (line[0] == '[' && line[^1] == ']')
             {
                 section = line[1..^1].Trim();
-                if (section is not "package" and not "dependencies")
+                if (section is not "package" and not "dependencies" and not "nuget")
                 {
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: unsupported manifest section '[{section}]'.");
                 }
@@ -125,6 +129,22 @@ public sealed partial class VelaPackageResolver
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: duplicate package key '{key}'.");
                 }
 
+                continue;
+            }
+
+            if (section == "nuget")
+            {
+                var match = RegistryDependencyPattern.Match(line);
+                var id = match.Groups["name"].Value;
+                var pinned = match.Groups["version"].Value;
+                if (!match.Success || match.Groups["source"].Success || id.Length > 100 ||
+                    !Version.TryParse(pinned, out var parsed) || parsed.Build < 0 || parsed.Revision != -1 ||
+                    parsed.ToString() != pinned || managed.Any(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: expected a unique NuGet id and an exact x.y.z version.");
+                }
+
+                managed.Add(new VelaNuGetReference(id, pinned));
                 continue;
             }
 
@@ -178,7 +198,7 @@ public sealed partial class VelaPackageResolver
                 continue;
             }
 
-            throw new VelaPackageException($"{manifestPath}:{lineNumber}: each value must be in [package] or [dependencies].");
+            throw new VelaPackageException($"{manifestPath}:{lineNumber}: each value must be in [package], [nuget] or [dependencies].");
         }
 
         if (!values.TryGetValue("name", out var name))
@@ -203,7 +223,16 @@ public sealed partial class VelaPackageResolver
             throw new VelaPackageException($"{manifestPath}: package '{name}' requires entry source '{entryPoint}'.");
         }
 
-        return new VelaPackageManifest(name, version, kind, rootDirectory, manifestPath, dependencies.OrderBy(static dependency => dependency.Name, StringComparer.Ordinal).ToArray());
+        if (managed.Count != 0 && kind != VelaPackageKind.Application)
+        {
+            throw new VelaPackageException("Only a root application can opt into [nuget] references.");
+        }
+
+        return new VelaPackageManifest(name, version, kind, rootDirectory, manifestPath,
+            dependencies.OrderBy(static dependency => dependency.Name, StringComparer.Ordinal).ToArray())
+        {
+            NuGet = managed.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray()
+        };
     }
 
     private static void Visit(

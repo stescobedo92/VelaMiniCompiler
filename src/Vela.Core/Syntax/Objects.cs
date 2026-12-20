@@ -33,7 +33,10 @@ public sealed record ObjectDeclarationSyntax(
 }
 
 /// <summary>Base type for a member of a Vela class, struct, or interface.</summary>
-public abstract record ObjectMemberSyntax : SyntaxNode;
+public abstract record ObjectMemberSyntax : SyntaxNode
+{
+    public SyntaxToken? Visibility { get; init; }
+}
 
 /// <summary>Declares an instance field. Fields are mutable only when prefixed with <c>var</c>.</summary>
 public sealed record ObjectFieldSyntax(

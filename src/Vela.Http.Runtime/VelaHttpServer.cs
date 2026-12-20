@@ -127,16 +127,29 @@ public sealed partial class HttpServer : IAsyncDisposable
             return _port;
         }
 
+        if (_bearer is null && _endpoints.Values.Any(handler => handler.Role is not null))
+        {
+            throw new InvalidOperationException("A role-protected route requires JWT authentication.");
+        }
+
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        ConfigureServices(builder);
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Limits.MaxRequestBodySize = _maxBodyBytes;
-            options.Listen(IPAddress.Parse(NormalizeHost(_host)), _requestedPort);
+            options.Listen(IPAddress.Parse(NormalizeHost(_host)), _requestedPort, listener =>
+            {
+                if (_tls is { } tls)
+                {
+                    listener.UseHttps(tls.Certificate, tls.Password);
+                }
+            });
         });
         builder.Services.ConfigureHttpJsonOptions(_ => { });
 
         var app = builder.Build();
+        ConfigurePipeline(app);
         foreach (var (path, schema) in _graphqlMounts)
         {
             var mountPath = path;
@@ -192,7 +205,16 @@ public sealed partial class HttpServer : IAsyncDisposable
             return Results.Content(responseBody ?? string.Empty, "application/json", Encoding.UTF8);
         });
 
-        app.Start();
+        try
+        {
+            app.Start();
+        }
+        catch
+        {
+            app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            throw;
+        }
+
         _app = app;
         _port = app.Urls
             .Select(static url => new Uri(url).Port)

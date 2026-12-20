@@ -16,7 +16,10 @@ public sealed record RecordDeclarationSyntax(
     public override TextSpan Span => TextSpan.FromBounds(RecordKeyword.Span.Start, RightBrace.Span.End);
 }
 
-public abstract record RecordMemberSyntax : SyntaxNode;
+public abstract record RecordMemberSyntax : SyntaxNode
+{
+    public SyntaxToken? Visibility { get; init; }
+}
 
 public sealed record RecordFieldSyntax(
     SyntaxToken Identifier,

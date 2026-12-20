@@ -14,6 +14,8 @@ public sealed class VelaBuildService
     private readonly string? _grpcRuntimeProjectPath;
     private readonly string? _sqliteRuntimeProjectPath;
     private readonly string? _postgresRuntimeProjectPath;
+    private readonly string? _duckDbRuntimeProjectPath;
+    private readonly string? _yamlRuntimeProjectPath;
     private readonly string? _globalJsonPath;
     private VelaCapabilityCatalog? _capabilityCatalog;
 
@@ -23,7 +25,9 @@ public sealed class VelaBuildService
         string? httpRuntimeProjectPath = null,
         string? grpcRuntimeProjectPath = null,
         string? sqliteRuntimeProjectPath = null,
-        string? postgresRuntimeProjectPath = null)
+        string? postgresRuntimeProjectPath = null,
+        string? duckDbRuntimeProjectPath = null,
+        string? yamlRuntimeProjectPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeProjectPath);
         _runtimeProjectPath = Path.GetFullPath(runtimeProjectPath);
@@ -77,6 +81,8 @@ public sealed class VelaBuildService
             }
         }
 
+        _duckDbRuntimeProjectPath = duckDbRuntimeProjectPath is null ? null : Path.GetFullPath(duckDbRuntimeProjectPath);
+        _yamlRuntimeProjectPath = yamlRuntimeProjectPath is null ? null : Path.GetFullPath(yamlRuntimeProjectPath);
         _globalJsonPath = FindFileInAncestors(Path.GetDirectoryName(_runtimeProjectPath)!, "global.json");
     }
 
@@ -211,10 +217,18 @@ public sealed class VelaBuildService
     /// <param name="programArguments">Arguments passed to the program.</param>
     /// <param name="cancellationToken">Cancels the program.</param>
     /// <returns>The program's exit code.</returns>
+    public static Task<int> RunInteractiveAsync(
+        string entryAssemblyPath,
+        IReadOnlyList<string> programArguments,
+        CancellationToken cancellationToken = default) =>
+        RunInteractiveAsync(entryAssemblyPath, programArguments, null, cancellationToken);
+
+    /// <summary>Optionally report child CPU time and peak resident memory when supported by the host.</summary>
     public static async Task<int> RunInteractiveAsync(
         string entryAssemblyPath,
         IReadOnlyList<string> programArguments,
-        CancellationToken cancellationToken = default)
+        Action<TimeSpan?, long?>? onExit,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entryAssemblyPath);
         ArgumentNullException.ThrowIfNull(programArguments);
@@ -240,6 +254,24 @@ public sealed class VelaBuildService
         }
 
         await WaitForExitOrKillAsync(process, cancellationToken);
+        if (onExit is not null)
+        {
+            // Some operating systems discard process statistics when the child is reaped.
+            TimeSpan? cpu = null;
+            long? peak = null;
+            try
+            {
+                cpu = process.TotalProcessorTime;
+                peak = process.PeakWorkingSet64;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or PlatformNotSupportedException)
+            {
+                // Missing optional counters must not replace the application's exit code.
+            }
+
+            onExit(cpu, peak);
+        }
+
         return process.ExitCode;
     }
 
@@ -361,6 +393,16 @@ public sealed class VelaBuildService
         if (compilation.RequiresSqlite && _sqliteRuntimeProjectPath is not null)
         {
             yield return _sqliteRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresDuckDb && _duckDbRuntimeProjectPath is not null)
+        {
+            yield return _duckDbRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresYaml && _yamlRuntimeProjectPath is not null)
+        {
+            yield return _yamlRuntimeProjectPath;
         }
 
         if (compilation.RequiresPostgres && _postgresRuntimeProjectPath is not null)
@@ -524,6 +566,23 @@ public sealed class VelaBuildService
                 ?? throw new InvalidOperationException("Unable to escape the PostgreSQL runtime project path."));
         }
 
+        foreach (var (required, path, name) in new[]
+        {
+            (compilation.RequiresDuckDb, _duckDbRuntimeProjectPath, "DuckDB"),
+            (compilation.RequiresYaml, _yamlRuntimeProjectPath, "YAML")
+        })
+        {
+            if (required)
+            {
+                if (!File.Exists(path))
+                {
+                    throw new FileNotFoundException($"Missing {name} runtime project.", path);
+                }
+
+                references.Add(SecurityElement.Escape(path)!);
+            }
+        }
+
         var aotCompatible = compilation.RequiresFrameworkDependentPublish ? "false" : "true";
         var projectReferences = string.Join(
             Environment.NewLine,
@@ -564,6 +623,9 @@ public sealed class VelaBuildService
                     }))
             : string.Empty;
 
+        var managedReferences = string.Join(Environment.NewLine, compilation.NuGet.Select((item, i) =>
+            $"                       <PackageReference Include=\"{item.Id}\" Version=\"[{item.Version}]\" Aliases=\"VelaPackage{i}\" ExcludeAssets=\"analyzers;build;buildTransitive;buildMultitargeting;contentFiles\" />"));
+
         var propertyExtras = string.Join(
             Environment.NewLine,
             extraProperties.Select(static p => "                       " + p));
@@ -578,7 +640,9 @@ public sealed class VelaBuildService
                    <ImplicitUsings>enable</ImplicitUsings>
                    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
                    <NoWarn>$(NoWarn);CS0162;CS0168;CS0219</NoWarn>
-                   <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+                   <NuGetAudit>true</NuGetAudit>
+                   <NuGetAuditMode>all</NuGetAuditMode>
+                   <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
                    <IsAotCompatible>{aotCompatible}</IsAotCompatible>
                    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
                {nativeLibraryProperty}{propertyExtras}
@@ -587,6 +651,7 @@ public sealed class VelaBuildService
                {projectReferences}
                {frameworkRefs}
                {packageRefs}
+               {managedReferences}
                  </ItemGroup>
                </Project>
                """;

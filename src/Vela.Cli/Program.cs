@@ -45,9 +45,11 @@ internal static partial class VelaCommandLine
             return options.Command switch
             {
                 "check" => Check(options, renderer),
-                "run" => await RunProgramAsync(options, renderer, cancellation.Token),
+                "run" or "profile" => await RunProgramAsync(options, renderer, cancellation.Token),
+                "bench" => Benchmark(options, renderer, cancellation.Token),
                 "test" => await RunTestsAsync(options, renderer, cancellation.Token),
                 "build" or "publish" => await BuildAsync(options, renderer, cancellation.Token),
+                "portable" => await PortableAsync(options, renderer, cancellation.Token),
                 "doctor" => await DoctorAsync(renderer, cancellation.Token),
                 "workspace" => await WorkspaceAsync(options, renderer, cancellation.Token),
                 "targets" => ShowTargets(options, renderer),
@@ -372,7 +374,9 @@ internal static partial class VelaCommandLine
         // vela-dap launches `vela run` with VELA_DEBUG_PORT set: the program is then compiled with
         // statement hooks in its own cached workspace, and the variable flows to the child process.
         var debugHooks = Environment.GetEnvironmentVariable("VELA_DEBUG_PORT") is not null;
+        var timer = options.Command == "profile" ? System.Diagnostics.Stopwatch.StartNew() : null;
         var compilation = Compile(input, [], package, new VelaCompileOptions(DebugHooks: debugHooks));
+        var checkTime = timer?.Elapsed;
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
@@ -395,7 +399,29 @@ internal static partial class VelaCommandLine
         renderer.PrintProcessOutput(prepared.BuildOutput, raw: options.Verbosity >= 2);
         renderer.Detail("Build", prepared.UpToDate ? "up to date (cached)" : "compiled");
         renderer.Status("Running", Path.GetFileName(input));
-        return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, options.ProgramArguments, cancellationToken);
+        if (timer is null)
+        {
+            return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, options.ProgramArguments, cancellationToken);
+        }
+
+        var buildTime = timer.Elapsed - checkTime!.Value;
+        timer.Restart();
+        return await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, options.ProgramArguments, (cpu, peak) =>
+        {
+            timer.Stop();
+            renderer.Detail("Compile", $"{checkTime.Value.TotalMilliseconds:F2} ms");
+            renderer.Detail("Build", $"{buildTime.TotalMilliseconds:F2} ms");
+            renderer.Detail("Run", $"{timer.Elapsed.TotalMilliseconds:F2} ms wall");
+            if (cpu.HasValue)
+            {
+                renderer.Detail("CPU", $"{cpu.Value.TotalMilliseconds:F2} ms");
+            }
+
+            if (peak is > 0)
+            {
+                renderer.Detail("Peak RSS", $"{peak.Value:N0} bytes");
+            }
+        }, cancellationToken);
     }
 
     /// <summary>
@@ -1283,7 +1309,7 @@ internal static partial class VelaCommandLine
         }
 
         var documents = VelaProjectSources.Read(package, options?.TestMode == true);
-        return VelaCompiler.Compile(documents, imports ?? [], options);
+        return VelaCompiler.Compile(documents, imports ?? [], (options ?? VelaCompileOptions.Default) with { NuGet = package.Root.NuGet });
     }
 
     private static List<VelaLibraryImport> CreateCheckImports(VelaPackageGraph package, string runtimeIdentifier)
@@ -1438,7 +1464,9 @@ internal static partial class VelaCommandLine
             FindHttpRuntimeProject(),
             FindGrpcRuntimeProject(),
             FindSqliteRuntimeProject(),
-            FindPostgresRuntimeProject());
+            FindPostgresRuntimeProject(),
+            FindAdapterRuntimeProject("duckdb-runtime", "Vela.DuckDb.Runtime"),
+            FindAdapterRuntimeProject("yaml-runtime", "Vela.Yaml.Runtime"));
 
     private static string? FindUiRuntimeProject() =>
         FindAdapterRuntimeProject("ui-runtime", "Vela.Ui.Runtime");
@@ -1493,6 +1521,9 @@ internal static partial class VelaCommandLine
         renderer.Detail("test", "vela test [file.vela | package-directory | directory] [--filter text] [--coverage]");
         renderer.Detail("repl", "vela repl");
         renderer.Detail("run", "vela run [file.vela | package-directory] [-- program arguments]");
+        renderer.Detail("bench", "vela bench [file.vela | package]");
+        renderer.Detail("profile", "vela profile [file.vela | package] [-- arguments...]");
+        renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|wasm32 [--output directory]");
         renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");

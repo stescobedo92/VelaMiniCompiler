@@ -18,10 +18,16 @@ public sealed record VelaCompilation(
     bool RequiresPostgres = false,
     Semantics.VelaSemanticModel? SemanticModel = null)
 {
+    public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
+
+    public bool RequiresDuckDb { get; init; }
+
+    public bool RequiresYaml { get; init; }
+
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
     /// <summary>Gets whether publish should avoid Native AOT for adapter-heavy hosts.</summary>
-    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresHttp || RequiresGrpc || RequiresSqlite || RequiresPostgres;
+    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresHttp || RequiresGrpc || RequiresPostgres || RequiresDuckDb || RequiresYaml || NuGet.Count != 0;
 
     /// <summary>Returns the packaging mode actually used by the publisher.</summary>
     public ExecutableMode ResolvePublishMode(ExecutableMode requested) =>

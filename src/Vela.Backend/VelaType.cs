@@ -13,6 +13,11 @@ public sealed class VelaType
     public static readonly VelaType Decimal = new("Decimal");
     public static readonly VelaType Bool = new("Bool");
     public static readonly VelaType Text = new("Text");
+    public static readonly VelaType Date = new("Date");
+    public static readonly VelaType Uuid = new("Uuid");
+    public static readonly VelaType Bytes = new("Bytes");
+    public static readonly VelaType ByteStream = new("ByteStream");
+    public static readonly VelaType DuckDatabase = new("DuckDatabase");
     public static readonly VelaType Any = new("Any");
     public static readonly VelaType TcpConnection = new("TcpConnection");
     public static readonly VelaType GuiForm = new("GuiForm");

@@ -8,6 +8,18 @@ namespace Vela.Core.Tests;
 
 public sealed class VelaLinterTests
 {
+    [Theory]
+    [InlineData("io.close(alias); io.rewind(file);", 1)]
+    [InlineData("io.close(file); io.close(alias);", 1)]
+    [InlineData("defer io.close(file); io.rewind(alias);", 0)]
+    [InlineData("if true { io.close(file); } io.rewind(alias);", 0)]
+    public void ClosedStreamsAreTrackedWithinOneBlock(string actions, int expected)
+    {
+        var findings = Analyze("include vela.core.stream as io; fn main() -> Void { " +
+            "let file = io.memory(); let alias = file; " + actions + " }");
+        Assert.Equal(expected, findings.Count(f => f.Code == "VET1004"));
+    }
+
     [Fact]
     public void BooleanComparisonsAreReported()
     {
