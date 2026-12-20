@@ -1,55 +1,49 @@
 ---
-title: Overview · Alcance y soporte
-description: Qué aplicaciones se pueden construir con Vela, qué se ha comprobado y qué límites hay que tener en cuenta para producción.
-lang: es-MX
+title: "Overview"
+description: "What Vela can build, what ships in the current release, and how to verify the development compiler with runnable projects."
 ---
 
 # Overview
 
-Vela compila archivos `.vela` a C# y usa el SDK de .NET para producir el ejecutable o la biblioteca. Puedes construir una herramienta de consola, una aplicación de escritorio y un servicio HTTP con el mismo lenguaje. El tipo de aplicación determina qué componentes debes distribuir.
+Vela compiles `.vela` files to C# and uses the .NET SDK to produce executables and libraries. The same language can drive a command-line tool, a desktop application or an HTTP service. Each application needs a different set of components at deployment.
 
-::: tip Cómo leer esta sección
-La referencia publicada es [Vela 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.5.0). Las páginas de [módulos](./modulos) y [la API de tareas](./tareas) describen el compilador en desarrollo. Revisa la [evolución](./evolucion) antes de usar un ejemplo con un instalador anterior.
+::: tip Choose the right compiler
+The published reference is [Vela 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.5.0). The [end-to-end checks](./support), [module tutorial](./modulos) and [Tasks API](./tareas) use the development compiler. Check the [roadmap](./evolucion) before running them with an older installer.
 :::
 
-## Estado de la verificación
+## What we verified {#estado-de-la-verificacion}
+On Windows x64, the inventory CLI ran as a Native AOT executable and the SQLite HTTP API ran as a framework-dependent application. Tests executed **100% of the statements in the routes and repository** of the API. The [coverage report and its limits](./produccion#como-interpretar-el-100) explain how to interpret that result.
 
-En Windows x64 se verificaron dos entregas distintas, una CLI de inventario compilada con Native AOT y una API HTTP con SQLite publicada para el runtime de .NET. La API ejecutó el **100 % de las sentencias de las rutas y del repositorio** en sus pruebas. La [tabla de cobertura y límites](./produccion#como-interpretar-el-100) explica qué falta para evaluar una puesta en producción.
-
-## Qué puedes construir
-
-| Aplicación | Capacidades disponibles en 0.5.0 | Qué evaluar al desplegar |
+## What you can build {#que-puedes-construir}
+| Application | Available in 0.5.0 | Check before deployment |
 | --- | --- | --- |
-| CLI, procesos por lotes y utilidades | [Archivos, JSON, colecciones y procesos](/reference/core-modules), argumentos y pruebas | Permisos de archivos, límites de entrada y publicación nativa por plataforma |
-| Servicios internos y API REST | [HTTP](/guides/rest), [Swagger](/guides/swagger), [inyección de dependencias](/guides/dependency-injection), GraphQL y gRPC | Runtime de .NET, autenticación, transporte, límites, registros y carga |
-| Aplicaciones con persistencia | [SQLite y PostgreSQL](/guides/data), parámetros SQL y migraciones | Bloqueos, pool, transacciones, recuperación y compatibilidad de esquema |
-| Aplicaciones de escritorio | [Ventanas, formularios, eventos y controles](/guides/gui) | Compatibilidad del sistema gráfico, accesibilidad y distribución por plataforma |
-| Integraciones nativas | [Bibliotecas compartidas y ABI C](/guides/native-interop) | Tipos admitidos, propiedad de recursos y prueba contra el consumidor real |
+| CLI tools, batch jobs and utilities | [Files, JSON, collections and processes](/reference/core-modules), arguments and tests | File permissions, input limits and native publishing on each platform |
+| Internal services and REST APIs | [HTTP](/guides/rest), [Swagger](/guides/swagger), [dependency injection](/guides/dependency-injection), GraphQL and gRPC | .NET runtime, authentication, transport security, limits, logs and load |
+| Data applications | [SQLite and PostgreSQL](/guides/data), SQL parameters and migrations | Locking, pooling, transactions, recovery and schema compatibility |
+| Desktop applications | [Windows, forms, events and controls](/guides/gui) | Graphics support, accessibility and distribution on each platform |
+| Native integrations | [Shared libraries and C ABI](/guides/native-interop) | Supported types, resource ownership and tests with the actual consumer |
 
-**Para elegir un primer proyecto**, empieza por una CLI con entradas acotadas o un servicio de uso interno. Para un servicio público, aplica la [guía de producción](./produccion). No hay evidencia de soporte general para kernels, controladores, sistemas de tiempo real estricto, aplicaciones móviles nativas o un navegador como destino estable.
+For a first project, choose a CLI with bounded input or an internal service. Before exposing an endpoint, use the [production checklist](./produccion). General support for kernels, drivers, hard real-time systems, native mobile applications and a stable browser target remains unverified.
 
-## Alcance del compilador
+## Compiler scope {#alcance-del-compilador}
+- The [language](/language/tour) provides types, functions, generics, records, interfaces, patterns, `Option` and `Result`. Some arithmetic and index checks run at execution time.
+- The [CLI](/reference/cli) supports formatting, analysis, tests, statement coverage and documentation. Editor tools include a language server and a [debugger](/guides/debugging). Editor navigation may cover fewer cases than the package compiler.
+- [Manifests, local dependencies, the registry and lockfiles](/guides/packages) describe a build. Keep the manifest and lockfile with the code you deploy.
+- The compiler emits C# and uses .NET libraries. The memory model stays managed with Native AOT. The [target and publishing mode](/guides/targets) determine whether users need to install a runtime.
 
-- **Lenguaje.** [Tipos, funciones, genéricos, registros, interfaces y patrones](/language/tour), `Option`, `Result` y comprobaciones de operaciones aritméticas e índices. Algunas comprobaciones se ejecutan al correr el programa.
-- **Herramientas.** [CLI](/reference/cli), formato, análisis, pruebas, cobertura de sentencias, documentación, servidor de lenguaje y [depuración](/guides/debugging). El alcance de la navegación del editor puede diferir del de la compilación de un paquete.
-- **Dependencias.** [Manifiestos, dependencias locales, registro y archivo de bloqueo](/guides/packages). Conserva el manifiesto y el bloqueo junto con el código que despliegas.
-- **Ejecución.** El compilador genera C# y utiliza bibliotecas de .NET. Las aplicaciones mantienen el modelo de memoria administrada incluso al publicar con Native AOT. El [destino y modo de publicación](/guides/targets) determinan si hace falta instalar un runtime.
-
-## Qué significa el estado de soporte
-
-| Estado | Evidencia necesaria |
+## How to read support status {#que-significa-el-estado-de-soporte}
+| Status | Evidence |
 | --- | --- |
-| Publicado | Se distribuye en la versión indicada. Puede requerir un adaptador y requisitos de sistema. |
-| Verificado | Se ejecutó una prueba identificable en la configuración descrita. El resultado se limita a ese escenario. |
-| En desarrollo | Hay cambios que todavía no forman parte de la versión publicada. |
-| Experimental | Existe un camino de uso con restricciones importantes, como [WebAssembly](/guides/targets#webassembly-experimental). |
-| Pendiente | Es un objetivo de diseño. No se debe depender de él para desplegar. |
+| Released | Included in the indicated release. Adapters and system prerequisites may apply. |
+| Verified | A reproducible check passed in the stated configuration. Results apply to that scenario. |
+| In development | Implemented in source and awaiting a release. |
+| Experimental | Available with significant restrictions, such as [WebAssembly](/guides/targets#webassembly-experimental). |
+| Planned | A design goal. Avoid depending on it for deployment. |
 
-Una compilación correcta comprueba parte del contrato del programa. Para decidir si una aplicación concreta está lista para producción hay que verificar también el artefacto, los fallos y la operación del servicio.
+A successful build checks part of the program's contract. Production readiness also depends on the deployed artifact, failure handling and operational conditions.
 
-## Recorridos prácticos
-
-1. [Instala Vela](/getting-started/install) y [ejecuta un programa](/getting-started/first-program) de la versión publicada.
-2. Prueba el [ejemplo de módulos](./modulos) para separar reglas de negocio y pruebas.
-3. Sigue la [API de tareas](./tareas) desde el registro de dependencias hasta las peticiones HTTP y la persistencia.
-4. Contrasta los resultados con la [lista de comprobación para producción](./produccion) y los [límites conocidos](./evolucion).
+## Practical paths {#recorridos-practicos}
+1. [Install Vela](/getting-started/install) and [run a program](/getting-started/first-program) with the published release.
+2. Use the [inventory project](./modulos) to separate business rules from tests.
+3. Follow the [Tasks API](./tareas) from dependency registration through HTTP requests and persistence.
+4. Repeat the [nine end-to-end checks](./support) and review the [production checklist](./produccion) and [known limits](./evolucion).

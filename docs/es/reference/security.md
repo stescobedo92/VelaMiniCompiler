@@ -1,0 +1,24 @@
+---
+title: "Modelo de seguridad"
+description: "Controles de los paquetes, adaptadores y cadena de suministro."
+---
+
+# Modelo de seguridad
+
+El informe del repositorio `security_best_practices_report.md` documenta las correcciones SEC-01 a SEC-12. Esta página resume las opciones predeterminadas de las herramientas.
+
+## Registros y paquetes {#registries-and-packages}
+
+- **Publicación autenticada e inmutable.** El servidor comprueba `X-Vela-ApiKey` en tiempo constante. Si no hay clave configurada devuelve 503. Una versión existente produce 409 salvo autorización explícita de sobrescritura. Las cargas se limitan a 32 MiB durante la transmisión. El archivo debe poder extraerse con seguridad y contener un manifiesto coherente con la ruta.
+- **Restauraciones firmadas.** En HTTP(S), los destinos firmados TUF determinan la versión y los límites de descarga. La raíz procede de `--trusted-root`, `VELA_TUF_ROOT` o una fijación anterior por origen. La confianza en el primer uso requiere `VELA_TRUST_ON_FIRST_USE=1` y, para HTTP sin cifrar fuera del equipo, también `VELA_ALLOW_INSECURE_TOFU=1`. Los registros sin firma requieren `--allow-unsigned` o `VELA_ALLOW_UNSIGNED=1`. La caché registra el origen y la compilación comprueba su correspondencia.
+- **Credenciales.** Windows cifra las claves de la galería con DPAPI para el usuario actual y migra los valores antiguos al escribirlos. En Unix solo el propietario debe tener acceso. La publicación fuera de la interfaz local exige HTTPS y el índice del servicio no puede rebajar el destino a HTTP.
+
+## Adaptadores de ejecución {#runtime-adapters}
+
+- **SQL.** Usa `execute_params` y `query_params` para vincular los valores en el controlador.
+- **Cliente HTTP.** Las redirecciones eliminan las credenciales al cambiar de origen o pasar de HTTPS a HTTP. El búfer se limita a 32 MiB. Cada lectura por bloques tiene su propio tiempo máximo.
+- **Servidor HTTP.** Los fallos del manejador producen `internal_error`. Si el cuerpo excede el límite se devuelve 413. Las rutas `*_with_headers` permiten autenticar al solicitante.
+- **Depuración.** Las tramas DAP se limitan a 16 MiB. El canal local requiere un token de sesión y limita la duración de la negociación.
+
+## Cadena de suministro {#supply-chain}
+La restauración y compilación convierten las advertencias NU190x en errores con `NuGetAuditMode=all`. La integración continua ejecuta pruebas en varias plataformas, revisa paquetes vulnerables y utiliza CodeQL. Dependabot revisa NuGet y GitHub Actions. `global.json` fija el SDK y permite `latestFeature` dentro de la versión seleccionada.

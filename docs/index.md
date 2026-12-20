@@ -90,7 +90,5 @@ publishing a package, composed GUI workspaces, calling Vela from C, and a full
 debug session.
 
 ::: info
-Vela is experimental. These pages describe what ships in the repository today,
-including the unreleased 0.5 toolchain work; the VS Code extension is planned
-as a later phase on top of the existing LSP and DAP servers.
+Vela is experimental. See the [end-to-end checks](/overview/support) for the differences between the 0.5.0 release and the development compiler.
 :::

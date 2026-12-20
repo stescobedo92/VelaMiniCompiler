@@ -5,6 +5,8 @@ description: Enable the offline Swagger UI, describe routes, use Bearer authoriz
 
 # OpenAPI and Swagger
 
+The [development example](/overview/support#swagger) includes record and array schemas, route and query parameters, and indented JSON in the live **Response** panel. See the [full Tasks API](/overview/tareas) for the handlers and tests.
+
 `vela.core.http` can expose the developer experience ASP.NET developers expect from a Web API: start the application, open `/swagger`, inspect operations, and execute requests from the browser.
 
 Call `http.use_swagger` before `start` or `run`:
@@ -97,4 +99,4 @@ Registering a conflicting GET route fails fast. Enabling Swagger after the serve
 
 Swagger is a development and integration surface. Consider disabling it, placing it behind an authenticated reverse proxy, or restricting network access in production. The Kestrel host still needs TLS in front of it for public traffic. Examples should never contain real tokens, personal data, or production payloads.
 
-Next: run [`api-swagger.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/feat/vela-0.5-features/examples/api-swagger.vela), which starts on an ephemeral port and reads both Swagger endpoints before shutting down.
+Next: run [`api-swagger.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/examples/api-swagger.vela), which starts on an ephemeral port and reads both Swagger endpoints before shutting down.

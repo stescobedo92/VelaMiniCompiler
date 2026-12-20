@@ -1,0 +1,29 @@
+include vela.core.env;
+include vela.core.postgres as db;
+
+record Entry {
+    label: Text;
+}
+
+@test
+fn commits_and_rolls_back() -> Void {
+    let connection = env.get_or("VELA_TEST_POSTGRES", "");
+    assert connection != "", "Set VELA_TEST_POSTGRES to a test database connection string.";
+    let database = db.open(connection);
+    defer db.close(database);
+    db.execute(database, "CREATE TEMP TABLE notes(label text PRIMARY KEY) ON COMMIT PRESERVE ROWS");
+    let insert = "INSERT INTO pg_temp.notes(label) VALUES ($1)";
+    let select_one = "SELECT label FROM pg_temp.notes WHERE label = $1";
+    let label = "O'Brien";
+
+    db.begin(database);
+    db.execute_params(database, insert, [label]);
+    assert db.query_one<Entry>(database, select_one, [label]).value.label == label;
+    db.rollback(database);
+    assert !db.query_one<Entry>(database, select_one, [label]).has_value;
+
+    db.begin(database);
+    db.execute_params(database, insert, [label]);
+    db.commit(database);
+    assert db.query_one<Entry>(database, select_one, [label]).value.label == label;
+}

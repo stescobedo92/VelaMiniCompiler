@@ -1,0 +1,44 @@
+---
+title: "Historial de cambios"
+description: "Resumen de las versiones publicadas de Vela."
+---
+
+# Historial de cambios
+
+Consulta también los [cambios de desarrollo](/es/overview/evolucion).
+
+## 0.5.0
+
+- `OrderedMap`, `MultiMap`, `LruCache`, `Trie` y `UnionFind`.
+- Swagger y OpenAPI en `vela.core.http`, activados en la plantilla de API.
+- `vela.core.di` con inyección por constructor, ciclos de vida, ámbitos, claves, validación y liberación.
+- Paneles, grupos, pestañas, árbol, diálogos, portapapeles, temporizadores, ejecución en el hilo de interfaz y estilos.
+- Análisis `vela vet`, consola interactiva `vela repl` y descubrimiento de archivos `*_test.vela` fuera de paquetes mediante `vela test`.
+- Ampliación de las guías y ejemplos ejecutables.
+
+## 0.4.0
+
+- Confianza explícita, rotación de raíces, protección frente a retrocesos y reverificación de caché. Las restauraciones sin firma requieren `--allow-unsigned`.
+- Publicación autenticada, limitada e inmutable por HTTPS.
+- Correcciones de nulos en arreglos, igualdad de opcionales, estructuras y resultados, enlaces `catch`, conversiones JSON, bases cerradas y gestión de recursos.
+- Validación de entradas y límites de tramas LSP. Corrección de cadenas y JSON en GraphQL.
+- Unificación de intervalos de versiones en registros HTTP y de archivos.
+
+## 0.3.1
+
+- Propiedad de recursos en ABI v2, identificadores de tareas, importaciones de texto y decimales, cabeceras C11.
+- SQLite, PostgreSQL, funciones con capturas, restauración de paquetes, publicación en galería y fundamentos del servidor de lenguaje.
+
+## 0.3.0
+
+- Avalonia con diseños, menús, más controles y eventos tipados.
+- REST, GraphQL y gRPC con sus módulos de núcleo.
+- Distribución de adaptadores HTTP y gRPC. Documentación con Mintlify.
+
+## 0.2.0
+Primer soporte de interfaces gráficas de escritorio.
+
+## 0.1.0
+Primera versión pública del compilador.
+
+Consulta el [historial completo](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/CHANGELOG.md).

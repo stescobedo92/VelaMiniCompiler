@@ -5,6 +5,8 @@ description: Complete Vela programs ordered from simple to complex, each runnabl
 
 # Examples
 
+For the development compiler, start with the [end-to-end checks](/overview/support), [multi-file inventory CLI](/overview/modulos) or [Tasks REST API](/overview/tareas).
+
 Every program on these pages is complete: save it as shown (or scaffold it
 with `vela new`) and run it with `vela run`. They are ordered from simple to
 complex, and each one names the repo example it is distilled from.

@@ -5,6 +5,8 @@ description: Store and query notes with bound $1 parameters so input can never b
 
 # SQLite notes (parameterized)
 
+Try [commit and rollback on SQLite and PostgreSQL](/overview/support#transactions) with the development compiler.
+
 An in-memory notes table written the safe way: every user value travels as a
 bound parameter, never as interpolated SQL text. Based on
 `examples/db-sqlite.vela`.

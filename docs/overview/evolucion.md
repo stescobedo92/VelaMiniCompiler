@@ -1,49 +1,44 @@
 ---
-title: Evolución del compilador
-description: Cambios de la rama de desarrollo, alcance implementado y trabajo pendiente en lenguaje, HTTP, datos, herramientas y destinos.
-lang: es-MX
+title: "Compiler roadmap"
+description: "Changes since Vela 0.5.0, implementation limits and acceptance criteria for future compiler work."
 ---
 
-# Evolución del compilador
+# Compiler roadmap
 
-Esta página sigue la evolución desde [v0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.5.0) hasta [master](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...master). Los números que aparecen en la planificación son objetivos propuestos. No fijan fechas, compatibilidad ni la versión de un instalador futuro.
+Track changes from [v0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.5.0) to [master](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...master). Version numbers below are planning targets. Release dates, compatibility and installer versions remain open.
 
-## Cambios disponibles en el código de desarrollo
-
-| Área | Qué cambió | Cómo comprobarlo |
+## Changes available in development {#cambios-disponibles-en-el-codigo-de-desarrollo}
+| Area | Change | How to verify |
 | --- | --- | --- |
-| Archivos | Descubrimiento recursivo de `src/` y `tests/`, análisis aislado por unidad y diagnósticos con ruta y línea originales | [Inventario](./modulos) y [pruebas de paquetes](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Backend.Tests/ProjectTests.cs) |
-| Módulos | Índice semántico previo a la emisión, alias por archivo para módulos locales, ámbitos de funciones, visibilidad y detección de ciclos | Dos módulos pueden declarar una misma función. Una llamada a una función privada desde otro archivo falla. |
-| Tiempo de compilación | Caché de sintaxis en sesiones de vigilancia y búsqueda binaria al mapear posiciones a documentos | `vela test . --watch` y prueba de reutilización con cambio de símbolo |
-| Herramientas | `doctor`, `workspace check`, `workspace test`, `workspace build` y `publish` como alias de `build` | [Dos proyectos con un manifiesto](./modulos#verificar-varios-proyectos) |
-| HTTP | `http.route`, `HttpRequest`, `http.response`, `http.created`, parámetros de ruta y consulta, cabeceras y respuestas sin cuerpo | [API CRUD](./tareas) y [pruebas de rutas](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/RequestRouteTests.cs) |
-| JSON | Metadatos generados para registros planos, lectura estricta, validaciones `@required` y `@max_length` en campos de texto | [Contratos de entrada](./tareas#contratos-de-entrada-y-salida) |
-| OpenAPI | Esquemas de registros y arreglos, estados declarados, ejemplos JSON, parámetros de ruta y consultas enteras desde Swagger UI | `GET /swagger/v1/swagger.json` y ejecución desde `/swagger` |
-| Datos | `query_one<T>`, `begin`, `commit` y `rollback` en SQLite y PostgreSQL. El cierre libera la transacción pendiente. | [Pruebas ejecutables con SQLite](./tareas#pruebas-ejecutables) |
-| Distribución | Catálogo firmado y proyectos de los adaptadores incluidos en la preparación del SDK. El publicador informa del modo efectivo. | `vela doctor`, compilación de la API y [revisión de despliegue](./produccion) |
+| Files | Recursive discovery under `src/` and `tests/`, separate parsing and original file and line diagnostics | [Inventory](./modulos) and [package tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Backend.Tests/ProjectTests.cs) |
+| Modules | A semantic index before emission, per-file aliases for local modules, function scopes, visibility and cycle detection | Two modules may declare the same function name. Calling a private function from another file fails. |
+| Compile time | Syntax caching in watch sessions and binary search for source positions | `vela test . --watch` and the syntax reuse test with a changed symbol |
+| Tools | `doctor`, `workspace check`, `workspace test`, `workspace build` and `publish` as an alias for `build` | [Two projects in a workspace](./modulos#verificar-varios-proyectos) |
+| HTTP | `http.route`, `HttpRequest`, `http.response`, `http.created`, route and query parameters, headers and empty responses | [CRUD API](./tareas) and [routing tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/RequestRouteTests.cs) |
+| JSON | Generated metadata for flat records, strict reading and `@required` and `@max_length` on text fields | [Input records](./tareas#contratos-de-entrada-y-salida) |
+| OpenAPI | Record and array schemas, declared statuses, JSON examples, path parameters, integer queries and formatted live responses | [Try Swagger](./support#swagger) and inspect `GET /swagger/v1/swagger.json` |
+| Data | `query_one<T>`, `begin`, `commit` and `rollback` in SQLite and PostgreSQL. Closing releases a pending transaction. | [Tests on both engines](./support#transactions) |
+| Distribution | Signed catalog and adapter projects in the staged SDK. The publisher reports the effective mode. | `vela doctor`, an API build and [deployment checks](./produccion) |
 
-## Límites de las nuevas interfaces
+## Current limits {#limites-de-las-nuevas-interfaces}
+- Module name resolution covers functions. Types and constants share a namespace. Each workspace member has its own lockfile.
+- `http.route` supports `GET`, `POST`, `PUT`, `PATCH` and `DELETE` with literal segments or required parameters such as `{id}`. Its handlers are synchronous. `http.created` requires an encoded local path. Existing `Text` routes keep their contract.
+- JSON fields support `Text`, `Bool`, `Int`, `UInt`, `Long`, `Float`, `Double` and `Decimal`. Record validation happens during deserialization. A validation failure returns `None`. Direct construction bypasses these checks.
+- Query arguments are still `List<Text>`. Row shape is checked at runtime. Use a query that returns at most one row for `query_one<T>`. Transactions are per connection and cannot nest. Run migrations first. Rolling back a transaction leaves applied migrations in place.
+- Adapter builds need separate verification on each system, database and target. Review the [evidence](./produccion) for the configurations tested.
 
-- **Módulos.** La resolución de nombres por módulo cubre funciones. Los tipos y las constantes siguen compartiendo espacio de nombres. Los miembros de un workspace mantienen sus propios archivos de bloqueo.
-- **HTTP.** Los verbos admitidos en `http.route` son `GET`, `POST`, `PUT`, `PATCH` y `DELETE`. Las rutas aceptan segmentos literales o parámetros obligatorios como `{id}`. Los manejadores de esta interfaz son síncronos. `http.created` exige una ruta local codificada. Las rutas anteriores con retorno `Text` conservan su contrato.
-- **JSON.** Se admiten campos `Text`, `Bool`, `Int`, `UInt`, `Long`, `Float`, `Double` y `Decimal`. La validación del registro ocurre al leerlo. Los errores de validación producen `None`. La construcción directa de un registro no ejecuta un validador general.
-- **Datos.** Los argumentos de consulta siguen siendo `List<Text>` y la forma del resultado se comprueba en ejecución. Usa una consulta acotada que devuelva como máximo una fila. Las transacciones son por conexión, sin anidación. Ejecuta las migraciones antes de abrirlas. Revertir una transacción no desinstala una migración.
-- **Publicación.** La presencia de un adaptador y su compilación no sustituyen una prueba en cada sistema, motor y destino. La [matriz de evidencia](./produccion) identifica las comprobaciones realizadas.
-
-## Plan de trabajo y criterio de cierre
-
-| Objetivo propuesto | Avance y trabajo pendiente | Evidencia necesaria para cerrar |
+## Proposed milestones and acceptance criteria {#plan-de-trabajo-y-criterio-de-cierre}
+| Target | Progress and remaining work | Evidence needed |
 | --- | --- | --- |
-| 0.6 · Proyectos | Base multifichero implementada. Faltan ámbitos completos para tipos, visibilidad de miembros, análisis incremental de dependencias y paridad del editor. | Pruebas de navegación y renombrado entre archivos, invalidación transitiva y medición sobre proyectos grandes. |
-| 0.7 · Web | Rutas, respuestas y contratos implementados para el alcance anterior. Quedan controladores declarativos, middleware asíncrono, autenticación JWT, roles, CORS, límites de frecuencia, TLS configurable y WebSockets. | Pruebas de permisos, cancelación, errores, concurrencia, interoperabilidad y carga. |
-| 0.8 · Datos | Primera lectura tipada y transacciones. Pendientes parámetros tipados, consultas de varias filas tipadas, E/S asíncrona según proveedor, migraciones reversibles, constructor de consultas y más motores. | Integración con motores reales, concurrencia, reintentos, reversión y recuperación. |
-| 0.9 · Arquitectura | El índice de módulos separa una parte de la resolución. Queda extraer el resto de la semántica del emisor y definir representaciones intermedias de alto y medio nivel, HIR y MIR. | Pruebas de equivalencia entre ejecución y publicación, y mediciones reproducibles de optimización. |
-| 1.0 · Estabilidad | Faltan una especificación versionada, garantías de compatibilidad, suite de conformidad, auditoría de dependencias integrada, correcciones automáticas, actualización del SDK, perfiles, benchmarks y pruebas paralelas. | Matriz de versiones, regresiones, migraciones y criterios documentados de soporte. |
-| 1.1 · Interoperabilidad | Existe una ABI C limitada. Queda ampliar la interoperabilidad nativa y diseñar consumo de paquetes NuGet desde Vela. | Pruebas con consumidores reales y contratos de propiedad de recursos. |
-| 1.2 · Lenguaje y biblioteca | Pendientes nuevos tipos de bytes, fechas, UUID, vistas de memoria, SIMD, métodos de registros, restricciones genéricas y bibliotecas de streams, compresión, expresiones regulares, CSV, XML y YAML. | Especificación por tipo, casos límite, rendimiento y pruebas multiplataforma. |
-| 1.3 · Destinos | WebAssembly sigue siendo experimental. Queda ampliar la cobertura AOT de adaptadores y verificar los destinos por plataforma. | Ejecutables probados en destino y tamaños y tiempos registrados. |
-| 2.0 · Sistemas | Backend LLVM y un modelo de propiedad y préstamos de memoria siguen en evaluación. | Prototipos, decisiones de semántica y pruebas de seguridad de memoria antes de prometer garantías. |
+| 0.6 · Projects | Multi-file compilation works. Complete type scopes, member visibility, incremental dependency analysis and editor parity. | Cross-file navigation and rename tests, transitive invalidation and large-project measurements. |
+| 0.7 · Web | Routes, responses and contracts cover the cases above. Add declarative controllers, asynchronous middleware, JWT authentication, roles, CORS, rate limiting, configurable TLS and WebSockets. | Authorization, cancellation, error, concurrency, interoperability and load tests. |
+| 0.8 · Data | Single-row typed reads and transactions work. Add typed parameters, typed multi-row results, provider-specific async I/O, reversible migrations, a query builder and more engines. | Real-engine integration, concurrency, retry, rollback and recovery tests. |
+| 0.9 · Architecture | The module index handles part of name resolution. Separate remaining semantic analysis from emission and define high- and mid-level intermediate representations (HIR and MIR). | Execution and publish equivalence tests plus reproducible optimization measurements. |
+| 1.0 · Stability | Versioned specification, compatibility guarantees, conformance suite, dependency auditing, automatic fixes, SDK updates, profiling, benchmarks and parallel tests. | Version matrix, regression tests, migrations and documented support criteria. |
+| 1.1 · Interoperability | A limited C ABI exists. Expand native interoperability and design NuGet consumption from Vela. | Tests with real consumers and resource ownership contracts. |
+| 1.2 · Language and libraries | Byte types, dates, UUIDs, memory views, SIMD, record methods, generic constraints and libraries for streams, compression, regular expressions, CSV, XML and YAML. | Per-type specifications, edge cases, performance and cross-platform tests. |
+| 1.3 · Targets | WebAssembly is experimental. Extend adapter AOT coverage and verify platform targets. | Executables tested on target with recorded size and timings. |
+| 2.0 · Systems | An LLVM backend and an ownership and borrowing model are under evaluation. | Prototypes, semantic decisions and memory safety tests before offering guarantees. |
 
-## Dónde seguir los cambios
-
-Consulta el [historial de versiones](/release/changelog), el [estado de las verificaciones](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/ci.yml) y los [ejemplos de la versión publicada](/examples/). Los bloques de los dos tutoriales se importan de los archivos de ejemplo al generar el sitio. Si cambian esos archivos, el flujo de GitHub Pages vuelve a construir la documentación.
+## Follow development {#donde-seguir-los-cambios}
+See the [changelog](/release/changelog), [CI results](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/ci.yml) and [release examples](/examples/). The site imports runnable project files at build time. Changes to those samples trigger a GitHub Pages rebuild.

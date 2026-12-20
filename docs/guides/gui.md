@@ -137,4 +137,4 @@ gui.begin_invoke(form, fn() -> Void {
 
 Set `VELA_UI_HEADLESS=1` to skip window creation in CI. Logical operations—containers, tabs, tree paths, timer registration/state, clipboard round-trips, callbacks, and text/value state—still execute against in-memory handles. Native file/folder dialogs return empty paths and confirmations return `false`.
 
-The complete [`ui-workspace.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/feat/vela-0.5-features/examples/ui-workspace.vela) example combines tabs, panels, a group box, a tree, and a timer in one window.
+The complete [`ui-workspace.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/examples/ui-workspace.vela) example combines tabs, panels, a group box, a tree, and a timer in one window.

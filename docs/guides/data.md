@@ -5,6 +5,8 @@ description: SQLite and PostgreSQL adapters for Vela programs.
 
 # Databases
 
+The development compiler adds `db.query_one<T>` for a single typed row and `begin`, `commit` and `rollback` for transactions. [Run the SQLite and PostgreSQL examples](/overview/support#transactions).
+
 Vela exposes databases as opt-in core modules with isolated runtimes.
 
 ## SQLite
@@ -33,11 +35,16 @@ payload that round-trips as a stored string.
 
 ## PostgreSQL
 
+Use a test database and set the `VELA_TEST_POSTGRES` environment variable to its connection string. This example applies the files in `migrations/` to that database.
+
 ```vela
+include vela.core.env;
 include vela.core.postgres as db;
 
 fn main() -> Void {
-    let database = db.open("Host=localhost;Username=vela;Password=vela;Database=vela");
+    let connection = env.get_or("VELA_TEST_POSTGRES", "");
+    assert connection != "", "Set VELA_TEST_POSTGRES.";
+    let database = db.open(connection);
     defer db.close(database);
     db.migrate(database, "migrations");
 }

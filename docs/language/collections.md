@@ -124,4 +124,4 @@ Union by size plus path compression keeps repeated connectivity checks almost co
 - Missing indexed keys raise a catchable Vela key failure with source context. Prefer `try_get` when absence is normal control flow.
 - Hash-based keys and elements must satisfy Vela's hashable-type rules. Ordered collections require ordered key/element types.
 
-The runnable [`collections-advanced.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/feat/vela-0.5-features/examples/collections-advanced.vela) example combines all five newer structures.
+The runnable [`collections-advanced.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/examples/collections-advanced.vela) example combines all five newer structures.

@@ -1,18 +1,17 @@
 ---
-title: Una API REST de tareas completa
-description: CRUD con inyección por constructor, DI, SQLite, OpenAPI, Swagger UI y pruebas HTTP en el compilador de desarrollo de Vela.
-lang: es-MX
+title: "A complete Tasks REST API"
+description: "Build and test an HTTP API with typed JSON, dependency injection, SQLite transactions, status codes, OpenAPI and interactive Swagger UI."
 ---
 
-# Una API REST de tareas completa
+# A complete Tasks REST API
 
-Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
+This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
 
-::: info Requiere la CLI de desarrollo
-Sigue [Preparar la CLI](./modulos#preparar-la-cli) para obtener `$vela`. Los comandos de esta página parten de la raíz del repositorio. Para la API HTTP de Vela 0.5.0 consulta la [guía REST](/guides/rest) y la [guía Swagger](/guides/swagger).
+::: info Development CLI required
+Follow [Set up the CLI](./modulos#preparar-la-cli) to define `$vela`. Start in the repository root. For the Vela 0.5.0 HTTP API, see the [REST](/guides/rest) and [Swagger](/guides/swagger) guides.
 :::
 
-## Ejecutar en local
+## Run locally {#ejecutar-en-local}
 
 ~~~powershell
 Set-Location examples/packages/tasks-api
@@ -21,24 +20,23 @@ dotnet $vela test . --coverage
 dotnet $vela run .
 ~~~
 
-Abre [Swagger UI](http://127.0.0.1:8081/swagger) o el [contrato OpenAPI](http://127.0.0.1:8081/swagger/v1/swagger.json). Estas direcciones requieren el servidor en tu PC. El proceso escucha en la interfaz de loopback. Para detenerlo usa `Ctrl+C`.
+Open [Swagger UI](http://127.0.0.1:8081/swagger) or the [OpenAPI document](http://127.0.0.1:8081/swagger/v1/swagger.json) on the computer running the server. The process listens on loopback. Press `Ctrl+C` to stop it.
 
-La aplicación aplica las migraciones de `migrations/` en el arranque y guarda los datos en `ejemplo-tareas.db` dentro del directorio de trabajo. Las pruebas usan `:memory:` y un puerto temporal. La validación limita el cuerpo a 8192 bytes y el listado a 100 elementos.
+The application runs the migrations in `migrations/` on startup and stores data in `ejemplo-tareas.db` in the working directory. Tests use `:memory:` and a temporary port. The application limits request bodies to 8192 bytes and lists to 100 items.
 
-## Probar el ciclo de una tarea
+## Exercise a task's lifecycle {#probar-el-ciclo-de-una-tarea}
+In Swagger, open `POST /tareas`, click **Try it out**, then **Execute**. Copy the `id` from the response into the path field for the remaining operations. To list tasks, use the optional `limite` field.
 
-En Swagger, abre `POST /tareas`, pulsa **Try it out** y **Execute**. Copia el `id` de la respuesta. Para las demás operaciones introdúcelo en la casilla de ruta. Para listar, usa el campo opcional `limite`.
-
-| Operación | Entrada | Resultado esperado |
+| Operation | Input | Expected result |
 | --- | --- | --- |
-| `GET /health` | Sin cuerpo | `200` y `{"ok":true}`. Solo comprueba que el servicio responde. |
-| `POST /tareas` | `{"titulo":"Revisar informe"}` | `201`, tarea en estado `pendiente` y cabecera `Location` |
-| `GET /tareas?limite=10` | Entero de 1 a 100. Por defecto 20. | `200` y un arreglo ordenado por id descendente |
-| `GET /tareas/{id}` | Id entero positivo | `200` con la tarea o `404` |
-| `PUT /tareas/{id}` | `{"estado":"completada"}` o `{"estado":"pendiente"}` | `200` con la tarea actualizada o `404` |
-| `DELETE /tareas/{id}` | Id entero positivo | `204` sin cuerpo o `404` si ya se eliminó |
+| `GET /health` | No body | `200` and `{"ok":true}`. Checks that the service responds. |
+| `POST /tareas` | `{"titulo":"Revisar informe"}` | `201`, a task in state `pendiente` and a `Location` header |
+| `GET /tareas?limite=10` | Integer from 1 to 100, default 20 | `200` and an array ordered by descending id |
+| `GET /tareas/{id}` | Positive integer id | `200` with the task or `404` |
+| `PUT /tareas/{id}` | `{"estado":"completada"}` or `{"estado":"pendiente"}` | `200` with the updated task or `404` |
+| `DELETE /tareas/{id}` | Positive integer id | `204` with an empty body or `404` if already removed |
 
-También puedes ejecutar este recorrido en una segunda consola de PowerShell 7. Usa la ruta devuelta por el servidor para no depender de que la tabla esté vacía.
+Run the same flow in a second PowerShell 7 console. Using the server's `Location` header makes it work even when the table already contains tasks.
 
 ~~~powershell
 $base = 'http://127.0.0.1:8081'
@@ -53,7 +51,7 @@ Invoke-RestMethod $recurso -Method Put -ContentType 'application/json' -Body '{"
 (Invoke-WebRequest $recurso -SkipHttpErrorCheck).StatusCode
 ~~~
 
-En una base nueva, la primera respuesta incluye `Location: /tareas/1` y este cuerpo.
+On a fresh database, the first response includes `Location: /tareas/1` and this body.
 
 ~~~json
 {
@@ -63,9 +61,10 @@ En una base nueva, la primera respuesta incluye `Location: /tareas/1` y este cue
 }
 ~~~
 
-### Rechazar entradas inválidas
+The **Response** panel formats live JSON, including arrays from `GET /tareas`, with two-space indentation. See the [formatted list](./support#swagger) for an example. The response sent to HTTP clients stays unchanged.
 
-Prueba estos casos sin modificar los datos.
+### Reject invalid input {#rechazar-entradas-invalidas}
+Try these cases without changing stored data.
 
 ~~~powershell
 $opciones = @{ Method = 'Post'; ContentType = 'application/json'; SkipHttpErrorCheck = $true }
@@ -76,59 +75,53 @@ foreach ($json in @('{}', '{"titulo":"  "}', '{"titulo":"a","extra":1}', '{"titu
 (Invoke-WebRequest "$base/tareas?limite=101" -SkipHttpErrorCheck).StatusCode
 ~~~
 
-Se espera `400`. Para el alta, el cuerpo de error es `{"error":"titulo_invalido"}`. Un cuerpo superior al límite produce `413`. Un tipo de contenido distinto de `application/json` en el alta o cambio de estado produce `415`. Un error inesperado en el manejador devuelve `500` sin incluir detalles internos.
+Expect `400`. For creation, the error body is `{"error":"titulo_invalido"}`. Oversized bodies return `413`. Content types other than `application/json` on creation or status changes return `415`. An unexpected handler error returns `500` without internal details.
 
-## Cómo está construido
+## Implementation {#como-esta-construido}
 
-### Contratos de entrada y salida
+### Input and output records {#contratos-de-entrada-y-salida}
+`json.deserialize<T>` returns `Option<T>`. It requires the record's fields and rejects malformed JSON, nulls, incompatible types, unknown properties and duplicate keys. `@required` also rejects empty or whitespace-only text. `@max_length(120)` counts UTF-16 code units before trimming. `json.serialize` uses the declared field names.
 
-`json.deserialize<T>` devuelve `Option<T>`. Exige las propiedades del registro y rechaza JSON inválido, valores nulos, tipos incompatibles, propiedades desconocidas y duplicadas. `@required` rechaza también texto vacío o compuesto solo por espacios. `@max_length(120)` mide unidades UTF-16 antes de recortar espacios. `json.serialize` usa los nombres de campo declarados.
+The compiler generates System.Text.Json metadata for non-generic records with scalar text, Boolean and numeric fields. Nested records, `Option` fields and nested lists are outside this subset. The list endpoint uses JSON from `db.query_params` and declares an OpenAPI array schema.
 
-El compilador genera metadatos de System.Text.Json para registros no genéricos de campos escalares de texto, booleanos y numéricos. No se admiten aquí registros anidados, campos `Option` ni listas anidadas. La lista del ejemplo usa el JSON de `db.query_params` y declara un esquema OpenAPI de arreglo.
+<<< @/../examples/packages/tasks-api/src/domain/models.vela
 
-<<< ../../examples/packages/tasks-api/src/domain/models.vela
+### Migration and data access {#migracion-y-acceso-a-datos}
+The schema constrains the title length and allowed states. `db.query_one<Tarea>` uses positional parameters and requires one compatible row. It returns `None` when there are no rows and reports an error on multiple rows or a shape mismatch. Each write using `RETURNING` obtains the result from the same statement.
 
-### Migración y acceso a datos
+<<< @/../examples/packages/tasks-api/migrations/001_tasks.sql
 
-El esquema restringe los estados y la longitud del título. `db.query_one<Tarea>` usa parámetros posicionales y exige una fila compatible con el registro. Devuelve `None` si no hay filas y señala un error si hay más de una o si el formato es incompatible. Cada escritura con `RETURNING` obtiene el resultado de la misma sentencia.
+The repository takes a connection and a mutex. `defer` releases the mutex even if a query fails. This design allows one operation at a time on the connection. Under concurrent load, measure wait times and evaluate other connection strategies.
 
-<<< ../../examples/packages/tasks-api/migrations/001_tasks.sql
+<<< @/../examples/packages/tasks-api/src/data/repository.vela
 
-El repositorio recibe una conexión y un mutex. `defer` libera el mutex aunque falle una consulta. El diseño permite una sola operación a la vez en la conexión. Para cargas con mucha concurrencia, mide la espera y evalúa otro modelo de conexión.
+### Dependency injection and startup {#inyeccion-de-dependencias-y-arranque}
+The composition root registers the repository by interface and enables provider validation. The program opens and closes the connection. Tests substitute an in-memory database for the file.
 
-<<< ../../examples/packages/tasks-api/src/data/repository.vela
+<<< @/../examples/packages/tasks-api/src/main.vela
 
-### Inyección de dependencias y arranque
+### Routes and OpenAPI {#rutas-y-contrato-openapi}
+`http.route` takes an `HttpRequest → HttpResponse` handler. Read the body, path and method from `req.body`, `req.path` and `req.method`. `http.param_int` and `http.query_int` return `Option<Int>`. Check the range after parsing.
 
-La raíz de composición registra el repositorio por interfaz y activa la validación del proveedor. El programa abre y cierra la conexión. Las pruebas sustituyen la ruta del archivo por una base en memoria.
+`http.describe` adds examples and text. `http.contract` publishes schemas and the expected success status. `http.describe_query_int` documents the filter range. The handler enforces these rules and returns the actual status. The contract alone does not validate responses.
 
-<<< ../../examples/packages/tasks-api/src/main.vela
+<<< @/../examples/packages/tasks-api/src/web/routes.vela
 
-### Rutas y contrato OpenAPI
+### Executable tests {#pruebas-ejecutables}
+The first case exercises the JSON reader. The second checks SQLite commit and rollback. The third starts Kestrel, checks headers and status codes, runs the CRUD lifecycle and reads the OpenAPI document.
 
-`http.route` recibe una función `HttpRequest → HttpResponse`. El cuerpo, la ruta y el método se consultan en `req.body`, `req.path` y `req.method`. `http.param_int` y `http.query_int` devuelven `Option<Int>`. Un entero válido todavía requiere comprobar su rango.
+<<< @/../examples/packages/tasks-api/tests/tasks.vela
 
-`http.describe` añade ejemplos y texto. `http.contract` publica esquemas y el estado de éxito esperado, mientras `http.describe_query_int` documenta el rango del filtro. El manejador debe aplicar esas reglas y devolver el estado real. El contrato por sí solo no valida la respuesta.
-
-<<< ../../examples/packages/tasks-api/src/web/routes.vela
-
-### Pruebas ejecutables
-
-El primer caso comprueba el lector JSON. El segundo comprueba confirmación y reversión con SQLite. El tercero levanta Kestrel, comprueba cabeceras y estados, recorre el CRUD y lee el documento OpenAPI.
-
-<<< ../../examples/packages/tasks-api/tests/tasks.vela
-
-## Publicar y operar
-
-En Windows x64, desde el directorio del ejemplo, ejecuta lo siguiente.
+## Publish and operate {#publicar-y-operar}
+On Windows x64, run these commands in the example directory.
 
 ~~~powershell
 dotnet $vela publish . --target win-x64
 & .\target\win-x64\release\bin\main.exe
 ~~~
 
-Detén antes cualquier instancia que use el puerto 8081. Copia la carpeta completa del artefacto y el directorio `migrations/` al distribuir la aplicación. Arranca desde un directorio de trabajo con las migraciones y permisos para SQLite. El ejecutable requiere los runtimes compatibles de .NET 10 y ASP.NET Core.
+Stop any other instance using port 8081 first. Distribute the entire output folder and the `migrations/` directory. Start the executable in a working directory with migrations and permissions for SQLite. It requires compatible .NET 10 and ASP.NET Core runtimes.
 
-::: warning Alcance del ejemplo
-El servidor de demostración no implementa identidad de usuario, autorización por tarea, terminación TLS, copias de seguridad ni límites de frecuencia por cliente. Mantén la escucha local hasta completar la [revisión para producción](./produccion).
+::: warning Example scope
+The demo lacks user identity, per-task authorization, TLS termination, backups and per-client rate limits. Keep it on loopback until you complete the [production review](./produccion).
 :::

@@ -138,4 +138,4 @@ Call `di.dispose_scope(scope)` at the end of a logical operation and `di.dispose
 
 Open-generic registrations and asynchronous factories are not part of the current Vela surface. Register each closed generic type explicitly, or use a typed factory for the closed types your program actually resolves.
 
-Next: run the complete [`dependency-injection.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/feat/vela-0.5-features/examples/dependency-injection.vela) example.
+Next: run the complete [`dependency-injection.vela`](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/examples/dependency-injection.vela) example.

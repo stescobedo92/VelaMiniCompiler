@@ -5,6 +5,8 @@ description: Put vela on your PATH from source or a GitHub release.
 
 # Install Vela
 
+With the development compiler, run `vela doctor` to check the SDK, signed catalog and adapters. [Verify the global installation](/overview/support#global).
+
 ## Local developer install (recommended while hacking)
 
 From a clone of this repository:

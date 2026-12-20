@@ -1,46 +1,42 @@
 ---
-title: Preparación para producción
-description: Límites y evidencia de pruebas de la CLI, los módulos, la API de tareas y la publicación de Vela.
-lang: es-MX
+title: "Production readiness"
+description: "Interpret Vela test coverage, check deployment requirements and assess API readiness for a specific environment."
 ---
 
-# Preparación para producción
+# Production readiness
 
-**No hay una certificación de que Vela sea 100 % apto para producción en todos los entornos.** Lo que sí se puede comprobar es que un conjunto concreto de operaciones funciona en una plataforma y con unas entradas determinadas. Usa las siguientes comprobaciones para decidir si ese conjunto cubre tu aplicación.
+**No certification covers every Vela application in production.** The checks below show which operations worked on a specific platform with specific inputs. Use them to decide how much of your application they cover.
 
-## Evidencia de esta revisión
+## Evidence from this review {#evidencia-de-esta-revision}
+Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Release configuration and the [development examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
 
-Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NET 10.0.403, configuración Release y ejemplos del [árbol de desarrollo](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
-
-| Componente | Comprobación realizada | Límite del resultado |
+| Component | Verification | Limits |
 | --- | --- | --- |
-| Suite de la solución | 1 155 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
-| Ejemplos | `check` pasó en 39 archivos y 9 paquetes. El ejemplo negativo `diagnostics.vela` terminó con código 1. | Comprobar un programa no implica ejecutar todos sus caminos. |
-| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y cinco adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
-| Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
-| Inventario | Dos pruebas, incluida la reserva del último artículo y el rechazo de cantidades inválidas. Publicación Native AOT en Windows x64 y ejecución con salida `7`. | Un ejecutable de consola de este ejemplo. |
-| API de tareas | Tres pruebas con JSON, transacciones SQLite, servidor HTTP, lectura de OpenAPI y ciclo CRUD. Ejecución del binario publicado y uso de Swagger UI desde el navegador | Loopback y datos de prueba. Sin prueba de carga sostenida, alta disponibilidad ni acceso público. |
-| Publicación HTTP + SQLite | `win-x64` con modo efectivo `framework-dependent` | Instala el runtime compatible y distribuye el directorio de salida. |
-| PostgreSQL | Compilación del adaptador y pruebas del repositorio | No se ha verificado en esta revisión una transacción de extremo a extremo contra un servidor PostgreSQL real. |
+| Solution | 1,155 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
+| Examples | `check` passed on 39 files and 9 packages. The negative example `diagnostics.vela` exited with code 1. | Static checks cover part of runtime behavior. |
+| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and five adapters | Discovery alone leaves connections and per-platform distribution untested. |
+| Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Editor navigation needs its own tests. |
+| Inventory | Two tests covering the last item and invalid quantities. Windows x64 Native AOT executable printed `7`. | One console application. |
+| Tasks API | Three tests covering JSON, SQLite transactions, HTTP, OpenAPI and CRUD. The published executable ran and the browser displayed indented live Swagger responses. | Loopback and test data. Sustained load, high availability and public access remain untested. |
+| HTTP + SQLite publishing | `win-x64` in effective `framework-dependent` mode | Install the compatible runtime and distribute the output directory. |
+| PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with a temporary table, parameters, typed reads, rollback and commit | One local connection. Pooling, failover and concurrent workloads require further checks. |
 
-### Cómo interpretar el 100 %
+### Understanding 100% coverage {#como-interpretar-el-100}
+`vela test . --coverage` counts **executed statements**. The API reported these results.
 
-`vela test . --coverage` cuenta **sentencias ejecutadas**. En la API de esta revisión se obtuvieron los siguientes valores.
-
-| Archivo | Sentencias ejecutadas | Cobertura |
+| File | Statements executed | Coverage |
 | --- | ---: | ---: |
-| `src/data/repository.vela` | 19 de 19 | 100 % |
-| `src/web/routes.vela` | 62 de 62 | 100 % |
-| `src/main.vela` | 7 de 14 | 50 % |
-| `tests/tasks.vela` | 63 de 63 | 100 % |
-| **Total del informe** | **151 de 158** | **95,6 %** |
-| Código de la aplicación, excluyendo el archivo de pruebas | 88 de 95 | 92,6 % |
+| `src/data/repository.vela` | 19 of 19 | 100% |
+| `src/web/routes.vela` | 62 of 62 | 100% |
+| `src/main.vela` | 7 of 14 | 50% |
+| `tests/tasks.vela` | 63 of 63 | 100% |
+| **Report total** | **151 of 158** | **95.6%** |
+| Application code excluding tests | 88 of 95 | 92.6% |
 
-El ejecutor de pruebas sustituye `main` para controlar el puerto y la conexión. Las siete sentencias de arranque se comprobaron aparte mediante el ejecutable. El informe no mide todas las ramas posibles, combinaciones de entradas, condiciones de carrera ni recuperación tras una caída.
+The runner replaces `main` to control the port and connection. The seven startup statements ran separately in the executable. The report does not measure every branch, combination of inputs, race condition or crash recovery path.
 
-## Repetir las verificaciones
-
-Desde la raíz, con la [CLI de desarrollo](./modulos#preparar-la-cli), ejecuta lo siguiente.
+## Repeat the checks {#repetir-las-verificaciones}
+Run these commands in the repository root with the [development CLI](./modulos#preparar-la-cli).
 
 ~~~powershell
 dotnet build Vela.slnx -c Release
@@ -57,30 +53,27 @@ try {
 }
 ~~~
 
-El proyecto genera `coverage/coverage.json`. Para verificar los paquetes de instalación, consulta las [pruebas de instaladores](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/package-smoke.yml). Comprueba también el [flujo CI](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/ci.yml) de la revisión que estés evaluando. Los resultados de una ejecución local y los de la matriz remota pueden diferir. Conserva el identificador de commit, la plataforma, las versiones de SDK, el informe y el artefacto que hayas probado.
+The project generates `coverage/coverage.json`. Inspect the [installer tests](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/package-smoke.yml) and [CI workflow](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/ci.yml) for the revision you are evaluating. Local and remote results may differ. Keep the commit ID, platform, SDK versions, coverage report and tested artifact.
 
-## Elegir cómo publicar
-
-| Modo | Qué distribuir | Cuándo usarlo |
+## Choose a publishing mode {#elegir-como-publicar}
+| Mode | What to distribute | When to use |
 | --- | --- | --- |
-| `native-aot` | Artefacto nativo y las bibliotecas externas que necesite | CLI y bibliotecas compatibles. Usa un host de compilación admitido y comprueba la cadena de herramientas nativas. |
-| `framework-dependent` | Carpeta publicada y runtime compatible en el destino | API del ejemplo, GUI y otros proyectos con adaptadores |
-| `single-file` | Ejecutable autocontenido y archivos externos de la aplicación | Si necesitas agrupar el runtime en un archivo. Conserva aparte migraciones, configuración y datos. |
+| `native-aot` | Native artifact and any required external libraries | Compatible CLIs and libraries. Check the host and native toolchain. |
+| `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
+| `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-Al solicitar Native AOT en una aplicación con GUI, HTTP, GraphQL, gRPC, SQLite o PostgreSQL, el publicador de Vela selecciona el modo dependiente del framework. La CLI de desarrollo muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+When an application includes GUI, HTTP, GraphQL, gRPC, SQLite or PostgreSQL and requests Native AOT, Vela selects framework-dependent mode. The development CLI reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
-## Antes de exponer una API
-
-| Área | Criterio de aceptación propuesto |
+## Before exposing an API {#antes-de-exponer-una-api}
+| Area | Suggested acceptance criteria |
 | --- | --- |
-| Acceso | Define quién puede leer y cambiar cada recurso. Prueba usuarios sin sesión y usuarios sin permisos. Documentar Bearer en Swagger solo publica metadatos. |
-| Transporte | Configura TLS y el proxy según tu entorno. Limita la exposición de Swagger, los orígenes autorizados y el tamaño, frecuencia y tiempo de las solicitudes. |
-| Datos | Usa parámetros SQL. Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
-| Operación | Mide latencia, errores, saturación y consumo de memoria con la carga prevista. Separa la comprobación de vida de la disponibilidad de la base de datos. Evita registrar credenciales y cuerpos sensibles. |
-| Distribución | Prueba el artefacto en un equipo limpio. Conserva la versión anterior, la configuración y un procedimiento de reversión probado. |
+| Access | Define who can read and change each resource. Test anonymous callers and users without permission. A Bearer description in Swagger only supplies metadata. |
+| Transport | Configure TLS and the proxy for your environment. Limit Swagger exposure, allowed origins, request size, frequency and duration. |
+| Data | Use SQL parameters. Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
+| Operations | Measure latency, errors, saturation and memory under expected load. Separate liveness from database readiness. Keep credentials and sensitive bodies out of logs. |
+| Distribution | Test on a clean machine. Keep the previous version, configuration and a tested rollback procedure. |
 
-Las guías de [seguridad de ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-10.0), [copias de SQLite](https://www.sqlite.org/backup.html) y [seguridad de Vela](/reference/security) permiten profundizar en esos controles.
+Review [ASP.NET Core security](https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-10.0), [SQLite backups](https://www.sqlite.org/backup.html) and [Vela security](/reference/security) for further guidance.
 
-## Qué sigue pendiente
-
-Para comparar Vela con .NET, C++ o Rust en un proyecto concreto, mide el mismo programa en el mismo entorno y con el mismo conjunto de datos. Registra compilación en frío y en caliente, arranque, tamaño distribuido, memoria y latencias bajo carga. Esta revisión no demuestra equivalencia de rendimiento ni garantías de propiedad de memoria. Consulta la [evolución del compilador](./evolucion).
+## Open questions {#que-sigue-pendiente}
+To compare Vela to .NET, C++ or Rust for a specific project, measure the same program in the same environment with identical inputs. Record cold and warm builds, startup, distribution size, memory and latency under load. Performance parity and memory ownership guarantees remain unproven. See the [compiler roadmap](./evolucion).

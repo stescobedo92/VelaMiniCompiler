@@ -5,6 +5,8 @@ description: Compiler phases, colors, and runtime error locations.
 
 # Diagnostics & safety
 
+See the [module access example](/overview/support#modules) for the development compiler’s visibility diagnostics.
+
 The CLI prints color-aware phases by default; use `--quiet` or `--color never`
 when scripting.
 
