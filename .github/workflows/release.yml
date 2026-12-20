@@ -241,7 +241,7 @@ jobs:
           subject-path: ${{ env.DIRECT_ARTIFACT }}
 
       - name: Upload Windows distribution
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-windows-x64
           if-no-files-found: error
@@ -366,7 +366,7 @@ jobs:
           subject-path: ${{ env.DIRECT_ARTIFACT }}
 
       - name: Upload macOS distribution
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos-${{ matrix.architecture }}
           if-no-files-found: error
@@ -522,7 +522,7 @@ jobs:
           subject-path: ${{ env.DIRECT_ARTIFACT }}
 
       - name: Upload Linux distribution
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-linux-x64
           if-no-files-found: error
