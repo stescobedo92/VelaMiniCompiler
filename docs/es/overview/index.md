@@ -8,8 +8,10 @@ lang: es-MX
 
 Vela compila archivos `.vela` a C# y usa el SDK de .NET para producir el ejecutable o la biblioteca. Puedes construir una herramienta de consola, una aplicación de escritorio y un servicio HTTP con el mismo lenguaje. El tipo de aplicación determina qué componentes debes distribuir.
 
+Consulta los [ejemplos de desarrollo](./development) para probar controladores, JSON anidado, SQL tipado, paquetes NuGet, Native AOT con SQLite y el subconjunto LLVM y WebAssembly.
+
 ::: tip Cómo leer esta sección
-La referencia publicada es [Vela 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.5.0). Las [nueve pruebas de extremo a extremo](./support), los [módulos](./modulos) y [la API de tareas](./tareas) describen el compilador en desarrollo. Revisa la [evolución](./evolucion) antes de usar un ejemplo con un instalador anterior.
+La referencia publicada es [Vela 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.5.0). Las [pruebas de extremo a extremo](./support), los [módulos](./modulos) y [la API de tareas](./tareas) describen el compilador en desarrollo. Revisa la [evolución](./evolucion) antes de usar un ejemplo con un instalador anterior.
 :::
 
 ## Estado de la verificación

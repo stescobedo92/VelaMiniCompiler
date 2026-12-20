@@ -39,7 +39,7 @@ the current route and fragment. Import runnable examples with
 - Pushes to `master` or `feat/vela-0.5-features` that touch `docs/` (or a
   manual workflow dispatch) build with `npm run docs:build` and deploy
   `docs/.vitepress/dist` through the official Pages actions.
-- The workflow also rebuilds on changes to the stock, Tasks API and PostgreSQL
+- The workflow also rebuilds on changes to the stock, Tasks API and integration
   examples imported by the Overview.
 - `npm run docs:build` checks internal links, translated page pairs, language
   tags and section anchors in the generated site before deployment.

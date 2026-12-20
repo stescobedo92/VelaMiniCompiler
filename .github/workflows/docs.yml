@@ -7,7 +7,7 @@ on:
       - feat/vela-0.5-features
     paths:
       - 'docs/**'
-      - 'examples/integration/postgres-transactions.vela'
+      - 'examples/integration/**'
       - 'examples/packages/stock/**'
       - 'examples/packages/tasks-api/**'
       - 'examples/packages/vela.workspace.json'

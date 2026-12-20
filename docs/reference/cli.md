@@ -5,6 +5,8 @@ description: vela check, run, test, fmt, build, package, related flags, and edit
 
 # CLI reference
 
+For the compiler on `master`, see the [development examples and their limits](/overview/development#metrics).
+
 ::: info Development branch
 See [Overview](/overview/) for the supported release and [end-to-end checks](/overview/support) for development examples. The development CLI also accepts `vela doctor`,
 `vela workspace <check|test|build> [directory]`, `vela test --watch` and

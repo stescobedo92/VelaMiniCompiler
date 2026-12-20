@@ -86,7 +86,7 @@ Se espera `400`. Para el alta, el cuerpo de error es `{"error":"titulo_invalido"
 
 `json.deserialize<T>` devuelve `Option<T>`. Exige las propiedades del registro y rechaza JSON inválido, valores nulos, tipos incompatibles, propiedades desconocidas y duplicadas. `@required` rechaza también texto vacío o compuesto solo por espacios. `@max_length(120)` mide unidades UTF-16 antes de recortar espacios. `json.serialize` usa los nombres de campo declarados.
 
-El compilador genera metadatos de System.Text.Json para registros no genéricos de campos escalares de texto, booleanos y numéricos. No se admiten aquí registros anidados, campos `Option` ni listas anidadas. La lista del ejemplo usa el JSON de `db.query_params` y declara un esquema OpenAPI de arreglo.
+El compilador genera metadatos de System.Text.Json para registros no genéricos y listas anidadas. El repositorio enlaza parámetros tipados y devuelve `List<Tarea>` desde `db.query_many<Tarea>`. La ruta usa `json.serialize` y declara el mismo tipo en OpenAPI. Consulta el [ejemplo con registros anidados](./development#data).
 
 <<< @/../examples/packages/tasks-api/src/domain/models.vela
 

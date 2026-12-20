@@ -10,39 +10,36 @@ Esta página sigue la evolución desde [v0.5.0](https://github.com/stescobedo92/
 
 ## Cambios disponibles en el código de desarrollo
 
-| Área | Qué cambió | Cómo comprobarlo |
+Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. ✅ indica una prueba reproducible para ese caso concreto. 🟡 identifica un límite del soporte actual. ⬜ marca el criterio que aún debe cumplirse para cerrar el bloque.
+
+| Funcionalidad | Estado comprobado | Límite actual |
 | --- | --- | --- |
-| Archivos | Descubrimiento recursivo de `src/` y `tests/`, análisis aislado por unidad y diagnósticos con ruta y línea originales | [Inventario](./modulos) y [pruebas de paquetes](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Backend.Tests/ProjectTests.cs) |
-| Módulos | Índice semántico previo a la emisión, alias por archivo para módulos locales, ámbitos de funciones, visibilidad y detección de ciclos | Dos módulos pueden declarar una misma función. Una llamada a una función privada desde otro archivo falla. |
-| Tiempo de compilación | Caché de sintaxis en sesiones de vigilancia y búsqueda binaria al mapear posiciones a documentos | `vela test . --watch` y prueba de reutilización con cambio de símbolo |
-| Herramientas | `doctor`, `workspace check`, `workspace test`, `workspace build` y `publish` como alias de `build` | [Dos proyectos con un manifiesto](./modulos#verificar-varios-proyectos) |
-| HTTP | `http.route`, `HttpRequest`, `http.response`, `http.created`, parámetros de ruta y consulta, cabeceras y respuestas sin cuerpo | [API CRUD](./tareas) y [pruebas de rutas](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/RequestRouteTests.cs) |
-| JSON | Metadatos generados para registros planos, lectura estricta, validaciones `@required` y `@max_length` en campos de texto | [Contratos de entrada](./tareas#contratos-de-entrada-y-salida) |
-| OpenAPI | Esquemas de registros y arreglos, estados declarados, ejemplos JSON, parámetros de ruta y consultas enteras desde Swagger UI | `GET /swagger/v1/swagger.json` y [respuesta real con sangría](./support#swagger) en `/swagger` |
-| Datos | `query_one<T>`, `begin`, `commit` y `rollback` en SQLite y PostgreSQL. El cierre libera la transacción pendiente. | [Pruebas ejecutables en ambos motores](./support#transactions) |
-| Distribución | Catálogo firmado y proyectos de los adaptadores incluidos en la preparación del SDK. El publicador informa del modo efectivo. | `vela doctor`, compilación de la API y [revisión de despliegue](./produccion) |
+| Visibilidad | ✅ [Tipos, campos, métodos y módulos](./development#projects) | 🟡 Los nombres de tipos y constantes siguen siendo únicos en toda la compilación. |
+| Compilación incremental | ✅ Caché de sintaxis e invalidación transitiva de funciones sencillas | 🟡 Hay cambios que fuerzan un análisis completo. |
+| Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
+| JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
+| SQL | ✅ Parámetros de registros, una o varias filas, filtros, transacciones y migraciones reversibles | 🟡 El esquema real y el texto SQL se comprueban al ejecutar. |
+| Native AOT | ✅ [SQLite en Windows x64](./development#aot) | 🟡 La API con HTTP necesita el runtime. |
+| C y C++ | ✅ [Cabecera C, objeto nativo y consumidor C++](./development#portable) | 🟡 La nueva ABI portable intercambia enteros de 32 bits. |
+| WebAssembly | ✅ Módulo sin importaciones, 1.000 resultados y dos desbordamientos comprobados en Node.js | 🟡 El destino portable sigue siendo experimental. |
 
 ## Límites de las nuevas interfaces
 
-- **Módulos.** La resolución de nombres por módulo cubre funciones. Los tipos y las constantes siguen compartiendo espacio de nombres. Los miembros de un workspace mantienen sus propios archivos de bloqueo.
-- **HTTP.** Los verbos admitidos en `http.route` son `GET`, `POST`, `PUT`, `PATCH` y `DELETE`. Las rutas aceptan segmentos literales o parámetros obligatorios como `{id}`. Los manejadores de esta interfaz son síncronos. `http.created` exige una ruta local codificada. Las rutas anteriores con retorno `Text` conservan su contrato.
-- **JSON.** Se admiten campos `Text`, `Bool`, `Int`, `UInt`, `Long`, `Float`, `Double` y `Decimal`. La validación del registro ocurre al leerlo. Los errores de validación producen `None`. La construcción directa de un registro no ejecuta un validador general.
-- **Datos.** Los argumentos de consulta siguen siendo `List<Text>` y la forma del resultado se comprueba en ejecución. Usa una consulta acotada que devuelva como máximo una fila. Las transacciones son por conexión, sin anidación. Ejecuta las migraciones antes de abrirlas. Revertir una transacción no desinstala una migración.
-- **Publicación.** La presencia de un adaptador y su compilación no sustituyen una prueba en cada sistema, motor y destino. La [matriz de evidencia](./produccion) identifica las comprobaciones realizadas.
+Las pruebas cubren casos definidos en [el informe de producción](./produccion). Los nombres de versión son objetivos de planificación. Para medir tu programa utiliza `vela bench` y `vela profile` con el [procedimiento de medición](./development#metrics).
 
 ## Plan de trabajo y criterio de cierre
 
-| Objetivo propuesto | Avance y trabajo pendiente | Evidencia necesaria para cerrar |
+| Bloque | Implementación disponible | Para cerrar el bloque |
 | --- | --- | --- |
-| 0.6 · Proyectos | Base multifichero implementada. Faltan ámbitos completos para tipos, visibilidad de miembros, análisis incremental de dependencias y paridad del editor. | Pruebas de navegación y renombrado entre archivos, invalidación transitiva y medición sobre proyectos grandes. |
-| 0.7 · Web | Rutas, respuestas y contratos implementados para el alcance anterior. Quedan controladores declarativos, middleware asíncrono, autenticación JWT, roles, CORS, límites de frecuencia, TLS configurable y WebSockets. | Pruebas de permisos, cancelación, errores, concurrencia, interoperabilidad y carga. |
-| 0.8 · Datos | Primera lectura tipada y transacciones. Pendientes parámetros tipados, consultas de varias filas tipadas, E/S asíncrona según proveedor, migraciones reversibles, constructor de consultas y más motores. | Integración con motores reales, concurrencia, reintentos, reversión y recuperación. |
-| 0.9 · Arquitectura | El índice de módulos separa una parte de la resolución. Queda extraer el resto de la semántica del emisor y definir representaciones intermedias de alto y medio nivel, HIR y MIR. | Pruebas de equivalencia entre ejecución y publicación, y mediciones reproducibles de optimización. |
-| 1.0 · Estabilidad | Faltan una especificación versionada, garantías de compatibilidad, suite de conformidad, auditoría de dependencias integrada, correcciones automáticas, actualización del SDK, perfiles, benchmarks y pruebas paralelas. | Matriz de versiones, regresiones, migraciones y criterios documentados de soporte. |
-| 1.1 · Interoperabilidad | Existe una ABI C limitada. Queda ampliar la interoperabilidad nativa y diseñar consumo de paquetes NuGet desde Vela. | Pruebas con consumidores reales y contratos de propiedad de recursos. |
-| 1.2 · Lenguaje y biblioteca | Pendientes nuevos tipos de bytes, fechas, UUID, vistas de memoria, SIMD, métodos de registros, restricciones genéricas y bibliotecas de streams, compresión, expresiones regulares, CSV, XML y YAML. | Especificación por tipo, casos límite, rendimiento y pruebas multiplataforma. |
-| 1.3 · Destinos | WebAssembly sigue siendo experimental. Queda ampliar la cobertura AOT de adaptadores y verificar los destinos por plataforma. | Ejecutables probados en destino y tamaños y tiempos registrados. |
-| 2.0 · Sistemas | Backend LLVM y un modelo de propiedad y préstamos de memoria siguen en evaluación. | Prototipos, decisiones de semántica y pruebas de seguridad de memoria antes de prometer garantías. |
+| 0.6 · Proyectos | ✅ [Módulos, miembros, editor y caché](./development#projects) | ⬜ Espacios de nombres de tipos, dependencias externas y mediciones con repositorios grandes. |
+| 0.7 · Web | ✅ [Controladores, filtros síncronos y asíncronos, rutas asíncronas, JWT, roles, CORS, límites, TLS y WebSockets](./development#web) | ⬜ Políticas por recurso, rotación de claves y pruebas sostenidas de carga y cancelación. |
+| 0.8 · Datos | ✅ [SQLite, PostgreSQL y DuckDB](./development#data), consultas tipadas y filtros por igualdad. Migraciones reversibles en SQLite y PostgreSQL. | ⬜ Validación SQL contra esquemas, uniones y rangos en el constructor, E/S asíncrona y recuperación concurrente. |
+| 0.9 · Arquitectura | ✅ [HIR tipado, MIR y reducción de constantes](./development#portable) para enteros | ⬜ Separar la semántica del emisor para todo el lenguaje y comparar ambos backends. |
+| 1.0 · Estabilidad | ✅ Gramática del subconjunto portable, pruebas de compatibilidad, auditoría, [perfil y mediciones](./development#metrics) | ⬜ Especificación completa, matriz de compatibilidad entre versiones, perfiles por función y límites de rendimiento en CI. |
+| 1.1 · Interoperabilidad | ✅ [NuGet con versiones exactas](./development#nuget), llamadas estáticas y objetos para C/C++ | ⬜ Fijar dependencias transitivas y ampliar firmas, estructuras y reglas de propiedad en FFI. |
+| 1.2 · Lenguaje | ✅ [UUID, fechas, bytes, SIMD, streams, XML y regex](./development#language), métodos de registro y YAML plano | ⬜ Ampliar formatos, operaciones vectoriales y flujos asíncronos. |
+| 1.3 · Destinos | ✅ [WebAssembly para enteros](./development#portable) y [Native AOT con SQLite](./development#aot) | ⬜ Validar navegador, WASI, más adaptadores y plataformas antes de declarar estabilidad. |
+| 2.0 · Sistemas | ✅ Backend LLVM de enteros y [evaluación de propiedad](./development#ownership) con diagnóstico de recursos cerrados | ⬜ Flujo de control, memoria, préstamos y tiempos de vida verificados entre funciones. |
 
 ## Dónde seguir los cambios
 

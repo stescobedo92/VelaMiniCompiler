@@ -5,7 +5,7 @@ description: "Programas completos para aprender Vela por nivel de dificultad."
 
 # Ejemplos
 
-Para probar el compilador de desarrollo, sigue las [nueve pruebas de extremo a extremo](/es/overview/support).
+Para probar el compilador de desarrollo, sigue las [pruebas de extremo a extremo](/es/overview/support).
 
 Guarda el código de cada tutorial o crea el proyecto con `vela new`. Usa `vela run` para ejecutarlo. Para trabajar con varios archivos, prueba el [inventario](/es/overview/modulos) y la [API de tareas](/es/overview/tareas) de la rama de desarrollo.
 

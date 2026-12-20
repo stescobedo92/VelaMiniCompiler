@@ -5,6 +5,8 @@ description: "Consulta los módulos integrados y sus adaptadores."
 
 # Módulos principales
 
+Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#language).
+
 | Módulo | Función |
 | --- | --- |
 | `vela.core` | Operaciones básicas del lenguaje y runtime predeterminado |

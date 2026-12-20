@@ -5,6 +5,8 @@ description: "Registra rutas en Kestrel y consume servicios con el cliente HTTP.
 
 # API REST
 
+Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#web).
+
 `vela.core.http` inicia Kestrel y asigna rutas a funciones de Vela. Los manejadores clásicos devuelven el cuerpo como texto, normalmente JSON.
 
 ```vela

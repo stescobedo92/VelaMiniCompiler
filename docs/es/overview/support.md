@@ -1,6 +1,6 @@
 ---
 title: Pruebas de extremo a extremo
-description: Reproduce nueve flujos de Vela con el inventario, la API de tareas y una prueba de integración en PostgreSQL.
+description: Reproduce los flujos de Vela con el inventario, la API de tareas y una prueba de integración en PostgreSQL.
 ---
 
 # Pruebas de extremo a extremo
@@ -13,11 +13,16 @@ Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó 
 | ✅ `public`, `private` e `internal` | [Comprobar accesos permitidos y rechazados](#modules) entre archivos y paquetes. |
 | ✅ Workspaces | [Comprobar dos miembros y ejecutar sus pruebas](#cli) con un manifiesto de workspace compartido. |
 | ✅ HTTP con parámetros y códigos de estado | [Crear, listar, actualizar y eliminar tareas](./tareas). Comprobar `Location`, `201`, `204`, `400` y `404`. |
-| ✅ Serialización JSON tipada | [Leer y validar registros planos](./tareas#contratos-de-entrada-y-salida). Rechazar campos ausentes, duplicados o desconocidos. |
+| ✅ Serialización JSON tipada | [Leer y validar registros](./tareas#contratos-de-entrada-y-salida). Rechazar campos ausentes, duplicados o desconocidos. |
 | ✅ Swagger con esquemas y parámetros | [Ejecutar una petición](#swagger) con parámetros de ruta o consulta y leer la respuesta con sangría. |
 | ✅ Transacciones SQLite y PostgreSQL | [Revertir una inserción y confirmar otra](#transactions) en ambos motores. |
 | ✅ `doctor`, `publish` y `test --watch` | [Comprobar el SDK, ejecutar un binario nativo y repetir pruebas al guardar](#cli). |
 | ✅ Instalación global actualizada | [Localizar la CLI fuera del repositorio](#global) y verificar el runtime y sus adaptadores. |
+| ✅ Miembros y editor | [Métodos privados y renombrado entre archivos](./development#projects). |
+| ✅ Controladores HTTP | [Ruta, filtro, salud y pruebas de transporte](./development#web). |
+| ✅ JSON y SQL | [Registros anidados, varias filas, parámetros y migración inversa](./development#data). |
+| ✅ Tipos y bibliotecas | [Fechas, UUID, bytes, SIMD, XML, regex](./development#language), [YAML y DuckDB](./development#data) y [NuGet](./development#nuget). |
+| ✅ Destinos probados | [SQLite con Native AOT](./development#aot) y [enteros de 32 bits con C++ y WebAssembly](./development#portable). |
 
 ## Verificar la instalación global {#global}
 
@@ -28,7 +33,7 @@ Después de la [instalación](/es/getting-started/install), abre una ventana nue
 vela.exe doctor
 ~~~
 
-En la instalación de desarrollo de Windows, `vela.exe` está en `%LOCALAPPDATA%\Vela\bin`. El diagnóstico muestra el SDK, el catálogo firmado, el runtime y los adaptadores de HTTP, interfaz gráfica, gRPC, SQLite y PostgreSQL. En los pasos siguientes, `dotnet $vela` selecciona la compilación que acabas de preparar.
+En la instalación de desarrollo de Windows, `vela.exe` está en `%LOCALAPPDATA%\Vela\bin`. El diagnóstico muestra el SDK, el catálogo firmado, el runtime y los adaptadores de HTTP, interfaz gráfica, gRPC, SQLite, PostgreSQL, DuckDB y YAML. En los pasos siguientes, `dotnet $vela` selecciona la compilación que acabas de preparar.
 
 ## Comprobar el acceso entre módulos {#modules}
 
@@ -98,8 +103,8 @@ La prueba con PostgreSQL 17.12 envía un valor con apóstrofo como parámetro, l
 
 ## Trabajo pendiente {#next}
 
-- ⬜ Completar la visibilidad de tipos y miembros, el análisis incremental de dependencias y la navegación entre archivos en el editor.
-- ⬜ Incorporar middleware asíncrono, identidad, autorización por recurso y controles de tráfico de la API.
-- ⬜ Añadir consultas tipadas de varias filas, migraciones reversibles y pruebas de concurrencia y recuperación.
+- 🟡 Ampliar el análisis incremental y los espacios de nombres de tipos. [Ver editor y caché](./development#projects).
+- 🟡 Verificar límites con carga sostenida y autorización por recurso. [Probar políticas HTTP](./development#web).
+- 🟡 Comprobar esquemas SQL antes de ejecutar y cubrir recuperación ante fallos. [Probar varios motores](./development#data).
 
 Consulta la [evolución del compilador](./evolucion) y las [pruebas para producción](./produccion) antes de elegir un destino de despliegue.

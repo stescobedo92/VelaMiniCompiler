@@ -54,7 +54,7 @@ dotnet $vela test examples/packages/stock
 dotnet $vela test examples/packages/stock --watch
 ~~~
 
-The last command repeats the tests on save. Press `Ctrl+C` to stop. The compiler reuses syntax for files with unchanged text and offsets. It checks references and types on each run.
+The last command repeats tests on save. Press `Ctrl+C` to exit. Review [cache reuse and rename scope](./development#projects) and the example of member visibility.
 
 ## File discovery {#como-se-resuelven-los-archivos}
 | Input | Compilation units |

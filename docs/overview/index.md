@@ -7,6 +7,8 @@ description: "What Vela can build, what ships in the current release, and how to
 
 Vela compiles `.vela` files to C# and uses the .NET SDK to produce executables and libraries. The same language can drive a command-line tool, a desktop application or an HTTP service. Each application needs a different set of components at deployment.
 
+Run the [development examples](./development) for controllers, nested JSON, typed SQL, NuGet, Native AOT with SQLite and the LLVM and WebAssembly subset.
+
 ::: tip Choose the right compiler
 The published reference is [Vela 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.5.0). The [end-to-end checks](./support), [module tutorial](./modulos) and [Tasks API](./tareas) use the development compiler. Check the [roadmap](./evolucion) before running them with an older installer.
 :::
@@ -46,4 +48,4 @@ A successful build checks part of the program's contract. Production readiness a
 1. [Install Vela](/getting-started/install) and [run a program](/getting-started/first-program) with the published release.
 2. Use the [inventory project](./modulos) to separate business rules from tests.
 3. Follow the [Tasks API](./tareas) from dependency registration through HTTP requests and persistence.
-4. Repeat the [nine end-to-end checks](./support) and review the [production checklist](./produccion) and [known limits](./evolucion).
+4. Repeat the [end-to-end checks](./support) and review the [production checklist](./produccion) and [known limits](./evolucion).

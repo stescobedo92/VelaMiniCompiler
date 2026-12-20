@@ -5,6 +5,8 @@ description: Opt-in vela.core.* surfaces and the runtime adapter each import pul
 
 # Core modules
 
+For the compiler on `master`, see the [development examples and their limits](/overview/development#language).
+
 | Module | Purpose |
 | --- | --- |
 | `vela.core` | Built-in language operations and the small default runtime |

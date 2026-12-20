@@ -82,7 +82,7 @@ Expect `400`. For creation, the error body is `{"error":"titulo_invalido"}`. Ove
 ### Input and output records {#contratos-de-entrada-y-salida}
 `json.deserialize<T>` returns `Option<T>`. It requires the record's fields and rejects malformed JSON, nulls, incompatible types, unknown properties and duplicate keys. `@required` also rejects empty or whitespace-only text. `@max_length(120)` counts UTF-16 code units before trimming. `json.serialize` uses the declared field names.
 
-The compiler generates System.Text.Json metadata for non-generic records with scalar text, Boolean and numeric fields. Nested records, `Option` fields and nested lists are outside this subset. The list endpoint uses JSON from `db.query_params` and declares an OpenAPI array schema.
+The compiler generates System.Text.Json metadata for non-generic records and nested lists. The repository binds typed parameters and returns `List<Tarea>` from `db.query_many<Tarea>`. The route calls `json.serialize` and declares the same type in OpenAPI. See the [nested record example](./development#data).
 
 <<< @/../examples/packages/tasks-api/src/domain/models.vela
 

@@ -5,6 +5,8 @@ description: "Usa SQLite o PostgreSQL, vincula parámetros y prueba las transacc
 
 # Bases de datos
 
+Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#data).
+
 Cada base de datos se activa mediante un módulo opcional con su propio adaptador.
 
 ## SQLite

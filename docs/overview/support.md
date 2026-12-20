@@ -1,6 +1,6 @@
 ---
 title: End-to-end checks
-description: Reproduce the nine supported Vela workflows with the stock CLI, the Tasks API and a PostgreSQL integration test.
+description: Reproduce the supported Vela workflows with the stock CLI, the Tasks API and a PostgreSQL integration test.
 ---
 
 # End-to-end checks
@@ -13,11 +13,16 @@ Each check below has an expected result and a way to repeat it. These results co
 | ✅ `public`, `private` and `internal` | [Check allowed calls and rejected access](#modules) at file and package boundaries. |
 | ✅ Workspaces | [Check and test two members](#cli) using a shared workspace manifest. |
 | ✅ HTTP parameters and status codes | [Create, list, update and delete tasks](./tareas). Check `Location`, `201`, `204`, `400` and `404`. |
-| ✅ Typed JSON | [Read and validate flat records](./tareas#contratos-de-entrada-y-salida). Reject missing, duplicated or unknown fields. |
+| ✅ Typed JSON | [Read and validate records](./tareas#contratos-de-entrada-y-salida). Reject missing, duplicated or unknown fields. |
 | ✅ Swagger schemas and parameters | [Execute a request](#swagger) with a path or query parameter and inspect the indented response. |
 | ✅ SQLite and PostgreSQL transactions | [Roll back an insert and commit another](#transactions) on each engine. |
 | ✅ `doctor`, `publish` and `test --watch` | [Check the SDK, run a native executable and retest on save](#cli). |
 | ✅ Updated global installation | [Locate the CLI outside the checkout](#global) and verify its runtime and adapters. |
+| ✅ Members and editor | [Private methods and cross-file rename](./development#projects). |
+| ✅ HTTP controllers | [Route, filter, health and transport checks](./development#web). |
+| ✅ JSON and SQL | [Nested records, multiple rows, typed parameters and inverse migrations](./development#data). |
+| ✅ Types and libraries | [Dates, UUID, bytes, SIMD, XML, regex](./development#language), [YAML and DuckDB](./development#data) and [NuGet](./development#nuget). |
+| ✅ Verified targets | [SQLite with Native AOT](./development#aot) and [32-bit integers with C++ and WebAssembly](./development#portable). |
 
 ## Verify the global installation {#global}
 
@@ -28,7 +33,7 @@ After [installation](/getting-started/install), open a fresh PowerShell window o
 vela.exe doctor
 ~~~
 
-On the Windows development installation, `vela.exe` resolves under `%LOCALAPPDATA%\Vela\bin`. The diagnostic output lists the SDK, signed catalog, runtime and adapters for HTTP, UI, gRPC, SQLite and PostgreSQL. Run the following examples with `dotnet $vela` to select the build you just made.
+On the Windows development installation, `vela.exe` resolves under `%LOCALAPPDATA%\Vela\bin`. The diagnostic output lists the SDK, signed catalog, runtime and adapters for HTTP, UI, gRPC, SQLite, PostgreSQL, DuckDB and YAML. Run the following examples with `dotnet $vela` to select the build you just made.
 
 ## Test module boundaries {#modules}
 
@@ -98,8 +103,8 @@ The PostgreSQL 17.12 test binds a value containing an apostrophe, reads it as a 
 
 ## Remaining work {#next}
 
-- ⬜ Complete type and member visibility, incremental dependency checking and cross-file editor navigation.
-- ⬜ Add asynchronous middleware, identity, per-resource authorization and API traffic controls.
-- ⬜ Add typed multi-row queries, reversible migrations and concurrency and recovery tests.
+- 🟡 Extend incremental analysis and type namespaces. [Check editor and cache behavior](./development#projects).
+- 🟡 Verify limits under sustained load and resource-specific authorization. [Run the HTTP policies](./development#web).
+- 🟡 Check database schemas before execution and exercise recovery. [Test multiple engines](./development#data).
 
 Review the [roadmap](./evolucion) and [production evidence](./produccion) before choosing a deployment target.

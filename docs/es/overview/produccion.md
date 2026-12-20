@@ -14,14 +14,17 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 
 | Componente | Comprobación realizada | Límite del resultado |
 | --- | --- | --- |
-| Suite de la solución | 1 155 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
-| Ejemplos | `check` pasó en 39 archivos y 9 paquetes. El ejemplo negativo `diagnostics.vela` terminó con código 1. | Comprobar un programa no implica ejecutar todos sus caminos. |
-| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y cinco adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
+| Suite de la solución | 1 197 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
+| Ejemplos | Ocho pruebas de desarrollo y cinco del workspace. PostgreSQL se prueba aparte. | [Reproducir los ejemplos](./development) con el compilador de la misma revisión. |
+| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y siete adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
 | Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
 | Inventario | Dos pruebas, incluida la reserva del último artículo y el rechazo de cantidades inválidas. Publicación Native AOT en Windows x64 y ejecución con salida `7`. | Un ejecutable de consola de este ejemplo. |
 | API de tareas | Tres pruebas con JSON, transacciones SQLite, servidor HTTP, lectura de OpenAPI y ciclo CRUD. Ejecución del binario publicado y comprobación de la respuesta real con sangría en Swagger UI desde el navegador | Loopback y datos de prueba. Sin prueba de carga sostenida, alta disponibilidad ni acceso público. |
 | Publicación HTTP + SQLite | `win-x64` con modo efectivo `framework-dependent` | Instala el runtime compatible y distribuye el directorio de salida. |
-| PostgreSQL | [Prueba de integración en PostgreSQL 17.12](./support#transactions) con tabla temporal, parámetros, lectura tipada, reversión y confirmación | Una conexión local. Quedan por comprobar el pool, la conmutación por error y las cargas concurrentes. |
+| SQLite y Native AOT | [Ejecutable de Windows x64](./development#aot) con registros anidados y migraciones reversibles | El paquete de 5,21 MiB supera el objetivo de 3 MiB. La API HTTP ocupa 3,62 MiB y requiere el framework. |
+| Editor | Definiciones, referencias y renombrado entre archivos con cambios sin guardar | Los símbolos homónimos de otros módulos conservan su nombre en la prueba. |
+| Autorización | Controlador compilado en Vela con JWT. Sin token devolvió 401, con rol de lectura 403 y con rol de administración 200. | Emisor y claves temporales en la máquina de prueba. |
+| PostgreSQL | [Prueba de integración en PostgreSQL 17.12](./support#transactions) con tablas temporales, parámetros tipados, varias filas, reversión, confirmación y migraciones inversas | Una conexión local. Quedan por comprobar el pool, la conmutación por error y las cargas concurrentes. |
 
 ### Cómo interpretar el 100 %
 
@@ -32,8 +35,8 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 | `src/data/repository.vela` | 19 de 19 | 100 % |
 | `src/web/routes.vela` | 62 de 62 | 100 % |
 | `src/main.vela` | 7 de 14 | 50 % |
-| `tests/tasks.vela` | 63 de 63 | 100 % |
-| **Total del informe** | **151 de 158** | **95,6 %** |
+| `tests/tasks.vela` | 67 de 67 | 100 % |
+| **Total del informe** | **155 de 162** | **95,7 %** |
 | Código de la aplicación, excluyendo el archivo de pruebas | 88 de 95 | 92,6 % |
 
 El ejecutor de pruebas sustituye `main` para controlar el puerto y la conexión. Las siete sentencias de arranque se comprobaron aparte mediante el ejecutable. El informe no mide todas las ramas posibles, combinaciones de entradas, condiciones de carrera ni recuperación tras una caída.
@@ -67,7 +70,7 @@ El proyecto genera `coverage/coverage.json`. Para verificar los paquetes de inst
 | `framework-dependent` | Carpeta publicada y runtime compatible en el destino | API del ejemplo, GUI y otros proyectos con adaptadores |
 | `single-file` | Ejecutable autocontenido y archivos externos de la aplicación | Si necesitas agrupar el runtime en un archivo. Conserva aparte migraciones, configuración y datos. |
 
-Al solicitar Native AOT en una aplicación con GUI, HTTP, GraphQL, gRPC, SQLite o PostgreSQL, el publicador de Vela selecciona el modo dependiente del framework. La CLI de desarrollo muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/es/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+Al solicitar Native AOT en una aplicación con GUI, HTTP, GraphQL, gRPC, PostgreSQL, DuckDB, YAML o NuGet, el publicador de Vela selecciona el modo dependiente del framework. La CLI de desarrollo muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/es/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Antes de exponer una API
 

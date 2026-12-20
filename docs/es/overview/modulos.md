@@ -61,7 +61,7 @@ dotnet $vela test examples/packages/stock
 dotnet $vela test examples/packages/stock --watch
 ~~~
 
-El último comando repite las pruebas al guardar. Pulsa `Ctrl+C` para salir. Se reutiliza el análisis sintáctico de archivos cuyo texto y desplazamiento permanecen iguales. Las referencias y los tipos se comprueban de nuevo en cada ejecución.
+El último comando repite las pruebas al guardar. Pulsa `Ctrl+C` para salir. Consulta el [alcance de la caché y el renombrado](./development#projects) y el ejemplo de visibilidad de miembros.
 
 ## Cómo se resuelven los archivos
 

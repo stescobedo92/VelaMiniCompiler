@@ -5,6 +5,8 @@ description: "Consulta los comandos, opciones, códigos de salida, registros y h
 
 # Referencia de la CLI
 
+Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#metrics).
+
 ::: info Rama de desarrollo
 El [panorama general](/es/overview/) distingue los comandos publicados de los nuevos. En desarrollo se añaden `vela doctor`, `vela workspace <check|test|build> [directorio]`, `vela test --watch` y `vela publish` con las opciones de `build`. Consulta las [pruebas reproducibles](/es/overview/support).
 :::

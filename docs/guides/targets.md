@@ -13,11 +13,7 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 | Single file | `--mode single-file` | Self-contained single-file executable |
 | Framework-dependent | `--mode framework-dependent` | Requires the .NET runtime |
 
-When a program imports the GUI, HTTP, gRPC, SQLite or PostgreSQL adapter, a
-Native AOT request for that application falls back to framework-dependent
-publishing. GraphQL also activates the HTTP adapter. A platform-specific
-executable name alone does not establish that the artifact is self-contained.
-See [the deployment checklist](/overview/produccion).
+The development CLI supports [Native AOT with SQLite](/overview/development#aot). GUI, HTTP, GraphQL, gRPC, PostgreSQL, DuckDB, YAML and NuGet bindings select framework-dependent mode when AOT is requested. Review the effective mode and [deployment checklist](/overview/produccion). The experimental [portable command](/overview/development#portable) emits LLVM, native objects and WebAssembly for integer functions.
 
 ## Runtime identifiers and aliases
 

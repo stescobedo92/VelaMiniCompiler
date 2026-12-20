@@ -5,6 +5,8 @@ description: SQLite and PostgreSQL adapters for Vela programs.
 
 # Databases
 
+For the compiler on `master`, see the [development examples and their limits](/overview/development#data).
+
 The development compiler adds `db.query_one<T>` for a single typed row and `begin`, `commit` and `rollback` for transactions. [Run the SQLite and PostgreSQL examples](/overview/support#transactions).
 
 Vela exposes databases as opt-in core modules with isolated runtimes.

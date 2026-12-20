@@ -5,6 +5,8 @@ description: "Genera bibliotecas compartidas con manifiesto JSON y cabeceras C11
 
 # Interoperabilidad nativa (FFI/ABI)
 
+Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#portable).
+
 Los paquetes `library` exportan funciones `public ffi fn` mediante una ABI versionada. `VelaAbiHeaderWriter` genera cabeceras C11 que acompañan a la biblioteca y al manifiesto.
 
 ```vela

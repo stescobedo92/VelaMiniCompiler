@@ -12,14 +12,17 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 
 | Component | Verification | Limits |
 | --- | --- | --- |
-| Solution | 1,155 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
-| Examples | `check` passed on 39 files and 9 packages. The negative example `diagnostics.vela` exited with code 1. | Static checks cover part of runtime behavior. |
-| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and five adapters | Discovery alone leaves connections and per-platform distribution untested. |
-| Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Editor navigation needs its own tests. |
+| Solution | 1,197 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
+| Examples | Eight development tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
+| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and seven adapters | Discovery alone leaves connections and per-platform distribution untested. |
+| Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Type names must still be unique within a compilation. |
 | Inventory | Two tests covering the last item and invalid quantities. Windows x64 Native AOT executable printed `7`. | One console application. |
 | Tasks API | Three tests covering JSON, SQLite transactions, HTTP, OpenAPI and CRUD. The published executable ran and the browser displayed indented live Swagger responses. | Loopback and test data. Sustained load, high availability and public access remain untested. |
 | HTTP + SQLite publishing | `win-x64` in effective `framework-dependent` mode | Install the compatible runtime and distribute the output directory. |
-| PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with a temporary table, parameters, typed reads, rollback and commit | One local connection. Pooling, failover and concurrent workloads require further checks. |
+| SQLite and Native AOT | [Windows x64 binary](./development#aot) with nested records and reversible migrations | The 5.21 MiB bundle exceeds the 3 MiB target. The 3.62 MiB HTTP API requires the framework. |
+| Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
+| Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
+| PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
 
 ### Understanding 100% coverage {#como-interpretar-el-100}
 `vela test . --coverage` counts **executed statements**. The API reported these results.
@@ -29,8 +32,8 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | `src/data/repository.vela` | 19 of 19 | 100% |
 | `src/web/routes.vela` | 62 of 62 | 100% |
 | `src/main.vela` | 7 of 14 | 50% |
-| `tests/tasks.vela` | 63 of 63 | 100% |
-| **Report total** | **151 of 158** | **95.6%** |
+| `tests/tasks.vela` | 67 of 67 | 100% |
+| **Report total** | **155 of 162** | **95.7%** |
 | Application code excluding tests | 88 of 95 | 92.6% |
 
 The runner replaces `main` to control the port and connection. The seven startup statements ran separately in the executable. The report does not measure every branch, combination of inputs, race condition or crash recovery path.
@@ -62,7 +65,7 @@ The project generates `coverage/coverage.json`. Inspect the [installer tests](ht
 | `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
 | `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-When an application includes GUI, HTTP, GraphQL, gRPC, SQLite or PostgreSQL and requests Native AOT, Vela selects framework-dependent mode. The development CLI reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+When an application includes GUI, HTTP, GraphQL, gRPC, PostgreSQL, DuckDB, YAML or NuGet and requests Native AOT, Vela selects framework-dependent mode. The development CLI reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Before exposing an API {#antes-de-exponer-una-api}
 | Area | Suggested acceptance criteria |

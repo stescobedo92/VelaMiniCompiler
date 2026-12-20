@@ -5,6 +5,8 @@ description: Export Vela functions as a native shared library and call them from
 
 # Native interop (FFI/ABI)
 
+For the compiler on `master`, see the [development examples and their limits](/overview/development#portable).
+
 A `library` package exports `public ffi fn` functions through a small,
 versioned ABI with generated C11 headers (`VelaAbiHeaderWriter`) and a JSON
 manifest next to the shared library.
