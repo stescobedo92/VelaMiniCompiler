@@ -27,14 +27,49 @@ Shipped std packages:
 Hosted REST/GraphQL/gRPC use **core modules** (`vela.core.http`, …), not the
 plaintext client package.
 
+## Registry dependencies
+
+A dependency can also come from a `.vlpkg` source-library registry (a file
+directory or the self-hosted registry server) instead of a local path:
+
+```toml
+[dependencies]
+acme.math = { version = "^1.0.0", source = "https://registry.example/" }
+```
+
+Manage those declarations without editing the manifest by hand:
+
+```powershell
+vela package search math --source https://registry.example/
+vela package add acme.math@^1.0.0 . --source https://registry.example/
+vela package outdated .
+vela package update .
+vela package update acme.math --version ^2.0.0
+vela package remove acme.math .
+```
+
+`add` restores the package into the local cache (`~/.vela/cache`, or
+`VELA_CACHE_DIR`) and rewrites `vela.lock`; builds resolve registry
+dependencies from that cache and refuse copies that were not verified against
+the declared HTTP(S) source. Discovery (`search`) never influences which
+version a restore trusts: signed targets metadata still chooses it.
+
+Functions exported by a source package are prefixed with the package's last
+name segment: package `acme.math` declares `fn math_answer(...)` and consumers
+call it as `math.answer(...)` through their include alias.
+
 ## Signed registries
 
 Package restores verify TUF (The Update Framework) metadata that a registry
 publishes under `tuf/` (`root.json` and `targets.json`). The first successful
 restore from a registry pins its root in `~/.vela/trust`; `VELA_TRUST_DIR`
 moves that directory and `VELA_TUF_ROOT` pins an explicit `root.json` for every
-source. HTTP(S) registries without TUF metadata are rejected unless
-`VELA_ALLOW_UNSIGNED=1` is set and no root is pinned for them.
+source. First trust is never established over plain HTTP (loopback aside)
+unless `VELA_ALLOW_INSECURE_TOFU=1` accepts that risk explicitly. HTTP(S)
+registries without TUF metadata are rejected unless
+`VELA_ALLOW_UNSIGNED=1` is set and no root is pinned for them; copies restored
+that way record their unsigned provenance and are only consumed again under
+the same opt-in.
 
 - **Version selection.** On a signed HTTP registry the version comes from the
   verified targets metadata: the highest `<name>/<version>/package.vlpkg` target

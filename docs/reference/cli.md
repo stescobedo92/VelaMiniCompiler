@@ -14,10 +14,18 @@ vela doc [file|directory] [--output directory | file.md]
 vela build <file|package> [--output dir] [--target rid] [--mode native-aot|single-file|framework-dependent]
 vela targets
 vela clean
+vela new <console|api|library|gui|package> <name> [--output dir]
+vela watch [file|package] [--test]
 vela package pack [package-directory] [--version semver] [--output dir]
 vela package login [--source url] [--api-key key]
 vela package push <archive.vpkg> [--source url] [--api-key key]
 vela package logout [--source url]
+vela package restore <name> [--version range] [--source url]
+vela package search [query] [--source url]
+vela package add <name>[@range] [package-directory] [--source url]
+vela package remove <name> [package-directory]
+vela package update [package-directory] | <name> --version range [--source url]
+vela package outdated [package-directory] [--source url]
 ```
 
 Common flags: `--color auto|always|never`, verbosity / `--quiet`.
@@ -41,6 +49,18 @@ targets require the experimental .NET workload and `VELA_WASM_EXPERIMENTAL=1`.
 
 `--check` is accepted only by `fmt`, while `--filter` and `--coverage` are
 accepted only by `test`; any other command reports `VEL9000`.
+
+## Scaffolding and watch
+
+`vela new <template> <name>` creates a dependency-free starter project
+(`console`, `api`, `library`, `gui`, or `package`) with `vela.toml`, a source
+file under `src/`, a README, and a `.gitignore`; `--output` chooses the parent
+directory and non-empty targets are rejected.
+
+`vela watch [file|package]` runs `check` once, then re-runs it after `.vela`
+or `vela.toml` changes (debounced, ignoring `bin/`, `obj/`, `.vela/`,
+artifacts, and lockfile rewrites). `vela watch --test` re-runs the test suite
+instead. Ctrl+C stops the watcher with exit code 130.
 
 ## Tests
 
@@ -134,6 +154,31 @@ the command with exit code 1.
 
 The default source is `https://packages.vela.dev/v3/index.json`.
 
+## Source-library registries
+
+Separate from the `.vpkg` gallery flow, `.vlpkg` source-library registries
+(file directories or the self-hosted registry server) support discovery and
+manifest management:
+
+- **search** queries the registry's `/search` endpoint (or scans a file
+  registry) and lists each package with its newest version and every
+  published version. Results are discovery metadata only.
+- **add** restores the newest version satisfying the range into the local
+  cache (verified when the registry serves TUF metadata), writes a
+  `name = { version = "...", source = "..." }` entry into `vela.toml`, and
+  rewrites `vela.lock` (schema v2 records registry entries portably).
+  `VELA_CACHE_DIR` overrides the cache root.
+- **remove** deletes the declaration and rewrites the lock; the cache copy
+  stays for other projects.
+- **update** restores the newest version allowed by each declared range (or
+  one dependency with `--version` to move it to a new range).
+- **outdated** compares declared ranges, the cached copy, the newest allowed
+  version, and the newest published version.
+
+Publishing to the self-hosted registry requires its `Registry:ApiKey`
+configuration and published versions are immutable; credentials are
+DPAPI-encrypted on Windows and pushes require HTTPS outside loopback.
+
 ## Editor support
 
 `vela-lsp` is a Language Server Protocol server for Vela. The installers, the
@@ -167,5 +212,8 @@ navigation keep using its last successful analysis.
 `vela-dap --stdio` is a Debug Adapter Protocol server. Its launch configuration
 takes `program` (a `.vela` file or package directory), optional `args`, `cwd`,
 `stopOnEntry`, and `velaPath`; it launches through `vela run` with statement
-hooks and provides breakpoints, continue/step, pause, stack trace, and output
-events. This first version does not inspect variables and rejects evaluation.
+hooks and provides breakpoints, continue/step, pause, and stack traces. While
+stopped it serves a bounded snapshot of the visible variables (collections,
+tuples, records, `Option`/`Result`) and read-only evaluation of literals and
+variable paths such as `user.scores[1]`; calls and operators are never
+executed. See the [debugging guide](/guides/debugging).

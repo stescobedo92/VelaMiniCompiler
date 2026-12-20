@@ -7,9 +7,9 @@ The repository includes four GitHub Actions workflows:
 - `Continuous Integration` builds and tests Windows, Linux, and macOS for every
   pull request and push to the primary branches (including UI/HTTP/gRPC adapter
   tests and API examples).
-- `Documentation` validates the Mintlify site (`docs/docs.json`) and deploys a
-  GitHub Pages portal. Preview the full site locally with `npx mint@latest dev`
-  inside `docs/`.
+- `Deploy docs` builds the VitePress site (`docs/`, `npm run docs:build`) and
+  deploys it to GitHub Pages. Preview locally with `npm run docs:dev` inside
+  `docs/`.
 - `Package smoke tests` builds and exercises unsigned installers on every
   supported platform.
 - `Release compiler` produces Native AOT compiler binaries and installation

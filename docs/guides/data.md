@@ -16,12 +16,20 @@ fn main() -> Void {
     let database = db.open("app.db");
     defer db.close(database);
     db.migrate(database, "migrations");
-    db.execute(database, "insert into items(name) values ('vela');");
-    print(db.query(database, "select * from items;"));
+    db.execute_params(database, "insert into items(name) values ($1);", ["vela"]);
+    print(db.query_params(database, "select * from items where name = $1;", ["vela"]));
 }
 ```
 
 `db.migrate` applies `*.sql` files in sorted file-name order and records them in `_vela_migrations`.
+
+::: tip Prefer bound parameters
+`execute_params` and `query_params` bind each `List<Text>` value to the
+`$1…$n` placeholders through the database driver, so untrusted input is data,
+never SQL text. Keep plain `execute`/`query` for fixed DDL and migrations,
+and see the [SQLite notes example](/examples/sqlite-notes) for an injection
+payload that round-trips as a stored string.
+:::
 
 ## PostgreSQL
 

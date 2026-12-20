@@ -1,0 +1,58 @@
+---
+title: REST APIs
+description: Host JSON HTTP APIs with vela.core.http.
+---
+
+# REST APIs
+
+`vela.core.http` starts a Kestrel server and maps routes to Vela lambdas.
+Handlers return response body text (typically JSON).
+
+```vela
+include vela.core.http as http;
+include vela.core.console as console;
+
+fn main() -> Int {
+    let server = http.create_server("127.0.0.1", 0);
+    http.get(server, "/health", fn() -> Text {
+        return "{\"ok\":true}";
+    });
+    http.post(server, "/echo", fn(body: Text) -> Text {
+        return body;
+    });
+    let port = http.start(server);
+    console.write_line(http.client_get("127.0.0.1", port, "/health"));
+    http.stop(server);
+    return 0;
+}
+```
+
+## API surface
+
+| Call | Role |
+| --- | --- |
+| `create_server(host, port)` | Port `0` = ephemeral |
+| `get` / `post` / `put` / `delete` | Register routes |
+| `get_with_headers` / `post_with_headers` / … | Routes whose handler also receives request headers (for authentication) |
+| `start` / `run` / `stop` | Lifecycle |
+| `client_get` / `client_post` | Loopback helpers |
+| `request_send` / `request_get_detailed` / `request_post_detailed` | Full client returning status, body, headers, and final URL |
+| `request_stream` / `stream_read` / `stream_close` | Chunked response reading with a per-read timeout |
+| `set_max_body` | Body size limit (oversized bodies answer 413) |
+
+Importing this module sets `RequiresHttp` and references `Vela.Http.Runtime`.
+Handler failures answer a generic `{"error":"internal_error"}` instead of
+leaking exception messages.
+
+## Client safety defaults
+
+Redirects are followed manually so credential headers (`Authorization`,
+cookies, API keys) are dropped when a redirect crosses origins or downgrades
+HTTPS to HTTP. Buffered responses are capped at 32 MiB; stream larger bodies
+with `request_stream`. The [REST example](/examples/rest-api) shows an
+authorized route built with `post_with_headers`.
+
+::: warning
+OpenAPI generation and middleware chains are not part of the current surface.
+The Kestrel host terminates plain HTTP; put TLS in front of it for production.
+:::

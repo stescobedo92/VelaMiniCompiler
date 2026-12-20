@@ -1,0 +1,51 @@
+---
+title: Security model
+description: Authenticated publishing, signed restores, credential storage, and the HTTP/SQL/debug safety defaults.
+---
+
+# Security model
+
+This page summarizes the security defaults that ship in the toolchain. The
+full audit trail lives in the repository report
+(`security_best_practices_report.md`), including the remediation record for
+findings SEC-01 through SEC-12.
+
+## Registries and packages
+
+- **Authenticated, immutable publishing.** The self-hosted registry rejects
+  publishes without a valid `X-Vela-ApiKey` (compared in constant time) and
+  answers 503 when no key is configured at all. Published versions cannot be
+  overwritten (409) unless an operator explicitly allows it, uploads are
+  capped at 32 MiB while streaming, and the archive must unpack safely with a
+  manifest matching its publish route.
+- **Signed restores.** HTTP(S) registries must serve TUF metadata; the signed
+  targets choose the version and bound the download. First trust is never
+  anchored over plain HTTP (loopback aside) unless
+  `VELA_ALLOW_INSECURE_TOFU=1`, and unsigned registries require
+  `VELA_ALLOW_UNSIGNED=1`. Cached copies record their provenance and builds
+  refuse copies not verified against the declared source.
+- **Credentials.** Gallery API keys are DPAPI-encrypted for the current user
+  on Windows (legacy plaintext is re-encrypted on the next write) and stored
+  owner-only on Unix. Pushes require HTTPS outside loopback, and a service
+  index cannot downgrade the publish endpoint to cleartext.
+
+## Runtime adapters
+
+- **SQL:** prefer `execute_params`/`query_params`; values bind through the
+  driver and never become SQL text.
+- **HTTP client:** redirects drop credential headers across origins and on
+  HTTPS-to-HTTP downgrades; buffered bodies cap at 32 MiB; streamed reads are
+  individually time-bounded.
+- **HTTP server:** handler errors return a generic `internal_error`, bodies
+  over the limit answer 413, and `*_with_headers` routes exist so handlers
+  can authenticate callers.
+- **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
+  requires a per-session token with a time-bounded handshake.
+
+## Supply chain
+
+Restore and build fail on known-vulnerable NuGet packages
+(`NuGetAuditMode=all`, NU190x as errors). CI runs the full test matrix, a
+vulnerable-package gate, CodeQL, and Dependabot for NuGet and GitHub
+Actions. The SDK is pinned by `global.json` (`latestFeature` within the
+pinned major), so a new major SDK never arrives silently.

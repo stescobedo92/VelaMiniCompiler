@@ -54,7 +54,13 @@ fn main() -> Void {
 ```
 
 - `&&`, `||`, and `!` short-circuit; `%` is the truncated remainder.
-- `+=`, `-=`, `*=`, `/=`, and `%=` are statements.
+- Bitwise `&`, `|`, `^`, unary `~`, and shifts `<<`/`>>` work on `Int`, `UInt`,
+  and `Long` (non-short-circuit `&`/`|`/`^` also on `Bool`) with C-family
+  precedence; shift counts are validated instead of masked.
+- `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, and `>>=` are statements.
+- Maps iterate as `(key, value)` tuples, `PriorityQueue` iterates a sorted
+  snapshot without draining, and `BitSet` iterates set indexes; all of them
+  destructure with `for (key, value) in map { }`.
 - `for i in a..b`, `a..=b`, and `step n` compile to allocation-free loops.
 - `if … else if … else` works as a statement and as an expression
   (`let x = if c { a } else { b };`); `match` expressions use
@@ -161,6 +167,13 @@ fn main() -> Void {
   interface methods can be called on interface-typed values.
 - Lambdas take up to 16 parameters of any type and return any type. A lambda
   that captures nothing is cached instead of allocating on every evaluation.
+
+## Concurrency
+
+Typed channels, task groups, mutexes, and cooperative cancellation are covered
+in the [structured concurrency guide](/guides/concurrency), with a runnable
+producer/consumer pipeline in the
+[concurrent pipeline example](/examples/concurrent-pipeline).
 
 ## Tests
 

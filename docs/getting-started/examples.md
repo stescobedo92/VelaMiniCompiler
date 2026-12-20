@@ -22,6 +22,12 @@ vela run examples/api-rest.vela
 | `packages/vela-cli-app` | `vela.std.cli` |
 | `packages/vela-http-app` | Legacy plaintext HTTP client package |
 
+Prefer guided walkthroughs with expected output? The
+[examples section](/examples/) orders complete programs from simple to
+complex: control flow, records and `match`, JSON files, parameterized SQLite,
+an authorized REST route, structured concurrency, packages, native interop,
+and a debug session.
+
 For GUI CI or headless smoke tests:
 
 ```powershell
