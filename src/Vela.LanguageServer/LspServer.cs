@@ -147,13 +147,19 @@ public sealed partial class LspServer : IDisposable
             return;
         }
 
-        JsonDocument document;
+        JsonDocument? document = null;
         try
         {
             document = JsonDocument.Parse(frame.Body);
+
+            // JsonDocument decodes strings lazily: invalid UTF-8 and unpaired surrogates only surface when a
+            // string is read, which would otherwise escape mid-dispatch. Force every string (and reject
+            // duplicate object properties) here, inside the parse-error boundary.
+            ValidateJsonStrings(document.RootElement);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
+            document?.Dispose();
             _log.WriteLine($"vela-lsp: parse error: {exception.Message}");
             await SendErrorAsync(default, ParseError, "Parse error.", cancellationToken).ConfigureAwait(false);
             return;
@@ -162,6 +168,40 @@ public sealed partial class LspServer : IDisposable
         using (document)
         {
             await HandleMessageAsync(document.RootElement, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Forces decoding of every property name and string value so invalid UTF-8 and unpaired surrogates throw
+    /// here instead of during dispatch; duplicate object properties are rejected the same way.
+    /// </summary>
+    private static void ValidateJsonStrings(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (!seen.Add(property.Name))
+                    {
+                        throw new InvalidOperationException($"Duplicate JSON property '{property.Name}'.");
+                    }
+
+                    ValidateJsonStrings(property.Value);
+                }
+
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    ValidateJsonStrings(item);
+                }
+
+                break;
+            case JsonValueKind.String:
+                _ = element.GetString();
+                break;
         }
     }
 
@@ -176,10 +216,20 @@ public sealed partial class LspServer : IDisposable
         }
 
         var hasId = message.TryGetProperty("id"u8, out var id);
-        if (hasId && id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number or JsonValueKind.Null))
+        if (hasId && id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number))
         {
             _log.WriteLine("vela-lsp: dropped a message with an invalid id.");
-            await SendErrorAsync(default, InvalidRequest, "Invalid request: id must be a string, number or null.", cancellationToken)
+            await SendErrorAsync(default, InvalidRequest, "Invalid request: id must be a string or a number.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        if (!message.TryGetProperty("jsonrpc"u8, out var jsonRpc)
+            || jsonRpc.ValueKind != JsonValueKind.String
+            || !jsonRpc.ValueEquals("2.0"u8))
+        {
+            _log.WriteLine("vela-lsp: dropped a message without \"jsonrpc\": \"2.0\".");
+            await SendErrorAsync(id, InvalidRequest, "Invalid request: jsonrpc must be \"2.0\".", cancellationToken)
                 .ConfigureAwait(false);
             return;
         }
@@ -220,6 +270,20 @@ public sealed partial class LspServer : IDisposable
         JsonElement id,
         CancellationToken cancellationToken)
     {
+        if (hasId
+            && (method.ValueEquals("exit"u8)
+                || method.ValueEquals("initialized"u8)
+                || method.ValueEquals("textDocument/didOpen"u8)
+                || method.ValueEquals("textDocument/didChange"u8)
+                || method.ValueEquals("textDocument/didClose"u8)))
+        {
+            // These methods are notifications: carrying an id makes the message a request for an operation
+            // that has no result (and, for exit, must not end the session).
+            await SendErrorAsync(id, InvalidRequest, $"Invalid request: '{method.GetString()}' is a notification and must not carry an id.", cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
         if (method.ValueEquals("exit"u8))
         {
             _exitRequested = true;
@@ -245,6 +309,14 @@ public sealed partial class LspServer : IDisposable
                 var name = method.GetString();
                 _log.WriteLine($"vela-lsp: '{name}' was sent without an id.");
                 await SendErrorAsync(default, InvalidRequest, $"{name} is a request and requires an id.", cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            if (message.TryGetProperty("params"u8, out var parameters)
+                && parameters.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
+            {
+                await SendErrorAsync(id, InvalidParams, "Invalid params: expected an object.", cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }

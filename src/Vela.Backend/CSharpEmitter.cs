@@ -1043,6 +1043,16 @@ internal sealed partial class CSharpEmitter
                 return new ExpressionResult(VelaType.Bool, $"{CoerceNumeric(comparisonType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(comparisonType, right, binary.Right)}");
             }
 
+            if (left.Type.IsSameAs(right.Type) && !left.Type.IsSameAs(VelaType.Nil)
+                && !left.Type.IsSameAs(VelaType.Text) && !left.Type.IsSameAs(VelaType.Bool)
+                && !left.Type.IsSameAs(VelaType.Any))
+            {
+                // Structs, options, results and generic parameters need value
+                // equality even when their CLR types do not overload ==.
+                var comparison = $"global::System.Collections.Generic.EqualityComparer<{CSharpType(left.Type)}>.Default.Equals({left.Code}, {right.Code})";
+                return new ExpressionResult(VelaType.Bool, operation == TokenKind.EqualsEquals ? comparison : $"!{comparison}");
+            }
+
             return new ExpressionResult(VelaType.Bool, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
         }
 
@@ -2887,7 +2897,9 @@ internal sealed partial class CSharpEmitter
 
     private void EnsureComparable(VelaType left, VelaType right, TextSpan span)
     {
-        if (left.IsUnknown || right.IsUnknown || left.IsSameAs(right) || (left.IsNumeric && right.IsNumeric) || left.IsSameAs(VelaType.Nil) || right.IsSameAs(VelaType.Nil))
+        if (left.IsUnknown || right.IsUnknown || left.IsSameAs(right) || (left.IsNumeric && right.IsNumeric)
+            || (left.IsSameAs(VelaType.Nil) && (right.IsOptional || right.IsSameAs(VelaType.Any)))
+            || (right.IsSameAs(VelaType.Nil) && (left.IsOptional || left.IsSameAs(VelaType.Any))))
         {
             return;
         }
@@ -3061,13 +3073,14 @@ internal sealed partial class CSharpEmitter
                         null,
                         DescribeFunction(function),
                         function.Identifier.Span,
-                        Extent: function.Span));
+                        Extent: function.Span,
+                        Documentation: function.Documentation?.Text));
                     break;
                 case RecordDeclarationSyntax record:
-                    _semantic.Declare(new VelaSymbol(record.Identifier.Text, VelaSymbolKind.Record, new VelaType(record.Identifier.Text), "record " + record.Identifier.Text, record.Identifier.Span, Extent: record.Span));
+                    _semantic.Declare(new VelaSymbol(record.Identifier.Text, VelaSymbolKind.Record, new VelaType(record.Identifier.Text), "record " + record.Identifier.Text, record.Identifier.Span, Extent: record.Span, Documentation: record.Documentation?.Text));
                     foreach (var field in record.Members.OfType<RecordFieldSyntax>())
                     {
-                        _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field), field.Identifier.Span, record.Identifier.Text, Extent: field.Span));
+                        _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field), field.Identifier.Span, record.Identifier.Text, Extent: field.Span, Documentation: field.Documentation?.Text));
                     }
 
                     break;
@@ -3079,34 +3092,34 @@ internal sealed partial class CSharpEmitter
                         _ => VelaSymbolKind.Interface
                     };
                     var headerEnd = (declaration.ConstructorRightParenthesis ?? declaration.Identifier).Span.End;
-                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, kind, new VelaType(declaration.Identifier.Text), DescribeSource(declaration.Keyword.Span.Start, headerEnd), declaration.Identifier.Span, Extent: declaration.Span));
+                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, kind, new VelaType(declaration.Identifier.Text), DescribeSource(declaration.Keyword.Span.Start, headerEnd), declaration.Identifier.Span, Extent: declaration.Span, Documentation: declaration.Documentation?.Text));
                     foreach (var objectMember in declaration.Members)
                     {
                         switch (objectMember)
                         {
                             case ObjectFieldSyntax field:
-                                _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field.Identifier.Span.Start, field.Type.Span.End), field.Identifier.Span, declaration.Identifier.Text, Extent: field.Span));
+                                _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field.Identifier.Span.Start, field.Type.Span.End), field.Identifier.Span, declaration.Identifier.Text, Extent: field.Span, Documentation: field.Documentation?.Text));
                                 break;
                             case ObjectMethodSyntax method:
-                                _semantic.Declare(new VelaSymbol(method.Function.Identifier.Text, VelaSymbolKind.Method, null, DescribeFunction(method.Function), method.Function.Identifier.Span, declaration.Identifier.Text, Extent: method.Span));
+                                _semantic.Declare(new VelaSymbol(method.Function.Identifier.Text, VelaSymbolKind.Method, null, DescribeFunction(method.Function), method.Function.Identifier.Span, declaration.Identifier.Text, Extent: method.Span, Documentation: method.Function.Documentation?.Text));
                                 break;
                             case InterfaceMethodSyntax method:
-                                _semantic.Declare(new VelaSymbol(method.Identifier.Text, VelaSymbolKind.Method, null, DescribeSource(method.FnKeyword.Span.Start, (method.ReturnType?.Span ?? method.RightParenthesis.Span).End), method.Identifier.Span, declaration.Identifier.Text, Extent: method.Span));
+                                _semantic.Declare(new VelaSymbol(method.Identifier.Text, VelaSymbolKind.Method, null, DescribeSource(method.FnKeyword.Span.Start, (method.ReturnType?.Span ?? method.RightParenthesis.Span).End), method.Identifier.Span, declaration.Identifier.Text, Extent: method.Span, Documentation: method.Documentation?.Text));
                                 break;
                         }
                     }
 
                     break;
                 case EnumDeclarationSyntax declaration:
-                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, VelaSymbolKind.Enum, new VelaType(declaration.Identifier.Text), "enum " + declaration.Identifier.Text, declaration.Identifier.Span, Extent: declaration.Span));
+                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, VelaSymbolKind.Enum, new VelaType(declaration.Identifier.Text), "enum " + declaration.Identifier.Text, declaration.Identifier.Span, Extent: declaration.Span, Documentation: declaration.Documentation?.Text));
                     foreach (var enumMember in declaration.Members)
                     {
-                        _semantic.Declare(new VelaSymbol(enumMember.Identifier.Text, VelaSymbolKind.EnumMember, new VelaType(declaration.Identifier.Text), $"{declaration.Identifier.Text}.{DescribeSource(enumMember.Identifier.Span.Start, (enumMember.RightParenthesis ?? enumMember.Identifier).Span.End)}", enumMember.Identifier.Span, declaration.Identifier.Text, Extent: enumMember.Span));
+                        _semantic.Declare(new VelaSymbol(enumMember.Identifier.Text, VelaSymbolKind.EnumMember, new VelaType(declaration.Identifier.Text), $"{declaration.Identifier.Text}.{DescribeSource(enumMember.Identifier.Span.Start, (enumMember.RightParenthesis ?? enumMember.Identifier).Span.End)}", enumMember.Identifier.Span, declaration.Identifier.Text, Extent: enumMember.Span, Documentation: enumMember.Documentation?.Text));
                     }
 
                     break;
                 case ConstStatementSyntax constant:
-                    _semantic.Declare(new VelaSymbol(constant.Identifier.Text, VelaSymbolKind.Constant, null, DescribeSource(constant), constant.Identifier.Span, Extent: constant.Span));
+                    _semantic.Declare(new VelaSymbol(constant.Identifier.Text, VelaSymbolKind.Constant, null, DescribeSource(constant), constant.Identifier.Span, Extent: constant.Span, Documentation: constant.Documentation?.Text));
                     break;
             }
         }

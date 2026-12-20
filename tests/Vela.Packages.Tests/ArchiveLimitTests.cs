@@ -17,7 +17,7 @@ public sealed class ArchiveLimitTests : IDisposable
 
         var error = Assert.Throws<VelaDependencyArchiveException>(() => VelaDependencyArchive.Unpack(archive, destination));
         Assert.Contains("entries", error.Message, StringComparison.Ordinal);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+        Assert.False(Directory.Exists(destination));
     }
 
     [Fact]
@@ -25,7 +25,7 @@ public sealed class ArchiveLimitTests : IDisposable
     {
         var archive = WriteArchive("limit.vlpkg", entryCount: 3, entryBytes: 16);
 
-        var destination = VelaDependencyArchive.Unpack(archive, Path.Combine(_root, "limit"), maxEntries: 3, maxUncompressedBytes: 1024);
+        var destination = VelaDependencyArchive.Unpack(archive, Path.Combine(_root, "limit"), maxUncompressedBytes: 1024, maxEntries: 4);
         Assert.True(File.Exists(Path.Combine(destination, "vela.toml")));
     }
 
@@ -38,9 +38,9 @@ public sealed class ArchiveLimitTests : IDisposable
         var destination = Path.Combine(_root, "bomb");
 
         var error = Assert.Throws<VelaDependencyArchiveException>(
-            () => VelaDependencyArchive.Unpack(archive, destination, VelaDependencyArchive.MaxEntryCount, maxUncompressedBytes: 32 * 1024));
-        Assert.Contains("expands to more than", error.Message, StringComparison.Ordinal);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(destination));
+            () => VelaDependencyArchive.Unpack(archive, destination, maxUncompressedBytes: 32 * 1024, maxEntries: VelaDependencyArchive.MaxEntryCount));
+        Assert.Contains("exceeds its uncompressed byte limit", error.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(destination));
     }
 
     [Fact]

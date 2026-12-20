@@ -3,6 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Vela.Packages.Tuf;
 
@@ -33,8 +35,8 @@ public sealed record VelaRestoredPackage(
 
 /// <summary>Registry client supporting local file registries and HTTP(S) registries verified with TUF metadata.</summary>
 /// <remarks>
-/// HTTP(S) registries must serve TUF metadata unless <see cref="VelaRestoreOptions.AllowUnsignedHttp"/> is set. A file
-/// registry is verified when it has a <c>tuf</c> directory. A verified registry of either kind has its version chosen
+/// Registries must serve TUF metadata unless an explicit unsigned opt-in is set. A file registry is verified when it
+/// has a <c>tuf</c> directory. A verified registry of either kind has its version chosen
 /// from the signed targets: the unsigned <c>packages/&lt;name&gt;/index.json</c> and the version directories on disk
 /// never choose it. Either way, once a root is pinned for a source (see <see cref="VelaRestoreOptions"/>) missing or invalid
 /// metadata fails the restore. <c>tuf/root.json</c> is the latest root; rotations are followed one version at a time
@@ -79,6 +81,12 @@ public sealed class VelaRestoreClient : IDisposable
         _http.MaxResponseContentBufferSize = MaxMetadataBytes;
     }
 
+    /// <summary>Initializes a client with an explicit cache, HTTP handler and trust options (v0.4 constructor order).</summary>
+    public VelaRestoreClient(VelaPackageCache cache, HttpMessageHandler? handler, VelaRestoreOptions options)
+        : this(cache, options, handler)
+    {
+    }
+
     /// <summary>Gets the package cache used by this client.</summary>
     public VelaPackageCache Cache => _cache;
 
@@ -109,10 +117,14 @@ public sealed class VelaRestoreClient : IDisposable
 
         try
         {
+            await using var trustLock = registryUri.Scheme is "file" or "http" or "https"
+                ? await _trustStore.AcquireLockAsync(TufTrustStore.NormalizeSource(registryUri), cancellationToken).ConfigureAwait(false)
+                : null;
+            var cache = _cache.ForRegistry(registryUri);
             return registryUri.Scheme switch
             {
-                "file" => await RestoreFromFileRegistryAsync(packageName, versionRange, registryUri, cancellationToken).ConfigureAwait(false),
-                "http" or "https" => await RestoreFromHttpRegistryAsync(packageName, versionRange, WithTrailingSlash(registryUri), cancellationToken).ConfigureAwait(false),
+                "file" => await RestoreFromFileRegistryAsync(packageName, versionRange, registryUri, cache, cancellationToken).ConfigureAwait(false),
+                "http" or "https" => await RestoreFromHttpRegistryAsync(packageName, versionRange, WithTrailingSlash(registryUri), cache, cancellationToken).ConfigureAwait(false),
                 _ => throw new VelaRegistryRestoreException($"Registry scheme '{registryUri.Scheme}' is not supported.")
             };
         }
@@ -144,6 +156,7 @@ public sealed class VelaRestoreClient : IDisposable
         string packageName,
         string versionRange,
         Uri registryUri,
+        VelaPackageCache cache,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -160,7 +173,9 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         var tufDirectory = Path.Combine(root, TufDirectoryName);
-        var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: Directory.Exists(tufDirectory));
+        var hasTufMetadata = Directory.Exists(tufDirectory)
+            && Directory.EnumerateFiles(tufDirectory).Any();
+        var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: hasTufMetadata);
 
         // A verified registry chooses the version from its signed targets, exactly like an HTTP registry: removing the
         // newer version directories must not steer the restore to an older version that is still signed.
@@ -168,8 +183,16 @@ public sealed class VelaRestoreClient : IDisposable
         TufTargetFile? target = null;
         if (trust.Required)
         {
-            var rootJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, RootFileName));
-            var targetsJson = ReadMetadataFile(trust, Path.Combine(tufDirectory, TargetsFileName));
+            var rootPath = Path.Combine(tufDirectory, RootFileName);
+            var targetsPath = Path.Combine(tufDirectory, TargetsFileName);
+            if (File.Exists(rootPath) != File.Exists(targetsPath))
+            {
+                throw new VelaRegistryRestoreException(
+                    $"Registry '{trust.Source}' provides incomplete TUF metadata: root.json and targets.json must be published together.");
+            }
+
+            var rootJson = ReadMetadataFile(trust, rootPath);
+            var targetsJson = ReadMetadataFile(trust, targetsPath);
             var targets = await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
             if (!TryResolveSignedVersion(targets, packageName, versionRange, out versionText, out var signedTarget))
             {
@@ -182,6 +205,12 @@ public sealed class VelaRestoreClient : IDisposable
 
             target = signedTarget;
         }
+        else if (!UnsignedAllowed(isHttp: false))
+        {
+            throw new VelaRegistryRestoreException(
+                $"File registry '{trust.Source}' does not provide TUF metadata. Publish signed TUF metadata or set "
+                + $"{VelaRestoreOptions.AllowUnsignedVariable}=1 to allow unsigned registries explicitly.");
+        }
         else
         {
             versionText = ResolveFileRegistryVersion(packageRoot, versionRange).ToString();
@@ -193,7 +222,7 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException($"Version '{versionText}' of '{packageName}' was not found in file registry.");
         }
 
-        if (TryGetCached(packageName, versionText, trust, out var cached))
+        if (TryGetCached(cache, packageName, versionText, trust, target, out var cached))
         {
             return cached;
         }
@@ -217,7 +246,11 @@ public sealed class VelaRestoreClient : IDisposable
             }
 
             var manifest = VelaPackageManifest.FromToml(manifestPath);
-            var extractedPath = _cache.StoreExtracted(packageName, versionText, versionDirectory);
+            var extractedPath = cache.StoreExtracted(
+                packageName,
+                versionText,
+                versionDirectory,
+                VelaPackageCache.UnsignedMarkerPrefix + trust.Source);
             return new VelaRestoredPackage(packageName, versionText, extractedPath, manifest);
         }
 
@@ -230,16 +263,17 @@ public sealed class VelaRestoreClient : IDisposable
             await CopyBoundedAsync(source, copy, MaxArchiveBytes(target), archivePath, cancellationToken).ConfigureAwait(false);
         }
 
-        return InstallArchive(trust, packageName, versionText, workspace, target, cacheArchive: false);
+        return InstallArchive(cache, trust, packageName, versionText, workspace, target, cacheArchive: true);
     }
 
     private async Task<VelaRestoredPackage> RestoreFromHttpRegistryAsync(
         string packageName,
         string versionRange,
         Uri registryUri,
+        VelaPackageCache cache,
         CancellationToken cancellationToken)
     {
-        var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !_options.AllowUnsignedHttp);
+        var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !UnsignedAllowed(isHttp: true));
 
         // Metadata first: the signed targets choose the version, so the unsigned index cannot steer the restore to an
         // older version that is still signed, and the signed length bounds the archive download (TUF endless-data protection).
@@ -256,7 +290,7 @@ public sealed class VelaRestoreClient : IDisposable
             (versionText, target) = ResolveSignedVersion(trust, targets, packageName, versionRange);
         }
 
-        if (TryGetCached(packageName, versionText, trust, out var cached))
+        if (TryGetCached(cache, packageName, versionText, trust, target, out var cached))
         {
             return cached;
         }
@@ -264,10 +298,11 @@ public sealed class VelaRestoreClient : IDisposable
         var archiveUrl = new Uri(registryUri, $"packages/{packageName}/{versionText}/package{VelaDependencyArchive.Extension}");
         using var workspace = RestoreWorkspace.Create();
         await DownloadFileAsync(archiveUrl, workspace.ArchivePath, MaxArchiveBytes(target), cancellationToken).ConfigureAwait(false);
-        return InstallArchive(trust, packageName, versionText, workspace, target, cacheArchive: true);
+        return InstallArchive(cache, trust, packageName, versionText, workspace, target, cacheArchive: true);
     }
 
-    private VelaRestoredPackage InstallArchive(
+    private static VelaRestoredPackage InstallArchive(
+        VelaPackageCache cache,
         TrustContext trust,
         string packageName,
         string versionText,
@@ -280,53 +315,121 @@ public sealed class VelaRestoreClient : IDisposable
             TufVerifier.VerifyArchive(workspace.ArchivePath, target);
         }
 
+        var extractedPath = VelaDependencyArchive.Unpack(workspace.ArchivePath, workspace.ExtractDirectory);
         if (cacheArchive)
         {
-            _cache.StoreArchive(packageName, versionText, workspace.ArchivePath);
+            // Cache the archive only after its signed hash and archive structure have both been accepted.
+            cache.StoreArchive(packageName, versionText, workspace.ArchivePath);
         }
 
-        var extractedPath = VelaDependencyArchive.Unpack(workspace.ArchivePath, workspace.ExtractDirectory);
         // Record where this copy came from: the verified source for signed restores, or explicit
         // unsigned provenance so graph resolution can tell it apart from an unverified planted copy.
         var sourceMarker = target is not null
             ? trust.Source
-            : trust.IsHttp ? VelaPackageCache.UnsignedMarkerPrefix + trust.Source : null;
-        var cachedPath = _cache.StoreExtracted(packageName, versionText, extractedPath, sourceMarker);
+            : VelaPackageCache.UnsignedMarkerPrefix + trust.Source;
+        var cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, sourceMarker);
         var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
         return new VelaRestoredPackage(packageName, versionText, cachedPath, manifest);
     }
 
-    private bool TryGetCached(
+    private static bool TryGetCached(
+        VelaPackageCache cache,
         string packageName,
         string versionText,
         TrustContext trust,
+        TufTargetFile? target,
         [NotNullWhen(true)] out VelaRestoredPackage? restored)
     {
         restored = null;
-        if (!_cache.HasExtracted(packageName, versionText))
+        if (!cache.HasExtracted(packageName, versionText))
         {
             return false;
         }
 
-        // The cache is shared by every source, so a copy stored without verification (or verified against a
-        // different registry) must not satisfy a source that requires TUF; it is fetched and verified again.
-        if (trust.Required
-            && !string.Equals(_cache.ReadVerifiedSource(packageName, versionText), trust.Source, StringComparison.Ordinal))
+        // The cache is shared by every source, so every restore is scoped to its own provenance: signed
+        // restores require the exact verified source, and explicitly unsigned restores require the exact
+        // unsigned marker for that same source. Markerless or foreign copies are fetched again.
+        var marker = cache.ReadVerifiedSource(packageName, versionText);
+        if (!string.Equals(marker, trust.Source, StringComparison.Ordinal)
+            && (trust.Required || !string.Equals(marker, VelaPackageCache.UnsignedMarkerPrefix + trust.Source, StringComparison.Ordinal)))
         {
             return false;
         }
 
-        var cachedPath = _cache.GetPackagePath(packageName, versionText);
+        var cachedPath = cache.GetPackagePath(packageName, versionText);
+        if (target is not null)
+        {
+            var cachedArchive = cache.GetArchivePath(packageName, versionText);
+            if (!File.Exists(cachedArchive))
+            {
+                return false;
+            }
+
+            try
+            {
+                TufVerifier.VerifyArchive(cachedArchive, target);
+            }
+            catch (TufVerificationException)
+            {
+                return false;
+            }
+
+            // Rebuild the extracted tree from the authenticated archive so local tampering cannot survive
+            // behind a provenance marker.
+            using var workspace = RestoreWorkspace.Create();
+            var extractedPath = VelaDependencyArchive.Unpack(cachedArchive, workspace.ExtractDirectory);
+            cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, trust.Source);
+        }
+
         var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
         restored = new VelaRestoredPackage(packageName, versionText, cachedPath, manifest);
         return true;
     }
+
+    private bool UnsignedAllowed(bool isHttp) =>
+        _options.AllowUnsigned || (isHttp ? _options.AllowUnsignedHttp : _options.AllowUnsignedFile);
 
     private TrustContext OpenTrust(Uri registryUri, bool isHttp, bool sourceRequiresTuf)
     {
         var source = TufTrustStore.NormalizeSource(registryUri);
         var record = _trustStore.TryLoad(source);
         var explicitRoot = GetExplicitRoot();
+        if (record is not null && explicitRoot is not null
+            && !string.Equals(record.Anchor, explicitRoot.Fingerprint, StringComparison.Ordinal))
+        {
+            var pinnedMatchesConfigured = false;
+            try
+            {
+                pinnedMatchesConfigured = string.Equals(
+                    TufVerifier.LoadTrustedRoot(record.Root.GetRawText()).Fingerprint,
+                    explicitRoot.Fingerprint,
+                    StringComparison.Ordinal);
+            }
+            catch (TufVerificationException)
+            {
+                // VerifyMetadata reports an invalid pinned root with the record path.
+            }
+
+            if (!pinnedMatchesConfigured)
+            {
+                throw new VelaRegistryRestoreException(
+                    $"The configured trusted root does not match the persisted trust for registry '{source}'; trust cannot be reset during restore. "
+                    + $"Delete '{_trustStore.GetRecordPath(source)}' only if you intentionally want to establish trust again.");
+            }
+        }
+
+        if (record is null && explicitRoot is not null)
+        {
+            // An out-of-band bootstrap is durable configuration, not trust-on-first-use: persist it before
+            // contacting the registry so a later change to the configured file cannot silently reset trust.
+            record = new TufTrustRecord(
+                source,
+                explicitRoot.Fingerprint,
+                explicitRoot.Version,
+                0,
+                ToJsonElement(explicitRoot.Json));
+            _trustStore.Save(record);
+        }
         return new TrustContext(
             source,
             _trustStore.GetRecordPath(source),
@@ -375,17 +478,27 @@ public sealed class VelaRestoreClient : IDisposable
     private async Task<TufVerifiedTargets?> LoadHttpTargetsAsync(TrustContext trust, Uri registryUri, CancellationToken cancellationToken)
     {
         var rootUrl = new Uri(registryUri, TufDirectoryName + "/" + RootFileName);
-        var rootJson = await TryDownloadMetadataAsync(trust, rootUrl, allowMissing: false, cancellationToken).ConfigureAwait(false);
-        if (rootJson is null)
+        var targetsUrl = new Uri(registryUri, TufDirectoryName + "/" + TargetsFileName);
+        var rootJson = await TryDownloadMetadataAsync(trust, rootUrl, allowMissing: true, cancellationToken).ConfigureAwait(false);
+        var targetsJson = await TryDownloadMetadataAsync(trust, targetsUrl, allowMissing: true, cancellationToken).ConfigureAwait(false);
+        if (rootJson is null && targetsJson is null)
         {
+            if (trust.Required)
+            {
+                throw new VelaRegistryRestoreException(
+                    $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its TUF metadata could not be downloaded.");
+            }
+
             return null;
         }
 
-        var targetsUrl = new Uri(registryUri, TufDirectoryName + "/" + TargetsFileName);
-        var targetsJson = await TryDownloadMetadataAsync(trust, targetsUrl, allowMissing: false, cancellationToken).ConfigureAwait(false);
-        return targetsJson is null
-            ? null
-            : await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
+        if (rootJson is null || targetsJson is null)
+        {
+            throw new VelaRegistryRestoreException(
+                $"Registry '{trust.Source}' provides incomplete TUF metadata: root.json and targets.json must be published together.");
+        }
+
+        return await VerifyMetadataAsync(trust, registryUri, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Downloads TUF metadata; with <paramref name="allowMissing"/> a missing document yields <see langword="null"/>.</summary>
@@ -395,15 +508,16 @@ public sealed class VelaRestoreClient : IDisposable
         {
             return await TryDownloadStringAsync(url, allowMissing, cancellationToken).ConfigureAwait(false);
         }
-        catch (VelaRegistryRestoreException) when (!trust.Required)
+        catch (VelaRegistryRestoreException ex) when (!trust.Required && !allowMissing)
         {
-            // Unsigned HTTP registries were explicitly allowed and this one publishes no metadata.
+            _ = ex;
+            // Legacy callers may ask for a required document from an explicitly unsigned registry.
             return null;
         }
         catch (VelaRegistryRestoreException ex)
         {
             throw new VelaRegistryRestoreException(
-                $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its metadata "
+                $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its TUF metadata "
                 + $"could not be downloaded: {ex.Message}",
                 ex);
         }
@@ -441,10 +555,18 @@ public sealed class VelaRestoreClient : IDisposable
         TufTrustedRoot anchor;
         string anchorFingerprint;
         var minimumTargetsVersion = 0;
-        if (trust.Record is { } record
-            && (trust.ExplicitRoot is null || string.Equals(record.Anchor, trust.ExplicitRoot.Fingerprint, StringComparison.Ordinal)))
+        if (trust.Record is { } record)
         {
             pinned = LoadPinnedRoot(trust, record);
+            if (trust.ExplicitRoot is { } configuredRoot
+                && !string.Equals(record.Anchor, configuredRoot.Fingerprint, StringComparison.Ordinal)
+                && !string.Equals(pinned.Fingerprint, configuredRoot.Fingerprint, StringComparison.Ordinal))
+            {
+                throw new VelaRegistryRestoreException(
+                    $"The configured trusted root does not match the persisted trust for registry '{trust.Source}'; trust cannot be reset during restore. "
+                    + $"Delete '{trust.RecordPath}' only if you intentionally want to establish trust again.");
+            }
+
             anchor = pinned;
             anchorFingerprint = record.Anchor;
             minimumTargetsVersion = record.TargetsVersion;
@@ -456,6 +578,13 @@ public sealed class VelaRestoreClient : IDisposable
         }
         else
         {
+            if (!_options.TrustOnFirstUse)
+            {
+                throw new VelaRegistryRestoreException(
+                    $"Registry '{trust.Source}' does not have a trusted root for its TUF metadata. Provision one with "
+                    + $"--trusted-root or {VelaRestoreOptions.TrustedRootVariable}, or explicitly enable TrustOnFirstUse.");
+            }
+
             // Anchoring a self-presented root over plain HTTP would let an on-path attacker
             // become the trust anchor, so first trust requires HTTPS (loopback dev registries excepted).
             if (trust.IsHttp
@@ -482,9 +611,9 @@ public sealed class VelaRestoreClient : IDisposable
         }
         catch (TufVerificationException ex) when (pinned is not null || trust.ExplicitRoot is not null)
         {
-            var reset = pinned is not null
-                ? $"delete '{trust.RecordPath}' to trust its current root"
-                : $"update the root configured by {VelaRestoreOptions.TrustedRootVariable}";
+            var reset = trust.ExplicitRoot is not null
+                ? $"update the root configured by {VelaRestoreOptions.TrustedRootVariable}"
+                : $"delete '{trust.RecordPath}' to trust its current root";
             throw new VelaRegistryRestoreException(
                 $"{ex.Message} If registry '{trust.Source}' legitimately replaced its keys, {reset}.",
                 ex);
@@ -498,10 +627,20 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         var targets = TufVerifier.VerifyTargets(trusted, targetsJson, minimumTargetsVersion);
+        var targetsDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(targetsJson)));
+        if (trust.Record?.TargetsVersion == targets.Version
+            && trust.Record.TargetsDigest is not null
+            && !string.Equals(trust.Record.TargetsDigest, targetsDigest, StringComparison.Ordinal))
+        {
+            throw new VelaRegistryRestoreException(
+                $"Registry '{trust.Source}' changed targets metadata version {targets.Version} without increasing its version; refusing the rollback or same-version replacement.");
+        }
+
         if (trust.Record is null
             || !string.Equals(trust.Record.Anchor, anchorFingerprint, StringComparison.Ordinal)
             || trust.Record.RootVersion != trusted.Version
-            || trust.Record.TargetsVersion != targets.Version)
+            || trust.Record.TargetsVersion != targets.Version
+            || !string.Equals(trust.Record.TargetsDigest, targetsDigest, StringComparison.Ordinal))
         {
             var isFirstPin = trust.Record is null;
             _trustStore.Save(new TufTrustRecord(
@@ -509,7 +648,8 @@ public sealed class VelaRestoreClient : IDisposable
                 anchorFingerprint,
                 trusted.Version,
                 targets.Version,
-                ToJsonElement(trusted.Json)));
+                ToJsonElement(trusted.Json),
+                targetsDigest));
             if (isFirstPin)
             {
                 _options.OnTrustAnchored?.Invoke(trust.Source, anchorFingerprint);
@@ -535,13 +675,12 @@ public sealed class VelaRestoreClient : IDisposable
         CancellationToken cancellationToken)
     {
         var trusted = anchor;
-        for (var steps = 0; trusted.Version < latest.Version; steps++)
+        var rotations = 0;
+        while (trusted.Version < latest.Version || (registryUri.IsFile && trusted.Version == latest.Version))
         {
-            if (steps == TufVerifier.MaxRootRotations)
+            if (trusted.Version == int.MaxValue)
             {
-                throw new TufVerificationException(
-                    $"Registry root metadata version {latest.Version} is more than {TufVerifier.MaxRootRotations} versions "
-                    + $"ahead of the trusted version {anchor.Version}.");
+                break;
             }
 
             var nextJson = await TryReadVersionedRootAsync(trust, registryUri, trusted.Version + 1, cancellationToken).ConfigureAwait(false);
@@ -550,7 +689,19 @@ public sealed class VelaRestoreClient : IDisposable
                 break;
             }
 
+            if (rotations == TufVerifier.MaxRootRotations)
+            {
+                throw new TufVerificationException(
+                    $"Registry root metadata version {latest.Version} is more than {TufVerifier.MaxRootRotations} versions "
+                    + $"ahead of the trusted version {anchor.Version}.");
+            }
+
             trusted = TufVerifier.RotateRoot(trusted, TufVerifier.ParseRoot(nextJson));
+            rotations++;
+            if (trusted.Version > latest.Version)
+            {
+                break;
+            }
         }
 
         return TufVerifier.UpdateRoot(trusted, latest);
@@ -649,18 +800,18 @@ public sealed class VelaRestoreClient : IDisposable
 
     private static string DescribeRequirement(TrustContext trust)
     {
-        if (trust.Record is not null)
-        {
-            return $"its root is pinned in '{trust.RecordPath}'";
-        }
-
         if (trust.ExplicitRoot is not null)
         {
             return $"a trusted root is configured by {VelaRestoreOptions.TrustedRootVariable}";
         }
 
+        if (trust.Record is not null)
+        {
+            return $"its root is pinned in '{trust.RecordPath}'";
+        }
+
         return trust.IsHttp
-            ? $"HTTP(S) registries must be signed; set {VelaRestoreOptions.AllowUnsignedVariable}=1 to allow unsigned registries"
+            ? $"registries must be signed; set {VelaRestoreOptions.AllowUnsignedVariable}=1 to allow unsigned registries"
             : "the registry has a tuf directory";
     }
 
@@ -700,9 +851,12 @@ public sealed class VelaRestoreClient : IDisposable
         Uri registryUri,
         CancellationToken cancellationToken)
     {
-        if (SemVer.TryParse(versionRange.Trim().TrimStart('^', '~'), out var exact)
-            && !versionRange.Contains('*', StringComparison.Ordinal)
-            && versionRange is not "latest")
+        var trimmedRange = versionRange.Trim();
+        var isSingleExactRange = trimmedRange.Length > 0
+            && !trimmedRange.Contains("||", StringComparison.Ordinal)
+            && !trimmedRange.Any(char.IsWhiteSpace)
+            && trimmedRange[0] is not ('^' or '~' or '>' or '<' or '*');
+        if (isSingleExactRange && SemVer.TryParse(trimmedRange, out var exact))
         {
             var manifestUrl = new Uri(registryUri, $"packages/{packageName}/{exact!.ToString()}/manifest.json");
             try
@@ -721,10 +875,27 @@ public sealed class VelaRestoreClient : IDisposable
 
         var indexUrl = new Uri(registryUri, $"packages/{packageName}/index.json");
         var indexJson = await DownloadStringAsync(indexUrl, cancellationToken).ConfigureAwait(false);
-        using var document = JsonDocument.Parse(indexJson);
-        if (!document.RootElement.TryGetProperty("versions", out var versionsElement) || versionsElement.ValueKind != JsonValueKind.Array)
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(indexJson);
+        }
+        catch (JsonException ex)
+        {
+            throw new VelaRegistryRestoreException($"Registry index at '{indexUrl}' is malformed: {ex.Message}", ex);
+        }
+
+        using var _document = document;
+        if (document.RootElement.ValueKind != JsonValueKind.Object
+            || !document.RootElement.TryGetProperty("versions", out var versionsElement)
+            || versionsElement.ValueKind != JsonValueKind.Array)
         {
             throw new VelaRegistryRestoreException($"Registry index at '{indexUrl}' is missing a versions array.");
+        }
+
+        if (versionsElement.EnumerateArray().Any(static element => element.ValueKind != JsonValueKind.String))
+        {
+            throw new VelaRegistryRestoreException($"Registry index at '{indexUrl}' contains a non-string version entry.");
         }
 
         var versions = versionsElement.EnumerateArray()

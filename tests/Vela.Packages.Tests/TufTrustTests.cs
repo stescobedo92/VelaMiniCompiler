@@ -292,7 +292,7 @@ public sealed class TufTrustTests : IDisposable
         WriteMetadata(RootSignedBy(1, _keyB), targetsVersion: 1, _keyB);
         var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.0.0", options));
         Assert.Contains(VelaRestoreOptions.TrustedRootVariable, error.Message, StringComparison.Ordinal);
-        Assert.False(Directory.Exists(TrustDirectory));
+        Assert.Contains("\"rootVersion\": 1", await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(TrustDirectory, "*.json"))), StringComparison.Ordinal);
 
         WriteMetadata(await File.ReadAllTextAsync(explicitRootPath), targetsVersion: 1, _keyA);
         Assert.Equal("1.0.0", (await RestoreAsync("1.0.0", options)).Version);
@@ -329,7 +329,7 @@ public sealed class TufTrustTests : IDisposable
             TestRegistry.Options(_root, allowUnsignedHttp: true),
             new FakeRegistryHandler(responses));
         Assert.Equal("1.0.0", (await lenient.RestoreAsync(PackageName, "1.0.0", HttpBase)).Version);
-        Assert.False(Directory.Exists(TrustDirectory));
+        Assert.False(Directory.Exists(TrustDirectory) && Directory.GetFiles(TrustDirectory, "*.json").Length > 0);
     }
 
     [Fact]
@@ -380,7 +380,7 @@ public sealed class TufTrustTests : IDisposable
 
         Assert.Contains($"{HttpBase}packages/{PackageName}/1.0.0/package.vlpkg", handler.RequestedUris);
         Assert.Contains("signed", await File.ReadAllTextAsync(Path.Combine(restored.Path, "src", "lib.vela")), StringComparison.Ordinal);
-        Assert.Equal(HttpBase, cache.ReadVerifiedSource(PackageName, "1.0.0"));
+        Assert.Equal(HttpBase, cache.ForRegistry(new Uri(HttpBase)).ReadVerifiedSource(PackageName, "1.0.0"));
 
         // Now the verified copy is reused without another download.
         var again = await client.RestoreAsync(PackageName, "1.0.0", HttpBase);

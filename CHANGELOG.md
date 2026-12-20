@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-20
+
+This release merges the 0.4.0 hardening line (kept below for reference) with
+the feature work developed since 0.3.1, and publishes the combined tree as
+the stable 0.5.0. Registry trust keeps the stricter of both lines: explicit
+trusted roots by default, trust on first use only as an opt-in.
+
 ### Security
 - Self-hosted registry publishing now requires the `Registry:ApiKey`
   configuration (environment `Registry__ApiKey`); without it publishing is
@@ -34,6 +41,15 @@
   debuggee. `global.json` rolls forward within the pinned SDK major again.
 
 ### Added
+- From the 0.4.0 line: `vela vet` static linting (`--deny-warnings`), an
+  interactive `vela repl` with multi-line continuation and rollback of chunks
+  that stop compiling, `vela test` discovery of standalone `*_test.vela`
+  programs in directories without a package manifest, the restore trust flags
+  `--trusted-root`/`--allow-unsigned` (valid only for `vela package restore`),
+  hover documentation from `///` comments in `vela-lsp`, and strict JSON-RPC
+  framing/message validation (malformed UTF-8, unpaired surrogates, and
+  duplicate properties are parse errors; notifications carrying an id and
+  requests without `"jsonrpc": "2.0"` are rejected).
 - Advanced collections and application composition: `OrderedMap`, `MultiMap`,
   `LruCache`, `Trie`, and `UnionFind`; Swagger/OpenAPI in `vela.core.http`
   (`use_swagger`, route descriptions, embedded offline UI, Bearer metadata,
@@ -248,12 +264,15 @@
 - `SemVer.TryParse` never throws (an overflowing version directory aborted restores),
   HTTP registries with a base path no longer resolve requests against the host root,
   and registry credentials are created owner-only (0600) before any key is written.
-- TUF roots are pinned per registry source on first use
-  (`~/.vela/trust/`, relocatable with `VELA_TRUST_DIR`, or an explicit
-  `VELA_TUF_ROOT`). Pinned sources and HTTP(S) registries fail closed when TUF
-  metadata is missing (`VELA_ALLOW_UNSIGNED=1` opts out only while unpinned);
-  root rotation must be signed by the pinned keys, root/targets rollback and
-  expired metadata are rejected, and thresholds count distinct keys.
+- TUF roots are anchored per registry source in `~/.vela/trust/`
+  (relocatable with `VELA_TRUST_DIR`): through an explicit `--trusted-root`
+  (or `VELA_TUF_ROOT`), or — only with the `VELA_TRUST_ON_FIRST_USE=1` opt-in —
+  the first verified root a signed registry serves. Anchored sources fail
+  closed when TUF metadata is missing or malformed; unsigned restores require
+  an explicit `--allow-unsigned` (or `VELA_ALLOW_UNSIGNED=1`) and never
+  downgrade a trusted source. Root rotation must be signed by the pinned
+  keys, root/targets rollback and expired metadata are rejected, and
+  thresholds count distinct keys.
 - Cached packages are re-verified unless they were verified against the same
   source, archive downloads are capped at the signed length, and extraction is
   limited to 10,000 entries / 512 MiB.
@@ -269,6 +288,45 @@
 - File registries with TUF metadata also choose the version from the signed
   targets: deleting newer version directories no longer rolls a restore back to
   an older signed version, and unsigned version directories are ignored.
+
+## 0.4.0 — 2026-10-29
+
+### Security
+- Registry publication now requires a configured API key and HTTPS, validates
+  package identities and bounded archives, and publishes versions atomically
+  without overwriting existing content.
+- Restore requires an explicitly provisioned trusted TUF root by default.
+  `--trusted-root` bootstraps registry trust; `--allow-unsigned` is an explicit
+  development opt-out and cannot downgrade an already trusted registry.
+- Verify consecutive, dual-signed root rotations, persist rollback state, and
+  verify cached package bytes before re-extracting them for reuse.
+- Isolate caches by registry source and reject unavailable, partial, malformed,
+  or expired signed metadata instead of silently accepting unsigned content.
+- Validate LSP frames, JSON-RPC messages, Unicode, and message-size limits.
+
+### Fixed
+- Uninitialized reference-bearing array slots now raise catchable Vela errors;
+  numeric defaults, optional `None`, and `Any` null values remain supported.
+- Optional/null, struct, and result equality now generate valid C#, with single
+  operand evaluation; unused catch bindings no longer break generated builds.
+- JSON integer lookups safely reject other types, closed database operations
+  report Vela errors, and handle cleanup preserves lifecycle invariants.
+- Invalid task handles cannot cancel another task occupying the same slot.
+- GraphQL arguments preserve quoted commas and escapes, and responses remain
+  valid JSON; unsupported documents are rejected before invoking resolvers.
+- HTTP package ranges select the highest compatible version, matching file
+  registry semantics.
+- Formatter idempotence tests cover both LF and CRLF checkouts on every platform.
+
+### Migration
+- Existing unsigned registries require `vela package restore ... --allow-unsigned`.
+  Obtain trusted root metadata through an authenticated, independent channel
+  before restoring signed packages with `--trusted-root`.
+- Configure `Registry__ApiKey` for publishing to the minimal registry. Plain HTTP
+  publishing requires explicit development configuration; existing versions are
+  immutable and return HTTP 409 on duplicate publication.
+- The signed registry protocol remains a restricted root/targets design, not a
+  full TUF implementation with snapshot/timestamp roles and delegated targets.
 
 ## 0.3.1 — 2026-07-19
 

@@ -19,11 +19,14 @@ findings SEC-01 through SEC-12.
   capped at 32 MiB while streaming, and the archive must unpack safely with a
   manifest matching its publish route.
 - **Signed restores.** HTTP(S) registries must serve TUF metadata; the signed
-  targets choose the version and bound the download. First trust is never
-  anchored over plain HTTP (loopback aside) unless
-  `VELA_ALLOW_INSECURE_TOFU=1`, and unsigned registries require
-  `VELA_ALLOW_UNSIGNED=1`. Cached copies record their provenance and builds
-  refuse copies not verified against the declared source.
+  targets choose the version and bound the download. Trust is anchored only
+  through an explicit root (`--trusted-root`/`VELA_TUF_ROOT`) or a root
+  already pinned per source; trust on first use requires the
+  `VELA_TRUST_ON_FIRST_USE=1` opt-in and is never anchored over plain HTTP
+  (loopback aside) unless `VELA_ALLOW_INSECURE_TOFU=1`. Unsigned registries
+  require `--allow-unsigned` (or `VELA_ALLOW_UNSIGNED=1`). Cached copies
+  record their provenance and builds refuse copies not verified against the
+  declared source.
 - **Credentials.** Gallery API keys are DPAPI-encrypted for the current user
   on Windows (legacy plaintext is re-encrypted on the next write) and stored
   owner-only on Unix. Pushes require HTTPS outside loopback, and a service

@@ -3,7 +3,6 @@ namespace Vela.Runtime.Interop;
 /// <summary>Owns asynchronous ABI task handles with cooperative cancellation.</summary>
 public sealed class VelaTaskHandleTable : IDisposable
 {
-    private readonly ulong _ownerId;
     private readonly object _gate = new();
     private readonly VelaHandleTable _handles;
     private readonly Dictionary<uint, TaskEntry> _tasks = new();
@@ -13,7 +12,6 @@ public sealed class VelaTaskHandleTable : IDisposable
     /// <param name="ownerId">The owner identifier stamped on issued handles.</param>
     public VelaTaskHandleTable(ulong ownerId)
     {
-        _ownerId = ownerId;
         _handles = new VelaHandleTable(ownerId);
     }
 
@@ -22,40 +20,22 @@ public sealed class VelaTaskHandleTable : IDisposable
     /// <returns>A handle referencing the running task.</returns>
     public VelaHandle Create(Func<CancellationToken, Task> work)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(work);
-
-        var cancellationSource = new CancellationTokenSource();
-        var entry = new TaskEntry(cancellationSource);
-        var handle = _handles.Create(entry, VelaTypeContract.Task);
 
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var cancellationSource = new CancellationTokenSource();
+            var cancellationToken = cancellationSource.Token;
+            var entry = new TaskEntry(cancellationSource);
+            var handle = _handles.Create(entry, VelaTypeContract.Task);
             _tasks[handle.Slot] = entry;
+
+            // Publish the task under the lifecycle lock before Release or Dispose can see it.
+            // CancellationToken.None ensures an early release still lets work observe cancellation.
+            entry.Task = Task.Run(() => work(cancellationToken), CancellationToken.None);
+            return handle;
         }
-
-        // Schedule with CancellationToken.None so an early Release still enters `work`
-        // and can observe the linked token (Task.Run would otherwise skip the delegate).
-        entry.Task = Task.Run(async () =>
-        {
-            try
-            {
-                await work(cancellationSource.Token).ConfigureAwait(false);
-                entry.MarkCompleted();
-            }
-            catch (OperationCanceledException) when (cancellationSource.IsCancellationRequested)
-            {
-                entry.MarkCancelled();
-                throw;
-            }
-            catch (Exception exception)
-            {
-                entry.MarkFaulted(exception);
-                throw;
-            }
-        }, CancellationToken.None);
-
-        return handle;
     }
 
     /// <summary>Releases a task handle, cancelling the work when it has not completed.</summary>
@@ -63,98 +43,108 @@ public sealed class VelaTaskHandleTable : IDisposable
     /// <returns>The release status.</returns>
     public VelaAbiResult Release(VelaHandle handle)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-
-        if (handle.TypeContract != VelaTypeContract.Task)
+        TaskEntry entry;
+        lock (_gate)
         {
-            return VelaAbiResult.Fail(VelaAbiStatus.WrongType);
-        }
-
-        // Resolve through the generation-checked table: looking the entry up by slot alone let a stale
-        // or foreign handle cancel whichever live task had since been assigned the recycled slot.
-        var (status, entry) = _handles.Resolve<TaskEntry>(handle, VelaTypeContract.Task);
-        if (status != VelaAbiStatus.Success || entry is null)
-        {
-            return VelaAbiResult.Fail(status == VelaAbiStatus.Success ? VelaAbiStatus.StaleHandle : status);
-        }
-
-        if (!entry.IsCompleted)
-        {
-            entry.CancellationSource.Cancel();
-        }
-
-        var result = _handles.Release(handle);
-        if (result.IsSuccess)
-        {
-            lock (_gate)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (handle.TypeContract != VelaTypeContract.Task)
             {
-                // A concurrent Create may already own this slot; only remove the entry this handle referenced.
-                if (_tasks.TryGetValue(handle.Slot, out var tracked) && ReferenceEquals(tracked, entry))
-                {
-                    _tasks.Remove(handle.Slot);
-                }
+                return VelaAbiResult.Fail(VelaAbiStatus.WrongType);
             }
 
-            // Keep the CTS alive until the worker observes cancellation; table Dispose cleans leftovers.
-            if (entry.Task is { IsCompleted: true })
+            var resolved = _handles.Resolve<TaskEntry>(handle, VelaTypeContract.Task);
+            if (resolved.Status != VelaAbiStatus.Success)
             {
-                entry.CancellationSource.Dispose();
+                return VelaAbiResult.Fail(resolved.Status);
             }
-            else if (entry.Task is not null)
+
+            var result = _handles.Release(handle);
+            if (!result.IsSuccess)
             {
-                entry.Task.ContinueWith(
-                    static (_, state) => ((CancellationTokenSource)state!).Dispose(),
-                    entry.CancellationSource,
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+                return result;
             }
+
+            entry = resolved.Value!;
+            _tasks.Remove(handle.Slot);
         }
 
-        return result;
+        // User cancellation callbacks run only after the validated handle has been removed.
+        try
+        {
+            CancelAndDisposeAfterCompletion(entry);
+            return VelaAbiResult.Ok();
+        }
+        catch (AggregateException)
+        {
+            return VelaAbiResult.Fail(VelaAbiStatus.InternalError);
+        }
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
         List<TaskEntry> entries;
         lock (_gate)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
             entries = _tasks.Values.ToList();
             _tasks.Clear();
             _disposed = true;
+            _handles.Dispose();
         }
 
+        List<Exception>? failures = null;
         foreach (var entry in entries)
         {
-            if (!entry.IsCompleted)
+            try
+            {
+                CancelAndDisposeAfterCompletion(entry);
+            }
+            catch (AggregateException exception)
+            {
+                (failures ??= []).Add(exception);
+            }
+        }
+
+        if (failures is not null)
+        {
+            throw new AggregateException("One or more task cancellation callbacks failed.", failures);
+        }
+    }
+
+    private static void CancelAndDisposeAfterCompletion(TaskEntry entry)
+    {
+        try
+        {
+            if (!entry.Task.IsCompleted)
             {
                 entry.CancellationSource.Cancel();
             }
-
-            entry.CancellationSource.Dispose();
         }
-
-        _handles.Dispose();
+        finally
+        {
+            // Work may still use its token after cancellation; retain the source until it exits.
+            _ = entry.Task.ContinueWith(
+                static (task, state) =>
+                {
+                    _ = task.Exception;
+                    ((CancellationTokenSource)state!).Dispose();
+                },
+                entry.CancellationSource,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
     }
 
     private sealed class TaskEntry(CancellationTokenSource cancellationSource)
     {
         public CancellationTokenSource CancellationSource { get; } = cancellationSource;
 
-        public Task? Task { get; set; }
-
-        public bool IsCompleted { get; private set; }
-
-        public void MarkCompleted() => IsCompleted = true;
-
-        public void MarkCancelled() => IsCompleted = true;
-
-        public void MarkFaulted(Exception _) => IsCompleted = true;
+        public Task Task { get; set; } = Task.CompletedTask;
     }
 }

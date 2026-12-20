@@ -10,6 +10,8 @@ namespace Vela.Packages.Tuf;
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     AllowDuplicateProperties = false,
+    RespectNullableAnnotations = true,
+    RespectRequiredConstructorParameters = true,
     WriteIndented = true)]
 [JsonSerializable(typeof(TufRootMetadata))]
 [JsonSerializable(typeof(TufTargetsMetadata))]

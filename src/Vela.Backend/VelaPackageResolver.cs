@@ -250,12 +250,13 @@ public sealed partial class VelaPackageResolver
             ? parsed
             : null;
         var cache = new Vela.Packages.VelaPackageCache();
+        var scopedCache = sourceUri is null ? cache : cache.ForRegistry(sourceUri);
         string? cached = null;
         string? unverified = null;
         try
         {
-            cached = cache.FindExtracted(dependency.Name, dependency.VersionRange!, sourceUri);
-            unverified = cached is null ? cache.FindExtracted(dependency.Name, dependency.VersionRange!) : null;
+            cached = scopedCache.FindExtracted(dependency.Name, dependency.VersionRange!, sourceUri);
+            unverified = cached is null ? scopedCache.FindExtracted(dependency.Name, dependency.VersionRange!) : null;
         }
         catch (FormatException)
         {

@@ -1,6 +1,9 @@
+using System.Text;
 using Spectre.Console;
 using Vela.Backend;
+using Vela.Core.Analysis;
 using Vela.Core.Diagnostics;
+using Vela.Core.Formatting;
 using Vela.Core.Source;
 
 return await VelaCommandLine.RunAsync(args);
@@ -51,6 +54,8 @@ internal static class VelaCommandLine
                 "package" => await PackageAsync(options, renderer, cancellation.Token),
                 "clean" => Clean(renderer),
                 "fmt" => FormatSources(options, renderer),
+                "vet" => Vet(options, renderer),
+                "repl" => await ReplAsync(renderer, cancellation.Token),
                 "doc" => GenerateDocs(options, renderer),
                 _ => Fail(renderer, $"Unknown command '{options.Command}'. Run 'vela --help' for usage.")
             };
@@ -95,6 +100,11 @@ internal static class VelaCommandLine
     /// </summary>
     private static int FormatSources(CommandOptions options, VelaConsoleRenderer renderer)
     {
+        if (options.FormatWrite && (options.Check || options.FormatCheck))
+        {
+            return Fail(renderer, "Options --check and --write are mutually exclusive.");
+        }
+
         var target = Path.GetFullPath(options.InputPath ?? Directory.GetCurrentDirectory());
         string[] files;
         if (File.Exists(target))
@@ -303,6 +313,41 @@ internal static class VelaCommandLine
         return 0;
     }
 
+    private static int Vet(CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        var input = ResolveInput(options, renderer, out var package);
+        if (input is null)
+        {
+            return 2;
+        }
+
+        renderer.Status("Checking", input);
+        var imports = package is null ? [] : CreateCheckImports(package, BuildTargetResolver.Resolve(BuildTargetResolver.Auto).RuntimeIdentifier);
+        var compilation = Compile(input, imports, package);
+        renderer.PrintDiagnostics(compilation);
+        if (compilation.HasErrors)
+        {
+            return 1;
+        }
+
+        var findings = VelaLinter.Analyze(compilation.ParseResult.Root);
+        if (findings.Length == 0)
+        {
+            renderer.Success("Finished", "no issues found");
+            return 0;
+        }
+
+        renderer.PrintDiagnostics(compilation with { Diagnostics = [.. compilation.Diagnostics, .. findings] });
+        if (options.DenyWarnings)
+        {
+            renderer.Error("VET000", $"{findings.Length} warning(s) denied by --deny-warnings.");
+            return 1;
+        }
+
+        renderer.Detail("Warnings", $"{findings.Length} warning(s)");
+        return 0;
+    }
+
     private static async Task<int> RunProgramAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
         var input = ResolveInput(options, renderer, out var package);
@@ -357,6 +402,16 @@ internal static class VelaCommandLine
     /// </summary>
     private static async Task<int> RunTestsAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
     {
+        // A directory without a package manifest is searched for standalone '*_test.vela' programs instead.
+        if (options.InputPath is { } candidate)
+        {
+            var fullPath = Path.GetFullPath(candidate);
+            if (Directory.Exists(fullPath) && !File.Exists(Path.Combine(fullPath, "vela.toml")))
+            {
+                return await RunDiscoveredTestsAsync(fullPath, renderer, cancellationToken);
+            }
+        }
+
         var input = ResolveInput(options, renderer, out var package);
         if (input is null)
         {
@@ -455,6 +510,179 @@ internal static class VelaCommandLine
             {
                 // The hits file is a temporary hand-off; leaving it behind is harmless.
             }
+        }
+    }
+
+    /// <summary>
+    /// Runs every '*_test.vela' program under a directory: each file compiles as an ordinary program and
+    /// passes by exiting with code 0, so plain assertions are enough for checks outside a package.
+    /// </summary>
+    private static async Task<int> RunDiscoveredTestsAsync(string directory, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        var testFiles = VelaTestDiscovery.FindTestFiles(directory);
+        if (testFiles.Length == 0)
+        {
+            renderer.Error("VEL9000", $"No test files (*_test.vela) found in {directory}.");
+            return 1;
+        }
+
+        var passed = 0;
+        var failed = 0;
+        var errored = 0;
+        foreach (var testFile in testFiles)
+        {
+            renderer.Status("Testing", testFile);
+
+            VelaCompilation compilation;
+            try
+            {
+                compilation = Compile(testFile);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                renderer.Error("VEL9000", $"Unable to read '{testFile}': {exception.Message}");
+                errored++;
+                continue;
+            }
+
+            renderer.PrintDiagnostics(compilation);
+            if (compilation.HasErrors)
+            {
+                renderer.Error("TEST001", $"'{testFile}' did not compile.");
+                errored++;
+                continue;
+            }
+
+            using var prepared = await CreateBuildService().PrepareRunAsync(
+                compilation,
+                Path.GetFileNameWithoutExtension(testFile),
+                testFile + "#discovered-test",
+                cancellationToken);
+            if (!prepared.Succeeded)
+            {
+                renderer.PrintProcessOutput(prepared.BuildOutput, raw: true);
+                renderer.Error("TEST001", $"'{testFile}' failed to build.");
+                errored++;
+                continue;
+            }
+
+            var exitCode = await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, [], cancellationToken);
+            if (exitCode == 0)
+            {
+                renderer.Detail("PASS", testFile);
+                passed++;
+            }
+            else
+            {
+                renderer.Error("TEST001", $"'{testFile}' failed with exit code {exitCode}.");
+                failed++;
+            }
+        }
+
+        if (failed == 0 && errored == 0)
+        {
+            renderer.Success("Finished", $"{passed} passed");
+            return 0;
+        }
+
+        renderer.Error("TEST001", $"{passed} passed, {failed} failed, {errored} error(s).");
+        return 1;
+    }
+
+    /// <summary>
+    /// Interactive session: each submission recompiles the whole accepted session source and runs it, so
+    /// declarations from earlier chunks stay in scope; a chunk that stops compiling is rolled back.
+    /// </summary>
+    private static async Task<int> ReplAsync(VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        var session = new VelaReplSession();
+        Console.WriteLine("Vela interactive. Type :help for commands, :quit to exit.");
+        Console.WriteLine("Each submission recompiles the whole session; use print() to see values.");
+
+        string? pending = null;
+        while (true)
+        {
+            Console.Write(pending is null ? "vela> " : ".... ");
+            var line = Console.ReadLine();
+            if (line is null)
+            {
+                return 0;
+            }
+
+            if (line.StartsWith(':'))
+            {
+                if (!ReplCommand(line, session, renderer, ref pending))
+                {
+                    return 0;
+                }
+
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(line) && pending is null)
+            {
+                continue;
+            }
+
+            pending = pending is null ? line : pending + "\n" + line;
+            if (VelaReplSession.ExpectsMore(pending))
+            {
+                continue;
+            }
+
+            var chunk = pending;
+            pending = null;
+            session.Push(chunk);
+
+            var compilation = VelaCompiler.Compile(new SourceText(session.Source, "repl"));
+            renderer.PrintDiagnostics(compilation);
+            if (compilation.HasErrors)
+            {
+                session.Pop();
+                continue;
+            }
+
+            using var prepared = await CreateBuildService().PrepareRunAsync(compilation, "repl", "repl#session", cancellationToken);
+            if (!prepared.Succeeded)
+            {
+                renderer.PrintProcessOutput(prepared.BuildOutput, raw: true);
+                renderer.Error("VEL9000", "The generated program failed to build.");
+                continue;
+            }
+
+            var exitCode = await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, [], cancellationToken);
+            if (exitCode != 0)
+            {
+                renderer.Error("VEL9000", $"The snippet exited with code {exitCode}.");
+            }
+        }
+    }
+
+    private static bool ReplCommand(string line, VelaReplSession session, VelaConsoleRenderer renderer, ref string? pending)
+    {
+        switch (line.Trim())
+        {
+            case ":quit":
+            case ":exit":
+                return false;
+            case ":reset":
+                session.Clear();
+                pending = null;
+                Console.WriteLine("Session cleared.");
+                return true;
+            case ":show":
+                Console.WriteLine(session.Count == 0 ? "(empty)" : session.Source);
+                return true;
+            case ":help":
+                Console.WriteLine(":help          Show this help.");
+                Console.WriteLine(":show          Show the accepted session source.");
+                Console.WriteLine(":reset         Discard the session and start over.");
+                Console.WriteLine(":quit, :exit   Leave the REPL.");
+                Console.WriteLine("Any other input is compiled and run; open braces continue on the next line.");
+                return true;
+            default:
+                renderer.Error("VEL9000", $"Unknown REPL command '{Markup.Escape(line)}'. Type :help.");
+                return true;
         }
     }
 
@@ -649,13 +877,19 @@ internal static class VelaCommandLine
     {
         if (options.InputPath is null)
         {
-            return Fail(renderer, "Usage: vela package restore <name> [--version range] [--source url]");
+            return Fail(renderer, "Usage: vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]");
         }
 
         var version = options.VersionOverride ?? "*";
         var source = ResolveRegistrySource(options.Source);
         renderer.Status("Restoring", $"{options.InputPath}@{version} from {source}");
-        using var client = new Vela.Packages.VelaRestoreClient();
+        using var client = new Vela.Packages.VelaRestoreClient(
+            new Vela.Packages.VelaPackageCache(),
+            options: new Vela.Packages.VelaRestoreOptions
+            {
+                TrustedRootPath = options.TrustedRootPath,
+                AllowUnsigned = options.AllowUnsigned
+            });
         try
         {
             var restored = await client.RestoreAsync(options.InputPath, version, source, cancellationToken);
@@ -1251,12 +1485,14 @@ internal static class VelaCommandLine
     {
         renderer.Title("Vela compiler");
         renderer.Detail("check", "vela check [file.vela | package-directory]");
+        renderer.Detail("fmt", "vela fmt [file.vela | directory] [--check] [--write]");
+        renderer.Detail("vet", "vela vet [file.vela | package-directory] [--deny-warnings]");
+        renderer.Detail("test", "vela test [file.vela | package-directory | directory] [--filter text] [--coverage]");
+        renderer.Detail("repl", "vela repl");
         renderer.Detail("run", "vela run [file.vela | package-directory] [-- program arguments]");
         renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
-        renderer.Detail("fmt", "vela fmt [file.vela | directory] [--check]");
-        renderer.Detail("test", "vela test [file.vela | package-directory] [--filter text] [--coverage]");
         renderer.Detail("doc", "vela doc [file.vela | directory] [--output directory | file.md]");
         renderer.Detail("new", "vela new <console|api|library|gui|package> <name> [--output directory]");
         renderer.Detail("watch", "vela watch [file.vela | package-directory] [--test]");
@@ -1264,7 +1500,7 @@ internal static class VelaCommandLine
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package logout [--source url]");
-        renderer.Detail(string.Empty, "vela package restore <name> [--version range] [--source url]  (default range '*')");
+        renderer.Detail(string.Empty, "vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]  (default range '*')");
         renderer.Detail(string.Empty, "vela package search [query] [--source url]");
         renderer.Detail(string.Empty, "vela package add <name>[@range] [package-directory] [--source url]");
         renderer.Detail(string.Empty, "vela package remove <name> [package-directory]");
@@ -1285,7 +1521,12 @@ internal sealed record CommandOptions(
     string? Source,
     string? ApiKey,
     string? VersionOverride,
+    string? TrustedRootPath,
+    bool AllowUnsigned,
     bool BuildLibrary,
+    bool FormatCheck,
+    bool FormatWrite,
+    bool DenyWarnings,
     bool Quiet,
     int Verbosity,
     ColorMode ColorMode,
@@ -1308,7 +1549,12 @@ internal sealed record CommandOptions(
         string? source = null;
         string? apiKey = null;
         string? versionOverride = null;
+        string? trustedRootPath = null;
+        var allowUnsigned = false;
         var buildLibrary = false;
+        var formatCheck = false;
+        var formatWrite = false;
+        var denyWarnings = false;
         var quiet = false;
         var verbosity = 0;
         var color = ColorMode.Auto;
@@ -1324,7 +1570,7 @@ internal sealed record CommandOptions(
             var argument = arguments[index];
             if (argument is "--help" or "-h")
             {
-                return new CommandOptions("help", null, null, null, null, null, null, null, null, false, false, 0, color, []);
+                return new CommandOptions("help", null, null, null, null, null, null, null, null, null, false, false, false, false, false, false, 0, color, []);
             }
 
             if (argument == "--")
@@ -1361,6 +1607,7 @@ internal sealed record CommandOptions(
             if (argument == "--check")
             {
                 check = true;
+                formatCheck = true;
                 continue;
             }
 
@@ -1387,9 +1634,28 @@ internal sealed record CommandOptions(
                 continue;
             }
 
-            if (argument is "--output" or "--target" or "--mode" or "--color" or "--source" or "--api-key" or "--version")
+            if (argument == "--write")
             {
-                if (index + 1 >= arguments.Length)
+                formatWrite = true;
+                continue;
+            }
+
+            if (argument == "--deny-warnings")
+            {
+                denyWarnings = true;
+                continue;
+            }
+
+            if (argument == "--allow-unsigned")
+            {
+                allowUnsigned = true;
+                continue;
+            }
+
+            if (argument is "--output" or "--target" or "--mode" or "--color" or "--source" or "--api-key" or "--version" or "--trusted-root")
+            {
+                if (index + 1 >= arguments.Length
+                    || (argument == "--trusted-root" && arguments[index + 1].StartsWith("--", StringComparison.Ordinal)))
                 {
                     throw new ArgumentException($"Option '{argument}' requires a value.");
                 }
@@ -1404,6 +1670,7 @@ internal sealed record CommandOptions(
                     case "--source": source = value; break;
                     case "--api-key": apiKey = value; break;
                     case "--version": versionOverride = value; break;
+                    case "--trusted-root": trustedRootPath = Path.GetFullPath(value); break;
                 }
 
                 continue;
@@ -1446,9 +1713,9 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Options --source, --api-key, and --version are supported only by 'vela package'.");
         }
 
-        if (check && command != "fmt")
+        if ((check || formatWrite) && command != "fmt")
         {
-            throw new ArgumentException("Option --check is supported only by 'vela fmt'.");
+            throw new ArgumentException("Options --check and --write are supported only by 'vela fmt'.");
         }
 
         if (filter is not null && command != "test")
@@ -1466,12 +1733,27 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Option --test is supported only by 'vela watch'.");
         }
 
+        if ((trustedRootPath is not null || allowUnsigned) && (command != "package" || subCommand != "restore"))
+        {
+            throw new ArgumentException("Options --trusted-root and --allow-unsigned are supported only by 'vela package restore'.");
+        }
+
+        if (trustedRootPath is not null && allowUnsigned)
+        {
+            throw new ArgumentException("Options --trusted-root and --allow-unsigned are mutually exclusive.");
+        }
+
+        if (denyWarnings && command != "vet")
+        {
+            throw new ArgumentException("Option --deny-warnings is supported only by 'vela vet'.");
+        }
+
         if (secondaryInput is not null && command is not "new" && !(command == "package" && subCommand is "add" or "remove" or "update"))
         {
             throw new ArgumentException($"Unexpected argument '{secondaryInput}'.");
         }
 
-        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest);
+        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, trustedRootPath, allowUnsigned, buildLibrary, formatCheck, formatWrite, denyWarnings, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest);
     }
 
     private static ExecutableMode ParseMode(string value) => value switch

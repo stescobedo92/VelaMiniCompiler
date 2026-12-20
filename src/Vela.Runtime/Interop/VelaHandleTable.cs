@@ -1,5 +1,3 @@
-using System.Runtime.ExceptionServices;
-
 namespace Vela.Runtime.Interop;
 
 /// <summary>Generation-checked object handle table for ABI v2 ownership.</summary>
@@ -91,7 +89,7 @@ public sealed class VelaHandleTable : IDisposable
 
     /// <summary>Releases one reference to a handle, recycling the slot when the count reaches zero.</summary>
     /// <param name="handle">The handle to release.</param>
-    /// <returns>The release status.</returns>
+    /// <returns>The release status, including <see cref="VelaAbiStatus.InternalError"/> if cleanup fails after the handle is invalidated.</returns>
     public VelaAbiResult Release(VelaHandle handle)
     {
         object? releasedValue;
@@ -123,13 +121,21 @@ public sealed class VelaHandleTable : IDisposable
             }
         }
 
-        // User cleanup runs outside the lock and after the slot is recycled, so a throwing Dispose
-        // cannot leave the table inconsistent or block other threads.
-        DisposeStoredValue(releasedValue);
-        return VelaAbiResult.Ok();
+        // User cleanup runs outside the lock and after the handle is invalidated. Cleanup failures are
+        // reported as an ABI result rather than thrown across the native boundary.
+        try
+        {
+            DisposeStoredValue(releasedValue);
+            return VelaAbiResult.Ok();
+        }
+        catch (Exception)
+        {
+            return VelaAbiResult.Fail(VelaAbiStatus.InternalError);
+        }
     }
 
     /// <inheritdoc />
+    /// <exception cref="AggregateException">One or more stored values failed to dispose. All handles have still been invalidated.</exception>
     public void Dispose()
     {
         List<object> activeValues;
@@ -153,6 +159,8 @@ public sealed class VelaHandleTable : IDisposable
                 slot = default;
             }
 
+            _slots = [];
+            _slotCount = 0;
             _freeList.Clear();
         }
 
@@ -170,14 +178,9 @@ public sealed class VelaHandleTable : IDisposable
             }
         }
 
-        if (failures is { Count: 1 })
-        {
-            ExceptionDispatchInfo.Throw(failures[0]);
-        }
-
         if (failures is not null)
         {
-            throw new AggregateException("Multiple handle values failed during disposal.", failures);
+            throw new AggregateException("One or more handle values failed to dispose.", failures);
         }
     }
 
@@ -230,6 +233,13 @@ public sealed class VelaHandleTable : IDisposable
         {
             slotIndex = 0;
             status = VelaAbiStatus.StaleHandle;
+            return false;
+        }
+
+        if (slot.TypeContract != handle.TypeContract)
+        {
+            slotIndex = 0;
+            status = VelaAbiStatus.WrongType;
             return false;
         }
 

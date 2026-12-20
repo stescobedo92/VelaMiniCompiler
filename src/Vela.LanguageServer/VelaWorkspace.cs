@@ -39,6 +39,7 @@ public sealed class VelaWorkspace
 
             var document = new DocumentState(uri, text, version);
             entry.Current = new LazyDocumentAnalysis(document);
+            entry.Index = null;
             return document;
         }
     }
@@ -63,6 +64,45 @@ public sealed class VelaWorkspace
 
             document = null!;
             return false;
+        }
+    }
+
+    /// <summary>Gets the syntactic document index for the current snapshot, building and caching it on first use.</summary>
+    public bool TryGetIndex(string uri, out VelaDocumentIndex index)
+    {
+        DocumentEntry entry;
+        DocumentState document;
+        lock (_gate)
+        {
+            if (!_documents.TryGetValue(uri, out entry!))
+            {
+                index = null!;
+                return false;
+            }
+
+            if (entry.Index is not null)
+            {
+                index = entry.Index;
+                return true;
+            }
+
+            document = entry.Current.Document;
+        }
+
+        var built = VelaDocumentIndex.Build(new SourceText(document.Text, DocumentPath.FromUri(uri)));
+        lock (_gate)
+        {
+            if (!_documents.TryGetValue(uri, out var currentEntry)
+                || !ReferenceEquals(currentEntry, entry)
+                || !ReferenceEquals(currentEntry.Current.Document, document))
+            {
+                index = null!;
+                return false;
+            }
+
+            entry.Index = built;
+            index = built;
+            return true;
         }
     }
 
@@ -205,6 +245,9 @@ public sealed class VelaWorkspace
 
         /// <summary>Gets or sets the newest analysis of this document that produced a semantic model.</summary>
         public DocumentAnalysis? LastModel { get; set; }
+
+        /// <summary>Gets or sets the lazily built syntactic index for the current snapshot.</summary>
+        public VelaDocumentIndex? Index { get; set; }
     }
 }
 

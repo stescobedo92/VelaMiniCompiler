@@ -54,6 +54,7 @@ public enum VelaSymbolKind
 /// or lambda that introduces it, or the function for parameters. Null for top-level symbols and members.
 /// </param>
 /// <param name="Extent">For declarations other than locals, the whole declaration including its body.</param>
+/// <param name="Documentation">The text of the declaration's <c>///</c> documentation comment, when it has one.</param>
 public sealed record VelaSymbol(
     string Name,
     VelaSymbolKind Kind,
@@ -62,7 +63,8 @@ public sealed record VelaSymbol(
     TextSpan Declaration,
     string? Container = null,
     TextSpan? Scope = null,
-    TextSpan? Extent = null)
+    TextSpan? Extent = null,
+    string? Documentation = null)
 {
     /// <summary>
     /// Gets the type of the symbol: the declared type of a local, parameter, field, or constant, the return type of

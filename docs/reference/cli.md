@@ -8,8 +8,10 @@ description: vela check, run, test, fmt, build, package, related flags, and edit
 ```text
 vela check <file|package>
 vela run <file|package> [-- program args]
-vela test <file|package> [--filter text] [--coverage]
-vela fmt [file|directory] [--check]
+vela test <file|package|directory> [--filter text] [--coverage]
+vela fmt [file|directory] [--check] [--write]
+vela vet <file|package> [--deny-warnings]
+vela repl
 vela doc [file|directory] [--output directory | file.md]
 vela build <file|package> [--output dir] [--target rid] [--mode native-aot|single-file|framework-dependent]
 vela targets
@@ -20,7 +22,7 @@ vela package pack [package-directory] [--version semver] [--output dir]
 vela package login [--source url] [--api-key key]
 vela package push <archive.vpkg> [--source url] [--api-key key]
 vela package logout [--source url]
-vela package restore <name> [--version range] [--source url]
+vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
 vela package remove <name> [package-directory]
@@ -40,15 +42,17 @@ command, kills the SDK or program process tree, and exits with code 130.
 
 `build` defaults to Native AOT. GUI/HTTP/gRPC programs force
 framework-dependent publish when AOT is requested, because those adapters are
-not AOT-trimmed in 0.3.0. `--target` accepts .NET runtime identifiers plus the
+not AOT-trimmed in 0.5.0. `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
 lists the known targets and whether Native AOT can publish each from the current
 host. Native AOT does not cross operating systems, so cross-OS requests fail
 early and should use a matching host or a portable publish mode. WebAssembly
 targets require the experimental .NET workload and `VELA_WASM_EXPERIMENTAL=1`.
 
-`--check` is accepted only by `fmt`, while `--filter` and `--coverage` are
-accepted only by `test`; any other command reports `VEL9000`.
+`--check` and `--write` are accepted only by `fmt`, `--filter` and
+`--coverage` only by `test`, `--deny-warnings` only by `vet`, and
+`--trusted-root`/`--allow-unsigned` only by `package restore` (and never
+together); any other use is rejected while parsing the command line.
 
 ## Scaffolding and watch
 
@@ -98,6 +102,12 @@ test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
   other than a top-level function, is `VEL3026`. `VELW007` warns when there are
   no tests.
 
+When the target is a directory **without** a `vela.toml`, `vela test` instead
+discovers standalone `*_test.vela` programs below it: each file compiles as an
+ordinary program and passes by exiting with code 0, so plain `assert`s are
+enough for checks outside a package. Compilation failures count separately in
+the summary, and the command exits 1 unless every discovered file passes.
+
 ## Formatting
 
 `vela fmt` formats one file, or every `.vela` file under a directory (the
@@ -113,12 +123,27 @@ are removed, the dominant line ending and any UTF-8 BOM are kept, and the output
 ends with exactly one newline. Formatting is idempotent.
 
 A file with syntax errors is left untouched and reported as `VEL9002` (the
-command then exits with code 1). `--check` writes nothing: it lists the
-unformatted files and exits with code 1 (`VEL9003`), which suits CI:
+command then exits with code 1). Writing is the default (`--write` states it
+explicitly); `--check` writes nothing, lists the unformatted files and exits
+with code 1 (`VEL9003`), which suits CI. The two options cannot be combined:
 
 ```text
 vela fmt src --check
 ```
+
+## Linting and the REPL
+
+`vela vet <file|package>` compiles the program and then runs the linter over
+its syntax tree, reporting style and correctness warnings with the normal
+diagnostic rendering. It exits 0 when there is nothing to report;
+`--deny-warnings` turns any finding into exit code 1 for CI.
+
+`vela repl` starts an interactive session. Every submission is appended to
+the session source, the whole source is recompiled, and the program runs, so
+earlier declarations stay in scope; a submission that stops compiling is
+rolled back. Unbalanced braces continue on the next line (`....` prompt).
+Session commands are `:help`, `:show` (print the accepted source), `:reset`,
+and `:quit` / `:exit`. End of input also leaves the session.
 
 ## Documentation
 
@@ -179,6 +204,31 @@ Publishing to the self-hosted registry requires its `Registry:ApiKey`
 configuration and published versions are immutable; credentials are
 DPAPI-encrypted on Windows and pushes require HTTPS outside loopback.
 
+### Restore and trust
+
+`restore` uses the file/HTTP `.vlpkg` registry protocol, separate from the
+gallery `.vpkg` publishing flow above. The default restore source is the
+local `registry` directory. A signed registry is trusted only through an
+explicit root, obtained through an independently authenticated channel:
+
+```sh
+vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+```
+
+The root used for a successful restore is pinned per source under
+`~/.vela/trust` (`VELA_TRUST_DIR` relocates it, `VELA_TUF_ROOT` supplies the
+root without the flag), so later restores can omit `--trusted-root`. Signed
+root rotations are verified step by step, metadata rollback is rejected, and
+cached archives are re-verified before reuse. Deleting the trust records
+means provisioning a current trusted root again. Trust on first use exists
+only as the explicit opt-in `VELA_TRUST_ON_FIRST_USE=1` (plus
+`VELA_ALLOW_INSECURE_TOFU=1` for plain HTTP beyond loopback).
+
+For a development registry without signed metadata, pass `--allow-unsigned`
+(or `VELA_ALLOW_UNSIGNED=1`) explicitly. It cannot be combined with
+`--trusted-root` and never downgrades a source that already has trust
+established, nor a registry serving partial or malformed TUF metadata.
+
 ## Editor support
 
 `vela-lsp` is a Language Server Protocol server for Vela. The installers, the
@@ -190,7 +240,7 @@ next to `vela` (as a Native AOT binary) and on the `PATH`; point your editor at
 
 Besides diagnostics, the server provides:
 
-- **Hover** with the declaration and type of a symbol.
+- **Hover** with the declaration, type, and `///` documentation of a symbol.
 - **Go to definition**, **find references**, and **document highlight**.
 - **Completion**: after `.`, the members of the receiver's type (including
   `self.`); elsewhere, keywords and the symbols in scope.

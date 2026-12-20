@@ -107,7 +107,8 @@ internal static class LanguageFeatures
             }
         }
 
-        return $"```vela\n{symbol.Detail}\n```\n\n{description}";
+        var hover = $"```vela\n{symbol.Detail}\n```\n\n{description}";
+        return string.IsNullOrWhiteSpace(symbol.Documentation) ? hover : $"{hover}\n\n{symbol.Documentation}";
     }
 
     /// <summary>Collects the uses of <paramref name="symbol"/> (and its declaration) in source order, without duplicates.</summary>

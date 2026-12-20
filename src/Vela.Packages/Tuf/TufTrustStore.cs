@@ -11,12 +11,14 @@ namespace Vela.Packages.Tuf;
 /// <param name="RootVersion">Version of the currently trusted root.</param>
 /// <param name="TargetsVersion">Highest targets metadata version accepted so far.</param>
 /// <param name="Root">The currently trusted root metadata envelope.</param>
+/// <param name="TargetsDigest">Lowercase SHA-256 of the accepted targets document, when recorded.</param>
 internal sealed record TufTrustRecord(
     string Source,
     string Anchor,
     int RootVersion,
     int TargetsVersion,
-    JsonElement Root);
+    JsonElement Root,
+    string? TargetsDigest = null);
 
 /// <summary>Stores one <see cref="TufTrustRecord"/> per registry source in a per-user directory.</summary>
 internal sealed class TufTrustStore
@@ -61,6 +63,46 @@ internal sealed class TufTrustStore
         return Path.Combine(RootDirectory, Convert.ToHexStringLower(hash) + ".json");
     }
 
+    /// <summary>
+    /// Acquires the cross-process update lock for one normalized source. The returned stream must be held for the
+    /// entire load-verify-save sequence so concurrent restores cannot lose a root rotation or targets floor.
+    /// </summary>
+    public async Task<FileStream> AcquireLockAsync(string source, CancellationToken cancellationToken)
+    {
+        var lockDirectory = Path.Combine(RootDirectory, "locks");
+        var lockPath = Path.Combine(lockDirectory, Path.GetFileName(GetRecordPath(source)) + ".lock");
+        CreateOwnerOnlyDirectory(RootDirectory);
+        CreateOwnerOnlyDirectory(lockDirectory);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.OpenOrCreate,
+                    Access = FileAccess.ReadWrite,
+                    Share = FileShare.None,
+                };
+                if (!OperatingSystem.IsWindows())
+                {
+                    options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                }
+
+                return new FileStream(lockPath, options);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new TufVerificationException($"TUF trust lock '{lockPath}' could not be opened: {ex.Message}", ex);
+            }
+        }
+    }
+
     /// <summary>Loads the record for <paramref name="source"/>, or <see langword="null"/> when none is pinned.</summary>
     /// <exception cref="TufVerificationException">The record exists but cannot be read or is malformed.</exception>
     public TufTrustRecord? TryLoad(string source)
@@ -97,7 +139,8 @@ internal sealed class TufTrustStore
             || string.IsNullOrEmpty(record.Anchor)
             || record.RootVersion < 1
             || record.TargetsVersion < 0
-            || record.Root.ValueKind != JsonValueKind.Object)
+            || record.Root.ValueKind != JsonValueKind.Object
+            || record.TargetsDigest is not null && !IsSha256Hex(record.TargetsDigest))
         {
             throw Corrupted(path, null);
         }
@@ -138,6 +181,9 @@ internal sealed class TufTrustStore
             File.Delete(tempPath);
         }
     }
+
+    private static bool IsSha256Hex(string value) =>
+        value.Length == 64 && value.All(static character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
 
     private static void CreateOwnerOnlyDirectory(string directory)
     {

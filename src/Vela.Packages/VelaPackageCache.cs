@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Vela.Packages;
 
 /// <summary>Content-addressed on-disk cache for restored package trees.</summary>
@@ -31,6 +34,24 @@ public sealed class VelaPackageCache
     /// <summary>Gets the cache root directory.</summary>
     public string RootDirectory { get; }
 
+    /// <summary>Gets an isolated cache for an absolute registry URI.</summary>
+    /// <remarks>
+    /// Registry-scoped entries live below <c>registries/&lt;sha256&gt;</c>, so the same package version served by
+    /// different registries can coexist. URI path case and trailing slashes are preserved because they can select
+    /// different HTTP resources.
+    /// </remarks>
+    public VelaPackageCache ForRegistry(Uri registryUri)
+    {
+        ArgumentNullException.ThrowIfNull(registryUri);
+        if (!registryUri.IsAbsoluteUri)
+        {
+            throw new ArgumentException("A registry URI must be absolute.", nameof(registryUri));
+        }
+
+        var sourceHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(registryUri.AbsoluteUri)));
+        return new VelaPackageCache(Path.Combine(RootDirectory, "registries", sourceHash));
+    }
+
     /// <summary>Gets the extracted package directory for <paramref name="name"/> at <paramref name="version"/>.</summary>
     /// <exception cref="ArgumentException">The name or version is not a safe path segment.</exception>
     public string GetPackagePath(string name, string version)
@@ -62,9 +83,20 @@ public sealed class VelaPackageCache
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceArchivePath);
         var destination = GetArchivePath(name, version);
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        File.Copy(sourceArchivePath, destination, overwrite: true);
-        return destination;
+        var parent = Path.GetDirectoryName(destination)!;
+        EnsureInsideCache(parent);
+        Directory.CreateDirectory(parent);
+        var staging = Path.Combine(parent, $".staging-{Guid.NewGuid():N}{VelaDependencyArchive.Extension}");
+        try
+        {
+            File.Copy(sourceArchivePath, staging, overwrite: false);
+            File.Move(staging, destination, overwrite: true);
+            return destination;
+        }
+        finally
+        {
+            File.Delete(staging);
+        }
     }
 
     /// <summary>Returns whether an extracted package already exists in the cache.</summary>
@@ -102,15 +134,15 @@ public sealed class VelaPackageCache
 
     /// <summary>
     /// Finds the newest extracted version satisfying a range whose cached copy was TUF-verified against
-    /// <paramref name="requiredVerifiedSource"/> (HTTP(S) sources only; other schemes ignore the requirement).
-    /// An explicitly allowed unsigned restore (<see cref="VelaRestoreOptions.AllowUnsignedVariable"/>) also
-    /// matches copies recorded with unsigned provenance for that same source.
+    /// <paramref name="requiredVerifiedSource"/>. An explicitly allowed unsigned restore
+    /// (<see cref="VelaRestoreOptions.AllowUnsignedVariable"/>) also matches copies recorded with unsigned
+    /// provenance for that same source. Markerless legacy copies never satisfy a source requirement.
     /// </summary>
     /// <returns>The extracted package directory, or <see langword="null"/> when no acceptable cached version satisfies the range.</returns>
     public string? FindExtracted(string name, string versionRange, Uri? requiredVerifiedSource)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
-        var requiredMarker = requiredVerifiedSource is { Scheme: "http" or "https" }
+        var requiredMarker = requiredVerifiedSource is not null
             ? Tuf.TufTrustStore.NormalizeSource(requiredVerifiedSource)
             : null;
         foreach (var version in GetCachedVersions(name))
@@ -136,16 +168,15 @@ public sealed class VelaPackageCache
             return true;
         }
 
-        if (!AllowsUnsignedHttp())
+        if (!AllowsUnsigned())
         {
             return false;
         }
 
-        // Legacy copies have no marker; new unsigned restores record their source explicitly.
-        return marker is null || string.Equals(marker, UnsignedMarkerPrefix + requiredMarker, StringComparison.Ordinal);
+        return string.Equals(marker, UnsignedMarkerPrefix + requiredMarker, StringComparison.Ordinal);
     }
 
-    private static bool AllowsUnsignedHttp()
+    private static bool AllowsUnsigned()
     {
         var value = Environment.GetEnvironmentVariable(VelaRestoreOptions.AllowUnsignedVariable)?.Trim();
         return value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);

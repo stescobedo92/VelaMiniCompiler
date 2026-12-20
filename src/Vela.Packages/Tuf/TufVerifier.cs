@@ -26,8 +26,10 @@ public static class TufVerifier
     /// </remarks>
     public static IReadOnlyDictionary<string, TufTargetFile> VerifyTargets(string rootJson, string targetsJson)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootJson);
-        ArgumentException.ThrowIfNullOrWhiteSpace(targetsJson);
+        if (string.IsNullOrWhiteSpace(rootJson) || string.IsNullOrWhiteSpace(targetsJson))
+        {
+            throw new TufVerificationException("TUF metadata is empty.");
+        }
 
         var root = LoadTrustedRoot(rootJson);
         EnsureNotExpired(root.Expires);
@@ -82,6 +84,11 @@ public static class TufVerifier
         {
             throw new TufVerificationException(
                 $"Archive length {length} does not match TUF metadata length {target.Length}.");
+        }
+
+        if (target.Hashes?.Sha256 is null)
+        {
+            throw new TufVerificationException("TUF target metadata does not provide a SHA-256 hash.");
         }
 
         var digest = ComputeSha256Hex(archivePath);
@@ -148,7 +155,7 @@ public static class TufVerifier
             if (!latest.CanonicalSigned.AsSpan().SequenceEqual(trusted.CanonicalSigned))
             {
                 throw new TufVerificationException(
-                    $"Registry root metadata version {latest.Version} differs from the trusted root with the same version.");
+                    $"Registry root metadata version {latest.Version} differs from the trusted root with the same version (same-version replacement).");
             }
 
             EnsureNotExpired(latest.Expires);
@@ -258,10 +265,25 @@ public static class TufVerifier
             ? signed
             : throw new TufVerificationException("TUF metadata is missing the signed portion.");
 
-    private static IReadOnlyList<TufSignature> ReadSignatures(JsonDocument document) =>
-        document.RootElement.TryGetProperty("signatures", out var signatures)
-            ? Deserialize(signatures, TufJsonContext.Default.IReadOnlyListTufSignature, "Signature")
-            : throw new TufVerificationException("TUF metadata is missing signatures.");
+    private static IReadOnlyList<TufSignature> ReadSignatures(JsonDocument document)
+    {
+        if (!document.RootElement.TryGetProperty("signatures", out var signatures)
+            || signatures.ValueKind != JsonValueKind.Array)
+        {
+            throw new TufVerificationException("TUF metadata is missing signatures.");
+        }
+
+        foreach (var signature in signatures.EnumerateArray())
+        {
+            if (signature.ValueKind != JsonValueKind.Object)
+            {
+                throw new TufVerificationException("TUF metadata contains an invalid signature entry.");
+            }
+        }
+
+        return Deserialize(signatures, TufJsonContext.Default.IReadOnlyListTufSignature, "Signature")
+            ?? throw new TufVerificationException("TUF metadata is missing signatures.");
+    }
 
     private static (int Version, DateTimeOffset Expires) ReadHeader(JsonElement signed, string expectedType)
     {
@@ -283,10 +305,11 @@ public static class TufVerifier
 
         if (!signed.TryGetProperty("expires", out var expiresElement)
             || expiresElement.ValueKind != JsonValueKind.String
-            || !DateTimeOffset.TryParse(
+            || !DateTimeOffset.TryParseExact(
                 expiresElement.GetString(),
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
                 CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
                 out var expires))
         {
             throw new TufVerificationException("TUF metadata expiry is invalid.");
@@ -375,7 +398,7 @@ public static class TufVerifier
         }
 
         throw new TufVerificationException(
-            $"TUF metadata for role '{roleName}' is not signed by a threshold of {authorityDescription}.");
+            $"TUF metadata for role '{roleName}' has insufficient signatures: it is not signed by a threshold of {authorityDescription}.");
     }
 
     private static bool ContainsOrdinal(IReadOnlyList<string> values, string value)

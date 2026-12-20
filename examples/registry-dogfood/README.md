@@ -27,10 +27,12 @@ The script:
 dotnet test tests/Vela.Packages.Tests/Vela.Packages.Tests.csproj --filter TufRestore
 ```
 
-Or from the CLI:
+Or restore with the CLI. This local development example generated its own root;
+for a remote registry, obtain the initial trusted root through an authenticated
+independent channel rather than downloading it from the untrusted registry:
 
 ```text
-vela package restore dogfood.lib --version ^0.1.0 --source file:///absolute/path/to/examples/registry-dogfood/registry-data
+vela package restore dogfood.lib --version ^0.1.0 --source file:///absolute/path/to/examples/registry-dogfood/registry-data --trusted-root ./examples/registry-dogfood/registry-data/tuf/root.json
 ```
 
 ## HTTP registry
@@ -44,23 +46,31 @@ dotnet run --project src/Vela.Registry.Server
 
 TUF metadata is served from `/tuf/root.json` and `/tuf/targets.json`, and each
 published root version from `/tuf/{version}.root.json` (see
-[Root rotation](#root-rotation)).
+[Root rotation](#root-rotation)). Public reads work without a publisher key.
+See [registry security](../../docs/registry-security.md) for authenticated,
+immutable publication and HTTPS configuration.
 
-## Trust pinning
+## Trust
 
-The first successful restore from a registry pins its TUF root in
-`~/.vela/trust/<sha256-of-source>.json`; later restores from that source require
-TUF metadata signed by the pinned keys (or a root rotation signed by them), and
-HTTP(S) registries without TUF metadata are rejected. Because `pack-registry.ps1`
-signs with a new ephemeral key on every run, restoring again after re-packing
-fails on the pin. For this development registry, either:
+Restores trust a registry only through an explicit root: pass
+`--trusted-root <root.json>` (or set `VELA_TUF_ROOT`), or reuse a root already
+pinned for the source in `~/.vela/trust/` (`VELA_TRUST_DIR` overrides that
+directory). A root used for a successful restore is pinned for the source;
+later restores require TUF metadata signed by the pinned keys (or a root
+rotation signed by them), and registries without TUF metadata are rejected
+unless unsigned restores are explicitly allowed (`--allow-unsigned` or
+`VELA_ALLOW_UNSIGNED=1`).
+
+Trust on first use is an explicit opt-in (`VELA_TRUST_ON_FIRST_USE=1`): the
+first verified root a signed registry serves is pinned, except over plain HTTP
+beyond loopback, which additionally requires `VELA_ALLOW_INSECURE_TOFU=1`.
+
+Because `pack-registry.ps1` signs with a new ephemeral key on every run, a root
+pinned from an earlier pack run no longer matches. For this development
+registry, either:
 
 - set `VELA_TRUST_DIR` to a throwaway directory for the session, or
 - delete the trust file named in the restore error before restoring again.
-
-`VELA_TUF_ROOT=/path/to/root.json` pins an explicit root for every source, and
-`VELA_ALLOW_UNSIGNED=1` allows an HTTP(S) registry without TUF metadata only
-while no root is pinned for it.
 
 ## Root rotation
 
@@ -81,4 +91,4 @@ then:
 A registry that publishes only `root.json` still rotates one step at a time: the
 new root must be signed by the root clients already pinned. Re-running
 `pack-registry.ps1` generates a new key rather than a rotation, so the
-trust-pinning workaround above still applies.
+trust workaround above still applies.

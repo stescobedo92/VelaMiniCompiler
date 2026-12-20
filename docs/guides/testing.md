@@ -66,3 +66,17 @@ Only the application's own tests run, not those of its source-library
 dependencies. `VEL3038` rejects malformed tests and `VELW007` warns when a
 program has none. See the [CLI reference](/reference/cli#tests) for the full
 contract.
+
+## Standalone test programs
+
+Outside a package, name a file `*_test.vela` and point `vela test` at its
+directory. Every discovered file compiles as an ordinary program and passes
+by exiting with code 0, so top-level statements and plain `assert`s are all
+you need:
+
+```powershell
+vela test .\checks
+```
+
+Directory discovery applies only when the directory has no `vela.toml`; a
+package directory keeps the `@test` behavior above.

@@ -61,15 +61,31 @@ call it as `math.answer(...)` through their include alias.
 ## Signed registries
 
 Package restores verify TUF (The Update Framework) metadata that a registry
-publishes under `tuf/` (`root.json` and `targets.json`). The first successful
-restore from a registry pins its root in `~/.vela/trust`; `VELA_TRUST_DIR`
-moves that directory and `VELA_TUF_ROOT` pins an explicit `root.json` for every
-source. First trust is never established over plain HTTP (loopback aside)
-unless `VELA_ALLOW_INSECURE_TOFU=1` accepts that risk explicitly. HTTP(S)
-registries without TUF metadata are rejected unless
-`VELA_ALLOW_UNSIGNED=1` is set and no root is pinned for them; copies restored
-that way record their unsigned provenance and are only consumed again under
-the same opt-in.
+publishes under `tuf/` (`root.json` and `targets.json`), and trust is explicit
+by default: a signed registry is used only through a trusted root supplied
+out of band (`--trusted-root` on `vela package restore`, or `VELA_TUF_ROOT`
+for every source) or a root already pinned for that source in `~/.vela/trust`
+(`VELA_TRUST_DIR` moves that directory):
+
+```powershell
+vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+```
+
+The initial root must come from an independently authenticated channel, not
+from the registry itself. Once pinned, key rotation and cached archives keep
+being verified, and rollback or corrupt packages are rejected. Trust on first
+use is an explicit opt-in (`VELA_TRUST_ON_FIRST_USE=1`); it is never
+established over plain HTTP (loopback aside) unless
+`VELA_ALLOW_INSECURE_TOFU=1` accepts that risk explicitly. Registries without
+TUF metadata require the explicit unsigned opt-in (`--allow-unsigned` or
+`VELA_ALLOW_UNSIGNED=1`), which cannot downgrade a source that already has
+trust established; copies restored that way record their unsigned provenance
+and are only consumed again under the same opt-in. The signed protocol
+implements the root and targets roles; it does not claim full TUF snapshot,
+timestamp, or delegation support. See the [CLI reference](/reference/cli) for
+the restore options and
+[registry security](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/docs/registry-security.md)
+for the self-hosted server settings.
 
 - **Version selection.** On a signed HTTP registry the version comes from the
   verified targets metadata: the highest `<name>/<version>/package.vlpkg` target

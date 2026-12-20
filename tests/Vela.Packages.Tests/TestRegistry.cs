@@ -19,6 +19,8 @@ internal static class TestRegistry
         {
             TrustStoreDirectory = Path.Combine(workRoot, "trust"),
             AllowUnsignedHttp = allowUnsignedHttp,
+            AllowUnsignedFile = true,
+            TrustOnFirstUse = true,
             TrustedRootPath = trustedRootPath
         };
 
