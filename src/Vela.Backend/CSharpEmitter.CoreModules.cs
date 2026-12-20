@@ -17,7 +17,10 @@ internal sealed partial class CSharpEmitter
             return EmitDependencyInjectionCall(call, member, scope);
         }
 
-        if (call.TypeArguments.Count != 0)
+        if (call.TypeArguments.Count != 0 &&
+            !(module == "vela.core.json" && member.Member.Text == "deserialize") &&
+            !(module == "vela.core.http" && member.Member.Text == "contract") &&
+            !(module is "vela.core.sqlite" or "vela.core.postgres" && member.Member.Text == "query_one"))
         {
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
         }
@@ -50,6 +53,10 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitSqliteCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
+        "begin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"{values[0]}.Begin()"),
+        "commit" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"{values[0]}.Commit()"),
+        "rollback" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"{values[0]}.Rollback()"),
+        "query_one" => EmitQueryOne(call, operation, arguments, VelaType.SqliteDatabase),
         "open" => EmitCoreFunction(call, operation, arguments, VelaType.SqliteDatabase, [VelaType.Text], values => $"VelaSqlite.Open({values[0]})"),
         "execute" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.SqliteDatabase, VelaType.Text], values => $"VelaSqlite.Execute({values[0]}, {values[1]})"),
         "execute_params" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.SqliteDatabase, VelaType.Text, new VelaType("List", [VelaType.Text])], values => $"VelaSqlite.ExecuteParams({values[0]}, {values[1]}, {values[2]})"),
@@ -62,6 +69,10 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitPostgresCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
+        "begin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"{values[0]}.Begin()"),
+        "commit" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"{values[0]}.Commit()"),
+        "rollback" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"{values[0]}.Rollback()"),
+        "query_one" => EmitQueryOne(call, operation, arguments, VelaType.PostgresDatabase),
         "open" => EmitCoreFunction(call, operation, arguments, VelaType.PostgresDatabase, [VelaType.Text], values => $"VelaPostgres.Open({values[0]})"),
         "execute" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.PostgresDatabase, VelaType.Text], values => $"VelaPostgres.Execute({values[0]}, {values[1]})"),
         "execute_params" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.PostgresDatabase, VelaType.Text, new VelaType("List", [VelaType.Text])], values => $"VelaPostgres.ExecuteParams({values[0]}, {values[1]}, {values[2]})"),
@@ -74,6 +85,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitJsonCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
+        "serialize" or "deserialize" => EmitRecordJson(call, operation, arguments),
         "is_valid" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text], values => $"VelaJson.IsValid({values[0]})"),
         "quote" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Quote({values[0]})"),
         "compact" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Compact({values[0]}, {SourceLocationCode(call)})"),
@@ -360,6 +372,16 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitHttpCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
+        "route" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([VelaType.HttpRequest], VelaType.HttpResponse)], values => $"{values[0]}.Route({values[1]}, {values[2]}, {values[3]})"),
+        "response" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Int, VelaType.Text], values => $"VelaHttpResults.Response({values[0]}, {values[1]})"),
+        "created" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text], values => $"VelaHttpResults.Created({values[0]}, {values[1]})"),
+        "contract" => EmitHttpContract(call, operation, arguments),
+        "describe_query_int" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int, VelaType.Int, VelaType.Int], values => $"{values[0]}.DescribeQueryInt({string.Join(", ", values.Skip(1))})"),
+        "param" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.Param({values[1]})"),
+        "query" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.Query({values[1]})"),
+        "header" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.Header({values[1]})"),
+        "param_int" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Int]), [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.ParamInt({values[1]})"),
+        "query_int" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Int]), [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.QueryInt({values[1]})"),
         "create_server" => EmitCoreFunction(call, operation, arguments, VelaType.HttpServer, [VelaType.Text, VelaType.Int], values => $"VelaHttp.CreateServer({values[0]}, {values[1]})"),
         "get" => EmitHttpRouteCallback(call, arguments, "get", CreateFunctionType([], VelaType.Text), "Get"),
         "post" => EmitHttpRouteCallback(call, arguments, "post", CreateFunctionType([VelaType.Text], VelaType.Text), "Post"),

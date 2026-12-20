@@ -8,7 +8,7 @@ using Vela.Core.Source;
 
 return await VelaCommandLine.RunAsync(args);
 
-internal static class VelaCommandLine
+internal static partial class VelaCommandLine
 {
     public static async Task<int> RunAsync(string[] arguments)
     {
@@ -47,7 +47,9 @@ internal static class VelaCommandLine
                 "check" => Check(options, renderer),
                 "run" => await RunProgramAsync(options, renderer, cancellation.Token),
                 "test" => await RunTestsAsync(options, renderer, cancellation.Token),
-                "build" => await BuildAsync(options, renderer, cancellation.Token),
+                "build" or "publish" => await BuildAsync(options, renderer, cancellation.Token),
+                "doctor" => await DoctorAsync(renderer, cancellation.Token),
+                "workspace" => await WorkspaceAsync(options, renderer, cancellation.Token),
                 "targets" => ShowTargets(options, renderer),
                 "new" => NewProject(options, renderer),
                 "watch" => await WatchAsync(options, renderer, cancellation.Token),
@@ -302,7 +304,7 @@ internal static class VelaCommandLine
         }
 
         var imports = package is null ? [] : CreateCheckImports(package, BuildTargetResolver.Resolve(BuildTargetResolver.Auto).RuntimeIdentifier);
-        var compilation = Compile(input, imports, package);
+        var compilation = Compile(input, imports, package, new VelaCompileOptions { SyntaxCache = options.SyntaxCache });
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
@@ -424,7 +426,7 @@ internal static class VelaCommandLine
         }
 
         renderer.Status("Checking", input);
-        var compilation = Compile(input, [], package, new VelaCompileOptions(TestMode: true, Coverage: options.Coverage));
+        var compilation = Compile(input, [], package, new VelaCompileOptions(TestMode: true, Coverage: options.Coverage) { SyntaxCache = options.SyntaxCache });
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
@@ -730,7 +732,9 @@ internal static class VelaCommandLine
             if (isLibrary)
             {
                 var packageName = package?.Root.Name ?? Path.GetFileNameWithoutExtension(input);
-                var libraryCompilation = VelaCompiler.CompileLibrary(new SourceText(File.ReadAllText(input), input), packageName);
+                var libraryCompilation = package is null
+                    ? VelaCompiler.CompileLibrary(new SourceText(File.ReadAllText(input), input), packageName)
+                    : VelaCompiler.CompileLibrary(VelaProjectSources.ReadPackage(package.Root), packageName);
                 renderer.PrintDiagnostics(libraryCompilation.Compilation);
                 if (libraryCompilation.Compilation.HasErrors)
                 {
@@ -770,8 +774,14 @@ internal static class VelaCommandLine
                 return 1;
             }
 
-            renderer.Status("Lowering", "Vela semantic model to Native AOT C#");
-            renderer.Status("Publishing", $"{resolvedTarget.RuntimeIdentifier} native executable");
+            var artifact = compilation.ResolvePublishMode(mode) switch
+            {
+                ExecutableMode.NativeAot => "native executable",
+                ExecutableMode.SingleFile => "single-file executable",
+                _ => "framework-dependent executable"
+            };
+            renderer.Status("Lowering", "Vela semantic model to C#");
+            renderer.Status("Publishing", $"{resolvedTarget.RuntimeIdentifier} {artifact}");
             var build = await buildService.BuildAsync(
                 compilation,
                 new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode),
@@ -784,7 +794,7 @@ internal static class VelaCommandLine
 
             CopyDependencyArtifacts(imports, build.ExecutablePath!);
 
-            renderer.Success(build.UpToDate ? "Up to date" : "Finished", $"native executable {build.ExecutablePath}");
+            renderer.Success(build.UpToDate ? "Up to date" : "Finished", $"{artifact} {build.ExecutablePath}");
             renderer.Detail("Target", build.RuntimeIdentifier);
             renderer.Detail("Size", DescribeArtifactSize(build.ExecutablePath!));
             renderer.Detail("Bundle", DescribeBundleSize(Path.GetDirectoryName(build.ExecutablePath!)!));
@@ -1192,6 +1202,7 @@ internal static class VelaCommandLine
         };
         watcher.EnableRaisingEvents = true;
 
+        options = options with { SyntaxCache = new VelaSyntaxCache() };
         renderer.Status("Watching", $"{target} ({(options.WatchTest ? "test" : "check")} on change; Ctrl+C to stop)");
         while (true)
         {
@@ -1271,13 +1282,7 @@ internal static class VelaCommandLine
             return VelaCompiler.Compile(new SourceText(File.ReadAllText(inputPath), inputPath), imports ?? [], options);
         }
 
-        var documents = package.BuildOrder
-            .Where(candidate => candidate.Kind == VelaPackageKind.SourceLibrary && !ReferenceEquals(candidate, package.Root))
-            .Select(candidate => new VelaSourceDocument(
-                new SourceText(File.ReadAllText(candidate.EntryPointPath), candidate.EntryPointPath),
-                candidate.Name))
-            .Append(new VelaSourceDocument(new SourceText(File.ReadAllText(inputPath), inputPath)))
-            .ToArray();
+        var documents = VelaProjectSources.Read(package, options?.TestMode == true);
         return VelaCompiler.Compile(documents, imports ?? [], options);
     }
 
@@ -1291,8 +1296,7 @@ internal static class VelaCommandLine
                 continue;
             }
 
-            var source = new SourceText(File.ReadAllText(dependency.EntryPointPath), dependency.EntryPointPath);
-            var compilation = VelaCompiler.CompileLibrary(source, dependency.Name);
+            var compilation = VelaCompiler.CompileLibrary(VelaProjectSources.ReadPackage(dependency), dependency.Name);
             if (compilation.Compilation.HasErrors)
             {
                 continue;
@@ -1330,8 +1334,7 @@ internal static class VelaCommandLine
             }
 
             renderer.Status("Compiling", $"dependency {dependency.Name} v{dependency.Version}");
-            var source = new SourceText(File.ReadAllText(dependency.EntryPointPath), dependency.EntryPointPath);
-            var compilation = VelaCompiler.CompileLibrary(source, dependency.Name);
+            var compilation = VelaCompiler.CompileLibrary(VelaProjectSources.ReadPackage(dependency), dependency.Name);
             renderer.PrintDiagnostics(compilation.Compilation);
             if (compilation.Compilation.HasErrors)
             {
@@ -1495,6 +1498,9 @@ internal static class VelaCommandLine
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
         renderer.Detail("doc", "vela doc [file.vela | directory] [--output directory | file.md]");
         renderer.Detail("new", "vela new <console|api|library|gui|package> <name> [--output directory]");
+        renderer.Detail("doctor", "vela doctor");
+        renderer.Detail("workspace", "vela workspace <check|test|build> [directory]");
+        renderer.Detail("publish", "Alias for vela build");
         renderer.Detail("watch", "vela watch [file.vela | package-directory] [--test]");
         renderer.Detail("package", "vela package pack [package-directory] [--version semver] [--output directory]");
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
@@ -1537,6 +1543,8 @@ internal sealed record CommandOptions(
     string? SecondaryInputPath = null,
     bool WatchTest = false)
 {
+    public VelaSyntaxCache? SyntaxCache { get; init; }
+
     public static CommandOptions Parse(string[] arguments)
     {
         string? command = null;
@@ -1564,6 +1572,7 @@ internal sealed record CommandOptions(
         string? filter = null;
         var coverage = false;
         var watchTest = false;
+        var testWatch = false;
 
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -1614,6 +1623,12 @@ internal sealed record CommandOptions(
             if (argument == "--coverage")
             {
                 coverage = true;
+                continue;
+            }
+
+            if (argument == "--watch")
+            {
+                testWatch = true;
                 continue;
             }
 
@@ -1685,7 +1700,7 @@ internal sealed record CommandOptions(
             {
                 command = argument;
             }
-            else if (command == "package" && subCommand is null)
+            else if (command is "package" or "workspace" && subCommand is null)
             {
                 subCommand = argument;
             }
@@ -1716,6 +1731,11 @@ internal sealed record CommandOptions(
         if ((check || formatWrite) && command != "fmt")
         {
             throw new ArgumentException("Options --check and --write are supported only by 'vela fmt'.");
+        }
+
+        if (testWatch && command != "test")
+        {
+            throw new ArgumentException("Option --watch is supported only by 'vela test'.");
         }
 
         if (filter is not null && command != "test")
@@ -1751,6 +1771,12 @@ internal sealed record CommandOptions(
         if (secondaryInput is not null && command is not "new" && !(command == "package" && subCommand is "add" or "remove" or "update"))
         {
             throw new ArgumentException($"Unexpected argument '{secondaryInput}'.");
+        }
+
+        if (testWatch)
+        {
+            command = "watch";
+            watchTest = true;
         }
 
         return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, trustedRootPath, allowUnsigned, buildLibrary, formatCheck, formatWrite, denyWarnings, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest);

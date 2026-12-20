@@ -3,7 +3,11 @@ using Vela.Core.Source;
 
 namespace Vela.Core.Syntax;
 
-public abstract record StatementSyntax : SyntaxNode;
+public abstract record StatementSyntax : SyntaxNode
+{
+    /// <summary>Explicit visibility on a top-level declaration, when present.</summary>
+    public SyntaxToken? Visibility { get; init; }
+}
 
 public sealed record LetStatementSyntax(
     SyntaxToken LetKeyword,

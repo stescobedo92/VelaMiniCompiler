@@ -20,10 +20,13 @@ public sealed class VelaParser
     private SyntaxToken? _splitRemainder;
 
     public VelaParser(SourceText source)
+        : this(source, new VelaLexer(source ?? throw new ArgumentNullException(nameof(source))).Lex())
     {
-        ArgumentNullException.ThrowIfNull(source);
+    }
+
+    private VelaParser(SourceText source, LexResult lexResult)
+    {
         _source = source;
-        var lexResult = new VelaLexer(source).Lex();
         _lexResult = lexResult;
         _tokens = lexResult.Tokens;
         // The lexer records trivia in source order, so this array is sorted by span and can be binary searched.
@@ -32,6 +35,26 @@ public sealed class VelaParser
     }
 
     public static ParseResult Parse(SourceText source) => new VelaParser(source).ParseCompilationUnit();
+
+    /// <summary>Parses an isolated file using absolute offsets in a combined source buffer.</summary>
+    public static ParseResult ParseDocument(SourceText combined, SourceText document, int start)
+    {
+        ArgumentNullException.ThrowIfNull(combined);
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        if (!combined.Text.AsSpan(start, document.Length).SequenceEqual(document.Text))
+        {
+            throw new ArgumentException("The source segment does not match the document.", nameof(document));
+        }
+
+        var local = new VelaLexer(document).Lex();
+        TextSpan Shift(TextSpan span) => new(start + span.Start, span.Length);
+        var shifted = new LexResult(
+            local.Tokens.Select(token => token with { Span = Shift(token.Span) }).ToArray(),
+            local.Diagnostics.Select(error => error with { Span = Shift(error.Span) }).ToArray(),
+            local.Trivia.Select(trivia => trivia with { Span = Shift(trivia.Span) }).ToArray());
+        return new VelaParser(combined, shifted).ParseCompilationUnit();
+    }
 
     public ParseResult ParseCompilationUnit()
     {
@@ -103,7 +126,12 @@ public sealed class VelaParser
         var statement = Current.Kind switch
         {
             TokenKind.IncludeKeyword => ParseIncludeDirective(),
-            TokenKind.PublicKeyword => ParsePublicDeclaration(documentation, attributes),
+            TokenKind.Identifier when Current.Text == "module" && PeekToken(1).Kind == TokenKind.Identifier => ParseIncludeDirective(),
+            TokenKind.Identifier when Current.Text is "private" or "internal" &&
+                PeekToken(1).Kind is TokenKind.FfiKeyword or TokenKind.AsyncKeyword or TokenKind.FnKeyword or
+                    TokenKind.ClassKeyword or TokenKind.StructKeyword or TokenKind.InterfaceKeyword or
+                    TokenKind.EnumKeyword or TokenKind.RecordKeyword or TokenKind.ConstKeyword => ParseVisibleDeclaration(documentation, attributes),
+            TokenKind.PublicKeyword => ParseVisibleDeclaration(documentation, attributes),
             TokenKind.LetKeyword => ParseLetStatement(),
             TokenKind.VarKeyword => ParseVarStatement(),
             TokenKind.ConstKeyword => ParseConstStatement(documentation),
@@ -134,9 +162,26 @@ public sealed class VelaParser
         return statement;
     }
 
-    private StatementSyntax ParsePublicDeclaration(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax> attributes)
+    private StatementSyntax ParseVisibleDeclaration(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax> attributes)
     {
-        var publicKeyword = Match(TokenKind.PublicKeyword);
+        var modifier = NextToken();
+        var declaration = ParseModifiedDeclaration(modifier, documentation, attributes);
+        return declaration with { Visibility = modifier };
+    }
+
+    private StatementSyntax ParseModifiedDeclaration(SyntaxToken modifier, DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax> attributes)
+    {
+        var publicKeyword = modifier.Kind == TokenKind.PublicKeyword ? modifier : null;
+        if (Current.Kind == TokenKind.RecordKeyword)
+        {
+            return ParseRecordDeclaration(documentation, attributes);
+        }
+
+        if (Current.Kind == TokenKind.ConstKeyword)
+        {
+            return ParseConstStatement(documentation);
+        }
+
         if (Current.Kind is TokenKind.FfiKeyword or TokenKind.AsyncKeyword or TokenKind.FnKeyword)
         {
             var ffiKeyword = Current.Kind == TokenKind.FfiKeyword ? NextToken() : null;
@@ -157,15 +202,15 @@ public sealed class VelaParser
         _diagnostics.ReportError(
             "P007",
             Current.Span,
-            "The 'public' modifier must declare a function, class, struct, interface, or enum.",
+            $"The '{modifier.Text}' modifier must declare a function, constant, class, struct, interface, record or enum.",
             "Use 'public fn', 'public async fn', 'public ffi fn', 'public class', 'public struct', 'public interface', or 'public enum'.");
         SynchronizeToStatementBoundary();
-        return new ExpressionStatementSyntax(new LiteralExpressionSyntax(SyntaxToken.Missing(TokenKind.Identifier, publicKeyword.Span.End)));
+        return new ExpressionStatementSyntax(new LiteralExpressionSyntax(SyntaxToken.Missing(TokenKind.Identifier, modifier.Span.End)));
     }
 
     private IncludeDirectiveSyntax ParseIncludeDirective()
     {
-        var include = Match(TokenKind.IncludeKeyword);
+        var include = NextToken();
         var segments = new List<SyntaxToken> { Match(TokenKind.Identifier) };
         var dots = new List<SyntaxToken>();
         while (Current.Kind == TokenKind.Dot)

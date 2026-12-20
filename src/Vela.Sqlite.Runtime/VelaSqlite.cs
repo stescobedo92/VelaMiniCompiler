@@ -9,6 +9,38 @@ namespace Vela.Sqlite;
 public sealed class VelaSqliteDatabase : IDisposable
 {
     private SqliteConnection? _connection;
+    private SqliteTransaction? _transaction;
+
+    /// <summary>Starts one transaction on this connection.</summary>
+    public void Begin()
+    {
+        if (_transaction is not null)
+        {
+            throw new InvalidOperationException("Nested transactions are not supported.");
+        }
+
+        _transaction = GetOpenConnection().BeginTransaction();
+    }
+
+    /// <summary>Commits the active transaction.</summary>
+    public void Commit() => Finish(commit: true);
+
+    /// <summary>Rolls back the active transaction.</summary>
+    public void Rollback() => Finish(commit: false);
+
+    private void Finish(bool commit)
+    {
+        using var transaction = Interlocked.Exchange(ref _transaction, null)
+            ?? throw new InvalidOperationException("No active transaction.");
+        if (commit)
+        {
+            transaction.Commit();
+        }
+        else
+        {
+            transaction.Rollback();
+        }
+    }
 
     private VelaSqliteDatabase(SqliteConnection connection) => _connection = connection;
 
@@ -28,6 +60,7 @@ public sealed class VelaSqliteDatabase : IDisposable
         var connection = GetOpenConnection();
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         using var command = connection.CreateCommand();
+        command.Transaction = _transaction;
         command.CommandText = sql;
         return command.ExecuteNonQuery();
     }
@@ -38,6 +71,7 @@ public sealed class VelaSqliteDatabase : IDisposable
         var connection = GetOpenConnection();
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         using var command = connection.CreateCommand();
+        command.Transaction = _transaction;
         command.CommandText = sql;
         using var reader = command.ExecuteReader();
         return VelaDbJson.FormatRows(reader);
@@ -54,6 +88,7 @@ public sealed class VelaSqliteDatabase : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         ArgumentNullException.ThrowIfNull(parameters);
         using var command = connection.CreateCommand();
+        command.Transaction = _transaction;
         command.CommandText = sql;
         Bind(command, parameters);
         return command.ExecuteNonQuery();
@@ -69,6 +104,7 @@ public sealed class VelaSqliteDatabase : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         ArgumentNullException.ThrowIfNull(parameters);
         using var command = connection.CreateCommand();
+        command.Transaction = _transaction;
         command.CommandText = sql;
         Bind(command, parameters);
         using var reader = command.ExecuteReader();
@@ -91,11 +127,20 @@ public sealed class VelaSqliteDatabase : IDisposable
     {
         var connection = GetOpenConnection();
         ArgumentException.ThrowIfNullOrWhiteSpace(migrationsDirectory);
+        if (_transaction is not null)
+        {
+            throw new InvalidOperationException("Apply migrations outside a transaction.");
+        }
+
         VelaDbMigrations.Apply(connection, migrationsDirectory);
     }
 
     /// <summary>Closes the database connection.</summary>
-    public void Close() => Interlocked.Exchange(ref _connection, null)?.Dispose();
+    public void Close()
+    {
+        using var connection = Interlocked.Exchange(ref _connection, null);
+        Interlocked.Exchange(ref _transaction, null)?.Dispose();
+    }
 
     /// <inheritdoc />
     public void Dispose() => Close();

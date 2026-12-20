@@ -184,6 +184,11 @@ internal sealed partial class CSharpEmitter
         foreach (var field in fields)
         {
             ValidateAttributes(field.Attributes ?? [], AttributeTarget.Field);
+            if (field.Type is not NamedTypeSyntax { Identifier.Text: "Text" }
+                && (field.Attributes ?? []).Any(static a => a.Name.Text is "required" or "max_length"))
+            {
+                Report("VEL3026", field.Span, "@required and @max_length require a Text field.");
+            }
         }
 
         foreach (var method in record.Members.OfType<RecordMethodSyntax>())
@@ -532,10 +537,10 @@ internal sealed partial class CSharpEmitter
 
     private void EmitFunctionCore(FunctionDeclarationSyntax function)
     {
-        var symbol = _functions[function.Identifier.Text];
+        var symbol = _functions[_modules.FunctionKey(function.Identifier)];
         var genericNames = symbol.GenericNames;
         var returnType = ResolveType(function.ReturnType, genericNames, function.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
-        SetTopLevelType(function.Identifier.Text, returnType);
+        SetTopLevelType(_modules.FunctionKey(function.Identifier), returnType);
         var parameters = new List<string>();
         var scope = new Scope(null);
         _bindingScope = function.Span;
@@ -556,7 +561,7 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
+        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {EscapeIdentifier(_modules.FunctionKey(function.Identifier))}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         var previousAsyncContext = _isEmittingAsyncFunction;

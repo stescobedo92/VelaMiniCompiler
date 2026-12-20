@@ -9,6 +9,7 @@ internal static partial class VelaSwagger
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Swagger UI</title>
+        <link rel="icon" href="data:,">
         <style>
         :root{color-scheme:light;--ink:#17324f;--muted:#65758a;--line:#d8dee8;--green:#85ea2d;--panel:#fff;--soft:#f5f8fb;--get:#0f6fde;--post:#16883f;--put:#d97706;--delete:#c81e1e;--patch:#7c3aed}
         *{box-sizing:border-box}body{margin:0;font:14px/1.5 Inter,Segoe UI,system-ui,sans-serif;color:var(--ink);background:#eef3f8}
@@ -37,8 +38,8 @@ internal static partial class VelaSwagger
         <script>
         const state={token:"",spec:null};const methods=["get","post","put","patch","delete"];const $=id=>document.getElementById(id);
         function el(name,cls,text){const n=document.createElement(name);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
-        function example(op,section){try{return op[section]?.content?.["application/json"]?.example||""}catch{return ""}}
-        function responseExample(op){try{return op.responses?.["200"]?.content?.["application/json"]?.example||""}catch{return ""}}
+        function exampleText(item){const media=item?.content?.["application/json"];const value=media?.example;return typeof value==="string"?value:value==null?"":JSON.stringify(value,null,2)}
+        function responseExample(op){return exampleText(Object.entries(op.responses||{}).find(([status])=>status.startsWith("2"))?.[1])}
         function operations(){const out=[];for(const[path,item]of Object.entries(state.spec.paths||{}))for(const method of methods)if(item[method])out.push({path,method,op:item[method]});return out}
         function render(){const q=$("filter").value.trim().toLowerCase(),root=$("operations");root.replaceChildren();const groups=new Map();
           for(const item of operations()){const tag=(item.op.tags&&item.op.tags[0])||"Default",hay=`${tag} ${item.method} ${item.path} ${item.op.summary||""}`.toLowerCase();if(q&&!hay.includes(q))continue;if(!groups.has(tag))groups.set(tag,[]);groups.get(tag).push(item)}
@@ -46,14 +47,25 @@ internal static partial class VelaSwagger
           for(const[tag,items]of[...groups].sort()){const section=el("section","tag");section.append(el("h2","",tag));for(const item of items)section.append(operationCard(item));root.append(section)}}
         function operationCard({path,method,op}){const card=el("article","op"),summary=el("button","summary");summary.type="button";summary.append(el("span",`method ${method}`,method.toUpperCase()),el("span","path",path),el("span","",op.summary||""));if(op.security)summary.append(el("span","lock","Bearer"));
           const body=el("div","body");if(op.description)body.append(el("p","",op.description));let request=null;
-          if(op.requestBody){body.append(el("h3","","Request body"));request=el("textarea");request.value=example(op,"requestBody");request.placeholder='{"example":true}';body.append(request)}
+          const inputs=new Map(),queries=new Map();
+          for(const param of op.parameters||[]){
+            if(!["path","query"].includes(param.in))continue;
+            const label=el("label","",param.name+" ("+param.in+")"),input=el("input");input.required=!!param.required;input.placeholder=param.name;
+            if(param.in==="query"){input.type="number";input.min=param.schema.minimum;input.max=param.schema.maximum;input.placeholder=String(param.schema.default);queries.set(param.name,input)}else{inputs.set(param.name,input)}
+            label.append(input);body.append(label)
+          }
+          if(op.requestBody){body.append(el("h3","","Request body"));request=el("textarea");request.value=exampleText(op.requestBody);request.placeholder='{"example":true}';body.append(request)}
           const ex=responseExample(op);if(ex){body.append(el("h3","","Example response"),el("pre","",ex))}
           const row=el("div","row"),tryButton=el("button","","Try it out"),exec=el("button","primary","Execute"),status=el("span","status");exec.style.display="none";row.append(tryButton,exec,status);body.append(row);
           const curl=el("pre"),output=el("pre");curl.style.display=output.style.display="none";body.append(el("h3","","Curl"),curl,el("h3","","Response"),output);
-          summary.onclick=()=>card.classList.toggle("open");tryButton.onclick=()=>{exec.style.display="";tryButton.textContent="Cancel";tryButton.onclick=()=>{exec.style.display="none";tryButton.textContent="Try it out"}};
-          exec.onclick=async()=>{status.textContent="Sending…";output.style.display=curl.style.display="";const headers={"Accept":"application/json"};let bodyText=request?request.value:undefined;if(bodyText!==undefined)headers["Content-Type"]="application/json";if(state.token)headers.Authorization=`Bearer ${state.token}`;
-            curl.textContent=`curl -X ${method.toUpperCase()} "${location.origin}${path}"`+(state.token?` -H "Authorization: Bearer ***"`:"")+(bodyText?` -H "Content-Type: application/json" -d '${bodyText.replaceAll("'","'\\''")}'`:"");
-            try{const response=await fetch(path,{method:method.toUpperCase(),headers,body:["get","delete"].includes(method)?undefined:bodyText});const text=await response.text();status.textContent=`${response.status} ${response.statusText}`;output.textContent=text||"(empty response)"}catch(error){status.textContent="Request failed";output.textContent=String(error)}};
+          summary.onclick=()=>card.classList.toggle("open");tryButton.onclick=()=>{const show=exec.style.display==="none";exec.style.display=show?"":"none";tryButton.textContent=show?"Cancel":"Try it out"};
+          exec.onclick=async()=>{let target=path;for(const [key,input] of inputs){const value=input.value.trim();if(!value||value==="."||value===".."){status.textContent="Enter "+key;input.focus();return}target=target.replace("{"+key+"}",encodeURIComponent(value))}
+            const params=new URLSearchParams();for(const [key,input] of queries){if(!input.reportValidity())return;if(input.value!=="")params.set(key,input.value)}
+            if(params.size)target+="?"+params.toString();
+            if(new URL(target,location.origin).origin!==location.origin){status.textContent="Invalid URL";return}
+            status.textContent="Sending…";output.style.display=curl.style.display="";const headers={"Accept":"application/json"};let bodyText=request?request.value:undefined;if(bodyText!==undefined)headers["Content-Type"]="application/json";if(state.token)headers.Authorization=`Bearer ${state.token}`;
+            curl.textContent=`curl -X ${method.toUpperCase()} "${location.origin}${target}"`+(state.token?` -H "Authorization: Bearer ***"`:"")+(bodyText?` -H "Content-Type: application/json" -d '${bodyText.replaceAll("'","'\\''")}'`:"");
+            try{const response=await fetch(target,{method:method.toUpperCase(),redirect:"error",headers,body:["get","delete"].includes(method)?undefined:bodyText});const text=await response.text();status.textContent=`${response.status} ${response.statusText}`;output.textContent=text||"(empty response)"}catch(error){status.textContent="Request failed";output.textContent=String(error)}};
           card.append(summary,body);return card}
         async function load(){try{const response=await fetch("/swagger/v1/swagger.json",{headers:{"Accept":"application/json"}});if(!response.ok)throw new Error(`HTTP ${response.status}`);state.spec=await response.json();$("title").textContent=state.spec.info?.title||"API";$("version").textContent=state.spec.info?.version||"";$("description").textContent=state.spec.info?.description||"";document.title=`${state.spec.info?.title||"API"} - Swagger UI`;render()}catch(error){$("title").textContent="Swagger UI";$("error").textContent=`Could not load the OpenAPI document: ${error}`}}
         $("filter").addEventListener("input",render);$("authorize").onclick=()=>$("authDialog").showModal();$("closeAuth").onclick=()=>$("authDialog").close();

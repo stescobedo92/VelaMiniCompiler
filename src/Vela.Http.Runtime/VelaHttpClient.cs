@@ -14,7 +14,10 @@ public sealed record VelaHttpResponse(int StatusCode, string Body);
 /// <param name="Body">The response body decoded as UTF-8 text.</param>
 /// <param name="Headers">Response and content headers, one <c>Name: Value</c> pair per line.</param>
 /// <param name="FinalUrl">The URL of the response actually received, after any redirects were followed.</param>
-public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, string Headers, string FinalUrl);
+public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, string Headers, string FinalUrl)
+{
+    internal string? Location { get; init; }
+}
 
 /// <summary>
 /// TLS-capable HTTP client for structured requests. Requests share one pooled handler (instead of a client

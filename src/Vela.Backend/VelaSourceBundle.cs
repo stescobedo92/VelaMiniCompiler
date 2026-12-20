@@ -1,6 +1,9 @@
 using System.Text;
 using Vela.Core.Diagnostics;
+using Vela.Core.Lexing;
+using Vela.Core.Parsing;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 
 namespace Vela.Backend;
 
@@ -57,7 +60,7 @@ public sealed class VelaSourceBundle
             builder.Append("// <vela-source: ").Append(filePath).AppendLine(">");
             var start = builder.Length;
             builder.Append(document.Source.Text);
-            segments.Add(new Segment(start, document.Source));
+            segments.Add(new Segment(start, document.Source, document.PackageName));
             if (!string.IsNullOrWhiteSpace(document.PackageName))
             {
                 sourcePackages.Add(document.PackageName);
@@ -73,8 +76,35 @@ public sealed class VelaSourceBundle
         return new VelaSourceBundle(combined, segments, sourcePackages);
     }
 
-    /// <summary>Gets the offset where the application document, the last one in the bundle, starts.</summary>
-    internal int ApplicationStart => _segments[^1].Start;
+    internal ParseResult Parse(VelaSyntaxCache? cache)
+    {
+        var members = new List<StatementSyntax>();
+        var diagnostics = new List<Diagnostic>();
+        var tokens = new List<SyntaxToken>();
+        var lexDiagnostics = new List<Diagnostic>();
+        var trivia = new List<SyntaxTrivia>();
+        var next = cache is null ? null : new VelaSyntaxCache();
+        foreach (var segment in _segments)
+        {
+            var result = cache?.Find(segment.Source, segment.Start)
+                ?? VelaParser.ParseDocument(CombinedSource, segment.Source, segment.Start);
+            next?.Remember(segment.Source, segment.Start, result);
+            members.AddRange(result.Root.Members);
+            diagnostics.AddRange(result.Diagnostics);
+            var lex = result.Lex!;
+            tokens.AddRange(lex.Tokens.Take(lex.Tokens.Count - 1));
+            lexDiagnostics.AddRange(lex.Diagnostics);
+            trivia.AddRange(lex.Trivia);
+        }
+
+        cache?.Replace(next!);
+        var end = new SyntaxToken(TokenKind.EndOfFile, new TextSpan(CombinedSource.Length, 0), string.Empty);
+        tokens.Add(end);
+        return new ParseResult(new CompilationUnitSyntax(members, end), diagnostics, new LexResult(tokens, lexDiagnostics, trivia));
+    }
+
+    /// <summary>Gets the offset where the first document owned by the root package starts.</summary>
+    internal int ApplicationStart => _segments.FirstOrDefault(static segment => segment.PackageName is null)?.Start ?? CombinedSource.Length;
 
     /// <summary>Resolves an internal span to its original document location.</summary>
     public TextLocation GetLocation(TextSpan span)
@@ -91,25 +121,46 @@ public sealed class VelaSourceBundle
         return new VelaMappedDiagnostic(mapped.Source, diagnostic with { Span = mapped.Span });
     }
 
+    internal string? GetPackage(TextSpan span) => FindSegment(span.Start)?.PackageName;
+
     private MappedSpan GetMappedSpan(TextSpan span)
     {
-        foreach (var segment in _segments)
+        if (FindSegment(span.Start) is not { } segment)
         {
-            var end = segment.Start + segment.Source.Length;
-            if (span.Start < segment.Start || span.Start > end)
+            return new MappedSpan(CombinedSource, span);
+        }
+
+        var localStart = span.Start - segment.Start;
+        return new MappedSpan(segment.Source, new TextSpan(localStart, Math.Min(span.Length, segment.Source.Length - localStart)));
+    }
+
+    private Segment? FindSegment(int position)
+    {
+        var low = 0;
+        var high = _segments.Count - 1;
+        while (low <= high)
+        {
+            var middle = low + (high - low) / 2;
+            var segment = _segments[middle];
+            if (position < segment.Start)
             {
+                high = middle - 1;
                 continue;
             }
 
-            var localStart = span.Start - segment.Start;
-            var localEnd = Math.Min(segment.Source.Length, checked(localStart + span.Length));
-            return new MappedSpan(segment.Source, TextSpan.FromBounds(localStart, localEnd));
+            if (position > segment.Start + segment.Source.Length)
+            {
+                low = middle + 1;
+                continue;
+            }
+
+            return segment;
         }
 
-        return new MappedSpan(CombinedSource, span);
+        return null;
     }
 
-    private sealed record Segment(int Start, SourceText Source);
+    private sealed record Segment(int Start, SourceText Source, string? PackageName);
 
     private sealed record MappedSpan(SourceText Source, TextSpan Span);
 }

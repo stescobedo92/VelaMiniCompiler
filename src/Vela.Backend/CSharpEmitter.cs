@@ -69,6 +69,7 @@ internal sealed partial class CSharpEmitter
     // Type parameters in scope for the declaration being emitted, with their constraints.
     private Dictionary<string, GenericConstraint> _genericContext = new(StringComparer.Ordinal);
     private readonly Dictionary<IReadOnlyList<GenericParameterSyntax>, Dictionary<string, GenericConstraint>> _constraintCache = new(ReferenceEqualityComparer.Instance);
+    private readonly VelaModuleIndex _modules;
     private readonly Dictionary<string, FunctionSymbol> _functions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RecordSymbol> _records = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ObjectSymbol> _objects = new(StringComparer.Ordinal);
@@ -121,7 +122,8 @@ internal sealed partial class CSharpEmitter
         IReadOnlyList<VelaLibraryImport>? imports = null,
         IReadOnlySet<string>? sourcePackages = null,
         Func<TextSpan, TextLocation>? getLocation = null,
-        VelaCompileOptions? options = null)
+        VelaCompileOptions? options = null,
+        Func<TextSpan, string?>? getPackage = null)
     {
         _diagnostics = diagnostics;
         _source = source;
@@ -130,6 +132,7 @@ internal sealed partial class CSharpEmitter
         _imports = (imports ?? []).ToDictionary(static importItem => importItem.PackageName, StringComparer.Ordinal);
         _sourcePackages = sourcePackages ?? new HashSet<string>(StringComparer.Ordinal);
         _getLocation = getLocation ?? source.GetLocation;
+        _modules = new VelaModuleIndex(_getLocation, getPackage, diagnostics);
     }
 
     public string Emit(CompilationUnitSyntax root)
@@ -150,6 +153,7 @@ internal sealed partial class CSharpEmitter
 
     private string EmitCore(CompilationUnitSyntax root)
     {
+        _modules.Bind(root);
         RegisterDeclarations(root);
         RegisterImports(root);
         DeclareTopLevelSymbols(root);
@@ -260,6 +264,7 @@ internal sealed partial class CSharpEmitter
         }
 
         _writer.WriteLine("#line default");
+        EmitJsonContext();
         _semantic?.Freeze();
         return _writer.ToString();
     }
@@ -272,7 +277,7 @@ internal sealed partial class CSharpEmitter
             switch (member)
             {
                 case FunctionDeclarationSyntax function:
-                    AddDeclaration(_functions, function.Identifier.Text, new FunctionSymbol(function), function.Identifier.Span, "function");
+                    AddDeclaration(_functions, _modules.FunctionKey(function.Identifier), new FunctionSymbol(function), function.Identifier.Span, "function");
                     break;
                 case RecordDeclarationSyntax record:
                     AddDeclaration(_records, record.Identifier.Text, new RecordSymbol(record), record.Identifier.Span, "record");
@@ -294,7 +299,7 @@ internal sealed partial class CSharpEmitter
     {
         foreach (var include in root.Members.OfType<IncludeDirectiveSyntax>())
         {
-            if (string.Equals(include.PackageName, "vela.core", StringComparison.Ordinal))
+            if (_modules.Handles(include) || string.Equals(include.PackageName, "vela.core", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -457,7 +462,7 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            var name = EscapeIdentifier(function.Identifier.Text);
+            var name = EscapeIdentifier(_modules.FunctionKey(function.Identifier));
             var invocation = function.AsyncKeyword is null ? $"{name}()" : $"{name}().GetAwaiter().GetResult()";
             _writer.WriteLine($"new VelaTestCase({QuoteString(function.Identifier.Text)}, {SourceLocationCode(function.Identifier.Span)}, static () => {invocation}),");
             count++;
@@ -786,7 +791,15 @@ internal sealed partial class CSharpEmitter
             return EvaluateConstant(constant);
         }
 
-        if (_functions.ContainsKey(name.Identifier.Text) || _records.ContainsKey(name.Identifier.Text) || _objects.ContainsKey(name.Identifier.Text) || _enums.ContainsKey(name.Identifier.Text))
+        var functionKey = _modules.FunctionKey(name.Identifier);
+        if (_functions.ContainsKey(functionKey))
+        {
+            _modules.CheckFunction(name.Identifier, functionKey);
+            ReferenceTopLevel(name.Identifier, functionKey);
+            return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(functionKey));
+        }
+
+        if (_records.ContainsKey(name.Identifier.Text) || _objects.ContainsKey(name.Identifier.Text) || _enums.ContainsKey(name.Identifier.Text))
         {
             ReferenceTopLevel(name.Identifier);
             return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(name.Identifier.Text));
@@ -840,6 +853,17 @@ internal sealed partial class CSharpEmitter
                 "stderr" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.StandardError"),
                 "timed_out" => new ExpressionResult(VelaType.Bool, $"{receiver.Code}.TimedOut"),
                 "truncated" => new ExpressionResult(VelaType.Bool, $"{receiver.Code}.Truncated"),
+                _ => ReportUnsupportedMember(member, receiver)
+            };
+        }
+
+        if (receiver.Type.IsSameAs(VelaType.HttpRequest))
+        {
+            return member.Member.Text switch
+            {
+                "body" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Body"),
+                "path" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Path"),
+                "method" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Method"),
                 _ => ReportUnsupportedMember(member, receiver)
             };
         }
@@ -1358,9 +1382,11 @@ internal sealed partial class CSharpEmitter
             return EmitCollectionConstruction(call, name.Identifier.Text, arguments, explicitTypes);
         }
 
-        if (_functions.TryGetValue(name.Identifier.Text, out var function))
+        var functionKey = _modules.FunctionKey(name.Identifier);
+        if (_functions.TryGetValue(functionKey, out var function))
         {
-            ReferenceTopLevel(name.Identifier);
+            _modules.CheckFunction(name.Identifier, functionKey);
+            ReferenceTopLevel(name.Identifier, functionKey);
             return EmitFunctionCall(call, function, arguments, explicitTypes);
         }
 
@@ -1530,6 +1556,22 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitMemberMethodCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, Scope scope)
     {
+        if (member.Receiver is NameExpressionSyntax module && !scope.TryLookup(module.Identifier.Text, out _)
+            && _modules.ResolveAlias(module.Identifier) is { } moduleName)
+        {
+            var key = VelaModuleIndex.Key(moduleName, member.Member.Text);
+            if (member.Member.Text == "main" || !_functions.TryGetValue(key, out var function))
+            {
+                Report("VEL3044", member.Member.Span, $"Module '{moduleName}' has no callable function '{member.Member.Text}'.");
+                return new ExpressionResult(VelaType.Unknown, "default");
+            }
+
+            _modules.CheckFunction(member.Member, key);
+            ReferenceTopLevel(member.Member, key);
+            var values = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+            return EmitFunctionCall(call, function, values, call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray());
+        }
+
         if (member.Receiver is NameExpressionSyntax { Identifier.Text: var coreAlias } && _coreModuleAliases.TryGetValue(coreAlias, out var coreModule))
         {
             return EmitCoreModuleCall(call, member, coreModule, scope);
@@ -1713,6 +1755,7 @@ internal sealed partial class CSharpEmitter
         var functionName = module + "_" + member.Member.Text;
         if (_functions.TryGetValue(functionName, out var function))
         {
+            _modules.CheckFunction(member.Member, functionName);
             return EmitFunctionCall(call, function, arguments, call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray());
         }
 
@@ -1985,7 +2028,7 @@ internal sealed partial class CSharpEmitter
             return bound.UseNamedEmission ? $"{EscapeIdentifier(function.Syntax.Parameters[index].Identifier.Text)}: {code}" : code;
         });
         var qualifier = _currentObject is null ? string.Empty : "Program.";
-        var code = $"{qualifier}{EscapeIdentifier(function.Syntax.Identifier.Text)}{typeArguments}({string.Join(", ", argumentCodes)})";
+        var code = $"{qualifier}{EscapeIdentifier(_modules.FunctionKey(function.Syntax.Identifier))}{typeArguments}({string.Join(", ", argumentCodes)})";
         return WrapBoundCall(callableReturnType, code, bound);
     }
 
@@ -2283,6 +2326,7 @@ internal sealed partial class CSharpEmitter
             "Mutex" => VelaType.Mutex,
             "RwLock" => VelaType.RwLock,
             "TaskGroup" => VelaType.TaskGroup,
+            "HttpRequest" => VelaType.HttpRequest,
             "HttpResponse" => VelaType.HttpResponse,
             "HttpStream" => VelaType.HttpStream,
             "ProcessResult" => VelaType.ProcessResult,
@@ -2617,6 +2661,16 @@ internal sealed partial class CSharpEmitter
                     if (attribute.Arguments.Count == 1 && attribute.Arguments[0] is not NameExpressionSyntax { Identifier.Text: "hidden" })
                     {
                         Report("VEL3026", attribute.Arguments[0].Span, "Attribute '@doc' currently supports only the 'hidden' argument.", "Use '@doc(hidden)'.");
+                    }
+
+                    break;
+                case "required" when target == AttributeTarget.Field:
+                    RequireAttributeArgumentCount(attribute, 0);
+                    break;
+                case "max_length" when target == AttributeTarget.Field:
+                    if (MaxLength(attribute) is null)
+                    {
+                        Report("VEL3026", attribute.Span, "@max_length requires one positive integer literal.");
                     }
 
                     break;
@@ -3004,9 +3058,14 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void ReferenceTopLevel(SyntaxToken name)
+    private void ReferenceTopLevel(SyntaxToken name, string? functionKey = null)
     {
-        if (_semantic?.FindTopLevel(name.Text) is { } symbol)
+        if (functionKey is null)
+        {
+            _modules.CheckType(name);
+        }
+
+        if (_semantic?.FindTopLevel(functionKey ?? name.Text) is { } symbol)
         {
             _semantic.AddReference(name.Span, symbol);
         }
@@ -3074,7 +3133,7 @@ internal sealed partial class CSharpEmitter
                         DescribeFunction(function),
                         function.Identifier.Span,
                         Extent: function.Span,
-                        Documentation: function.Documentation?.Text));
+                        Documentation: function.Documentation?.Text), _modules.FunctionKey(function.Identifier));
                     break;
                 case RecordDeclarationSyntax record:
                     _semantic.Declare(new VelaSymbol(record.Identifier.Text, VelaSymbolKind.Record, new VelaType(record.Identifier.Text), "record " + record.Identifier.Text, record.Identifier.Span, Extent: record.Span, Documentation: record.Documentation?.Text));
@@ -3158,6 +3217,7 @@ internal sealed partial class CSharpEmitter
         "Mutex" => "VelaMutex",
         "RwLock" => "VelaRwLock",
         "TaskGroup" => "VelaTaskGroup",
+        "HttpRequest" => "VelaHttpRequest",
         "HttpResponse" => "VelaHttpDetailedResponse",
         "HttpStream" => "VelaHttpResponseReader",
         "ProcessResult" => "VelaProcessResult",

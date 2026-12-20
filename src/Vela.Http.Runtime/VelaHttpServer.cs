@@ -58,7 +58,13 @@ public sealed partial class HttpServer : IAsyncDisposable
         }
 
         EnsureSwaggerRouteIsAvailable(method, path);
-        _routes[$"{method.ToUpperInvariant()} {path}"] = handler;
+        var key = RouteKey(method.ToUpperInvariant(), path);
+        if (_endpoints.ContainsKey(key))
+        {
+            throw new ArgumentException("The route is already registered.", nameof(path));
+        }
+
+        _routes[key] = handler;
         RegisterDefaultSwaggerDescription(method, path);
     }
 
@@ -144,6 +150,7 @@ public sealed partial class HttpServer : IAsyncDisposable
         }
 
         MapSwaggerEndpoints(app);
+        MapRequestHandlers(app);
         app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], async (HttpRequest request, CancellationToken cancellationToken) =>
         {
             var key = $"{request.Method.ToUpperInvariant()} {request.Path.Value ?? "/"}";
@@ -158,7 +165,7 @@ public sealed partial class HttpServer : IAsyncDisposable
 
             if (handler is null)
             {
-                return Results.NotFound("{\"error\":\"not_found\"}");
+                return Results.Content("{\"error\":\"not_found\"}", "application/json", statusCode: 404);
             }
 
             string body;

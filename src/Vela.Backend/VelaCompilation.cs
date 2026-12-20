@@ -23,6 +23,12 @@ public sealed record VelaCompilation(
     /// <summary>Gets whether publish should avoid Native AOT for adapter-heavy hosts.</summary>
     public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresHttp || RequiresGrpc || RequiresSqlite || RequiresPostgres;
 
+    /// <summary>Returns the packaging mode actually used by the publisher.</summary>
+    public ExecutableMode ResolvePublishMode(ExecutableMode requested) =>
+        RequiresFrameworkDependentPublish && requested == ExecutableMode.NativeAot
+            ? ExecutableMode.FrameworkDependent
+            : requested;
+
     /// <summary>Gets a diagnostic with the physical source document that owns its location.</summary>
     public VelaMappedDiagnostic MapDiagnostic(Diagnostic diagnostic)
     {

@@ -26,6 +26,7 @@ public sealed class VelaType
     public static readonly VelaType Mutex = new("Mutex");
     public static readonly VelaType RwLock = new("RwLock");
     public static readonly VelaType TaskGroup = new("TaskGroup");
+    public static readonly VelaType HttpRequest = new("HttpRequest");
     public static readonly VelaType HttpResponse = new("HttpResponse");
     public static readonly VelaType HttpStream = new("HttpStream");
     public static readonly VelaType ProcessResult = new("ProcessResult");

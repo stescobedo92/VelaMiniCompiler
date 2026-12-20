@@ -11,6 +11,7 @@ public sealed partial class HttpServer
 {
     private static readonly string[] SwaggerPaths = ["/swagger", "/swagger/", "/swagger/index.html", "/swagger/v1/swagger.json"];
     private readonly ConcurrentDictionary<string, VelaSwaggerOperation> _routeDescriptions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, VelaHttpContract> _contracts = new(StringComparer.Ordinal);
     private bool _swaggerEnabled;
     private string _swaggerTitle = "Vela API";
     private string _swaggerVersion = "v1";
@@ -32,7 +33,7 @@ public sealed partial class HttpServer
 
         foreach (var path in SwaggerPaths)
         {
-            if (_routes.ContainsKey($"GET {path}"))
+            if (_routes.ContainsKey($"GET {path}") || _endpoints.ContainsKey($"GET {path}"))
             {
                 throw new InvalidOperationException($"Route 'GET {path}' conflicts with the reserved Swagger endpoint.");
             }
@@ -87,14 +88,47 @@ public sealed partial class HttpServer
             requiresBearerAuthorization);
     }
 
+    /// <summary>Associates compiler-generated record schemas and an expected success status with a route.</summary>
+    public void Contract(string method, string path, int status, string? requestSchema, string responseSchema)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentException.ThrowIfNullOrWhiteSpace(responseSchema);
+        ArgumentOutOfRangeException.ThrowIfLessThan(status, 200);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(status, 299);
+        var key = RouteKey(method.ToUpperInvariant(), path);
+        if (!_endpoints.ContainsKey(key) || _app is not null || !_routeDescriptions.ContainsKey(key))
+        {
+            throw new InvalidOperationException("Describe the exact route after registration and before starting the server.");
+        }
+
+        _contracts[key] = new VelaHttpContract(status, requestSchema, responseSchema);
+    }
+
+    /// <summary>Documents an optional integer query parameter. The handler must validate its range.</summary>
+    public void DescribeQueryInt(string method, string path, string name, int minimum, int maximum, int defaultValue)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentOutOfRangeException.ThrowIfLessThan(defaultValue, minimum);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(defaultValue, maximum);
+        if (_app is not null || !_contracts.TryGetValue(RouteKey(method.ToUpperInvariant(), path), out var contract))
+        {
+            throw new InvalidOperationException("Register a contract before documenting query parameters.");
+        }
+
+        contract.Query[name] = (minimum, maximum, defaultValue);
+    }
+
     /// <summary>Builds the current OpenAPI 3.0.3 JSON document from mapped routes and descriptions.</summary>
     /// <returns>A deterministic JSON document.</returns>
     public string BuildOpenApiDocument() => VelaSwagger.BuildDocument(
         _swaggerTitle,
         _swaggerVersion,
         _swaggerDescription,
-        _routes.Keys,
-        _routeDescriptions);
+        _routes.Keys.Concat(_endpoints.Keys),
+        _routeDescriptions,
+        _contracts);
 
     internal void RegisterDefaultSwaggerDescription(string method, string path)
     {
@@ -148,6 +182,11 @@ public sealed partial class HttpServer
     }
 }
 
+internal sealed record VelaHttpContract(int Status, string? Request, string Response)
+{
+    public SortedDictionary<string, (int Minimum, int Maximum, int Default)> Query { get; } = new(StringComparer.Ordinal);
+}
+
 internal sealed record VelaSwaggerOperation(
     string Method,
     string Path,
@@ -180,7 +219,8 @@ internal static partial class VelaSwagger
         string version,
         string description,
         IEnumerable<string> routeKeys,
-        IReadOnlyDictionary<string, VelaSwaggerOperation> descriptions)
+        IReadOnlyDictionary<string, VelaSwaggerOperation> descriptions,
+        IReadOnlyDictionary<string, VelaHttpContract> contracts)
     {
         var operations = routeKeys
             .Select(key => descriptions.TryGetValue(key, out var operation) ? operation : ParseDefault(key))
@@ -207,7 +247,7 @@ internal static partial class VelaSwagger
             var pathItem = new JsonObject();
             foreach (var operation in group.OrderBy(static item => Array.IndexOf(MethodOrder, item.Method.ToLowerInvariant())))
             {
-                pathItem[operation.Method.ToLowerInvariant()] = BuildOperation(operation);
+                pathItem[operation.Method.ToLowerInvariant()] = BuildOperation(operation, contracts.GetValueOrDefault($"{operation.Method} {operation.Path}"));
             }
 
             paths[group.Key] = pathItem;
@@ -252,7 +292,7 @@ internal static partial class VelaSwagger
         return separator <= 0 ? null : VelaSwaggerOperation.Default(key[..separator], key[(separator + 1)..]);
     }
 
-    private static JsonObject BuildOperation(VelaSwaggerOperation operation)
+    private static JsonObject BuildOperation(VelaSwaggerOperation operation, VelaHttpContract? contract)
     {
         var result = new JsonObject
         {
@@ -265,24 +305,84 @@ internal static partial class VelaSwagger
             result["description"] = operation.Description;
         }
 
+        var parameters = new JsonArray();
+        foreach (var segment in operation.Path.Split('/'))
+        {
+            if (segment.StartsWith('{') && segment.EndsWith('}') && segment.Length > 2)
+            {
+                parameters.Add(new JsonObject
+                {
+                    ["name"] = segment[1..^1], ["in"] = "path", ["required"] = true,
+                    ["schema"] = new JsonObject { ["type"] = "string" }
+                });
+            }
+        }
+
+        var hasPath = parameters.Count != 0;
+        if (contract is not null)
+        {
+            foreach (var (name, limits) in contract.Query)
+            {
+                parameters.Add(new JsonObject
+                {
+                    ["name"] = name, ["in"] = "query", ["required"] = false,
+                    ["schema"] = new JsonObject
+                    {
+                        ["type"] = "integer", ["format"] = "int32", ["minimum"] = limits.Minimum,
+                        ["maximum"] = limits.Maximum, ["default"] = limits.Default
+                    }
+                });
+            }
+        }
+
+        if (parameters.Count > 0)
+        {
+            result["parameters"] = parameters;
+        }
+
         if (operation.Method is "POST" or "PUT" or "PATCH")
         {
             result["requestBody"] = new JsonObject
             {
                 ["required"] = false,
-                ["content"] = JsonContent(operation.RequestExample),
+                ["content"] = JsonContent(operation.RequestExample, contract?.Request),
+            };
+        }
+
+        var status = contract?.Status ?? 200;
+        var success = new JsonObject { ["description"] = status == 201 ? "Created" : "Success" };
+        if (status is not (204 or 205))
+        {
+            success["content"] = JsonContent(operation.ResponseExample, contract?.Response);
+        }
+
+        if (status == 201)
+        {
+            success["headers"] = new JsonObject
+            {
+                ["Location"] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string" } }
             };
         }
 
         var responses = new JsonObject
         {
-            ["200"] = new JsonObject
-            {
-                ["description"] = "Success",
-                ["content"] = JsonContent(operation.ResponseExample),
-            },
+            [status.ToString(System.Globalization.CultureInfo.InvariantCulture)] = success,
             ["500"] = ErrorResponse("Internal error"),
         };
+        if (contract is not null)
+        {
+            responses["400"] = ErrorResponse("Bad request");
+            if (contract.Request is not null)
+            {
+                responses["413"] = ErrorResponse("Payload too large");
+                responses["415"] = ErrorResponse("Unsupported media type");
+            }
+
+            if (hasPath)
+            {
+                responses["404"] = ErrorResponse("Not found");
+            }
+        }
         if (operation.RequiresBearerAuthorization)
         {
             responses["401"] = ErrorResponse("Unauthorized");
@@ -293,13 +393,27 @@ internal static partial class VelaSwagger
         return result;
     }
 
-    private static JsonObject JsonContent(string example)
+    private static JsonObject JsonContent(string example, string? contract)
     {
-        var schema = new JsonObject { ["type"] = "string" };
+        var schema = contract is null ? new JsonObject { ["type"] = "string" } : JsonNode.Parse(contract);
         var media = new JsonObject { ["schema"] = schema };
         if (!string.IsNullOrEmpty(example))
         {
-            media["example"] = example;
+            if (contract is not null)
+            {
+                try
+                {
+                    media["example"] = JsonNode.Parse(example);
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // A bad example must not make the contract unavailable.
+                }
+            }
+            else
+            {
+                media["example"] = example;
+            }
         }
 
         return new JsonObject { ["application/json"] = media };

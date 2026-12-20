@@ -41,7 +41,7 @@ public static class VelaCompiler
         VelaCompileOptions options)
     {
 
-        var parseResult = VelaParser.Parse(source);
+        var parseResult = sourceBundle?.Parse(options.SyntaxCache) ?? VelaParser.Parse(source);
         var diagnostics = new DiagnosticBag();
         diagnostics.AddRange(parseResult.Diagnostics);
         if (diagnostics.HasErrors)
@@ -55,7 +55,8 @@ public static class VelaCompiler
             imports,
             sourcePackages,
             sourceBundle is null ? null : sourceBundle.GetLocation,
-            options)
+            options,
+            sourceBundle is null ? null : sourceBundle.GetPackage)
         {
             TestScopeStart = sourceBundle?.ApplicationStart ?? 0
         };
@@ -76,25 +77,35 @@ public static class VelaCompiler
 
     /// <summary>Compiles one Vela library source document and records its native FFI exports.</summary>
     public static VelaLibraryCompilation CompileLibrary(SourceText source, string packageName)
+        => CompileLibraryCore(source, packageName, null);
+
+    /// <summary>Compiles all units in a native package and retains their source locations.</summary>
+    public static VelaLibraryCompilation CompileLibrary(IReadOnlyList<VelaSourceDocument> documents, string packageName)
+    {
+        var bundle = VelaSourceBundle.Create(documents);
+        return CompileLibraryCore(bundle.CombinedSource, packageName, bundle);
+    }
+
+    private static VelaLibraryCompilation CompileLibraryCore(SourceText source, string packageName, VelaSourceBundle? bundle)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(packageName);
 
-        var parseResult = VelaParser.Parse(source);
+        var parseResult = bundle?.Parse(null) ?? VelaParser.Parse(source);
         var diagnostics = new DiagnosticBag();
         diagnostics.AddRange(parseResult.Diagnostics);
         if (diagnostics.HasErrors)
         {
-            var compilation = new VelaCompilation(source, parseResult, diagnostics.Items.ToArray(), null);
+            var compilation = new VelaCompilation(source, parseResult, diagnostics.Items.ToArray(), null, bundle);
             return new VelaLibraryCompilation(compilation, []);
         }
 
-        var emission = new CSharpEmitter(source, diagnostics).EmitLibrary(parseResult.Root, packageName);
+        var emission = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, getPackage: bundle is null ? null : bundle.GetPackage).EmitLibrary(parseResult.Root, packageName);
         var result = new VelaCompilation(
             source,
             parseResult,
             diagnostics.Items.ToArray(),
-            diagnostics.HasErrors ? null : emission.GeneratedSource);
+            diagnostics.HasErrors ? null : emission.GeneratedSource, bundle);
         return new VelaLibraryCompilation(result, diagnostics.HasErrors ? [] : emission.Exports);
     }
 }

@@ -90,9 +90,7 @@ public sealed class VelaBuildService
         }
 
         var target = BuildTargetResolver.Resolve(options.RuntimeIdentifier);
-        var publishMode = compilation.RequiresFrameworkDependentPublish && options.Mode == ExecutableMode.NativeAot
-            ? ExecutableMode.FrameworkDependent
-            : options.Mode;
+        var publishMode = compilation.ResolvePublishMode(options.Mode);
         if (publishMode == ExecutableMode.NativeAot
             && BuildTargetResolver.NativeAotSupport(target) is (false, var unsupportedReason))
         {

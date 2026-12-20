@@ -13,6 +13,45 @@ namespace Vela.Runtime;
 /// <summary>Provides JSON operations for the explicitly imported Vela JSON module.</summary>
 public static class VelaJson
 {
+    /// <summary>Serializes a record using compiler-generated metadata, including when trimmed.</summary>
+    public static string Serialize<T>(T value, System.Text.Json.Serialization.JsonSerializerContext context) =>
+        JsonSerializer.Serialize(value, typeof(T), context);
+
+    /// <summary>Reads zero or one row. A shape mismatch is an error, distinct from an empty result.</summary>
+    public static Option<T> SingleRow<T>(string rows, System.Text.Json.Serialization.JsonSerializerContext context, Func<T, bool> validate)
+        where T : class
+    {
+        using var document = JsonDocument.Parse(rows);
+        var array = document.RootElement;
+        if (array.GetArrayLength() == 0)
+        {
+            return Option.None<T>();
+        }
+
+        if (array.GetArrayLength() != 1 || JsonSerializer.Deserialize(array[0], typeof(T), context) is not T row || !validate(row))
+        {
+            throw new VelaIoException("Expected exactly one row matching the requested record.");
+        }
+
+        return Option.Some(row);
+    }
+
+    /// <summary>Returns None for malformed, missing, duplicate or incorrectly typed fields.</summary>
+    public static Option<T> Deserialize<T>(string json, System.Text.Json.Serialization.JsonSerializerContext context, Func<T, bool> validate)
+        where T : class
+    {
+        try
+        {
+            ArgumentNullException.ThrowIfNull(validate);
+            return JsonSerializer.Deserialize(json, typeof(T), context) is T dto && validate(dto)
+                ? Option.Some(dto) : Option.None<T>();
+        }
+        catch (JsonException)
+        {
+            return Option.None<T>();
+        }
+    }
+
     /// <summary>Returns one valid JSON string literal without using reflection.</summary>
     public static string Quote(string value)
     {

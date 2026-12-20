@@ -233,7 +233,7 @@ public sealed class VelaSemanticModel
         return uses.TryGetValue(symbol, out var found) ? found : [];
     }
 
-    internal VelaSymbol Declare(VelaSymbol symbol)
+    internal VelaSymbol Declare(VelaSymbol symbol, string? lookupName = null)
     {
         _declarations.Add(symbol);
         if (symbol.Container is not null)
@@ -242,7 +242,7 @@ public sealed class VelaSemanticModel
         }
         else if (symbol.Scope is null)
         {
-            _ = _topLevel.TryAdd(symbol.Name, symbol);
+            _ = _topLevel.TryAdd(lookupName ?? symbol.Name, symbol);
         }
 
         return symbol;
