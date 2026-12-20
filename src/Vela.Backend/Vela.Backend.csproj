@@ -5,6 +5,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vela.Core\Vela.Core.csproj" />
+    <ProjectReference Include="..\Vela.Packages\Vela.Packages.csproj" />
     <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
   </ItemGroup>
   <ItemGroup>

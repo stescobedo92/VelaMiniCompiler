@@ -27,6 +27,13 @@ public sealed class ResultTests
     }
 
     [Fact]
+    public void ToString_UsesReadableOkAndErrForms()
+    {
+        Assert.Equal("Ok(42)", Result.Ok<int, string>(42).ToString());
+        Assert.Equal("Err(invalid input)", Result.Fail<int, string>("invalid input").ToString());
+    }
+
+    [Fact]
     public void Map_WhenSuccessful_ProjectsValueAndPreservesSuccess()
     {
         Result<int, string> result = Result.Ok<int, string>(21);

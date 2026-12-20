@@ -11,12 +11,13 @@ namespace Vela.DebugAdapter;
 /// A Debug Adapter Protocol server for Vela programs. The adapter launches the program through
 /// <c>vela run</c> with statement hooks compiled in; the program connects back over a loopback socket and
 /// stops at breakpoints (or statement by statement while stepping), which this server translates into DAP
-/// stopped/continued flow. Variable inspection is not part of this first version: scopes report empty and
-/// evaluate is rejected, so the adapter never invents values it cannot see.
+/// stopped/continued flow. Stops carry a bounded snapshot of the visible variables, which backs the
+/// scopes/variables requests and read-only path evaluation; values are never invented while running.
 /// </summary>
 internal sealed class DapServer : IDisposable
 {
     private const int MainThreadId = 1;
+    private const int LocalsReference = 1;
 
     /// <summary>Maximum accepted DAP message body (16 MiB); larger frames are rejected before allocating.</summary>
     internal const int MaxMessageBytes = 16 * 1024 * 1024;
@@ -37,6 +38,12 @@ internal sealed class DapServer : IDisposable
     }
 
     private sealed record LaunchConfig(string Program, string[] Args, string? Cwd, bool StopOnEntry, string? VelaPath);
+
+    /// <summary>One variable (or child member/item) in a stopped snapshot sent by the debuggee.</summary>
+    internal sealed record DebugVariableSnapshot(string Name, string Type, string Value, IReadOnlyList<DebugVariableSnapshot> Children);
+
+    /// <summary>The result of evaluating a read-only path or literal against a stopped snapshot.</summary>
+    internal sealed record DebugEvaluation(string Value, string Type, DebugVariableSnapshot? Node);
 
     /// <summary>Runs the message loop until the client disconnects or the input closes.</summary>
     /// <returns>Zero on a clean shutdown.</returns>
@@ -141,16 +148,10 @@ internal sealed class DapServer : IDisposable
                 });
                 break;
             case "variables":
-                SendResponse(requestSeq, command, success: true, static (writer, _) =>
-                {
-                    writer.WriteStartObject("body");
-                    writer.WriteStartArray("variables");
-                    writer.WriteEndArray();
-                    writer.WriteEndObject();
-                });
+                HandleVariables(requestSeq, arguments);
                 break;
             case "evaluate":
-                SendResponse(requestSeq, command, success: false, message: "Evaluation is not supported by vela-dap yet.");
+                HandleEvaluate(requestSeq, arguments);
                 break;
             case "disconnect":
             case "terminate":
@@ -172,6 +173,7 @@ internal sealed class DapServer : IDisposable
     {
         writer.WriteStartObject("body");
         writer.WriteBoolean("supportsConfigurationDoneRequest", true);
+        writer.WriteBoolean("supportsEvaluateForHovers", true);
         writer.WriteBoolean("supportsStepBack", false);
         writer.WriteBoolean("supportsSetVariable", false);
         writer.WriteBoolean("supportTerminateDebuggee", true);
@@ -208,6 +210,91 @@ internal sealed class DapServer : IDisposable
         message = null;
         return true;
     }
+
+    private void HandleVariables(int requestSeq, JsonElement arguments)
+    {
+        var reference = GetInt32(arguments, "variablesReference", LocalsReference);
+        var start = Math.Max(0, GetInt32(arguments, "start", 0));
+        var count = GetInt32(arguments, "count", 0);
+        var variables = _session?.GetVariables(reference) ?? [];
+        var page = variables.Skip(start);
+        if (count > 0)
+        {
+            page = page.Take(count);
+        }
+
+        var selected = page.ToArray();
+        SendResponse(requestSeq, "variables", success: true, (writer, _) =>
+        {
+            writer.WriteStartObject("body");
+            writer.WriteStartArray("variables");
+            foreach (var variable in selected)
+            {
+                WriteVariable(writer, variable);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        });
+    }
+
+    private void HandleEvaluate(int requestSeq, JsonElement arguments)
+    {
+        var expression = arguments.TryGetProperty("expression", out var expressionElement) ? expressionElement.GetString() : null;
+        if (string.IsNullOrWhiteSpace(expression))
+        {
+            SendResponse(requestSeq, "evaluate", success: false, message: "Evaluation requires a non-empty 'expression'.");
+            return;
+        }
+
+        DebugEvaluation? evaluation = null;
+        string? error = null;
+        if (_session is null || !_session.TryEvaluate(expression, out evaluation, out error))
+        {
+            SendResponse(requestSeq, "evaluate", success: false, message: error ?? "Evaluation is available only while stopped at a breakpoint or step.");
+            return;
+        }
+
+        var result = evaluation!;
+        var reference = result.Node is null ? 0 : _session.ReferenceFor(result.Node);
+        var (named, indexed) = result.Node is null ? (0, 0) : VariableCounts(result.Node);
+        SendResponse(requestSeq, "evaluate", success: true, (writer, _) =>
+        {
+            writer.WriteStartObject("body");
+            writer.WriteString("result", result.Value);
+            writer.WriteString("type", result.Type);
+            writer.WriteNumber("variablesReference", reference);
+            writer.WriteNumber("namedVariables", named);
+            writer.WriteNumber("indexedVariables", indexed);
+            writer.WriteEndObject();
+        });
+    }
+
+    private void WriteVariable(Utf8JsonWriter writer, DebugVariableSnapshot variable)
+    {
+        var (named, indexed) = VariableCounts(variable);
+        writer.WriteStartObject();
+        writer.WriteString("name", variable.Name);
+        writer.WriteString("value", variable.Value);
+        writer.WriteString("type", variable.Type);
+        writer.WriteNumber("variablesReference", _session?.ReferenceFor(variable) ?? 0);
+        writer.WriteNumber("namedVariables", named);
+        writer.WriteNumber("indexedVariables", indexed);
+        writer.WriteEndObject();
+    }
+
+    internal static (int Named, int Indexed) VariableCounts(DebugVariableSnapshot variable)
+    {
+        var indexed = variable.Children.Count(static child => child.Name.StartsWith('['));
+        return (variable.Children.Count - indexed, indexed);
+    }
+
+    private static int GetInt32(JsonElement arguments, string name, int fallback) =>
+        arguments.ValueKind == JsonValueKind.Object
+        && arguments.TryGetProperty(name, out var element)
+        && element.TryGetInt32(out var value)
+            ? value
+            : fallback;
 
     private void HandleSetBreakpoints(int requestSeq, JsonElement arguments)
     {
@@ -381,6 +468,209 @@ internal sealed class DapServer : IDisposable
         }
 
         writer.WriteEndObject();
+    }
+
+    internal static IReadOnlyList<DebugVariableSnapshot> ParseVariables(JsonElement stopped)
+    {
+        if (!stopped.TryGetProperty("variables", out var variables) || variables.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var parsed = new List<DebugVariableSnapshot>();
+        foreach (var entry in variables.EnumerateArray())
+        {
+            parsed.Add(ParseVariable(entry));
+        }
+
+        return parsed;
+    }
+
+    private static DebugVariableSnapshot ParseVariable(JsonElement entry)
+    {
+        var children = new List<DebugVariableSnapshot>();
+        if (entry.TryGetProperty("children", out var childrenElement) && childrenElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var child in childrenElement.EnumerateArray())
+            {
+                children.Add(ParseVariable(child));
+            }
+        }
+
+        return new DebugVariableSnapshot(
+            GetStringOrEmpty(entry, "name"),
+            GetStringOrEmpty(entry, "type"),
+            GetStringOrEmpty(entry, "value"),
+            children);
+    }
+
+    private static string GetStringOrEmpty(JsonElement entry, string name) =>
+        entry.TryGetProperty(name, out var element) && element.GetString() is { } value ? value : string.Empty;
+
+    /// <summary>
+    /// Evaluates a literal or a read-only variable path such as <c>user.addresses[0]</c> against a snapshot.
+    /// Calls and operators are deliberately rejected so evaluation can never mutate the debuggee.
+    /// </summary>
+    internal static bool TryEvaluate(
+        IReadOnlyList<DebugVariableSnapshot> variables,
+        string expression,
+        out DebugEvaluation? result,
+        out string? error)
+    {
+        result = null;
+        error = null;
+        var text = expression.Trim();
+        if (text.Length == 0)
+        {
+            error = "Expression is empty.";
+            return false;
+        }
+
+        if (text is "true" or "false")
+        {
+            result = new DebugEvaluation(text, "Bool", null);
+            return true;
+        }
+
+        if (text == "null")
+        {
+            result = new DebugEvaluation("null", "?", null);
+            return true;
+        }
+
+        if (text.StartsWith('"'))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(text);
+                if (document.RootElement.GetString() is not null)
+                {
+                    // The input already is a valid quoted literal, so it doubles as its own display form.
+                    result = new DebugEvaluation(text, "Text", null);
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+                // Fall through to the grammar error below.
+            }
+        }
+
+        if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer))
+        {
+            result = new DebugEvaluation(integer.ToString(CultureInfo.InvariantCulture), "Int", null);
+            return true;
+        }
+
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        {
+            result = new DebugEvaluation(number.ToString(CultureInfo.InvariantCulture), "Double", null);
+            return true;
+        }
+
+        var position = 0;
+        if (!ReadIdentifier(text, ref position, out var rootName))
+        {
+            error = "Evaluation supports literals and variable paths such as 'user.addresses[0]'.";
+            return false;
+        }
+
+        var node = variables.FirstOrDefault(candidate => string.Equals(candidate.Name, rootName, StringComparison.Ordinal));
+        if (node is null)
+        {
+            error = $"No variable named '{rootName}' is visible at this stop.";
+            return false;
+        }
+
+        while (true)
+        {
+            SkipSpaces(text, ref position);
+            if (position >= text.Length)
+            {
+                result = new DebugEvaluation(node.Value, node.Type, node);
+                return true;
+            }
+
+            if (text[position] == '.')
+            {
+                position++;
+                SkipSpaces(text, ref position);
+                if (!ReadIdentifier(text, ref position, out var member))
+                {
+                    error = "Expected a member name after '.'.";
+                    return false;
+                }
+
+                node = node.Children.FirstOrDefault(candidate => string.Equals(candidate.Name, member, StringComparison.Ordinal));
+                if (node is null)
+                {
+                    error = $"Member '{member}' was not found.";
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (text[position] == '[')
+            {
+                position++;
+                SkipSpaces(text, ref position);
+                var start = position;
+                while (position < text.Length && char.IsAsciiDigit(text[position]))
+                {
+                    position++;
+                }
+
+                if (start == position || position >= text.Length || text[position] != ']'
+                    || !int.TryParse(text.AsSpan(start, position - start), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                {
+                    error = "Expected a numeric index such as '[0]'.";
+                    return false;
+                }
+
+                position++;
+                var childName = $"[{index.ToString(CultureInfo.InvariantCulture)}]";
+                node = node.Children.FirstOrDefault(candidate => string.Equals(candidate.Name, childName, StringComparison.Ordinal))
+                    ?? (index < node.Children.Count ? node.Children[index] : null);
+                if (node is null)
+                {
+                    error = $"Index {index} was not found.";
+                    return false;
+                }
+
+                continue;
+            }
+
+            error = "Evaluation supports literals and variable paths only; calls and operators are not executed.";
+            return false;
+        }
+    }
+
+    private static bool ReadIdentifier(string text, ref int position, out string identifier)
+    {
+        identifier = string.Empty;
+        SkipSpaces(text, ref position);
+        if (position >= text.Length || !(char.IsAsciiLetter(text[position]) || text[position] == '_'))
+        {
+            return false;
+        }
+
+        var start = position++;
+        while (position < text.Length && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_'))
+        {
+            position++;
+        }
+
+        identifier = text[start..position];
+        return true;
+    }
+
+    private static void SkipSpaces(string text, ref int position)
+    {
+        while (position < text.Length && text[position] == ' ')
+        {
+            position++;
+        }
     }
 
     /// <summary>Validates a debuggee hello line against the per-session token.</summary>
@@ -576,6 +866,9 @@ internal sealed class DapServer : IDisposable
         private StreamWriter? _debuggeeWriter;
         private System.Diagnostics.Process? _process;
         private List<string> _breakpointKeys;
+        private IReadOnlyList<DebugVariableSnapshot> _stoppedVariables = [];
+        private readonly Dictionary<int, DebugVariableSnapshot> _variablesByReference = [];
+        private readonly Dictionary<DebugVariableSnapshot, int> _referencesByNode = new(ReferenceEqualityComparer.Instance);
         private bool _stopped;
         private bool _pendingBreakpointPush;
         private bool _firstStop = true;
@@ -588,6 +881,73 @@ internal sealed class DapServer : IDisposable
         }
 
         public string? StoppedLocation { get; private set; }
+
+        public IReadOnlyList<DebugVariableSnapshot> GetVariables(int reference)
+        {
+            lock (_debuggeeGate)
+            {
+                if (reference == LocalsReference)
+                {
+                    return _stoppedVariables;
+                }
+
+                return _variablesByReference.TryGetValue(reference, out var node) ? node.Children : [];
+            }
+        }
+
+        public int ReferenceFor(DebugVariableSnapshot node)
+        {
+            lock (_debuggeeGate)
+            {
+                return _referencesByNode.TryGetValue(node, out var reference) ? reference : 0;
+            }
+        }
+
+        public bool TryEvaluate(string expression, out DebugEvaluation? result, out string? error)
+        {
+            IReadOnlyList<DebugVariableSnapshot> variables;
+            lock (_debuggeeGate)
+            {
+                if (!_stopped)
+                {
+                    result = null;
+                    error = "Evaluation is available only while stopped at a breakpoint or step.";
+                    return false;
+                }
+
+                variables = _stoppedVariables;
+            }
+
+            return DapServer.TryEvaluate(variables, expression, out result, out error);
+        }
+
+        private void SetStoppedVariables(IReadOnlyList<DebugVariableSnapshot> variables)
+        {
+            _stoppedVariables = variables;
+            _variablesByReference.Clear();
+            _referencesByNode.Clear();
+            var nextReference = LocalsReference + 1;
+            foreach (var variable in variables)
+            {
+                AssignReferences(variable, ref nextReference);
+            }
+        }
+
+        private void AssignReferences(DebugVariableSnapshot node, ref int nextReference)
+        {
+            if (node.Children.Count == 0)
+            {
+                return;
+            }
+
+            var reference = nextReference++;
+            _variablesByReference[reference] = node;
+            _referencesByNode[node] = reference;
+            foreach (var child in node.Children)
+            {
+                AssignReferences(child, ref nextReference);
+            }
+        }
 
         public Task StartAsync()
         {
@@ -665,10 +1025,12 @@ internal sealed class DapServer : IDisposable
                     }
 
                     StoppedLocation = locationElement.GetString();
+                    var variables = ParseVariables(root);
                     string reason;
                     lock (_debuggeeGate)
                     {
                         _stopped = true;
+                        SetStoppedVariables(variables);
                         var runtimeReason = root.TryGetProperty("reason", out var reasonElement) ? reasonElement.GetString() : null;
                         reason = _firstStop && _launch.StopOnEntry ? "entry" : runtimeReason == "breakpoint" ? "breakpoint" : "step";
                         _firstStop = false;
@@ -762,6 +1124,7 @@ internal sealed class DapServer : IDisposable
                 {
                     _stopped = false;
                     StoppedLocation = null;
+                    SetStoppedVariables([]);
                     _debuggeeWriter.WriteLine(step ? "{\"command\":\"step\"}" : "{\"command\":\"continue\"}");
                     if (_pendingBreakpointPush)
                     {

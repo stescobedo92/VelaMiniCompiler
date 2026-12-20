@@ -3329,6 +3329,7 @@ internal sealed partial class CSharpEmitter
 
     private sealed class Scope(Scope? parent)
     {
+        private readonly Scope? _parent = parent;
         private readonly Dictionary<string, VariableSymbol> _variables = new(StringComparer.Ordinal);
         private List<VariableSymbol>? _declared;
 
@@ -3353,7 +3354,26 @@ internal sealed partial class CSharpEmitter
                 return true;
             }
 
-            return parent is not null && parent.TryLookup(name, out symbol!);
+            return _parent is not null && _parent.TryLookup(name, out symbol!);
+        }
+
+        /// <summary>Gets every binding visible from this scope, innermost first, with shadowed names removed.</summary>
+        public List<VariableSymbol> VisibleVariables()
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var variables = new List<VariableSymbol>();
+            for (var current = this; current is not null; current = current._parent)
+            {
+                foreach (var variable in current.Declared)
+                {
+                    if (seen.Add(variable.Name))
+                    {
+                        variables.Add(variable);
+                    }
+                }
+            }
+
+            return variables;
         }
     }
 }

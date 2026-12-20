@@ -6,12 +6,18 @@ public sealed class VelaPackageCache
     // Written inside a staged tree before it is moved into place, so the marker and the content it vouches
     // for always appear together. A marker copied from the source tree is never trusted.
     internal const string VerifiedMarkerFileName = ".vela-verified";
+    internal const string UnsignedMarkerPrefix = "unsigned:";
 
     private const int MaxMarkerBytes = 4096;
 
-    /// <summary>Initializes a cache at the default user profile location.</summary>
+    /// <summary>Environment variable that overrides the default cache root.</summary>
+    public const string CacheDirectoryVariable = "VELA_CACHE_DIR";
+
+    /// <summary>Initializes a cache at the default user profile location, or at <see cref="CacheDirectoryVariable"/> when set.</summary>
     public VelaPackageCache()
-        : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela", "cache"))
+        : this(Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } overrideRoot
+            ? overrideRoot
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela", "cache"))
     {
     }
 
@@ -66,6 +72,83 @@ public sealed class VelaPackageCache
     {
         var path = GetPackagePath(name, version);
         return File.Exists(Path.Combine(path, "vela.toml"));
+    }
+
+    /// <summary>Lists the extracted versions cached for <paramref name="name"/>, newest first.</summary>
+    public IReadOnlyList<string> GetCachedVersions(string name)
+    {
+        VelaPackageName.ThrowIfInvalid(name);
+        var packageRoot = Path.Combine(RootDirectory, "packages", name);
+        if (!Directory.Exists(packageRoot))
+        {
+            return [];
+        }
+
+        return Directory.EnumerateDirectories(packageRoot)
+            .Select(Path.GetFileName)
+            .Where(static version => !string.IsNullOrWhiteSpace(version))
+            .Select(version => (Text: version!, Parsed: SemVer.TryParse(version!, out var parsed) ? parsed : null))
+            .Where(candidate => candidate.Parsed is not null && HasExtracted(name, candidate.Text))
+            .OrderByDescending(candidate => candidate.Parsed)
+            .Select(candidate => candidate.Text)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Finds the newest extracted version of <paramref name="name"/> satisfying <paramref name="versionRange"/>.
+    /// </summary>
+    /// <returns>The extracted package directory, or <see langword="null"/> when no cached version satisfies the range.</returns>
+    public string? FindExtracted(string name, string versionRange) => FindExtracted(name, versionRange, requiredVerifiedSource: null);
+
+    /// <summary>
+    /// Finds the newest extracted version satisfying a range whose cached copy was TUF-verified against
+    /// <paramref name="requiredVerifiedSource"/> (HTTP(S) sources only; other schemes ignore the requirement).
+    /// An explicitly allowed unsigned restore (<see cref="VelaRestoreOptions.AllowUnsignedVariable"/>) also
+    /// matches copies recorded with unsigned provenance for that same source.
+    /// </summary>
+    /// <returns>The extracted package directory, or <see langword="null"/> when no acceptable cached version satisfies the range.</returns>
+    public string? FindExtracted(string name, string versionRange, Uri? requiredVerifiedSource)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
+        var requiredMarker = requiredVerifiedSource is { Scheme: "http" or "https" }
+            ? Tuf.TufTrustStore.NormalizeSource(requiredVerifiedSource)
+            : null;
+        foreach (var version in GetCachedVersions(name))
+        {
+            if (requiredMarker is not null && !IsAcceptableMarker(ReadVerifiedSource(name, version), requiredMarker))
+            {
+                continue;
+            }
+
+            if (SemVer.TryParse(version, out var parsed) && SemVer.Satisfies(parsed!, versionRange))
+            {
+                return GetPackagePath(name, version);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsAcceptableMarker(string? marker, string requiredMarker)
+    {
+        if (string.Equals(marker, requiredMarker, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (!AllowsUnsignedHttp())
+        {
+            return false;
+        }
+
+        // Legacy copies have no marker; new unsigned restores record their source explicitly.
+        return marker is null || string.Equals(marker, UnsignedMarkerPrefix + requiredMarker, StringComparison.Ordinal);
+    }
+
+    private static bool AllowsUnsignedHttp()
+    {
+        var value = Environment.GetEnvironmentVariable(VelaRestoreOptions.AllowUnsignedVariable)?.Trim();
+        return value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Stores a tree and records the registry source whose signed metadata verified it, if any.</summary>

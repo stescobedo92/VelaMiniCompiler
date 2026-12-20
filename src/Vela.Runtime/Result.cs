@@ -135,6 +135,9 @@ public readonly struct Result<T, TError> : IEquatable<Result<T, TError>>
     /// <inheritdoc />
     public override int GetHashCode() => IsSuccess ? HashCode.Combine(true, _value) : HashCode.Combine(false, _error);
 
+    /// <inheritdoc />
+    public override string ToString() => IsSuccess ? $"Ok({_value})" : $"Err({_error})";
+
     /// <summary>Determines whether two results are equal.</summary>
     /// <param name="left">The first result.</param>
     /// <param name="right">The second result.</param>

@@ -102,6 +102,9 @@ public readonly struct Option<T> : IEquatable<Option<T>>
     /// <inheritdoc />
     public override int GetHashCode() => HasValue ? HashCode.Combine(true, _value) : 0;
 
+    /// <inheritdoc />
+    public override string ToString() => HasValue ? $"Some({_value})" : "None";
+
     /// <summary>Determines whether two options are equal.</summary>
     /// <param name="left">The first option.</param>
     /// <param name="right">The second option.</param>

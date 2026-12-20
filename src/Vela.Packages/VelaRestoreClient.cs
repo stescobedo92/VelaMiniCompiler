@@ -286,7 +286,12 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         var extractedPath = VelaDependencyArchive.Unpack(workspace.ArchivePath, workspace.ExtractDirectory);
-        var cachedPath = _cache.StoreExtracted(packageName, versionText, extractedPath, target is null ? null : trust.Source);
+        // Record where this copy came from: the verified source for signed restores, or explicit
+        // unsigned provenance so graph resolution can tell it apart from an unverified planted copy.
+        var sourceMarker = target is not null
+            ? trust.Source
+            : trust.IsHttp ? VelaPackageCache.UnsignedMarkerPrefix + trust.Source : null;
+        var cachedPath = _cache.StoreExtracted(packageName, versionText, extractedPath, sourceMarker);
         var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
         return new VelaRestoredPackage(packageName, versionText, cachedPath, manifest);
     }

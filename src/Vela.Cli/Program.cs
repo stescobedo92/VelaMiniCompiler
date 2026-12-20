@@ -46,6 +46,8 @@ internal static class VelaCommandLine
                 "test" => await RunTestsAsync(options, renderer, cancellation.Token),
                 "build" => await BuildAsync(options, renderer, cancellation.Token),
                 "targets" => ShowTargets(options, renderer),
+                "new" => NewProject(options, renderer),
+                "watch" => await WatchAsync(options, renderer, cancellation.Token),
                 "package" => await PackageAsync(options, renderer, cancellation.Token),
                 "clean" => Clean(renderer),
                 "fmt" => FormatSources(options, renderer),
@@ -58,6 +60,10 @@ internal static class VelaCommandLine
             return Fail(renderer, exception.Message);
         }
         catch (VelaRegistryException exception)
+        {
+            return Fail(renderer, exception.Message);
+        }
+        catch (Vela.Packages.VelaRegistryRestoreException exception)
         {
             return Fail(renderer, exception.Message);
         }
@@ -576,8 +582,13 @@ internal static class VelaCommandLine
             "logout" => PackageLogout(options, renderer),
             "push" => await PackagePushAsync(options, renderer, cancellationToken),
             "restore" => await PackageRestoreAsync(options, renderer, cancellationToken),
-            null => Fail(renderer, "The package command requires a subcommand: pack, login, logout, push, or restore."),
-            _ => Fail(renderer, $"Unknown package subcommand '{options.SubCommand}'. Use pack, login, logout, push, or restore.")
+            "search" => await PackageSearchAsync(options, renderer, cancellationToken),
+            "add" => await PackageAddAsync(options, renderer, cancellationToken),
+            "remove" => PackageRemove(options, renderer),
+            "update" => await PackageUpdateAsync(options, renderer, cancellationToken),
+            "outdated" => await PackageOutdatedAsync(options, renderer, cancellationToken),
+            null => Fail(renderer, "The package command requires a subcommand: pack, login, logout, push, restore, search, add, remove, update, or outdated."),
+            _ => Fail(renderer, $"Unknown package subcommand '{options.SubCommand}'. Use pack, login, logout, push, restore, search, add, remove, update, or outdated.")
         };
     }
 
@@ -642,8 +653,7 @@ internal static class VelaCommandLine
         }
 
         var version = options.VersionOverride ?? "*";
-        // Uri escapes characters such as '#' that would otherwise truncate a hand-built file:// URL.
-        var source = options.Source ?? new Uri(Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "registry"))).AbsoluteUri;
+        var source = ResolveRegistrySource(options.Source);
         renderer.Status("Restoring", $"{options.InputPath}@{version} from {source}");
         using var client = new Vela.Packages.VelaRestoreClient();
         try
@@ -657,6 +667,81 @@ internal static class VelaCommandLine
         {
             return Fail(renderer, exception.Message);
         }
+    }
+
+    private static string ResolveRegistrySource(string? source) =>
+        // Uri escapes characters such as '#' that would otherwise truncate a hand-built file:// URL.
+        source ?? new Uri(Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "registry"))).AbsoluteUri;
+
+    private static async Task<int> PackageSearchAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        var query = options.InputPath ?? string.Empty;
+        var source = ResolveRegistrySource(options.Source);
+        renderer.Status("Searching", $"{(query.Length == 0 ? "all packages" : $"'{query}'")} in {source}");
+        using var client = new Vela.Packages.VelaRegistrySearchClient();
+        var page = await client.SearchAsync(source, query, cancellationToken: cancellationToken);
+        foreach (var result in page.Results)
+        {
+            renderer.Detail(result.Name, $"v{result.Version} ({result.Kind}) — versions: {string.Join(", ", result.Versions)}");
+        }
+
+        renderer.Success("Finished", $"{page.Total} package(s) matched");
+        return 0;
+    }
+
+    private static async Task<int> PackageAddAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        if (options.InputPath is null)
+        {
+            return Fail(renderer, "Usage: vela package add <name>[@<range>] [package-directory] [--source url]");
+        }
+
+        var name = options.InputPath;
+        string? range = options.VersionOverride;
+        var at = name.LastIndexOf('@');
+        if (at > 0)
+        {
+            range ??= name[(at + 1)..];
+            name = name[..at];
+        }
+
+        range ??= "*";
+        if (range.Length == 0 || name.Length == 0)
+        {
+            return Fail(renderer, "Usage: vela package add <name>[@<range>] [package-directory] [--source url]");
+        }
+
+        var project = options.SecondaryInputPath ?? Directory.GetCurrentDirectory();
+        _ = VelaPackageResolver.LoadManifest(project);
+        var source = ResolveRegistrySource(options.Source);
+        renderer.Status("Restoring", $"{name}@{range} from {source}");
+        using var client = new Vela.Packages.VelaRestoreClient();
+        var restored = await client.RestoreAsync(name, range, source, cancellationToken);
+        var changed = VelaPackageManifestEditor.AddOrUpdateRegistryDependency(project, name, range, source);
+        _ = VelaPackageResolver.Resolve(project);
+        renderer.Success("Finished", changed
+            ? $"added {restored.Name} v{restored.Version} ({range})"
+            : $"{restored.Name} v{restored.Version} already declared ({range})");
+        renderer.Detail("Path", restored.Path);
+        return 0;
+    }
+
+    private static int PackageRemove(CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        if (options.InputPath is null)
+        {
+            return Fail(renderer, "Usage: vela package remove <name> [package-directory]");
+        }
+
+        var project = options.SecondaryInputPath ?? Directory.GetCurrentDirectory();
+        if (!VelaPackageManifestEditor.RemoveDependency(project, options.InputPath))
+        {
+            return Fail(renderer, $"Dependency '{options.InputPath}' is not declared in '{Path.GetFullPath(project)}'.");
+        }
+
+        _ = VelaPackageResolver.Resolve(project);
+        renderer.Success("Finished", $"removed {options.InputPath}");
+        return 0;
     }
 
     private static async Task<int> PackagePushAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
@@ -690,6 +775,204 @@ internal static class VelaCommandLine
         renderer.Success("Finished", result.Message);
         renderer.Detail("Archive", $"{Path.GetFileName(archivePath)} ({DescribeArtifactSize(archivePath)})");
         return 0;
+    }
+
+    private static async Task<int> PackageUpdateAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        string? specificName = null;
+        var project = Directory.GetCurrentDirectory();
+        if (options.SecondaryInputPath is not null)
+        {
+            specificName = options.InputPath;
+            project = options.SecondaryInputPath;
+        }
+        else if (options.InputPath is not null && options.VersionOverride is not null)
+        {
+            specificName = options.InputPath;
+        }
+        else if (options.InputPath is not null)
+        {
+            project = options.InputPath;
+        }
+
+        var manifest = VelaPackageResolver.LoadManifest(project);
+        var dependencies = manifest.Dependencies
+            .Where(dependency => dependency.VersionRange is not null
+                && (specificName is null || string.Equals(dependency.Name, specificName, StringComparison.Ordinal)))
+            .ToArray();
+        if (dependencies.Length == 0)
+        {
+            return Fail(renderer, specificName is null
+                ? $"No registry dependencies are declared in '{manifest.ManifestPath}'."
+                : $"Registry dependency '{specificName}' is not declared in '{manifest.ManifestPath}'.");
+        }
+
+        var cache = new Vela.Packages.VelaPackageCache();
+        using var client = new Vela.Packages.VelaRestoreClient();
+        foreach (var dependency in dependencies)
+        {
+            var range = specificName is not null && options.VersionOverride is not null ? options.VersionOverride : dependency.VersionRange!;
+            var source = options.Source ?? dependency.Source ?? ResolveRegistrySource(null);
+            var sourceUri = Uri.TryCreate(dependency.Source, UriKind.Absolute, out var dependencySource) ? dependencySource : null;
+            var beforePath = cache.FindExtracted(dependency.Name, dependency.VersionRange!, sourceUri);
+            var beforeVersion = beforePath is null ? null : Path.GetFileName(beforePath);
+            renderer.Status("Updating", $"{dependency.Name}@{range} from {source}");
+            var restored = await client.RestoreAsync(dependency.Name, range, source, cancellationToken);
+            if (!string.Equals(range, dependency.VersionRange, StringComparison.Ordinal)
+                || !string.Equals(source, dependency.Source, StringComparison.Ordinal))
+            {
+                VelaPackageManifestEditor.AddOrUpdateRegistryDependency(project, dependency.Name, range, source);
+            }
+
+            renderer.Detail(dependency.Name, beforeVersion is null || string.Equals(beforeVersion, restored.Version, StringComparison.Ordinal)
+                ? $"v{restored.Version} (latest allowed)"
+                : $"v{beforeVersion} -> v{restored.Version}");
+        }
+
+        _ = VelaPackageResolver.Resolve(project);
+        renderer.Success("Finished", $"updated {dependencies.Length} registry dependenc{(dependencies.Length == 1 ? "y" : "ies")}");
+        return 0;
+    }
+
+    private static async Task<int> PackageOutdatedAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        var project = options.InputPath ?? Directory.GetCurrentDirectory();
+        var manifest = VelaPackageResolver.LoadManifest(project);
+        var dependencies = manifest.Dependencies.Where(static dependency => dependency.VersionRange is not null).ToArray();
+        if (dependencies.Length == 0)
+        {
+            renderer.Success("Finished", "no registry dependencies declared");
+            return 0;
+        }
+
+        var cache = new Vela.Packages.VelaPackageCache();
+        using var search = new Vela.Packages.VelaRegistrySearchClient();
+        var outdated = 0;
+        foreach (var dependency in dependencies)
+        {
+            var source = options.Source ?? dependency.Source ?? ResolveRegistrySource(null);
+            var page = await search.SearchAsync(source, dependency.Name, take: 1, cancellationToken: cancellationToken);
+            var result = page.Results.FirstOrDefault(candidate => string.Equals(candidate.Name, dependency.Name, StringComparison.OrdinalIgnoreCase));
+            var versions = result?.Versions
+                .Select(static text => Vela.Packages.SemVer.TryParse(text, out var parsed) ? parsed : null)
+                .Where(static version => version is not null)
+                .Cast<Vela.Packages.SemVer>()
+                .OrderDescending()
+                .ToArray() ?? [];
+            var latestAllowed = versions.FirstOrDefault(version => Vela.Packages.SemVer.Satisfies(version, dependency.VersionRange!));
+            var latest = versions.FirstOrDefault();
+            var sourceUri = Uri.TryCreate(dependency.Source, UriKind.Absolute, out var dependencySource) ? dependencySource : null;
+            var installedPath = cache.FindExtracted(dependency.Name, dependency.VersionRange!, sourceUri);
+            var installed = installedPath is null ? "not restored" : $"v{Path.GetFileName(installedPath)}";
+            var status = latestAllowed is not null && !string.Equals(installed, $"v{latestAllowed}", StringComparison.Ordinal)
+                ? "update available"
+                : latest is not null && latestAllowed is not null && latest > latestAllowed
+                    ? "newer outside range"
+                    : "up to date";
+            if (status != "up to date")
+            {
+                outdated++;
+            }
+
+            renderer.Detail(
+                dependency.Name,
+                $"{dependency.VersionRange}: installed {installed}, latest allowed {(latestAllowed is null ? "none" : $"v{latestAllowed}")}, latest {(latest is null ? "none" : $"v{latest}")} — {status}");
+        }
+
+        renderer.Success("Finished", outdated == 0 ? "all registry dependencies are up to date" : $"{outdated} registry dependenc{(outdated == 1 ? "y has" : "ies have")} updates available");
+        return 0;
+    }
+
+    private static int NewProject(CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        if (options.InputPath is null || options.SecondaryInputPath is null)
+        {
+            return Fail(renderer, $"Usage: vela new <{string.Join("|", VelaProjectTemplate.Names)}> <name> [--output directory]");
+        }
+
+        var root = VelaProjectTemplate.Create(
+            options.InputPath,
+            options.SecondaryInputPath,
+            options.OutputDirectory ?? Directory.GetCurrentDirectory());
+        renderer.Success("Created", root);
+        renderer.Detail("Next", $"cd {options.SecondaryInputPath} && vela check . && vela test .");
+        return 0;
+    }
+
+    private static async Task<int> WatchAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    {
+        var target = Path.GetFullPath(options.InputPath ?? Directory.GetCurrentDirectory());
+        var isFile = File.Exists(target);
+        if (!isFile && !Directory.Exists(target))
+        {
+            return Fail(renderer, $"Input path '{target}' does not exist.");
+        }
+
+        var watchDirectory = isFile ? Path.GetDirectoryName(target)! : target;
+        using var signal = new SemaphoreSlim(0, 1);
+        void Notify(FileSystemEventArgs change)
+        {
+            var relevant = isFile
+                ? string.Equals(Path.GetFullPath(change.FullPath), target, StringComparison.OrdinalIgnoreCase)
+                : VelaWatchFilter.IsRelevant(change.FullPath);
+            if (!relevant)
+            {
+                return;
+            }
+
+            try
+            {
+                if (signal.CurrentCount == 0)
+                {
+                    signal.Release();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // Shutdown races are expected while Ctrl+C tears the watcher down.
+            }
+        }
+
+        using var watcher = new FileSystemWatcher(watchDirectory)
+        {
+            IncludeSubdirectories = !isFile,
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
+            Filter = isFile ? Path.GetFileName(target) : "*.*"
+        };
+        watcher.Changed += (_, change) => Notify(change);
+        watcher.Created += (_, change) => Notify(change);
+        watcher.Deleted += (_, change) => Notify(change);
+        watcher.Renamed += (_, change) => Notify(change);
+        watcher.Error += (_, _) =>
+        {
+            try
+            {
+                if (signal.CurrentCount == 0)
+                {
+                    signal.Release();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        };
+        watcher.EnableRaisingEvents = true;
+
+        renderer.Status("Watching", $"{target} ({(options.WatchTest ? "test" : "check")} on change; Ctrl+C to stop)");
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _ = options.WatchTest
+                ? await RunTestsAsync(options, renderer, cancellationToken)
+                : Check(options, renderer);
+            renderer.Detail("Watch", "waiting for changes...");
+            await signal.WaitAsync(cancellationToken);
+            await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+            while (await signal.WaitAsync(0, cancellationToken))
+            {
+                // Drain duplicate notifications from one save burst before rerunning.
+            }
+        }
     }
 
     private static int ShowTargets(CommandOptions options, VelaConsoleRenderer renderer)
@@ -975,11 +1258,18 @@ internal static class VelaCommandLine
         renderer.Detail("fmt", "vela fmt [file.vela | directory] [--check]");
         renderer.Detail("test", "vela test [file.vela | package-directory] [--filter text] [--coverage]");
         renderer.Detail("doc", "vela doc [file.vela | directory] [--output directory | file.md]");
+        renderer.Detail("new", "vela new <console|api|library|gui|package> <name> [--output directory]");
+        renderer.Detail("watch", "vela watch [file.vela | package-directory] [--test]");
         renderer.Detail("package", "vela package pack [package-directory] [--version semver] [--output directory]");
         renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");
         renderer.Detail(string.Empty, "vela package logout [--source url]");
         renderer.Detail(string.Empty, "vela package restore <name> [--version range] [--source url]  (default range '*')");
+        renderer.Detail(string.Empty, "vela package search [query] [--source url]");
+        renderer.Detail(string.Empty, "vela package add <name>[@range] [package-directory] [--source url]");
+        renderer.Detail(string.Empty, "vela package remove <name> [package-directory]");
+        renderer.Detail(string.Empty, "vela package update [package-directory] | <name> --version range [--source url]");
+        renderer.Detail(string.Empty, "vela package outdated [package-directory] [--source url]");
         renderer.Detail("output", "Detailed and colored by default; use -q or --quiet to reduce output.");
         renderer.Detail("color", "--color auto|always|never; use -vv to include raw .NET publishing output.");
     }
@@ -1002,13 +1292,16 @@ internal sealed record CommandOptions(
     IReadOnlyList<string> ProgramArguments,
     bool Check = false,
     string? Filter = null,
-    bool Coverage = false)
+    bool Coverage = false,
+    string? SecondaryInputPath = null,
+    bool WatchTest = false)
 {
     public static CommandOptions Parse(string[] arguments)
     {
         string? command = null;
         string? subCommand = null;
         string? input = null;
+        string? secondaryInput = null;
         string? output = null;
         string? target = null;
         ExecutableMode? mode = null;
@@ -1024,6 +1317,7 @@ internal sealed record CommandOptions(
         var check = false;
         string? filter = null;
         var coverage = false;
+        var watchTest = false;
 
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -1073,6 +1367,12 @@ internal sealed record CommandOptions(
             if (argument == "--coverage")
             {
                 coverage = true;
+                continue;
+            }
+
+            if (argument == "--test")
+            {
+                watchTest = true;
                 continue;
             }
 
@@ -1126,6 +1426,10 @@ internal sealed record CommandOptions(
             {
                 input = argument;
             }
+            else if (secondaryInput is null)
+            {
+                secondaryInput = argument;
+            }
             else
             {
                 throw new ArgumentException($"Unexpected argument '{argument}'.");
@@ -1157,7 +1461,17 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Option --coverage is supported only by 'vela test'.");
         }
 
-        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments, check, filter, coverage);
+        if (watchTest && command != "watch")
+        {
+            throw new ArgumentException("Option --test is supported only by 'vela watch'.");
+        }
+
+        if (secondaryInput is not null && command is not "new" && !(command == "package" && subCommand is "add" or "remove" or "update"))
+        {
+            throw new ArgumentException($"Unexpected argument '{secondaryInput}'.");
+        }
+
+        return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, buildLibrary, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest);
     }
 
     private static ExecutableMode ParseMode(string value) => value switch

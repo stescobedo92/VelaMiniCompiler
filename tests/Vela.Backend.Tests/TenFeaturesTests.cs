@@ -238,6 +238,8 @@ public sealed class TenFeaturesTests
 
         Assert.False(compilation.HasErrors);
         Assert.Contains("VelaDebugger.Statement(", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("new VelaDebugVariable(\"x\", \"Int\", () => (object)(x))", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("(object?)", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]

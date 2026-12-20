@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Vela.Backend;
 using Xunit;
 
@@ -53,6 +54,44 @@ public sealed class PackageLockTests
         finally
         {
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RegistryDependencyResolvesFromCacheAndLocksPortably()
+    {
+        var directory = CreateDirectory();
+        var cacheRoot = CreateDirectory();
+        var previous = Environment.GetEnvironmentVariable("VELA_CACHE_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("VELA_CACHE_DIR", cacheRoot);
+            var cached = Path.Combine(cacheRoot, "packages", "acme.math", "1.2.0");
+            Directory.CreateDirectory(Path.Combine(cached, "src"));
+            File.WriteAllText(Path.Combine(cached, "vela.toml"), "[package]\nname = \"acme.math\"\nversion = \"1.2.0\"\nkind = \"source-library\"\n");
+            File.WriteAllText(Path.Combine(cached, "src", "lib.vela"), "fn answer() -> Int { return 42; }");
+            Directory.CreateDirectory(Path.Combine(directory, "src"));
+            File.WriteAllText(Path.Combine(directory, "src", "main.vela"), "include acme.math as math;\nfn main() -> Int { return math.answer(); }");
+            File.WriteAllText(
+                Path.Combine(directory, "vela.toml"),
+                "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkind = \"application\"\n\n[dependencies]\nacme.math = { version = \"^1.0.0\", source = \"file:///registry\" }\n");
+
+            var graph = VelaPackageResolver.Resolve(directory);
+
+            Assert.Equal(["acme.math", "demo"], graph.BuildOrder.Select(static package => package.Name));
+            using var document = JsonDocument.Parse(File.ReadAllText(graph.LockFilePath));
+            Assert.Equal(2, document.RootElement.GetProperty("LockVersion").GetInt32());
+            var entry = document.RootElement.GetProperty("Packages").EnumerateArray()
+                .Single(package => package.GetProperty("Name").GetString() == "acme.math");
+            Assert.Equal("registry", entry.GetProperty("Path").GetString());
+            Assert.Equal("file:///registry", entry.GetProperty("Source").GetString());
+            Assert.Equal("^1.0.0", entry.GetProperty("VersionRange").GetString());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELA_CACHE_DIR", previous);
+            Directory.Delete(directory, recursive: true);
+            Directory.Delete(cacheRoot, recursive: true);
         }
     }
 

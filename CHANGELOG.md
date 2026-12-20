@@ -34,6 +34,24 @@
   debuggee. `global.json` rolls forward within the pinned SDK major again.
 
 ### Added
+- The documentation site moved from Mintlify plus a custom static builder to
+  VitePress (the same stack as the swagger-cpp docs): `docs/` now builds with
+  `npm run docs:build` and deploys to GitHub Pages through the two-job
+  build/deploy workflow, with new guides (testing, debugging, concurrency,
+  native interop, targets, security model) and a graded examples section.
+- Debug-variable inspection in `vela-dap`: stops now carry a bounded snapshot
+  of visible bindings (collections, tuples, records, `Option`/`Result`) for
+  `scopes`/`variables`, and `evaluate` resolves literals plus read-only paths
+  such as `user.scores[1]` without executing calls or operators.
+- Source-library registry management: a `/search` endpoint on the self-hosted
+  registry, a matching file/HTTP search client, and
+  `vela package search/add/remove/update/outdated`. Registry dependencies use
+  `name = { version = "...", source = "..." }` in `vela.toml`, resolve from the
+  verified package cache (`VELA_CACHE_DIR` can override it), and lock portably.
+- `vela watch [path] [--test]` reruns `check` (or tests) after `.vela` and
+  `vela.toml` changes, ignoring generated output and lockfile rewrites.
+- `vela new console|api|library|gui|package <name>` scaffolds dependency-free
+  starter projects with manifest, source, README, and `.gitignore`.
 - Bitwise operators `&`, `|`, `^`, unary `~`, shifts `<<`/`>>`, and the compound
   assignments `&=`, `|=`, `^=`, `<<=`, `>>=` on Int, UInt, and Long (plus
   non-short-circuit `&`/`|`/`^` on Bool), with C-family precedence
@@ -48,7 +66,7 @@
 - Debug adapter `vela-dap` (`--stdio`): statement-level breakpoints and
   stepping over a loopback hook connection (`vela run` compiles debug hooks
   when `VELA_DEBUG_PORT` is set), with stack trace, pause, and output
-  forwarding. Variable inspection is not part of this first version.
+  forwarding.
 - Structured concurrency: typed `Channel<T>` (bounded with a positive
   capacity, unbounded otherwise) with `try_send`/`send_async`/`try_receive`/
   `receive_async`/`close`, plus `vela.concurrent` mutexes, reader/writer

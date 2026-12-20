@@ -119,7 +119,7 @@ internal sealed partial class CSharpEmitter
 
         if (_options.DebugHooks)
         {
-            _writer.WriteLine($"VelaDebugger.Statement({SourceLocationCode(statement)});");
+            _writer.WriteLine($"VelaDebugger.Statement({SourceLocationCode(statement)}{DebugVariablesCode(scope)});");
         }
 
         switch (statement)
@@ -176,6 +176,30 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3013", statement.Span, "Unsupported statement.");
                 return false;
         }
+    }
+
+    /// <summary>
+    /// Builds the lazy variable accessors passed to a debug hook. Synthetic bindings are excluded because
+    /// their replacement code is not guaranteed to be a side-effect-free variable read.
+    /// </summary>
+    private static string DebugVariablesCode(Scope scope)
+    {
+        var builder = new StringBuilder();
+        foreach (var variable in scope.VisibleVariables())
+        {
+            if (variable.Kind == BindingKind.Synthetic || variable.Name is "_" || variable.Type.IsUnknown)
+            {
+                continue;
+            }
+
+            var code = variable.Code ?? EscapeIdentifier(variable.Name);
+            builder.Append(", new VelaDebugVariable(")
+                .Append(QuoteString(variable.Name)).Append(", ")
+                .Append(QuoteString(variable.Type.ToString())).Append(", () => (object)(")
+                .Append(code).Append("))");
+        }
+
+        return builder.ToString();
     }
 
     private void EmitVariable(string name, TypeSyntax? declaredTypeSyntax, ExpressionSyntax initializer, bool mutable, Scope scope, TextSpan span)

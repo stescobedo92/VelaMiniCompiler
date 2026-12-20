@@ -24,6 +24,13 @@ public sealed class OptionTests
     }
 
     [Fact]
+    public void ToString_UsesReadableSomeAndNoneForms()
+    {
+        Assert.Equal("Some(42)", Option.Some(42).ToString());
+        Assert.Equal("None", Option.None<int>().ToString());
+    }
+
+    [Fact]
     public void Match_WhenValueIsPresent_UsesSomeFunction()
     {
         Option<int> option = Option.Some(21);

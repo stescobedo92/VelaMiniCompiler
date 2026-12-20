@@ -34,6 +34,20 @@ static bool HasValidApiKey(HttpRequest request, string expected)
 static bool IsValidPackage(string name, string? version = null) =>
     VelaPackageName.IsValid(name) && (version is null || VelaPackageName.IsValidVersion(version));
 
+app.MapGet("/search", (string? q, int? skip, int? take) =>
+{
+    var query = q ?? string.Empty;
+    var skipValue = skip ?? 0;
+    var takeValue = take ?? 20;
+    if (query.Length > 128 || skipValue < 0 || takeValue is < 1 or > 100)
+    {
+        return Results.BadRequest();
+    }
+
+    var page = VelaRegistrySearchClient.SearchDirectory(root, query, skipValue, takeValue);
+    return Results.Json(new { total = page.Total, results = page.Results });
+});
+
 app.MapGet("/packages/{name}/index.json", (string name) =>
 {
     if (!IsValidPackage(name))

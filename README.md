@@ -84,14 +84,20 @@ statements.
   buffer payloads.
 - Package restore client (`vela package restore`) for `file://` and HTTP
   registries (`.vlpkg`), plus a minimal self-hosted registry server.
+  `vela package search/add/remove/update/outdated` discovers those packages
+  and manages registry dependencies in `vela.toml`.
+- Project scaffolding and watch mode: `vela new console|api|library|gui|package`
+  creates a ready-to-check project, and `vela watch [--test]` reruns checks or
+  tests when `.vela` files or `vela.toml` change.
 - Language server (`vela-lsp`) with `--stdio` and `--check-file`: diagnostics,
   hover, go to definition, references, completion, rename, and document symbols.
   It also serves signature help, quick fixes, inlay hints, semantic tokens, and
   document formatting.
 - Debug adapter (`vela-dap`) with `--stdio`: statement-level breakpoints and
-  stepping for programs launched through `vela run` (variable inspection is not
-  part of this first version), plus `vela doc` for Markdown API pages and
-  `vela test --coverage` for statement coverage with uncovered-line reporting.
+  stepping for programs launched through `vela run`, with bounded variable
+  inspection and read-only path evaluation (`user.scores[1]`) while stopped,
+  plus `vela doc` for Markdown API pages and `vela test --coverage` for
+  statement coverage with uncovered-line reporting.
 
 ## Repository layout
 
@@ -254,6 +260,23 @@ configured (`Registry__ApiKey`), and published versions are immutable: set
 the same key with `vela package login` before pushing, and bump the version
 to publish a fix instead of overwriting an existing one.
 
+For source-library (`.vlpkg`) registries, discovery and dependency management
+are separate from the `.vpkg` gallery flow above:
+
+```powershell
+vela package search math --source https://registry.example/
+vela package add acme.math@^1.0.0 . --source https://registry.example/
+vela package outdated .
+vela package update .
+vela package remove acme.math .
+```
+
+`add` restores the package into the local cache, writes a
+`name = { version = "...", source = "..." }` dependency, and rewrites
+`vela.lock`; builds then resolve that dependency from the verified cache. Run
+`vela package update <name> --version ^2.0.0` to move one dependency to a new
+range.
+
 Pass arguments to a Vela program after `--`:
 
 ```powershell
@@ -324,16 +347,19 @@ fn main() -> Void {
 }
 ```
 
-Preview the Mintlify docs locally (version **0.3.1**):
+The VitePress documentation site is published at
+https://stescobedo92.github.io/VelaMiniCompiler/ — guides cover install, the
+language, GUI, REST, GraphQL, gRPC, packages, testing, debugging, and graded
+examples. Preview it locally:
 
 ```powershell
 cd docs
-npx mint@latest dev
+npm ci
+npm run docs:dev
 ```
 
-Open http://localhost:3000 — guides cover install, GUI, REST, GraphQL, gRPC, and
-release notes. Legacy DocFX materials are under `docs/_archive/`; design plans
-live in `design/superpowers/`.
+Legacy DocFX materials are under `docs/_archive/`; design plans live in
+`design/superpowers/`.
 
 ## Status
 

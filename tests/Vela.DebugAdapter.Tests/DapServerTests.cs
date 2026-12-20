@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -43,6 +44,39 @@ public sealed class DapServerTests
     [InlineData("not json", false)]
     public void IsValidHelloRequiresTheSessionToken(string hello, bool expected) =>
         Assert.Equal(expected, DapServer.IsValidHello(hello, "abc123"));
+
+    [Fact]
+    public void ParseVariablesAndEvaluateResolveSnapshotPaths()
+    {
+        using var document = JsonDocument.Parse("""
+            {"type":"stopped","variables":[
+              {"name":"user","type":"User","value":"User { Name = Ana }","children":[
+                {"name":"Name","type":"Text","value":"\"Ana\"","children":[]},
+                {"name":"Scores","type":"List<Int>","value":"[7, 9]","children":[
+                  {"name":"[0]","type":"Int","value":"7","children":[]},
+                  {"name":"[1]","type":"Int","value":"9","children":[]}
+                ]}
+              ]},
+              {"name":"count","type":"Int","value":"2","children":[]}
+            ]}
+            """);
+        var variables = DapServer.ParseVariables(document.RootElement);
+
+        Assert.Equal(2, variables.Count);
+        Assert.True(DapServer.TryEvaluate(variables, "user.Scores[1]", out var score, out var scoreError));
+        Assert.Null(scoreError);
+        Assert.Equal("9", score!.Value);
+        Assert.Equal("Int", score.Type);
+        Assert.True(DapServer.TryEvaluate(variables, "\"hola\"", out var literal, out _));
+        Assert.Equal("\"hola\"", literal!.Value);
+        Assert.False(DapServer.TryEvaluate(variables, "user.Name()", out _, out var callError));
+        Assert.Contains("calls and operators", callError, StringComparison.Ordinal);
+        Assert.False(DapServer.TryEvaluate(variables, "missing", out _, out var missingError));
+        Assert.Contains("missing", missingError, StringComparison.Ordinal);
+        var (named, indexed) = DapServer.VariableCounts(variables[0].Children[1]);
+        Assert.Equal(0, named);
+        Assert.Equal(2, indexed);
+    }
 
     [Fact]
     public async Task OversizedFrameIsRejectedBeforeReadingTheBody()
