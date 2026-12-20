@@ -18,7 +18,7 @@ internal sealed partial class CSharpEmitter
         {
             "List" => EmitVectorIndex(index, receiver, indexValue),
             "Array" => EmitArrayIndex(index, receiver, indexValue),
-            "HashMap" => EmitHashMapIndex(index, receiver, indexValue),
+            "HashMap" or "OrderedMap" or "LruCache" => EmitHashMapIndex(index, receiver, indexValue),
             "SortedMap" => EmitSortedMapIndex(index, receiver, indexValue),
             _ => ReportUnsupportedIndex(index, receiver, indexValue)
         };
@@ -93,6 +93,11 @@ internal sealed partial class CSharpEmitter
             "PriorityQueue" when receiver.Type.TypeArguments.Count == 1 => EmitPriorityQueueMethod(call, receiver, member.Member, arguments),
             "LinkedList" when receiver.Type.TypeArguments.Count == 1 => EmitLinkedListMethod(call, receiver, member.Member, arguments),
             "Channel" when receiver.Type.TypeArguments.Count == 1 => EmitChannelMethod(call, receiver, member.Member, arguments),
+            "OrderedMap" when receiver.Type.TypeArguments.Count == 2 => EmitOrderedMapMethod(call, receiver, member.Member, arguments),
+            "MultiMap" when receiver.Type.TypeArguments.Count == 2 => EmitMultiMapMethod(call, receiver, member.Member, arguments),
+            "LruCache" when receiver.Type.TypeArguments.Count == 2 => EmitLruCacheMethod(call, receiver, member.Member, arguments),
+            "Trie" when receiver.Type.TypeArguments.Count == 1 => EmitTrieMethod(call, receiver, member.Member, arguments),
+            "UnionFind" when receiver.Type.TypeArguments.Count == 1 => EmitUnionFindMethod(call, receiver, member.Member, arguments),
             "Array" when receiver.Type.TypeArguments.Count == 1 => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments)
         };
@@ -281,6 +286,95 @@ internal sealed partial class CSharpEmitter
         };
     }
 
+    private ExpressionResult EmitOrderedMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    {
+        var key = receiver.Type.TypeArguments[0];
+        var value = receiver.Type.TypeArguments[1];
+        EnsureHashable(key, member.Span);
+        return member.Text switch
+        {
+            "set" => EmitCollectionOperation(call, receiver, member, "Set", VelaType.Unit, arguments, [key, value]),
+            "try_get" => EmitCollectionOperation(call, receiver, member, "TryGet", new VelaType("Option", [value]), arguments, [key]),
+            "contains" => EmitCollectionOperation(call, receiver, member, "Contains", VelaType.Bool, arguments, [key]),
+            "remove" => EmitCollectionOperation(call, receiver, member, "Remove", VelaType.Bool, arguments, [key]),
+            "first_key" => EmitCollectionOperation(call, receiver, member, "FirstKey", new VelaType("Option", [key]), arguments, []),
+            "last_key" => EmitCollectionOperation(call, receiver, member, "LastKey", new VelaType("Option", [key]), arguments, []),
+            "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
+            "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+        };
+    }
+
+    private ExpressionResult EmitMultiMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    {
+        var key = receiver.Type.TypeArguments[0];
+        var value = receiver.Type.TypeArguments[1];
+        EnsureHashable(key, member.Span);
+        return member.Text switch
+        {
+            "add" => EmitCollectionOperation(call, receiver, member, "Add", VelaType.Unit, arguments, [key, value]),
+            "get_all" => EmitCollectionOperation(call, receiver, member, "GetAll", new VelaType("List", [value]), arguments, [key]),
+            "contains_key" => EmitCollectionOperation(call, receiver, member, "ContainsKey", VelaType.Bool, arguments, [key]),
+            "contains" => EmitCollectionOperation(call, receiver, member, "Contains", VelaType.Bool, arguments, [key, value]),
+            "remove_one" => EmitCollectionOperation(call, receiver, member, "RemoveOne", VelaType.Bool, arguments, [key, value]),
+            "remove_all" => EmitCollectionOperation(call, receiver, member, "RemoveAll", VelaType.Bool, arguments, [key]),
+            "keys" => EmitCollectionOperation(call, receiver, member, "Keys", new VelaType("List", [key]), arguments, []),
+            "value_count" => EmitCollectionOperation(call, receiver, member, "ValueCount", VelaType.WholeNumber, arguments, []),
+            "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
+            "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+        };
+    }
+
+    private ExpressionResult EmitLruCacheMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    {
+        var key = receiver.Type.TypeArguments[0];
+        var value = receiver.Type.TypeArguments[1];
+        EnsureHashable(key, member.Span);
+        return member.Text switch
+        {
+            "set" => EmitCollectionOperation(call, receiver, member, "Set", VelaType.Unit, arguments, [key, value]),
+            "try_get" => EmitCollectionOperation(call, receiver, member, "TryGet", new VelaType("Option", [value]), arguments, [key]),
+            "contains" => EmitCollectionOperation(call, receiver, member, "Contains", VelaType.Bool, arguments, [key]),
+            "remove" => EmitCollectionOperation(call, receiver, member, "Remove", VelaType.Bool, arguments, [key]),
+            "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
+            "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+        };
+    }
+
+    private ExpressionResult EmitTrieMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    {
+        var value = receiver.Type.TypeArguments[0];
+        return member.Text switch
+        {
+            "set" => EmitCollectionOperation(call, receiver, member, "Set", VelaType.Unit, arguments, [VelaType.Text, value]),
+            "try_get" => EmitCollectionOperation(call, receiver, member, "TryGet", new VelaType("Option", [value]), arguments, [VelaType.Text]),
+            "contains" => EmitCollectionOperation(call, receiver, member, "Contains", VelaType.Bool, arguments, [VelaType.Text]),
+            "remove" => EmitCollectionOperation(call, receiver, member, "Remove", VelaType.Bool, arguments, [VelaType.Text]),
+            "keys_with_prefix" => EmitCollectionOperation(call, receiver, member, "KeysWithPrefix", new VelaType("List", [VelaType.Text]), arguments, [VelaType.Text]),
+            "longest_prefix" => EmitCollectionOperation(call, receiver, member, "LongestPrefix", new VelaType("Option", [VelaType.Text]), arguments, [VelaType.Text]),
+            "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+        };
+    }
+
+    private ExpressionResult EmitUnionFindMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    {
+        var element = receiver.Type.TypeArguments[0];
+        EnsureHashable(element, member.Span);
+        return member.Text switch
+        {
+            "make_set" => EmitCollectionOperation(call, receiver, member, "MakeSet", VelaType.Bool, arguments, [element]),
+            "find" => EmitCollectionOperation(call, receiver, member, "Find", new VelaType("Option", [element]), arguments, [element]),
+            "union" => EmitCollectionOperation(call, receiver, member, "Union", VelaType.Bool, arguments, [element, element]),
+            "connected" => EmitCollectionOperation(call, receiver, member, "Connected", VelaType.Bool, arguments, [element, element]),
+            "set_count" => EmitCollectionOperation(call, receiver, member, "SetCount", VelaType.WholeNumber, arguments, []),
+            "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+        };
+    }
+
     /// <summary>Channel async operations also receive the call-site location so cancellation and closed-channel failures stay source-aware.</summary>
     private ExpressionResult EmitChannelAsyncOperation(
         CallExpressionSyntax call,
@@ -395,6 +489,11 @@ internal sealed partial class CSharpEmitter
             "PriorityQueue" => EmitGenericCollectionConstruction(call, name, "VelaPriorityQueue", "PriorityQueue", 1, arguments, explicitTypes, capacityRequired: false),
             "LinkedList" => EmitGenericCollectionConstruction(call, name, "VelaLinkedList", "LinkedList", 1, arguments, explicitTypes, capacityRequired: false, capacitySupported: false),
             "Channel" => EmitGenericCollectionConstruction(call, name, "VelaChannel", "Channel", 1, arguments, explicitTypes, capacityRequired: false),
+            "OrderedMap" => EmitGenericCollectionConstruction(call, name, "VelaOrderedMap", "OrderedMap", 2, arguments, explicitTypes, capacityRequired: false),
+            "MultiMap" => EmitGenericCollectionConstruction(call, name, "VelaMultiMap", "MultiMap", 2, arguments, explicitTypes, capacityRequired: false),
+            "LruCache" => EmitGenericCollectionConstruction(call, name, "VelaLruCache", "LruCache", 2, arguments, explicitTypes, capacityRequired: true),
+            "Trie" => EmitGenericCollectionConstruction(call, name, "VelaTrie", "Trie", 1, arguments, explicitTypes, capacityRequired: false, capacitySupported: false),
+            "UnionFind" => EmitGenericCollectionConstruction(call, name, "VelaUnionFind", "UnionFind", 1, arguments, explicitTypes, capacityRequired: false, capacitySupported: false),
             _ => throw new InvalidOperationException($"Unsupported collection constructor '{name}'.")
         };
     }
@@ -411,7 +510,7 @@ internal sealed partial class CSharpEmitter
         bool capacitySupported = true)
     {
         var typeArguments = ValidateCollectionTypeArguments(call, sourceName, explicitTypes, expectedTypeArgumentCount);
-        if (canonicalName is "HashMap" or "HashSet")
+        if (canonicalName is "HashMap" or "HashSet" or "OrderedMap" or "MultiMap" or "LruCache" or "UnionFind")
         {
             EnsureHashable(typeArguments[0], call.Span);
         }
@@ -475,9 +574,9 @@ internal sealed partial class CSharpEmitter
                 {
                     Report("VEL3006", call.Arguments[0].Span, $"Collection '{name}' capacity cannot be negative.", "Use zero or a positive Int capacity.");
                 }
-                else if (name == "RingBuffer" && capacity == 0)
+                else if (name is "RingBuffer" or "LruCache" && capacity == 0)
                 {
-                    Report("VEL3006", call.Arguments[0].Span, "RingBuffer capacity must be positive.", "Use an Int capacity greater than zero.");
+                    Report("VEL3006", call.Arguments[0].Span, $"{name} capacity must be positive.", "Use an Int capacity greater than zero.");
                 }
             }
         }
@@ -524,13 +623,18 @@ internal sealed partial class CSharpEmitter
     }
     private VelaType GetIterationElementType(VelaType collectionType, TextSpan span)
     {
-        if (collectionType.Name is "List" or "Array" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList"
+        if (collectionType.Name == "Trie" && collectionType.TypeArguments.Count == 1)
+        {
+            return new VelaType("Tuple", [VelaType.Text, collectionType.TypeArguments[0]]);
+        }
+
+        if (collectionType.Name is "List" or "Array" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "UnionFind"
             && collectionType.TypeArguments.Count == 1)
         {
             return collectionType.TypeArguments[0];
         }
 
-        if (collectionType.Name is "HashMap" or "SortedMap" && collectionType.TypeArguments.Count == 2)
+        if (collectionType.Name is "HashMap" or "SortedMap" or "OrderedMap" or "MultiMap" or "LruCache" && collectionType.TypeArguments.Count == 2)
         {
             // Map entries iterate as (key, value) tuples, so 'for entry in map' and 'for (k, v) in map' share one path.
             return new VelaType("Tuple", collectionType.TypeArguments);
@@ -546,9 +650,9 @@ internal sealed partial class CSharpEmitter
         return VelaType.Unknown;
     }
 
-    private static bool HasCountProperty(VelaType type) => type.Name is "List" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel";
+    private static bool HasCountProperty(VelaType type) => type.Name is "List" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind";
 
-    private static bool HasCapacityProperty(VelaType type) => type.Name is "List" or "Queue" or "RingBuffer" or "BitSet" or "Deque" or "PriorityQueue";
+    private static bool HasCapacityProperty(VelaType type) => type.Name is "List" or "Queue" or "RingBuffer" or "BitSet" or "Deque" or "PriorityQueue" or "LruCache";
 
-    private static bool IsCollectionConstructor(string name) => name is "List" or "Vector" or "Array" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel";
+    private static bool IsCollectionConstructor(string name) => name is "List" or "Vector" or "Array" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind";
 }

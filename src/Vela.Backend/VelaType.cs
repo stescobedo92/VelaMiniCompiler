@@ -29,6 +29,9 @@ public sealed class VelaType
     public static readonly VelaType HttpResponse = new("HttpResponse");
     public static readonly VelaType HttpStream = new("HttpStream");
     public static readonly VelaType ProcessResult = new("ProcessResult");
+    public static readonly VelaType ServiceCollection = new("ServiceCollection");
+    public static readonly VelaType ServiceProvider = new("ServiceProvider");
+    public static readonly VelaType ServiceScope = new("ServiceScope");
     public static readonly VelaType Unit = new("Unit");
     public static readonly VelaType Nil = new("Nil");
 #pragma warning restore CA1720

@@ -44,6 +44,11 @@ public static class VelaBuiltins
         new("RingBuffer", "fn RingBuffer<T>(capacity: Int) -> RingBuffer<T>", "Creates a fixed-capacity buffer that overwrites its oldest element."),
         new("BitSet", "fn BitSet(length: Int) -> BitSet", "Creates a fixed-length set of bits, all cleared."),
         new("Channel", "fn Channel<T>(capacity: Int = 0) -> Channel<T>", "Creates a typed communication channel; capacity 0 means unbounded, a positive capacity bounds the buffer."),
+        new("OrderedMap", "fn OrderedMap<K, V>(capacity: Int = 0) -> OrderedMap<K, V>", "Creates a map that iterates keys in first-insertion order."),
+        new("MultiMap", "fn MultiMap<K, V>(capacity: Int = 0) -> MultiMap<K, V>", "Creates a map from each key to an ordered list of values."),
+        new("LruCache", "fn LruCache<K, V>(capacity: Int) -> LruCache<K, V>", "Creates a bounded cache that evicts the least recently used entry."),
+        new("Trie", "fn Trie<V>() -> Trie<V>", "Creates a prefix tree keyed by Text."),
+        new("UnionFind", "fn UnionFind<T>() -> UnionFind<T>", "Creates a disjoint-set union structure."),
     ];
 
     private static readonly FrozenDictionary<string, VelaBuiltin> ByName = Entries.ToFrozenDictionary(static entry => entry.Name, StringComparer.Ordinal);

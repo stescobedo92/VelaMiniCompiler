@@ -34,7 +34,7 @@ internal sealed partial class CSharpEmitter
     {
         "vela.core.json", "vela.core.crypto", "vela.core.tcp", "vela.core.text", "vela.core.math",
         "vela.core.time", "vela.core.random", "vela.core.io", "vela.core.encoding", "vela.core.env",
-        "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http",
+        "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http", "vela.core.di",
         "vela.core.graphql", "vela.core.grpc", "vela.core.sqlite", "vela.core.postgres",
         "vela.concurrent"
     };
@@ -1269,6 +1269,11 @@ internal sealed partial class CSharpEmitter
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
                 return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+            case "OrderedMap" or "LruCache" when receiver.Type.TypeArguments.Count == 2:
+                EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
+                EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
+                EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
+                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
             case "SortedMap" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureOrdered(receiver.Type.TypeArguments[0], index.Index.Span);
@@ -2271,10 +2276,13 @@ internal sealed partial class CSharpEmitter
             "HttpResponse" => VelaType.HttpResponse,
             "HttpStream" => VelaType.HttpStream,
             "ProcessResult" => VelaType.ProcessResult,
+            "ServiceCollection" => VelaType.ServiceCollection,
+            "ServiceProvider" => VelaType.ServiceProvider,
+            "ServiceScope" => VelaType.ServiceScope,
             "Void" or "Unit" when allowVoid => VelaType.Unit,
             "Void" or "Unit" => ReportVoidValueType(named),
             "List" or "Vector" => new VelaType("List", arguments),
-            "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" => new VelaType(named.Identifier.Text, arguments),
+            "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind" => new VelaType(named.Identifier.Text, arguments),
             _ when RuntimeExceptionRanks.ContainsKey(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ when genericNames.Contains(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ when _records.ContainsKey(named.Identifier.Text) || _objects.ContainsKey(named.Identifier.Text) || _enums.ContainsKey(named.Identifier.Text) => ReferenceType(named, arguments),
@@ -2306,8 +2314,8 @@ internal sealed partial class CSharpEmitter
     {
         int expected = type.Name switch
         {
-            "List" or "Array" or "Option" or "Future" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" => 1,
-            "Result" or "HashMap" or "SortedMap" => 2,
+            "List" or "Array" or "Option" or "Future" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "Trie" or "UnionFind" => 1,
+            "Result" or "HashMap" or "SortedMap" or "OrderedMap" or "MultiMap" or "LruCache" => 2,
             "BitSet" => 0,
             _ when _records.TryGetValue(type.Name, out var record) => record.GenericNames.Length,
             _ when _objects.TryGetValue(type.Name, out var objectDeclaration) => objectDeclaration.GenericNames.Length,
@@ -3140,6 +3148,9 @@ internal sealed partial class CSharpEmitter
         "HttpResponse" => "VelaHttpDetailedResponse",
         "HttpStream" => "VelaHttpResponseReader",
         "ProcessResult" => "VelaProcessResult",
+        "ServiceCollection" => "VelaServiceCollection",
+        "ServiceProvider" => "VelaServiceProvider",
+        "ServiceScope" => "VelaServiceScope",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Unit" => "void",
         "Option" when type.TypeArguments.Count == 1 => $"Option<{CSharpType(type.TypeArguments[0])}>",
@@ -3159,6 +3170,11 @@ internal sealed partial class CSharpEmitter
         "PriorityQueue" when type.TypeArguments.Count == 1 => $"VelaPriorityQueue<{CSharpType(type.TypeArguments[0])}>",
         "LinkedList" when type.TypeArguments.Count == 1 => $"VelaLinkedList<{CSharpType(type.TypeArguments[0])}>",
         "Channel" when type.TypeArguments.Count == 1 => $"VelaChannel<{CSharpType(type.TypeArguments[0])}>",
+        "OrderedMap" when type.TypeArguments.Count == 2 => $"VelaOrderedMap<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
+        "MultiMap" when type.TypeArguments.Count == 2 => $"VelaMultiMap<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
+        "LruCache" when type.TypeArguments.Count == 2 => $"VelaLruCache<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
+        "Trie" when type.TypeArguments.Count == 1 => $"VelaTrie<{CSharpType(type.TypeArguments[0])}>",
+        "UnionFind" when type.TypeArguments.Count == 1 => $"VelaUnionFind<{CSharpType(type.TypeArguments[0])}>",
         "Nil" => "object?",
         "<unknown>" => "object",
         _ when type.TypeArguments.Count == 0 => EscapeIdentifier(type.Name),

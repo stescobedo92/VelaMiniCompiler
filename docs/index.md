@@ -25,7 +25,7 @@ features:
     details: C# emission over a compact trimmable runtime, with framework-dependent, single-file and Native AOT publish modes plus RID target aliases.
   - icon: 🧩
     title: Opt-in core modules
-    details: GUI, HTTP, GraphQL, gRPC, SQLite, PostgreSQL, JSON, processes and more load only when you include them, keeping small programs small.
+    details: GUI, HTTP with Swagger/OpenAPI, dependency injection, GraphQL, gRPC, SQLite, PostgreSQL, JSON, processes and more load only when you include them, keeping small programs small.
   - icon: 📦
     title: Packages with signed registries
     details: Local path packages, .vlpkg source registries with TUF verification, search/add/update from the CLI, and a deterministic vela.lock.
@@ -80,9 +80,11 @@ vela run .
 
 ## Learn by example
 
-The [examples section](/examples/) goes from hello-world and control flow to a
-parameterized SQLite store, an authenticated REST route, a concurrent
-pipeline, publishing a package, calling Vela from C, and a full debug session.
+The [examples section](/examples/) goes from hello-world and control flow to
+advanced collections, a parameterized SQLite store, authenticated and
+Swagger-enabled REST routes, dependency injection, a concurrent pipeline,
+publishing a package, composed GUI workspaces, calling Vela from C, and a full
+debug session.
 
 ::: info
 Vela is experimental. These pages describe what ships in the repository today,

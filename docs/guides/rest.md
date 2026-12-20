@@ -39,6 +39,7 @@ fn main() -> Int {
 | `request_send` / `request_get_detailed` / `request_post_detailed` | Full client returning status, body, headers, and final URL |
 | `request_stream` / `stream_read` / `stream_close` | Chunked response reading with a per-read timeout |
 | `set_max_body` | Body size limit (oversized bodies answer 413) |
+| `use_swagger` / `describe` | Offline Swagger UI at `/swagger` and OpenAPI 3.0.3 JSON at `/swagger/v1/swagger.json` |
 
 Importing this module sets `RequiresHttp` and references `Vela.Http.Runtime`.
 Handler failures answer a generic `{"error":"internal_error"}` instead of
@@ -52,7 +53,11 @@ HTTPS to HTTP. Buffered responses are capped at 32 MiB; stream larger bodies
 with `request_stream`. The [REST example](/examples/rest-api) shows an
 authorized route built with `post_with_headers`.
 
+The [OpenAPI and Swagger guide](/guides/swagger) covers route descriptions,
+Bearer metadata, reserved paths, and the generated API template that enables
+Swagger by default.
+
 ::: warning
-OpenAPI generation and middleware chains are not part of the current surface.
-The Kestrel host terminates plain HTTP; put TLS in front of it for production.
+Middleware chains are not part of the current surface. The Kestrel host
+terminates plain HTTP; put TLS in front of it for production.
 :::

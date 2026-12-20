@@ -34,6 +34,17 @@
   debuggee. `global.json` rolls forward within the pinned SDK major again.
 
 ### Added
+- Advanced collections and application composition: `OrderedMap`, `MultiMap`,
+  `LruCache`, `Trie`, and `UnionFind`; Swagger/OpenAPI in `vela.core.http`
+  (`use_swagger`, route descriptions, embedded offline UI, Bearer metadata,
+  and Swagger enabled in the API template); Microsoft DI-style
+  `vela.core.di` with automatic primary-constructor injection,
+  singleton/scoped/transient lifetimes, scopes, keyed and multi-resolution,
+  graph/scope/captive/circular validation, and container-owned disposal; and
+  a larger Avalonia GUI surface with layout panels, group boxes, tabs,
+  TreeView, folder/confirm dialogs, clipboard, timers, UI-thread dispatch,
+  focus, bounds, margins, and text styling. New runnable examples and guides
+  cover each area from basic to composed workspace scenarios.
 - The documentation site moved from Mintlify plus a custom static builder to
   VitePress (the same stack as the swagger-cpp docs): `docs/` now builds with
   `npm run docs:build` and deploys to GitHub Pages through the two-job

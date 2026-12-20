@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 namespace Vela.Http;
 
 /// <summary>Bounded Kestrel HTTP server for Vela REST and GraphQL hosting.</summary>
-public sealed class HttpServer : IAsyncDisposable
+public sealed partial class HttpServer : IAsyncDisposable
 {
     // Handlers receive (body, request headers as "Name: Value" lines) so routes can authenticate callers.
     private readonly ConcurrentDictionary<string, Func<string, string, string>> _routes = new(StringComparer.Ordinal);
@@ -57,7 +57,9 @@ public sealed class HttpServer : IAsyncDisposable
             path = "/" + path;
         }
 
+        EnsureSwaggerRouteIsAvailable(method, path);
         _routes[$"{method.ToUpperInvariant()} {path}"] = handler;
+        RegisterDefaultSwaggerDescription(method, path);
     }
 
     /// <summary>Maps GET <paramref name="path"/> to a no-argument handler.</summary>
@@ -141,6 +143,7 @@ public sealed class HttpServer : IAsyncDisposable
             });
         }
 
+        MapSwaggerEndpoints(app);
         app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], async (HttpRequest request, CancellationToken cancellationToken) =>
         {
             var key = $"{request.Method.ToUpperInvariant()} {request.Path.Value ?? "/"}";
@@ -386,6 +389,29 @@ public static class VelaHttp
     {
         ArgumentNullException.ThrowIfNull(server);
         server.Delete(path, handler);
+    }
+
+    /// <summary>Enables Swagger UI and OpenAPI generation before startup.</summary>
+    public static void UseSwagger(HttpServer server, string title, string version, string description)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        server.UseSwagger(title, version, description);
+    }
+
+    /// <summary>Describes one route for OpenAPI generation.</summary>
+    public static void DescribeRoute(
+        HttpServer server,
+        string method,
+        string path,
+        string summary,
+        string description,
+        string tag,
+        string requestExample,
+        string responseExample,
+        bool requiresBearerAuthorization)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        server.DescribeRoute(method, path, summary, description, tag, requestExample, responseExample, requiresBearerAuthorization);
     }
 
     /// <summary>Starts the server and returns the bound port.</summary>

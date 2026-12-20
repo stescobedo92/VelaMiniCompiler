@@ -12,7 +12,7 @@ using Avalonia.Threading;
 namespace Vela.Ui;
 
 /// <summary>Opaque handle for a Vela desktop form.</summary>
-public sealed class GuiForm : IDisposable
+public sealed partial class GuiForm : IDisposable
 {
     private readonly Window? _window;
     private readonly Panel _root;
@@ -84,6 +84,7 @@ public sealed class GuiForm : IDisposable
     internal GuiControl AddControl(string kind, string text, Control? control)
     {
         var handle = new GuiControl(this, kind, text, control);
+        RegisterRootControl(handle);
         if (control is not null)
         {
             _root.Children.Add(control);
@@ -151,6 +152,7 @@ public sealed class GuiForm : IDisposable
 
     internal void CloseInternal()
     {
+        StopAllTimers();
         _open = false;
         _window?.Close();
     }
@@ -160,7 +162,7 @@ public sealed class GuiForm : IDisposable
 }
 
 /// <summary>Opaque handle for a control owned by a <see cref="GuiForm"/>.</summary>
-public sealed class GuiControl
+public sealed partial class GuiControl
 {
     private readonly GuiForm _form;
     private readonly Control? _control;
@@ -531,7 +533,7 @@ public sealed class GuiControl
 }
 
 /// <summary>Factory helpers for composing desktop UI from Vela (Avalonia-backed, cross-platform).</summary>
-public static class VelaGuiComponents
+public static partial class VelaGuiComponents
 {
     /// <summary>Creates a top-level form using a vertical column layout.</summary>
     public static GuiForm CreateForm(string title, int width, int height) =>

@@ -19,9 +19,9 @@ statements.
   bounds failures become Vela runtime errors with source locations.
 - **Fast core collections.** `Vector`, `HashMap`, `HashSet`, `Queue`, `Stack`,
   `RingBuffer`, `BitSet`, `SortedMap`, `SortedSet`, `Deque`, `PriorityQueue`,
-  and `LinkedList` use Native-AOT-safe .NET data structures. Hash-map and
-  hash-set lookup/insert/remove are expected O(1); sorted map/set operations are
-  O(log n); vector indexing is O(1).
+  `LinkedList`, `OrderedMap`, `MultiMap`, `LruCache`, `Trie`, and `UnionFind`
+  use Native-AOT-safe .NET data structures with documented ordering and
+  complexity contracts.
 - **A familiar object model.** Classes use mandatory primary constructors and
   may implement any number of compiler-validated interfaces. Structs, records,
   generics, arrays, nullable values, boxing, and checked unboxing are available.
@@ -70,8 +70,10 @@ statements.
   for manifest-declared native or source-linked package dependencies.
 - Explicit core modules: `json`, `crypto`, `tcp`, `text`, `math`, `time`,
   `random`, expanded `io`, `encoding`, `env`, `system`, `console`,
-  cross-platform Avalonia `gui`, REST/GraphQL (`http` / `graphql`), gRPC
-  (`grpc`), SQLite/PostgreSQL (`sqlite` / `postgres`), and `vela.concurrent`.
+  cross-platform Avalonia `gui`, REST/GraphQL (`http` / `graphql`) with
+  embedded Swagger/OpenAPI, gRPC (`grpc`), Microsoft DI-style dependency
+  injection (`di`), SQLite/PostgreSQL (`sqlite` / `postgres`), and
+  `vela.concurrent`.
 - Typed callbacks (`Fn<...>`) with capturing lambdas (up to 16 parameters of
   any type) and function-value calls.
 - Source-linked `vela.std.cli` and `vela.std.log` packages for typed command
@@ -301,6 +303,9 @@ Try the progressive examples:
 ```powershell
 dotnet run --project .\src\Vela.Cli -- run .\examples\control-flow.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\collections-extended.vela
+dotnet run --project .\src\Vela.Cli -- run .\examples\collections-advanced.vela
+dotnet run --project .\src\Vela.Cli -- run .\examples\dependency-injection.vela
+dotnet run --project .\src\Vela.Cli -- run .\examples\api-swagger.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\core-text-math.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\secure-message.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\file-json-report.vela
@@ -349,8 +354,8 @@ fn main() -> Void {
 
 The VitePress documentation site is published at
 https://stescobedo92.github.io/VelaMiniCompiler/ — guides cover install, the
-language, GUI, REST, GraphQL, gRPC, packages, testing, debugging, and graded
-examples. Preview it locally:
+language, GUI, REST/Swagger, dependency injection, GraphQL, gRPC, packages,
+testing, debugging, and graded examples. Preview it locally:
 
 ```powershell
 cd docs

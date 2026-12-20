@@ -510,9 +510,10 @@ them. Their aliases default to the final module name.
 | `vela.core.env` | environment variables, process arguments, current directory |
 | `vela.core.system` | direct bounded process execution, executable lookup, process metadata |
 | `vela.core.console` | stdout/stderr output, redirection and color capability |
-| `vela.core.gui` | Windows desktop UI: dialogs, demos, and component API (`create_form`, `add_button`, `was_clicked`, …) |
+| `vela.core.gui` | Cross-platform Avalonia UI: forms, layout panels, tabs, trees, dialogs, clipboard, timers, callbacks, and UI-thread dispatch |
 | `vela.concurrent` | cancellation, `sleep_async`, mutex/RwLock operations, and task-group create/spawn/join |
-| `vela.core.http` | hosted HTTP/REST alongside simple and detailed TLS client requests, redirect limits, and streamed bodies |
+| `vela.core.http` | hosted HTTP/REST, Swagger/OpenAPI, simple and detailed TLS client requests, redirect limits, and streamed bodies |
+| `vela.core.di` | Microsoft DI-style service collection/provider, automatic primary-constructor injection, lifetimes, scopes, keyed and multi-resolution |
 
 ```vela
 include vela.core.json;

@@ -12,6 +12,11 @@ internal sealed partial class CSharpEmitter
 {
     private ExpressionResult EmitCoreModuleCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, string module, Scope scope)
     {
+        if (module == "vela.core.di")
+        {
+            return EmitDependencyInjectionCall(call, member, scope);
+        }
+
         if (call.TypeArguments.Count != 0)
         {
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
@@ -314,6 +319,42 @@ internal sealed partial class CSharpEmitter
         "set_progress" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Int], values => $"VelaGuiComponents.SetProgress({values[0]}, {values[1]})"),
         "set_enabled" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Bool], values => $"VelaGuiComponents.SetEnabled({values[0]}, {values[1]})"),
         "set_visible" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Bool], values => $"VelaGuiComponents.SetVisible({values[0]}, {values[1]})"),
+        "add_panel" => EmitCoreFunction(call, operation, arguments, VelaType.GuiControl, [VelaType.GuiForm, VelaType.Text, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int], values => $"VelaGuiComponents.AddPanel({string.Join(", ", values)})"),
+        "add_groupbox" => EmitCoreFunction(call, operation, arguments, VelaType.GuiControl, [VelaType.GuiForm, VelaType.Text, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int], values => $"VelaGuiComponents.AddGroupBox({string.Join(", ", values)})"),
+        "add_tabs" => EmitCoreFunction(call, operation, arguments, VelaType.GuiControl, [VelaType.GuiForm, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int], values => $"VelaGuiComponents.AddTabs({string.Join(", ", values)})"),
+        "add_tree" => EmitCoreFunction(call, operation, arguments, VelaType.GuiControl, [VelaType.GuiForm, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int], values => $"VelaGuiComponents.AddTree({string.Join(", ", values)})"),
+        "add_timer" => EmitCoreFunction(call, operation, arguments, VelaType.GuiControl, [VelaType.GuiForm, VelaType.Int], values => $"VelaGuiComponents.AddTimer({values[0]}, {values[1]})"),
+        "panel_add" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.GuiControl], values => $"VelaGuiComponents.PanelAdd({values[0]}, {values[1]})"),
+        "set_dock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.SetDock({values[0]}, {values[1]})"),
+        "tabs_add" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Text, VelaType.GuiControl], values => $"VelaGuiComponents.TabsAdd({values[0]}, {values[1]}, {values[2]})"),
+        "tabs_selected" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.GuiControl], values => $"VelaGuiComponents.TabsSelected({values[0]})"),
+        "tabs_select" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.GuiControl, VelaType.Int], values => $"VelaGuiComponents.TabsSelect({values[0]}, {values[1]})"),
+        "on_tab_changed" => EmitGuiCallback(call, arguments, "on_tab_changed", CreateFunctionType([VelaType.Int], VelaType.Unit), "OnTabChanged"),
+        "tree_add" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.TreeAdd({values[0]}, {values[1]})"),
+        "tree_remove" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.TreeRemove({values[0]}, {values[1]})"),
+        "tree_expand" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.TreeExpand({values[0]}, {values[1]})"),
+        "tree_select" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.TreeSelect({values[0]}, {values[1]})"),
+        "tree_selected" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.GuiControl], values => $"VelaGuiComponents.TreeSelected({values[0]})"),
+        "tree_clear" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl], values => $"VelaGuiComponents.TreeClear({values[0]})"),
+        "on_tree_selected" => EmitGuiCallback(call, arguments, "on_tree_selected", CreateFunctionType([VelaType.Text], VelaType.Unit), "OnTreeSelected"),
+        "on_timer_tick" => EmitGuiCallback(call, arguments, "on_timer_tick", CreateFunctionType([], VelaType.Unit), "OnTimerTick"),
+        "timer_start" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl], values => $"VelaGuiComponents.TimerStart({values[0]})"),
+        "timer_stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl], values => $"VelaGuiComponents.TimerStop({values[0]})"),
+        "timer_is_running" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.GuiControl], values => $"VelaGuiComponents.TimerIsRunning({values[0]})"),
+        "timer_set_interval" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Int], values => $"VelaGuiComponents.TimerSetInterval({values[0]}, {values[1]})"),
+        "open_folder" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.GuiForm, VelaType.Text], values => $"VelaGuiComponents.OpenFolder({values[0]}, {values[1]})"),
+        "confirm" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.GuiForm, VelaType.Text, VelaType.Text], values => $"VelaGuiComponents.Confirm({values[0]}, {values[1]}, {values[2]})"),
+        "clipboard_set" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiForm, VelaType.Text], values => $"VelaGuiComponents.ClipboardSet({values[0]}, {values[1]})"),
+        "clipboard_get" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.GuiForm], values => $"VelaGuiComponents.ClipboardGet({values[0]})"),
+        "invoke" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiForm, CreateFunctionType([], VelaType.Unit)], values => $"VelaGuiComponents.Invoke({values[0]}, {values[1]})"),
+        "begin_invoke" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiForm, CreateFunctionType([], VelaType.Unit)], values => $"VelaGuiComponents.BeginInvoke({values[0]}, {values[1]})"),
+        "focus" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl], values => $"VelaGuiComponents.Focus({values[0]})"),
+        "set_tooltip" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.SetToolTip({values[0]}, {values[1]})"),
+        "set_bounds" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int], values => $"VelaGuiComponents.SetBounds({string.Join(", ", values)})"),
+        "set_margin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Int, VelaType.Int, VelaType.Int, VelaType.Int], values => $"VelaGuiComponents.SetMargin({string.Join(", ", values)})"),
+        "set_font_size" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Int], values => $"VelaGuiComponents.SetFontSize({values[0]}, {values[1]})"),
+        "set_foreground" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.SetForeground({values[0]}, {values[1]})"),
+        "set_background" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GuiControl, VelaType.Text], values => $"VelaGuiComponents.SetBackground({values[0]}, {values[1]})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.gui")
     };
 
@@ -328,6 +369,8 @@ internal sealed partial class CSharpEmitter
         "post_with_headers" => EmitHttpRouteCallback(call, arguments, "post_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "PostWithHeaders"),
         "put_with_headers" => EmitHttpRouteCallback(call, arguments, "put_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "PutWithHeaders"),
         "delete_with_headers" => EmitHttpRouteCallback(call, arguments, "delete_with_headers", CreateFunctionType([VelaType.Text, VelaType.Text], VelaType.Text), "DeleteWithHeaders"),
+        "use_swagger" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text], values => $"VelaHttp.UseSwagger({string.Join(", ", values.Take(4))})"),
+        "describe" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Bool], values => $"VelaHttp.DescribeRoute({string.Join(", ", values)})"),
         "start" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.HttpServer], values => $"VelaHttp.Start({values[0]})"),
         "run" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.HttpServer], values => $"VelaHttp.Run({values[0]})"),
         "stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer], values => $"VelaHttp.Stop({values[0]})"),

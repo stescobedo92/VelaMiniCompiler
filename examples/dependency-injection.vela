@@ -1,0 +1,49 @@
+include vela.core;
+include vela.core.di as di;
+
+interface IClock {
+    fn label() -> Text;
+}
+
+class FakeClock() implements IClock {
+    fn label() -> Text { return "2026-01-01"; }
+}
+
+interface IGreeter {
+    fn greet(name: Text) -> Text;
+}
+
+class FriendlyGreeter(clock: IClock, suffix: Text = "!") implements IGreeter {
+    fn greet(name: Text) -> Text {
+        return "[" + clock.label() + "] Hello, " + name + suffix;
+    }
+}
+
+class RequestContext() {
+    fn marker() -> Text { return "request"; }
+}
+
+fn main() -> Int {
+    // Composition root: registration happens here, business classes only
+    // declare their constructor dependencies through interfaces.
+    let services = di.create_collection();
+    di.add_singleton<IClock, FakeClock>(services);
+    di.add_transient<IGreeter, FriendlyGreeter>(services);
+    di.add_scoped<RequestContext>(services);
+    di.add_keyed_singleton_instance<Text>(services, "banner", "Welcome");
+
+    let provider = di.build_provider(services, true);
+    let scope = di.create_scope(provider);
+    let scoped_provider = di.scope_provider(scope);
+    let greeter = di.get_required<IGreeter>(scoped_provider);
+    let first_context = di.get_required<RequestContext>(scoped_provider);
+    let second_context = di.get_required<RequestContext>(scoped_provider);
+
+    print(di.get_required_keyed<Text>(scoped_provider, "banner"));
+    print(greeter.greet("Ada"));
+    print(first_context == second_context);
+
+    di.dispose_scope(scope);
+    di.dispose(provider);
+    return 0;
+}

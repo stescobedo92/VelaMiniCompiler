@@ -21,6 +21,11 @@ worst-case guarantees for hash tables.
 | `Deque<T>` | growable circular array | `push_front`, `push_back`, `pop_front`, `pop_back` O(1) amortized | growth or `reserve` can copy O(n) items |
 | `PriorityQueue<T>` | binary min-heap | `push`, `pop` O(log n); `peek` O(1) | serves the smallest value first; values need a defined ordering |
 | `LinkedList<T>` | doubly linked list | `push_front`, `push_back`, `pop_front`, `pop_back` O(1) | `contains` and `remove` by value are O(n); nodes are not contiguous |
+| `OrderedMap<K, V>` | hash index plus insertion-ordered linked list | lookup, `set`, `remove`, first/last key O(1) expected | stores both a node index and linked entry per key |
+| `MultiMap<K, V>` | hash map to value lists plus first-seen key order | `add` O(1) expected; grouped snapshot O(values for key) | value search/removal within one key is linear |
+| `LruCache<K, V>` | hash index plus recency-ordered linked list | lookup, update, eviction O(1) expected | fixed maximum entry count; reads mutate recency |
+| `Trie<V>` | character tree | exact/prefix operations O(key length), prefix listing O(matches) | one node per distinct text prefix |
+| `UnionFind<T>` | parent forest with union by size/path compression | `find`, `union`, `connected` almost O(1) amortized | elements cannot be individually removed |
 
 `HashMap` and `HashSet` use ordinal equality for `Text`. Hash keys must be a
 primitive value, immutable record, `Option<T>`, or `Result<T, E>`; mutable
@@ -170,12 +175,59 @@ if history.remove("open") {
 `contains`, `remove`, and `clear`. Prefer `Deque` unless you specifically need
 O(1) removal of already-located nodes; contiguous storage is faster in practice.
 
+## Insertion-ordered, grouped, cached, prefix, and disjoint-set collections
+
+`OrderedMap` preserves first-insertion order and supports the same indexed
+reads/writes as `HashMap`. `MultiMap` appends multiple values under one key;
+`.count` is the distinct-key count and `value_count()` is the flattened entry
+count. `LruCache` requires a positive maximum entry count: `try_get`, indexed
+reads, and `set` touch an entry, while `contains` does not. `Trie` is keyed by
+`Text` and offers `keys_with_prefix` and `longest_prefix`. `UnionFind` creates
+unknown elements during `union`, but `find` and `connected` are non-mutating
+with respect to membership.
+
+```vela
+var steps = OrderedMap<Text, Int>();
+steps["build"] = 20;
+steps.set("test", 10);
+steps["build"] = 25; // build remains first
+
+var members = MultiMap<Text, Text>();
+members.add("admins", "Ada");
+members.add("admins", "Mira");
+let admins = members.get_all("admins");
+
+var cache = LruCache<Text, Int>(2);
+cache.set("a", 1);
+cache.set("b", 2);
+let recent = cache.try_get("a");
+cache.set("c", 3); // evicts b
+
+var words = Trie<Int>();
+words.set("card", 4);
+let matches = words.keys_with_prefix("car");
+
+var components = UnionFind<Text>();
+components.union("a", "b");
+let connected = components.connected("a", "b");
+```
+
+`OrderedMap` methods are `set`, `try_get`, `contains`, `remove`, `first_key`,
+`last_key`, `reserve`, and `clear`. `MultiMap` adds `add`, `get_all`,
+`contains_key`, pair `contains`, `remove_one`, `remove_all`, `keys`, and
+`value_count`. `LruCache` exposes the map operations plus `.capacity`.
+`Trie` exposes `set`, `try_get`, `contains`, `remove`, `keys_with_prefix`, and
+`longest_prefix`. `UnionFind` exposes `make_set`, `find`, `union`, `connected`,
+and `set_count`.
+
 ## Iteration
 
-Vectors, hash sets, sorted sets, queues, stacks, ring buffers, deques, and
-linked lists support `for`. Sorted sets iterate in ascending order; deques and
-linked lists iterate from front to back. Hash maps and sorted maps iterate as
-`(key, value)` tuple entries (sorted maps in ascending key order), priority
+Vectors, hash sets, sorted sets, queues, stacks, ring buffers, deques, linked
+lists, and union-find elements support `for`. Sorted sets iterate in ascending
+order; deques and linked lists iterate from front to back. Hash maps, sorted
+maps, ordered maps, multimaps, LRU caches, and tries iterate as `(key, value)`
+tuple entries: sorted maps and tries use key order, ordered maps and multimaps
+use insertion order, and LRU caches run from most to least recent. Priority
 queues iterate a sorted snapshot in pop order without draining, and bit sets
 iterate the indexes of their set bits. The destructuring loop form
 `for (key, value) in map` binds tuple elements directly:
