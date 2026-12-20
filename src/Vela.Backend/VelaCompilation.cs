@@ -27,7 +27,7 @@ public sealed record VelaCompilation(
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
     /// <summary>Gets whether publish should avoid Native AOT for adapter-heavy hosts.</summary>
-    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresHttp || RequiresGrpc || RequiresPostgres || RequiresDuckDb || RequiresYaml || NuGet.Count != 0;
+    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresGrpc || RequiresPostgres || RequiresDuckDb || RequiresYaml || NuGet.Count != 0;
 
     /// <summary>Returns the packaging mode actually used by the publisher.</summary>
     public ExecutableMode ResolvePublishMode(ExecutableMode requested) =>

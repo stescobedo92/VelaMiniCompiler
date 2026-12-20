@@ -240,8 +240,8 @@ public sealed partial class HttpServer
 
         if (_ready is { } ready)
         {
-            app.MapGet("/health/live", () => Results.NoContent());
-            app.MapGet("/health/ready", () => Results.StatusCode(ready() ? 204 : 503));
+            app.MapGet("/health/live", (HttpContext context) => Results.NoContent().ExecuteAsync(context));
+            app.MapGet("/health/ready", (HttpContext context) => Results.StatusCode(ready() ? 204 : 503).ExecuteAsync(context));
         }
 
         if (_sockets.Count > 0)

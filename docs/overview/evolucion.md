@@ -18,7 +18,7 @@ The [development examples](./development) run from the checkout. ✅ indicates a
 | Editor | ✅ Definition, references and cross-file rename within a package | 🟡 Further refactoring and external dependencies need wider coverage. |
 | JSON | ✅ [Nested lists and records](./development#data) with validation and OpenAPI schemas | 🟡 Cycles, optional fields and generic records remain unsupported. |
 | SQL | ✅ Record parameters, single and multiple rows, filters, transactions and reversible migrations | 🟡 SQL text and the actual schema are checked at runtime. |
-| Native AOT | ✅ [SQLite on Windows x64](./development#aot) | 🟡 The HTTP API needs the runtime. |
+| Native AOT | ✅ [SQLite and the HTTP API on Windows x64](./development#aot) | 🟡 Other adapters such as gRPC and PostgreSQL still need the runtime. |
 | C and C++ | ✅ [C header, native object and C++ caller](./development#portable) | 🟡 The new portable ABI exchanges 32-bit integers. |
 | WebAssembly | ✅ Import-free module with 1,000 results and two overflow traps verified in Node.js | 🟡 The portable target remains experimental. |
 
@@ -37,7 +37,7 @@ The tests cover specific cases listed in the [production report](./produccion). 
 | 1.0 · Stability | ✅ Portable subset grammar, compatibility tests, audit, [profiling and benchmarks](./development#metrics) | ⬜ Complete specification, version compatibility matrix, per-function profiles and CI performance thresholds. |
 | 1.1 · Interoperability | ✅ [Exact NuGet references](./development#nuget), static calls and object files for C/C++ | ⬜ Lock transitive dependencies and expand signatures, structures and ownership rules for FFI. |
 | 1.2 · Language | ✅ [UUID, dates, bytes, SIMD, streams, XML and regex](./development#language), record methods and flat YAML | ⬜ Broader formats, vector operations and asynchronous streams. |
-| 1.3 · Targets | ✅ [Integer WebAssembly](./development#portable) and [Native AOT with SQLite](./development#aot) | ⬜ Browser, WASI, adapter and platform validation before declaring stability. |
+| 1.3 · Targets | ✅ [Integer WebAssembly](./development#portable) and [Native AOT with HTTP and SQLite](./development#aot) | ⬜ Browser, WASI, adapter and platform validation before declaring stability. |
 | 2.0 · Systems | ✅ Integer LLVM backend and [ownership evaluation](./development#ownership) with a closed-resource warning | ⬜ Control flow, memory, borrowing and lifetime checks across functions. |
 
 ## Follow development {#donde-seguir-los-cambios}

@@ -86,9 +86,9 @@ dotnet $vela profile examples/integration/arithmetic.vela
 
 `bench` reads sources once, warms up both paths and times 20 alternating samples per path. It compares generated code after each pass. Read the median, 95th percentile and mean bytes allocated on the compiler thread. Measurements omit SDK, restore and disk reads. `profile` runs the program with its real arguments and exit code. It separates compilation, SDK build and elapsed execution. CPU time and peak working set depend on the operating system. Record SDK, hardware and cache state when comparing results.
 
-## Native AOT with SQLite {#aot}
+## Native AOT with HTTP and SQLite {#aot}
 
-On a Windows x64 host with the [Native AOT prerequisites](/guides/targets), run the binary from the integration directory so it can read its migrations. It prints `typed data OK`. Distribute the complete output including the SQLite native library and supply migrations separately. HTTP, GUI, gRPC, PostgreSQL, DuckDB, YAML and external NuGet bindings still select framework-dependent publishing for an AOT request.
+On a Windows x64 host with the [Native AOT prerequisites](/guides/targets), run the binary from the integration directory so it can read its migrations. It prints `typed data OK`. Distribute the complete output including the SQLite native library and supply migrations separately. GUI, gRPC, PostgreSQL, DuckDB, YAML and external NuGet bindings still select framework-dependent publishing for an AOT request.
 
 ~~~powershell
 Push-Location examples/integration
@@ -96,6 +96,18 @@ dotnet $vela publish typed-data.vela --target win-x64 --output target/sqlite
 & ./target/sqlite/typed-data.exe
 Pop-Location
 ~~~
+
+HTTP keeps the framework-dependent default. Pass `--mode native-aot` to publish the Tasks API as a native application. The first command below runs a disposable build on a random loopback port. It checks the OpenAPI array schema, inserts one task and reads it through the typed endpoint using a temporary database. The remaining commands build your copy. Run it from the application directory with the `migrations` folder available and port 8081 free.
+
+~~~powershell
+pwsh -NoProfile -File eng/tests/native-http.ps1
+Push-Location examples/packages/tasks-api
+dotnet $vela publish . --target win-x64 --mode native-aot --output target/native-http
+& ./target/native-http/main.exe
+Pop-Location
+~~~
+
+Open [Swagger UI](http://127.0.0.1:8081/swagger) and follow the [API walkthrough](./tareas). Stop the process with `Ctrl+C`. Native publishing includes a native SQLite library. Compare the entire deployment directory when evaluating [bundle sizes](./produccion#evidencia-de-esta-revision). Verify additional HTTP extensions and certificates on your own target.
 
 ## Portable integer subset {#portable}
 

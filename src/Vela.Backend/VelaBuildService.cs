@@ -503,9 +503,9 @@ public sealed class VelaBuildService
             ? "                   <NativeLib>Shared</NativeLib>" + Environment.NewLine
             : string.Empty;
 
-        if (compilation.RequiresFrameworkDependentPublish && artifactKind == VelaArtifactKind.SharedLibrary)
+        if ((compilation.RequiresFrameworkDependentPublish || compilation.RequiresHttp) && artifactKind == VelaArtifactKind.SharedLibrary)
         {
-            throw new InvalidOperationException("GUI/HTTP/gRPC applications cannot be published as shared libraries.");
+            throw new InvalidOperationException("Applications using these runtime adapters cannot be published as shared libraries.");
         }
 
         var references = new List<string> { escapedRuntimePath };

@@ -154,14 +154,15 @@ public sealed partial class HttpServer
             return;
         }
 
-        app.MapGet("/swagger/v1/swagger.json", (HttpResponse response) =>
+        app.MapGet("/swagger/v1/swagger.json", (HttpContext context) =>
         {
+            var response = context.Response;
             response.Headers.CacheControl = "no-store";
             response.Headers["X-Content-Type-Options"] = "nosniff";
-            return Results.Content(BuildOpenApiDocument(), "application/json", Encoding.UTF8);
+            return Results.Content(BuildOpenApiDocument(), "application/json", Encoding.UTF8).ExecuteAsync(context);
         });
-        app.MapGet("/swagger", (HttpResponse response) => SwaggerUi(response));
-        app.MapGet("/swagger/index.html", (HttpResponse response) => SwaggerUi(response));
+        app.MapGet("/swagger", (HttpContext context) => SwaggerUi(context.Response).ExecuteAsync(context));
+        app.MapGet("/swagger/index.html", (HttpContext context) => SwaggerUi(context.Response).ExecuteAsync(context));
     }
 
     private static IResult SwaggerUi(HttpResponse response)
@@ -256,14 +257,14 @@ internal static partial class VelaSwagger
         var tags = new JsonArray();
         foreach (var tag in operations.Select(static operation => operation.Tag).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
-            tags.Add(new JsonObject { ["name"] = tag });
+            tags.Add((JsonNode)new JsonObject { ["name"] = tag });
         }
 
         var document = new JsonObject
         {
             ["openapi"] = "3.0.3",
             ["info"] = info,
-            ["servers"] = new JsonArray { new JsonObject { ["url"] = "/" } },
+            ["servers"] = new JsonArray(new JsonObject { ["url"] = "/" }),
             ["paths"] = paths,
             ["components"] = new JsonObject
             {
@@ -296,7 +297,7 @@ internal static partial class VelaSwagger
     {
         var result = new JsonObject
         {
-            ["tags"] = new JsonArray { operation.Tag },
+            ["tags"] = new JsonArray(JsonValue.Create(operation.Tag)),
             ["summary"] = operation.Summary,
             ["operationId"] = OperationId(operation),
         };
@@ -310,7 +311,7 @@ internal static partial class VelaSwagger
         {
             if (segment.StartsWith('{') && segment.EndsWith('}') && segment.Length > 2)
             {
-                parameters.Add(new JsonObject
+                parameters.Add((JsonNode)new JsonObject
                 {
                     ["name"] = segment[1..^1], ["in"] = "path", ["required"] = true,
                     ["schema"] = new JsonObject { ["type"] = "string" }
@@ -323,7 +324,7 @@ internal static partial class VelaSwagger
         {
             foreach (var (name, limits) in contract.Query)
             {
-                parameters.Add(new JsonObject
+                parameters.Add((JsonNode)new JsonObject
                 {
                     ["name"] = name, ["in"] = "query", ["required"] = false,
                     ["schema"] = new JsonObject
@@ -386,7 +387,7 @@ internal static partial class VelaSwagger
         if (operation.RequiresBearerAuthorization)
         {
             responses["401"] = ErrorResponse("Unauthorized");
-            result["security"] = new JsonArray { new JsonObject { ["BearerAuth"] = new JsonArray() } };
+            result["security"] = new JsonArray(new JsonObject { ["BearerAuth"] = new JsonArray() });
         }
 
         result["responses"] = responses;

@@ -14,7 +14,7 @@ The published reference is [Vela 0.5.0](https://github.com/stescobedo92/VelaMini
 :::
 
 ## What we verified {#estado-de-la-verificacion}
-On Windows x64, the inventory CLI ran as a Native AOT executable and the SQLite HTTP API ran as a framework-dependent application. Tests executed **100% of the statements in the routes and repository** of the API. The [coverage report and its limits](./produccion#como-interpretar-el-100) explain how to interpret that result.
+On Windows x64, the inventory CLI ran as a Native AOT executable and the HTTP API with SQLite ran both as a framework-dependent application and as a [native executable](./development#aot). Tests executed **100% of the statements in the routes and repository** of the API. The [coverage report and its limits](./produccion#como-interpretar-el-100) explain how to interpret that result.
 
 ## What you can build {#que-puedes-construir}
 | Application | Available in 0.5.0 | Check before deployment |

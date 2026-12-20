@@ -12,14 +12,14 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 
 | Component | Verification | Limits |
 | --- | --- | --- |
-| Solution | 1,197 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
+| Solution | 1,201 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
 | Examples | Eight development tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
 | Compiler and CLI | Solution build, catalog signature verification, SDK discovery and seven adapters | Discovery alone leaves connections and per-platform distribution untested. |
 | Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Type names must still be unique within a compilation. |
 | Inventory | Two tests covering the last item and invalid quantities. Windows x64 Native AOT executable printed `7`. | One console application. |
 | Tasks API | Three tests covering JSON, SQLite transactions, HTTP, OpenAPI and CRUD. The published executable ran and the browser displayed indented live Swagger responses. | Loopback and test data. Sustained load, high availability and public access remain untested. |
-| HTTP + SQLite publishing | `win-x64` in effective `framework-dependent` mode | Install the compatible runtime and distribute the output directory. |
-| SQLite and Native AOT | [Windows x64 binary](./development#aot) with nested records and reversible migrations | The 5.21 MiB bundle exceeds the 3 MiB target. The 3.62 MiB HTTP API requires the framework. |
+| HTTP + SQLite publishing | On Windows x64, the default framework-dependent bundle was 3.62 MiB. [Explicit Native AOT](./development#aot) produced an 18.72 MiB bundle. Both served Swagger and the list route. | Both exceed the 3 MiB size target. The native smoke test checks creation and retrieval with a disposable database. Include the migrations separately. |
+| SQLite and Native AOT | [Windows x64 binary](./development#aot) with nested records and reversible migrations | The 5.21 MiB bundle exceeds the 3 MiB target. |
 | Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
 | Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
 | PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
@@ -65,7 +65,7 @@ The project generates `coverage/coverage.json`. Inspect the [installer tests](ht
 | `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
 | `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-When an application includes GUI, HTTP, GraphQL, gRPC, PostgreSQL, DuckDB, YAML or NuGet and requests Native AOT, Vela selects framework-dependent mode. The development CLI reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+When an application includes GUI, gRPC, PostgreSQL, DuckDB, YAML or NuGet and requests Native AOT, Vela selects framework-dependent mode. The development CLI reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Before exposing an API {#antes-de-exponer-una-api}
 | Area | Suggested acceptance criteria |

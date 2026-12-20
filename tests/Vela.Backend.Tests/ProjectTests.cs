@@ -107,11 +107,17 @@ public sealed class ProjectTests
         Assert.Contains(result.Diagnostics, item => item.Code == diagnostic);
     }
 
-    [Fact]
-    public void AdaptersResolveToFrameworkDependentUnlessSingleFileWasRequested()
+    [Theory]
+    [InlineData("http", ExecutableMode.NativeAot)]
+    [InlineData("sqlite", ExecutableMode.NativeAot)]
+    [InlineData("postgres", ExecutableMode.FrameworkDependent)]
+    [InlineData("duckdb", ExecutableMode.FrameworkDependent)]
+    [InlineData("yaml", ExecutableMode.FrameworkDependent)]
+    public void ExplicitPublishModeDependsOnAdapterSupport(string adapter, ExecutableMode expected)
     {
-        var result = VelaCompiler.Compile(new SourceText("include vela.core.http as http; fn main() -> Void {}"));
-        Assert.Equal(ExecutableMode.FrameworkDependent, result.ResolvePublishMode(ExecutableMode.NativeAot));
+        var result = VelaCompiler.Compile(new SourceText($"include vela.core.{adapter} as api; fn main() -> Void {{}}"));
+        Assert.False(result.HasErrors);
+        Assert.Equal(expected, result.ResolvePublishMode(ExecutableMode.NativeAot));
         Assert.Equal(ExecutableMode.SingleFile, result.ResolvePublishMode(ExecutableMode.SingleFile));
     }
 }

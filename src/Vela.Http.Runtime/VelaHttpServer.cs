@@ -154,18 +154,19 @@ public sealed partial class HttpServer : IAsyncDisposable
         {
             var mountPath = path;
             var mountSchema = schema;
-            app.MapPost(mountPath, async (HttpRequest request, CancellationToken cancellationToken) =>
+            app.MapPost(mountPath, async (HttpContext context) =>
             {
-                var body = await ReadBodyAsync(request, _maxBodyBytes, cancellationToken);
+                var body = await ReadBodyAsync(context.Request, _maxBodyBytes, context.RequestAborted);
                 var result = mountSchema.Execute(ExtractGraphqlQuery(body));
-                return Results.Content(result, "application/json", Encoding.UTF8);
+                await Results.Content(result, "application/json", Encoding.UTF8).ExecuteAsync(context);
             });
         }
 
         MapSwaggerEndpoints(app);
         MapRequestHandlers(app);
-        app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], async (HttpRequest request, CancellationToken cancellationToken) =>
+        app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], AsRequestDelegate(async context =>
         {
+            var request = context.Request;
             var key = $"{request.Method.ToUpperInvariant()} {request.Path.Value ?? "/"}";
             if (!_routes.TryGetValue(key, out var handler))
             {
@@ -184,11 +185,11 @@ public sealed partial class HttpServer : IAsyncDisposable
             string body;
             try
             {
-                body = await ReadBodyAsync(request, _maxBodyBytes, cancellationToken);
+                body = await ReadBodyAsync(request, _maxBodyBytes, context.RequestAborted);
             }
             catch (InvalidOperationException)
             {
-                return Results.Json(new { error = "payload_too_large" }, statusCode: StatusCodes.Status413PayloadTooLarge);
+                return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: StatusCodes.Status413PayloadTooLarge);
             }
 
             string responseBody;
@@ -199,11 +200,11 @@ public sealed partial class HttpServer : IAsyncDisposable
             catch (Exception)
             {
                 // Exception messages can expose file paths, SQL, and other internals; clients get a generic error.
-                return Results.Json(new { error = "internal_error" }, statusCode: StatusCodes.Status500InternalServerError);
+                return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: StatusCodes.Status500InternalServerError);
             }
 
             return Results.Content(responseBody ?? string.Empty, "application/json", Encoding.UTF8);
-        });
+        }));
 
         try
         {
@@ -226,6 +227,15 @@ public sealed partial class HttpServer : IAsyncDisposable
 
         return _port;
     }
+
+    // Route patterns are provided by Vela at runtime. Binding HttpContext directly avoids
+    // RequestDelegateFactory reflection and keeps results explicit in Native AOT binaries.
+    private static RequestDelegate AsRequestDelegate(Func<HttpContext, Task<IResult>> handler) =>
+        async context =>
+        {
+            var result = await handler(context);
+            await result.ExecuteAsync(context);
+        };
 
     /// <summary>Runs until the process is stopped (blocking).</summary>
     public int Run()

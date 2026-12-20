@@ -13,7 +13,7 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 | Single file | `--mode single-file` | Self-contained single-file executable |
 | Framework-dependent | `--mode framework-dependent` | Requires the .NET runtime |
 
-The development CLI supports [Native AOT with SQLite](/overview/development#aot). GUI, HTTP, GraphQL, gRPC, PostgreSQL, DuckDB, YAML and NuGet bindings select framework-dependent mode when AOT is requested. Review the effective mode and [deployment checklist](/overview/produccion). The experimental [portable command](/overview/development#portable) emits LLVM, native objects and WebAssembly for integer functions.
+The development CLI supports [Native AOT with HTTP and SQLite](/overview/development#aot). For HTTP, opt in with `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB, YAML and NuGet bindings select framework-dependent mode when AOT is requested. Review the effective mode and [deployment checklist](/overview/produccion). The experimental [portable command](/overview/development#portable) emits LLVM, native objects and WebAssembly for integer functions.
 
 ## Runtime identifiers and aliases
 

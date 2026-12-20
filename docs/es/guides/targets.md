@@ -13,7 +13,7 @@ description: "Elige el modo de distribución y la plataforma de destino."
 | Archivo único | `--mode single-file` | Ejecutable autocontenido en un archivo |
 | Dependiente del framework | `--mode framework-dependent` | Requiere el runtime de .NET |
 
-En desarrollo, la CLI admite [SQLite con Native AOT](/es/overview/development#aot). GUI, HTTP, GraphQL, gRPC, PostgreSQL, DuckDB, YAML y referencias NuGet seleccionan el modo dependiente del framework al solicitar AOT. Comprueba el modo efectivo y la [lista de despliegue](/es/overview/produccion). El comando experimental [portable](/es/overview/development#portable) emite LLVM, objetos nativos y WebAssembly para funciones de enteros.
+En desarrollo, la CLI admite [HTTP y SQLite con Native AOT](/es/overview/development#aot). Para HTTP usa `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB, YAML y referencias NuGet seleccionan el modo dependiente del framework al solicitar AOT. Comprueba el modo efectivo y la [lista de despliegue](/es/overview/produccion). El comando experimental [portable](/es/overview/development#portable) emite LLVM, objetos nativos y WebAssembly para funciones de enteros.
 
 ## Identificadores de runtime y alias {#runtime-identifiers-and-aliases}
 `--target` acepta identificadores como `win-x64` y `linux-arm64` y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` indica los destinos disponibles y la compatibilidad de Native AOT con el equipo.

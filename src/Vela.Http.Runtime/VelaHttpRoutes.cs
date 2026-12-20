@@ -150,7 +150,7 @@ public sealed partial class HttpServer
         foreach (var (key, handler) in _endpoints)
         {
             var split = key.IndexOf(' ');
-            var endpoint = app.MapMethods(key[(split + 1)..], [key[..split]], async (HttpContext context) =>
+            var endpoint = app.MapMethods(key[(split + 1)..], [key[..split]], AsRequestDelegate(async context =>
             {
                 string body;
                 try
@@ -195,7 +195,7 @@ public sealed partial class HttpServer
                 {
                     return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: 500);
                 }
-            });
+            }));
             if (handler.Role is { } role)
             {
                 endpoint.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole(role));

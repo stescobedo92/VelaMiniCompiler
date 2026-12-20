@@ -19,7 +19,7 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
 | SQL | ✅ Parámetros de registros, una o varias filas, filtros, transacciones y migraciones reversibles | 🟡 El esquema real y el texto SQL se comprueban al ejecutar. |
-| Native AOT | ✅ [SQLite en Windows x64](./development#aot) | 🟡 La API con HTTP necesita el runtime. |
+| Native AOT | ✅ [SQLite y la API HTTP en Windows x64](./development#aot) | 🟡 Otros adaptadores como gRPC y PostgreSQL aún necesitan el runtime. |
 | C y C++ | ✅ [Cabecera C, objeto nativo y consumidor C++](./development#portable) | 🟡 La nueva ABI portable intercambia enteros de 32 bits. |
 | WebAssembly | ✅ Módulo sin importaciones, 1.000 resultados y dos desbordamientos comprobados en Node.js | 🟡 El destino portable sigue siendo experimental. |
 
@@ -38,7 +38,7 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 | 1.0 · Estabilidad | ✅ Gramática del subconjunto portable, pruebas de compatibilidad, auditoría, [perfil y mediciones](./development#metrics) | ⬜ Especificación completa, matriz de compatibilidad entre versiones, perfiles por función y límites de rendimiento en CI. |
 | 1.1 · Interoperabilidad | ✅ [NuGet con versiones exactas](./development#nuget), llamadas estáticas y objetos para C/C++ | ⬜ Fijar dependencias transitivas y ampliar firmas, estructuras y reglas de propiedad en FFI. |
 | 1.2 · Lenguaje | ✅ [UUID, fechas, bytes, SIMD, streams, XML y regex](./development#language), métodos de registro y YAML plano | ⬜ Ampliar formatos, operaciones vectoriales y flujos asíncronos. |
-| 1.3 · Destinos | ✅ [WebAssembly para enteros](./development#portable) y [Native AOT con SQLite](./development#aot) | ⬜ Validar navegador, WASI, más adaptadores y plataformas antes de declarar estabilidad. |
+| 1.3 · Destinos | ✅ [WebAssembly para enteros](./development#portable) y [Native AOT con HTTP y SQLite](./development#aot) | ⬜ Validar navegador, WASI, más adaptadores y plataformas antes de declarar estabilidad. |
 | 2.0 · Sistemas | ✅ Backend LLVM de enteros y [evaluación de propiedad](./development#ownership) con diagnóstico de recursos cerrados | ⬜ Flujo de control, memoria, préstamos y tiempos de vida verificados entre funciones. |
 
 ## Dónde seguir los cambios

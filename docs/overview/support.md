@@ -22,7 +22,7 @@ Each check below has an expected result and a way to repeat it. These results co
 | ✅ HTTP controllers | [Route, filter, health and transport checks](./development#web). |
 | ✅ JSON and SQL | [Nested records, multiple rows, typed parameters and inverse migrations](./development#data). |
 | ✅ Types and libraries | [Dates, UUID, bytes, SIMD, XML, regex](./development#language), [YAML and DuckDB](./development#data) and [NuGet](./development#nuget). |
-| ✅ Verified targets | [SQLite with Native AOT](./development#aot) and [32-bit integers with C++ and WebAssembly](./development#portable). |
+| ✅ Verified targets | [HTTP and SQLite with Native AOT](./development#aot) and [32-bit integers with C++ and WebAssembly](./development#portable). |
 
 ## Verify the global installation {#global}
 
@@ -63,7 +63,7 @@ dotnet $vela publish examples/packages/stock --target win-x64
 & .\examples\packages\stock\target\win-x64\release\bin\main.exe
 ~~~
 
-The executable prints `7`. Verify the effective publishing mode separately for each application. The Tasks API uses a framework-dependent build.
+The executable prints `7`. Verify the effective publishing mode separately for each application. The Tasks API defaults to a framework-dependent build. [Publish a native HTTP host](./development#aot) with `--mode native-aot`.
 
 ## Read a live Swagger response {#swagger}
 

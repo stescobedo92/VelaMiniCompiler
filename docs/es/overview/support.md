@@ -22,7 +22,7 @@ Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó 
 | ✅ Controladores HTTP | [Ruta, filtro, salud y pruebas de transporte](./development#web). |
 | ✅ JSON y SQL | [Registros anidados, varias filas, parámetros y migración inversa](./development#data). |
 | ✅ Tipos y bibliotecas | [Fechas, UUID, bytes, SIMD, XML, regex](./development#language), [YAML y DuckDB](./development#data) y [NuGet](./development#nuget). |
-| ✅ Destinos probados | [SQLite con Native AOT](./development#aot) y [enteros de 32 bits con C++ y WebAssembly](./development#portable). |
+| ✅ Destinos probados | [HTTP y SQLite con Native AOT](./development#aot) y [enteros de 32 bits con C++ y WebAssembly](./development#portable). |
 
 ## Verificar la instalación global {#global}
 
@@ -63,7 +63,7 @@ dotnet $vela publish examples/packages/stock --target win-x64
 & .\examples\packages\stock\target\win-x64\release\bin\main.exe
 ~~~
 
-El ejecutable imprime `7`. Comprueba el modo efectivo de publicación de cada aplicación. La API de tareas usa una compilación dependiente del framework.
+El ejecutable imprime `7`. Comprueba el modo efectivo de publicación de cada aplicación. La API de tareas usa el framework por defecto. Con `--mode native-aot` puedes [publicar el servidor HTTP nativo](./development#aot).
 
 ## Leer una respuesta real en Swagger {#swagger}
 

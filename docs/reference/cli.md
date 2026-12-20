@@ -48,9 +48,10 @@ published outputs are all unchanged the .NET SDK is not invoked at all.
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
-`build` defaults to Native AOT. GUI/HTTP/gRPC programs force
-framework-dependent publish when AOT is requested, because those adapters are
-not AOT-trimmed in 0.5.0. `--target` accepts .NET runtime identifiers plus the
+The development compiler supports Native AOT for SQLite. HTTP applications
+use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
+pass `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB, YAML and NuGet bindings
+still select framework-dependent mode when AOT is requested. `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
 lists the known targets and whether Native AOT can publish each from the current
 host. Native AOT does not cross operating systems, so cross-OS requests fail

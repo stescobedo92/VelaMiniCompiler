@@ -800,6 +800,13 @@ internal static partial class VelaCommandLine
                 return 1;
             }
 
+            // Keep the smaller, portable HTTP directory by default. Native HTTP hosts opt in
+            // explicitly because they require a matching native toolchain and target platform.
+            if (options.Mode is null && compilation.RequiresHttp)
+            {
+                mode = ExecutableMode.FrameworkDependent;
+            }
+
             var artifact = compilation.ResolvePublishMode(mode) switch
             {
                 ExecutableMode.NativeAot => "native executable",

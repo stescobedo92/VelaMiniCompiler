@@ -16,7 +16,7 @@ La referencia publicada es [Vela 0.5.0](https://github.com/stescobedo92/VelaMini
 
 ## Estado de la verificación
 
-En Windows x64 se verificaron dos entregas distintas, una CLI de inventario compilada con Native AOT y una API HTTP con SQLite publicada para el runtime de .NET. La API ejecutó el **100 % de las sentencias de las rutas y del repositorio** en sus pruebas. La [tabla de cobertura y límites](./produccion#como-interpretar-el-100) explica qué falta para evaluar una puesta en producción.
+En Windows x64 se verificaron dos entregas distintas, una CLI de inventario compilada con Native AOT y una API HTTP con SQLite publicada para el runtime de .NET y también como [ejecutable nativo](./development#aot). La API ejecutó el **100 % de las sentencias de las rutas y del repositorio** en sus pruebas. La [tabla de cobertura y límites](./produccion#como-interpretar-el-100) explica qué falta para evaluar una puesta en producción.
 
 ## Qué puedes construir
 
