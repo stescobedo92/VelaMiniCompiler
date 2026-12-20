@@ -87,6 +87,9 @@ jobs:
           dotnet test tests/Vela.DebugAdapter.Tests/Vela.DebugAdapter.Tests.csproj --configuration Release --logger "trx;LogFileName=dap.trx"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Test offline Swagger response formatting
+        run: node --test eng/tests/swagger-response.test.mjs
+
       - name: Test projects included in Overview
         shell: pwsh
         run: |

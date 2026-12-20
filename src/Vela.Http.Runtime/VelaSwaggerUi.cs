@@ -38,7 +38,27 @@ internal static partial class VelaSwagger
         <script>
         const state={token:"",spec:null};const methods=["get","post","put","patch","delete"];const $=id=>document.getElementById(id);
         function el(name,cls,text){const n=document.createElement(name);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
-        function exampleText(item){const media=item?.content?.["application/json"];const value=media?.example;return typeof value==="string"?value:value==null?"":JSON.stringify(value,null,2)}
+        // Change only whitespace. Re-serializing parsed numbers can round Int64 and Decimal values.
+        function prettyJson(text) {
+          if (!/^\s*[\[{]/.test(text)) return text;
+          try { JSON.parse(text); } catch { return text; }
+          const tokens = /"(?:\\.|[^"\\])*"|\[\s*\]|\{\s*\}|[{}\[\],:]|[^\s{}\[\],:"]+/g;
+          let output = "", indent = "";
+          for (const [token] of text.matchAll(tokens)) {
+            if (token === "{" || token === "[") {
+              if (indent.length >= 256) return text;
+              indent += "  ";
+              output += token + "\n" + indent;
+            } else if (token === "}" || token === "]") {
+              indent = indent.slice(2);
+              output += "\n" + indent + token;
+            } else if (token === ",") output += ",\n" + indent;
+            else if (token === ":") output += ": ";
+            else output += token;
+          }
+          return output;
+        }
+        function exampleText(item){const media=item?.content?.["application/json"];const value=media?.example;return typeof value==="string"?prettyJson(value):value==null?"":JSON.stringify(value,null,2)}
         function responseExample(op){return exampleText(Object.entries(op.responses||{}).find(([status])=>status.startsWith("2"))?.[1])}
         function operations(){const out=[];for(const[path,item]of Object.entries(state.spec.paths||{}))for(const method of methods)if(item[method])out.push({path,method,op:item[method]});return out}
         function render(){const q=$("filter").value.trim().toLowerCase(),root=$("operations");root.replaceChildren();const groups=new Map();
@@ -65,7 +85,7 @@ internal static partial class VelaSwagger
             if(new URL(target,location.origin).origin!==location.origin){status.textContent="Invalid URL";return}
             status.textContent="Sending…";output.style.display=curl.style.display="";const headers={"Accept":"application/json"};let bodyText=request?request.value:undefined;if(bodyText!==undefined)headers["Content-Type"]="application/json";if(state.token)headers.Authorization=`Bearer ${state.token}`;
             curl.textContent=`curl -X ${method.toUpperCase()} "${location.origin}${target}"`+(state.token?` -H "Authorization: Bearer ***"`:"")+(bodyText?` -H "Content-Type: application/json" -d '${bodyText.replaceAll("'","'\\''")}'`:"");
-            try{const response=await fetch(target,{method:method.toUpperCase(),redirect:"error",headers,body:["get","delete"].includes(method)?undefined:bodyText});const text=await response.text();status.textContent=`${response.status} ${response.statusText}`;output.textContent=text||"(empty response)"}catch(error){status.textContent="Request failed";output.textContent=String(error)}};
+            try{const response=await fetch(target,{method:method.toUpperCase(),redirect:"error",headers,body:["get","delete"].includes(method)?undefined:bodyText});const text=await response.text();status.textContent=`${response.status} ${response.statusText}`;output.textContent=prettyJson(text)||"(empty response)"}catch(error){status.textContent="Request failed";output.textContent=String(error)}};
           card.append(summary,body);return card}
         async function load(){try{const response=await fetch("/swagger/v1/swagger.json",{headers:{"Accept":"application/json"}});if(!response.ok)throw new Error(`HTTP ${response.status}`);state.spec=await response.json();$("title").textContent=state.spec.info?.title||"API";$("version").textContent=state.spec.info?.version||"";$("description").textContent=state.spec.info?.description||"";document.title=`${state.spec.info?.title||"API"} - Swagger UI`;render()}catch(error){$("title").textContent="Swagger UI";$("error").textContent=`Could not load the OpenAPI document: ${error}`}}
         $("filter").addEventListener("input",render);$("authorize").onclick=()=>$("authDialog").showModal();$("closeAuth").onclick=()=>$("authDialog").close();
