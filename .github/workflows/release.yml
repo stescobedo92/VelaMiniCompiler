@@ -430,7 +430,7 @@ jobs:
               echo
             fi
             echo "### Adapters staged with the compiler"
-            echo "- \`runtime/\`, \`ui-runtime/\`, \`http-runtime/\`, \`grpc-runtime/\`, \`global.json\`"
+            echo "- \`runtime/\`, \`ui-runtime/\`, \`http-runtime/\`, \`grpc-runtime/\`, \`sqlite-runtime/\`, \`postgres-runtime/\`, \`duckdb-runtime/\`, \`yaml-runtime/\`, \`global.json\`"
             echo
             echo "Docs: https://stescobedo92.github.io/VelaMiniCompiler/ (preview locally with \`npm run docs:dev\` in \`docs/\`)."
           } > "$notes_file"

@@ -31,6 +31,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 0
 
       - name: Set up pinned .NET SDK
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
@@ -104,7 +106,14 @@ jobs:
 
       - name: Test development examples and check generated LLVM
         shell: pwsh
-        run: ./eng/tests/development.ps1
+        run: |
+          ./eng/tests/development.ps1
+          ./eng/tests/release-06.ps1
+
+      - name: Check source compatibility with 0.4 and 0.5
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: ./eng/tests/compatibility.ps1
 
       - name: Publish a native Tasks API and exercise Swagger and SQLite
         if: runner.os == 'Linux'
@@ -142,6 +151,18 @@ jobs:
           clang++ -std=c++17 -I"$out" examples/integration/arithmetic.cpp "$out/arithmetic.o" -o "$out/caller"
           "$out/caller"
           node eng/tests/portable.mjs "$out/arithmetic.wasm"
+          for target in native object wasm32 wasi; do
+            dotnet "$compiler" portable examples/integration/portable-control.vela --target "$target" --output "$out/$target"
+          done
+          "$out/native/portable-control.out"
+          clang -std=c17 -Wall -Wextra -Werror -I"$out/object" examples/integration/portable-control.c "$out/object/portable-control.o" -o "$out/test-c"
+          "$out/test-c"
+          clang++ -std=c++17 -x c++ -I"$out/object" examples/integration/portable-control.c -x none "$out/object/portable-control.o" -o "$out/test-cpp"
+          "$out/test-cpp"
+          dotnet "$compiler" build examples/integration/portable-control.vela --target wasm32 --output "$out/build"
+          node eng/tests/portable-control.mjs "$out/build/portable-control.wasm" "$out/wasi/portable-control.wasm"
+          dotnet "$compiler" publish examples/integration/config.vela --mode native-aot --output "$out/config-app"
+          "$out/config-app/config"
 
       - name: Check representative Vela programs
         shell: pwsh

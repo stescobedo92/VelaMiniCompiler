@@ -5,8 +5,8 @@ description: "Build a multi-file inventory CLI, enforce visibility, run tests on
 
 # Projects, modules and tests
 
-::: info Development compiler
-This page uses the [stock project on master](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/stock). Use the repository CLI to try it alongside an existing Vela 0.5.0 installation.
+::: info Vela 0.6.0
+This page uses the [stock project in 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.6.0/examples/packages/stock). Use the repository CLI to try it alongside an existing Vela 0.5.0 installation.
 :::
 
 ## Set up the CLI {#preparar-la-cli}
@@ -23,7 +23,7 @@ dotnet $vela doctor
 In Bash, set `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/vela.dll"` and use `dotnet "$vela"`. The diagnostic command locates the SDK, signed catalog and runtime projects. For [Native AOT](/guides/targets), also verify the linker and native tools on the build host.
 
 ## Reserve inventory {#construir-una-reserva-de-inventario}
-The [stock package](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/stock) accepts a reservation up to the current quantity. Reserving every available unit returns `Some(0)`. An invalid reservation returns `None`. Callers can distinguish an empty warehouse from a rejected request.
+The [stock package](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.6.0/examples/packages/stock) accepts a reservation up to the current quantity. Reserving every available unit returns `Some(0)`. An invalid reservation returns `None`. Callers can distinguish an empty warehouse from a rejected request.
 
 ### 1. Declare the package {#_1-declarar-el-paquete}
 The `examples/packages/stock/vela.toml` manifest specifies the entry point.

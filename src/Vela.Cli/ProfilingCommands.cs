@@ -40,6 +40,12 @@ internal static partial class VelaCommandLine
         Report("Full", coldTimes, coldBytes);
         Report("Cached", warmTimes, warmBytes);
         renderer.Detail("Reused", $"{cache.ReusedFunctions} function bodies in last pass");
+        // Allocations are deterministic enough to gate CI. Timing remains informational on shared runners.
+        if (options.Check && warmBytes * 4 > coldBytes * 3)
+        {
+            return Fail(renderer, "Cached compilation must save at least 25% of managed allocations on the chosen workload.");
+        }
+
         return 0;
 
         void Measure(VelaCompileOptions settings, double[] times, ref long allocated, int index)

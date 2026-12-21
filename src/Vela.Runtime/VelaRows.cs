@@ -144,4 +144,23 @@ public sealed class VelaRow
 
         return result;
     }
+
+    /// <summary>Validate each row before returning the complete list.</summary>
+    public static async Task<VelaVector<T>> ManyAsync<T>(DbDataReader reader, string[] columns, Func<VelaRow, T> map, Func<T, bool> validate, CancellationToken cancellation)
+    {
+        var row = new VelaRow(reader, columns);
+        var result = new VelaVector<T>();
+        while (await reader.ReadAsync(cancellation).ConfigureAwait(false))
+        {
+            var value = map(row);
+            if (!validate(value))
+            {
+                throw new VelaIoException("Invalid record in query result.");
+            }
+
+            result.Append(value);
+        }
+
+        return result;
+    }
 }

@@ -15,7 +15,7 @@ dotnet $vela workspace test examples/packages
 pwsh -NoProfile -File eng/tests/development.ps1
 ~~~
 
-Espera cinco pruebas de los proyectos, ocho pruebas de desarrollo, una medición de compilación, una ejecución con métricas y un módulo LLVM. La primera compilación restaura paquetes NuGet. La [prueba de PostgreSQL](./support#transactions) usa una conexión independiente. Las comprobaciones nativas y de WebAssembly también requieren Clang.
+Espera cinco pruebas de los proyectos, diez pruebas de integración, una medición de compilación, una ejecución con métricas y un módulo LLVM. La primera compilación restaura paquetes NuGet. La [prueba de PostgreSQL](./support#transactions) usa una conexión independiente. Las comprobaciones nativas y de WebAssembly también requieren Clang.
 
 ## Visibilidad, editor y compilación incremental {#projects}
 
@@ -25,7 +25,7 @@ Un miembro privado solo es accesible desde el tipo que lo declara. Uno interno q
 
 Abre `examples/packages/stock` con `vela-lsp --stdio`. Desde la llamada a `stock.reserve`, ve a la definición, busca referencias y revisa los cambios de un renombrado. El editor usa los textos abiertos antes que el contenido del disco. Revisa los cambios antes de aplicarlos. El análisis del proyecto resuelve símbolos del paquete. Las dependencias externas requieren revisión separada.
 
-El modo de vigilancia conserva sintaxis sin cambios y ciertas funciones con un solo retorno. Invalida las funciones que las llaman de forma transitiva por identificador. Los cambios en importaciones, tipos y dependencias ambiguas pueden exigir más trabajo. Si cambia la posición del archivo se vuelve a analizar. El depurador, la cobertura y la indexación semántica recorren el cuerpo completo.
+La vigilancia incluye carpetas de dependencias externas e invalida la cadena de llamadas. [Mide la reutilización y el tiempo por función](./release-06#build).
 
 ## Controladores y políticas HTTP {#web}
 
@@ -43,15 +43,15 @@ Ejecuta `dotnet $vela test typed-data.vela` desde `examples/integration`. Puedes
 
 <<< @/../examples/integration/typed-data.vela
 
-Los parámetros se enlazan en orden de declaración con `$1`, `$2` y los siguientes. El compilador comprueba los campos. Las pruebas de SQLite y PostgreSQL envían `Uuid`, `Date` y `Bytes` como parámetros y los recuperan sin convertir el resultado a JSON. El proveedor valida el SQL y el lector comprueba nombres y valores al ejecutar. Usa alias idénticos a los campos del registro. `query_one` rechaza una segunda fila. `query_many` materializa el resultado completo, así que limita el tamaño en SQL. `select_where` genera la proyección y condiciones de igualdad unidas por `AND` a partir de una tabla literal y un filtro. Para uniones o rangos usa SQL parametrizado.
+Los parámetros se enlazan en orden de declaración con `$1`, `$2` y los siguientes. El compilador comprueba los campos. Las pruebas de SQLite y PostgreSQL envían `Uuid`, `Date` y `Bytes` como parámetros y los recuperan sin convertir el resultado a JSON. El proveedor valida el SQL y el lector comprueba nombres y valores al ejecutar. Usa alias idénticos a los campos del registro. `query_one` rechaza una segunda fila. `query_many` materializa el resultado completo, así que limita el tamaño en SQL. `select_where` genera la proyección y condiciones de igualdad unidas por `AND` a partir de una tabla literal y un filtro. Usa [consultas verificadas, uniones y rangos](./release-06#sql) para comprobar el esquema declarado.
 
-Asocia cada migración a su inversa. `migrate` omite `*.down.sql`. En SQLite y PostgreSQL, `revert` elige el mayor nombre de archivo aplicado en orden ordinal y ejecuta la inversa y el borrado del historial en una transacción. Usa nombres con ceros a la izquierda, un solo proceso de migración y una copia de seguridad probada. El ejemplo elimina una tabla de una base temporal.
+Asocia cada migración a su inversa. `migrate` omite `*.down.sql`. En SQLite, PostgreSQL y DuckDB, `revert` elige el mayor nombre de archivo aplicado en orden ordinal y ejecuta la inversa y el borrado del historial en una transacción. Usa nombres con ceros a la izquierda, un solo proceso de migración y una copia de seguridad probada. El ejemplo elimina una tabla de una base temporal.
 
 <<< @/../examples/integration/migrations/001_catalog.sql
 
 <<< @/../examples/integration/migrations/001_catalog.down.sql
 
-DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector rechaza alias, etiquetas, claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres.
+DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza alias, etiquetas, claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres.
 
 <<< @/../examples/integration/analytics.vela
 
@@ -75,7 +75,7 @@ dotnet list Vela.slnx package --vulnerable --include-transitive
 dotnet test Vela.slnx -c Release --no-build
 ~~~
 
-La auditoría de la solución incluye las dependencias del compilador. Las aplicaciones generadas con enlaces NuGet también tratan los avisos de auditoría como errores. Audita la aplicación desplegada y sus fuentes antes de publicar. `vela.lock` no fija el grafo transitivo completo de NuGet. Siguen disponibles los parámetros de texto, los manejadores HTTP directos y la compilación administrada.
+La auditoría de la solución incluye las dependencias del compilador. Las aplicaciones generadas con enlaces NuGet también tratan los avisos de auditoría como errores. Audita la aplicación desplegada y sus fuentes antes de publicar. `vela.lock` registra los paquetes de Vela. [Fija el grafo de NuGet por separado](./release-06#lock). Siguen disponibles los parámetros de texto, los manejadores HTTP directos y la compilación administrada.
 
 ## Medición y perfil de ejecución {#metrics}
 
@@ -88,7 +88,7 @@ dotnet $vela profile examples/integration/arithmetic.vela
 
 ## Native AOT con HTTP y SQLite {#aot}
 
-En Windows x64 con los [requisitos de Native AOT](/es/guides/targets), ejecuta el binario desde la carpeta de integración para que encuentre sus migraciones. Imprime `typed data OK`. Distribuye toda la salida, incluida la biblioteca nativa de SQLite, y proporciona las migraciones por separado. GUI, gRPC, PostgreSQL, DuckDB, YAML y las referencias NuGet externas siguen seleccionando el modo dependiente del framework ante una solicitud de AOT.
+En Windows x64 con los [requisitos de Native AOT](/es/guides/targets), ejecuta el binario desde la carpeta de integración para que encuentre sus migraciones. Imprime `typed data OK`. Distribuye toda la salida, incluida la biblioteca nativa de SQLite, y proporciona las migraciones por separado. GUI, gRPC, PostgreSQL, DuckDB y las referencias NuGet externas siguen seleccionando el modo dependiente del framework ante una solicitud de AOT.
 
 ~~~powershell
 Push-Location examples/integration
@@ -111,20 +111,7 @@ Abre [Swagger UI](http://127.0.0.1:8081/swagger) y sigue el [tutorial de la API]
 
 ## Subconjunto portable de enteros {#portable}
 
-El comando experimental `portable` acepta un archivo. Tras las comprobaciones del código fuente se generan expresiones tipadas (HIR), instrucciones de asignación única (MIR), reducción de constantes e IR de LLVM. El backend administrado mantiene su propia emisión. Esta gramática describe el núcleo soportado. Las listas de parámetros y argumentos pueden estar vacías. Los nombres de función usan identificadores ASCII.
-
-~~~text
-module     = function, { function } ;
-function   = [visibility], "fn", name, "(", [parameters], ")", "->", "Int", "{", {binding}, "return", expr, ";", "}" ;
-visibility = "public" | "private" | "internal" ;
-parameters = name, ":", "Int", { ",", name, ":", "Int" } ;
-binding    = "let", name, [":", "Int"], "=", expr, ";" ;
-expr       = product, { ("+" | "-"), product } ;
-product    = atom, { "*", atom } ;
-atom       = integer | name | name, "(", [expr, {",", expr}], ")" | "(", expr, ")" ;
-~~~
-
-Los valores son enteros con signo de 32 bits. Los operadores con la misma precedencia se asocian a la izquierda. Los argumentos se evalúan en orden. Cada variable local se inicializa una vez. Los desbordamientos interrumpen la ejecución, incluidas las expresiones constantes fuera de rango. Solo se exportan las funciones públicas y `main` con el prefijo `vela_`. Un ejecutable nativo requiere `main` sin parámetros. La sintaxis no soportada interrumpe la compilación.
+Este ejemplo inicial usa enteros de 32 bits con signo. El [ejemplo portable completo](./release-06#portable) añade registros, bucles, aritmética comprobada y seis tipos escalares. Las funciones públicas y `main` se exportan con el prefijo `vela_`.
 
 <<< @/../examples/integration/arithmetic.vela
 
@@ -149,7 +136,7 @@ La cabecera de C usa `int32_t` y enlace C. El consumidor C++ imprime 37. En Linu
 
 ## Evaluación de propiedad de memoria {#ownership}
 
-El subconjunto portable copia enteros por valor. Las vistas de `Bytes` comparten memoria inmutable. Un stream mantiene un cursor mutable y dos nombres pueden apuntar al mismo cursor. Cerrar cualquiera invalida ambos. `vela vet --deny-warnings` informa `VET1004` en la última llamada del ejemplo. Sustituye el cierre explícito por `defer stream.close(file)` para conservar el recurso hasta salir del bloque.
+El subconjunto portable copia escalares por valor. Las vistas de `Bytes` comparten memoria inmutable. Un stream mantiene un cursor mutable y dos nombres pueden apuntar al mismo cursor. Cerrar cualquiera invalida ambos. `vela vet --deny-warnings` informa `VET1004` en la última llamada del ejemplo. Sustituye el cierre explícito por `defer stream.close(file)` para conservar el recurso hasta salir del bloque.
 
 ~~~vela
 include vela.core.stream as stream;
@@ -161,4 +148,4 @@ fn main() -> Void {
 }
 ~~~
 
-El análisis sigue alias inmutables dentro de un bloque lineal. Una garantía de propiedad al estilo de Rust requeriría un grafo de flujo de control, reglas de movimiento y préstamo, inferencia de tiempos de vida, comprobaciones en cada unión y límites explícitos para FFI y tareas asíncronas. Mientras esas reglas no cubran todas las rutas, conserva la liberación explícita y trata el diagnóstico como advertencia.
+Consulta los [tiempos de vida de streams](./release-06#resources) para conocer los diagnósticos de ramas, bucles y funciones de cierre y sus límites.

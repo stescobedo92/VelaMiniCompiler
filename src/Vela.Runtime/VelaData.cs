@@ -42,6 +42,43 @@ public static class VelaData
         }
     }
 
+    /// <summary>Decode a complete hexadecimal string, rejecting odd lengths and invalid digits.</summary>
+    public static Option<ReadOnlyMemory<byte>> FromHex(string text)
+    {
+        try
+        {
+            return Option.Some<ReadOnlyMemory<byte>>(Convert.FromHexString(text));
+        }
+        catch (FormatException)
+        {
+            return Option.None<ReadOnlyMemory<byte>>();
+        }
+    }
+
+    /// <summary>Use asynchronous file handles and retain create-new semantics for writers.</summary>
+    public static Stream OpenStream(string path, bool create) =>
+        new FileStream(path, create ? FileMode.CreateNew : FileMode.Open, create ? FileAccess.ReadWrite : FileAccess.Read,
+            create ? FileShare.None : FileShare.Read, 4096, FileOptions.Asynchronous);
+
+    /// <summary>Read a bounded block with cancellation, preserving partial reads.</summary>
+    public static async Task<ReadOnlyMemory<byte>> ReadAsync(Stream stream, int count, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 16 * 1024 * 1024);
+        token.ThrowIfCancellationRequested();
+        var buffer = new byte[count];
+        var read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+        return buffer.AsMemory(0, read);
+    }
+
+    /// <summary>Write the full slice with cancellation.</summary>
+    public static Task WriteAsync(Stream stream, ReadOnlyMemory<byte> bytes, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return stream.WriteAsync(bytes, token).AsTask();
+    }
+
     /// <summary>Read a bounded block. A zero-length result marks end of stream.</summary>
     public static ReadOnlyMemory<byte> Read(Stream stream, int count)
     {
@@ -75,6 +112,37 @@ public static class VelaData
         return sum;
     }
 
+    /// <summary>Byte dot product. Products fit in 16 bits, sums need wider lanes.</summary>
+    public static long Dot(ReadOnlyMemory<byte> left, ReadOnlyMemory<byte> right)
+    {
+        if (left.Length != right.Length)
+        {
+            throw new VelaIoException("dot_bytes requires two inputs of equal length.");
+        }
+
+        long sum = 0;
+        var i = 0;
+        for (; Vector.IsHardwareAccelerated && i <= left.Length - Vector<byte>.Count; i += Vector<byte>.Count)
+        {
+            Vector.Widen(new Vector<byte>(left.Span[i..]), out var a, out var b);
+            Vector.Widen(new Vector<byte>(right.Span[i..]), out var c, out var d);
+            sum += Total(a * c) + Total(b * d);
+        }
+
+        for (; i < left.Length; i++)
+        {
+            sum += left.Span[i] * right.Span[i];
+        }
+
+        return sum;
+
+        static long Total(Vector<ushort> products)
+        {
+            Vector.Widen(products, out var low, out var high);
+            return Vector.Sum(low) + Vector.Sum(high);
+        }
+    }
+
     /// <summary>Match supported regular expressions with bounded work and no backtracking.</summary>
     public static Option<bool> Matches(string value, string pattern)
     {
@@ -95,7 +163,7 @@ public static class VelaData
     }
 
     /// <summary>Read one simple XML element after validating the full bounded document.</summary>
-    public static Option<string> XmlText(string document, string name)
+    public static Option<string> XmlText(string document, string name, string? attribute = null)
     {
         if (document.Length > 1_048_576)
         {
@@ -110,16 +178,26 @@ public static class VelaData
                 DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 1_048_576
             });
             string? result = null;
+            var found = false;
             while (!reader.EOF)
             {
                 if (reader.NodeType == XmlNodeType.Element && reader.Name == name)
                 {
-                    if (result is not null)
+                    if (found)
                     {
                         return Option.None<string>();
                     }
 
-                    result = reader.ReadElementContentAsString();
+                    found = true;
+                    if (attribute is null)
+                    {
+                        result = reader.ReadElementContentAsString();
+                    }
+                    else
+                    {
+                        result = reader.GetAttribute(attribute);
+                        reader.Read();
+                    }
                 }
                 else if (!reader.Read())
                 {

@@ -2700,6 +2700,7 @@ internal sealed partial class CSharpEmitter
                     }
 
                     break;
+                case "table" when target == AttributeTarget.Type:
                 case "controller" when target == AttributeTarget.Type:
                 case "role" when target == AttributeTarget.Method:
                     RequireAttributeStringArgument(attribute);

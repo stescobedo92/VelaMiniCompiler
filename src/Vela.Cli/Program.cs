@@ -12,6 +12,12 @@ internal static partial class VelaCommandLine
 {
     public static async Task<int> RunAsync(string[] arguments)
     {
+        if (arguments is ["--version"] or ["version"])
+        {
+            Console.WriteLine($"vela {typeof(VelaCommandLine).Assembly.GetName().Version?.ToString(3)}");
+            return 0;
+        }
+
         CommandOptions options;
         try
         {
@@ -46,6 +52,7 @@ internal static partial class VelaCommandLine
             {
                 "check" => Check(options, renderer),
                 "run" or "profile" => await RunProgramAsync(options, renderer, cancellation.Token),
+                "nuget-lock" => await LockNuGetAsync(options, renderer, cancellation.Token),
                 "bench" => Benchmark(options, renderer, cancellation.Token),
                 "test" => await RunTestsAsync(options, renderer, cancellation.Token),
                 "build" or "publish" => await BuildAsync(options, renderer, cancellation.Token),
@@ -375,7 +382,7 @@ internal static partial class VelaCommandLine
         // statement hooks in its own cached workspace, and the variable flows to the child process.
         var debugHooks = Environment.GetEnvironmentVariable("VELA_DEBUG_PORT") is not null;
         var timer = options.Command == "profile" ? System.Diagnostics.Stopwatch.StartNew() : null;
-        var compilation = Compile(input, [], package, new VelaCompileOptions(DebugHooks: debugHooks));
+        var compilation = Compile(input, [], package, new VelaCompileOptions(DebugHooks: debugHooks) { Profile = timer is not null });
         var checkTime = timer?.Elapsed;
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
@@ -387,7 +394,7 @@ internal static partial class VelaCommandLine
         using var prepared = await CreateBuildService().PrepareRunAsync(
             compilation,
             Path.GetFileNameWithoutExtension(input),
-            Path.GetFullPath(input) + (debugHooks ? "#debug" : string.Empty),
+            Path.GetFullPath(input) + (debugHooks ? "#debug" : timer is not null ? "#profile" : string.Empty),
             cancellationToken);
         if (!prepared.Succeeded)
         {
@@ -723,6 +730,12 @@ internal static partial class VelaCommandLine
         }
 
         var target = options.Target ?? BuildTargetResolver.Auto;
+        if (package is null && target is "wasm" or "wasm32" or "wasi" && !options.BuildLibrary &&
+            options.Mode is null && Environment.GetEnvironmentVariable("VELA_WASM_EXPERIMENTAL") != "1")
+        {
+            return await PortableAsync(options with { Target = target == "wasi" ? "wasi" : "wasm32" }, renderer, cancellationToken);
+        }
+
         var mode = options.Mode ?? ExecutableMode.NativeAot;
         if (package?.Root.Kind == VelaPackageKind.SourceLibrary)
         {
@@ -793,7 +806,7 @@ internal static partial class VelaCommandLine
             var imports = package is null
                 ? []
                 : await BuildDependenciesAsync(package, buildService, dependencyStagingDirectory!, target, renderer, cancellationToken);
-            var compilation = Compile(input, imports, package);
+            var compilation = Compile(input, imports, package, lockTarget: resolvedTarget.RuntimeIdentifier);
             renderer.PrintDiagnostics(compilation);
             if (compilation.HasErrors)
             {
@@ -1185,65 +1198,25 @@ internal static partial class VelaCommandLine
             return Fail(renderer, $"Input path '{target}' does not exist.");
         }
 
-        var watchDirectory = isFile ? Path.GetDirectoryName(target)! : target;
         using var signal = new SemaphoreSlim(0, 1);
-        void Notify(FileSystemEventArgs change)
-        {
-            var relevant = isFile
-                ? string.Equals(Path.GetFullPath(change.FullPath), target, StringComparison.OrdinalIgnoreCase)
-                : VelaWatchFilter.IsRelevant(change.FullPath);
-            if (!relevant)
-            {
-                return;
-            }
-
-            try
-            {
-                if (signal.CurrentCount == 0)
-                {
-                    signal.Release();
-                }
-            }
-            catch (ObjectDisposedException)
-            {
-                // Shutdown races are expected while Ctrl+C tears the watcher down.
-            }
-        }
-
-        using var watcher = new FileSystemWatcher(watchDirectory)
-        {
-            IncludeSubdirectories = !isFile,
-            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size,
-            Filter = isFile ? Path.GetFileName(target) : "*.*"
-        };
-        watcher.Changed += (_, change) => Notify(change);
-        watcher.Created += (_, change) => Notify(change);
-        watcher.Deleted += (_, change) => Notify(change);
-        watcher.Renamed += (_, change) => Notify(change);
-        watcher.Error += (_, _) =>
-        {
-            try
-            {
-                if (signal.CurrentCount == 0)
-                {
-                    signal.Release();
-                }
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-        };
-        watcher.EnableRaisingEvents = true;
-
+        using var watchers = new ProjectWatchers(target, isFile, signal);
         options = options with { SyntaxCache = new VelaSyntaxCache() };
         renderer.Status("Watching", $"{target} ({(options.WatchTest ? "test" : "check")} on change; Ctrl+C to stop)");
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _ = options.WatchTest
-                ? await RunTestsAsync(options, renderer, cancellationToken)
-                : Check(options, renderer);
-            renderer.Detail("Watch", "waiting for changes...");
+            try
+            {
+                watchers.Refresh();
+                _ = options.WatchTest
+                    ? await RunTestsAsync(options, renderer, cancellationToken)
+                    : Check(options, renderer);
+            }
+            catch (Exception ex) when (ex is VelaPackageException or IOException)
+            {
+                renderer.Error("VEL9000", ex.Message);
+            }
+            renderer.Detail("Watch", $"{options.SyntaxCache.ReusedFunctions} bodies reused across {watchers.Count} watch root(s), waiting for changes...");
             await signal.WaitAsync(cancellationToken);
             await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
             while (await signal.WaitAsync(0, cancellationToken))
@@ -1262,7 +1235,8 @@ internal static partial class VelaCommandLine
 
         var target = BuildTargetResolver.Resolve(BuildTargetResolver.Auto);
         renderer.Status("Target", $"auto = {target.RuntimeIdentifier}");
-        renderer.Detail("Usage", "vela build [path] --target <rid | wasm32>");
+        renderer.Detail("Usage", "vela build [path] --target <rid | wasm32 | wasi>");
+        renderer.Detail("Portable", "Single files can use Clang for wasm32 and wasi. Use browser-wasm or wasi-wasm for the .NET workload.");
         foreach (var rid in BuildTargetResolver.KnownRuntimeIdentifiers)
         {
             var candidate = BuildTargetResolver.Resolve(rid);
@@ -1308,7 +1282,7 @@ internal static partial class VelaCommandLine
         return Path.Combine(root, "target", runtimeIdentifier, profile, name);
     }
 
-    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null)
+    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null, string? lockTarget = null)
     {
         if (package is null)
         {
@@ -1316,7 +1290,25 @@ internal static partial class VelaCommandLine
         }
 
         var documents = VelaProjectSources.Read(package, options?.TestMode == true);
-        return VelaCompiler.Compile(documents, imports ?? [], (options ?? VelaCompileOptions.Default) with { NuGet = package.Root.NuGet });
+        var compilation = VelaCompiler.Compile(documents, imports ?? [], (options ?? VelaCompileOptions.Default) with { NuGet = package.Root.NuGet });
+        if (compilation.NuGet.Count == 0)
+        {
+            return compilation;
+        }
+
+        var path = ManagedLockPath(package, lockTarget);
+        if (File.Exists(path))
+        {
+            return compilation with { NuGetLock = File.ReadAllText(path) };
+        }
+
+        if (Directory.EnumerateFiles(package.Root.RootDirectory, "vela.nuget*.lock.json").Any())
+        {
+            var target = lockTarget is null ? "" : $" --target {lockTarget}";
+            throw new VelaPackageException($"Missing {Path.GetFileName(path)}. Run 'vela nuget-lock{target}' in the application directory.");
+        }
+
+        return compilation;
     }
 
     private static List<VelaLibraryImport> CreateCheckImports(VelaPackageGraph package, string runtimeIdentifier)
@@ -1528,9 +1520,10 @@ internal static partial class VelaCommandLine
         renderer.Detail("test", "vela test [file.vela | package-directory | directory] [--filter text] [--coverage]");
         renderer.Detail("repl", "vela repl");
         renderer.Detail("run", "vela run [file.vela | package-directory] [-- program arguments]");
-        renderer.Detail("bench", "vela bench [file.vela | package]");
+        renderer.Detail("bench", "vela bench [file.vela | package] [--check]");
+        renderer.Detail("nuget-lock", "vela nuget-lock [package] [--target rid]");
         renderer.Detail("profile", "vela profile [file.vela | package] [-- arguments...]");
-        renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|wasm32 [--output directory]");
+        renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|wasm32|wasi [--output directory]");
         renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
@@ -1756,9 +1749,9 @@ internal sealed record CommandOptions(
             }
         }
 
-        if (hasProgramArgumentSeparator && command != "run")
+        if (hasProgramArgumentSeparator && command is not ("run" or "profile"))
         {
-            throw new ArgumentException("Program arguments after '--' are supported only by 'vela run'.");
+            throw new ArgumentException("Program arguments after '--' are supported only by 'vela run' or 'vela profile'.");
         }
 
         if ((source ?? apiKey ?? versionOverride) is not null && command != "package")
@@ -1766,9 +1759,9 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Options --source, --api-key, and --version are supported only by 'vela package'.");
         }
 
-        if ((check || formatWrite) && command != "fmt")
+        if ((check && command is not ("fmt" or "bench")) || (formatWrite && command != "fmt"))
         {
-            throw new ArgumentException("Options --check and --write are supported only by 'vela fmt'.");
+            throw new ArgumentException("Option --check requires 'vela fmt' or 'vela bench'. Option --write requires 'vela fmt'.");
         }
 
         if (testWatch && command != "test")

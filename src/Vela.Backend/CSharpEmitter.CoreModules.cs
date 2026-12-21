@@ -25,7 +25,7 @@ internal sealed partial class CSharpEmitter
         if (call.TypeArguments.Count != 0 &&
             !(module == "vela.core.json" && member.Member.Text == "deserialize") &&
             !(module == "vela.core.http" && member.Member.Text == "contract") &&
-            !(module is "vela.core.sqlite" or "vela.core.postgres" or "vela.core.duckdb" && member.Member.Text is "query_one" or "query_many" or "select_where"))
+            !(module is "vela.core.sqlite" or "vela.core.postgres" or "vela.core.duckdb" && member.Member.Text is "query_one" or "query_many" or "select_where" or "create_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async"))
         {
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
         }
@@ -64,7 +64,7 @@ internal sealed partial class CSharpEmitter
         "begin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"{values[0]}.Begin()"),
         "commit" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"{values[0]}.Commit()"),
         "rollback" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.SqliteDatabase], values => $"{values[0]}.Rollback()"),
-        "query_one" or "query_many" or "select_where" or "execute_typed" => EmitTypedQuery(call, operation, arguments, VelaType.SqliteDatabase),
+        "query_one" or "query_many" or "select_where" or "create_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async" or "execute_typed" or "execute_checked" or "execute_typed_async" or "execute_checked_async" => EmitTypedQuery(call, operation, arguments, VelaType.SqliteDatabase),
         "revert" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.SqliteDatabase, VelaType.Text], v => $"{v[0]}.Revert({v[1]})"),
         "open" => EmitCoreFunction(call, operation, arguments, VelaType.SqliteDatabase, [VelaType.Text], values => $"VelaSqlite.Open({values[0]})"),
         "execute" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.SqliteDatabase, VelaType.Text], values => $"VelaSqlite.Execute({values[0]}, {values[1]})"),
@@ -81,7 +81,7 @@ internal sealed partial class CSharpEmitter
         "begin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"{values[0]}.Begin()"),
         "commit" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"{values[0]}.Commit()"),
         "rollback" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.PostgresDatabase], values => $"{values[0]}.Rollback()"),
-        "query_one" or "query_many" or "select_where" or "execute_typed" => EmitTypedQuery(call, operation, arguments, VelaType.PostgresDatabase),
+        "query_one" or "query_many" or "select_where" or "create_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async" or "execute_typed" or "execute_checked" or "execute_typed_async" or "execute_checked_async" => EmitTypedQuery(call, operation, arguments, VelaType.PostgresDatabase),
         "revert" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.PostgresDatabase, VelaType.Text], v => $"{v[0]}.Revert({v[1]})"),
         "open" => EmitCoreFunction(call, operation, arguments, VelaType.PostgresDatabase, [VelaType.Text], values => $"VelaPostgres.Open({values[0]})"),
         "execute" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.PostgresDatabase, VelaType.Text], values => $"VelaPostgres.Execute({values[0]}, {values[1]})"),

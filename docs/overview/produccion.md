@@ -12,8 +12,8 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 
 | Component | Verification | Limits |
 | --- | --- | --- |
-| Solution | 1,201 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
-| Examples | Eight development tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
+| Solution | 1,231 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
+| Examples | Ten integration tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
 | Compiler and CLI | Solution build, catalog signature verification, SDK discovery and seven adapters | Discovery alone leaves connections and per-platform distribution untested. |
 | Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Type names must still be unique within a compilation. |
 | Inventory | Two tests covering the last item and invalid quantities. Windows x64 Native AOT executable printed `7`. | One console application. |
@@ -23,6 +23,7 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
 | Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
 | PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
+| [Vela 0.6.0](./release-06) | Native YAML, checked SQL, C17, C++17, Chrome, Node and WASI Preview 1 | Six scalar types and flat record inputs on the portable path. |
 
 ### Understanding 100% coverage {#como-interpretar-el-100}
 `vela test . --coverage` counts **executed statements**. The API reported these results.
@@ -65,7 +66,7 @@ The project generates `coverage/coverage.json`. Inspect the [installer tests](ht
 | `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
 | `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-When an application includes GUI, gRPC, PostgreSQL, DuckDB, YAML or NuGet and requests Native AOT, Vela selects framework-dependent mode. The development CLI reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+When an application includes GUI, gRPC, PostgreSQL, DuckDB or NuGet and requests Native AOT, Vela selects framework-dependent mode. Vela reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Before exposing an API {#antes-de-exponer-una-api}
 | Area | Suggested acceptance criteria |

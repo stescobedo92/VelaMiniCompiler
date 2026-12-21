@@ -6,11 +6,26 @@ include vela.core.simd as simd;
 include vela.core.xml as xml;
 include vela.core.regex as regex;
 include vela.core.json as json;
+include vela.concurrent as concurrent;
 
 record Delivery {
     key: Uuid;
     due: Date;
     payload: Bytes;
+}
+
+@test
+async fn binary_stream() -> Void {
+    let io = stream.memory();
+    defer stream.close(io);
+    let token = concurrent.create();
+    let raw = bytes.from_hex("00ff01").value;
+    assert !bytes.from_hex("0").has_value;
+    await stream.write_async(io, raw, token);
+    stream.rewind(io);
+    let result = await stream.read_async(io, 32, token);
+    assert bytes.hex(result) == "00FF01";
+    assert simd.dot_bytes(result, raw) == 65026L;
 }
 
 @test
@@ -38,5 +53,7 @@ fn bounded_parsers() -> Void {
     assert regex.matches("INV-42", "^INV-[0-9]+$").value;
     assert !regex.matches("test", "[").has_value;
     assert xml.element("<root><id>43</id></root>", "id").value == "43";
+    assert xml.attribute("<invoice code=\"42\"/>", "invoice", "code").value == "42";
+    assert !xml.attribute("<a id=\"1\"/><b/>", "a", "id").has_value;
     assert !xml.element("<!DOCTYPE root><root/>", "id").has_value;
 }

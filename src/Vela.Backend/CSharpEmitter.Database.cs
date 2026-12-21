@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vela.Backend.Semantics;
 using Vela.Core.Lexing;
 using Vela.Core.Syntax;
 
@@ -8,23 +9,83 @@ internal sealed partial class CSharpEmitter
 {
     private ExpressionResult EmitTypedQuery(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments, VelaType database)
     {
-        var execute = operation.Text == "execute_typed";
-        var select = operation.Text == "select_where";
-        if (arguments.Length != 3 || call.TypeArguments.Count != (execute ? 0 : 1))
+        try
         {
-            Report("VEL3006", call.Span, "Expected a database, SQL or table, and parameters. Typed queries need a result record.");
+            return EmitValidatedQuery(call, operation, arguments, database);
+        }
+        catch (FormatException error)
+        {
+            Report("VEL3047", call.Span, error.Message);
+            return new(VelaType.Unknown, "default");
+        }
+    }
+
+    private ExpressionResult EmitValidatedQuery(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments, VelaType database)
+    {
+        var async = operation.Text.EndsWith("_async", StringComparison.Ordinal);
+        var name = async ? operation.Text[..^6] : operation.Text;
+        var execute = name is "execute_typed" or "execute_checked";
+        var builder = name is "select_where" or "select_range" or "select_join" or "group_count";
+        var create = name == "create_table";
+        var noParameters = name == "query_checked" && arguments.Length == (async ? 3 : 2);
+        if ((!noParameters && arguments.Length != (create ? 1 : async ? 4 : 3)) || call.TypeArguments.Count != (execute ? 0 : 1))
+        {
+            Report("VEL3006", call.Span, "Expected a database, SQL or table, parameters and cancellation for async calls. create_table<T> only takes a database.");
             return new(VelaType.Unknown, "default");
         }
 
-        var parameters = arguments[2].Type;
+        var declarations = _records.Values.Select(r => r.Syntax);
+        var result = execute ? VelaType.Int : ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var columns = execute ? [] : ScalarFields(result);
+        if (!execute && columns.Length == 0)
+        {
+            return new(VelaType.Unknown, "default");
+        }
+
+        if (create)
+        {
+            var table = SqlContracts.TableName(_records[result.Name].Syntax)
+                ?? throw new FormatException("create_table requires a record annotated with @table.");
+            var sql = new SqlContracts(declarations, [], []).Create(table, database == VelaType.PostgresDatabase, database == VelaType.SqliteDatabase);
+            return EmitCoreFunction(call, operation, arguments, VelaType.Int, [database],
+                v => $"{v[0]}.ExecuteTyped({QuoteString(sql)}, global::System.Array.Empty<object>())");
+        }
+
+        var parameters = noParameters ? VelaType.Unit : arguments[2].Type;
         var fields = Array.Empty<RecordFieldSyntax>();
-        if (select || parameters is not { Name: "List", TypeArguments: [{ Name: "Text" }] })
+        var check = name is "query_checked" or "execute_checked" or "group_count" or "select_join" or "select_range" ||
+            builder && call.Arguments[1].Expression is LiteralExpressionSyntax { LiteralToken.Value: string tableName } &&
+            declarations.Any(r => SqlContracts.TableName(r) == tableName);
+        if (!noParameters && (builder || check || parameters is not { Name: "List", TypeArguments: [{ Name: "Text" }] }))
         {
             fields = ScalarFields(parameters);
             if (fields.Length == 0)
             {
                 return new(VelaType.Unknown, "default");
             }
+        }
+
+        string? query = null;
+        if (builder || check)
+        {
+            if (call.Arguments[1].Expression is not LiteralExpressionSyntax { LiteralToken.Value: string literal })
+            {
+                throw new FormatException("A checked query or table requires a string literal.");
+            }
+
+            if (builder && name == "select_where" && !SqlContracts.Identifier(literal))
+            {
+                Report("VEL3045", call.Arguments[1].Span, "select_where requires a literal table identifier.");
+                return new(VelaType.Unknown, "default");
+            }
+
+            var sql = builder ? SqlBuilder.Build(name, literal, fields, columns) : literal;
+            if (check)
+            {
+                new SqlContracts(declarations, fields, columns).Validate(sql, execute);
+            }
+
+            query = QuoteString(sql);
         }
 
         var binding = string.Join(", ", fields.Select(field =>
@@ -40,45 +101,38 @@ internal sealed partial class CSharpEmitter
         string Bind(string expression) => fields.Length == 0 ? expression
             : $"VelaRow.Bind({expression}, static p => new object[] {{ {binding} }})";
 
-        IReadOnlyList<VelaType> signature = [database, VelaType.Text, parameters];
+        IReadOnlyList<VelaType> signature = (noParameters, async) switch
+        {
+            (true, false) => [database, VelaType.Text],
+            (true, true) => [database, VelaType.Text, VelaType.Cancellation],
+            (false, true) => [database, VelaType.Text, parameters, VelaType.Cancellation],
+            _ => [database, VelaType.Text, parameters]
+        };
+        VelaType ReturnType(VelaType type) => async ? new VelaType("Future", [type]) : type;
         if (execute)
         {
-            return EmitCoreFunction(call, operation, arguments, VelaType.Int, signature,
-                v => $"{v[0]}.ExecuteTyped({v[1]}, {Bind(v[2])})");
+            return EmitCoreFunction(call, operation, arguments, ReturnType(VelaType.Int), signature, v => async
+                ? $"{v[0]}.ExecuteTypedAsync({query ?? v[1]}, {Bind(v[2])}, {v[3]}.Token)"
+                : $"{v[0]}.ExecuteTyped({query ?? v[1]}, {Bind(v[2])})");
         }
 
-        var result = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
-        var columns = ScalarFields(result);
-        if (columns.Length == 0)
-        {
-            return new(VelaType.Unknown, "default");
-        }
-
-        string? query = null;
-        if (select)
-        {
-            if (call.Arguments[1].Expression is not LiteralExpressionSyntax { LiteralToken.Value: string table } ||
-                table.Length == 0 || !table.All(static ch => char.IsAsciiLetterOrDigit(ch) || ch == '_'))
-            {
-                Report("VEL3045", call.Arguments[1].Span, "select_where requires a literal table identifier.");
-                return new(VelaType.Unknown, "default");
-            }
-
-            var projection = string.Join(", ", columns.Select(f => $"\"{f.Identifier.Text}\""));
-            var predicates = string.Join(" AND ", fields.Select((f, i) => $"\"{f.Identifier.Text}\" = ${(i + 1).ToString(CultureInfo.InvariantCulture)}"));
-            query = QuoteString($"SELECT {projection} FROM \"{table}\" WHERE {predicates}");
-        }
-
-        var single = operation.Text == "query_one";
+        var single = name == "query_one";
         var type = CSharpType(result);
         var names = string.Join(", ", columns.Select(field => QuoteString(field.Identifier.Text)));
         var reads = string.Join(", ", columns.Select((field, i) =>
             $"r.Read<{CSharpType(ResolveType(field.Type, [], field.Span))}>({i.ToString(CultureInfo.InvariantCulture)})"));
         var validate = JsonContract(result, call.Span).Validate;
-        var method = single ? "One" : "Many";
-        var map = $"static reader => VelaRow.{method}<{type}>(reader, new string[] {{ {names} }}, static r => new {type}({reads}), static dto => {validate})";
-        return EmitCoreFunction(call, operation, arguments, new VelaType(single ? "Option" : "List", [result]), signature,
-            v => $"{v[0]}.ReadRows({query ?? v[1]}, {Bind(v[2])}, {map})");
+        var method = single ? "One" : async ? "ManyAsync" : "Many";
+        var args = $"reader, new string[] {{ {names} }}, static r => new {type}({reads}), static dto => {validate}";
+        var map = async ? $"static (reader, token) => VelaRow.{method}<{type}>({args}, token)"
+            : $"static reader => VelaRow.{method}<{type}>({args})";
+        return EmitCoreFunction(call, operation, arguments, ReturnType(new VelaType(single ? "Option" : "List", [result])), signature,
+            v =>
+            {
+                var values = noParameters ? "global::System.Array.Empty<object>()" : Bind(v[2]);
+                return async ? $"{v[0]}.ReadRowsAsync({query ?? v[1]}, {values}, {map}, {v[^1]}.Token)"
+                    : $"{v[0]}.ReadRows({query ?? v[1]}, {values}, {map})";
+            });
 
         RecordFieldSyntax[] ScalarFields(VelaType type)
         {

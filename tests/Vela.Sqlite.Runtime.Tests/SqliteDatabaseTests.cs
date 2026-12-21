@@ -22,6 +22,34 @@ public sealed class SqliteDatabaseTests
     }
 
     [Fact]
+    public async Task ConcurrentStartupAndFailedBatchLeaveAConsistentJournal()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var connection = $"Data Source={Path.Combine(directory.FullName, "startup.db")};Pooling=False";
+            File.WriteAllText(Path.Combine(directory.FullName, "001.sql"), "CREATE TABLE entries(id INTEGER);");
+            var step = Path.Combine(directory.FullName, "002.sql");
+            File.WriteAllText(step, "INSERT INTO nonexistent VALUES (1);");
+            using var database = VelaSqlite.Open(connection);
+            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => database.Migrate(directory.FullName));
+            Assert.Equal("[]", database.Query("SELECT name FROM sqlite_master WHERE name = 'entries'"));
+            File.WriteAllText(step, "INSERT INTO entries VALUES (1);");
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+            {
+                using var session = VelaSqlite.Open(connection);
+                session.Migrate(directory.FullName);
+            })));
+            Assert.Equal("[{\"id\":1}]", database.Query("SELECT id FROM entries"));
+            Assert.Equal("[{\"n\":2}]", database.Query("SELECT count(*) AS n FROM _vela_migrations"));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void FailedInverseLeavesBothDataAndHistoryIntact()
     {
         using var database = VelaSqlite.Open(":memory:");

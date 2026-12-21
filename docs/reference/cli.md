@@ -7,8 +7,18 @@ description: vela check, run, test, fmt, build, package, related flags, and edit
 
 For the compiler on `master`, see the [development examples and their limits](/overview/development#metrics).
 
-::: info Development branch
-See [Overview](/overview/) for the supported release and [end-to-end checks](/overview/support) for development examples. The development CLI also accepts `vela doctor`,
+The [0.6.0 guide](/overview/release-06) covers the following commands and prerequisites.
+
+~~~text
+vela --version
+vela nuget-lock [package] [--target rid]
+vela bench [file.vela | package] [--check]
+vela profile [file.vela | package] [-- arguments...]
+vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
+~~~
+
+::: info Vela 0.6.0
+See [Overview](/overview/) for the supported release and [end-to-end checks](/overview/support) for development examples. Vela 0.6.0 also accepts `vela doctor`,
 `vela workspace <check|test|build> [directory]`, `vela test --watch` and
 `vela publish` (same flags as `build`).
 :::
@@ -48,15 +58,14 @@ published outputs are all unchanged the .NET SDK is not invoked at all.
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
-The development compiler supports Native AOT for SQLite. HTTP applications
+Vela 0.6.0 supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
-pass `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB, YAML and NuGet bindings
+pass `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB and NuGet bindings
 still select framework-dependent mode when AOT is requested. `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
 lists the known targets and whether Native AOT can publish each from the current
 host. Native AOT does not cross operating systems, so cross-OS requests fail
-early and should use a matching host or a portable publish mode. WebAssembly
-targets require the experimental .NET workload and `VELA_WASM_EXPERIMENTAL=1`.
+early and should use a matching host or a portable publish mode. The .NET WebAssembly targets require the experimental workload and `VELA_WASM_EXPERIMENTAL=1`. Single-file `--target wasm32` and `--target wasi` use [Clang by default](/overview/release-06#wasm) without a publish mode.
 
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and

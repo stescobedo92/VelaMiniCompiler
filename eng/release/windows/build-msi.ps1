@@ -45,7 +45,7 @@ if ($LASTEXITCODE -ne 0) { throw "candle.exe failed for the product source with 
 if ($LASTEXITCODE -ne 0) { throw "candle.exe failed with exit code $LASTEXITCODE." }
 
 $adapters = @()
-foreach ($name in 'ui', 'http', 'grpc', 'sqlite', 'postgres') {
+foreach ($name in 'ui', 'http', 'grpc', 'sqlite', 'postgres', 'duckdb', 'yaml') {
     $directory = Join-Path $sourceDirectory "$name-runtime"
     $fragment = Join-Path $outputPath "vela-$name.wxs"
     $object = Join-Path $outputPath "vela-$name.wixobj"

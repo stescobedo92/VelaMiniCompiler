@@ -112,7 +112,7 @@ public sealed class ProjectTests
     [InlineData("sqlite", ExecutableMode.NativeAot)]
     [InlineData("postgres", ExecutableMode.FrameworkDependent)]
     [InlineData("duckdb", ExecutableMode.FrameworkDependent)]
-    [InlineData("yaml", ExecutableMode.FrameworkDependent)]
+    [InlineData("yaml", ExecutableMode.NativeAot)]
     public void ExplicitPublishModeDependsOnAdapterSupport(string adapter, ExecutableMode expected)
     {
         var result = VelaCompiler.Compile(new SourceText($"include vela.core.{adapter} as api; fn main() -> Void {{}}"));

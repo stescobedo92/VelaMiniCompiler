@@ -6,6 +6,7 @@ namespace Vela.DuckDb;
 /// <summary>Embedded analytical database. An instance owns exactly one connection.</summary>
 public sealed class VelaDuckDatabase : IDisposable
 {
+    private static readonly Lock MigrationLock = new();
     private readonly DuckDBConnection _connection;
     private DbTransaction? _transaction;
 
@@ -22,6 +23,20 @@ public sealed class VelaDuckDatabase : IDisposable
         {
             _connection.Dispose();
             throw;
+        }
+    }
+
+    public bool Migrate(string directory, bool revert)
+    {
+        if (_transaction is not null)
+        {
+            throw new InvalidOperationException("Apply migrations outside a transaction.");
+        }
+
+        // DuckDB is an embedded, single-writer-process provider.
+        lock (MigrationLock)
+        {
+            return Vela.Runtime.VelaMigrationJournal.Run(_connection, directory, revert);
         }
     }
 
@@ -63,6 +78,29 @@ public sealed class VelaDuckDatabase : IDisposable
         using var command = Create(sql, parameters);
         using var reader = command.ExecuteReader();
         return map(reader);
+    }
+
+    /// <summary>Read rows asynchronously with the provider token and a scoped cursor.</summary>
+    public async Task<T> ReadRowsAsync<T>(string sql, IEnumerable<object> parameters,
+        Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> map, CancellationToken cancellation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(map);
+        cancellation.ThrowIfCancellationRequested();
+        await using var command = Create(sql, parameters);
+        await using var reader = await command.ExecuteReaderAsync(cancellation).ConfigureAwait(false);
+        return await map(reader, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>Use the provider's parameterized asynchronous command API.</summary>
+    public async Task<int> ExecuteTypedAsync(string sql, IEnumerable<object> parameters, CancellationToken cancellation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        cancellation.ThrowIfCancellationRequested();
+        await using var command = Create(sql, parameters);
+        return await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false);
     }
 
     private DbCommand Create(string sql, IEnumerable<object> parameters)

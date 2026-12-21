@@ -27,6 +27,25 @@ public sealed class VelaSyntaxCache
         if (_bodies.Count != 0)
         {
             Invalidate(next._entries);
+            // A preceding edit can move absolute spans without changing this file's #line locations.
+            // Transfer surviving bodies only after removing every transitive reader of an edit.
+            foreach (var (file, current) in next._entries)
+            {
+                if (!_entries.TryGetValue(file, out var old) || old.Start == current.Start ||
+                    old.Text != current.Text || old.Package != current.Package)
+                {
+                    continue;
+                }
+
+                for (var i = 0; i < old.Result.Root.Members.Count; i++)
+                {
+                    if (old.Result.Root.Members[i] is FunctionDeclarationSyntax previous &&
+                        _bodies.Remove(previous, out var body))
+                    {
+                        _bodies[(FunctionDeclarationSyntax)current.Result.Root.Members[i]] = body;
+                    }
+                }
+            }
         }
 
         _entries = next._entries;
@@ -42,7 +61,7 @@ public sealed class VelaSyntaxCache
         {
             var old = _entries.GetValueOrDefault(file);
             var current = next.GetValueOrDefault(file);
-            if (ReferenceEquals(old?.Result, current?.Result))
+            if (old is not null && current is not null && old.Text == current.Text && old.Package == current.Package)
             {
                 continue;
             }

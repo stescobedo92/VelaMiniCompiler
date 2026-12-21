@@ -6,7 +6,7 @@ lang: es-MX
 
 # Evolución del compilador
 
-Esta página sigue la evolución desde [v0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.5.0) hasta [master](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...master). Los números que aparecen en la planificación son objetivos propuestos. No fijan fechas, compatibilidad ni la versión de un instalador futuro.
+Consulta la [guía de la versión 0.6.0](./release-06) y los [cambios desde 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...v0.6.0). Las filas agrupan funciones relacionadas. Los números de bloque son objetivos de planificación.
 
 ## Cambios disponibles en el código de desarrollo
 
@@ -15,13 +15,13 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | Funcionalidad | Estado comprobado | Límite actual |
 | --- | --- | --- |
 | Visibilidad | ✅ [Tipos, campos, métodos y módulos](./development#projects) | 🟡 Los nombres de tipos y constantes siguen siendo únicos en toda la compilación. |
-| Compilación incremental | ✅ Caché de sintaxis e invalidación transitiva de funciones sencillas | 🟡 Hay cambios que fuerzan un análisis completo. |
+| Compilación incremental | ✅ [Dependencias externas e invalidación transitiva](./release-06#build) | 🟡 Las declaraciones globales pueden exigir análisis completo. |
 | Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
-| SQL | ✅ Parámetros de registros, una o varias filas, filtros, transacciones y migraciones reversibles | 🟡 El esquema real y el texto SQL se comprueban al ejecutar. |
-| Native AOT | ✅ [SQLite y la API HTTP en Windows x64](./development#aot) | 🟡 Otros adaptadores como gRPC y PostgreSQL aún necesitan el runtime. |
-| C y C++ | ✅ [Cabecera C, objeto nativo y consumidor C++](./development#portable) | 🟡 La nueva ABI portable intercambia enteros de 32 bits. |
-| WebAssembly | ✅ Módulo sin importaciones, 1.000 resultados y dos desbordamientos comprobados en Node.js | 🟡 El destino portable sigue siendo experimental. |
+| SQL | ✅ [SQL verificado, uniones, agrupación y reversión de migraciones](./release-06#sql) | 🟡 El esquema declarado puede diferir de la base real. |
+| Native AOT | ✅ [HTTP, SQLite](./development#aot) y [YAML](./release-06#data) | 🟡 GUI, gRPC, PostgreSQL, DuckDB y NuGet aún requieren el runtime. |
+| C y C++ | ✅ [C17 y C++17 con seis tipos escalares y registros planos](./release-06#portable) | 🟡 Sin propiedad compartida de memoria dinámica en la ABI portable. |
+| WebAssembly | ✅ [1.000 entradas en Chrome y Node y comando WASI Preview 1](./release-06#wasm) | 🟡 Subconjunto experimental sin asignación dinámica. |
 
 ## Límites de las nuevas interfaces
 
@@ -31,15 +31,15 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 
 | Bloque | Implementación disponible | Para cerrar el bloque |
 | --- | --- | --- |
-| 0.6 · Proyectos | ✅ [Módulos, miembros, editor y caché](./development#projects) | ⬜ Espacios de nombres de tipos, dependencias externas y mediciones con repositorios grandes. |
+| 0.6 · Proyectos | ✅ [Vigilancia de dependencias, invalidación y medición con 513 funciones](./release-06#build) | ⬜ Espacios de nombres de tipos y caché persistente por declaración. |
 | 0.7 · Web | ✅ [Controladores, filtros síncronos y asíncronos, rutas asíncronas, JWT, roles, CORS, límites, TLS y WebSockets](./development#web) | ⬜ Políticas por recurso, rotación de claves y pruebas sostenidas de carga y cancelación. |
-| 0.8 · Datos | ✅ [SQLite, PostgreSQL y DuckDB](./development#data), consultas tipadas y filtros por igualdad. Migraciones reversibles en SQLite y PostgreSQL. | ⬜ Validación SQL contra esquemas, uniones y rangos en el constructor, E/S asíncrona y recuperación concurrente. |
-| 0.9 · Arquitectura | ✅ [HIR tipado, MIR y reducción de constantes](./development#portable) para enteros | ⬜ Separar la semántica del emisor para todo el lenguaje y comparar ambos backends. |
-| 1.0 · Estabilidad | ✅ Gramática del subconjunto portable, pruebas de compatibilidad, auditoría, [perfil y mediciones](./development#metrics) | ⬜ Especificación completa, matriz de compatibilidad entre versiones, perfiles por función y límites de rendimiento en CI. |
-| 1.1 · Interoperabilidad | ✅ [NuGet con versiones exactas](./development#nuget), llamadas estáticas y objetos para C/C++ | ⬜ Fijar dependencias transitivas y ampliar firmas, estructuras y reglas de propiedad en FFI. |
-| 1.2 · Lenguaje | ✅ [UUID, fechas, bytes, SIMD, streams, XML y regex](./development#language), métodos de registro y YAML plano | ⬜ Ampliar formatos, operaciones vectoriales y flujos asíncronos. |
-| 1.3 · Destinos | ✅ [WebAssembly para enteros](./development#portable) y [Native AOT con HTTP y SQLite](./development#aot) | ⬜ Validar navegador, WASI, más adaptadores y plataformas antes de declarar estabilidad. |
-| 2.0 · Sistemas | ✅ Backend LLVM de enteros y [evaluación de propiedad](./development#ownership) con diagnóstico de recursos cerrados | ⬜ Flujo de control, memoria, préstamos y tiempos de vida verificados entre funciones. |
+| 0.8 · Datos | ✅ [Tres motores, esquema, rangos, uniones, agrupaciones, asincronía y lotes atómicos](./release-06#sql) | ⬜ Comparación con el esquema real, gramática por motor y conmutación distribuida. |
+| 0.9 · Arquitectura | ✅ [Análisis de tipos portable separado, HIR, MIR con flujo de control, constantes y LLVM](./release-06#portable) | ⬜ Compartir la capa semántica con todo el backend administrado. |
+| 1.0 · Estabilidad | ✅ [76 ejemplos históricos](./release-06#verify), auditoría, [perfiles y límite de asignaciones](./release-06#build) | ⬜ Especificación normativa completa, compatibilidad binaria y mediciones sostenidas. |
+| 1.1 · Interoperabilidad | ✅ [Bloqueo transitivo de NuGet](./release-06#lock), llamadas estáticas y [registros C/C++](./release-06#portable) | ⬜ Funciones de retorno, estructuras anidadas y propiedad entre runtimes. |
+| 1.2 · Lenguaje | ✅ [UUID, fechas, bytes, XML, YAML, regex, SIMD y streams asíncronos](./release-06#data), métodos de registro | ⬜ Los formatos tienen límites. Falta deserialización YAML tipada general. |
+| 1.3 · Destinos | ✅ [WebAssembly en navegador y WASI](./release-06#wasm), HTTP, SQLite y YAML nativos | ⬜ Más navegadores, adaptadores, plataformas y garantías de ABI estable. |
+| 2.0 · Sistemas | ✅ [Flujo de control comprobado en LLVM](./release-06#portable) y [análisis del cierre de streams entre funciones](./release-06#resources) | ⬜ LLVM para todo el lenguaje, modelo de memoria y verificación de movimientos, préstamos y tiempos de vida. |
 
 ## Dónde seguir los cambios
 

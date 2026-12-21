@@ -5,7 +5,7 @@ description: Reproduce los flujos de Vela con el inventario, la API de tareas y 
 
 # Pruebas de extremo a extremo
 
-Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó el **compilador de desarrollo en Windows x64**. Empieza en la raíz del repositorio y [prepara la CLI](./modulos#preparar-la-cli) para definir `$vela`. Una instalación global de 0.5.0 puede carecer de algunas funciones.
+Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó el **compilador 0.6.0 en Windows x64**. Empieza en la raíz del repositorio y [prepara la CLI](./modulos#preparar-la-cli) para definir `$vela`. Una instalación global de 0.5.0 puede carecer de algunas funciones.
 
 | Funcionalidad verificada | Qué puedes reproducir |
 | --- | --- |
@@ -22,7 +22,7 @@ Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó 
 | ✅ Controladores HTTP | [Ruta, filtro, salud y pruebas de transporte](./development#web). |
 | ✅ JSON y SQL | [Registros anidados, varias filas, parámetros y migración inversa](./development#data). |
 | ✅ Tipos y bibliotecas | [Fechas, UUID, bytes, SIMD, XML, regex](./development#language), [YAML y DuckDB](./development#data) y [NuGet](./development#nuget). |
-| ✅ Destinos probados | [HTTP y SQLite con Native AOT](./development#aot) y [enteros de 32 bits con C++ y WebAssembly](./development#portable). |
+| ✅ Destinos probados | [HTTP y SQLite con Native AOT](./development#aot) y [seis tipos escalares con C, C++, WebAssembly y WASI](./release-06#portable). |
 
 ## Verificar la instalación global {#global}
 
@@ -105,6 +105,6 @@ La prueba con PostgreSQL 17.12 envía un valor con apóstrofo como parámetro, l
 
 - 🟡 Ampliar el análisis incremental y los espacios de nombres de tipos. [Ver editor y caché](./development#projects).
 - 🟡 Verificar límites con carga sostenida y autorización por recurso. [Probar políticas HTTP](./development#web).
-- 🟡 Comprobar esquemas SQL antes de ejecutar y cubrir recuperación ante fallos. [Probar varios motores](./development#data).
+- 🟡 Detectar cambios del esquema real y verificar la conmutación por fallo. [Probar esquemas declarados y reversión](./release-06#sql).
 
 Consulta la [evolución del compilador](./evolucion) y las [pruebas para producción](./produccion) antes de elegir un destino de despliegue.

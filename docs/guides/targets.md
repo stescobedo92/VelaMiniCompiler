@@ -13,7 +13,7 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 | Single file | `--mode single-file` | Self-contained single-file executable |
 | Framework-dependent | `--mode framework-dependent` | Requires the .NET runtime |
 
-The development CLI supports [Native AOT with HTTP and SQLite](/overview/development#aot). For HTTP, opt in with `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB, YAML and NuGet bindings select framework-dependent mode when AOT is requested. Review the effective mode and [deployment checklist](/overview/produccion). The experimental [portable command](/overview/development#portable) emits LLVM, native objects and WebAssembly for integer functions.
+Vela 0.6.0 supports [Native AOT with HTTP and SQLite](/overview/development#aot). For HTTP, opt in with `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB and NuGet bindings select framework-dependent mode when AOT is requested. Review the effective mode and [deployment checklist](/overview/produccion). The experimental [portable command](/overview/development#portable) emits LLVM, native objects and WebAssembly for six scalar types and flat record parameters.
 
 ## Runtime identifiers and aliases
 
@@ -47,3 +47,5 @@ When the generated code, project file, `global.json`, linked runtime sources,
 and outputs are unchanged, the SDK is not invoked at all. `vela clean`
 deletes that cache, and `vela watch` turns the same incremental check into a
 save-driven loop.
+
+With a single file, no explicit mode and no experimental opt-in, `vela build file.vela --target wasm32` and `--target wasi` use Clang. Use [the portable examples](/overview/release-06#wasm) to distinguish this path from the experimental .NET workload. YAML also supports [native publishing](/overview/release-06#data).

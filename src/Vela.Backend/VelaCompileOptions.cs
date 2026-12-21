@@ -15,6 +15,8 @@ namespace Vela.Backend;
 /// </param>
 public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool TestMode = false, bool Coverage = false, bool DebugHooks = false)
 {
+    public bool Profile { get; init; }
+
     public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
 
     /// <summary>Optional per-session syntax cache for repeated package builds in watch mode.</summary>

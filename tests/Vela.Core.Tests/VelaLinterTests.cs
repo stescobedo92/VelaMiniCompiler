@@ -20,6 +20,29 @@ public sealed class VelaLinterTests
         Assert.Equal(expected, findings.Count(f => f.Code == "VET1004"));
     }
 
+    [Theory]
+    [InlineData("wrap(file); io.rewind(alias);", "VET1004")]
+    [InlineData("if flag { io.close(file); } io.rewind(alias);", "VET1006")]
+    [InlineData("if flag { wrap(file); } else { io.close(alias); } io.rewind(file);", "VET1004")]
+    [InlineData("while flag { io.close(alias); break; } io.rewind(file);", "VET1006")]
+    [InlineData("defer wrap(alias); return file;", "VET1005")]
+    public void TracksCloseAcrossControlFlowAndFunctions(string statements, string code)
+    {
+        var findings = Analyze("include vela.core.stream as io; " +
+            "fn wrap(f: ByteStream) -> Void { let b = f; release(b); } " +
+            "fn release(f: ByteStream) -> Void { io.close(f); } " +
+            "fn use(flag: Bool) -> ByteStream { let file = io.memory(); let alias = file; " + statements + " }");
+        Assert.Contains(findings, finding => finding.Code == code);
+    }
+
+    [Fact]
+    public void HandlesOnPathsThatReturnAreNotUsedOnTheContinuingPath()
+    {
+        var findings = Analyze("include vela.core.stream as io; fn work(flag: Bool) -> Void { " +
+            "let f = io.memory(); if flag { io.close(f); return; } io.rewind(f); io.close(f); }");
+        Assert.Empty(findings);
+    }
+
     [Fact]
     public void BooleanComparisonsAreReported()
     {

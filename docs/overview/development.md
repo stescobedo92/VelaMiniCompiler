@@ -15,7 +15,7 @@ dotnet $vela workspace test examples/packages
 pwsh -NoProfile -File eng/tests/development.ps1
 ~~~
 
-Expect five workspace tests, eight development tests, a benchmark, a profiled run and an LLVM module. The first build restores NuGet packages. The [PostgreSQL test](./support#transactions) uses a separate database connection. The native and WebAssembly checks below also require Clang.
+Expect five workspace tests, ten integration tests, a benchmark, a profiled run and an LLVM module. The first build restores NuGet packages. The [PostgreSQL test](./support#transactions) uses a separate database connection. The native and WebAssembly checks below also require Clang.
 
 ## Visibility, editor and incremental builds {#projects}
 
@@ -25,7 +25,7 @@ A private member belongs to its declaring type. An internal member stays inside 
 
 Open `examples/packages/stock` with `vela-lsp --stdio`. From the call to `stock.reserve`, jump to the definition, find references and preview a rename. Open buffers take priority over disk contents. Inspect the edits before applying them. Project analysis resolves symbols within the package. It does not refactor arbitrary external dependencies.
 
-Watch mode caches unchanged syntax and selected single-return functions. It invalidates callers transitively by identifier. Changed imports, data declarations or uncertain dependencies require more work. A changed file offset also forces a reparse. Debugging, coverage and semantic indexing walk the full body.
+Watch mode observes external package directories and invalidates transitive callers. [Measure reuse and per-function time](./release-06#build).
 
 ## Controllers and request policies {#web}
 
@@ -43,15 +43,15 @@ Run `dotnet $vela test typed-data.vela` from `examples/integration`. Lists and n
 
 <<< @/../examples/integration/typed-data.vela
 
-Parameters bind in declaration order to `$1`, `$2` and so on. The compiler checks record fields. The SQLite and PostgreSQL tests send `Uuid`, `Date` and `Bytes` as parameters and read them back without converting the result to JSON. The provider checks SQL and the reader verifies column names and values at runtime. Use aliases matching the result record exactly. `query_one` rejects a second row. `query_many` materializes the result, so bound it in SQL. `select_where` builds a projection and equality predicates joined with `AND` from a literal table and a filter record. Use parameterized SQL for joins or ranges.
+Parameters bind in declaration order to `$1`, `$2` and so on. The compiler checks record fields. The SQLite and PostgreSQL tests send `Uuid`, `Date` and `Bytes` as parameters and read them back without converting the result to JSON. The provider checks SQL and the reader verifies column names and values at runtime. Use aliases matching the result record exactly. `query_one` rejects a second row. `query_many` materializes the result, so bound it in SQL. `select_where` builds a projection and equality predicates joined with `AND` from a literal table and a filter record. Use [checked queries, joins and ranges](./release-06#sql) to verify against a declared schema.
 
-Pair each forward migration with its inverse. `migrate` ignores `*.down.sql`. On SQLite and PostgreSQL, `revert` selects the greatest applied filename in ordinal order and runs its inverse and history deletion in one transaction. Use zero-padded names, one migration writer and a tested backup. This example drops a table in a temporary database.
+Pair each forward migration with its inverse. `migrate` ignores `*.down.sql`. On SQLite, PostgreSQL and DuckDB, `revert` selects the greatest applied filename in ordinal order and runs its inverse and history deletion in one transaction. Use zero-padded names, one migration writer and a tested backup. This example drops a table in a temporary database.
 
 <<< @/../examples/integration/migrations/001_catalog.sql
 
 <<< @/../examples/integration/migrations/001_catalog.down.sql
 
-DuckDB supports typed local queries and transactions. This example reads a flat YAML mapping, rolls back a sale and then commits another. The YAML reader rejects aliases, tags, duplicate keys and nested collections. It accepts one document of up to 1,048,576 characters.
+DuckDB supports typed local queries and transactions. This example reads a flat YAML mapping, rolls back a sale and then commits another. The flat YAML reader rejects aliases, tags, duplicate keys and nested collections. It accepts one document of up to 1,048,576 characters.
 
 <<< @/../examples/integration/analytics.vela
 
@@ -75,7 +75,7 @@ dotnet list Vela.slnx package --vulnerable --include-transitive
 dotnet test Vela.slnx -c Release --no-build
 ~~~
 
-The solution audit covers compiler dependencies. Generated applications with NuGet bindings also promote audit warnings to errors. Audit the deployed application and its feeds before a release. `vela.lock` does not pin the full transitive NuGet graph. Existing text parameters, direct HTTP handlers and the managed build path remain available.
+The solution audit covers compiler dependencies. Generated applications with NuGet bindings also promote audit warnings to errors. Audit the deployed application and its feeds before a release. `vela.lock` tracks Vela packages. [Lock the NuGet graph separately](./release-06#lock). Existing text parameters, direct HTTP handlers and the managed build path remain available.
 
 ## Benchmark and execution profile {#metrics}
 
@@ -88,7 +88,7 @@ dotnet $vela profile examples/integration/arithmetic.vela
 
 ## Native AOT with HTTP and SQLite {#aot}
 
-On a Windows x64 host with the [Native AOT prerequisites](/guides/targets), run the binary from the integration directory so it can read its migrations. It prints `typed data OK`. Distribute the complete output including the SQLite native library and supply migrations separately. GUI, gRPC, PostgreSQL, DuckDB, YAML and external NuGet bindings still select framework-dependent publishing for an AOT request.
+On a Windows x64 host with the [Native AOT prerequisites](/guides/targets), run the binary from the integration directory so it can read its migrations. It prints `typed data OK`. Distribute the complete output including the SQLite native library and supply migrations separately. GUI, gRPC, PostgreSQL, DuckDB and external NuGet bindings still select framework-dependent publishing for an AOT request.
 
 ~~~powershell
 Push-Location examples/integration
@@ -111,20 +111,7 @@ Open [Swagger UI](http://127.0.0.1:8081/swagger) and follow the [API walkthrough
 
 ## Portable integer subset {#portable}
 
-The experimental `portable` command accepts one source file. Source checks precede a typed expression representation (HIR), single-assignment instructions (MIR), constant folding and LLVM IR emission. The managed backend still performs its own emission. Here is the grammar of the supported core. Parameter and argument lists can be empty. Function names are ASCII identifiers.
-
-~~~text
-module     = function, { function } ;
-function   = [visibility], "fn", name, "(", [parameters], ")", "->", "Int", "{", {binding}, "return", expr, ";", "}" ;
-visibility = "public" | "private" | "internal" ;
-parameters = name, ":", "Int", { ",", name, ":", "Int" } ;
-binding    = "let", name, [":", "Int"], "=", expr, ";" ;
-expr       = product, { ("+" | "-"), product } ;
-product    = atom, { "*", atom } ;
-atom       = integer | name | name, "(", [expr, {",", expr}], ")" | "(", expr, ")" ;
-~~~
-
-Values are signed 32-bit integers. Operators at the same precedence associate to the left. Arguments are evaluated in order. Each local is initialized once. Overflow traps, including constant expressions outside the range. Only public functions and `main` are exported, under the `vela_` prefix. A native executable requires a parameterless `main`. Unsupported syntax fails compilation.
+This introductory example uses signed 32-bit integers. The [full portable example](./release-06#portable) adds records, loops, checked arithmetic and six scalar types. Public functions and `main` are exported with the `vela_` prefix.
 
 <<< @/../examples/integration/arithmetic.vela
 
@@ -149,7 +136,7 @@ The C header uses `int32_t` and C linkage. The C++ caller prints 37. On Linux, u
 
 ## Ownership evaluation {#ownership}
 
-The portable subset copies integers by value. Managed `Bytes` slices share immutable memory. A stream owns a mutable cursor, and two local names can refer to the same cursor. Closing either name invalidates both. `vela vet --deny-warnings` reports `VET1004` for the final line below. Replace the explicit close with `defer stream.close(file)` to keep the handle alive until block exit.
+The portable subset copies scalars by value. Managed `Bytes` slices share immutable memory. A stream owns a mutable cursor, and two local names can refer to the same cursor. Closing either name invalidates both. `vela vet --deny-warnings` reports `VET1004` for the final line below. Replace the explicit close with `defer stream.close(file)` to keep the handle alive until block exit.
 
 ~~~vela
 include vela.core.stream as stream;
@@ -161,4 +148,4 @@ fn main() -> Void {
 }
 ~~~
 
-The check follows immutable aliases in a straight-line block. A Rust-style ownership guarantee would require a control-flow graph, move and borrow semantics, lifetime inference, checks at joins and explicit boundaries for FFI and asynchronous tasks. Until those rules cover every path, keep explicit cleanup and treat the diagnostic as advisory.
+See [stream lifetimes](./release-06#resources) for branch, loop and closing-helper diagnostics and their limits.

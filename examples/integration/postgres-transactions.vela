@@ -1,4 +1,5 @@
 include vela.core.env;
+include vela.concurrent as concurrent;
 include vela.core.postgres as db;
 include vela.core.uuid as uuid;
 include vela.core.date as date;
@@ -14,6 +15,7 @@ record Entry {
     label: Text;
 }
 
+@table("messages")
 record Note {
     id: Int;
     label: Text;
@@ -24,7 +26,7 @@ record Key {
 }
 
 @test
-fn commits_and_rolls_back() -> Void {
+async fn commits_and_rolls_back() -> Void {
     let connection = env.get_or("VELA_TEST_POSTGRES", "");
     assert connection != "", "Set VELA_TEST_POSTGRES to a test database connection string.";
     let database = db.open(connection);
@@ -42,6 +44,8 @@ fn commits_and_rolls_back() -> Void {
     db.migrate(database, "examples/integration/migrations");
     assert db.query(database, "SELECT * FROM pg_temp.catalog") == "[]";
     db.execute_typed(database, "INSERT INTO pg_temp.messages VALUES ($1, $2)", Note(3, "typed"));
+    let checked_rows = await db.query_checked_async<Note>(database, "SELECT label, id FROM messages WHERE id = $1", Key(3), concurrent.create());
+    assert checked_rows[0].label == "typed";
     let rows = db.query_many<Note>(database, "SELECT label, id FROM pg_temp.messages WHERE id = $1", Key(3));
     assert rows.count == 1;
     assert rows[0].label == "typed";

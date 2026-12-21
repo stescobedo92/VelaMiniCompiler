@@ -7,6 +7,10 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.6.0
+
+[Ejecuta los ejemplos](../overview/release-06) de SQL verificado, migraciones por lote atómico, streams asíncronos, perfiles, bloqueo NuGet y destinos LLVM, C/C++, WebAssembly y WASI. La [API de tareas](../overview/tareas) muestra HTTP, inyección de dependencias, SQLite y Swagger. Revisa los [límites de migración y despliegue](../overview/evolucion) antes de actualizar.
+
 ## 0.5.0
 
 - `OrderedMap`, `MultiMap`, `LruCache`, `Trie` y `UnionFind`.

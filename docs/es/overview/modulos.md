@@ -6,8 +6,8 @@ lang: es-MX
 
 # Proyectos, módulos y pruebas
 
-::: info Compilador en desarrollo
-El código de esta página se compila desde [master](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/stock). Para probarlo sin sustituir tu instalación de Vela 0.5.0, usa la CLI del repositorio.
+::: info Vela 0.6.0
+El código de esta página se compila desde [v0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.6.0/examples/packages/stock). Para probarlo sin sustituir tu instalación de Vela 0.5.0, usa la CLI del repositorio.
 :::
 
 ## Preparar la CLI
@@ -26,7 +26,7 @@ En Bash puedes guardar la ruta con `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/
 
 ## Construir una reserva de inventario
 
-El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
+El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.6.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
 
 ### 1. Declarar el paquete
 

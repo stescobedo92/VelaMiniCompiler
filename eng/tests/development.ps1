@@ -18,11 +18,14 @@ function Invoke-DevelopmentCompiler {
 
 Push-Location (Join-Path $PSScriptRoot '../../examples/integration')
 try {
-    foreach ($sample in 'typed-data.vela', 'record-methods.vela', 'standard-data.vela', 'web-pipeline.vela', 'analytics.vela', 'managed') {
+    foreach ($sample in 'typed-data.vela', 'record-methods.vela', 'standard-data.vela', 'checked-sql.vela', 'web-pipeline.vela', 'analytics.vela', 'managed') {
         Invoke-DevelopmentCompiler test $sample
     }
     Invoke-DevelopmentCompiler bench arithmetic.vela
+    Invoke-DevelopmentCompiler run config.vela
+    Invoke-DevelopmentCompiler run portable-control.vela
     Invoke-DevelopmentCompiler profile arithmetic.vela
+    Invoke-DevelopmentCompiler vet resources.vela --deny-warnings
     Invoke-DevelopmentCompiler portable arithmetic.vela --target llvm
     $module = Get-Content -LiteralPath 'target/portable/llvm/arithmetic.ll' -Raw
     if (!$module.Contains('define i32 @vela_total(')) { throw 'Missing public LLVM symbol.' }

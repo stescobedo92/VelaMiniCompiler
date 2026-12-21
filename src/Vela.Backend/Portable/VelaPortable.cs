@@ -1,34 +1,16 @@
 using System.Globalization;
 using System.Text;
-using Vela.Core.Lexing;
 using Vela.Core.Syntax;
 
 namespace Vela.Backend.Portable;
 
-/// <summary>LLVM module and matching C ABI for the checked, allocation-free Int subset.</summary>
+/// <summary>Checked LLVM module and matching C header. Records are expanded in field order.</summary>
 public sealed record PortableModule(string Ir, string Header, IReadOnlyList<string> Exports);
 
-/// <summary>A fail-closed backend for pure, straight-line 32-bit integer functions.</summary>
-public static class VelaPortable
+/// <summary>Bind, lower and emit the allocation-free portable language.</summary>
+public static partial class VelaPortable
 {
-    // Typed high-level expressions are independent of the source parser and backend spelling.
-    private abstract record IntExpression;
-    private sealed record Literal(int Value) : IntExpression;
-    private sealed record Local(string Name) : IntExpression;
-    private sealed record Arithmetic(string Op, IntExpression Left, IntExpression Right) : IntExpression;
-    private sealed record Invoke(string Name, IntExpression[] Arguments) : IntExpression;
-    private sealed record Binding(string Name, IntExpression Value);
-    private sealed record Function(string Name, bool Export, string[] Parameters, Binding[] Locals, IntExpression Result);
-
-    // The middle representation is single-assignment. Reusing a local never repeats a call or a checked operation.
-    private readonly record struct Operand(int Number, bool Constant)
-    {
-        public override string ToString() => (Constant ? "" : "%v") + Number.ToString(CultureInfo.InvariantCulture);
-    }
-
-    private sealed record Instruction(Operand Result, string Opcode, Operand[] Arguments, string? Callee = null);
-
-    public static PortableModule Emit(VelaCompilation compilation, bool executable = false)
+    public static PortableModule Emit(VelaCompilation compilation, bool executable = false, bool wasi = false)
     {
         ArgumentNullException.ThrowIfNull(compilation);
         if (compilation.HasErrors)
@@ -36,67 +18,37 @@ public static class VelaPortable
             throw new InvalidOperationException("Resolve source diagnostics before lowering.");
         }
 
-        var members = compilation.ParseResult.Root.Members;
-        if (members.Count == 0 || members.Any(m => m is not FunctionDeclarationSyntax))
+        return Emit(compilation.ParseResult.Root, executable, wasi);
+    }
+
+    public static PortableModule Emit(CompilationUnitSyntax root, bool executable = false, bool wasi = false)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        var functions = new PortableSemantics().Bind(root);
+        var exports = functions.Select(f => f.Signature).Where(s => s.Export).ToArray();
+        if (exports.Length == 0)
         {
-            throw new NotSupportedException("Portable programs contain only Int functions.");
+            throw new NotSupportedException("Declare a public function or main for the portable target.");
         }
 
-        var functions = members.Cast<FunctionDeclarationSyntax>().Select(Bind).ToArray();
-        var signatures = functions.ToDictionary(f => f.Name, f => f.Parameters.Length, StringComparer.Ordinal);
-        if (executable && (!signatures.TryGetValue("main", out var arity) || arity != 0))
+        if ((executable || wasi) && !exports.Any(s => s is { Name: "main", Result: Scalar.Int, Inputs.Length: 0 }))
         {
-            throw new NotSupportedException("A native executable requires fn main() -> Int.");
+            throw new NotSupportedException("An executable requires fn main() -> Int.");
         }
 
-        var ir = new StringBuilder();
-        var header = new StringBuilder("#pragma once\n#include <stdint.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
-        var exports = new List<string>();
-        ir.AppendLine("declare void @llvm.trap()");
-        foreach (var op in new[] { "sadd", "ssub", "smul" })
+        var ir = new StringBuilder("declare void @llvm.trap()\n");
+        foreach (var width in new[] { "i32", "i64" })
         {
-            ir.AppendLine(CultureInfo.InvariantCulture, $"declare {{ i32, i1 }} @llvm.{op}.with.overflow.i32(i32, i32)");
+            foreach (var op in new[] { "sadd", "ssub", "smul", "uadd", "usub", "umul" })
+            {
+                ir.AppendLine(CultureInfo.InvariantCulture, $"declare {{ {width}, i1 }} @llvm.{op}.with.overflow.{width}({width}, {width})");
+            }
         }
 
         foreach (var function in functions)
         {
-            var symbol = "vela_" + function.Name;
-            if (function.Export)
-            {
-                exports.Add(symbol);
-                var parameters = function.Parameters.Length == 0 ? "void" : string.Join(", ", function.Parameters.Select(_ => "int32_t"));
-                header.AppendLine(CultureInfo.InvariantCulture, $"int32_t {symbol}({parameters});");
-            }
-
-            var lowering = new Lowering(signatures);
-            var result = lowering.Lower(function);
-            var parametersIr = string.Join(", ", function.Parameters.Select((_, i) => $"i32 %v{i}"));
-            var linkage = function.Export ? "" : "internal ";
-            ir.AppendLine(CultureInfo.InvariantCulture, $"define {linkage}i32 @{symbol}({parametersIr}) {{");
-            foreach (var instruction in lowering.Instructions)
-            {
-                var id = instruction.Result;
-                var args = string.Join(", ", instruction.Arguments.Select(a => $"i32 {a}"));
-                if (instruction.Callee is not null)
-                {
-                    ir.AppendLine(CultureInfo.InvariantCulture, $"  {id} = call i32 @vela_{instruction.Callee}({args})");
-                    continue;
-                }
-
-                ir.AppendLine(CultureInfo.InvariantCulture, $"  {id}.pair = call {{ i32, i1 }} @llvm.{instruction.Opcode}.with.overflow.i32({args})");
-                ir.AppendLine(CultureInfo.InvariantCulture, $"  {id} = extractvalue {{ i32, i1 }} {id}.pair, 0");
-                ir.AppendLine(CultureInfo.InvariantCulture, $"  {id}.overflow = extractvalue {{ i32, i1 }} {id}.pair, 1");
-                ir.AppendLine(CultureInfo.InvariantCulture, $"  br i1 {id}.overflow, label %overflow, label %next{id.Number}");
-                ir.AppendLine(CultureInfo.InvariantCulture, $"next{id.Number}:");
-            }
-
-            ir.AppendLine(CultureInfo.InvariantCulture, $"  ret i32 {result}");
-            if (lowering.Instructions.Any(i => i.Callee is null))
-            {
-                ir.AppendLine("overflow:\n  call void @llvm.trap()\n  unreachable");
-            }
-
-            ir.AppendLine("}");
+            var body = new PortableLowering().Lower(function);
+            new LlvmWriter(ir).Write(body);
         }
 
         if (executable)
@@ -104,125 +56,62 @@ public static class VelaPortable
             ir.AppendLine("define i32 @main() {\n  %code = call i32 @vela_main()\n  ret i32 %code\n}");
         }
 
-        if (exports.Count == 0)
+        var names = exports.Select(s => "vela_" + s.Name).ToList();
+        if (wasi)
         {
-            throw new NotSupportedException("Declare a public function or main for the portable target.");
+            ir.AppendLine("""
+                declare void @proc_exit(i32) #0
+                attributes #0 = { noreturn "wasm-import-module"="wasi_snapshot_preview1" "wasm-import-name"="proc_exit" }
+                define void @_start() {
+                  %status = call i32 @vela_main()
+                  call void @proc_exit(i32 %status)
+                  unreachable
+                }
+                """);
+            names.Add("_start");
         }
 
-        header.AppendLine("#ifdef __cplusplus\n}\n#endif");
-        return new(ir.ToString(), header.ToString(), exports);
+        return new(ir.ToString(), Header(exports), names);
     }
 
-    private static Function Bind(FunctionDeclarationSyntax syntax)
+    private static string Header(Signature[] functions)
     {
-        var name = syntax.Identifier.Text;
-        if (syntax.AsyncKeyword is not null || syntax.FfiKeyword is not null || syntax.GenericParameters.Count != 0
-            || syntax.Attributes is { Count: > 0 } || !IsInt(syntax.ReturnType)
-            || syntax.Parameters.Any(p => !IsInt(p.Type) || p.IsOptional)
-            || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+        var header = new StringBuilder("#pragma once\n#include <stdint.h>\n#include <stdbool.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+        foreach (var record in functions.SelectMany(s => s.Parameters).Where(p => p.Record is not null).DistinctBy(p => p.Record))
         {
-            throw new NotSupportedException($"'{name}' requires a plain Int signature with an ASCII function name.");
-        }
-
-        var statements = syntax.Body.Statements;
-        if (statements is not [.., ReturnStatementSyntax { Expression: { } result }])
-        {
-            throw new NotSupportedException($"'{name}' must end in a return.");
-        }
-
-        var locals = new List<Binding>();
-        for (var i = 0; i < statements.Count - 1; i++)
-        {
-            if (statements[i] is not LetStatementSyntax binding || binding.Type is not null && !IsInt(binding.Type))
+            header.AppendLine("typedef struct {");
+            foreach (var field in record.Fields)
             {
-                throw new NotSupportedException("Only immutable Int locals are allowed before return.");
+                header.AppendLine(CultureInfo.InvariantCulture, $"    {CType(field.Type)} field_{field.Name};");
             }
 
-            locals.Add(new(binding.Identifier.Text, BindExpression(binding.Initializer)));
+            header.AppendLine(CultureInfo.InvariantCulture, $"}} Vela_{record.Record};");
         }
 
-        return new(name, syntax.Visibility?.Text == "public" || name == "main",
-            syntax.Parameters.Select(p => p.Identifier.Text).ToArray(), locals.ToArray(), BindExpression(result));
-    }
-
-    private static bool IsInt(TypeSyntax? type) => type is NamedTypeSyntax
-        { Identifier.Text: "Int", TypeArguments.Count: 0, QuestionToken: null };
-
-    private static IntExpression BindExpression(ExpressionSyntax expression) => expression switch
-    {
-        LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long n } token }
-            when n <= int.MaxValue && token.Text[^1] is not ('u' or 'U' or 'l' or 'L') => new Literal((int)n),
-        NameExpressionSyntax name => new Local(name.Identifier.Text),
-        ParenthesizedExpressionSyntax group => BindExpression(group.Expression),
-        BinaryExpressionSyntax binary => new Arithmetic(binary.OperatorToken.Kind switch
+        foreach (var fn in functions)
         {
-            TokenKind.Plus => "sadd",
-            TokenKind.Minus => "ssub",
-            TokenKind.Star => "smul",
-            _ => throw new NotSupportedException("Portable arithmetic supports +, - and *.")
-        }, BindExpression(binary.Left), BindExpression(binary.Right)),
-        CallExpressionSyntax { Callee: NameExpressionSyntax callee, TypeArguments.Count: 0 } call
-            when call.Arguments.All(a => !a.IsNamed) =>
-            new Invoke(callee.Identifier.Text, call.Arguments.Select(a => BindExpression(a.Expression)).ToArray()),
-        _ => throw new NotSupportedException($"Unsupported portable expression at offset {expression.Span.Start}.")
-    };
-
-    private sealed class Lowering(Dictionary<string, int> signatures)
-    {
-        private int _next;
-        private readonly Dictionary<string, Operand> _locals = new(StringComparer.Ordinal);
-        public List<Instruction> Instructions { get; } = [];
-
-        public Operand Lower(Function function)
-        {
-            foreach (var parameter in function.Parameters)
+            var types = fn.Inputs.Length == 0 ? "void" : string.Join(", ", fn.Inputs.Select(f => CType(f.Type)));
+            header.AppendLine(CultureInfo.InvariantCulture, $"{CType(fn.Result)} vela_{fn.Name}({types});");
+            if (fn.Parameters.All(p => p.Record is null))
             {
-                _locals.Add(parameter, new(_next++, false));
+                continue;
             }
 
-            foreach (var local in function.Locals)
-            {
-                _locals.Add(local.Name, LowerValue(local.Value));
-            }
-
-            return LowerValue(function.Result);
+            var args = string.Join(", ", fn.Parameters.Select((p, i) =>
+                $"{(p.Record is null ? CType(p.Fields[0].Type) : "Vela_" + p.Record)} p{i}"));
+            var fields = string.Join(", ", fn.Parameters.SelectMany((p, i) => p.Fields.Select(f =>
+                p.Record is null ? $"p{i}" : $"p{i}.field_{f.Name}")));
+            header.AppendLine(CultureInfo.InvariantCulture,
+                $"static inline {CType(fn.Result)} VelaCall_{fn.Name}({args}) {{ return vela_{fn.Name}({fields}); }}");
         }
 
-        private Operand LowerValue(IntExpression expression)
+        return header.AppendLine("#ifdef __cplusplus\n}\n#endif").ToString();
+
+        static string CType(Scalar type) => type switch
         {
-            switch (expression)
-            {
-                case Literal value:
-                    return new(value.Value, true);
-                case Local variable when _locals.TryGetValue(variable.Name, out var local):
-                    return local;
-                case Invoke call when signatures.TryGetValue(call.Name, out var count) && call.Arguments.Length == count:
-                    return Emit("call", call.Arguments.Select(LowerValue).ToArray(), call.Name);
-                case Arithmetic binary:
-                    var left = LowerValue(binary.Left);
-                    var right = LowerValue(binary.Right);
-                    if (left.Constant && right.Constant)
-                    {
-                        long a = left.Number;
-                        long b = right.Number;
-                        var result = binary.Op switch { "sadd" => a + b, "ssub" => a - b, _ => a * b };
-                        if (result is >= int.MinValue and <= int.MaxValue)
-                        {
-                            return new((int)result, true);
-                        }
-                    }
-
-                    return Emit(binary.Op, [left, right]);
-                default:
-                    throw new NotSupportedException("Portable calls must resolve to a local Int function.");
-            }
-        }
-
-        private Operand Emit(string op, Operand[] values, string? name = null)
-        {
-            var result = new Operand(_next++, false);
-            Instructions.Add(new(result, op, values, name));
-            return result;
-        }
+            Scalar.Bool => "bool", Scalar.Int => "int32_t", Scalar.UInt => "uint32_t",
+            Scalar.Long => "int64_t", Scalar.Float => "float", Scalar.Double => "double",
+            _ => throw new InvalidOperationException()
+        };
     }
 }

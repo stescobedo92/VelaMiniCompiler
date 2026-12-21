@@ -463,6 +463,11 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
+        if (_options.Profile)
+        {
+            _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(containerName + "." + function.Identifier.Text)});");
+        }
+
         var previousAsyncContext = _isEmittingAsyncFunction;
         _isEmittingAsyncFunction = function.AsyncKeyword is not null;
         bool alwaysReturns;
@@ -561,10 +566,9 @@ internal sealed partial class CSharpEmitter
         // Binding for tooling, instrumentation and generated contracts must always visit every node.
         var cache = _options.SyntaxCache;
         if (cache is null || _semantic is not null || _options.Coverage || _options.DebugHooks ||
-            _imports.Count != 0 || _sourcePackages.Count != 0 || _libraryMode ||
-            function is not { AsyncKeyword: null, FfiKeyword: null, GenericParameters.Count: 0,
-                Body.Statements: [ReturnStatementSyntax { Expression: { } expression }] }
-            || function.Attributes is { Count: > 0 } || !IsReusable(expression))
+            _imports.Count != 0 || _options.Profile || _libraryMode ||
+            function is not { AsyncKeyword: null, FfiKeyword: null, GenericParameters.Count: 0 }
+            || function.Attributes is { Count: > 0 } || !function.Body.Statements.All(CanCache))
         {
             EmitFunctionBody(function);
             return;
@@ -584,9 +588,23 @@ internal sealed partial class CSharpEmitter
             cache.Save(function, _writer.Since(start));
         }
 
+        static bool CanCache(StatementSyntax statement) => statement switch
+        {
+            ReturnStatementSyntax { Expression: { } result } => IsReusable(result),
+            LetStatementSyntax local => IsReusable(local.Initializer),
+            VarStatementSyntax local => IsReusable(local.Initializer),
+            ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assign } =>
+                IsReusable(assign.Value),
+            WhileStatementSyntax loop => IsReusable(loop.Condition) && loop.Body.Statements.All(CanCache),
+            IfStatementSyntax branch => IsReusable(branch.Condition) && branch.ThenBlock.Statements.All(CanCache) &&
+                (branch.ElseClause is null || (branch.ElseClause.ElseIf is null && branch.ElseClause.Block.Statements.All(CanCache))),
+            _ => false
+        };
+
         static bool IsReusable(ExpressionSyntax value) => value switch
         {
             NameExpressionSyntax or LiteralExpressionSyntax => true,
+            UnaryExpressionSyntax unary => IsReusable(unary.Operand),
             BinaryExpressionSyntax binary => IsReusable(binary.Left) && IsReusable(binary.Right),
             ParenthesizedExpressionSyntax grouped => IsReusable(grouped.Expression),
             CallExpressionSyntax { Callee: NameExpressionSyntax, TypeArguments.Count: 0 } call =>
@@ -643,6 +661,11 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {EscapeIdentifier(_modules.FunctionKey(function.Identifier))}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
+        if (_options.Profile)
+        {
+            _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(_modules.FunctionKey(function.Identifier))});");
+        }
+
         var previousAsyncContext = _isEmittingAsyncFunction;
         _isEmittingAsyncFunction = function.AsyncKeyword is not null;
         bool alwaysReturns;

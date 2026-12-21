@@ -6,6 +6,10 @@ uses a compact, source-aware runtime. Its syntax deliberately follows the
 familiar C#/Java model: braces delimit blocks and semicolons terminate simple
 statements.
 
+## Vela 0.6.0
+
+[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.6.0) and run `vela --version` and `vela doctor`. The [English guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/release-06) and [guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/release-06) cover schema-checked SQL, incremental builds, reproducible NuGet restores, asynchronous I/O, LLVM, C/C++, browser WebAssembly and WASI. See the [support matrix](https://stescobedo92.github.io/VelaMiniCompiler/overview/evolucion) for target limits.
+
 ## Why Vela
 
 - **Native by default.** `vela build` publishes a Native AOT `.exe` on Windows,

@@ -7,7 +7,7 @@ description: "Build and test an HTTP API with typed JSON, dependency injection, 
 
 This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
 
-::: info Development CLI required
+::: info Use Vela 0.6.0
 Follow [Set up the CLI](./modulos#preparar-la-cli) to define `$vela`. Start in the repository root. For the Vela 0.5.0 HTTP API, see the [REST](/guides/rest) and [Swagger](/guides/swagger) guides.
 :::
 

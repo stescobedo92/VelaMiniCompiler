@@ -5,7 +5,7 @@ description: Reproduce the supported Vela workflows with the stock CLI, the Task
 
 # End-to-end checks
 
-Each check below has an expected result and a way to repeat it. These results cover the **development compiler on Windows x64**. Start at the repository root and [build the CLI](./modulos#preparar-la-cli) to define `$vela`. A global installation of 0.5.0 may lack some of these features.
+Each check below has an expected result and a way to repeat it. These results cover the **0.6.0 compiler on Windows x64**. Start at the repository root and [build the CLI](./modulos#preparar-la-cli) to define `$vela`. A global installation of 0.5.0 may lack some of these features.
 
 | Verified feature | What to reproduce |
 | --- | --- |
@@ -22,7 +22,7 @@ Each check below has an expected result and a way to repeat it. These results co
 | ✅ HTTP controllers | [Route, filter, health and transport checks](./development#web). |
 | ✅ JSON and SQL | [Nested records, multiple rows, typed parameters and inverse migrations](./development#data). |
 | ✅ Types and libraries | [Dates, UUID, bytes, SIMD, XML, regex](./development#language), [YAML and DuckDB](./development#data) and [NuGet](./development#nuget). |
-| ✅ Verified targets | [HTTP and SQLite with Native AOT](./development#aot) and [32-bit integers with C++ and WebAssembly](./development#portable). |
+| ✅ Verified targets | [HTTP and SQLite with Native AOT](./development#aot) and [six scalar types with C, C++, WebAssembly and WASI](./release-06#portable). |
 
 ## Verify the global installation {#global}
 
@@ -105,6 +105,6 @@ The PostgreSQL 17.12 test binds a value containing an apostrophe, reads it as a 
 
 - 🟡 Extend incremental analysis and type namespaces. [Check editor and cache behavior](./development#projects).
 - 🟡 Verify limits under sustained load and resource-specific authorization. [Run the HTTP policies](./development#web).
-- 🟡 Check database schemas before execution and exercise recovery. [Test multiple engines](./development#data).
+- 🟡 Detect drift from live schemas and verify failover. [Test declared schemas and migration rollback](./release-06#sql).
 
 Review the [roadmap](./evolucion) and [production evidence](./produccion) before choosing a deployment target.

@@ -11,7 +11,7 @@ Vela compila archivos `.vela` a C# y usa el SDK de .NET para producir el ejecuta
 Consulta los [ejemplos de desarrollo](./development) para probar controladores, JSON anidado, SQL tipado, paquetes NuGet, Native AOT con SQLite y el subconjunto LLVM y WebAssembly.
 
 ::: tip Cómo leer esta sección
-La referencia publicada es [Vela 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.5.0). Las [pruebas de extremo a extremo](./support), los [módulos](./modulos) y [la API de tareas](./tareas) describen el compilador en desarrollo. Revisa la [evolución](./evolucion) antes de usar un ejemplo con un instalador anterior.
+Instala [Vela 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.6.0) y sigue la [guía de la versión 0.6.0](./release-06). Usa el código de la misma versión para las [pruebas de extremo a extremo](./support), los [módulos](./modulos) y [la API de tareas](./tareas). Consulta los límites en la [evolución](./evolucion).
 :::
 
 ## Estado de la verificación
@@ -20,11 +20,11 @@ En Windows x64 se verificaron dos entregas distintas, una CLI de inventario comp
 
 ## Qué puedes construir
 
-| Aplicación | Capacidades disponibles en 0.5.0 | Qué evaluar al desplegar |
+| Aplicación | Capacidades disponibles en 0.6.0 | Qué evaluar al desplegar |
 | --- | --- | --- |
 | CLI, procesos por lotes y utilidades | [Archivos, JSON, colecciones y procesos](/es/reference/core-modules), argumentos y pruebas | Permisos de archivos, límites de entrada y publicación nativa por plataforma |
 | Servicios internos y API REST | [HTTP](/es/guides/rest), [Swagger](/es/guides/swagger), [inyección de dependencias](/es/guides/dependency-injection), GraphQL y gRPC | Runtime de .NET, autenticación, transporte, límites, registros y carga |
-| Aplicaciones con persistencia | [SQLite y PostgreSQL](/es/guides/data), parámetros SQL y migraciones | Bloqueos, pool, transacciones, recuperación y compatibilidad de esquema |
+| Aplicaciones con persistencia | [SQLite, PostgreSQL y DuckDB](/es/guides/data), parámetros SQL y migraciones | Bloqueos, pool, transacciones, recuperación y compatibilidad de esquema |
 | Aplicaciones de escritorio | [Ventanas, formularios, eventos y controles](/es/guides/gui) | Compatibilidad del sistema gráfico, accesibilidad y distribución por plataforma |
 | Integraciones nativas | [Bibliotecas compartidas y ABI C](/es/guides/native-interop) | Tipos admitidos, propiedad de recursos y prueba contra el consumidor real |
 

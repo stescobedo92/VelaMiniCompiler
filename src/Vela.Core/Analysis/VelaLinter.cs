@@ -21,30 +21,15 @@ public static class VelaLinter
 
         var walker = new Walker();
         walker.VisitRoot(root);
+        StreamLifetimes.Analyze(root, walker.Findings);
         return walker.Findings.ToArray();
     }
 
     private sealed class Walker
     {
         public readonly List<Diagnostic> Findings = [];
-        private readonly HashSet<string> _streams = new(StringComparer.Ordinal);
-        private Dictionary<string, StreamState>? _locals;
-
-        private sealed class StreamState
-        {
-            public bool Closed { get; set; }
-        }
-
         public void VisitRoot(CompilationUnitSyntax root)
         {
-            foreach (var import in root.Members.OfType<IncludeDirectiveSyntax>())
-            {
-                if (!import.IsModule && import.PackageName == "vela.core.stream")
-                {
-                    _streams.Add(import.Alias?.Text ?? "stream");
-                }
-            }
-
             foreach (var member in root.Members)
             {
                 VisitStatement(member);
@@ -201,10 +186,6 @@ public static class VelaLinter
                     "Remove the block or add the missing logic."));
             }
 
-            // Track immutable aliases only within a single block. Nested control flow,
-            // captures and calls may change the lifetime and need a separate dataflow analysis.
-            var enclosing = _locals;
-            _locals = _streams.Count == 0 ? null : new(StringComparer.Ordinal);
             var terminated = false;
             foreach (var statement in block.Statements)
             {
@@ -224,34 +205,6 @@ public static class VelaLinter
                 }
 
                 VisitStatement(statement);
-                if (_locals is not null)
-                {
-                    TrackStream(statement, _locals);
-                }
-            }
-
-            _locals = enclosing;
-        }
-
-        private void TrackStream(StatementSyntax statement, Dictionary<string, StreamState> locals)
-        {
-            switch (statement)
-            {
-                case LetStatementSyntax { Initializer: CallExpressionSyntax { Callee: MemberAccessExpressionSyntax
-                    { Receiver: NameExpressionSyntax module, Member.Text: "open_read" or "memory" or "create" } } } binding
-                    when _streams.Contains(module.Identifier.Text):
-                    locals[binding.Identifier.Text] = new StreamState();
-                    break;
-                case LetStatementSyntax { Initializer: NameExpressionSyntax name } alias
-                    when locals.TryGetValue(name.Identifier.Text, out var state):
-                    locals[alias.Identifier.Text] = state;
-                    break;
-                case ExpressionStatementSyntax { Expression: CallExpressionSyntax
-                    { Callee: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax module, Member.Text: "close" },
-                      Arguments: [{ Expression: NameExpressionSyntax stream }] } }
-                    when _streams.Contains(module.Identifier.Text) && locals.TryGetValue(stream.Identifier.Text, out var handle):
-                    handle.Closed = true;
-                    break;
             }
         }
 
@@ -259,12 +212,6 @@ public static class VelaLinter
         {
             switch (expression)
             {
-                case NameExpressionSyntax name when _locals is not null &&
-                    _locals.TryGetValue(name.Identifier.Text, out var stream) && stream.Closed:
-                    Findings.Add(new Diagnostic("VET1004", DiagnosticSeverity.Warning, name.Span,
-                        $"Stream '{name.Identifier.Text}' was already closed in this block.",
-                        "Use defer to close the stream once after its final use."));
-                    break;
                 case LiteralExpressionSyntax:
                 case NameExpressionSyntax:
                     break;

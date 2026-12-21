@@ -90,5 +90,5 @@ publishing a package, composed GUI workspaces, calling Vela from C, and a full
 debug session.
 
 ::: info
-Vela is experimental. See the [end-to-end checks](/overview/support) for the differences between the 0.5.0 release and the development compiler.
+Explore [Vela 0.6.0 in practice](/overview/release-06) and the [end-to-end checks](/overview/support). The portable targets remain experimental.
 :::

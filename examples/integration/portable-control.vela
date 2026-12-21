@@ -1,0 +1,56 @@
+public record Line {
+    quantity: Int;
+    price: Double;
+}
+
+public fn active(line: Line, minimum: Double) -> Bool {
+    return line.quantity > 0 && line.price >= minimum;
+}
+
+public fn subtotal(n: Int) -> Int {
+    var i = 0;
+    var sum = 0;
+    while i < n {
+        i = i + 1;
+        if i == 4 { continue; }
+        if i > 100 { break; }
+        sum = sum + i;
+    }
+    return sum;
+}
+
+public fn valid(a: Int, b: Int) -> Bool {
+    return b != 0 && a / b > 1;
+}
+
+public fn remainder(a: Int, b: Int) -> Int {
+    return a % b;
+}
+
+public fn scale(x: Double, y: Double) -> Double {
+    return x * y;
+}
+
+public fn ratio(x: Float, y: Float) -> Float {
+    return x / y;
+}
+
+public fn mask(x: UInt, bits: Int) -> UInt {
+    return x >> bits;
+}
+
+public fn twice(x: Long) -> Long {
+    return x + x;
+}
+
+fn main() -> Int {
+    assert active(Line(2, 19.50), 10.0);
+    assert !valid(1, 0);
+    assert subtotal(5) == 11;
+    assert twice(8L) == 16L;
+    assert mask(128U, 2) == 32U;
+    if scale(4.5, 2.0) == 9.0 {
+        return 0;
+    }
+    return 1;
+}

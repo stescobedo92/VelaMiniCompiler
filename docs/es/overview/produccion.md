@@ -14,8 +14,8 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 
 | Componente | Comprobación realizada | Límite del resultado |
 | --- | --- | --- |
-| Suite de la solución | 1 201 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
-| Ejemplos | Ocho pruebas de desarrollo y cinco del workspace. PostgreSQL se prueba aparte. | [Reproducir los ejemplos](./development) con el compilador de la misma revisión. |
+| Suite de la solución | 1 231 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
+| Ejemplos | Diez pruebas de integración y cinco del workspace. PostgreSQL se prueba aparte. | [Reproducir los ejemplos](./development) con el compilador de la misma revisión. |
 | Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y siete adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
 | Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
 | Inventario | Dos pruebas, incluida la reserva del último artículo y el rechazo de cantidades inválidas. Publicación Native AOT en Windows x64 y ejecución con salida `7`. | Un ejecutable de consola de este ejemplo. |
@@ -25,6 +25,7 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 | Editor | Definiciones, referencias y renombrado entre archivos con cambios sin guardar | Los símbolos homónimos de otros módulos conservan su nombre en la prueba. |
 | Autorización | Controlador compilado en Vela con JWT. Sin token devolvió 401, con rol de lectura 403 y con rol de administración 200. | Emisor y claves temporales en la máquina de prueba. |
 | PostgreSQL | [Prueba de integración en PostgreSQL 17.12](./support#transactions) con tablas temporales, parámetros tipados, varias filas, reversión, confirmación y migraciones inversas | Una conexión local. Quedan por comprobar el pool, la conmutación por error y las cargas concurrentes. |
+| [Vela 0.6.0](./release-06) | YAML nativo, SQL verificado, C17, C++17, Chrome, Node y WASI Preview 1 | Seis tipos escalares y entradas de registros planos en la ruta portable. |
 
 ### Cómo interpretar el 100 %
 
@@ -70,7 +71,7 @@ El proyecto genera `coverage/coverage.json`. Para verificar los paquetes de inst
 | `framework-dependent` | Carpeta publicada y runtime compatible en el destino | API del ejemplo, GUI y otros proyectos con adaptadores |
 | `single-file` | Ejecutable autocontenido y archivos externos de la aplicación | Si necesitas agrupar el runtime en un archivo. Conserva aparte migraciones, configuración y datos. |
 
-Al solicitar Native AOT en una aplicación con GUI, gRPC, PostgreSQL, DuckDB, YAML o NuGet, el publicador de Vela selecciona el modo dependiente del framework. La CLI de desarrollo muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/es/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+Al solicitar Native AOT en una aplicación con GUI, gRPC, PostgreSQL, DuckDB o NuGet, el publicador de Vela selecciona el modo dependiente del framework. La CLI muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/es/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Antes de exponer una API
 

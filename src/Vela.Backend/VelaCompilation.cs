@@ -20,6 +20,12 @@ public sealed record VelaCompilation(
 {
     public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
 
+    /// <summary>The validated SDK lock input for the requested target, if the project opted in.</summary>
+    public string? NuGetLock { get; init; }
+
+    /// <summary>Only an explicit nuget-lock command can regenerate a dependency graph.</summary>
+    internal bool GenerateNuGetLock { get; init; }
+
     public bool RequiresDuckDb { get; init; }
 
     public bool RequiresYaml { get; init; }
@@ -27,7 +33,7 @@ public sealed record VelaCompilation(
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
     /// <summary>Gets whether publish should avoid Native AOT for adapter-heavy hosts.</summary>
-    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresGrpc || RequiresPostgres || RequiresDuckDb || RequiresYaml || NuGet.Count != 0;
+    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresGrpc || RequiresPostgres || RequiresDuckDb || NuGet.Count != 0;
 
     /// <summary>Returns the packaging mode actually used by the publisher.</summary>
     public ExecutableMode ResolvePublishMode(ExecutableMode requested) =>

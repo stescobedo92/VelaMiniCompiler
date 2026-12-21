@@ -5,7 +5,7 @@ description: "Changes since Vela 0.5.0, implementation limits and acceptance cri
 
 # Compiler roadmap
 
-Track changes from [v0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.5.0) to [master](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...master). Version numbers below are planning targets. Release dates, compatibility and installer versions remain open.
+See the [0.6.0 walkthrough](./release-06) and the [changes since 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...v0.6.0). Rows below group related work. Milestone numbers are planning targets.
 
 ## Changes available in development {#cambios-disponibles-en-el-codigo-de-desarrollo}
 
@@ -14,13 +14,13 @@ The [development examples](./development) run from the checkout. ✅ indicates a
 | Feature | Verified behavior | Current limit |
 | --- | --- | --- |
 | Visibility | ✅ [Types, fields, methods and modules](./development#projects) | 🟡 Type and constant names remain unique across a compilation. |
-| Incremental compilation | ✅ Syntax caching and transitive invalidation of simple functions | 🟡 Some changes trigger full analysis. |
+| Incremental compilation | ✅ [External path dependencies and transitive invalidation](./release-06#build) | 🟡 Global declarations may require full analysis. |
 | Editor | ✅ Definition, references and cross-file rename within a package | 🟡 Further refactoring and external dependencies need wider coverage. |
 | JSON | ✅ [Nested lists and records](./development#data) with validation and OpenAPI schemas | 🟡 Cycles, optional fields and generic records remain unsupported. |
-| SQL | ✅ Record parameters, single and multiple rows, filters, transactions and reversible migrations | 🟡 SQL text and the actual schema are checked at runtime. |
-| Native AOT | ✅ [SQLite and the HTTP API on Windows x64](./development#aot) | 🟡 Other adapters such as gRPC and PostgreSQL still need the runtime. |
-| C and C++ | ✅ [C header, native object and C++ caller](./development#portable) | 🟡 The new portable ABI exchanges 32-bit integers. |
-| WebAssembly | ✅ Import-free module with 1,000 results and two overflow traps verified in Node.js | 🟡 The portable target remains experimental. |
+| SQL | ✅ [Schema-checked SQL, joins, aggregation and migration rollback](./release-06#sql) | 🟡 The declared schema can drift from the real database. |
+| Native AOT | ✅ [HTTP, SQLite](./development#aot) and [YAML](./release-06#data) | 🟡 GUI, gRPC, PostgreSQL, DuckDB and NuGet still require a runtime. |
+| C and C++ | ✅ [C17 and C++17 calling six scalar types and flat record wrappers](./release-06#portable) | 🟡 No shared heap ownership in the portable ABI. |
+| WebAssembly | ✅ [1,000 inputs in Chrome and Node, WASI Preview 1 command](./release-06#wasm) | 🟡 Experimental allocation-free subset. |
 
 ## Current limits {#limites-de-las-nuevas-interfaces}
 
@@ -30,15 +30,15 @@ The tests cover specific cases listed in the [production report](./produccion). 
 
 | Target | Available implementation | Remaining acceptance criteria |
 | --- | --- | --- |
-| 0.6 · Projects | ✅ [Modules, members, editor and cache](./development#projects) | ⬜ Type namespaces, external dependencies and measurements on large repositories. |
+| 0.6 · Projects | ✅ [Dependency watching, invalidation and a 513-function benchmark](./release-06#build) | ⬜ Type namespaces and persistent per-declaration caching. |
 | 0.7 · Web | ✅ [Controllers, sync and async filters, async routes, JWT, roles, CORS, throttling, TLS and WebSockets](./development#web) | ⬜ Resource policies, key rotation, sustained load and cancellation tests. |
-| 0.8 · Data | ✅ [SQLite, PostgreSQL and DuckDB](./development#data), typed queries and equality filters. Reversible SQLite and PostgreSQL migrations. | ⬜ Schema-aware SQL checking, joins and ranges in the builder, async I/O and concurrent recovery. |
-| 0.9 · Architecture | ✅ [Typed HIR, MIR and constant folding](./development#portable) for integers | ⬜ Separate semantics from emission for all constructs and compare both backends. |
-| 1.0 · Stability | ✅ Portable subset grammar, compatibility tests, audit, [profiling and benchmarks](./development#metrics) | ⬜ Complete specification, version compatibility matrix, per-function profiles and CI performance thresholds. |
-| 1.1 · Interoperability | ✅ [Exact NuGet references](./development#nuget), static calls and object files for C/C++ | ⬜ Lock transitive dependencies and expand signatures, structures and ownership rules for FFI. |
-| 1.2 · Language | ✅ [UUID, dates, bytes, SIMD, streams, XML and regex](./development#language), record methods and flat YAML | ⬜ Broader formats, vector operations and asynchronous streams. |
-| 1.3 · Targets | ✅ [Integer WebAssembly](./development#portable) and [Native AOT with HTTP and SQLite](./development#aot) | ⬜ Browser, WASI, adapter and platform validation before declaring stability. |
-| 2.0 · Systems | ✅ Integer LLVM backend and [ownership evaluation](./development#ownership) with a closed-resource warning | ⬜ Control flow, memory, borrowing and lifetime checks across functions. |
+| 0.8 · Data | ✅ [Three providers, schema checks, ranges, joins, grouping, async calls and atomic batches](./release-06#sql) | ⬜ Live schema comparison, dialect-specific grammar and distributed failover. |
+| 0.9 · Architecture | ✅ [Separate portable type analysis, HIR, control-flow MIR, constant folding and LLVM](./release-06#portable) | ⬜ Share the semantic layer with the full managed backend. |
+| 1.0 · Stability | ✅ [76 historical examples](./release-06#verify), dependency audit, [function profiles and an allocation budget](./release-06#build) | ⬜ Full normative language specification, binary compatibility and long-running performance baselines. |
+| 1.1 · Interoperability | ✅ [Transitive NuGet locks](./release-06#lock), static calls and [C/C++ records](./release-06#portable) | ⬜ Callbacks, nested structures and cross-runtime ownership. |
+| 1.2 · Language | ✅ [UUID, dates, bytes, XML, YAML, regex, SIMD and async streams](./release-06#data), record methods | ⬜ Document formats remain bounded. General typed YAML deserialization is open. |
+| 1.3 · Targets | ✅ [Browser WebAssembly and WASI](./release-06#wasm), native HTTP, SQLite and YAML | ⬜ More browsers, adapters, platforms and stable ABI commitments. |
+| 2.0 · Systems | ✅ [Checked LLVM control flow](./release-06#portable) and [stream lifetime checks through wrappers](./release-06#resources) | ⬜ Full-language LLVM, a memory model and verified moves, borrows and lifetimes. |
 
 ## Follow development {#donde-seguir-los-cambios}
 See the [changelog](/release/changelog), [CI results](https://github.com/stescobedo92/VelaMiniCompiler/actions/workflows/ci.yml) and [release examples](/examples/). The site imports runnable project files at build time. Changes to those samples trigger a GitHub Pages rebuild.

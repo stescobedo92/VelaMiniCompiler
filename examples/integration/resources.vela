@@ -1,0 +1,19 @@
+include vela.core.stream as io;
+include vela.core.bytes as bytes;
+
+fn release(file: ByteStream) -> Void {
+    io.close(file);
+}
+
+fn read_then_release(file: ByteStream) -> Bytes {
+    defer release(file);
+    io.rewind(file);
+    return io.read(file, 32);
+}
+
+fn main() -> Void {
+    let file = io.memory();
+    io.write(file, bytes.encode("Vela"));
+    let result = read_then_release(file);
+    assert bytes.decode(result).value == "Vela";
+}

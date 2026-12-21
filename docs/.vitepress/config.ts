@@ -13,6 +13,7 @@ const sections: Section[] = [
   ['Overview', 'Panorama general', [
     ['/overview/', 'Scope and support', 'Alcance y soporte'],
     ['/overview/support', 'End-to-end checks', 'Pruebas de extremo a extremo'],
+    ['/overview/release-06', 'Vela 0.6.0 in practice', 'Vela 0.6.0 en la práctica'],
     ['/overview/development', 'Development examples', 'Ejemplos de desarrollo'],
     ['/overview/produccion', 'Production readiness', 'Preparación para producción'],
     ['/overview/modulos', 'Projects and modules', 'Proyectos y módulos'],

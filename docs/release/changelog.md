@@ -5,6 +5,10 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.6.0
+
+[Run the examples](../overview/release-06) for checked SQL, atomic migration batches, asynchronous streams, profiling, NuGet locks and the LLVM, C/C++, WebAssembly and WASI targets. The [Tasks API](../overview/tareas) demonstrates HTTP, dependency injection, SQLite and Swagger. Check the [migration and deployment limits](../overview/evolucion) before upgrading.
+
 ## 0.5.0
 
 - `OrderedMap`, `MultiMap`, `LruCache`, `Trie`, and `UnionFind`

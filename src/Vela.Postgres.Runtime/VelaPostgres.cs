@@ -103,6 +103,35 @@ public sealed class VelaPostgresDatabase : IDisposable
         return map(reader);
     }
 
+    /// <summary>Read rows asynchronously with the provider token and a scoped cursor.</summary>
+    public async Task<T> ReadRowsAsync<T>(string sql, IEnumerable<object> parameters,
+        Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> map, CancellationToken cancellation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        ArgumentNullException.ThrowIfNull(map);
+        cancellation.ThrowIfCancellationRequested();
+        await using var command = GetOpenConnection().CreateCommand();
+        command.Transaction = _transaction;
+        command.CommandText = sql;
+        Bind(command, parameters);
+        await using var reader = await command.ExecuteReaderAsync(cancellation).ConfigureAwait(false);
+        return await map(reader, cancellation).ConfigureAwait(false);
+    }
+
+    /// <summary>Use the provider's parameterized asynchronous command API.</summary>
+    public async Task<int> ExecuteTypedAsync(string sql, IEnumerable<object> parameters, CancellationToken cancellation)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        cancellation.ThrowIfCancellationRequested();
+        await using var command = GetOpenConnection().CreateCommand();
+        command.Transaction = _transaction;
+        command.CommandText = sql;
+        Bind(command, parameters);
+        return await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false);
+    }
+
     /// <summary>Executes a command with the original scalar parameter types.</summary>
     public int ExecuteTyped(string sql, IEnumerable<object> parameters)
     {
@@ -134,7 +163,7 @@ public sealed class VelaPostgresDatabase : IDisposable
             throw new InvalidOperationException("Apply migrations outside a transaction.");
         }
 
-        VelaDbMigrations.Apply(connection, migrationsDirectory);
+        VelaMigrationJournal.Run(connection, migrationsDirectory, revert: false, postgres: true);
     }
 
     /// <summary>Reverts the latest applied migration using its paired .down.sql file.</summary>
@@ -145,7 +174,7 @@ public sealed class VelaPostgresDatabase : IDisposable
             throw new InvalidOperationException("Revert migrations outside a transaction.");
         }
 
-        return VelaDbMigrations.Revert(GetOpenConnection(), directory);
+        return VelaMigrationJournal.Run(GetOpenConnection(), directory, revert: true, postgres: true);
     }
 
     /// <summary>Closes the database connection.</summary>
@@ -208,130 +237,6 @@ public static class VelaPostgres
     {
         ArgumentNullException.ThrowIfNull(database);
         database.Close();
-    }
-}
-
-internal static class VelaDbMigrations
-{
-    internal const string TableName = "_vela_migrations";
-
-    internal static IReadOnlyList<string> ListMigrationFiles(string migrationsDirectory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(migrationsDirectory);
-        if (!Directory.Exists(migrationsDirectory))
-        {
-            throw new DirectoryNotFoundException($"Migration directory not found: {migrationsDirectory}");
-        }
-
-        return Directory.GetFiles(migrationsDirectory, "*.sql", SearchOption.TopDirectoryOnly)
-            .Select(Path.GetFileName)
-            .Where(static name => name is not null)
-            .Cast<string>()
-            .Where(static name => !name.EndsWith(".down.sql", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(static name => name, StringComparer.Ordinal)
-            .ToArray();
-    }
-
-    internal static bool Revert(NpgsqlConnection connection, string directory)
-    {
-        var files = ListMigrationFiles(directory);
-        EnsureTable(connection);
-        var latest = LoadApplied(connection).Max(StringComparer.Ordinal);
-        if (latest is null)
-        {
-            return false;
-        }
-
-        if (!files.Contains(latest, StringComparer.Ordinal))
-        {
-            throw new VelaIoException("The latest applied migration is missing from the migration directory.");
-        }
-
-        var sql = File.ReadAllText(Path.Combine(directory, Path.ChangeExtension(latest, "down.sql")));
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-        command.CommandText = $"DELETE FROM {TableName} WHERE name = @name;";
-        command.Parameters.AddWithValue("name", latest);
-        if (command.ExecuteNonQuery() != 1)
-        {
-            throw new VelaIoException("Migration history changed during rollback.");
-        }
-
-        transaction.Commit();
-        return true;
-    }
-
-    internal static void Apply(NpgsqlConnection connection, string migrationsDirectory)
-    {
-        EnsureTable(connection);
-        var applied = LoadApplied(connection);
-        foreach (var fileName in ListMigrationFiles(migrationsDirectory))
-        {
-            if (applied.Contains(fileName))
-            {
-                continue;
-            }
-
-            var sql = File.ReadAllText(Path.Combine(migrationsDirectory, fileName));
-            using var transaction = connection.BeginTransaction();
-            try
-            {
-                using (var command = connection.CreateCommand())
-                {
-                    command.Transaction = transaction;
-                    command.CommandText = sql;
-                    command.ExecuteNonQuery();
-                }
-
-                using (var record = connection.CreateCommand())
-                {
-                    record.Transaction = transaction;
-                    record.CommandText =
-                        $"INSERT INTO {TableName} (name, applied_at) VALUES (@name, @applied_at);";
-                    record.Parameters.AddWithValue("name", fileName);
-                    record.Parameters.AddWithValue("applied_at", DateTimeOffset.UtcNow);
-                    record.ExecuteNonQuery();
-                }
-
-                transaction.Commit();
-            }
-            catch
-            {
-                transaction.Rollback();
-                throw;
-            }
-        }
-    }
-
-    private static void EnsureTable(NpgsqlConnection connection)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText =
-            $"""
-             CREATE TABLE IF NOT EXISTS {TableName} (
-                 name TEXT PRIMARY KEY NOT NULL,
-                 applied_at TIMESTAMPTZ NOT NULL
-             );
-             """;
-        command.ExecuteNonQuery();
-    }
-
-    private static HashSet<string> LoadApplied(NpgsqlConnection connection)
-    {
-        var applied = new HashSet<string>(StringComparer.Ordinal);
-        using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT name FROM {TableName};";
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            applied.Add(reader.GetString(0));
-        }
-
-        return applied;
     }
 }
 

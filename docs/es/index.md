@@ -78,5 +78,5 @@ vela run .
 Los [tutoriales](/es/examples/) van desde un saludo hasta colecciones avanzadas, SQLite, rutas REST con Swagger, inyección de dependencias, procesos concurrentes, publicación de paquetes, ventanas, llamadas desde C y depuración.
 
 ::: info Estado del proyecto
-Vela es experimental. Consulta el [estado de soporte y las pruebas reproducibles](/es/overview/support) para distinguir la versión publicada de los cambios de desarrollo.
+Explora [Vela 0.6.0 en la práctica](/es/overview/release-06) y las [pruebas reproducibles](/es/overview/support). Los destinos portables siguen siendo experimentales.
 :::

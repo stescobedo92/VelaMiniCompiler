@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-20
+
+[English walkthrough](https://stescobedo92.github.io/VelaMiniCompiler/overview/release-06) · [Guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/release-06)
+
+### Projects and tools
+
+- Multi-file packages, workspaces, visibility, cross-file editor navigation and rename. Watch follows external path dependencies and invalidates callers transitively.
+- `vela doctor`, `--version`, `test --watch`, `publish`, per-function `profile` and allocation budgets with `bench --check`.
+- Source compatibility checks for 76 historical examples. NuGet dependency audit, exact package versions and opt-in SDK graph locks for development and publish targets.
+
+### Services and data
+
+- HTTP controllers, synchronous and asynchronous middleware, JWT roles, CORS, throttling, TLS, WebSockets, nested JSON, OpenAPI contracts and readable live Swagger responses.
+- Checked SQL with `@table` records and diagnostic `VEL3047`, typed parameters, multiple rows, joins, ranges, grouping and asynchronous operations for SQLite, PostgreSQL and DuckDB.
+- Migration changes and journal updates now commit in one batch. A failed batch rolls back all pending scripts. Keep transaction control outside migration files.
+- UUIDs, dates, immutable byte views, hexadecimal conversion, asynchronous streams, SIMD dot products, record methods, XML attributes, nested YAML paths and bounded regular expressions.
+
+### Targets and limits
+
+- Native AOT for the tested HTTP, SQLite and YAML examples. Use the complete archive or installer for runtime projects. GUI, gRPC, PostgreSQL, DuckDB and NuGet applications still use framework-dependent publishing when requesting AOT.
+- Experimental independent typed HIR, control-flow MIR and checked LLVM emission for six scalar types and flat record arguments. C17 and C++17 callers, browser WebAssembly and WASI Preview 1 examples. Single-file `build --target wasm32` and `--target wasi` select Clang by default. Explicit .NET runtime identifiers retain the SDK path.
+- Stream warnings now follow aliases, conditional closure and direct closing helpers. General lifetime verification and full-language LLVM support remain open.
+
 ## 0.5.0 — 2026-12-20
 
 This release merges the 0.4.0 hardening line (kept below for reference) with

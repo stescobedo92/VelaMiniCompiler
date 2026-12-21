@@ -1,6 +1,9 @@
 include vela.core.yaml as yaml;
 include vela.core.duckdb as db;
 
+include vela.concurrent as concurrent;
+
+@table("sales")
 record Sale {
     id: Int;
     name: Text;
@@ -11,13 +14,17 @@ record Key {
 }
 
 @test
-fn local_analytics() -> Void {
+async fn local_analytics() -> Void {
     let config = "name: Café\nactive: yes";
     assert !yaml.get("key: a\nkey: b", "key").has_value;
     assert !yaml.get("key: [a,b]", "key").has_value;
     let name = yaml.get(config, "name").value;
     let database = db.open(":memory:");
     defer db.close(database);
+    db.migrate(database, "migrations");
+    db.migrate(database, "migrations");
+    assert db.revert(database, "migrations");
+    assert !db.revert(database, "migrations");
     db.execute(database, "CREATE TABLE sales(id INTEGER PRIMARY KEY, name VARCHAR)");
     db.begin(database);
     db.execute_typed(database, "INSERT INTO sales VALUES ($1, $2)", Sale(1, name));
@@ -26,6 +33,8 @@ fn local_analytics() -> Void {
     db.begin(database);
     db.execute_typed(database, "INSERT INTO sales VALUES ($1, $2)", Sale(2, name));
     db.commit(database);
+    let page = await db.query_checked_async<Sale>(database, "SELECT id, name FROM sales WHERE id = $1", Key(2), concurrent.create());
+    assert page[0].name == "Café";
     let sale = db.query_one<Sale>(database, "SELECT id, name FROM sales WHERE id = $1", Key(2));
     assert sale.value.name == "Café";
 }

@@ -127,6 +127,11 @@ public sealed class VelaBuildService
 
         VelaBuildCache.InvalidateStamp(stampPath);
         ResetDirectory(layout.PublishDirectory);
+        if (compilation.NuGetLock is not null)
+        {
+            arguments.Add("-p:RestoreForce=true");
+        }
+
         var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken);
         if (process.ExitCode != 0)
         {
@@ -185,10 +190,15 @@ public sealed class VelaBuildService
             }
 
             VelaBuildCache.InvalidateStamp(stampPath);
-            var process = await RunDotnetAsync(
-                ["build", layout.ProjectPath, "--configuration", "Release", "--output", outputDirectory, "--nologo", "--verbosity", "quiet"],
-                layout.SourceDirectory,
-                cancellationToken);
+            var arguments = new List<string> { "build", layout.ProjectPath, "--configuration", "Release",
+                "--output", outputDirectory, "--nologo", "--verbosity", "quiet" };
+            if (compilation.NuGetLock is not null)
+            {
+                // A changed lock invalidates Vela's stamp but can still hit NuGet's project-only no-op cache.
+                arguments.Add("-p:RestoreForce=true");
+            }
+
+            var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken);
             if (process.ExitCode != 0 || !File.Exists(entryAssembly))
             {
                 workspace.Dispose();
@@ -319,6 +329,46 @@ public sealed class VelaBuildService
         return new VelaLibraryBuildResult(build, manifest);
     }
 
+    /// <summary>Resolve the generated app in isolation and commit a new lock only after successful restore.</summary>
+    public async Task<ProcessResult> LockNuGetAsync(VelaCompilation compilation, string destination,
+        string? runtimeIdentifier, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(compilation);
+        var folder = Directory.CreateTempSubdirectory("vela-restore-");
+        try
+        {
+            var project = WriteSourceProject(compilation with { GenerateNuGetLock = true, NuGetLock = null },
+                new BuildOptions("VelaLock", folder.FullName, Mode: ExecutableMode.FrameworkDependent));
+            var args = new List<string> { "restore", project.ProjectPath, "--force-evaluate", "--verbosity", "quiet" };
+            if (runtimeIdentifier is not null)
+            {
+                args.AddRange(["--runtime", runtimeIdentifier]);
+            }
+
+            var result = await RunDotnetAsync(args, project.SourceDirectory, cancellationToken);
+            if (result.ExitCode == 0)
+            {
+                var source = Path.Combine(project.SourceDirectory, "vela.nuget.lock.json");
+                var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.Copy(source, temporary);
+                    File.Move(temporary, destination, overwrite: true);
+                }
+                finally
+                {
+                    File.Delete(temporary);
+                }
+            }
+
+            return result;
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     public GeneratedProject WriteSourceProject(VelaCompilation compilation, BuildOptions options)
     {
         ArgumentNullException.ThrowIfNull(compilation);
@@ -346,6 +396,8 @@ public sealed class VelaBuildService
         var inputs = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["source"] = WriteIfChanged(sourcePath, compilation.GeneratedSource, previousInputs.GetValueOrDefault("source")),
+            ["nuget"] = compilation.NuGetLock is null ? string.Empty
+                : WriteIfChanged(Path.Combine(sourceDirectory, "vela.nuget.lock.json"), compilation.NuGetLock, null),
             ["project"] = WriteIfChanged(projectPath, projectFile, previousInputs.GetValueOrDefault("project")),
             ["global"] = globalJson.Length == 0
                 ? string.Empty
@@ -356,6 +408,8 @@ public sealed class VelaBuildService
         var fingerprint = VelaBuildCache.Key(
             inputs["source"],
             inputs["project"],
+            inputs["nuget"],
+            "isolated-sdk-artifacts-v1",
             inputs["global"],
             VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation)));
         return new GeneratedProject(sourceDirectory, sourcePath, projectPath, publishDirectory, applicationName, fingerprint);
@@ -622,6 +676,16 @@ public sealed class VelaBuildService
                         return $"                       <PackageReference Include=\"{id}\" Version=\"{version}\" />";
                     }))
             : string.Empty;
+
+        if (compilation.GenerateNuGetLock || compilation.NuGetLock is not null)
+        {
+            extraProperties.Add("<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>");
+            extraProperties.Add("<NuGetLockFilePath>$(MSBuildProjectDirectory)/vela.nuget.lock.json</NuGetLockFilePath>");
+            if (!compilation.GenerateNuGetLock)
+            {
+                extraProperties.Add("<RestoreLockedMode>true</RestoreLockedMode>");
+            }
+        }
 
         var managedReferences = string.Join(Environment.NewLine, compilation.NuGet.Select((item, i) =>
             $"                       <PackageReference Include=\"{item.Id}\" Version=\"[{item.Version}]\" Aliases=\"VelaPackage{i}\" ExcludeAssets=\"analyzers;build;buildTransitive;buildMultitargeting;contentFiles\" />"));
@@ -907,7 +971,7 @@ public sealed class VelaBuildService
         }
     }
 
-    private static async Task<ProcessResult> RunDotnetAsync(IReadOnlyList<string> arguments, string workingDirectory, CancellationToken cancellationToken)
+    private static async Task<ProcessResult> RunDotnetAsync(List<string> arguments, string workingDirectory, CancellationToken cancellationToken)
     {
         using var process = new Process
         {
@@ -922,9 +986,14 @@ public sealed class VelaBuildService
             }
         };
 
-        foreach (var argument in arguments)
+        // All SDK stages must isolate adapter bin/obj trees. An installed SDK may be read-only
+        // and multiple unrelated Vela applications can build at the same time.
+        process.StartInfo.ArgumentList.Add(arguments[0]);
+        process.StartInfo.ArgumentList.Add("--artifacts-path");
+        process.StartInfo.ArgumentList.Add(Path.GetFullPath(Path.Combine(workingDirectory, "..", "artifacts")));
+        for (var i = 1; i < arguments.Count; i++)
         {
-            process.StartInfo.ArgumentList.Add(argument);
+            process.StartInfo.ArgumentList.Add(arguments[i]);
         }
 
         if (!process.Start())

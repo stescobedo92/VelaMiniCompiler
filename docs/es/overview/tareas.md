@@ -8,7 +8,7 @@ lang: es-MX
 
 Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
 
-::: info Requiere la CLI de desarrollo
+::: info Usa Vela 0.6.0
 Sigue [Preparar la CLI](./modulos#preparar-la-cli) para obtener `$vela`. Los comandos de esta página parten de la raíz del repositorio. Para la API HTTP de Vela 0.5.0 consulta la [guía REST](/es/guides/rest) y la [guía Swagger](/es/guides/swagger).
 :::
 
