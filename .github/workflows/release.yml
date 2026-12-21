@@ -245,7 +245,7 @@ jobs:
         with:
           name: release-windows-x64
           if-no-files-found: error
-          path: ${{ env.DIST }}\*
+          path: .release/dist/vela-${{ env.VERSION }}-win-x64*
 
   macos:
     name: macOS ${{ matrix.architecture }}
@@ -405,7 +405,7 @@ jobs:
         shell: bash
         run: |
           cd release
-          sha256sum * > SHA256SUMS
+          sha256sum -- * > SHA256SUMS
 
       - name: Create GitHub Release
         shell: bash

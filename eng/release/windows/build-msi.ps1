@@ -45,6 +45,7 @@ if ($LASTEXITCODE -ne 0) { throw "candle.exe failed for the product source with 
 if ($LASTEXITCODE -ne 0) { throw "candle.exe failed with exit code $LASTEXITCODE." }
 
 $adapters = @()
+$fragments = @()
 foreach ($name in 'ui', 'http', 'grpc', 'sqlite', 'postgres', 'duckdb', 'yaml') {
     $directory = Join-Path $sourceDirectory "$name-runtime"
     $fragment = Join-Path $outputPath "vela-$name.wxs"
@@ -54,10 +55,13 @@ foreach ($name in 'ui', 'http', 'grpc', 'sqlite', 'postgres', 'duckdb', 'yaml') 
     & $candle '-nologo' '-arch' 'x64' "-dAdapterDir=$directory" '-out' $object $fragment
     if ($LASTEXITCODE -ne 0) { throw "candle.exe failed for $name." }
     $adapters += $object
+    $fragments += $fragment
 }
 
 & $light '-nologo' '-ext' 'WixUtilExtension' '-out' $msiPath $wixObject $runtimeWixObject @adapters
 if ($LASTEXITCODE -ne 0) { throw "light.exe failed with exit code $LASTEXITCODE." }
 
-Remove-Item -LiteralPath $wixObject, $runtimeWixObject, $runtimeWixSource -Force
+# Only the installer and versioned debugging symbols belong in the distribution.
+$intermediateFiles = @($wixObject, $runtimeWixObject, $runtimeWixSource) + $adapters + $fragments
+Remove-Item -LiteralPath $intermediateFiles -Force
 Write-Output $msiPath

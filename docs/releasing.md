@@ -1,6 +1,6 @@
 # Releasing and installing Vela
 
-Current release line: see root `VERSION` (0.5.0).
+Read the current release number from the root `VERSION` file.
 
 The repository includes four GitHub Actions workflows:
 
@@ -13,7 +13,7 @@ The repository includes four GitHub Actions workflows:
 - `Package smoke tests` builds and exercises unsigned installers on every
   supported platform.
 - `Release compiler` produces Native AOT compiler binaries and installation
-  artifacts when a version tag such as `v0.5.0` is pushed. The tag must match
+  artifacts when a version tag such as `v0.6.0` is pushed. The tag must match
   the `VERSION` file. Manual `workflow_dispatch` can omit the version input to
   read `VERSION`.
 
@@ -28,8 +28,31 @@ pwsh -File .\eng\release\tag-version.ps1 -Push
 ```
 
 4. Confirm the `Release compiler` workflow published GitHub Release assets
-   (including staged `http-runtime/` and `grpc-runtime/`).
-5. Confirm the `Documentation` workflow redeployed the Pages portal.
+   with the core runtime and all seven adapters. Confirm that the installer
+   build kept `.wxs` and `.wixobj` files out of the distribution.
+5. Confirm the `Deploy docs` workflow redeployed the Pages portal.
+6. Download the assets into an empty directory. Check every file against
+   `SHA256SUMS` and verify the standalone binaries against the tagged source.
+   For example, on a host with GitHub CLI and GNU coreutils, run these commands
+   from the tagged checkout.
+
+```bash
+tag="v$(tr -d '[:space:]' < VERSION)"
+sha="$(git rev-list -n 1 "$tag")"
+repo="stescobedo92/VelaMiniCompiler"
+out="$(mktemp -d)"
+gh release download "$tag" --repo "$repo" --dir "$out"
+(
+  set -e
+  cd "$out"
+  sha256sum --check SHA256SUMS
+  for platform in win-x64.exe linux-x64 macos-arm64 macos-x64; do
+    gh attestation verify "vela-${tag#v}-$platform" --repo "$repo" \
+      --source-ref "refs/tags/$tag" --source-digest "$sha" \
+      --signer-workflow "$repo/.github/workflows/release.yml"
+  done
+)
+```
 
 A tag-triggered release always publishes the generated artifacts. It signs them
 when every platform credential is available; otherwise the workflow emits an

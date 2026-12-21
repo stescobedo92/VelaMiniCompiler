@@ -56,6 +56,9 @@ jobs:
           .\eng\release\windows\build-msi.ps1 -Version $env:VERSION -PublishDirectory .release\publish -OutputDirectory .release\dist
           .\eng\release\windows\build-bundle.ps1 -Version $env:VERSION -MsiPath ".release\dist\vela-$env:VERSION-win-x64.msi" -OutputDirectory .release\dist
           Compress-Archive -Path .release\publish\* -DestinationPath ".release\dist\vela-$env:VERSION-win-x64.zip"
+          $unexpected = Get-ChildItem -LiteralPath .release\dist -File |
+            Where-Object { $_.Extension -in '.wxs', '.wixobj' }
+          if ($unexpected) { throw "WiX build files in distribution: $($unexpected.Name -join ', ')" }
 
       - name: Extract MSI and run installed-layout compiler
         shell: pwsh
