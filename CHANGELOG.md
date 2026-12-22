@@ -4,6 +4,9 @@
 
 - Types and constants belong to their module, so two modules can declare the same name. Write `alias.Type`, `alias.CONSTANT` or `alias.Enum.Variant` to choose one. An unqualified name exported by two imports reports `VEL3050`. Go to definition and rename in the language server tell them apart. See the [orders example](examples/packages/orders).
 - A type can reuse the name of a built-in type, such as `Date`, inside its own module. It previously failed while building the generated C#.
+- The compiler reuses the generated code of functions and methods whose own text and dependencies did not change. Editing a type, a constant or an import no longer discards everything else. Packages with at least 128 K characters of source store this code between commands, and `vela clean` removes it. `vela check` on 10,001 functions went from 729 ms to 255 ms, or 481 ms without a stored cache.
+- Generated C# names the source file once per declaration. The same 10,001 functions produce 10.5 million characters instead of 16.9 million.
+- `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
 
 ## 0.7.0 — 2026-12-22
 

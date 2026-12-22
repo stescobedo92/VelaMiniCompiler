@@ -73,7 +73,8 @@ Common flags: `--color auto|always|never`, verbosity / `--quiet`.
 the system temp directory's `vela` folder; unchanged files are not rewritten, and
 when the generated code, project, `global.json`, linked runtime sources, and
 published outputs are all unchanged the .NET SDK is not invoked at all.
-`vela clean` deletes that cache. `run` streams output live, forwards standard
+`vela clean` deletes that cache. After version 0.7.0, large packages also keep the
+[generated code of unchanged functions](../overview/development#body-cache) there. `run` streams output live, forwards standard
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 

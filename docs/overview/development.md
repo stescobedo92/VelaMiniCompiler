@@ -27,6 +27,44 @@ Open `examples/packages/stock` with `vela-lsp --stdio`. From the call to `stock.
 
 Watch mode observes external package directories and invalidates transitive callers. [Measure reuse and per-function time](./release-06#build).
 
+## Reuse unchanged function bodies {#body-cache}
+
+::: info After Vela 0.7.0
+This section needs a CLI built from the current source. Version 0.7.0 reuses bodies only while `vela watch` is running.
+:::
+
+The compiler keeps the generated code of each function and method. A body is emitted again when its text, its position, the imports of its file or the interface of something it names changes. An interface is a signature, a type with its fields, an enum or a constant. Changing the body of a function therefore leaves its callers alone, and changing a record affects only the code that can reach that record.
+
+| Edit | Emitted again |
+| --- | --- |
+| The body of `price` | `price`, and anything below it in the file if the number of lines changes |
+| The signature of `price` | `price` and the functions that name it |
+| A field of `Item` | Functions and methods that name `Item`, directly or through another signature or type |
+| An `include` in a file | Every body in that file |
+
+Packages with at least 128 K characters of source, dependencies included, also store this code in the `vela/declarations` folder of the system temp directory. The next `check`, `run`, `build` or `test` starts from it. The following script creates a package with 6,000 functions and checks it twice. The second time should be shorter, and `bench` reports 6,001 reused bodies.
+
+~~~powershell
+$app = New-Item -ItemType Directory large/src -Force
+@"
+[package]
+name = "demo.large"
+version = "0.1.0"
+kind = "application"
+"@ | Set-Content large/vela.toml
+$text = foreach ($i in 1..6000) { "fn item$i(n: Int) -> Int { let m = n + $i; return m * 2; }" }
+$text | Set-Content $app/items.vela
+"fn main() -> Int { print(item6000(1)); return 0; }" | Set-Content $app/main.vela
+
+(Measure-Command { dotnet $vela check large }).TotalMilliseconds
+(Measure-Command { dotnet $vela check large }).TotalMilliseconds
+dotnet $vela bench large
+~~~
+
+In a package with 10,001 functions and 1.3 MB of source, `vela check` took 729 ms before this change, 481 ms with an empty cache and 255 ms with a stored one. These are medians for the Native AOT compiler on one Windows x64 computer. Below the limit, reading the file costs as much as it saves.
+
+`vela clean` removes the stored code. A file that is damaged or was written by another build of the compiler is ignored. Bodies that serialize JSON or YAML or check SQL against a schema are always emitted, because they also change other parts of the program. Coverage, profiling, debugging, `vela ir`, and programs that import `vela.core.stream` or `vela.core.ownership` visit every body.
+
 ## Controllers and request policies {#web}
 
 The test binds to a random loopback port. The synchronous filter returns 403 for item zero and the asynchronous filter rejects item one. Other requests reach the controller. Readiness returns 204. In the separate `main` entry point, provide a random secret of at least 32 UTF-8 bytes through `VELA_JWT_SECRET`. A missing secret stops startup.
