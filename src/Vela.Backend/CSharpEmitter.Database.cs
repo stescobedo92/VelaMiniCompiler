@@ -111,8 +111,8 @@ internal sealed partial class CSharpEmitter
             var access = $"p.{EscapeIdentifier(field.Identifier.Text)}";
             return field.Type switch
             {
-                NamedTypeSyntax { Identifier.Text: "UInt" } => "(long)" + access,
-                NamedTypeSyntax { Identifier.Text: "Bytes" } => access + ".ToArray()",
+                NamedTypeSyntax { Qualifier: null, Identifier.Text: "UInt" } => "(long)" + access,
+                NamedTypeSyntax { Qualifier: null, Identifier.Text: "Bytes" } => access + ".ToArray()",
                 _ => access
             };
         }));
@@ -160,7 +160,7 @@ internal sealed partial class CSharpEmitter
             {
                 var members = record.Syntax.Members.OfType<RecordFieldSyntax>().ToArray();
                 if (members.Length != 0 && members.All(static f => f.Visibility?.Text is not ("private" or "internal") && f.Type is NamedTypeSyntax
-                    { Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or "Text" or "Float" or "Double" or "Decimal" or "Uuid" or "Date" or "Bytes", QuestionToken: null, TypeArguments.Count: 0 }))
+                    { Qualifier: null, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or "Text" or "Float" or "Double" or "Decimal" or "Uuid" or "Date" or "Bytes", QuestionToken: null, TypeArguments.Count: 0 }))
                 {
                     return members;
                 }

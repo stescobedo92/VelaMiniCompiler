@@ -100,7 +100,7 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
                         callback.ParameterTypes.Select(TypeOf).ToArray(), TypeOf(callback.ReturnType)));
                 }
 
-                return p.Type is NamedTypeSyntax { QuestionToken: null, TypeArguments.Count: 0 } named &&
+                return p.Type is NamedTypeSyntax { Qualifier: null, QuestionToken: null, TypeArguments.Count: 0 } named &&
                     _layouts.TryGetValue(named.Identifier.Text, out var layout)
                     ? layout with { Name = id }
                     : new Parameter(id, null, [new Field(id, TypeOf(p.Type))]);
@@ -110,7 +110,7 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
                 throw new NotSupportedException("Portable signature exceeds 4096 scalar inputs.");
             }
 
-            var recordResult = fn.ReturnType is NamedTypeSyntax { QuestionToken: null, TypeArguments.Count: 0 } result
+            var recordResult = fn.ReturnType is NamedTypeSyntax { Qualifier: null, QuestionToken: null, TypeArguments.Count: 0 } result
                 ? _layouts.GetValueOrDefault(result.Identifier.Text) : null;
             var resultType = recordResult is null ? TypeOf(fn.ReturnType) : Scalar.Aggregate;
             if (!_signatures.TryAdd(name, new Signature(name, fn.Visibility?.Text == "public" || name == "main", parameters,
@@ -127,7 +127,7 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
 
     private static Scalar TypeOf(TypeSyntax? syntax)
     {
-        if (syntax is NamedTypeSyntax { TypeArguments.Count: 0, QuestionToken: null } name &&
+        if (syntax is NamedTypeSyntax { Qualifier: null, TypeArguments.Count: 0, QuestionToken: null } name &&
             Enum.TryParse<Scalar>(name.Identifier.Text, out var type) && Enum.IsDefined(type) && type is not (Scalar.Pointer or Scalar.Aggregate))
         {
             return type;
@@ -154,7 +154,7 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
         foreach (var field in _records[name])
         {
             var key = field.Identifier.Text;
-            if (field.Type is NamedTypeSyntax { TypeArguments.Count: 0, QuestionToken: null } type && _records.ContainsKey(type.Identifier.Text))
+            if (field.Type is NamedTypeSyntax { Qualifier: null, TypeArguments.Count: 0, QuestionToken: null } type && _records.ContainsKey(type.Identifier.Text))
             {
                 var nested = Layout(type.Identifier.Text, path);
                 children.Add(nested with { Name = key });
@@ -300,7 +300,7 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
         switch (statement)
         {
             case HirBinding { Mutable: false } recordLocal when RecordType(recordLocal.Initializer) is { } layout:
-                if (recordLocal.Annotation is not null && recordLocal.Annotation is not NamedTypeSyntax { TypeArguments.Count: 0, QuestionToken: null } ||
+                if (recordLocal.Annotation is not null && recordLocal.Annotation is not NamedTypeSyntax { Qualifier: null, TypeArguments.Count: 0, QuestionToken: null } ||
                     recordLocal.Annotation is NamedTypeSyntax named && named.Identifier.Text != layout.Record)
                 {
                     throw new NotSupportedException($"Expected {layout.Record} in record binding.");

@@ -140,8 +140,10 @@ internal sealed class SymbolIndex
 
                 list.Add(symbol);
             }
-            else if (symbol.Scope is null && topLevel.TryAdd(symbol.Name, symbol))
+            else if (symbol.Scope is null && topLevel.TryAdd(symbol.Key, symbol))
             {
+                // Text that has no resolved reference yet can only be looked up by its plain name.
+                _ = topLevel.TryAdd(symbol.Name, symbol);
                 topLevelInOrder.Add(symbol);
             }
         }

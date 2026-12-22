@@ -665,9 +665,11 @@ public sealed class LanguageFeatureTests
         Assert.Contains("(true & false)", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
-    internal static async Task<string[]> RunAsync(string code)
+    internal static Task<string[]> RunAsync(string code) =>
+        RunAsync(VelaCompiler.Compile(new SourceText(code, "feature.vela")));
+
+    internal static async Task<string[]> RunAsync(VelaCompilation compilation)
     {
-        var compilation = VelaCompiler.Compile(new SourceText(code, "feature.vela"));
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
 
         var directory = Path.Combine(Path.GetTempPath(), "vela-backend-tests", Guid.NewGuid().ToString("N"));

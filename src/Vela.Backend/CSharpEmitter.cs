@@ -84,7 +84,7 @@ internal sealed partial class CSharpEmitter
     private readonly Func<TextSpan, TextLocation> _getLocation;
     private ObjectSymbol? _currentObject;
     private string? _currentRecord;
-    private string? CurrentOwner => _currentRecord ?? _currentObject?.Syntax.Identifier.Text;
+    private string? CurrentOwner => _currentRecord ?? _currentObject?.Key;
     private bool _libraryMode;
     private string _libraryPackageName = string.Empty;
     private readonly List<VelaFfiExport> _ffiExports = [];
@@ -139,7 +139,7 @@ internal sealed partial class CSharpEmitter
         _imports = (imports ?? []).ToDictionary(static importItem => importItem.PackageName, StringComparer.Ordinal);
         _sourcePackages = sourcePackages ?? new HashSet<string>(StringComparer.Ordinal);
         _getLocation = getLocation ?? source.GetLocation;
-        _modules = new VelaModuleIndex(_getLocation, getPackage, diagnostics);
+        _modules = new VelaModuleIndex(_getLocation, getPackage, diagnostics, static name => VelaType.IsBuiltIn(name) || RuntimeExceptionRanks.ContainsKey(name));
     }
 
     public string Emit(CompilationUnitSyntax root)
@@ -284,7 +284,7 @@ internal sealed partial class CSharpEmitter
         EmitJsonContext();
         // Resolve actual call targets before propagating loan requirements across functions and modules.
         new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
-        new ValueLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
+        new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
         _semantic?.Freeze();
         return _writer.ToString();
     }
@@ -297,19 +297,19 @@ internal sealed partial class CSharpEmitter
             switch (member)
             {
                 case FunctionDeclarationSyntax function:
-                    AddDeclaration(_functions, _modules.FunctionKey(function.Identifier), new FunctionSymbol(function), function.Identifier.Span, "function");
+                    AddDeclaration(_functions, _modules.FunctionKey(function.Identifier), new FunctionSymbol(function), function.Identifier, "function");
                     break;
                 case RecordDeclarationSyntax record:
-                    AddDeclaration(_records, record.Identifier.Text, new RecordSymbol(record), record.Identifier.Span, "record");
+                    AddType(_records, new RecordSymbol(record, _modules.TypeKey(record.Identifier), _modules.DisplayName(record.Identifier)), record.Identifier, "record");
                     break;
                 case ObjectDeclarationSyntax declaration:
-                    AddDeclaration(_objects, declaration.Identifier.Text, new ObjectSymbol(declaration), declaration.Identifier.Span, declaration.Kind.ToString().ToLowerInvariant());
+                    AddType(_objects, new ObjectSymbol(declaration, _modules.TypeKey(declaration.Identifier), _modules.DisplayName(declaration.Identifier)), declaration.Identifier, declaration.Kind.ToString().ToLowerInvariant());
                     break;
                 case EnumDeclarationSyntax declaration:
-                    AddDeclaration(_enums, declaration.Identifier.Text, new EnumSymbol(declaration), declaration.Identifier.Span, "enum");
+                    AddType(_enums, new EnumSymbol(declaration, _modules.TypeKey(declaration.Identifier), _modules.DisplayName(declaration.Identifier)), declaration.Identifier, "enum");
                     break;
                 case ConstStatementSyntax constant:
-                    AddDeclaration(_constants, constant.Identifier.Text, new ConstantSymbol(constant), constant.Identifier.Span, "constant");
+                    AddDeclaration(_constants, _modules.ConstantKey(constant.Identifier), new ConstantSymbol(constant), constant.Identifier, "constant");
                     break;
             }
         }
@@ -417,11 +417,14 @@ internal sealed partial class CSharpEmitter
     }
 
 
-    private void AddDeclaration<TSymbol>(Dictionary<string, TSymbol> symbols, string name, TSymbol symbol, TextSpan span, string kind)
+    private void AddType<TSymbol>(Dictionary<string, TSymbol> symbols, TSymbol symbol, SyntaxToken identifier, string kind)
+        where TSymbol : TypeSymbol => AddDeclaration(symbols, symbol.Key, symbol, identifier, kind);
+
+    private void AddDeclaration<TSymbol>(Dictionary<string, TSymbol> symbols, string key, TSymbol symbol, SyntaxToken identifier, string kind)
     {
-        if (!symbols.TryAdd(name, symbol))
+        if (!symbols.TryAdd(key, symbol))
         {
-            Report("VEL3000", span, $"Duplicate {kind} declaration '{name}'.", "Rename one declaration so every symbol in this scope is unique.");
+            Report("VEL3000", identifier.Span, $"Duplicate {kind} declaration '{identifier.Text}'.", "Rename one declaration so every symbol in this scope is unique.");
         }
     }
 
@@ -452,7 +455,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3038", function.Identifier.Span, $"Test function '{function.Identifier.Text}' cannot declare parameters or generic parameters.", "Build the inputs inside the test.");
         }
 
-        if (function.ReturnType is not (null or NamedTypeSyntax { Identifier.Text: "Void", TypeArguments.Count: 0 }))
+        if (function.ReturnType is not (null or NamedTypeSyntax { Qualifier: null, Identifier.Text: "Void", TypeArguments.Count: 0 }))
         {
             Report("VEL3038", function.ReturnType.Span, $"Test function '{function.Identifier.Text}' must return Void.", "Signal failure with 'assert' instead of a return value.");
         }
@@ -810,7 +813,7 @@ internal sealed partial class CSharpEmitter
     {
         if (name.Identifier.Text == "self" && _currentObject is not null)
         {
-            return new ExpressionResult(new VelaType(_currentObject.Syntax.Identifier.Text), "this");
+            return new ExpressionResult(_currentObject.ToType(), "this");
         }
 
         if (scope.TryLookup(name.Identifier.Text, out var variable))
@@ -820,9 +823,10 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(variable.Type, variable.Code ?? EscapeIdentifier(name.Identifier.Text), variable.IntConstant, variable.IsConstant);
         }
 
-        if (_constants.TryGetValue(name.Identifier.Text, out var constant))
+        var constantKey = _modules.ConstantKey(name.Identifier);
+        if (_constants.TryGetValue(constantKey, out var constant))
         {
-            ReferenceTopLevel(name.Identifier);
+            ReferenceConstant(name.Identifier, constantKey);
             return EvaluateConstant(constant);
         }
 
@@ -834,10 +838,11 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(functionKey));
         }
 
-        if (_records.ContainsKey(name.Identifier.Text) || _objects.ContainsKey(name.Identifier.Text) || _enums.ContainsKey(name.Identifier.Text))
+        var typeKey = _modules.TypeKey(name.Identifier);
+        if (FindDeclaredType(typeKey) is not null)
         {
-            ReferenceTopLevel(name.Identifier);
-            return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(name.Identifier.Text));
+            ReferenceType(name.Identifier, typeKey);
+            return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(typeKey));
         }
 
         Report("VEL3001", name.Span, $"Unknown name '{name.Identifier.Text}'.", "Declare the name before using it or correct the spelling.");
@@ -846,25 +851,31 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitMember(MemberAccessExpressionSyntax member, Scope scope)
     {
-        if (member.Receiver is NameExpressionSyntax enumName && _enums.TryGetValue(enumName.Identifier.Text, out var enumSymbol))
+        if (ResolveEnum(member.Receiver, scope, out var enumName) is { } enumSymbol)
         {
+            var enumText = DescribeSource(member.Receiver);
             var enumMember = enumSymbol.Syntax.Members.FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
-            ReferenceTopLevel(enumName.Identifier);
-            ReferenceMember(member.Member, enumSymbol.Syntax.Identifier.Text);
+            ReferenceType(enumName, enumSymbol.Key);
+            ReferenceMember(member.Member, enumSymbol.Key);
             if (enumMember is not null && enumMember.Fields is { Count: > 0 })
             {
-                Report("VEL3009", member.Member.Span, $"Variant '{enumName.Identifier.Text}.{member.Member.Text}' carries data.", $"Construct it with '{enumName.Identifier.Text}.{member.Member.Text}(...)'.");
+                Report("VEL3009", member.Member.Span, $"Variant '{enumText}.{member.Member.Text}' carries data.", $"Construct it with '{enumText}.{member.Member.Text}(...)'.");
             }
 
             if (enumMember is not null)
             {
-                ReportAttributeUse(enumSymbol.Syntax.Attributes ?? [], enumName.Identifier.Span, $"enum '{enumSymbol.Syntax.Identifier.Text}'");
-                ReportAttributeUse(enumMember.Attributes ?? [], member.Member.Span, $"enum member '{enumSymbol.Syntax.Identifier.Text}.{member.Member.Text}'");
-                return new ExpressionResult(new VelaType(enumSymbol.Syntax.Identifier.Text), $"{EscapeIdentifier(enumName.Identifier.Text)}.{EscapeIdentifier(member.Member.Text)}");
+                ReportAttributeUse(enumSymbol.Syntax.Attributes ?? [], enumName.Span, $"enum '{enumSymbol.DisplayName}'");
+                ReportAttributeUse(enumMember.Attributes ?? [], member.Member.Span, $"enum member '{enumSymbol.DisplayName}.{member.Member.Text}'");
+                return new ExpressionResult(enumSymbol.ToType(), $"{EscapeIdentifier(enumSymbol.Key)}.{EscapeIdentifier(member.Member.Text)}");
             }
 
-            Report("VEL3009", member.Member.Span, $"Enum '{enumName.Identifier.Text}' does not contain case '{member.Member.Text}'.", "Use a declared enum member.");
-            return new ExpressionResult(VelaType.Unknown, $"{EscapeIdentifier(enumName.Identifier.Text)}.{EscapeIdentifier(member.Member.Text)}");
+            Report("VEL3009", member.Member.Span, $"Enum '{enumText}' does not contain case '{member.Member.Text}'.", "Use a declared enum member.");
+            return new ExpressionResult(VelaType.Unknown, $"{EscapeIdentifier(enumSymbol.Key)}.{EscapeIdentifier(member.Member.Text)}");
+        }
+
+        if (ResolveModule(member.Receiver, scope) is { } module)
+        {
+            return EmitModuleConstant(member.Member, module);
         }
 
         var receiver = EmitExpression(member.Receiver, scope);
@@ -921,9 +932,9 @@ internal sealed partial class CSharpEmitter
             var field = record.Syntax.Members.OfType<RecordFieldSyntax>().FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
             if (field is not null)
             {
-                _modules.CheckMember(member.Member, field.Visibility, receiver.Type.Name, CurrentOwner);
-                ReferenceMember(member.Member, record.Syntax.Identifier.Text);
-                ReportAttributeUse(field.Attributes ?? [], member.Member.Span, $"field '{record.Syntax.Identifier.Text}.{member.Member.Text}'");
+                _modules.CheckMember(member.Member, field.Visibility, receiver.Type, CurrentOwner);
+                ReferenceMember(member.Member, record.Key);
+                ReportAttributeUse(field.Attributes ?? [], member.Member.Span, $"field '{record.DisplayName}.{member.Member.Text}'");
                 var substitutions = CreateGenericSubstitutions(record.GenericNames, receiver.Type.TypeArguments.ToArray());
                 var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
                 return new ExpressionResult(fieldType, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
@@ -935,9 +946,9 @@ internal sealed partial class CSharpEmitter
             var field = objectSymbol.Syntax.Members.OfType<ObjectFieldSyntax>().FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
             if (field is not null)
             {
-                _modules.CheckMember(member.Member, field.Visibility, receiver.Type.Name, CurrentOwner);
-                ReferenceMember(member.Member, objectSymbol.Syntax.Identifier.Text);
-                ReportAttributeUse(field.Attributes ?? [], member.Member.Span, $"field '{objectSymbol.Syntax.Identifier.Text}.{member.Member.Text}'");
+                _modules.CheckMember(member.Member, field.Visibility, receiver.Type, CurrentOwner);
+                ReferenceMember(member.Member, objectSymbol.Key);
+                ReportAttributeUse(field.Attributes ?? [], member.Member.Span, $"field '{objectSymbol.DisplayName}.{member.Member.Text}'");
                 var substitutions = CreateGenericSubstitutions(objectSymbol.GenericNames, receiver.Type.TypeArguments.ToArray());
                 var fieldType = ResolveType(field.Type, objectSymbol.GenericNames, field.Type.Span).Substitute(substitutions);
                 return new ExpressionResult(fieldType, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
@@ -1271,7 +1282,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var value = EmitExpression(assignment.Value, scope);
-        if (!scope.TryLookup(target.Identifier.Text, out var variable) && _constants.ContainsKey(target.Identifier.Text))
+        if (!scope.TryLookup(target.Identifier.Text, out var variable) && _constants.ContainsKey(_modules.ConstantKey(target.Identifier)))
         {
             Report("VEL3004", target.Span, $"Cannot assign to constant '{target.Identifier.Text}'.", "Declare a 'var' binding if the value must change.");
             return new ExpressionResult(VelaType.Unknown, "default");
@@ -1305,14 +1316,14 @@ internal sealed partial class CSharpEmitter
         }
 
         var field = objectSymbol.Syntax.Members.OfType<ObjectFieldSyntax>().FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
-        ReferenceMember(member.Member, objectSymbol.Syntax.Identifier.Text);
+        ReferenceMember(member.Member, objectSymbol.Key);
         if (field is null)
         {
             Report("VEL3009", member.Member.Span, $"Type '{receiver.Type}' does not contain field '{member.Member.Text}'.");
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        _modules.CheckMember(member.Member, field.Visibility, receiver.Type.Name, CurrentOwner);
+        _modules.CheckMember(member.Member, field.Visibility, receiver.Type, CurrentOwner);
         if (!field.IsMutable)
         {
             Report("VEL3004", member.Member.Span, $"Cannot assign to immutable field '{member.Member.Text}'.", "Prefix the field declaration with 'var' to make it mutable.");
@@ -1430,16 +1441,9 @@ internal sealed partial class CSharpEmitter
             return EmitFunctionCall(call, function, arguments, explicitTypes);
         }
 
-        if (_records.TryGetValue(name.Identifier.Text, out var record))
+        if (EmitConstruction(call, name.Identifier, _modules.TypeKey(name.Identifier), arguments, explicitTypes) is { } constructed)
         {
-            ReferenceTopLevel(name.Identifier);
-            return EmitRecordConstruction(call, record, arguments, explicitTypes);
-        }
-
-        if (_objects.TryGetValue(name.Identifier.Text, out var objectSymbol) && objectSymbol.Syntax.Kind != ObjectDeclarationKind.Interface)
-        {
-            ReferenceTopLevel(name.Identifier);
-            return EmitObjectConstruction(call, objectSymbol, arguments, explicitTypes);
+            return constructed;
         }
 
         if (scope.TryLookup(name.Identifier.Text, out var callback) && string.Equals(callback.Type.Name, "Fn", StringComparison.Ordinal))
@@ -1596,20 +1600,26 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitMemberMethodCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, Scope scope)
     {
-        if (member.Receiver is NameExpressionSyntax module && !scope.TryLookup(module.Identifier.Text, out _)
-            && _modules.ResolveAlias(module.Identifier) is { } moduleName)
+        if (ResolveModule(member.Receiver, scope) is { } module)
         {
-            var key = VelaModuleIndex.Key(moduleName, member.Member.Text);
-            if (member.Member.Text == "main" || !_functions.TryGetValue(key, out var function))
+            var values = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+            var types = call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray();
+            var key = VelaModuleIndex.Key(module, member.Member.Text);
+            if (member.Member.Text != "main" && _functions.TryGetValue(key, out var function))
             {
-                Report("VEL3044", member.Member.Span, $"Module '{moduleName}' has no callable function '{member.Member.Text}'.");
-                return new ExpressionResult(VelaType.Unknown, "default");
+                _modules.CheckFunction(member.Member, key);
+                ReferenceTopLevel(member.Member, key);
+                return EmitFunctionCall(call, function, values, types);
             }
 
-            _modules.CheckFunction(member.Member, key);
-            ReferenceTopLevel(member.Member, key);
-            var values = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
-            return EmitFunctionCall(call, function, values, call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray());
+            if (_modules.TypeKey(module, member.Member) is { } typeKey
+                && EmitConstruction(call, member.Member, typeKey, values, types) is { } constructed)
+            {
+                return constructed;
+            }
+
+            Report("VEL3044", member.Member.Span, $"Module '{module}' has no callable function or type '{member.Member.Text}'.");
+            return new ExpressionResult(VelaType.Unknown, "default");
         }
 
         if (member.Receiver is NameExpressionSyntax { Identifier.Text: var coreAlias } && _coreModuleAliases.TryGetValue(coreAlias, out var coreModule))
@@ -1627,10 +1637,8 @@ internal sealed partial class CSharpEmitter
             return EmitSourcePackageFunctionCall(call, member, sourcePackage, scope);
         }
 
-        if (member.Receiver is NameExpressionSyntax { Identifier: var enumName }
-            && !scope.TryLookup(enumName.Text, out _)
-            && _enums.TryGetValue(enumName.Text, out var algebraic)
-            && algebraic.IsAlgebraic)
+        if (!(member.Receiver is NameExpressionSyntax { Identifier.Text: var local } && scope.TryLookup(local, out _))
+            && ResolveEnum(member.Receiver, scope, out var enumName) is { IsAlgebraic: true } algebraic)
         {
             return EmitVariantConstruction(call, enumName, member.Member, algebraic, scope);
         }
@@ -1663,10 +1671,10 @@ internal sealed partial class CSharpEmitter
     /// <summary>Emits <c>Enum.Variant(arguments)</c> as a call to the variant's static factory (no allocation).</summary>
     private ExpressionResult EmitVariantConstruction(CallExpressionSyntax call, SyntaxToken enumName, SyntaxToken variantName, EnumSymbol symbol, Scope scope)
     {
-        ReferenceTopLevel(enumName);
-        ReferenceMember(variantName, enumName.Text);
+        ReferenceType(enumName, symbol.Key);
+        ReferenceMember(variantName, symbol.Key);
         var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
-        var type = new VelaType(enumName.Text);
+        var type = symbol.ToType();
         var layout = GetAlgebraicLayout(symbol);
         if (!layout.Variants.TryGetValue(variantName.Text, out var variant))
         {
@@ -1674,7 +1682,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        var target = $"{EscapeIdentifier(enumName.Text)}.{EscapeIdentifier(variantName.Text)}";
+        var target = $"{EscapeIdentifier(symbol.Key)}.{EscapeIdentifier(variantName.Text)}";
         if (variant.Fields.Count == 0)
         {
             Report("VEL3006", call.Span, $"Variant '{enumName.Text}.{variantName.Text}' carries no data.", $"Write '{enumName.Text}.{variantName.Text}' without parentheses.");
@@ -1747,7 +1755,7 @@ internal sealed partial class CSharpEmitter
         {
             for (var index = 0; index < variant.FieldTypes.Length; index++)
             {
-                if (ContainsByValue(variant.FieldTypes[index], symbol.Syntax.Identifier.Text, []))
+                if (ContainsByValue(variant.FieldTypes[index], symbol.Key, []))
                 {
                     Report(
                         "VEL3036",
@@ -1835,8 +1843,8 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        _modules.CheckMember(member, method.Visibility, receiver.Type.Name, CurrentOwner);
-        ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{receiver.Type.Name}.{member.Text}'");
+        _modules.CheckMember(member, method.Visibility, receiver.Type, CurrentOwner);
+        ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{receiver.Type.DisplayName}.{member.Text}'");
 
         var bound = BindCallArguments(call, method.Parameters, arguments, genericNames, $"method '{member.Text}'");
         arguments = bound.Values;
@@ -1871,7 +1879,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitInterfaceMethodCall(CallExpressionSyntax call, ExpressionResult receiver, ObjectSymbol interfaceSymbol, VelaType interfaceType, SyntaxToken member, Scope scope)
     {
         var method = interfaceSymbol.Syntax.Members.OfType<InterfaceMethodSyntax>().FirstOrDefault(candidate => candidate.Identifier.Text == member.Text);
-        ReferenceMember(member, interfaceSymbol.Syntax.Identifier.Text);
+        ReferenceMember(member, interfaceSymbol.Key);
         var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
         if (method is null)
         {
@@ -1879,7 +1887,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{interfaceSymbol.Syntax.Identifier.Text}.{member.Text}'");
+        ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{interfaceSymbol.DisplayName}.{member.Text}'");
         var bound = BindCallArguments(call, method.Parameters, arguments, interfaceSymbol.GenericNames, $"method '{member.Text}'");
         var substitutions = CreateGenericSubstitutions(interfaceSymbol.GenericNames, interfaceType.TypeArguments.ToArray());
         var expectedTypes = method.Parameters
@@ -2121,7 +2129,7 @@ internal sealed partial class CSharpEmitter
             EnsureAssignable(expected, arguments[index].Type, bound.Sources[index].Span);
         }
 
-        var constructedType = new VelaType(record.Syntax.Identifier.Text, record.GenericNames.Select(name => substitutions.TryGetValue(name, out var type) ? type : VelaType.Unknown).ToArray());
+        var constructedType = record.ToType(record.GenericNames.Select(name => substitutions.TryGetValue(name, out var type) ? type : VelaType.Unknown).ToArray());
         var typeArguments = constructedType.TypeArguments.Count == 0 ? string.Empty : $"<{string.Join(", ", constructedType.TypeArguments.Select(CSharpType))}>";
         var argumentCodes = bound.EmissionOrder.Select(index =>
         {
@@ -2130,7 +2138,7 @@ internal sealed partial class CSharpEmitter
             var code = CoerceCode(expected, argument, bound.Sources[index]);
             return bound.UseNamedEmission ? $"{EscapeIdentifier(fields[index].Identifier.Text)}: {code}" : code;
         });
-        var code = $"new {EscapeIdentifier(record.Syntax.Identifier.Text)}{typeArguments}({string.Join(", ", argumentCodes)})";
+        var code = $"new {EscapeIdentifier(record.Key)}{typeArguments}({string.Join(", ", argumentCodes)})";
         return WrapBoundCall(constructedType, code, bound);
     }
 
@@ -2169,7 +2177,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var typeArguments = symbol.GenericNames.Select(name => substitutions.TryGetValue(name, out var type) ? type : VelaType.Unknown).ToArray();
-        var constructedType = new VelaType(symbol.Syntax.Identifier.Text, typeArguments);
+        var constructedType = symbol.ToType(typeArguments);
         var genericSuffix = typeArguments.Length == 0 ? string.Empty : $"<{string.Join(", ", typeArguments.Select(CSharpType))}>";
         var argumentCodes = bound.EmissionOrder.Select(index =>
         {
@@ -2178,7 +2186,7 @@ internal sealed partial class CSharpEmitter
             var code = CoerceCode(expected, argument, bound.Sources[index]);
             return bound.UseNamedEmission ? $"{EscapeIdentifier(parameters[index].Identifier.Text)}: {code}" : code;
         });
-        var code = $"new {EscapeIdentifier(symbol.Syntax.Identifier.Text)}{genericSuffix}({string.Join(", ", argumentCodes)})";
+        var code = $"new {EscapeIdentifier(symbol.Key)}{genericSuffix}({string.Join(", ", argumentCodes)})";
         return WrapBoundCall(constructedType, code, bound);
     }
 
@@ -2267,7 +2275,7 @@ internal sealed partial class CSharpEmitter
         {
             // Constants see only other constants: an empty scope rejects references to runtime values.
             constant.Value = EvaluateConstantInitializer(constant.Syntax, new Scope(null));
-            SetTopLevelType(constant.Syntax.Identifier.Text, constant.Value.Type);
+            SetTopLevelType(_modules.ConstantKey(constant.Syntax.Identifier), constant.Value.Type);
             return constant.Value;
         }
         finally
@@ -2360,49 +2368,18 @@ internal sealed partial class CSharpEmitter
         }
 
         var arguments = named.TypeArguments.Select(argument => ResolveType(argument, genericNames, argument.Span)).ToArray();
-        var type = named.Identifier.Text switch
+        var type = named.Qualifier is not null ? ResolveQualifiedType(named, arguments) : named.Identifier.Text switch
         {
-            "Int" => VelaType.Int,
-            "UInt" => VelaType.UInt,
-            "Long" => VelaType.Long,
-            "Float" => VelaType.Float,
-            "Double" => VelaType.Double,
-            "Decimal" => VelaType.Decimal,
-            "Bool" => VelaType.Bool,
-            "Text" or "String" => VelaType.Text,
-            "Date" => VelaType.Date,
-            "Uuid" => VelaType.Uuid,
-            "Bytes" => VelaType.Bytes,
-            "ByteStream" => VelaType.ByteStream,
-            "DuckDatabase" => VelaType.DuckDatabase,
-            "Any" => VelaType.Any,
-            "TcpConnection" => VelaType.TcpConnection,
-            "GuiForm" => VelaType.GuiForm,
-            "GuiControl" => VelaType.GuiControl,
-            "HttpServer" => VelaType.HttpServer,
-            "GraphqlSchema" => VelaType.GraphqlSchema,
-            "GrpcServer" => VelaType.GrpcServer,
-            "SqliteDatabase" => VelaType.SqliteDatabase,
-            "PostgresDatabase" => VelaType.PostgresDatabase,
-            "Cancellation" => VelaType.Cancellation,
-            "Mutex" => VelaType.Mutex,
-            "RwLock" => VelaType.RwLock,
-            "TaskGroup" => VelaType.TaskGroup,
-            "HttpRequest" => VelaType.HttpRequest,
-            "HttpResponse" => VelaType.HttpResponse,
-            "HttpStream" => VelaType.HttpStream,
-            "ProcessResult" => VelaType.ProcessResult,
-            "ServiceCollection" => VelaType.ServiceCollection,
-            "ServiceProvider" => VelaType.ServiceProvider,
-            "ServiceScope" => VelaType.ServiceScope,
+            _ when _modules.ShadowingTypeKey(named.Identifier) is { } own && !genericNames.Contains(named.Identifier.Text) =>
+                ResolveDeclaredType(named, own, arguments) ?? ReportUnknownType(named),
             "Void" or "Unit" when allowVoid => VelaType.Unit,
             "Void" or "Unit" => ReportVoidValueType(named),
             "List" or "Vector" => new VelaType("List", arguments),
-            "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind" => new VelaType(named.Identifier.Text, arguments),
+            var name when VelaType.IsBuiltInGeneric(name) => new VelaType(name, arguments),
+            var name when VelaType.TryGetBuiltIn(name, out var builtIn) => builtIn,
             _ when RuntimeExceptionRanks.ContainsKey(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ when genericNames.Contains(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
-            _ when _records.ContainsKey(named.Identifier.Text) || _objects.ContainsKey(named.Identifier.Text) || _enums.ContainsKey(named.Identifier.Text) => ReferenceType(named, arguments),
-            _ => ReportUnknownType(named)
+            _ => ResolveDeclaredType(named, _modules.TypeKey(named.Identifier), arguments) ?? ReportUnknownType(named)
         };
 
         ValidateTypeArgumentCount(type, named.Span, arguments.Length);
@@ -2441,7 +2418,7 @@ internal sealed partial class CSharpEmitter
 
         if (type.Name != "<unknown>" && actualCount != expected)
         {
-            Report("VEL3006", span, $"Type '{type.Name}' expects {expected} type argument(s), but received {actualCount}.");
+            Report("VEL3006", span, $"Type '{type.DisplayName}' expects {expected} type argument(s), but received {actualCount}.");
         }
     }
 
@@ -2471,10 +2448,10 @@ internal sealed partial class CSharpEmitter
             constraints[parameter.Identifier.Text] = parameter.Constraint switch
             {
                 null => GenericConstraint.Unconstrained,
-                NamedTypeSyntax { Identifier.Text: "Comparable", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Comparable),
-                NamedTypeSyntax { Identifier.Text: "Equatable", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Equatable),
-                NamedTypeSyntax { Identifier.Text: "Numeric", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Numeric),
-                NamedTypeSyntax named when _objects.TryGetValue(named.Identifier.Text, out var candidate) && candidate.Syntax.Kind == ObjectDeclarationKind.Interface
+                NamedTypeSyntax { Qualifier: null, Identifier.Text: "Comparable", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Comparable),
+                NamedTypeSyntax { Qualifier: null, Identifier.Text: "Equatable", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Equatable),
+                NamedTypeSyntax { Qualifier: null, Identifier.Text: "Numeric", TypeArguments.Count: 0 } => new GenericConstraint(ConstraintKind.Numeric),
+                NamedTypeSyntax named when _objects.TryGetValue(DeclaredTypeKey(named), out var candidate) && candidate.Syntax.Kind == ObjectDeclarationKind.Interface
                     => new GenericConstraint(ConstraintKind.Interface, candidate, ResolveType(named, names, named.Span)),
                 var unknown => ReportUnknownConstraint(parameter, unknown)
             };
@@ -3077,14 +3054,9 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void ReferenceTopLevel(SyntaxToken name, string? functionKey = null)
+    private void ReferenceTopLevel(SyntaxToken name, string key)
     {
-        if (functionKey is null)
-        {
-            _modules.CheckType(name);
-        }
-
-        if (_semantic?.FindTopLevel(functionKey ?? name.Text) is { } symbol)
+        if (_semantic?.FindTopLevel(key) is { } symbol)
         {
             _semantic.AddReference(name.Span, symbol);
         }
@@ -3096,12 +3068,6 @@ internal sealed partial class CSharpEmitter
         {
             _semantic.AddReference(member.Span, symbol);
         }
-    }
-
-    private VelaType ReferenceType(NamedTypeSyntax named, VelaType[] arguments)
-    {
-        ReferenceTopLevel(named.Identifier);
-        return new VelaType(named.Identifier.Text, arguments);
     }
 
     /// <summary>Returns declaration source text with whitespace runs collapsed, for tooling descriptions.</summary>
@@ -3155,15 +3121,16 @@ internal sealed partial class CSharpEmitter
                         Documentation: function.Documentation?.Text), _modules.FunctionKey(function.Identifier));
                     break;
                 case RecordDeclarationSyntax record:
-                    _semantic.Declare(new VelaSymbol(record.Identifier.Text, VelaSymbolKind.Record, new VelaType(record.Identifier.Text), "record " + record.Identifier.Text, record.Identifier.Span, Extent: record.Span, Documentation: record.Documentation?.Text));
+                    var recordType = DeclaredType(record.Identifier);
+                    _semantic.Declare(new VelaSymbol(record.Identifier.Text, VelaSymbolKind.Record, recordType, "record " + record.Identifier.Text, record.Identifier.Span, Extent: record.Span, Documentation: record.Documentation?.Text), recordType.Name);
                     foreach (var field in record.Members.OfType<RecordFieldSyntax>())
                     {
-                        _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field), field.Identifier.Span, record.Identifier.Text, Extent: field.Span, Documentation: field.Documentation?.Text));
+                        _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field), field.Identifier.Span, recordType.Name, Extent: field.Span, Documentation: field.Documentation?.Text));
                     }
 
                     foreach (var method in record.Members.OfType<RecordMethodSyntax>())
                     {
-                        _semantic.Declare(new VelaSymbol(method.Function.Identifier.Text, VelaSymbolKind.Method, null, DescribeFunction(method.Function), method.Function.Identifier.Span, record.Identifier.Text, Extent: method.Span, Documentation: method.Function.Documentation?.Text));
+                        _semantic.Declare(new VelaSymbol(method.Function.Identifier.Text, VelaSymbolKind.Method, null, DescribeFunction(method.Function), method.Function.Identifier.Span, recordType.Name, Extent: method.Span, Documentation: method.Function.Documentation?.Text));
                     }
 
                     break;
@@ -3175,34 +3142,36 @@ internal sealed partial class CSharpEmitter
                         _ => VelaSymbolKind.Interface
                     };
                     var headerEnd = (declaration.ConstructorRightParenthesis ?? declaration.Identifier).Span.End;
-                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, kind, new VelaType(declaration.Identifier.Text), DescribeSource(declaration.Keyword.Span.Start, headerEnd), declaration.Identifier.Span, Extent: declaration.Span, Documentation: declaration.Documentation?.Text));
+                    var objectType = DeclaredType(declaration.Identifier);
+                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, kind, objectType, DescribeSource(declaration.Keyword.Span.Start, headerEnd), declaration.Identifier.Span, Extent: declaration.Span, Documentation: declaration.Documentation?.Text), objectType.Name);
                     foreach (var objectMember in declaration.Members)
                     {
                         switch (objectMember)
                         {
                             case ObjectFieldSyntax field:
-                                _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field.Identifier.Span.Start, field.Type.Span.End), field.Identifier.Span, declaration.Identifier.Text, Extent: field.Span, Documentation: field.Documentation?.Text));
+                                _semantic.Declare(new VelaSymbol(field.Identifier.Text, VelaSymbolKind.Field, null, DescribeSource(field.Identifier.Span.Start, field.Type.Span.End), field.Identifier.Span, objectType.Name, Extent: field.Span, Documentation: field.Documentation?.Text));
                                 break;
                             case ObjectMethodSyntax method:
-                                _semantic.Declare(new VelaSymbol(method.Function.Identifier.Text, VelaSymbolKind.Method, null, DescribeFunction(method.Function), method.Function.Identifier.Span, declaration.Identifier.Text, Extent: method.Span, Documentation: method.Function.Documentation?.Text));
+                                _semantic.Declare(new VelaSymbol(method.Function.Identifier.Text, VelaSymbolKind.Method, null, DescribeFunction(method.Function), method.Function.Identifier.Span, objectType.Name, Extent: method.Span, Documentation: method.Function.Documentation?.Text));
                                 break;
                             case InterfaceMethodSyntax method:
-                                _semantic.Declare(new VelaSymbol(method.Identifier.Text, VelaSymbolKind.Method, null, DescribeSource(method.FnKeyword.Span.Start, (method.ReturnType?.Span ?? method.RightParenthesis.Span).End), method.Identifier.Span, declaration.Identifier.Text, Extent: method.Span, Documentation: method.Documentation?.Text));
+                                _semantic.Declare(new VelaSymbol(method.Identifier.Text, VelaSymbolKind.Method, null, DescribeSource(method.FnKeyword.Span.Start, (method.ReturnType?.Span ?? method.RightParenthesis.Span).End), method.Identifier.Span, objectType.Name, Extent: method.Span, Documentation: method.Documentation?.Text));
                                 break;
                         }
                     }
 
                     break;
                 case EnumDeclarationSyntax declaration:
-                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, VelaSymbolKind.Enum, new VelaType(declaration.Identifier.Text), "enum " + declaration.Identifier.Text, declaration.Identifier.Span, Extent: declaration.Span, Documentation: declaration.Documentation?.Text));
+                    var enumType = DeclaredType(declaration.Identifier);
+                    _semantic.Declare(new VelaSymbol(declaration.Identifier.Text, VelaSymbolKind.Enum, enumType, "enum " + declaration.Identifier.Text, declaration.Identifier.Span, Extent: declaration.Span, Documentation: declaration.Documentation?.Text), enumType.Name);
                     foreach (var enumMember in declaration.Members)
                     {
-                        _semantic.Declare(new VelaSymbol(enumMember.Identifier.Text, VelaSymbolKind.EnumMember, new VelaType(declaration.Identifier.Text), $"{declaration.Identifier.Text}.{DescribeSource(enumMember.Identifier.Span.Start, (enumMember.RightParenthesis ?? enumMember.Identifier).Span.End)}", enumMember.Identifier.Span, declaration.Identifier.Text, Extent: enumMember.Span, Documentation: enumMember.Documentation?.Text));
+                        _semantic.Declare(new VelaSymbol(enumMember.Identifier.Text, VelaSymbolKind.EnumMember, enumType, $"{declaration.Identifier.Text}.{DescribeSource(enumMember.Identifier.Span.Start, (enumMember.RightParenthesis ?? enumMember.Identifier).Span.End)}", enumMember.Identifier.Span, enumType.Name, Extent: enumMember.Span, Documentation: enumMember.Documentation?.Text));
                     }
 
                     break;
                 case ConstStatementSyntax constant:
-                    _semantic.Declare(new VelaSymbol(constant.Identifier.Text, VelaSymbolKind.Constant, null, DescribeSource(constant), constant.Identifier.Span, Extent: constant.Span, Documentation: constant.Documentation?.Text));
+                    _semantic.Declare(new VelaSymbol(constant.Identifier.Text, VelaSymbolKind.Constant, null, DescribeSource(constant), constant.Identifier.Span, Extent: constant.Span, Documentation: constant.Documentation?.Text), _modules.ConstantKey(constant.Identifier));
                     break;
             }
         }
@@ -3401,17 +3370,23 @@ internal sealed partial class CSharpEmitter
         public string[] GenericNames { get; } = Syntax.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
     }
 
-    private sealed record RecordSymbol(RecordDeclarationSyntax Syntax)
+    /// <summary>A declared type: its identity in the compilation, which is also its C# name, and the name users see.</summary>
+    private abstract record TypeSymbol(string Key, string DisplayName)
+    {
+        public VelaType ToType(params VelaType[] arguments) => new(Key, arguments, DisplayName);
+    }
+
+    private sealed record RecordSymbol(RecordDeclarationSyntax Syntax, string Key, string DisplayName) : TypeSymbol(Key, DisplayName)
     {
         public string[] GenericNames { get; } = Syntax.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
     }
 
-    private sealed record ObjectSymbol(ObjectDeclarationSyntax Syntax)
+    private sealed record ObjectSymbol(ObjectDeclarationSyntax Syntax, string Key, string DisplayName) : TypeSymbol(Key, DisplayName)
     {
         public string[] GenericNames { get; } = Syntax.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
     }
 
-    private sealed record EnumSymbol(EnumDeclarationSyntax Syntax)
+    private sealed record EnumSymbol(EnumDeclarationSyntax Syntax, string Key, string DisplayName) : TypeSymbol(Key, DisplayName)
     {
         /// <summary>Gets whether any variant carries data, making the enum an algebraic data type.</summary>
         public bool IsAlgebraic { get; } = Syntax.Members.Any(static member => member.HasFields);

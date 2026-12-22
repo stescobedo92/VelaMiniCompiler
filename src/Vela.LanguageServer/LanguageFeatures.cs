@@ -95,7 +95,7 @@ internal static class LanguageFeatures
     public static string BuildHover(VelaSymbol symbol)
     {
         ArgumentNullException.ThrowIfNull(symbol);
-        var description = symbol.Container is { } container
+        var description = symbol.ContainerName is { } container
             ? $"{DescribeKind(symbol.Kind)} of `{container}`"
             : DescribeKind(symbol.Kind);
         if (symbol.Type is { IsUnknown: false } type)
@@ -398,7 +398,7 @@ internal static class LanguageFeatures
 
         return symbol.Kind switch
         {
-            VelaSymbolKind.Enum => symbol.Name,
+            VelaSymbolKind.Enum => symbol.Key,
             VelaSymbolKind.Record or VelaSymbolKind.Class or VelaSymbolKind.Struct or VelaSymbolKind.Interface => null,
             _ => GetTypeContainer(view.Index, symbol),
         };
@@ -436,7 +436,7 @@ internal static class LanguageFeatures
     {
         if (view.Model.FindEnclosingType(modelOffset) is { } containing)
         {
-            return containing.Name;
+            return containing.Key;
         }
 
         string? enclosing = null;
@@ -446,7 +446,7 @@ internal static class LanguageFeatures
             var symbol = topLevel[i];
             if (symbol.Kind is VelaSymbolKind.Class or VelaSymbolKind.Struct && symbol.Declaration.Start < modelOffset)
             {
-                enclosing = symbol.Name;
+                enclosing = symbol.Key;
             }
         }
 
@@ -468,7 +468,7 @@ internal static class LanguageFeatures
 
         var target = index.FindTopLevel(typeName);
         return target?.Kind is VelaSymbolKind.Record or VelaSymbolKind.Class or VelaSymbolKind.Struct or VelaSymbolKind.Interface or VelaSymbolKind.Enum
-            ? target.Name
+            ? target.Key
             : null;
     }
 

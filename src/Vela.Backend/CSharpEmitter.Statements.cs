@@ -246,18 +246,21 @@ internal sealed partial class CSharpEmitter
     private void EmitRecordDestructuring(RecordDestructuringStatementSyntax statement, Scope scope)
     {
         var value = EmitExpression(statement.Initializer, scope);
-        if (!_records.TryGetValue(statement.RecordType.Text, out var record))
+
+        // The value already says which record this is, so a name shared by several modules needs no qualifier here.
+        if (!(_records.TryGetValue(value.Type.Name, out var record) && record.Syntax.Identifier.Text == statement.RecordType.Text)
+            && !_records.TryGetValue(_modules.TypeKey(statement.RecordType), out record))
         {
             Report("VEL3025", statement.RecordType.Span, $"Unknown record '{statement.RecordType.Text}' in destructuring pattern.", "Use a declared record type.");
             return;
         }
 
-        if (!string.Equals(value.Type.Name, statement.RecordType.Text, StringComparison.Ordinal))
+        if (!string.Equals(value.Type.Name, record.Key, StringComparison.Ordinal))
         {
             Report("VEL3025", statement.Initializer.Span, $"Record destructuring expects '{statement.RecordType.Text}', but found '{value.Type}'.", "Use a value of the record type named by the pattern.");
         }
 
-        ReferenceTopLevel(statement.RecordType);
+        ReferenceType(statement.RecordType, record.Key);
         var fields = record.Syntax.Members.OfType<RecordFieldSyntax>().DistinctBy(field => field.Identifier.Text)
             .ToDictionary(static field => field.Identifier.Text, StringComparer.Ordinal);
         var namedFields = statement.Fields.Where(static field => field.Text != "_").Select(static field => field.Text).ToHashSet(StringComparer.Ordinal);
@@ -283,7 +286,7 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            _modules.CheckMember(binding, field.Visibility, record.Syntax.Identifier.Text, CurrentOwner);
+            _modules.CheckMember(binding, field.Visibility, record.ToType(), CurrentOwner);
             var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
             AddVariable(scope, binding.Text, new VariableSymbol(fieldType, false), binding.Span);
             _writer.WriteLine($"{CSharpType(fieldType)} {EscapeIdentifier(binding.Text)} = {temporary}.{EscapeIdentifier(binding.Text)};");
@@ -889,11 +892,11 @@ internal sealed partial class CSharpEmitter
             switch (matchCase.Pattern)
             {
                 case VariantMatchPatternSyntax variant when isEnum && enumSymbol!.IsAlgebraic:
-                    condition = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, subjectName, caseScope, seen);
+                    condition = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, subjectName, caseScope, seen, variant.ModuleQualifier);
                     break;
-                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax qualifier } unitVariant }
+                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax or MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax } } unitVariant }
                     when isEnum && enumSymbol!.IsAlgebraic:
-                    condition = BindAlgebraicPattern(qualifier.Identifier, unitVariant.Member, null, enumSymbol, subjectName, caseScope, seen);
+                    condition = BindUnitVariant(unitVariant, enumSymbol, subjectName, caseScope, seen);
                     break;
                 case var bareUnit when isEnum && enumSymbol!.IsAlgebraic && IsBareEnumMember(bareUnit, enumSymbol, out var unitVariantName):
                     condition = BindAlgebraicPattern(null, unitVariantName, null, enumSymbol, subjectName, caseScope, seen);
@@ -1047,19 +1050,25 @@ internal sealed partial class CSharpEmitter
         EnumSymbol symbol,
         string subjectName,
         Scope caseScope,
-        HashSet<string> seen)
+        HashSet<string> seen,
+        SyntaxToken? moduleQualifier = null)
     {
+        // The subject already says which enum this is, so its plain name is enough even when several modules share it.
         var enumName = symbol.Syntax.Identifier.Text;
         if (qualifier is not null)
         {
-            ReferenceTopLevel(qualifier);
-            if (!string.Equals(qualifier.Text, enumName, StringComparison.Ordinal))
+            if (string.Equals(qualifier.Text, enumName, StringComparison.Ordinal)
+                && (moduleQualifier is null || _modules.ResolveAlias(moduleQualifier) is { } module && _modules.TypeKey(module, qualifier) == symbol.Key))
+            {
+                ReferenceType(qualifier, symbol.Key);
+            }
+            else
             {
                 Report("VEL3024", qualifier.Span, $"Pattern qualifier '{qualifier.Text}' does not match enum '{enumName}'.", $"Use '{enumName}.{variantName.Text}' or the unqualified variant name.");
             }
         }
 
-        ReferenceMember(variantName, enumName);
+        ReferenceMember(variantName, symbol.Key);
         var layout = GetAlgebraicLayout(symbol);
         if (!layout.Variants.TryGetValue(variantName.Text, out var variant))
         {
@@ -1067,7 +1076,7 @@ internal sealed partial class CSharpEmitter
             return "false";
         }
 
-        if (!seen.Add("value|" + EscapeIdentifier(enumName) + "." + EscapeIdentifier(variantName.Text)))
+        if (!seen.Add("value|" + EscapeIdentifier(symbol.Key) + "." + EscapeIdentifier(variantName.Text)))
         {
             Report("VEL3024", variantName.Span, $"Duplicate match pattern '{variantName.Text}'.", "Keep each variant pattern unique.");
         }
@@ -1089,8 +1098,14 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        return $"{subjectName}.__velaCase == {EscapeIdentifier(enumName)}.__VelaCase.{EscapeIdentifier(variantName.Text)}";
+        return $"{subjectName}.__velaCase == {EscapeIdentifier(symbol.Key)}.__VelaCase.{EscapeIdentifier(variantName.Text)}";
     }
+
+    /// <summary>Binds <c>Enum.Variant</c> or <c>alias.Enum.Variant</c>, written without a field list.</summary>
+    private string BindUnitVariant(MemberAccessExpressionSyntax pattern, EnumSymbol symbol, string subjectName, Scope caseScope, HashSet<string> seen) =>
+        pattern.Receiver is MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax module } qualified
+            ? BindAlgebraicPattern(qualified.Member, pattern.Member, null, symbol, subjectName, caseScope, seen, module.Identifier)
+            : BindAlgebraicPattern(((NameExpressionSyntax)pattern.Receiver).Identifier, pattern.Member, null, symbol, subjectName, caseScope, seen);
 
     /// <summary>
     /// A bare member name in a match over an enum names that member (<c>case Empty</c>), like the unqualified data
@@ -1117,18 +1132,17 @@ internal sealed partial class CSharpEmitter
     /// <summary>Binds <c>case Member</c> over a plain enum to the same constant the qualified form produces.</summary>
     private string BindBareEnumMember(SyntaxToken member, EnumSymbol symbol, HashSet<string> seen)
     {
-        var enumName = symbol.Syntax.Identifier.Text;
-        ReferenceMember(member, enumName);
+        ReferenceMember(member, symbol.Key);
         foreach (var candidate in symbol.Syntax.Members)
         {
             if (string.Equals(candidate.Identifier.Text, member.Text, StringComparison.Ordinal))
             {
-                ReportAttributeUse(candidate.Attributes ?? [], member.Span, $"enum member '{enumName}.{member.Text}'");
+                ReportAttributeUse(candidate.Attributes ?? [], member.Span, $"enum member '{symbol.DisplayName}.{member.Text}'");
                 break;
             }
         }
 
-        var code = $"{EscapeIdentifier(enumName)}.{EscapeIdentifier(member.Text)}";
+        var code = $"{EscapeIdentifier(symbol.Key)}.{EscapeIdentifier(member.Text)}";
         if (!seen.Add("value|" + code))
         {
             Report("VEL3024", member.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
@@ -1184,17 +1198,17 @@ internal sealed partial class CSharpEmitter
                     break;
                 case VariantMatchPatternSyntax variant when isEnum && enumSymbol!.IsAlgebraic:
                     var armName = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
-                    _ = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, armName, armScope, seen);
-                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(variant.Variant.Text)} }} {armName}");
+                    _ = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, armName, armScope, seen, variant.ModuleQualifier);
+                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(variant.Variant.Text)} }} {armName}");
                     break;
-                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax qualifier } unitVariant }
+                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax or MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax } } unitVariant }
                     when isEnum && enumSymbol!.IsAlgebraic:
-                    _ = BindAlgebraicPattern(qualifier.Identifier, unitVariant.Member, null, enumSymbol, "__velaUnused", armScope, seen);
-                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(unitVariant.Member.Text)} }}");
+                    _ = BindUnitVariant(unitVariant, enumSymbol, "__velaUnused", armScope, seen);
+                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(unitVariant.Member.Text)} }}");
                     break;
                 case var bareUnit when isEnum && enumSymbol!.IsAlgebraic && IsBareEnumMember(bareUnit, enumSymbol, out var unitVariantName):
                     _ = BindAlgebraicPattern(null, unitVariantName, null, enumSymbol, "__velaUnused", armScope, seen);
-                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Syntax.Identifier.Text)}.__VelaCase.{EscapeIdentifier(unitVariantName.Text)} }}");
+                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(unitVariantName.Text)} }}");
                     break;
                 case var bareMember when isEnum && IsBareEnumMember(bareMember, enumSymbol, out var memberName):
                     patterns.Add(BindBareEnumMember(memberName, enumSymbol!, seen));

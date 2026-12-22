@@ -257,20 +257,21 @@ public abstract record MatchPatternSyntax : SyntaxNode;
 
 /// <summary>
 /// Matches a variant and binds its payload: Some, None, Ok, or Err, or a variant of an enum with data, optionally
-/// qualified by the enum name (<c>Shape.Rect(width, height)</c>).
+/// qualified by the enum name (<c>Shape.Rect(width, height)</c>) and by the alias of the enum's module.
 /// </summary>
 public sealed record VariantMatchPatternSyntax(
     SyntaxToken Variant,
     SyntaxToken? LeftParenthesis,
     IReadOnlyList<SyntaxToken> Bindings,
     SyntaxToken? RightParenthesis,
-    SyntaxToken? Qualifier = null) : MatchPatternSyntax
+    SyntaxToken? Qualifier = null,
+    SyntaxToken? ModuleQualifier = null) : MatchPatternSyntax
 {
     /// <summary>Gets the first binding, the only one Option and Result variants allow.</summary>
     public SyntaxToken? Binding => Bindings.Count > 0 ? Bindings[0] : null;
 
     public override TextSpan Span => TextSpan.FromBounds(
-        (Qualifier ?? Variant).Span.Start,
+        (ModuleQualifier ?? Qualifier ?? Variant).Span.Start,
         (RightParenthesis ?? (Bindings.Count > 0 ? Bindings[^1] : Variant)).Span.End);
 }
 

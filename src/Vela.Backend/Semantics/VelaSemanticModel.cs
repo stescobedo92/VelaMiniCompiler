@@ -48,7 +48,7 @@ public enum VelaSymbolKind
 /// <param name="Type">The resolved type, when the symbol has one.</param>
 /// <param name="Detail">A one-line, source-like description such as <c>fn add(a: Int, b: Int) -> Int</c>.</param>
 /// <param name="Declaration">The span of the declared name.</param>
-/// <param name="Container">The declaring type for members, or null for top-level symbols and locals.</param>
+/// <param name="Container">The <see cref="Key"/> of the declaring type for members, or null for top-level symbols and locals.</param>
 /// <param name="Scope">
 /// For locals and parameters, the span in which the binding is visible: its block, the loop, catch clause, match case,
 /// or lambda that introduces it, or the function for parameters. Null for top-level symbols and members.
@@ -71,6 +71,12 @@ public sealed record VelaSymbol(
     /// a function or method, or the type itself for a type declaration. Null when it could not be resolved.
     /// </summary>
     public VelaType? Type { get; internal set; } = Type;
+
+    /// <summary>Gets the identity of a top-level symbol: its name, or a module-specific key when several modules declare it.</summary>
+    public string Key { get; internal set; } = Name;
+
+    /// <summary>Gets the declaring type of a member as users write it: <c>module.Type</c> when several modules declare that name.</summary>
+    public string? ContainerName { get; internal set; } = Container;
 }
 
 /// <summary>A use of a symbol at <paramref name="Span"/>.</summary>
@@ -176,7 +182,7 @@ public sealed class VelaSemanticModel
         return innermost;
     }
 
-    /// <summary>Returns a top-level declaration by name.</summary>
+    /// <summary>Returns a top-level declaration by its <see cref="VelaSymbol.Key"/>.</summary>
     public VelaSymbol? FindTopLevel(string name) => _topLevel.GetValueOrDefault(name);
 
     /// <summary>Returns the fields, methods, or variants declared by <paramref name="container"/>.</summary>
@@ -238,11 +244,13 @@ public sealed class VelaSemanticModel
         _declarations.Add(symbol);
         if (symbol.Container is not null)
         {
+            symbol.ContainerName = _topLevel.GetValueOrDefault(symbol.Container)?.Type?.DisplayName ?? symbol.Container;
             _ = _members.TryAdd((symbol.Container, symbol.Name), symbol);
         }
         else if (symbol.Scope is null)
         {
-            _ = _topLevel.TryAdd(lookupName ?? symbol.Name, symbol);
+            symbol.Key = lookupName ?? symbol.Name;
+            _ = _topLevel.TryAdd(symbol.Key, symbol);
         }
 
         return symbol;

@@ -15,7 +15,7 @@ internal sealed class StreamLoans(VelaIntermediate program, Dictionary<string, s
     private readonly Queue<FunctionDeclarationSyntax> _work = new();
 
     internal static bool IsStream(TypeSyntax type) =>
-        type is NamedTypeSyntax { Identifier.Text: "ByteStream", TypeArguments.Count: 0, QuestionToken: null };
+        type is NamedTypeSyntax { Qualifier: null, Identifier.Text: "ByteStream", TypeArguments.Count: 0, QuestionToken: null };
 
     private string? Operation(CallExpressionSyntax call) =>
         call.Callee is MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax module } member &&

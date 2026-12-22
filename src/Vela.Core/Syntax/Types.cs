@@ -5,14 +5,16 @@ namespace Vela.Core.Syntax;
 
 public abstract record TypeSyntax : SyntaxNode;
 
+/// <summary>Represents a named type, optionally qualified by the alias of an imported module (<c>stock.Item</c>).</summary>
 public sealed record NamedTypeSyntax(
     SyntaxToken Identifier,
     SyntaxToken? LessToken,
     IReadOnlyList<TypeSyntax> TypeArguments,
     SyntaxToken? GreaterToken,
-    SyntaxToken? QuestionToken) : TypeSyntax
+    SyntaxToken? QuestionToken,
+    SyntaxToken? Qualifier = null) : TypeSyntax
 {
-    public override TextSpan Span => TextSpan.FromBounds(Identifier.Span.Start, (QuestionToken ?? GreaterToken ?? Identifier).Span.End);
+    public override TextSpan Span => TextSpan.FromBounds((Qualifier ?? Identifier).Span.Start, (QuestionToken ?? GreaterToken ?? Identifier).Span.End);
 }
 
 /// <summary>Represents a fixed-arity tuple type.</summary>

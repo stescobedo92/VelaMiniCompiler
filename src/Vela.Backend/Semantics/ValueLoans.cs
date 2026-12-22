@@ -7,7 +7,7 @@ namespace Vela.Backend.Semantics;
 /// Opt-in affine bindings. Only fresh aggregates can enter the checked region, and only
 /// copies of scalar projections can leave it. Calls propagate permissions to a fixed point.
 /// </summary>
-internal sealed class ValueLoans(VelaIntermediate program, Dictionary<string, string> modules, DiagnosticBag diagnostics)
+internal sealed class ValueLoans(VelaIntermediate program, Dictionary<string, string> modules, VelaModuleIndex names, DiagnosticBag diagnostics)
 {
     private enum Access { Owner, Shared, Exclusive, Moved }
     private readonly record struct Binding(Access Mode, string Root, int Loop);
@@ -40,11 +40,11 @@ internal sealed class ValueLoans(VelaIntermediate program, Dictionary<string, st
         {
             if (member is RecordDeclarationSyntax record)
             {
-                _constructors.Add(record.Identifier.Text);
+                _constructors.Add(names.TypeKey(record.Identifier));
             }
             else if (member is ObjectDeclarationSyntax { Kind: not ObjectDeclarationKind.Interface } obj)
             {
-                _constructors.Add(obj.Identifier.Text);
+                _constructors.Add(names.TypeKey(obj.Identifier));
             }
         }
 
@@ -91,9 +91,9 @@ internal sealed class ValueLoans(VelaIntermediate program, Dictionary<string, st
     {
         ListExpressionSyntax list => list.Elements.All(FreshInput),
         TupleExpressionSyntax tuple => tuple.Elements.All(FreshInput),
-        CallExpressionSyntax { Callee: NameExpressionSyntax name } call =>
-            program.CallTarget(call) is null && program.TypeOf(call)?.Name == name.Identifier.Text &&
-            (_constructors.Contains(name.Identifier.Text) || name.Identifier.Text is "Vector" or "HashMap" or "HashSet" or "Array") &&
+        CallExpressionSyntax call when program.CallTarget(call) is null && names.ConstructorKey(call.Callee) is { } type =>
+            program.TypeOf(call)?.Name == type &&
+            (_constructors.Contains(type) || type is "Vector" or "HashMap" or "HashSet" or "Array") &&
             call.Arguments.All(a => FreshInput(a.Expression)),
         _ => false
     };

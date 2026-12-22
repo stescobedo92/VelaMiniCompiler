@@ -53,7 +53,7 @@ internal sealed class SqlContracts
     }
 
     private static string FieldType(RecordFieldSyntax f) => f.Type is NamedTypeSyntax
-        { TypeArguments.Count: 0, QuestionToken: null, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or
+        { Qualifier: null, TypeArguments.Count: 0, QuestionToken: null, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or
             "Float" or "Double" or "Decimal" or "Text" or "Uuid" or "Date" or "Bytes" } type
         ? type.Identifier.Text : throw new FormatException($"Unsupported SQL field '{f.Identifier.Text}'.");
 

@@ -631,7 +631,7 @@ public sealed partial class LspServer
                     var symbol = topLevel[i];
                     if (LanguageFeatures.TryGetDeclaration(view, symbol, out var span))
                     {
-                        WriteDocumentSymbol(writer, view, symbol, span, view.Index.GetMembers(symbol.Name));
+                        WriteDocumentSymbol(writer, view, symbol, span, view.Index.GetMembers(symbol.Key));
                     }
                 }
             }

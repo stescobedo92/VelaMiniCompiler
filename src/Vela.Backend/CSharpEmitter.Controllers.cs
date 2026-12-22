@@ -39,8 +39,8 @@ internal sealed partial class CSharpEmitter
                     LiteralExpressionSyntax { LiteralToken.Value: string path }]
                 || attributes.Count(a => a.Name.Text == "route") != 1 || attributes.Count(a => a.Name.Text == "role") > 1
                 || path.IndexOfAny(['?', '#']) >= 0 || verb is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") || !path.StartsWith('/')
-                || method.Parameters is not [{ Type: NamedTypeSyntax { Identifier.Text: "HttpRequest", QuestionToken: null, TypeArguments.Count: 0 } }]
-                || method.ReturnType is not NamedTypeSyntax { Identifier.Text: "HttpResponse", QuestionToken: null, TypeArguments.Count: 0 }
+                || method.Parameters is not [{ Type: NamedTypeSyntax { Qualifier: null, Identifier.Text: "HttpRequest", QuestionToken: null, TypeArguments.Count: 0 } }]
+                || method.ReturnType is not NamedTypeSyntax { Qualifier: null, Identifier.Text: "HttpResponse", QuestionToken: null, TypeArguments.Count: 0 }
                 || method.GenericParameters.Count != 0 || method.Visibility?.Text is "private" or "internal")
             {
                 Report("VEL3026", method.Identifier.Span, "Expected @route(\"GET\", \"/path\") on a public (HttpRequest) -> HttpResponse method.");

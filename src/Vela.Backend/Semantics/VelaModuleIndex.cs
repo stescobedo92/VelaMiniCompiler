@@ -7,17 +7,31 @@ namespace Vela.Backend.Semantics;
 
 /// <summary>Resolves file-local imports and checks declaration access before generating C#.</summary>
 internal sealed class VelaModuleIndex(
-    Func<TextSpan, TextLocation> location, Func<TextSpan, string?>? package, DiagnosticBag diagnostics)
+    Func<TextSpan, TextLocation> location, Func<TextSpan, string?>? package, DiagnosticBag diagnostics,
+    Func<string, bool> reservedType)
 {
     private readonly Dictionary<string, string> _modules = new(StringComparer.Ordinal);
     private readonly Dictionary<(string File, string Alias), string> _aliases = [];
-    private readonly Dictionary<string, Declaration> _types = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, NamedDeclaration> _types = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, NamedDeclaration> _constants = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Declaration> _functions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private readonly HashSet<(string File, string Module)> _imports = [];
     private readonly HashSet<TextSpan> _reported = [];
+    private bool _reusesReservedType;
 
     private sealed record Declaration(string File, string? Package, string? Module, string? Visibility);
+
+    /// <summary>
+    /// A type or constant. Declarations of the same name in other modules are chained, so the usual case of a
+    /// unique name costs one lookup and keeps its source name as its key.
+    /// </summary>
+    private sealed class NamedDeclaration(string name, Declaration declaration)
+    {
+        public Declaration Declaration { get; } = declaration;
+        public string Key { get; set; } = name;
+        public NamedDeclaration? Next { get; set; }
+    }
 
     public void Bind(CompilationUnitSyntax root)
     {
@@ -63,9 +77,60 @@ internal sealed class VelaModuleIndex(
             }
             else
             {
-                _types.TryAdd(identifier.Text, declaration);
+                AddNamed(member is ConstStatementSyntax ? _constants : _types, identifier.Text, declaration);
             }
         }
+
+        _reusesReservedType = QualifyKeys(_types, 't', reservedType);
+        _ = QualifyKeys(_constants, 'c', null);
+    }
+
+    private static void AddNamed(Dictionary<string, NamedDeclaration> table, string name, Declaration declaration)
+    {
+        if (table.TryAdd(name, new NamedDeclaration(name, declaration)))
+        {
+            return;
+        }
+
+        // A repeated name in one module keeps the first declaration; the emitter reports the duplicate.
+        var last = table[name];
+        while (last.Declaration.Module != declaration.Module)
+        {
+            if (last.Next is null)
+            {
+                last.Next = new NamedDeclaration(name, declaration);
+                return;
+            }
+
+            last = last.Next;
+        }
+    }
+
+    /// <summary>
+    /// Gives each declaration of a repeated name, or of a name reserved by the compiler, its own key. Other unique
+    /// names, and repeated names in files without a module, keep theirs. Returns whether a reserved name was found.
+    /// </summary>
+    private static bool QualifyKeys(Dictionary<string, NamedDeclaration> table, char kind, Func<string, bool>? reserved)
+    {
+        var found = false;
+        foreach (var (name, first) in table)
+        {
+            var isReserved = reserved?.Invoke(name) == true;
+            found |= isReserved;
+            for (var item = first.Next is null && !isReserved ? null : first; item is not null; item = item.Next)
+            {
+                if (item.Declaration.Module is { } module)
+                {
+                    item.Key = Mangle(kind, module, name);
+                }
+                else if (isReserved)
+                {
+                    item.Key = Mangle(kind, string.Empty, name);
+                }
+            }
+        }
+
+        return found;
     }
 
     private void BindImports(IncludeDirectiveSyntax[] directives)
@@ -134,7 +199,115 @@ internal sealed class VelaModuleIndex(
         Key(_modules.GetValueOrDefault(location(identifier.Span).FilePath), identifier.Text);
 
     public static string Key(string? module, string name) =>
-        module is null || name == "main" ? name : $"__m{module.Length}_{module.Replace("_", "_u", StringComparison.Ordinal).Replace(".", "_d", StringComparison.Ordinal)}_{name}";
+        module is null || name == "main" ? name : Mangle('m', module, name);
+
+    private static string Mangle(char kind, string module, string name) =>
+        $"__{kind}{module.Length}_{module.Replace("_", "_u", StringComparison.Ordinal).Replace(".", "_d", StringComparison.Ordinal)}_{name}";
+
+    /// <summary>Returns the key of the type named by a declaration or an unqualified use, or its text when unknown.</summary>
+    public string TypeKey(SyntaxToken name) => Resolve(_types, name)?.Key ?? name.Text;
+
+    /// <summary>
+    /// Returns the key of a type that reuses a built-in name and is declared in the module of the file that uses it,
+    /// or null. Elsewhere the plain name keeps its built-in meaning.
+    /// </summary>
+    public string? ShadowingTypeKey(SyntaxToken name) =>
+        _reusesReservedType && reservedType(name.Text)
+            ? Find(_types, _modules.GetValueOrDefault(location(name.Span).FilePath), name.Text)?.Key
+            : null;
+
+    /// <summary>Returns the key of the constant named by a declaration or an unqualified use, or its text when unknown.</summary>
+    public string ConstantKey(SyntaxToken name) => Resolve(_constants, name)?.Key ?? name.Text;
+
+    /// <summary>Returns the key of <paramref name="name"/> in <paramref name="module"/>, or null when it is not declared there.</summary>
+    public string? TypeKey(string module, SyntaxToken name) => Find(_types, module, name.Text)?.Key;
+
+    /// <summary>Returns the key of a constant declared by <paramref name="module"/>, or null.</summary>
+    public string? ConstantKey(string module, SyntaxToken name) => Find(_constants, module, name.Text)?.Key;
+
+    /// <summary>Returns the key of the type that <c>Type(...)</c> or <c>alias.Type(...)</c> would construct, or null.</summary>
+    public string? ConstructorKey(ExpressionSyntax callee) => callee switch
+    {
+        NameExpressionSyntax name => TypeKey(name.Identifier),
+        MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax alias } member when ResolveAlias(alias.Identifier) is { } module =>
+            TypeKey(module, member.Member),
+        _ => null
+    };
+
+    /// <summary>Returns <c>module.Name</c> for a declaration that needs its own key, otherwise its name.</summary>
+    public string DisplayName(SyntaxToken declaration) =>
+        TypeKey(declaration) != declaration.Text && _modules.TryGetValue(location(declaration.Span).FilePath, out var module)
+            ? $"{module}.{declaration.Text}"
+            : declaration.Text;
+
+    private static NamedDeclaration? Find(Dictionary<string, NamedDeclaration> table, string? module, string name)
+    {
+        var item = table.GetValueOrDefault(name);
+        while (item is not null && item.Declaration.Module != module)
+        {
+            item = item.Next;
+        }
+
+        return item;
+    }
+
+    /// <summary>
+    /// Resolves an unqualified name: its own module first, then the accessible imported modules, then files
+    /// without a module. Two accessible imports are ambiguous. Otherwise any declaration is returned so that the
+    /// access check can explain which import or modifier is missing.
+    /// </summary>
+    private NamedDeclaration? Resolve(Dictionary<string, NamedDeclaration> table, SyntaxToken name)
+    {
+        if (!table.TryGetValue(name.Text, out var first) || first.Next is null)
+        {
+            return first;
+        }
+
+        var file = location(name.Span).FilePath;
+        if (Find(table, _modules.GetValueOrDefault(file), name.Text) is { } own)
+        {
+            return own;
+        }
+
+        NamedDeclaration? found = null;
+        for (var item = first; item is not null; item = item.Next)
+        {
+            if (item.Declaration.Module is not { } module || !_imports.Contains((file, module)) || IsRestricted(name, file, item.Declaration))
+            {
+                continue;
+            }
+
+            if (found is not null)
+            {
+                ReportAmbiguous(table, name, file);
+                return found;
+            }
+
+            found = item;
+        }
+
+        return found ?? Find(table, null, name.Text) ?? first;
+    }
+
+    private void ReportAmbiguous(Dictionary<string, NamedDeclaration> table, SyntaxToken name, string file)
+    {
+        if (!_reported.Add(name.Span))
+        {
+            return;
+        }
+
+        var options = new List<string>();
+        foreach (var ((importer, alias), module) in _aliases)
+        {
+            if (importer == file && Find(table, module, name.Text) is { } item && !IsRestricted(name, file, item.Declaration))
+            {
+                options.Add($"'{alias}.{name.Text}'");
+            }
+        }
+
+        options.Sort(StringComparer.Ordinal);
+        diagnostics.ReportError("VEL3050", name.Span, $"'{name.Text}' is declared by several imported modules.", $"Use {string.Join(" or ", options)}.");
+    }
 
     public void CheckFunction(SyntaxToken use, string key)
     {
@@ -144,25 +317,33 @@ internal sealed class VelaModuleIndex(
         }
     }
 
-    public void CheckType(SyntaxToken use)
+    public void CheckType(SyntaxToken use, string key) => CheckNamed(_types, use, key);
+
+    public void CheckConstant(SyntaxToken use, string key) => CheckNamed(_constants, use, key);
+
+    private void CheckNamed(Dictionary<string, NamedDeclaration> table, SyntaxToken use, string key)
     {
-        if (_types.TryGetValue(use.Text, out var declaration))
+        for (var item = table.GetValueOrDefault(use.Text); item is not null; item = item.Next)
         {
-            CheckAccess(use, declaration);
+            if (item.Key == key)
+            {
+                CheckAccess(use, item.Declaration);
+                return;
+            }
         }
     }
 
-    public void CheckMember(SyntaxToken use, SyntaxToken? visibility, string owner, string? caller)
+    public void CheckMember(SyntaxToken use, SyntaxToken? visibility, VelaType owner, string? caller)
     {
         if (visibility is null || visibility.Text == "public")
         {
             return;
         }
 
-        var allowed = visibility.Text == "private" ? caller == owner : package?.Invoke(use.Span) == package?.Invoke(visibility.Span);
+        var allowed = visibility.Text == "private" ? caller == owner.Name : package?.Invoke(use.Span) == package?.Invoke(visibility.Span);
         if (!allowed && _reported.Add(use.Span))
         {
-            diagnostics.ReportError("VEL3043", use.Span, $"'{owner}.{use.Text}' is {visibility.Text}.");
+            diagnostics.ReportError("VEL3043", use.Span, $"'{owner.DisplayName}.{use.Text}' is {visibility.Text}.");
         }
     }
 
@@ -176,13 +357,16 @@ internal sealed class VelaModuleIndex(
 
         var imported = declaration.Module is null || _modules.GetValueOrDefault(file) == declaration.Module
             || _imports.Contains((file, declaration.Module));
-        var restricted = declaration.Visibility == "private"
-            || (declaration.Visibility == "internal" || (declaration.Module is not null && declaration.Visibility != "public"))
-                && declaration.Package != package?.Invoke(use.Span);
+        var restricted = IsRestricted(use, file, declaration);
         if ((!imported || restricted) && _reported.Add(use.Span))
         {
             diagnostics.ReportError("VEL3043", use.Span, $"'{use.Text}' is not accessible from this file.",
                 restricted ? "Check the declaration's visibility." : $"Import '{declaration.Module}' into this file.");
         }
     }
+
+    private bool IsRestricted(SyntaxToken use, string file, Declaration declaration) => file != declaration.File
+        && (declaration.Visibility == "private"
+            || (declaration.Visibility == "internal" || (declaration.Module is not null && declaration.Visibility != "public"))
+                && declaration.Package != package?.Invoke(use.Span));
 }

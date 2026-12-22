@@ -909,15 +909,29 @@ public sealed class VelaParser
     private MatchPatternSyntax ParseMatchPattern()
     {
         // Enum.Variant(bindings) is a qualified variant pattern; Enum.Member without parentheses stays a value.
-        var qualified = Current.Kind == TokenKind.Identifier
+        // An enum of another module may add its alias: alias.Enum.Variant(bindings).
+        var moduleQualified = Current.Kind == TokenKind.Identifier
             && PeekToken(1).Kind == TokenKind.Dot
             && PeekToken(2).Kind == TokenKind.Identifier
-            && PeekToken(3).Kind == TokenKind.LeftParen;
+            && PeekToken(3).Kind == TokenKind.Dot
+            && PeekToken(4).Kind == TokenKind.Identifier
+            && PeekToken(5).Kind == TokenKind.LeftParen;
+        var qualified = moduleQualified || (Current.Kind == TokenKind.Identifier
+            && PeekToken(1).Kind == TokenKind.Dot
+            && PeekToken(2).Kind == TokenKind.Identifier
+            && PeekToken(3).Kind == TokenKind.LeftParen);
         if (!qualified
             && !(Current.Kind == TokenKind.Identifier
                 && (PeekToken(1).Kind == TokenKind.LeftParen || Current.Text is "Some" or "None" or "Ok" or "Err")))
         {
             return new ValueMatchPatternSyntax(ParseExpression());
+        }
+
+        SyntaxToken? moduleQualifier = null;
+        if (moduleQualified)
+        {
+            moduleQualifier = NextToken();
+            _ = NextToken();
         }
 
         SyntaxToken? qualifier = null;
@@ -948,7 +962,7 @@ public sealed class VelaParser
             right = Match(TokenKind.RightParen);
         }
 
-        return new VariantMatchPatternSyntax(variant, left, bindings, right, qualifier);
+        return new VariantMatchPatternSyntax(variant, left, bindings, right, qualifier, moduleQualifier);
     }
 
     private ExpressionStatementSyntax ParseExpressionStatement()
@@ -1114,7 +1128,15 @@ public sealed class VelaParser
         }
 
         var identifier = Match(TokenKind.Identifier);
-        if (string.Equals(identifier.Text, "Unit", StringComparison.Ordinal))
+        SyntaxToken? qualifier = null;
+        if (Current.Kind == TokenKind.Dot)
+        {
+            qualifier = identifier;
+            _ = NextToken();
+            identifier = Match(TokenKind.Identifier);
+        }
+
+        if (qualifier is null && string.Equals(identifier.Text, "Unit", StringComparison.Ordinal))
         {
             _diagnostics.ReportWarning("VELW001", identifier.Span, "Type 'Unit' is deprecated in user source.", "Use 'Void' for a function or method that returns no value.");
         }
@@ -1149,7 +1171,7 @@ public sealed class VelaParser
         }
 
         SyntaxToken? question = Current.Kind == TokenKind.Question ? NextToken() : null;
-        return new NamedTypeSyntax(identifier, less, typeArguments, greater, question);
+        return new NamedTypeSyntax(identifier, less, typeArguments, greater, question, qualifier);
     }
 
     private FunctionTypeSyntax ParseFunctionType()
@@ -1628,6 +1650,7 @@ public sealed class VelaParser
                 case TokenKind.Identifier:
                 case TokenKind.Comma:
                 case TokenKind.Question:
+                case TokenKind.Dot:
                     break;
                 default:
                     return false;

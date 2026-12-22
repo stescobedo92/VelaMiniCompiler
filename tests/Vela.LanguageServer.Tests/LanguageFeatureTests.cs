@@ -364,6 +364,40 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task NavigationAndRenameDistinguishTypesWithTheSameName()
+    {
+        var folder = Directory.CreateTempSubdirectory("vela-lsp-types-");
+        try
+        {
+            var src = folder.CreateSubdirectory("src");
+            File.WriteAllText(Path.Combine(folder.FullName, "vela.toml"),
+                "[package]\nname = \"test.types\"\nversion = \"1.0.0\"\nkind = \"application\"\n");
+            var stock = Path.Combine(src.FullName, "stock.vela");
+            var entry = Path.Combine(src.FullName, "main.vela");
+            const string definition = "module stock; public record Item { units: Int; }";
+            const string caller = "include sales; include stock; fn main() -> Void { let a: stock.Item = stock.Item(2); let b = sales.Item(3); print(a.units + b.id); }";
+            File.WriteAllText(stock, definition);
+            File.WriteAllText(Path.Combine(src.FullName, "sales.vela"), "module sales; public record Item { id: Int; }");
+            File.WriteAllText(entry, caller);
+            var main = new System.Uri(entry).AbsoluteUri;
+            var declared = new System.Uri(stock).AbsoluteUri;
+            var session = await RunAsync(
+                DidOpen(main, caller),
+                DocumentRequest(1, "textDocument/definition", main, PositionOf(caller, "Item = ")),
+                DocumentRequest(2, "textDocument/rename", main, PositionOf(caller, "Item(2)"), new JsonObject { ["newName"] = "Product" }));
+            Assert.Equal(declared, (string?)session.Result(1)!["uri"]);
+            var changes = session.Result(2)!["changes"]!.AsObject();
+            Assert.Equal(2, changes.Count);
+            Assert.Contains("let a: stock.Product = stock.Product(2); let b = sales.Item(3);", ApplyEdits(caller, changes[main]!.AsArray()), StringComparison.Ordinal);
+            Assert.Contains("record Product", ApplyEdits(definition, changes[declared]!.AsArray()), StringComparison.Ordinal);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RenameRewritesTheDeclarationAndEveryUse()
     {
         var session = await RunAsync(

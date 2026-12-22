@@ -129,7 +129,7 @@ internal sealed partial class CSharpEmitter
             {
                 if (field.Visibility?.Text is "private" or "internal")
                 {
-                    Report("VEL3045", span, $"A public data contract cannot expose '{current.Name}.{field.Identifier.Text}'.");
+                    Report("VEL3045", span, $"A public data contract cannot expose '{current.DisplayName}.{field.Identifier.Text}'.");
                 }
 
                 var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span);
@@ -158,7 +158,7 @@ internal sealed partial class CSharpEmitter
             visiting.Remove(current.Name);
             var result = new JsonObject
             {
-                ["title"] = current.Name, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false
+                ["title"] = current.DisplayName, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false
             };
             if (required.Count != 0)
             {

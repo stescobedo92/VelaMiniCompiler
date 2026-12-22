@@ -72,7 +72,7 @@ internal sealed class StreamLifetimes(HashSet<string> modules, List<Diagnostic> 
         }
     }
 
-    private static bool IsStream(ParameterSyntax parameter) => parameter.Type is NamedTypeSyntax { Identifier.Text: "ByteStream" };
+    private static bool IsStream(ParameterSyntax parameter) => parameter.Type is NamedTypeSyntax { Qualifier: null, Identifier.Text: "ByteStream" };
 
     // Resolve unconditional transfers through wrappers to a fixed point, including forward declarations.
     private void Summarize(FunctionDeclarationSyntax[] functions)
