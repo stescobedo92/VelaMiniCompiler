@@ -1,6 +1,5 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
-using System.Text.Json;
 using System.Xml.Linq;
 
 internal sealed partial class PlatformBuild
@@ -25,7 +24,7 @@ internal sealed partial class PlatformBuild
         Directory.CreateDirectory(PathTo("res/values"));
         Directory.CreateDirectory(PathTo("classes"));
         Directory.CreateDirectory(PathTo("dex"));
-        await File.WriteAllTextAsync(PathTo("assets/app.json"), JsonSerializer.Serialize(app), cancellation);
+        await File.WriteAllTextAsync(PathTo("assets/app.json"), app.ToJson(), cancellation);
         var manifest = Template("AndroidManifest.xml").Replace("__PACKAGE__", app.Id, StringComparison.Ordinal);
         await File.WriteAllTextAsync(PathTo("AndroidManifest.xml"), manifest, cancellation);
         var label = app.Title.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);

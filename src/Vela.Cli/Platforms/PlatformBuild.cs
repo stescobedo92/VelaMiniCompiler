@@ -214,8 +214,7 @@ internal sealed partial class PlatformBuild(CancellationToken cancellation) : ID
 
     internal async Task<string> AvrAsync(AvrFirmware firmware, string output, string name)
     {
-        var report = JsonSerializer.Serialize(new { Device = "ATmega2560", AvrFirmware.ClockHz, AvrFirmware.PeriodCycles,
-            AvrFirmware.SampleToOutputCycles, firmware.Analysis, HardwareVerified = false });
+        var report = JsonSerializer.Serialize(new AvrTimingReport(firmware.Analysis), PlatformJsonContext.Default.AvrTimingReport);
         await File.WriteAllTextAsync(PathTo("firmware.hex"), firmware.IntelHex, cancellation);
         await File.WriteAllTextAsync(PathTo("timing.json"), report, cancellation);
         Publish("timing.json", output, name + ".timing.json");
@@ -243,8 +242,8 @@ internal sealed partial class PlatformBuild(CancellationToken cancellation) : ID
         await RunAsync(linker, ["-m", "elf_i386", "-T", "boot.ld", "--no-undefined", "boot.o", "drivers.o", "module.o", "-o", "boot.elf"]);
         if (analysis is not null)
         {
-            var report = JsonSerializer.Serialize(new { PeriodCounts, analysis.ExpandedNodes, analysis.MaxCallDepth,
-                analysis.NodeLimit, analysis.DepthLimit, WcetVerified = false });
+            var report = JsonSerializer.Serialize(new GuestTimingReport(PeriodCounts, analysis.ExpandedNodes,
+                analysis.MaxCallDepth, analysis.NodeLimit, analysis.DepthLimit), PlatformJsonContext.Default.GuestTimingReport);
             await File.WriteAllTextAsync(PathTo("timing.json"), report, cancellation);
             Publish("timing.json", output, name + ".timing.json");
         }

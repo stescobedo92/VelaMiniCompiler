@@ -41,6 +41,27 @@ public sealed class PlatformManifestTests
         Assert.False(app.HasErrors, string.Join(", ", app.Diagnostics));
         Assert.True(app.RequiresGui);
         Assert.Contains("[System.STAThread]", app.GeneratedSource, StringComparison.Ordinal);
-        Assert.DoesNotContain("</script>", JsonSerializer.Serialize(manifest), StringComparison.Ordinal);
+        var json = manifest.ToJson();
+        Assert.DoesNotContain("</script>", json, StringComparison.Ordinal);
+        var restored = AppManifest.Parse(json);
+        Assert.Equal(manifest.Title, restored.Title);
+        Assert.Equal(manifest.Fields, restored.Fields);
+        Assert.Equal(manifest.Actions, restored.Actions);
+    }
+
+    [Fact]
+    public void GeneratedMetadataPreservesTimingReportsAndVerificationFlags()
+    {
+        var limits = new Vela.Backend.Portable.RealtimeAnalysis(8, 2, 512, 16);
+        using var avr = JsonDocument.Parse(JsonSerializer.Serialize(new AvrTimingReport(limits), PlatformJsonContext.Default.AvrTimingReport));
+        Assert.Equal(160000, avr.RootElement.GetProperty("PeriodCycles").GetInt32());
+        Assert.Equal(8, avr.RootElement.GetProperty("Analysis").GetProperty("ExpandedNodes").GetInt32());
+        Assert.False(avr.RootElement.GetProperty("HardwareVerified").GetBoolean());
+
+        var guest = new GuestTimingReport(11932, 8, 2, 512, 16);
+        using var report = JsonDocument.Parse(JsonSerializer.Serialize(guest, PlatformJsonContext.Default.GuestTimingReport));
+        Assert.Equal(11932, report.RootElement.GetProperty("PeriodCounts").GetInt32());
+        Assert.Equal(8, report.RootElement.GetProperty("ExpandedNodes").GetInt32());
+        Assert.False(report.RootElement.GetProperty("WcetVerified").GetBoolean());
     }
 }

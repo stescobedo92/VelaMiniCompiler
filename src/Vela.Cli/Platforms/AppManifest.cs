@@ -12,7 +12,7 @@ internal sealed record AppManifest(
 {
     internal static AppManifest Parse(string json)
     {
-        var app = JsonSerializer.Deserialize<AppManifest>(json);
+        var app = JsonSerializer.Deserialize(json, PlatformJsonContext.Default.AppManifest);
         if (app?.Id is not { Length: >= 3 and <= 128 } id || !id.Contains('.', StringComparison.Ordinal) ||
             id.Split('.').Any(part => part.Length == 0 || !char.IsAsciiLetterLower(part[0]) ||
                 part.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '_')))
@@ -30,6 +30,8 @@ internal sealed record AppManifest(
 
         static bool Valid(string text) => !string.IsNullOrWhiteSpace(text) && text.Length <= 36 && !text.Any(char.IsControl);
     }
+
+    internal string ToJson() => JsonSerializer.Serialize(this, PlatformJsonContext.Default.AppManifest);
 
     internal string DesktopSource(string program)
     {

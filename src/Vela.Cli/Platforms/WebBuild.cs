@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 internal sealed partial class PlatformBuild
 {
     internal async Task<string> WebAsync(AppManifest app, string output, string name)
@@ -10,7 +8,7 @@ internal sealed partial class PlatformBuild
         var site = Path.Combine(output, name + ".web");
         // JSON's default HTML escaping keeps manifest values out of markup and executable source.
         var template = Template("index.html");
-        var metadata = JsonSerializer.Serialize(app);
+        var metadata = app.ToJson();
         string Render(string encoded) => template.Replace("__VELA_EMBEDDED__", encoded, StringComparison.Ordinal)
             .Replace("__VELA_MANIFEST__", metadata, StringComparison.Ordinal);
         var offline = Render(Convert.ToBase64String(await File.ReadAllBytesAsync(PathTo("module.wasm"), cancellation)));
