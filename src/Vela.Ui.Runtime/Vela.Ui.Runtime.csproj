@@ -15,7 +15,7 @@
          Avalonia.Desktop 11.3.6 still resolves the vulnerable 0.21.2 transitively. -->
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
