@@ -24,7 +24,14 @@ public sealed record BuildOptions(
     string OutputDirectory,
     string RuntimeIdentifier = BuildTargetResolver.Auto,
     ExecutableMode Mode = ExecutableMode.NativeAot,
-    VelaArtifactKind ArtifactKind = VelaArtifactKind.Application);
+    VelaArtifactKind ArtifactKind = VelaArtifactKind.Application)
+{
+    /// <summary>Export the application's linked LLVM input instead of the web deployment.</summary>
+    public bool EmitApplicationBitcode { get; init; }
+
+    /// <summary>Use a windowed entry point for a desktop build on Windows.</summary>
+    public bool Windowed { get; init; }
+}
 
 /// <summary>Describes the files and command output produced by a Vela build.</summary>
 public sealed record BuildResult(

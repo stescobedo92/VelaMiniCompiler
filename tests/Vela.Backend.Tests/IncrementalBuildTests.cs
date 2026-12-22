@@ -33,6 +33,33 @@ public sealed class IncrementalBuildTests
     }
 
     [Fact]
+    public async Task RunRepairsMissingRuntimeConfigurationAndCopiedAssemblies()
+    {
+        var service = new VelaBuildService(RuntimeProjectPath());
+        var identity = Path.Combine(Path.GetTempPath(), "vela-backend-tests", "repair-run.vela");
+        var compilation = Compile("fn main() -> Void { print(\"ok\"); }");
+        string output;
+        using (var first = await service.PrepareRunAsync(compilation, "RepairRun", identity))
+        {
+            Assert.True(first.Succeeded);
+            output = Path.GetDirectoryName(first.EntryAssemblyPath!)!;
+            File.Delete(Path.Combine(output, "RepairRun.runtimeconfig.json"));
+            File.Delete(Path.Combine(output, "Vela.Runtime.dll"));
+        }
+
+        using (var repair = await service.PrepareRunAsync(compilation, "RepairRun", identity))
+        {
+            Assert.True(repair.Succeeded, repair.BuildOutput.StandardError);
+            Assert.False(repair.UpToDate);
+            Assert.True(File.Exists(Path.Combine(output, "RepairRun.runtimeconfig.json")));
+            Assert.True(File.Exists(Path.Combine(output, "Vela.Runtime.dll")));
+        }
+
+        using var clean = await service.PrepareRunAsync(compilation, "RepairRun", identity);
+        Assert.True(clean.UpToDate);
+    }
+
+    [Fact]
     public async Task ConcurrentRunOfTheSameProgramUsesAPrivateWorkspace()
     {
         var service = new VelaBuildService(RuntimeProjectPath());

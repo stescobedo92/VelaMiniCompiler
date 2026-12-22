@@ -108,7 +108,7 @@ public static class BuildTargetResolver
     /// <summary>
     /// Describes whether Native AOT can publish <paramref name="target"/> from this host. Native AOT
     /// cross-compiles between architectures of one operating system (with the matching native toolchain)
-    /// but never across operating systems, and WebAssembly needs the experimental workload plus the
+    /// but never across operating systems. Browser AOT uses wasm-tools and WASI needs the
     /// <c>VELA_WASM_EXPERIMENTAL=1</c> opt-in.
     /// </summary>
     /// <param name="target">The resolved target.</param>
@@ -116,6 +116,11 @@ public static class BuildTargetResolver
     public static (bool Supported, string Reason) NativeAotSupport(BuildTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
+        if (target.RuntimeIdentifier == "browser-wasm")
+        {
+            return (true, string.Empty);
+        }
+
         if (target.IsWebAssembly)
         {
             return string.Equals(Environment.GetEnvironmentVariable("VELA_WASM_EXPERIMENTAL"), "1", StringComparison.Ordinal)

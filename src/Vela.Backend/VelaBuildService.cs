@@ -1,4 +1,8 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Security;
 using Vela.Backend.Abi;
 using Vela.Backend.Capabilities;
@@ -97,7 +101,26 @@ public sealed class VelaBuildService
 
         var target = BuildTargetResolver.Resolve(options.RuntimeIdentifier);
         var publishMode = compilation.ResolvePublishMode(options.Mode);
-        if (publishMode == ExecutableMode.NativeAot
+        var browser = target.RuntimeIdentifier == "browser-wasm";
+        if (options.EmitApplicationBitcode && (!browser || publishMode != ExecutableMode.NativeAot))
+        {
+            throw new ArgumentException("Application bitcode requires browser-wasm AOT.", nameof(options));
+        }
+
+        if (browser && (options.ArtifactKind != VelaArtifactKind.Application || compilation.RequiresGui ||
+            compilation.RequiresGrpc || compilation.RequiresPostgres || compilation.RequiresDuckDb || compilation.RequiresSqlite ||
+            compilation.RequiresHttp))
+        {
+            return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty,
+                "browser-wasm supports managed applications without desktop, server or database adapters.");
+        }
+
+        if (browser && publishMode == ExecutableMode.SingleFile)
+        {
+            return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty, "browser-wasm publishes a web directory. Omit --mode single-file.");
+        }
+
+        if (!browser && publishMode == ExecutableMode.NativeAot
             && BuildTargetResolver.NativeAotSupport(target) is (false, var unsupportedReason))
         {
             // Fail in milliseconds with the actionable reason instead of after minutes of raw SDK errors.
@@ -108,7 +131,7 @@ public sealed class VelaBuildService
         // The staging workspace is stable per output/target/mode, so NuGet restore, the C# compiler and ILC
         // reuse their intermediates, and an unchanged program skips the SDK entirely.
         using var workspace = AcquireWorkspace(
-            "publish",
+            options.EmitApplicationBitcode ? "llvm" : "publish",
             outputDirectory,
             target.RuntimeIdentifier,
             publishMode.ToString(),
@@ -116,7 +139,12 @@ public sealed class VelaBuildService
             options.ApplicationName);
         var layout = WriteSourceProject(compilation, options with { OutputDirectory = workspace.Root, RuntimeIdentifier = target.RuntimeIdentifier });
         var arguments = CreatePublishArguments(layout, target.RuntimeIdentifier, publishMode, options.ArtifactKind);
-        var fingerprint = VelaBuildCache.Key(layout.InputFingerprint, string.Join('\n', arguments));
+        if (compilation.RequiresDuckDb && publishMode == ExecutableMode.NativeAot)
+        {
+            arguments.Add("-p:VelaNativeDuckDb=true");
+        }
+
+        var fingerprint = VelaBuildCache.Key(layout.InputFingerprint, string.Join('\n', arguments), browser ? BrowserLauncher + CompressedLoader + BrowserPage + "assets-v2" : string.Empty);
         var stampPath = Path.Combine(workspace.Root, OutputStampFileName);
         if (TryGetCurrentArtifacts(stampPath, fingerprint) is { } cachedArtifact)
         {
@@ -132,6 +160,14 @@ public sealed class VelaBuildService
             arguments.Add("-p:RestoreForce=true");
         }
 
+        var browserAot = browser && publishMode == ExecutableMode.NativeAot;
+        var proof = Path.Combine(layout.SourceDirectory, "vela-aot.stamp");
+        if (browserAot)
+        {
+            File.Delete(proof);
+            File.Delete(Path.Combine(layout.SourceDirectory, "vela-application.bc"));
+        }
+
         var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken);
         if (process.ExitCode != 0)
         {
@@ -139,7 +175,45 @@ public sealed class VelaBuildService
         }
 
         var applicationName = SanitizeApplicationName(options.ApplicationName);
-        var primaryArtifact = options.ArtifactKind == VelaArtifactKind.Application
+        var artifacts = layout.PublishDirectory;
+        if (browser)
+        {
+            if (browserAot && !File.Exists(proof))
+            {
+                return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput,
+                    "The SDK did not link WebAssembly AOT code. Install wasm-tools for the selected SDK or omit --mode native-aot.");
+            }
+
+            if (options.EmitApplicationBitcode)
+            {
+                var source = Path.Combine(layout.SourceDirectory, "vela-application.bc");
+                if (!File.Exists(source) || !IsLlvmBitcode(source))
+                {
+                    return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput,
+                        "The SDK did not emit LLVM bitcode for this application.");
+                }
+
+                var directory = Directory.CreateDirectory(Path.Combine(artifacts, "bitcode")).FullName;
+                var module = Path.Combine(directory, applicationName + ".bc");
+                File.Copy(source, module);
+                var bitcode = CommitPublishedArtifacts(directory, module, outputDirectory, browser: true);
+                WriteOutputStamp(stampPath, fingerprint, bitcode);
+                return new BuildResult(true, target.RuntimeIdentifier, bitcode.Primary, process.StandardOutput, process.StandardError);
+            }
+
+            artifacts = Path.Combine(artifacts, "wwwroot");
+            if (!File.Exists(Path.Combine(artifacts, "_framework", "dotnet.js")))
+            {
+                return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, "Missing .NET WebAssembly browser assets.");
+            }
+
+            var launcher = PackBrowserModules(artifacts) + BrowserLauncher;
+            File.WriteAllText(Path.Combine(artifacts, "vela-main.js"), launcher);
+            File.WriteAllText(Path.Combine(artifacts, "index.html"), BrowserPage);
+        }
+
+        var primaryArtifact = browser ? Path.Combine(artifacts, "index.html")
+            : options.ArtifactKind == VelaArtifactKind.Application
             ? FindPrimaryExecutable(layout.PublishDirectory, applicationName)
             : FindPrimaryLibrary(layout.PublishDirectory, applicationName);
         if (primaryArtifact is null)
@@ -149,7 +223,29 @@ public sealed class VelaBuildService
             return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, AppendError(process.StandardError, message));
         }
 
-        var committed = CommitPublishedArtifacts(layout.PublishDirectory, primaryArtifact, outputDirectory);
+        // Publish modes and application names have separate SDK caches but can share a single site.
+        var siteKey = browser ? Path.Combine(CacheDirectory, "browser-sites",
+            VelaBuildCache.Key(Path.TrimEndingDirectorySeparator(outputDirectory))) : null;
+        using var siteLock = siteKey is null ? null : VelaBuildCache.TryLock(siteKey);
+        VelaBrowserAssets? site = null;
+        if (siteKey is not null)
+        {
+            if (siteLock is null)
+            {
+                return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput,
+                    "Another Vela process is publishing to this web directory.");
+            }
+
+            site = new VelaBrowserAssets(outputDirectory, Path.Combine(siteKey, OutputStampFileName));
+            if (site.Check(artifacts) is { } conflict)
+            {
+                return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput,
+                    $"Cannot replace web asset '{conflict}'. Use a separate output directory.");
+            }
+        }
+
+        var committed = CommitPublishedArtifacts(artifacts, primaryArtifact, outputDirectory, browser);
+        site?.Complete();
         WriteOutputStamp(stampPath, fingerprint, committed);
         return options.ArtifactKind == VelaArtifactKind.Application
             ? new BuildResult(true, target.RuntimeIdentifier, committed.Primary, process.StandardOutput, process.StandardError)
@@ -182,9 +278,9 @@ public sealed class VelaBuildService
             var outputDirectory = Path.Combine(workspace.Root, "app");
             var entryAssembly = Path.Combine(outputDirectory, layout.AssemblyName + ".dll");
             var stampPath = Path.Combine(workspace.Root, OutputStampFileName);
-            var stamp = VelaBuildCache.ReadStamp(stampPath);
-            if (string.Equals(stamp.GetValueOrDefault("fingerprint"), layout.InputFingerprint, StringComparison.Ordinal)
-                && string.Equals(stamp.GetValueOrDefault("entry"), VelaBuildCache.FileStamp(entryAssembly), StringComparison.Ordinal))
+            // A framework-dependent run needs the SDK sidecars and all copied dependencies.
+            // A surviving entry DLL alone cannot establish that a temporary workspace is usable.
+            if (string.Equals(TryGetCurrentArtifacts(stampPath, layout.InputFingerprint), entryAssembly, StringComparison.Ordinal))
             {
                 return new VelaRunPreparation(true, true, entryAssembly, EmptyProcessResult) { Lease = workspace };
             }
@@ -205,11 +301,21 @@ public sealed class VelaBuildService
                 return new VelaRunPreparation(false, false, null, process);
             }
 
-            VelaBuildCache.WriteStamp(stampPath, new Dictionary<string, string>(StringComparer.Ordinal)
+            var outputs = Directory.EnumerateFiles(outputDirectory, "*", new EnumerationOptions
             {
-                ["fingerprint"] = layout.InputFingerprint,
-                ["entry"] = VelaBuildCache.FileStamp(entryAssembly) ?? string.Empty
-            });
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = false
+            }).ToList();
+            if (!outputs.Contains(Path.ChangeExtension(entryAssembly, ".runtimeconfig.json"), StringComparer.Ordinal)
+                || !outputs.Contains(Path.ChangeExtension(entryAssembly, ".deps.json"), StringComparer.Ordinal))
+            {
+                workspace.Dispose();
+                return new VelaRunPreparation(false, false, null,
+                    new ProcessResult(1, process.StandardOutput, "The .NET SDK omitted the runtime configuration or dependency manifest."));
+            }
+
+            WriteOutputStamp(stampPath, layout.InputFingerprint, new CommittedArtifacts(entryAssembly, outputs));
             return new VelaRunPreparation(true, false, entryAssembly, process) { Lease = workspace };
         }
         catch
@@ -331,18 +437,35 @@ public sealed class VelaBuildService
 
     /// <summary>Resolve the generated app in isolation and commit a new lock only after successful restore.</summary>
     public async Task<ProcessResult> LockNuGetAsync(VelaCompilation compilation, string destination,
-        string? runtimeIdentifier, CancellationToken cancellationToken)
+        string? runtimeIdentifier, CancellationToken cancellationToken) =>
+        await LockNuGetAsync(compilation, destination, runtimeIdentifier, false, cancellationToken);
+
+    /// <summary>Resolve a separate lock for the SDK tools used by AOT publishing.</summary>
+    public async Task<ProcessResult> LockNuGetAsync(VelaCompilation compilation, string destination,
+        string? runtimeIdentifier, bool native, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(compilation);
         var folder = Directory.CreateTempSubdirectory("vela-restore-");
         try
         {
             var project = WriteSourceProject(compilation with { GenerateNuGetLock = true, NuGetLock = null },
-                new BuildOptions("VelaLock", folder.FullName, Mode: ExecutableMode.FrameworkDependent));
+                new BuildOptions("VelaLock", folder.FullName, runtimeIdentifier ?? BuildTargetResolver.Auto,
+                    native ? ExecutableMode.NativeAot : ExecutableMode.FrameworkDependent));
             var args = new List<string> { "restore", project.ProjectPath, "--force-evaluate", "--verbosity", "quiet" };
             if (runtimeIdentifier is not null)
             {
                 args.AddRange(["--runtime", runtimeIdentifier]);
+            }
+
+            if (runtimeIdentifier == "browser-wasm")
+            {
+                args.Add("-p:PublishTrimmed=true");
+                args.Add(native ? "-p:RunAOTCompilation=true" : "-p:WasmBuildNative=false");
+                if (!native) args.Add("-p:InvariantGlobalization=false");
+            }
+            else if (native)
+            {
+                args.AddRange(["-p:PublishAot=true", "-p:SelfContained=true"]);
             }
 
             var result = await RunDotnetAsync(args, project.SourceDirectory, cancellationToken);
@@ -387,7 +510,8 @@ public sealed class VelaBuildService
 
         var sourcePath = Path.Combine(sourceDirectory, "Program.g.cs");
         var projectPath = Path.Combine(sourceDirectory, "Vela.Generated.csproj");
-        var projectFile = CreateProjectFile(applicationName, options.ArtifactKind, compilation);
+        var projectFile = CreateProjectFile(applicationName, options.ArtifactKind, compilation, options.RuntimeIdentifier == "browser-wasm",
+            options.Windowed && options.RuntimeIdentifier.StartsWith("win-", StringComparison.OrdinalIgnoreCase));
         var globalJson = _globalJsonPath is null ? string.Empty : File.ReadAllText(_globalJsonPath);
 
         // Unchanged files keep their timestamps so MSBuild and NuGet restore stay incremental in reused workspaces.
@@ -548,16 +672,16 @@ public sealed class VelaBuildService
         return null;
     }
 
-    private string CreateProjectFile(string applicationName, VelaArtifactKind artifactKind, VelaCompilation compilation)
+    private string CreateProjectFile(string applicationName, VelaArtifactKind artifactKind, VelaCompilation compilation, bool browser, bool windowed)
     {
         var escapedRuntimePath = SecurityElement.Escape(_runtimeProjectPath) ?? throw new InvalidOperationException("Unable to escape the runtime project path.");
         var escapedApplicationName = SecurityElement.Escape(applicationName) ?? throw new InvalidOperationException("Unable to escape the application name.");
-        var outputType = artifactKind == VelaArtifactKind.SharedLibrary ? "Library" : "Exe";
+        var outputType = artifactKind == VelaArtifactKind.SharedLibrary ? "Library" : windowed ? "WinExe" : "Exe";
         var nativeLibraryProperty = artifactKind == VelaArtifactKind.SharedLibrary
             ? "                   <NativeLib>Shared</NativeLib>" + Environment.NewLine
             : string.Empty;
 
-        if ((compilation.RequiresFrameworkDependentPublish || compilation.RequiresHttp) && artifactKind == VelaArtifactKind.SharedLibrary)
+        if ((compilation.RequiresFrameworkDependentPublish || compilation.RequiresHttp || compilation.RequiresGrpc || compilation.RequiresPostgres) && artifactKind == VelaArtifactKind.SharedLibrary)
         {
             throw new InvalidOperationException("Applications using these runtime adapters cannot be published as shared libraries.");
         }
@@ -637,7 +761,7 @@ public sealed class VelaBuildService
             }
         }
 
-        var aotCompatible = compilation.RequiresFrameworkDependentPublish ? "false" : "true";
+        var aotCompatible = compilation.NuGet.Count == 0 ? "true" : "false";
         var projectReferences = string.Join(
             Environment.NewLine,
             references.Select(path => $"                       <ProjectReference Include=\"{path}\" />"));
@@ -695,7 +819,7 @@ public sealed class VelaBuildService
             extraProperties.Select(static p => "                       " + p));
 
         return $"""
-               <Project Sdk="Microsoft.NET.Sdk">
+               <Project Sdk="{(browser ? "Microsoft.NET.Sdk.WebAssembly" : "Microsoft.NET.Sdk")}">
                  <PropertyGroup>
                    <OutputType>{outputType}</OutputType>
                    <TargetFramework>net10.0</TargetFramework>
@@ -709,6 +833,7 @@ public sealed class VelaBuildService
                    <WarningsAsErrors>$(WarningsAsErrors);NU1900;NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
                    <IsAotCompatible>{aotCompatible}</IsAotCompatible>
                    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+                   {(browser ? "<WasmMainJSPath>vela-main.js</WasmMainJSPath><InvariantGlobalization>true</InvariantGlobalization>" : "")}
                {nativeLibraryProperty}{propertyExtras}
                  </PropertyGroup>
                  <ItemGroup>
@@ -717,6 +842,7 @@ public sealed class VelaBuildService
                {packageRefs}
                {managedReferences}
                  </ItemGroup>
+                 {(browser ? BrowserAotVerification : "")}
                </Project>
                """;
     }
@@ -735,6 +861,25 @@ public sealed class VelaBuildService
             "--output", layout.PublishDirectory,
             "--nologo"
         };
+
+        if (runtimeIdentifier == "browser-wasm")
+        {
+            // The output is a static site. Avoid shipping every binary three times (raw, Brotli and gzip).
+            arguments.AddRange(["-p:CompressionEnabled=false", "-p:PublishTrimmed=true", "-p:TrimMode=full"]);
+            if (mode == ExecutableMode.NativeAot)
+            {
+                arguments.AddRange(["-p:RunAOTCompilation=true", "-p:WasmStripILAfterAOT=true",
+                    "-p:EmccLinkOptimizationFlag=-Oz", "-p:WasmBitcodeCompileOptimizationFlag=-Oz"]);
+            }
+            else
+            {
+                // A managed browser publish uses the stock runtime pack even when wasm-tools
+                // is installed. Enabling invariant globalization would force native relinking.
+                arguments.AddRange(["-p:WasmBuildNative=false", "-p:InvariantGlobalization=false"]);
+            }
+
+            return arguments;
+        }
 
         if (artifactKind == VelaArtifactKind.SharedLibrary)
         {
@@ -765,7 +910,120 @@ public sealed class VelaBuildService
         return arguments;
     }
 
-    private static CommittedArtifacts CommitPublishedArtifacts(string publishDirectory, string executablePath, string outputDirectory)
+    private static bool IsLlvmBitcode(string path)
+    {
+        using var stream = File.OpenRead(path);
+        Span<byte> magic = stackalloc byte[4];
+        return stream.ReadAtLeast(magic, magic.Length, throwOnEndOfStream: false) == magic.Length
+            && magic.SequenceEqual((ReadOnlySpan<byte>)[0x42, 0x43, 0xc0, 0xde]);
+    }
+
+    private const string BrowserAotVerification = """
+        <Target Name="VelaConfirmAot" AfterTargets="WasmLinkDotNet"
+                Condition="'$(RunAOTCompilation)' == 'true' and '$(WasmBuildNative)' == 'true' and '@(_BitcodeFile)' != ''">
+          <ItemGroup>
+            <_VelaApplication Include="@(_BitcodeFile)" Condition="'%(_BitcodeFile.Filename)' == '$(AssemblyName).dll'" />
+          </ItemGroup>
+          <Copy SourceFiles="@(_VelaApplication)" DestinationFiles="$(MSBuildProjectDirectory)/vela-application.bc"
+                Condition="'@(_VelaApplication)' != ''" />
+          <WriteLinesToFile File="$(MSBuildProjectDirectory)/vela-aot.stamp" Lines="linked" Overwrite="true" />
+        </Target>
+        """;
+
+    // Compress the staged modules only. A .bin suffix avoids implicit Content-Encoding
+    // handling by static servers. Fetch authenticates the compressed bytes before inflation.
+    internal static string PackBrowserModules(string directory)
+    {
+        using var manifest = new MemoryStream();
+        using (var json = new Utf8JsonWriter(manifest))
+        {
+            json.WriteStartObject();
+            var framework = Path.Combine(directory, "_framework");
+            foreach (var path in Directory.EnumerateFiles(framework, "*.wasm")
+                .Concat(Directory.EnumerateFiles(framework, "icudt*.dat")).Order(StringComparer.Ordinal))
+            {
+                var packed = path + ".bin";
+                using (var input = File.OpenRead(path))
+                using (var file = File.Create(packed))
+                using (var stream = new GZipStream(file, CompressionLevel.SmallestSize))
+                {
+                    input.CopyTo(stream);
+                }
+
+                using var bytes = File.OpenRead(packed);
+                json.WriteString(Path.GetFileName(path), "sha256-" + Convert.ToBase64String(SHA256.HashData(bytes)));
+                File.Delete(path);
+            }
+
+            json.WriteEndObject();
+        }
+
+        return "const modules = " + Encoding.UTF8.GetString(manifest.ToArray()) + ";\n" + CompressedLoader + "\n";
+    }
+
+    private const string CompressedLoader = """
+        async function unpack(url, integrity) {
+            let response;
+            if (url.protocol === "file:" && globalThis.process?.versions?.node) {
+                const { readFile } = await import("node:fs/promises");
+                const data = await readFile(url);
+                const digest = await crypto.subtle.digest("SHA-256", data);
+                if ("sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))) !== integrity)
+                    throw new Error("Invalid module integrity: " + url.pathname);
+                response = new Response(data);
+            } else {
+                response = await fetch(url, { integrity });
+                if (!response.ok) throw new Error("Module download failed: " + response.status);
+            }
+            const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+            const mime = url.pathname.endsWith(".wasm.bin") ? "application/wasm" : "application/octet-stream";
+            return new Response(stream, { headers: { "Content-Type": mime } });
+        }
+        dotnet.withResourceLoader((type, name, uri) => {
+            const url = new URL(uri, import.meta.url);
+            const file = decodeURIComponent(url.pathname.split("/").pop());
+            if (!Object.hasOwn(modules, file)) return undefined;
+            url.pathname += ".bin";
+            return unpack(url, modules[file]).catch(error => {
+                if (output) {
+                    output.dataset.exitCode = "1";
+                    output.textContent = String(error);
+                } else if (globalThis.process?.versions?.node) {
+                    // The runtime may reset exitCode while handling a failed module download.
+                    process.once("exit", () => { process.exitCode = 1; });
+                }
+                throw error;
+            });
+        });
+        """;
+
+    private const string BrowserPage = """
+        <!doctype html>
+        <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Vela</title><link rel="icon" href="data:,">
+        <main><pre id="output" aria-live="polite"></pre></main>
+        <script type="module" src="./vela-main.js"></script></html>
+        """;
+
+    private const string BrowserLauncher = """
+        import { dotnet } from "./_framework/dotnet.js";
+        const output = globalThis.document?.getElementById("output");
+        const print = line => {
+            console.log(line);
+            if (output) output.append(document.createTextNode(line + "\n"));
+        };
+        try {
+            await dotnet.withModuleConfig({ print, printErr: print }).create();
+            const status = await dotnet.run();
+            if (output) output.dataset.exitCode = String(status);
+            else if (globalThis.process) process.exitCode = status;
+        } catch (error) {
+            if (output) output.textContent += String(error);
+            throw error;
+        }
+        """;
+
+    private static CommittedArtifacts CommitPublishedArtifacts(string publishDirectory, string executablePath, string outputDirectory, bool browser)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
         var normalizedPublishDirectory = Path.GetFullPath(publishDirectory);
@@ -777,7 +1035,10 @@ public sealed class VelaBuildService
             .Where(static file => IsRuntimeArtifact(file))
             .Select(file => new PublishedFile(file, GetSafeRelativePath(normalizedPublishDirectory, file)))
             .ToArray();
-        RemoveObsoleteDebugArtifacts(normalizedOutputDirectory, stagedFiles.Select(static file => file.RelativePath));
+        if (!browser)
+        {
+            RemoveObsoleteDebugArtifacts(normalizedOutputDirectory, stagedFiles.Select(static file => file.RelativePath));
+        }
 
         var temporaryFiles = new List<StagedArtifact>(stagedFiles.Length);
         try
@@ -824,7 +1085,7 @@ public sealed class VelaBuildService
         return relativePath;
     }
 
-    private static bool IsRuntimeArtifact(string path)
+    internal static bool IsRuntimeArtifact(string path)
     {
         var extension = Path.GetExtension(path);
         return !string.Equals(extension, ".pdb", StringComparison.OrdinalIgnoreCase)
@@ -875,7 +1136,8 @@ public sealed class VelaBuildService
         var stamp = VelaBuildCache.ReadStamp(stampPath);
         if (!string.Equals(stamp.GetValueOrDefault("fingerprint"), fingerprint, StringComparison.Ordinal)
             || !stamp.TryGetValue("primary", out var primary)
-            || !int.TryParse(stamp.GetValueOrDefault("files"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count))
+            || !int.TryParse(stamp.GetValueOrDefault("files"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+            || count <= 0 || count > stamp.Count)
         {
             return null;
         }
@@ -988,6 +1250,11 @@ public sealed class VelaBuildService
 
         // All SDK stages must isolate adapter bin/obj trees. An installed SDK may be read-only
         // and multiple unrelated Vela applications can build at the same time.
+        if (arguments.Contains("-p:RunAOTCompilation=true"))
+        {
+            process.StartInfo.Environment["MSBuildEnableWorkloadResolver"] = "true";
+        }
+
         process.StartInfo.ArgumentList.Add(arguments[0]);
         process.StartInfo.ArgumentList.Add("--artifacts-path");
         process.StartInfo.ArgumentList.Add(Path.GetFullPath(Path.Combine(workingDirectory, "..", "artifacts")));
