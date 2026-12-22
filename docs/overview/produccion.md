@@ -23,6 +23,7 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
 | Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
 | PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
+| [Vela 0.7.0](./next) | [Apps and firmware](./platforms), ABI checks, typed YAML and live schema comparisons | Android ARM64 execution and hardware timing remain unverified. |
 | [Vela 0.6.0](./release-06) | Native YAML, checked SQL, C17, C++17, Chrome, Node and WASI Preview 1 | Six scalar types and flat record inputs on the portable path. |
 
 ### Understanding 100% coverage {#como-interpretar-el-100}
@@ -66,7 +67,7 @@ The project generates `coverage/coverage.json`. Inspect the [installer tests](ht
 | `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
 | `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. In the development compiler, `--mode native-aot` must produce a native binary or fail. Before deployment, run that binary on the target OS, ship all native dependencies and validate desktop behavior with a real window. See [adapter tests](./next#adapters) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. In Vela 0.7.0, `--mode native-aot` must produce a native binary or fail. Before deployment, run that binary on the target OS, ship all native dependencies and validate desktop behavior with a real window. See [adapter tests](./next#adapters) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Before exposing an API {#antes-de-exponer-una-api}
 | Area | Suggested acceptance criteria |

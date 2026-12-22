@@ -7,6 +7,12 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.7.0
+
+Crea aplicaciones de escritorio, WebAssembly y Android con `vela new app`. Las plantillas experimentales `kernel` y `realtime` generan proyectos para Multiboot y controladores de tiempo acotado. Consulta los [destinos, herramientas y límites](../overview/platforms).
+
+La [guía de la versión](../overview/next) cubre YAML tipado, contratos de bases de datos, préstamos de recursos, compatibilidad ABI y Native AOT. Un modo AOT explícito exige una compilación nativa. Se corrige la recuperación de la caché de ejecución y se actualiza YamlDotNet a 18.1.2.
+
 ## 0.6.0
 
 [Ejecuta los ejemplos](../overview/release-06) de SQL verificado, migraciones por lote atómico, streams asíncronos, perfiles, bloqueo NuGet y destinos LLVM, C/C++, WebAssembly y WASI. La [API de tareas](../overview/tareas) muestra HTTP, inyección de dependencias, SQLite y Swagger. Revisa los [límites de migración y despliegue](../overview/evolucion) antes de actualizar.

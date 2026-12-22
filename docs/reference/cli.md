@@ -12,7 +12,7 @@ vela new app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-See [changes after 0.6.0](/overview/next#build) to test the local compiler. The examples on that page require a build from this checkout.
+See [changes in 0.7.0](/overview/next#build) to test the local compiler. Use the examples from tag `v0.7.0`.
 
 For the compiler on `master`, see the [development examples and their limits](/overview/development#metrics).
 
@@ -81,12 +81,11 @@ command, kills the SDK or program process tree, and exits with code 130.
 
 Vela 0.6.0 supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
-pass `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB and NuGet bindings
-still select framework-dependent mode when AOT is requested. `--target` accepts .NET runtime identifiers plus the
+pass `--mode native-aot`. In 0.7.0 explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
 lists the known targets and whether Native AOT can publish each from the current
 host. Native AOT does not cross operating systems, so cross-OS requests fail
-early and should use a matching host or a portable publish mode. The .NET WebAssembly targets require the experimental workload and `VELA_WASM_EXPERIMENTAL=1`. Single-file `--target wasm32` and `--target wasi` use [Clang by default](/overview/release-06#wasm) without a publish mode.
+early and should use a matching host or a portable publish mode. See [the browser and WASI prerequisites](/overview/next#targets). Single-file `--target wasm32` and `--target wasi` use [Clang by default](/overview/release-06#wasm) without a publish mode.
 
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and
@@ -96,7 +95,7 @@ together); any other use is rejected while parsing the command line.
 ## Scaffolding and watch
 
 `vela new <template> <name>` creates a dependency-free starter project
-(`console`, `api`, `library`, `gui`, or `package`) with `vela.toml`, a source
+(`console`, `api`, `library`, `gui`, `package`, `app`, `kernel`, or `realtime`) with `vela.toml`, a source
 file under `src/`, a README, and a `.gitignore`; `--output` chooses the parent
 directory and non-empty targets are rejected.
 

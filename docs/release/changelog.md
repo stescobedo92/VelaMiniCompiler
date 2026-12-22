@@ -5,6 +5,12 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.7.0
+
+Use `vela new app` for desktop, WebAssembly and Android applications. The experimental `kernel` and `realtime` templates create Multiboot guests and bounded controllers. Review [target requirements and limits](../overview/platforms).
+
+The [release guide](../overview/next) covers typed YAML, database contracts, resource loans, ABI compatibility and Native AOT. An explicit AOT request requires a native build. This release repairs incomplete run caches and updates YamlDotNet to 18.1.2.
+
 ## 0.6.0
 
 [Run the examples](../overview/release-06) for checked SQL, atomic migration batches, asynchronous streams, profiling, NuGet locks and the LLVM, C/C++, WebAssembly and WASI targets. The [Tasks API](../overview/tareas) demonstrates HTTP, dependency injection, SQLite and Swagger. Check the [migration and deployment limits](../overview/evolucion) before upgrading.

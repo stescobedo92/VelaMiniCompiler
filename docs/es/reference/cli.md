@@ -12,7 +12,7 @@ vela new app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-Consulta los [cambios posteriores a 0.6.0](/es/overview/next#build) para probar el compilador local. Los ejemplos de esa página requieren compilar este repositorio.
+Consulta las [novedades de 0.7.0](/es/overview/next#build) para probar el compilador local. Usa los ejemplos de la etiqueta `v0.7.0`.
 
 Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#metrics).
 
@@ -71,12 +71,12 @@ Las opciones comunes permiten configurar el color con `--color auto|always|never
 
 `run` y `build` guardan un espacio de trabajo por programa y destino en la carpeta temporal `vela`. Si el código generado, el proyecto, `global.json`, el runtime vinculado y los artefactos permanecen iguales, se omite el SDK. `vela clean` borra la caché. `run` transmite la salida en directo, reenvía la entrada estándar y utiliza el directorio actual. Ctrl+C cancela el comando y sus procesos dependientes y devuelve 130.
 
-Vela 0.6.0 admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB y referencias NuGet requieren el framework al solicitar AOT. `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). La ruta de .NET para WebAssembly exige la carga experimental de .NET y `VELA_WASM_EXPERIMENTAL=1`.
+Vela 0.6.0 admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. En 0.7.0 el modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
 `--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. La CLI rechaza usos incompatibles al analizar los argumentos.
 
 ## Plantillas y vigilancia {#scaffolding-and-watch}
-`vela new <plantilla> <nombre>` crea un proyecto sin dependencias con `vela.toml`, un archivo en `src/`, README y `.gitignore`. Admite `console`, `api`, `library`, `gui` y `package`. `--output` selecciona la carpeta superior. Se rechazan destinos con contenido.
+`vela new <plantilla> <nombre>` crea un proyecto sin dependencias con `vela.toml`, un archivo en `src/`, README y `.gitignore`. Admite `console`, `api`, `library`, `gui`, `package`, `app`, `kernel` y `realtime`. `--output` selecciona la carpeta superior. Se rechazan destinos con contenido.
 
 `vela watch [archivo|paquete]` ejecuta `check` y lo repite al cambiar un archivo `.vela` o `vela.toml`. Agrupa notificaciones y omite `bin/`, `obj/`, `.vela/`, artefactos y cambios del archivo de bloqueo. Con `vela watch --test` repite las pruebas. Ctrl+C devuelve 130.
 

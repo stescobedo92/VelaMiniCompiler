@@ -5,7 +5,7 @@ description: "Changes since Vela 0.5.0, implementation limits and acceptance cri
 
 # Compiler roadmap
 
-See the [0.6.0 walkthrough](./release-06) and the [changes since 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...v0.6.0). Rows below group related work. Milestone numbers are planning targets.
+See the [0.7.0 walkthrough](./next) and [changes since 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.6.0...v0.7.0). The numbered milestones are planning targets.
 
 ## Changes available in development {#cambios-disponibles-en-el-codigo-de-desarrollo}
 

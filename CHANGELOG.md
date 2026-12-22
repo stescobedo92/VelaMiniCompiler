@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-22
+
+[Release guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) · [Guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/next.html) · [Application and firmware examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html)
+
+Use an installer or a portable archive for the compiler, language server and runtime projects. The standalone compiler is only one part of the distribution. After installing, run `vela --version` and `vela doctor`.
+
+### Build the same app for desktop, browser and Android
+
+```sh
+vela new app Stock
+vela build Stock --target desktop
+vela build Stock --target web
+vela build Stock --target android
+```
+
+- Share integer state, numeric fields and actions across Avalonia, WebAssembly and Android. Web output includes an offline page. Android produces an aligned unsigned APK and a test APK with a temporary signing key.
+- Desktop forms initialize Avalonia before creating windows. Native AOT and framework-dependent executables were exercised on Windows x64. The Android test ran on an API 35 x86-64 emulator. The ARM64 library was cross-compiled.
+- Web builds require Clang and wasm-ld. Android builds require a JDK, SDK, Build Tools and NDK. See the platform guide for the full prerequisites.
+
+### Compiler, data and deployment
+
+- Inspect shared HIR and MIR, compare native manifests with `vela abi-check` and use nested records and persistent callback bindings from C or C++. Ownership checks cover explicit resource transfers and loans.
+- Deserialize typed YAML and compare declared SQL contracts with SQLite, PostgreSQL and DuckDB schemas. PostgreSQL migration tests cover recovery after replica promotion.
+- Explicit `--mode native-aot` now builds natively or reports a failure. Review trimming and native dependencies when upgrading. The run cache rebuilds incomplete runtime outputs.
+- Updated YamlDotNet to 18.1.2 for [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h).
+
+### Experimental systems targets
+
+- `vela new kernel Terminal` and `vela build Terminal --target kernel-x86` produce a Multiboot guest with serial, PS/2, VGA text and timer drivers tested in QEMU.
+- `vela new realtime Filter` supports `realtime-x86` and `realtime-avr`. The ATmega2560 profile precomputes all 65,536 byte transitions and was tested in simavr. Hardware timing and safety certification remain outside the verified scope.
+
 ## 0.6.0 — 2026-12-20
 
 [English walkthrough](https://stescobedo92.github.io/VelaMiniCompiler/overview/release-06) · [Guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/release-06)

@@ -5,7 +5,7 @@ description: SQLite and PostgreSQL adapters for Vela programs.
 
 # Databases
 
-See [changes after 0.6.0](/overview/next#data) to test the local compiler. The examples on that page require a build from this checkout.
+See [changes in 0.7.0](/overview/next#data) to test the local compiler. Use the examples from tag `v0.7.0`.
 
 For the compiler on `master`, see the [development examples and their limits](/overview/development#data).
 

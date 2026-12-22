@@ -7,7 +7,7 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 
 See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
 
-For the development checkout see [Native AOT, NuGet and compressed sites](/overview/next#targets). The released feature set is described below.
+See [Native AOT, NuGet and compressed sites](/overview/next#targets) in Vela 0.7.0.
 
 `vela build` publishes through the .NET SDK with three modes:
 
@@ -17,7 +17,7 @@ For the development checkout see [Native AOT, NuGet and compressed sites](/overv
 | Single file | `--mode single-file` | Self-contained single-file executable |
 | Framework-dependent | `--mode framework-dependent` | Requires the .NET runtime |
 
-Vela 0.6.0 supports [Native AOT with HTTP and SQLite](/overview/development#aot). For HTTP, opt in with `--mode native-aot`. GUI, gRPC, PostgreSQL, DuckDB and NuGet bindings select framework-dependent mode when AOT is requested. Review the effective mode and [deployment checklist](/overview/produccion). The experimental [portable command](/overview/development#portable) emits LLVM, native objects and WebAssembly for six scalar types and flat record parameters.
+In Vela 0.7.0, `--mode native-aot` produces a native executable or reports failure. See the [tested adapters](/overview/next#adapters), [deployment checklist](/overview/produccion) and [portable records and callbacks](/overview/next#ffi).
 
 ## Runtime identifiers and aliases
 

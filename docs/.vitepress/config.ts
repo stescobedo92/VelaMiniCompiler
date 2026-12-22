@@ -13,7 +13,7 @@ const sections: Section[] = [
   ['Overview', 'Panorama general', [
     ['/overview/', 'Scope and support', 'Alcance y soporte'],
     ['/overview/support', 'End-to-end checks', 'Pruebas de extremo a extremo'],
-    ['/overview/next', 'Changes after 0.6.0', 'Cambios posteriores a 0.6.0'],
+    ['/overview/next', 'Vela 0.7.0 in practice', 'Vela 0.7.0 en la práctica'],
     ['/overview/platforms', 'Application and firmware targets', 'Destinos para aplicaciones y firmware'],
     ['/overview/release-06', 'Vela 0.6.0 in practice', 'Vela 0.6.0 en la práctica'],
     ['/overview/development', 'Development examples', 'Ejemplos de desarrollo'],

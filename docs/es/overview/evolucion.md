@@ -6,7 +6,7 @@ lang: es-MX
 
 # Evolución del compilador
 
-Consulta la [guía de la versión 0.6.0](./release-06) y los [cambios desde 0.5.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.5.0...v0.6.0). Las filas agrupan funciones relacionadas. Los números de bloque son objetivos de planificación.
+Consulta la [guía de 0.7.0](./next) y los [cambios desde 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.6.0...v0.7.0). Los números de bloque son objetivos de planificación.
 
 ## Cambios disponibles en el código de desarrollo
 

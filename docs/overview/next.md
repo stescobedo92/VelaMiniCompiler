@@ -1,13 +1,13 @@
 ---
-title: "Changes after 0.6.0"
+title: "Vela 0.7.0 in practice"
 description: "Run the local compiler against real databases, a native library, typed YAML and the browser."
 ---
 
-# Changes after 0.6.0
+# Vela 0.7.0 in practice
 
 See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
 
-This page describes the working tree. The [released CLI](./release-06) has a different feature set. The [roadmap](./evolucion) tracks what remains under development. The [language contracts](../language/specification) give the rules behind the examples.
+Install [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) or build the [tagged source](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0). See the [language contracts](../language/specification), [previous release](./release-06) and [known limits](./evolucion).
 
 ## Run this checkout {#build}
 

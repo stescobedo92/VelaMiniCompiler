@@ -5,7 +5,7 @@ description: "What Vela can build, what ships in the current release, and how to
 
 # Overview
 
-See [changes after 0.6.0](/overview/next) to test the local compiler. The examples on that page require a build from this checkout.
+Read the [Vela 0.7.0 guide](./next) and [application and firmware examples](./platforms).
 
 Vela compiles `.vela` files to C# and uses the .NET SDK to produce executables and libraries. The same language can drive a command-line tool, a desktop application or an HTTP service. Each application needs a different set of components at deployment.
 
@@ -14,7 +14,7 @@ Run the [development examples](./development) for controllers, nested JSON, type
 With the local compiler, follow [a record from Vela to C and C++](./next#ffi), try [ownership checks on inventory](./next#loans) and compare [the same package on Native AOT and WebAssembly](./next#adapters). Each example lists prerequisites and a way to verify the result.
 
 ::: tip Choose the right compiler
-Install [Vela 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.6.0) and follow the [0.6.0 walkthrough](./release-06). Run the [end-to-end checks](./support), [module tutorial](./modulos) and [Tasks API](./tareas) with matching sources. The [roadmap](./evolucion) lists the current limits.
+Install [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) and use the [matching examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples). See the [0.6.0 walkthrough](./release-06) and [compatibility checks](./support) for earlier releases. Review the [current limits](./evolucion).
 :::
 
 ## What we verified {#estado-de-la-verificacion}
@@ -29,7 +29,7 @@ On Windows x64, the inventory CLI ran as a Native AOT executable and the HTTP AP
 | Desktop applications | [Windows, forms, events and controls](/guides/gui) | Graphics support, accessibility and distribution on each platform |
 | Native integrations | [Shared libraries and C ABI](/guides/native-interop) | Supported types, resource ownership and tests with the actual consumer |
 
-For a first project, choose a CLI with bounded input or an internal service. Before exposing an endpoint, use the [production checklist](./produccion). The local checkout includes [desktop, WebAssembly and Android apps, an x86 kernel and ATmega2560 firmware](./platforms). Simulator tests cover the listed configurations. Physical timing remains unverified.
+For a first project, choose a CLI with bounded input or an internal service. Before exposing an endpoint, use the [production checklist](./produccion). Vela 0.7.0 includes [desktop, WebAssembly and Android apps, an x86 kernel and ATmega2560 firmware](./platforms). Simulator tests cover the listed configurations. Physical timing remains unverified.
 
 ## Compiler scope {#alcance-del-compilador}
 - The [language](/language/tour) provides types, functions, generics, records, interfaces, patterns, `Option` and `Result`. Some arithmetic and index checks run at execution time.

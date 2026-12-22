@@ -90,5 +90,5 @@ publishing a package, composed GUI workspaces, calling Vela from C, and a full
 debug session.
 
 ::: info
-Explore [Vela 0.6.0 in practice](/overview/release-06) and the [end-to-end checks](/overview/support). The portable targets remain experimental.
+Explore [Vela 0.7.0 in practice](/overview/next) and try the [application and firmware targets](/overview/platforms).
 :::

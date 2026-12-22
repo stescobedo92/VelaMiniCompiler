@@ -6,7 +6,7 @@ lang: es-MX
 
 # Panorama general
 
-Consulta los [cambios posteriores a 0.6.0](/es/overview/next) para probar el compilador local. Los ejemplos de esa página requieren compilar este repositorio.
+Consulta la [guía de Vela 0.7.0](./next) y los [destinos de aplicaciones y firmware](./platforms).
 
 Vela compila archivos `.vela` a C# y usa el SDK de .NET para producir el ejecutable o la biblioteca. Puedes construir una herramienta de consola, una aplicación de escritorio y un servicio HTTP con el mismo lenguaje. El tipo de aplicación determina qué componentes debes distribuir.
 
@@ -15,7 +15,7 @@ Consulta los [ejemplos de desarrollo](./development) para probar controladores, 
 En el compilador local puedes seguir el recorrido de un [registro desde Vela hasta C y C++](./next#ffi), probar la [propiedad de un inventario](./next#loans) y comparar [el mismo paquete en Native AOT y WebAssembly](./next#adapters). Cada ejemplo indica los requisitos y cómo verificar el resultado.
 
 ::: tip Cómo leer esta sección
-Instala [Vela 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.6.0) y sigue la [guía de la versión 0.6.0](./release-06). Usa el código de la misma versión para las [pruebas de extremo a extremo](./support), los [módulos](./modulos) y [la API de tareas](./tareas). Consulta los límites en la [evolución](./evolucion).
+Instala [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) y usa los [ejemplos de esa versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples). Conservamos la [guía de 0.6.0](./release-06) y las [pruebas de compatibilidad](./support) para comparar versiones. Consulta los [límites actuales](./evolucion).
 :::
 
 ## Estado de la verificación
@@ -32,7 +32,7 @@ En Windows x64 se verificaron dos entregas distintas, una CLI de inventario comp
 | Aplicaciones de escritorio | [Ventanas, formularios, eventos y controles](/es/guides/gui) | Compatibilidad del sistema gráfico, accesibilidad y distribución por plataforma |
 | Integraciones nativas | [Bibliotecas compartidas y ABI C](/es/guides/native-interop) | Tipos admitidos, propiedad de recursos y prueba contra el consumidor real |
 
-**Para elegir un primer proyecto**, empieza por una CLI con entradas acotadas o un servicio de uso interno. Para un servicio público, aplica la [guía de producción](./produccion). La copia local incluye [aplicaciones de escritorio, WebAssembly y Android, un kernel x86 y firmware para ATmega2560](./platforms). Las pruebas con simuladores cubren configuraciones concretas. La temporización física sigue pendiente de verificación.
+**Para elegir un primer proyecto**, empieza por una CLI con entradas acotadas o un servicio de uso interno. Para un servicio público, aplica la [guía de producción](./produccion). Vela 0.7.0 incluye [aplicaciones de escritorio, WebAssembly y Android, un kernel x86 y firmware para ATmega2560](./platforms). Las pruebas con simuladores cubren configuraciones concretas. La temporización física sigue pendiente de verificación.
 
 ## Alcance del compilador
 

@@ -1,14 +1,14 @@
 ---
-title: "Cambios posteriores a 0.6.0"
+title: "Vela 0.7.0 en la práctica"
 description: "Prueba el compilador local con bases de datos reales, una biblioteca nativa, YAML tipado y el navegador."
 lang: es-MX
 ---
 
-# Cambios posteriores a 0.6.0
+# Vela 0.7.0 en la práctica
 
 Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
 
-Esta página corresponde al código en desarrollo. La [CLI publicada](./release-06) tiene otro alcance. Consulta los [pendientes](./evolucion) y las [reglas del lenguaje](../language/specification) que aplican a los ejemplos.
+Instala [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) o compila el [código de la etiqueta v0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0). Consulta las [reglas del lenguaje](../language/specification), la [versión anterior](./release-06) y los [límites conocidos](./evolucion).
 
 ## Ejecutar esta copia del repositorio {#build}
 

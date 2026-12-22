@@ -6,9 +6,9 @@ uses a compact, source-aware runtime. Its syntax deliberately follows the
 familiar C#/Java model: braces delimit blocks and semicolons terminate simple
 statements.
 
-## Vela 0.6.0
+## Vela 0.7.0
 
-[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.6.0) and run `vela --version` and `vela doctor`. The [English guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/release-06) and [guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/release-06) cover schema-checked SQL, incremental builds, reproducible NuGet restores, asynchronous I/O, LLVM, C/C++, browser WebAssembly and WASI. See the [support matrix](https://stescobedo92.github.io/VelaMiniCompiler/overview/evolucion) for target limits.
+[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) and run `vela --version` and `vela doctor`. The [English guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) and [guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/next.html) cover typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
 
 ## Why Vela
 
