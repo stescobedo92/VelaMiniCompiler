@@ -3,7 +3,8 @@ using System.Globalization;
 
 namespace Vela.Packages;
 
-/// <summary>SemVer major.minor.patch with comparison and range matching.</summary>
+/// <summary>A SemVer 2.0 version with precedence comparison and range matching.</summary>
+/// <remarks>Build metadata is validated while parsing and then dropped: it never takes part in precedence or identity.</remarks>
 public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
 {
     /// <summary>Major version component.</summary>
@@ -15,26 +16,45 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     /// <summary>Patch version component.</summary>
     public int Patch { get; }
 
-    /// <summary>Initializes a new SemVer instance.</summary>
+    /// <summary>Dot-separated prerelease identifiers without the leading hyphen; empty for a stable version.</summary>
+    public string Prerelease { get; }
+
+    /// <summary>Gets whether this version carries prerelease identifiers.</summary>
+    public bool IsPrerelease => Prerelease.Length != 0;
+
+    /// <summary>Initializes a stable version.</summary>
     public SemVer(int major, int minor, int patch)
+        : this(major, minor, patch, string.Empty)
     {
+    }
+
+    /// <summary>Initializes a version with prerelease identifiers.</summary>
+    public SemVer(int major, int minor, int patch, string prerelease)
+    {
+        ArgumentNullException.ThrowIfNull(prerelease);
         if (major < 0 || minor < 0 || patch < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(major), "Version components must be non-negative.");
         }
 
+        if (prerelease.Length != 0 && !AreValidIdentifiers(prerelease, rejectLeadingZeros: true))
+        {
+            throw new ArgumentException($"'{prerelease}' is not a valid SemVer prerelease.", nameof(prerelease));
+        }
+
         Major = major;
         Minor = minor;
         Patch = patch;
+        Prerelease = prerelease;
     }
 
-    /// <summary>Parses a <c>major.minor.patch</c> version string.</summary>
+    /// <summary>Parses a SemVer 2.0 version string.</summary>
     public static SemVer Parse(string text)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
         return TryParse(text, out var version)
             ? version
-            : throw new FormatException($"Version '{text}' is not a valid SemVer major.minor.patch value.");
+            : throw new FormatException($"Version '{text}' is not a valid SemVer 2.0 value (expected e.g. 1.0.0 or 1.2.3-beta.1).");
     }
 
     /// <summary>Tries to parse a version string; never throws, including for components that overflow <see cref="int"/>.</summary>
@@ -46,7 +66,7 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             return false;
         }
 
-        version = new SemVer(core.Major, core.Minor, core.Patch);
+        version = FromCore(core);
         return true;
     }
 
@@ -56,12 +76,14 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     /// space-separated AND clauses, <c>a - b</c> hyphen ranges and <c>||</c> alternatives. Caret and tilde follow
     /// npm/Cargo: <c>^1.2.3</c> is <c>&gt;=1.2.3 &lt;2.0.0</c>, <c>^0.2.3</c> is <c>&gt;=0.2.3 &lt;0.3.0</c>,
     /// <c>^0.0.3</c> is <c>&gt;=0.0.3 &lt;0.0.4</c> and <c>~1.2.3</c> is <c>&gt;=1.2.3 &lt;1.3.0</c>.
+    /// A prerelease only satisfies a range that names a prerelease of the same major.minor.patch, so
+    /// <c>^1.0.0-beta.1</c> accepts <c>1.0.0-beta.2</c> and <c>1.1.0</c> but not <c>1.1.0-beta.1</c>.
     /// </remarks>
     public static bool Satisfies(SemVer version, string range)
     {
         ArgumentNullException.ThrowIfNull(version);
         ArgumentException.ThrowIfNullOrWhiteSpace(range);
-        return Satisfies(new VersionCore(version.Major, version.Minor, version.Patch), range);
+        return Satisfies(version.ToCore(), range);
     }
 
     /// <summary>Allocation-free <see cref="Satisfies(SemVer, string)"/> for callers that scan many candidate versions.</summary>
@@ -86,45 +108,52 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
         }
     }
 
-    /// <inheritdoc />
-    public int CompareTo(SemVer? other)
+    /// <summary>Returns whether one alternative of <paramref name="range"/> is exactly <paramref name="candidate"/>.</summary>
+    /// <remarks>Unlisted versions resolve only this way, never through an operator or a wildcard.</remarks>
+    internal static bool NamesExactly(VersionCore candidate, ReadOnlySpan<char> range)
     {
-        if (other is null)
+        while (true)
         {
-            return 1;
-        }
+            var separator = range.IndexOf("||", StringComparison.Ordinal);
+            var alternative = (separator >= 0 ? range[..separator] : range).Trim();
+            if (TryParseCore(alternative, out var exact) && candidate.CompareTo(exact) == 0)
+            {
+                return true;
+            }
 
-        return Compare(this, other);
+            if (separator < 0)
+            {
+                return false;
+            }
+
+            range = range[(separator + 2)..];
+        }
     }
+
+    /// <inheritdoc />
+    public int CompareTo(SemVer? other) => other is null ? 1 : Compare(this, other);
 
     /// <inheritdoc />
     public bool Equals(SemVer? other) =>
         other is not null
         && Major == other.Major
         && Minor == other.Minor
-        && Patch == other.Patch;
+        && Patch == other.Patch
+        && string.Equals(Prerelease, other.Prerelease, StringComparison.Ordinal);
 
     /// <inheritdoc />
     public override bool Equals(object? obj) => obj is SemVer other && Equals(other);
 
     /// <inheritdoc />
-    public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch);
+    public override int GetHashCode() => HashCode.Combine(Major, Minor, Patch, Prerelease);
 
     /// <inheritdoc />
-    public override string ToString() => $"{Major}.{Minor}.{Patch}";
+    public override string ToString() => Prerelease.Length == 0
+        ? string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}.{Patch}")
+        : string.Create(CultureInfo.InvariantCulture, $"{Major}.{Minor}.{Patch}-{Prerelease}");
 
-    /// <summary>Compares two SemVer values.</summary>
-    public static int Compare(SemVer left, SemVer right)
-    {
-        var major = left.Major.CompareTo(right.Major);
-        if (major != 0)
-        {
-            return major;
-        }
-
-        var minor = left.Minor.CompareTo(right.Minor);
-        return minor != 0 ? minor : left.Patch.CompareTo(right.Patch);
-    }
+    /// <summary>Compares two versions by SemVer 2.0 precedence.</summary>
+    public static int Compare(SemVer left, SemVer right) => left.ToCore().CompareTo(right.ToCore());
 
     /// <summary>Determines whether two versions are equal.</summary>
     public static bool operator ==(SemVer? left, SemVer? right) =>
@@ -145,21 +174,27 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     /// <summary>Determines whether <paramref name="left"/> is greater than or equal to <paramref name="right"/>.</summary>
     public static bool operator >=(SemVer left, SemVer right) => Compare(left, right) >= 0;
 
+    private VersionCore ToCore() => new(Major, Minor, Patch, Prerelease);
+
     private static bool SatisfiesAndGroup(VersionCore version, ReadOnlySpan<char> group)
     {
+        // A prerelease needs one clause that opts in to prereleases of exactly this major.minor.patch.
+        var allowed = version.Prerelease.IsEmpty;
+
         // A hyphen range ("1.2.0 - 1.3.0") is a single clause; otherwise space-separated clauses are ANDed.
         var hyphen = group.IndexOf(" - ", StringComparison.Ordinal);
         if (hyphen >= 0)
         {
             var lower = ParseCore(group[..hyphen].Trim());
             var upper = ParseCore(group[(hyphen + 3)..].Trim());
-            return version.CompareTo(lower) >= 0 && version.CompareTo(upper) <= 0;
+            return (allowed || version.IsPrereleaseOf(lower) || version.IsPrereleaseOf(upper))
+                && version.CompareTo(lower) >= 0 && version.CompareTo(upper) <= 0;
         }
 
         while (!group.IsEmpty)
         {
             var space = group.IndexOf(' ');
-            if (!SatisfiesClause(version, space >= 0 ? group[..space] : group))
+            if (!SatisfiesClause(version, (space >= 0 ? group[..space] : group).Trim(), ref allowed))
             {
                 return false;
             }
@@ -172,26 +207,33 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             group = group[(space + 1)..];
         }
 
-        return true;
+        return allowed;
     }
 
-    private static bool SatisfiesClause(VersionCore version, ReadOnlySpan<char> clause)
+    private static bool SatisfiesClause(VersionCore version, ReadOnlySpan<char> clause, ref bool allowed)
     {
-        clause = clause.Trim();
         if (clause.IsEmpty || clause is "*" or "latest")
         {
             return true;
         }
 
-        return clause[0] switch
+        var length = clause[0] switch
         {
-            '^' => SatisfiesCaret(version, ParseCore(clause[1..])),
-            '~' => SatisfiesTilde(version, ParseCore(clause[1..])),
-            '>' when clause.Length > 1 && clause[1] == '=' => version.CompareTo(ParseCore(clause[2..])) >= 0,
-            '>' => version.CompareTo(ParseCore(clause[1..])) > 0,
-            '<' when clause.Length > 1 && clause[1] == '=' => version.CompareTo(ParseCore(clause[2..])) <= 0,
-            '<' => version.CompareTo(ParseCore(clause[1..])) < 0,
-            _ => version.CompareTo(ParseCore(clause)) == 0
+            '^' or '~' => 1,
+            '>' or '<' => clause.Length > 1 && clause[1] == '=' ? 2 : 1,
+            _ => 0
+        };
+        var baseline = ParseCore(clause[length..]);
+        allowed |= version.IsPrereleaseOf(baseline);
+        return clause[..length] switch
+        {
+            "^" => SatisfiesCaret(version, baseline),
+            "~" => SatisfiesTilde(version, baseline),
+            ">=" => version.CompareTo(baseline) >= 0,
+            ">" => version.CompareTo(baseline) > 0,
+            "<=" => version.CompareTo(baseline) <= 0,
+            "<" => version.CompareTo(baseline) < 0,
+            _ => version.CompareTo(baseline) == 0
         };
     }
 
@@ -223,15 +265,15 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
     private static VersionCore ParseCore(ReadOnlySpan<char> text) =>
         TryParseCore(text, out var core)
             ? core
-            : throw new FormatException($"Version '{text.ToString()}' is not a valid SemVer major.minor.patch value.");
+            : throw new FormatException($"Version '{text.ToString()}' is not a valid SemVer 2.0 value.");
 
     /// <summary>
-    /// Parses exactly <c>major.minor.patch</c>. Pre-release and build suffixes are rejected, so accepted text is the
-    /// version's <see cref="ToString"/> form and names the same path segment.
+    /// Parses a version whose text is already its <see cref="ToString"/> form (no build metadata), so accepted text
+    /// names the same path segment.
     /// </summary>
     internal static bool TryParseCanonical(ReadOnlySpan<char> text, out VersionCore core)
     {
-        if (text.ContainsAny('-', '+'))
+        if (text.Contains('+'))
         {
             core = default;
             return false;
@@ -240,22 +282,33 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
         return TryParseCore(text, out core);
     }
 
-    internal static SemVer FromCore(VersionCore core) => new(core.Major, core.Minor, core.Patch);
+    internal static SemVer FromCore(VersionCore core) =>
+        new(core.Major, core.Minor, core.Patch, core.Prerelease.IsEmpty ? string.Empty : core.Prerelease.ToString());
 
     private static bool TryParseCore(ReadOnlySpan<char> text, out VersionCore core)
     {
         core = default;
-
-        // Pre-release and build suffixes are accepted but ignored: only the numeric core takes part in matching.
         var plus = text.IndexOf('+');
         if (plus >= 0)
         {
+            if (!AreValidIdentifiers(text[(plus + 1)..], rejectLeadingZeros: false))
+            {
+                return false;
+            }
+
             text = text[..plus];
         }
 
+        var prerelease = ReadOnlySpan<char>.Empty;
         var dash = text.IndexOf('-');
         if (dash >= 0)
         {
+            prerelease = text[(dash + 1)..];
+            if (!AreValidIdentifiers(prerelease, rejectLeadingZeros: true))
+            {
+                return false;
+            }
+
             text = text[..dash];
         }
 
@@ -269,7 +322,37 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             return false;
         }
 
-        core = new VersionCore(major, minor, patch);
+        core = new VersionCore(major, minor, patch, prerelease);
+        return true;
+    }
+
+    private static bool AreValidIdentifiers(ReadOnlySpan<char> text, bool rejectLeadingZeros)
+    {
+        foreach (var range in text.Split('.'))
+        {
+            var identifier = text[range];
+            if (identifier.IsEmpty)
+            {
+                return false;
+            }
+
+            var numeric = true;
+            foreach (var character in identifier)
+            {
+                if (!char.IsAsciiLetterOrDigit(character) && character != '-')
+                {
+                    return false;
+                }
+
+                numeric &= char.IsAsciiDigit(character);
+            }
+
+            if (rejectLeadingZeros && numeric && identifier.Length > 1 && identifier[0] == '0')
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -305,18 +388,69 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
         return true;
     }
 
-    internal readonly record struct VersionCore(int Major, int Minor, int Patch)
+    /// <summary>A parsed version over its source text, so scanning thousands of signed targets allocates nothing.</summary>
+    internal readonly ref struct VersionCore(int major, int minor, int patch, ReadOnlySpan<char> prerelease)
     {
+        public int Major { get; } = major;
+
+        public int Minor { get; } = minor;
+
+        public int Patch { get; } = patch;
+
+        public ReadOnlySpan<char> Prerelease { get; } = prerelease;
+
+        /// <summary>Whether both are prereleases of the same major.minor.patch.</summary>
+        public bool IsPrereleaseOf(VersionCore other) =>
+            !Prerelease.IsEmpty && !other.Prerelease.IsEmpty
+            && Major == other.Major && Minor == other.Minor && Patch == other.Patch;
+
         public int CompareTo(VersionCore other)
         {
-            var major = Major.CompareTo(other.Major);
-            if (major != 0)
+            var order = Major.CompareTo(other.Major);
+            order = order != 0 ? order : Minor.CompareTo(other.Minor);
+            order = order != 0 ? order : Patch.CompareTo(other.Patch);
+            if (order != 0)
             {
-                return major;
+                return order;
             }
 
-            var minor = Minor.CompareTo(other.Minor);
-            return minor != 0 ? minor : Patch.CompareTo(other.Patch);
+            // A stable version has higher precedence than any of its prereleases.
+            return Prerelease.IsEmpty || other.Prerelease.IsEmpty
+                ? Prerelease.IsEmpty.CompareTo(other.Prerelease.IsEmpty)
+                : ComparePrerelease(Prerelease, other.Prerelease);
+        }
+
+        private static int ComparePrerelease(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+        {
+            while (true)
+            {
+                var leftEnd = left.IndexOf('.');
+                var rightEnd = right.IndexOf('.');
+                var order = CompareIdentifier(leftEnd >= 0 ? left[..leftEnd] : left, rightEnd >= 0 ? right[..rightEnd] : right);
+                if (order != 0 || leftEnd < 0 || rightEnd < 0)
+                {
+                    // Equal so far: the version with more identifiers has higher precedence.
+                    return order != 0 ? order : (leftEnd >= 0).CompareTo(rightEnd >= 0);
+                }
+
+                left = left[(leftEnd + 1)..];
+                right = right[(rightEnd + 1)..];
+            }
+        }
+
+        private static int CompareIdentifier(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
+        {
+            var leftNumeric = !left.ContainsAnyExceptInRange('0', '9');
+            var rightNumeric = !right.ContainsAnyExceptInRange('0', '9');
+            if (leftNumeric != rightNumeric)
+            {
+                return leftNumeric ? -1 : 1;
+            }
+
+            // Without leading zeros a longer number is larger, so arbitrarily long identifiers compare without parsing.
+            return leftNumeric && left.Length != right.Length
+                ? left.Length.CompareTo(right.Length)
+                : Math.Sign(left.SequenceCompareTo(right));
         }
     }
 }
