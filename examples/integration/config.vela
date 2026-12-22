@@ -1,5 +1,18 @@
 include vela.core.yaml as yaml;
 
+record Service {
+    ports: List<Int>;
+    @max_length(12)
+    name: Text;
+}
+
+record Config { service: Service; }
+
+record Envelope<T> {
+    data: T;
+    note: Option<Text>;
+}
+
 fn main() -> Int {
     let config = "service:\n  ports: [8080, 8081]\n  name: Vela";
     assert yaml.get_path(config, "service.ports.1").value == "8081";
@@ -7,6 +20,31 @@ fn main() -> Int {
     assert !yaml.get_path("a: {b: 1, b: 2}", "a.b").has_value;
     assert !yaml.get_path("a: 1\nb: &key 2\nc: *key", "a").has_value;
     assert !yaml.get_path("a: 1\n---\na: 2", "a").has_value;
+    let typed = yaml.deserialize<Config>(config).value;
+    assert typed.service.ports[1] == 8081;
+    assert typed.service.name == "Vela";
+    assert yaml.deserialize<List<Service>>("[{ports: [42], name: 'true'}]").value[0].name == "true";
+    let batch = yaml.deserialize<Envelope<Array<Int>>>("data: [7, 9]").value;
+    assert !batch.note.has_value;
+    assert batch.data[1] == 9;
+    let settings = yaml.deserialize<HashMap<Text, Service>>("web: {name: Vela, ports: [8081]}").value;
+    assert settings["web"].ports[0] == 8081;
+    assert !yaml.deserialize<Envelope<Int>>("note: missing").has_value;
+    assert yaml.deserialize<Envelope<Int>>("data: 9\nnote: null").value.data == 9;
+    assert yaml.deserialize<Envelope<Int>>("data: 9\nnote: ready").value.note.value == "ready";
+    assert yaml.deserialize<Bool>("true").value;
+    assert yaml.deserialize<Int>("-37").value == -37;
+    assert !yaml.deserialize<Int>("'37'").has_value;
+    assert !yaml.deserialize<Double>("1e999").has_value;
+    assert !yaml.deserialize<Config>("service: {name: Vela}").has_value;
+    assert !yaml.deserialize<Service>("name: 8\nports: [1]").has_value;
+    assert !yaml.deserialize<Service>("name: abcdefghijklmnop\nports: []").has_value;
+    assert !yaml.deserialize<Service>("name: ok\nports: []\nother: true").has_value;
+    assert !yaml.deserialize<Service>("name: ok\nports: [1, '2']").has_value;
+    assert !yaml.deserialize<Config>("service: {ports: [], name: x, name: y}").has_value;
+    assert !yaml.deserialize<List<Int>>("[&n 42, *n]").has_value;
+    assert !yaml.deserialize<Text>("!external hello").has_value;
+    assert !yaml.deserialize<Int>("1\n---\n2").has_value;
     print(yaml.get_path(config, "service.name").value);
     return 0;
 }

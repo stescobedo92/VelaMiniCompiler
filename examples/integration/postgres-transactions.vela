@@ -65,4 +65,7 @@ async fn commits_and_rolls_back() -> Void {
     db.execute_params(database, insert, [label]);
     db.commit(database);
     assert db.query_one<Entry>(database, select_one, [label]).value.label == label;
+    assert db.matches_table<Note>(database);
+    db.execute(database, "ALTER TABLE messages ALTER COLUMN label DROP NOT NULL");
+    assert !db.matches_table<Note>(database);
 }

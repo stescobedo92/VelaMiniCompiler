@@ -110,10 +110,33 @@ jobs:
           ./eng/tests/development.ps1
           ./eng/tests/release-06.ps1
 
-      - name: Check source compatibility with 0.4 and 0.5
+      - name: Check source compatibility with 0.4, 0.5 and 0.6
         if: runner.os == 'Linux'
         shell: pwsh
         run: ./eng/tests/compatibility.ps1
+
+      - name: Verify native upgrades, shared callbacks and AOT adapters
+        shell: pwsh
+        run: |
+          if ($IsWindows) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (!$vs) { throw 'Visual C++ x64 tools are required.' }
+            Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
+            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          }
+          ./eng/tests/native-abi.ps1
+          ./eng/tests/native-adapters.ps1
+
+      - name: Run typed YAML in the browser WebAssembly runtime
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          dotnet src/Vela.Cli/bin/Release/net10.0/vela.dll publish examples/integration/config.vela --target browser-wasm --output "$out"
+          echo '{"type":"module"}' > "$out/package.json"
+          node "$out/vela-main.js" | grep -Fx Vela
 
       - name: Publish a native Tasks API and exercise Swagger and SQLite
         if: runner.os == 'Linux'

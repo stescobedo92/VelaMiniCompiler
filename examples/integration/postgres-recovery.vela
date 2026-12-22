@@ -1,0 +1,38 @@
+// Run on an empty, disposable database. This example persists migration receipts.
+include vela.core.env;
+include vela.core.postgres as db;
+
+@table("catalog")
+record Item {
+    id: Int;
+    label: Text;
+}
+
+fn main() -> Int {
+    let url = env.get_or("VELA_RECOVERY_POSTGRES", "");
+    assert url != "";
+    let scripts = "examples/integration/migrations";
+    assert db.migrate_once(url, scripts, "catalog-install-1");
+    assert db.migrate_once(url, scripts, "catalog-install-1");
+    let conn = db.open(url);
+    defer db.close(conn);
+    assert db.matches_table<Item>(conn);
+    if env.get_or("VELA_RECOVERY_STEP", "") == "install" {
+        print("PostgreSQL migration committed");
+        return 0;
+    }
+    assert db.revert_once(url, scripts, "catalog-rollback-1");
+    assert db.revert_once(url, scripts, "catalog-rollback-1");
+    assert !db.matches_table<Item>(conn);
+    // A late replay of the first operation returns its original result without applying it again.
+    assert db.migrate_once(url, scripts, "catalog-install-1");
+    assert !db.matches_table<Item>(conn);
+    try {
+        db.revert_once(url, scripts, "catalog-install-1");
+        assert false;
+    }
+    catch VelaIoException error {
+        print("PostgreSQL recovery verified");
+    }
+    return 0;
+}

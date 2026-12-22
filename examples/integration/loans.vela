@@ -1,0 +1,29 @@
+include vela.core.stream as io;
+include vela.core.bytes as bytes;
+
+fn write_label(stream: ByteStream) -> Void {
+    io.write(stream, bytes.encode("Vela"));
+    io.rewind(stream);
+}
+
+fn same_length(a: ByteStream, b: ByteStream) -> Bool {
+    return io.length(a) == io.length(b);
+}
+
+fn main() -> Int {
+    let source = io.memory();
+    let owner = io.move(source);
+    defer io.close(owner);
+    if true {
+        let writer = io.borrow_mut(owner);
+        write_label(writer);
+    }
+    if true {
+        let first = io.borrow(owner);
+        let second = io.borrow(owner);
+        assert same_length(first, second);
+        assert io.length(second) == 4L;
+    }
+    print(bytes.decode(io.read(owner, 4)).value);
+    return 0;
+}

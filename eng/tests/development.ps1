@@ -23,6 +23,10 @@ try {
     }
     Invoke-DevelopmentCompiler bench arithmetic.vela
     Invoke-DevelopmentCompiler run config.vela
+    Invoke-DevelopmentCompiler run loans.vela
+    Invoke-DevelopmentCompiler run ownership.vela
+    $ir = Invoke-DevelopmentCompiler ir loans.vela --target mir | Out-String
+    if ($ir -notmatch 'cleanup=True' -or $ir -notmatch 'Branch r') { throw 'Missing cleanup or branch in shared MIR.' }
     Invoke-DevelopmentCompiler run portable-control.vela
     Invoke-DevelopmentCompiler profile arithmetic.vela
     Invoke-DevelopmentCompiler vet resources.vela --deny-warnings

@@ -8,6 +8,7 @@ $path = (Resolve-Path -LiteralPath $Compiler).Path
 $versions = [ordered]@{
     '0.4.0' = 'feb83da0aef51b550f587fc73dde5f5f8c190dd6'
     '0.5.0' = 'e677757ba03952650f1b3bb1e99350b9d7dd1a03'
+    '0.6.0' = '56faed27f14652d8ebfc51663c73ec9296cc6feb'
 }
 $work = [IO.Directory]::CreateTempSubdirectory('vela-compat-').FullName
 $failures = 0

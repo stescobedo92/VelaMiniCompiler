@@ -1,0 +1,37 @@
+include vela.core.ownership as mem;
+
+class Stock(initial: Int) {
+    var units: Int = initial;
+}
+
+record Snapshot {
+    units: Int;
+}
+
+fn available(item: Stock) -> Int {
+    return item.units;
+}
+
+fn receive(item: Stock, amount: Int) -> Void {
+    item.units = item.units + amount;
+}
+
+fn main() -> Int {
+    let stock = mem.own(Stock(4));
+    let first = mem.borrow(stock);
+    let second = mem.borrow(stock);
+    assert available(first) == second.units;
+    let editor = mem.borrow_mut(stock);
+    receive(editor, 3);
+    let next = mem.move(stock);
+    let count = next.units;
+    let snapshot = mem.own(Snapshot(count));
+    let view = mem.borrow(snapshot);
+    assert view.units == 7;
+    let history = mem.own([4, 5, 6]);
+    let writer = mem.borrow_mut(history);
+    writer[2] = count;
+    let reader = mem.borrow(history);
+    assert reader[2] == count;
+    return 0;
+}

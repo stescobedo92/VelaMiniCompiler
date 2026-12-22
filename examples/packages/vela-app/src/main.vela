@@ -2,6 +2,7 @@ include vela.core;
 include vela.math as math;
 
 fn main() -> Int {
+    assert math.label() == "vela.math";
     let answer = math.add(40, 2);
     print(answer);
     return 0;

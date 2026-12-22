@@ -1,3 +1,6 @@
+include vela.core.bytes as bytes;
+include vela.core.date as date;
+include vela.core.uuid as uuid;
 include vela.core.yaml as yaml;
 include vela.core.duckdb as db;
 
@@ -13,6 +16,25 @@ record Key {
     id: Int;
 }
 
+record Amount {
+    total: Decimal;
+}
+
+record Measurement {
+    id: Int;
+    enabled: Bool;
+    factor: Double;
+    tag: Uuid;
+    day: Date;
+    payload: Bytes;
+}
+
+async fn main() -> Int {
+    await local_analytics();
+    print("DuckDB OK");
+    return 0;
+}
+
 @test
 async fn local_analytics() -> Void {
     let config = "name: Café\nactive: yes";
@@ -21,11 +43,23 @@ async fn local_analytics() -> Void {
     let name = yaml.get(config, "name").value;
     let database = db.open(":memory:");
     defer db.close(database);
+    db.execute(database, "CREATE TABLE measurements(id INTEGER, enabled BOOLEAN, factor DOUBLE, tag UUID, day DATE, payload BLOB)");
+    let expected = Measurement(1, true, -0.25, uuid.generate(), date.parse("2028-02-29").value, bytes.encode("Café"));
+    db.execute_typed(database, "INSERT INTO measurements VALUES ($1, $2, $3, $4, $5, $6)", expected);
+    let row = db.query_one<Measurement>(database, "SELECT id, enabled, factor, tag, day, payload FROM measurements WHERE id = $1", Key(1)).value;
+    assert row.enabled && row.factor == -0.25;
+    assert row.tag == expected.tag && row.day == expected.day;
+    assert bytes.decode(row.payload).value == "Café";
+    let numbers = db.query_many<Key>(database, "SELECT CAST(i AS INTEGER) AS id FROM range(4105) t(i) WHERE i >= $1 ORDER BY i", Key(0));
+    assert numbers.count == 4105 && numbers[4096].id == 4096;
+    let amount = db.query_one<Amount>(database, "SELECT CAST($1 AS DECIMAL(28,4)) AS total", Key(-123)).value;
+    assert amount.total == Decimal(-123);
     db.migrate(database, "migrations");
     db.migrate(database, "migrations");
     assert db.revert(database, "migrations");
     assert !db.revert(database, "migrations");
-    db.execute(database, "CREATE TABLE sales(id INTEGER PRIMARY KEY, name VARCHAR)");
+    assert !db.matches_table<Sale>(database);
+    db.execute(database, "CREATE TABLE sales(id INTEGER PRIMARY KEY, name VARCHAR NOT NULL)");
     db.begin(database);
     db.execute_typed(database, "INSERT INTO sales VALUES ($1, $2)", Sale(1, name));
     db.rollback(database);
@@ -37,4 +71,7 @@ async fn local_analytics() -> Void {
     assert page[0].name == "Café";
     let sale = db.query_one<Sale>(database, "SELECT id, name FROM sales WHERE id = $1", Key(2));
     assert sale.value.name == "Café";
+    assert db.matches_table<Sale>(database);
+    db.execute(database, "ALTER TABLE sales ALTER COLUMN name DROP NOT NULL");
+    assert !db.matches_table<Sale>(database);
 }

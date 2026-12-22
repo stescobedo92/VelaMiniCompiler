@@ -1,6 +1,46 @@
+include vela.core.ownership as mem;
+
 public record Line {
     quantity: Int;
     price: Double;
+}
+
+public record Order {
+    line: Line;
+    shipping: Double;
+}
+
+public fn quote_order(order: Order, adjust: Fn<(Double, Int), Double>) -> Double {
+    return if active(order.line, 0.0) { adjust(order.line.price, order.line.quantity) + order.shipping } else { 0.0 };
+}
+
+public record Invoice {
+    order: Order;
+    total: Double;
+    valid: Bool;
+}
+
+public fn invoice(order: Order, adjust: Fn<(Double, Int), Double>) -> Invoice {
+    let total = adjust(order.line.price, order.line.quantity) + order.shipping;
+    return Invoice(order, total, total > 0.0);
+}
+
+public fn restock(order: Order, amount: Int) -> Order {
+    let line = Line(order.line.quantity + amount, order.line.price);
+    return Order(line, order.shipping);
+}
+
+public fn checked_units(n: Int) -> Int {
+    let original = mem.own(Line(n, 2.50));
+    let view = mem.borrow(original);
+    let quantity = view.quantity;
+    let transferred = mem.move(original);
+    return transferred.quantity + quantity;
+}
+
+public fn units(amount: Int) -> Int {
+    let updated = restock(Order(Line(4, 2.50), 1.00), amount);
+    return updated.line.quantity;
 }
 
 public fn active(line: Line, minimum: Double) -> Bool {
@@ -19,12 +59,39 @@ public fn subtotal(n: Int) -> Int {
     return sum;
 }
 
+public fn steps(start: Int, end: Int, stride: Int) -> Int {
+    var count = 0;
+    for n in start..=end step stride {
+        if n == 4 { continue; }
+        count = count + 1;
+        if count == 100 { break; }
+    }
+    return count;
+}
+
+public fn classify(value: Int) -> Int {
+    switch value {
+        case 0 { return 10; }
+        case 1 { return 20; }
+        default {
+            match value {
+                case 2 { return 30; }
+                default { return 40; }
+            }
+        }
+    }
+}
+
 public fn valid(a: Int, b: Int) -> Bool {
     return b != 0 && a / b > 1;
 }
 
 public fn remainder(a: Int, b: Int) -> Int {
     return a % b;
+}
+
+public fn mixed(amount: Int, factor: Double, apply: Bool) -> Double {
+    return if apply { amount * factor } else { amount };
 }
 
 public fn scale(x: Double, y: Double) -> Double {
@@ -39,11 +106,25 @@ public fn mask(x: UInt, bits: Int) -> UInt {
     return x >> bits;
 }
 
+public fn extend(x: UInt) -> Long {
+    return x;
+}
+
 public fn twice(x: Long) -> Long {
     return x + x;
 }
 
 fn main() -> Int {
+    assert mixed(-8, 0.25, true) == -2.0;
+    assert mixed(-8, 0.25, false) == -8.0;
+    assert checked_units(6) == 12;
+    assert units(3) == 7;
+    assert classify(0) == 10;
+    assert classify(2) == 30;
+    assert classify(15) == 40;
+    assert steps(1, 5, 1) == 4;
+    assert steps(5, 1, -2) == 3;
+    assert steps(2147483646, 2147483647, 2) == 1;
     assert active(Line(2, 19.50), 10.0);
     assert !valid(1, 0);
     assert subtotal(5) == 11;

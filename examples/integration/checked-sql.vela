@@ -56,3 +56,27 @@ async fn verify_queries() -> Void {
     assert db.execute_checked(conn, "DELETE FROM tickets WHERE team_id = $1", TeamKey(12)) == 2;
     assert db.query_checked<Ticket>(conn, "SELECT id, team_id, title FROM tickets WHERE team_id = $1", TeamKey(12)).count == 0;
 }
+
+@test
+fn detects_drift_before_writes() -> Void {
+    let conn = db.open(":memory:");
+    defer db.close(conn);
+    assert !db.matches_table<Team>(conn);
+    db.execute(conn, "CREATE TABLE teams(id TEXT NOT NULL, name TEXT NOT NULL)");
+    assert !db.matches_table<Team>(conn);
+    try {
+        db.execute_checked(conn, "INSERT INTO teams (id, name) VALUES ($1, $2)", Team(1, "bad"));
+        assert false;
+    }
+    catch VelaIoException error {
+        assert db.query(conn, "SELECT * FROM teams") == "[]";
+    }
+    db.execute(conn, "DROP TABLE teams");
+    db.create_table<Team>(conn);
+    assert db.matches_table<Team>(conn);
+    db.begin(conn);
+    db.execute(conn, "ALTER TABLE teams ADD COLUMN stale INTEGER");
+    assert !db.matches_table<Team>(conn);
+    db.rollback(conn);
+    assert db.matches_table<Team>(conn);
+}
