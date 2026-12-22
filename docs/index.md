@@ -4,17 +4,17 @@ layout: home
 hero:
   name: Vela
   text: Native-first language and compiler.
-  tagline: Build desktop GUI tools and networked APIs with checked semantics, Native AOT output, packages, an LSP and a real debugger — from one small toolchain.
+  tagline: Build a CLI, a REST API, a desktop tool or a browser app. Try the complete projects with Vela 0.7.0.
   actions:
     - theme: brand
+      text: Explore examples
+      link: /examples/
+    - theme: alt
       text: Quick start
       link: /getting-started/first-program
     - theme: alt
       text: Overview
       link: /overview/
-    - theme: alt
-      text: View on GitHub
-      link: https://github.com/stescobedo92/VelaMiniCompiler
     - theme: alt
       text: Install
       link: /getting-started/install
@@ -28,7 +28,7 @@ features:
     details: C# emission over a compact trimmable runtime, with framework-dependent, single-file and Native AOT publish modes plus RID target aliases.
   - icon: 🧩
     title: Opt-in core modules
-    details: GUI, HTTP with Swagger/OpenAPI, dependency injection, GraphQL, gRPC, SQLite, PostgreSQL, JSON, processes and more load only when you include them, keeping small programs small.
+    details: GUI, HTTP with Swagger/OpenAPI, dependency injection, GraphQL, gRPC, SQLite, PostgreSQL, DuckDB, YAML, JSON, processes and more load only when you include them, keeping small programs small.
   - icon: 📦
     title: Packages with signed registries
     details: Local path packages, .vlpkg source registries with TUF verification, search/add/update from the CLI, and a deterministic vela.lock.
@@ -37,7 +37,7 @@ features:
     details: vela-lsp for navigation, completion, rename and hints; vela-dap for breakpoints, stepping, variable inspection and read-only evaluation.
   - icon: 🚀
     title: Batteries-included CLI
-    details: vela new scaffolds console, API, library, GUI and package projects; check, test with coverage, fmt, watch, doc and build complete the loop.
+    details: Choose from eight project templates. Build a console tool, API, GUI, library, source package, shared app, kernel or periodic controller.
 ---
 
 ## Why Vela?

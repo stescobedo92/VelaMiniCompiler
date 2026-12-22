@@ -3,17 +3,17 @@ layout: home
 hero:
   name: Vela
   text: Lenguaje y compilador nativo
-  tagline: Crea aplicaciones de escritorio y API con comprobación de tipos, Native AOT, paquetes, servidor de lenguaje y depurador.
+  tagline: Crea una CLI, una API REST, una herramienta de escritorio o una aplicación web. Prueba los proyectos completos con Vela 0.7.0.
   actions:
     - theme: brand
+      text: Explorar ejemplos
+      link: /es/examples/
+    - theme: alt
       text: Primer programa
       link: /es/getting-started/first-program
     - theme: alt
       text: Panorama general
       link: /es/overview/
-    - theme: alt
-      text: Ver en GitHub
-      link: https://github.com/stescobedo92/VelaMiniCompiler
     - theme: alt
       text: Instalar
       link: /es/getting-started/install
@@ -26,7 +26,7 @@ features:
     details: El compilador genera C# sobre un runtime compacto. Elige entre Native AOT, archivo único y una salida dependiente del framework.
   - icon: 🧩
     title: Módulos opcionales
-    details: Importa los adaptadores que necesitas para interfaces gráficas, HTTP, Swagger, inyección de dependencias, GraphQL, gRPC, SQLite, PostgreSQL y JSON.
+    details: Importa los adaptadores que necesitas para interfaces gráficas, HTTP, Swagger, inyección de dependencias, GraphQL, gRPC, SQLite, PostgreSQL, DuckDB, YAML y JSON.
   - icon: 📦
     title: Paquetes y registros firmados
     details: Admite rutas locales, registros de código fuente .vlpkg con verificación TUF, gestión desde la CLI y un archivo vela.lock determinista.
@@ -35,7 +35,7 @@ features:
     details: Navega y renombra símbolos con vela-lsp. Usa vela-dap para puntos de interrupción, ejecución paso a paso, inspección de variables y evaluación de solo lectura.
   - icon: 🚀
     title: Herramientas de desarrollo
-    details: Crea proyectos de consola, API, bibliotecas, interfaces y paquetes con vela new. Comprueba, prueba, formatea, documenta y publica desde la terminal.
+    details: Elige entre ocho plantillas. Crea una CLI, API, interfaz, biblioteca, paquete, aplicación compartida, kernel o controlador periódico.
 ---
 
 ## ¿Por qué Vela? {#why-vela}

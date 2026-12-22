@@ -5,6 +5,8 @@ description: Source libraries, the standard CLI/logging packages, and signed reg
 
 # Packages
 
+[Restore a source library from a local registry](../examples/project-tools#packages).
+
 Vela applications can `include` source-linked packages declared in `vela.toml`.
 
 ```toml

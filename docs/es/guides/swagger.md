@@ -5,7 +5,9 @@ description: "Documenta rutas, consulta ejemplos y prueba peticiones desde el na
 
 # OpenAPI y Swagger
 
-El [ejemplo de desarrollo](/es/overview/support#swagger) muestra los esquemas de registros y arreglos, los parámetros de ruta y consulta y el JSON con sangría en el panel **Response**.
+[Crea y consulta tareas en la interfaz interactiva de Swagger](../overview/tareas).
+
+El [ejemplo de tareas](/es/overview/support#swagger) muestra los esquemas de registros y arreglos, los parámetros de ruta y consulta y el JSON con sangría en el panel **Response**.
 
 Con `vela.core.http` puedes iniciar la aplicación, abrir `/swagger` y ejecutar peticiones. Llama a `http.use_swagger` antes de `start` o `run`.
 
@@ -52,7 +54,7 @@ http.post_with_headers(server, "/orders", fn(body: Text, headers: Text) -> Text 
 
 Tras la ruta se pasan resumen, descripción, etiqueta, ejemplo de solicitud, ejemplo de respuesta y un booleano que indica si se requiere Bearer.
 
-Para manejadores de texto el contrato usa cadenas `application/json` con ejemplos opcionales. En la rama de desarrollo, `http.contract` declara esquemas tipados, el estado de éxito y, en un alta con 201, la cabecera `Location`. `http.describe_query_int` documenta parámetros enteros.
+Para manejadores de texto el contrato usa cadenas `application/json` con ejemplos opcionales. En Vela 0.7.0, `http.contract` declara esquemas tipados, el estado de éxito y, en un alta con 201, la cabecera `Location`. `http.describe_query_int` documenta parámetros enteros.
 
 ## Qué ofrece la interfaz {#what-the-ui-provides}
 La interfaz está integrada en `Vela.Http.Runtime`. Funciona sin CDN, paquetes npm ni conexión a Internet durante la ejecución.
@@ -62,7 +64,7 @@ La interfaz está integrada en `Vela.Http.Runtime`. Funciona sin CDN, paquetes n
 - Usa **Try it out** y **Execute** para enviar peticiones al mismo origen.
 - Copia comandos `curl` con el token oculto.
 - **Authorize** conserva el token solo en la memoria de la página.
-- Comprueba el estado y el cuerpo real en **Response**. La versión de desarrollo indenta objetos y arreglos JSON con dos espacios, incluso en los errores HTTP. Conserva los números y las cadenas originales. El texto sin formato permanece intacto y un 204 indica que no hay cuerpo.
+- Comprueba el estado y el cuerpo real en **Response**. Vela 0.7.0 indenta objetos y arreglos JSON con dos espacios, incluso en los errores HTTP. Conserva los números y las cadenas originales. El texto sin formato permanece intacto y un 204 indica que no hay cuerpo.
 
 El documento se construye a partir de las rutas actuales en orden determinista y devuelve `Cache-Control: no-store`. La interfaz usa una política de seguridad de contenido y `X-Content-Type-Options: nosniff`.
 

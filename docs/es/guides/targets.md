@@ -5,6 +5,8 @@ description: "Elige el modo de distribución y la plataforma de destino."
 
 # Destinos y publicación
 
+[Compara Wasm, WASI y el runtime administrado del navegador](../examples/native-targets#portable).
+
 Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
 
 Consulta [Native AOT, NuGet y sitios comprimidos](/es/overview/next#targets) en Vela 0.7.0.

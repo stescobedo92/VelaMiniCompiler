@@ -5,6 +5,8 @@ description: "Asocia nombres de métodos con funciones sobre HTTP/2."
 
 # gRPC
 
+[Ejecuta el cliente unario y consulta el contrato Protobuf](../examples/network-services#rpc).
+
 `vela.core.grpc` sirve gRPC sobre HTTP/2 con el servicio compartido `vela.rpc.VelaRpc`. Cada nombre de método completo se asocia a una función que recibe y devuelve `Text`.
 
 ```vela

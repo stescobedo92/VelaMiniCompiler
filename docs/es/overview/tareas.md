@@ -1,15 +1,15 @@
 ---
 title: Una API REST de tareas completa
-description: CRUD con inyección por constructor, DI, SQLite, OpenAPI, Swagger UI y pruebas HTTP en el compilador de desarrollo de Vela.
+description: CRUD con inyección por constructor, DI, SQLite, OpenAPI, Swagger UI y pruebas HTTP en Vela 0.7.0.
 lang: es-MX
 ---
 
 # Una API REST de tareas completa
 
-Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
+Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
 
-::: info Usa Vela 0.6.0
-Sigue [Preparar la CLI](./modulos#preparar-la-cli) para obtener `$vela`. Los comandos de esta página parten de la raíz del repositorio. Para la API HTTP de Vela 0.5.0 consulta la [guía REST](/es/guides/rest) y la [guía Swagger](/es/guides/swagger).
+::: info Vela 0.7.0
+Empieza en la [copia de 0.7.0](../examples/#setup). Usa `vela` en lugar de `dotnet $vela` con la distribución instalada o [compila la CLI](./modulos#preparar-la-cli) primero. Ejecuta las pruebas **dentro del directorio del paquete** para que SQLite encuentre `migrations/`.
 :::
 
 ## Ejecutar en local
@@ -87,6 +87,8 @@ Se espera `400`. Para el alta, el cuerpo de error es `{"error":"titulo_invalido"
 `json.deserialize<T>` devuelve `Option<T>`. Exige las propiedades del registro y rechaza JSON inválido, valores nulos, tipos incompatibles, propiedades desconocidas y duplicadas. `@required` rechaza también texto vacío o compuesto solo por espacios. `@max_length(120)` mide unidades UTF-16 antes de recortar espacios. `json.serialize` usa los nombres de campo declarados.
 
 El compilador genera metadatos de System.Text.Json para registros no genéricos y listas anidadas. El repositorio enlaza parámetros tipados y devuelve `List<Tarea>` desde `db.query_many<Tarea>`. La ruta usa `json.serialize` y declara el mismo tipo en OpenAPI. Consulta el [ejemplo con registros anidados](./development#data).
+
+<<< @/../examples/packages/tasks-api/vela.toml
 
 <<< @/../examples/packages/tasks-api/src/domain/models.vela
 

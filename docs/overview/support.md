@@ -5,7 +5,7 @@ description: Reproduce the supported Vela workflows with the stock CLI, the Task
 
 # End-to-end checks
 
-Each check below has an expected result and a way to repeat it. These results cover the **0.6.0 compiler on Windows x64**. Start at the repository root and [build the CLI](./modulos#preparar-la-cli) to define `$vela`. A global installation of 0.5.0 may lack some of these features.
+Start at the [repository root](../examples/#setup) with Vela 0.7.0. Use `vela` for the installed CLI or [build the CLI](./modulos#preparar-la-cli) to define `$vela` and use `dotnet $vela`. Each check covers the stated case and environment.
 
 | Verified feature | What to reproduce |
 | --- | --- |
@@ -23,6 +23,11 @@ Each check below has an expected result and a way to repeat it. These results co
 | ✅ JSON and SQL | [Nested records, multiple rows, typed parameters and inverse migrations](./development#data). |
 | ✅ Types and libraries | [Dates, UUID, bytes, SIMD, XML, regex](./development#language), [YAML and DuckDB](./development#data) and [NuGet](./development#nuget). |
 | ✅ Verified targets | [HTTP and SQLite with Native AOT](./development#aot) and [six scalar types with C, C++, WebAssembly and WASI](./release-06#portable). |
+| ✅ Data validation | [Round-trip nested data](../examples/data-formats) and [detect schema drift](../examples/sql-engines#drift) before a write. |
+| ✅ HTTP transport | [Test authentication, CORS, rate limiting, TLS and WebSockets](../examples/http-pipeline#transport). |
+| ✅ Libraries and portable targets | [Run the C/C++ callers, Wasm and WASI](../examples/native-targets). |
+| ✅ Applications | [Observe the same state transition](./platforms#app) on Windows, in a browser and on an Android emulator. |
+| 🧪 Experimental targets | [Boot the guest and verify the filter](./platforms#verify) on simulators. |
 
 ## Verify the global installation {#global}
 
@@ -97,7 +102,7 @@ The UI applies two-space indentation to JSON objects and arrays. It preserves la
 dotnet $vela test examples/integration/postgres-transactions.vela
 ~~~
 
-<<< @/_archive/v0.6.0/postgres-transactions.vela
+<<< @/../examples/integration/postgres-transactions.vela
 
 The PostgreSQL 17.12 test binds a value containing an apostrophe, reads it as a record, verifies its absence after rollback and reads the committed row. The temporary table belongs to the session and disappears when that session ends. This test requires a live database and runs separately from the workspace.
 

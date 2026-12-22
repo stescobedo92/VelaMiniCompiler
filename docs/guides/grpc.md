@@ -5,6 +5,8 @@ description: Unary gRPC methods via vela.core.grpc.
 
 # gRPC
 
+[Run the unary client and inspect the protobuf contract](../examples/network-services#rpc).
+
 `vela.core.grpc` hosts HTTP/2 gRPC using a shared `vela.rpc.VelaRpc` service.
 You map fully-qualified method names to handlers that take/return `Text`.
 

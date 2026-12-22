@@ -5,9 +5,9 @@ description: Export Vela functions as a native shared library and call them from
 
 # Native interop (FFI/ABI)
 
-The development checkout adds [persistent callbacks and nested record returns](/overview/next#ffi). Review [wire layout and ownership rules](/language/specification#wire) before building a client.
+[Compile the C and C++ clients and check their results](../examples/native-targets).
 
-For the compiler on `master`, see the [development examples and their limits](/overview/development#portable).
+Vela 0.7.0 supports [persistent callbacks and nested record returns](/overview/next#ffi). Review [wire layout and ownership rules](/language/specification#wire) before building a client.
 
 A `library` package exports `public ffi fn` functions through a small,
 versioned ABI with generated C11 headers (`VelaAbiHeaderWriter`) and a JSON

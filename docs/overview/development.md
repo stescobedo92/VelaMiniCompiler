@@ -15,7 +15,7 @@ dotnet $vela workspace test examples/packages
 pwsh -NoProfile -File eng/tests/development.ps1
 ~~~
 
-Expect five workspace tests, ten integration tests, a benchmark, a profiled run and an LLVM module. The first build restores NuGet packages. The [PostgreSQL test](./support#transactions) uses a separate database connection. The native and WebAssembly checks below also require Clang.
+Expect five workspace tests, the integration suite, a benchmark, a profiled run and an LLVM module. The first build restores NuGet packages. The [PostgreSQL test](./support#transactions) uses a separate database connection. The native and WebAssembly checks below also require Clang.
 
 ## Visibility, editor and incremental builds {#projects}
 
@@ -53,7 +53,7 @@ Pair each forward migration with its inverse. `migrate` ignores `*.down.sql`. On
 
 DuckDB supports typed local queries and transactions. This example reads a flat YAML mapping, rolls back a sale and then commits another. The flat YAML reader rejects aliases, tags, duplicate keys and nested collections. It accepts one document of up to 1,048,576 characters.
 
-<<< @/_archive/v0.6.0/analytics.vela
+<<< @/../examples/integration/analytics.vela
 
 ## Dates, identifiers and bounded input {#language}
 

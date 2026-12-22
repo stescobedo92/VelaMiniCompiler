@@ -8,15 +8,15 @@ description: vela check, run, test, fmt, build, package, related flags, and edit
 See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
 
 ~~~text
-vela new app|kernel|realtime <name>
+vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
 See [changes in 0.7.0](/overview/next#build) to test the local compiler. Use the examples from tag `v0.7.0`.
 
-For the compiler on `master`, see the [development examples and their limits](/overview/development#metrics).
+For practical measurements, see the [development examples and their limits](/overview/development#metrics).
 
-Commands for this development checkout. Read [loans and targets](/overview/next#loans) and [compatibility](/language/specification#wire) before distributing a library.
+Read [loans and targets](/overview/next#loans) and [compatibility](/language/specification#wire) before distributing a library.
 
 ~~~text
 vela ir file.vela --target hir|mir
@@ -38,10 +38,8 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.6.0
-See [Overview](/overview/) for the supported release and [end-to-end checks](/overview/support) for development examples. Vela 0.6.0 also accepts `vela doctor`,
-`vela workspace <check|test|build> [directory]`, `vela test --watch` and
-`vela publish` (same flags as `build`).
+::: info Vela 0.7.0
+Use `vela doctor` to verify the runtime. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 
 ```text
@@ -79,7 +77,7 @@ published outputs are all unchanged the .NET SDK is not invoked at all.
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
-Vela 0.6.0 supports Native AOT for SQLite. HTTP applications
+Vela 0.7.0 supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
 pass `--mode native-aot`. In 0.7.0 explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`

@@ -5,7 +5,7 @@ description: Reproduce los flujos de Vela con el inventario, la API de tareas y 
 
 # Pruebas de extremo a extremo
 
-Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó el **compilador 0.6.0 en Windows x64**. Empieza en la raíz del repositorio y [prepara la CLI](./modulos#preparar-la-cli) para definir `$vela`. Una instalación global de 0.5.0 puede carecer de algunas funciones.
+Empieza en la [raíz del repositorio](../examples/#setup) con Vela 0.7.0. Usa `vela` con la CLI instalada o [compila la CLI](./modulos#preparar-la-cli) para definir `$vela` y usar `dotnet $vela`. Cada prueba cubre el caso y el entorno indicados.
 
 | Funcionalidad verificada | Qué puedes reproducir |
 | --- | --- |
@@ -23,6 +23,11 @@ Cada marca corresponde a un resultado concreto que puedes reproducir. Se probó 
 | ✅ JSON y SQL | [Registros anidados, varias filas, parámetros y migración inversa](./development#data). |
 | ✅ Tipos y bibliotecas | [Fechas, UUID, bytes, SIMD, XML, regex](./development#language), [YAML y DuckDB](./development#data) y [NuGet](./development#nuget). |
 | ✅ Destinos probados | [HTTP y SQLite con Native AOT](./development#aot) y [seis tipos escalares con C, C++, WebAssembly y WASI](./release-06#portable). |
+| ✅ Validación de datos | [Recuperar datos anidados](../examples/data-formats) y [detectar cambios de esquema](../examples/sql-engines#drift) antes de escribir. |
+| ✅ Transporte HTTP | [Probar autenticación, CORS, límites de peticiones, TLS y WebSockets](../examples/http-pipeline#transport). |
+| ✅ Bibliotecas y destinos portables | [Ejecutar los clientes C/C++, Wasm y WASI](../examples/native-targets). |
+| ✅ Aplicaciones | [Observar el mismo cambio de estado](./platforms#app) en Windows, navegador y emulador Android. |
+| 🧪 Destinos experimentales | [Arrancar el invitado y verificar el filtro](./platforms#verify) en simuladores. |
 
 ## Verificar la instalación global {#global}
 
@@ -97,7 +102,7 @@ La interfaz aplica dos espacios de sangría a los objetos y arreglos JSON. Conse
 dotnet $vela test examples/integration/postgres-transactions.vela
 ~~~
 
-<<< @/_archive/v0.6.0/postgres-transactions.vela
+<<< @/../examples/integration/postgres-transactions.vela
 
 La prueba con PostgreSQL 17.12 envía un valor con apóstrofo como parámetro, lo lee como registro, comprueba su ausencia tras revertir y recupera la fila confirmada. La tabla temporal desaparece cuando termina la sesión. Esta prueba requiere un servidor real y se ejecuta por separado del workspace.
 

@@ -5,25 +5,31 @@ description: "Consulta los módulos integrados y sus adaptadores."
 
 # Módulos principales
 
-Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#language).
+Elige una importación y sigue el enlace a un programa completo. Los comandos parten de [Vela 0.7.0](../examples/#setup).
 
-| Módulo | Función |
+| Importación | Ejemplo ejecutable |
 | --- | --- |
-| `vela.core` | Operaciones básicas del lenguaje y runtime predeterminado |
-| `vela.core.console` | Salida estándar, errores y color |
-| `vela.core.io`, `env` y `system` | Archivos, entorno y ejecución limitada de procesos |
-| `vela.core.json`, `text`, `encoding` y `crypto` | Conversión de datos, hash, comparación en tiempo constante y valores hexadecimales aleatorios |
-| `vela.core.math`, `time` y `random` | Cálculo, reloj y números aleatorios |
-| `vela.core.tcp` | TCP sin cifrado con límites |
-| `vela.core.gui` | Formularios Avalonia, controles, contenedores, pestañas, árboles, diálogos, portapapeles, temporizadores y envío al hilo de interfaz |
-| `vela.core.http` | Servidor REST Kestrel, cliente TLS con lectura completa o por bloques, Swagger UI y OpenAPI |
-| `vela.core.graphql` | Esquemas GraphQL en el servidor HTTP |
-| `vela.core.grpc` | Clientes y servidores gRPC de llamadas unarias |
-| `vela.core.di` | Colección y proveedor de servicios, inyección por constructor, ámbitos y claves |
-| `vela.core.sqlite` y `postgres` | Bases de datos, parámetros y migraciones de directorio |
-| `vela.concurrent` | Cancelación, mutex, bloqueos de lectura y escritura, `sleep_async`, grupos de tareas y canales tipados `Channel<T>` |
+| `vela.core`, `vela.core.console` | [Leer resultados y códigos de salida](../examples/language-lab#control) |
+| `vela.core.text`, `vela.core.math`, `vela.core.encoding`, `vela.core.env`, `vela.core.time`, `vela.core.random` | [Transformar texto, leer el entorno y medir tiempo](../examples/files-and-processes#message) |
+| `vela.core.crypto` | [Verificar un mensaje con HMAC](../examples/files-and-processes#message) |
+| `vela.core.io`, `vela.core.system` | [Guardar un informe y capturar la salida de un proceso](../examples/files-and-processes#process) |
+| `vela.core.json`, `vela.core.yaml` | [Deserializar registros anidados y colecciones](../examples/data-formats) |
+| `vela.core.date`, `vela.core.uuid` | [Validar años bisiestos y recuperar identificadores](../examples/data-formats#streams) |
+| `vela.core.bytes`, `vela.core.stream`, `vela.core.simd` | [Leer datos binarios y calcular un producto escalar](../examples/data-formats#streams) |
+| `vela.core.xml`, `vela.core.regex` | [Extraer campos y controlar un patrón inválido](../examples/data-formats#streams) |
+| `vela.core.ownership` | [Transferir un recurso y prestarlo en un ámbito limitado](../examples/native-targets#ownership) |
+| `vela.core.nuget` | [Llamar a un método estático .NET con una dependencia fijada](../examples/native-targets#managed) |
+| `vela.core.tcp` | [Enviar y recibir un eco local](../examples/network-services#tcp) |
+| `vela.core.http` | [Probar rutas REST, Swagger, controladores y middleware](../examples/http-pipeline) |
+| `vela.core.graphql`, `vela.core.grpc` | [Ejecutar una consulta y llamar a un RPC unario](../examples/network-services#rpc) |
+| `vela.core.di` | [Comparar servicios singleton, de ámbito, transitorios y con clave](../examples/network-services#di) |
+| `vela.core.sqlite` | [Detectar cambios de esquema antes de escribir](../examples/sql-engines#sqlite) |
+| `vela.core.duckdb` | [Analizar un lote en memoria](../examples/sql-engines#duckdb) |
+| `vela.core.postgres` | [Confirmar, revertir y reintentar una migración](../examples/sql-engines#postgres) |
+| `vela.core.gui` | [Componer ventanas, pestañas y eventos de escritorio](../examples/desktop) |
+| `vela.concurrent` | [Coordinar tareas con un canal, cancelación y un mutex](../examples/concurrent-pipeline) |
 
-Importar `gui`, `http`, `graphql`, `grpc`, `sqlite` o `postgres` enlaza el adaptador correspondiente en el `.csproj`. `vela.core.di` pertenece al runtime base y utiliza fábricas tipadas generadas por el compilador.
+El instalador incluye siete proyectos adaptadores junto al runtime base. GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
 
 ## HTTP y Swagger {#http-and-swagger-essentials}
 

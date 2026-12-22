@@ -6,8 +6,8 @@ lang: es-MX
 
 # Proyectos, módulos y pruebas
 
-::: info Vela 0.6.0
-El código de esta página se compila desde [v0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.6.0/examples/packages/stock). Para probarlo sin sustituir tu instalación de Vela 0.5.0, usa la CLI del repositorio.
+::: info Vela 0.7.0
+Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.7.0 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
 :::
 
 ## Preparar la CLI
@@ -15,7 +15,7 @@ El código de esta página se compila desde [v0.6.0](https://github.com/stescobe
 Instala el [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) compatible con el `global.json` del repositorio. En una consola de PowerShell, ejecuta lo siguiente. Si ya tienes el repositorio, empieza en su raíz y omite la clonación.
 
 ~~~powershell
-git clone https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.7.0 https://github.com/stescobedo92/VelaMiniCompiler.git
 Set-Location VelaMiniCompiler
 dotnet build Vela.slnx -c Release
 $vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
@@ -26,7 +26,7 @@ En Bash puedes guardar la ruta con `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/
 
 ## Construir una reserva de inventario
 
-El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.6.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
+El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
 
 ### 1. Declarar el paquete
 

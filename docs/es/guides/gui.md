@@ -5,6 +5,8 @@ description: "Crea formularios, paneles, árboles, diálogos y temporizadores co
 
 # Interfaz de escritorio
 
+[Ejecuta los programas de controles y ventanas](../examples/desktop).
+
 Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
 
 La importación `vela.core.gui` enlaza `Vela.Ui.Runtime`. El adaptador usa Avalonia y el programa Vela trabaja con identificadores opacos `GuiForm` y `GuiControl`.

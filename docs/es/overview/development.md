@@ -15,7 +15,7 @@ dotnet $vela workspace test examples/packages
 pwsh -NoProfile -File eng/tests/development.ps1
 ~~~
 
-Espera cinco pruebas de los proyectos, diez pruebas de integración, una medición de compilación, una ejecución con métricas y un módulo LLVM. La primera compilación restaura paquetes NuGet. La [prueba de PostgreSQL](./support#transactions) usa una conexión independiente. Las comprobaciones nativas y de WebAssembly también requieren Clang.
+Espera cinco pruebas de los proyectos, las pruebas de integración, una medición de compilación, una ejecución con métricas y un módulo LLVM. La primera compilación restaura paquetes NuGet. La [prueba de PostgreSQL](./support#transactions) usa una conexión independiente. Las comprobaciones nativas y de WebAssembly también requieren Clang.
 
 ## Visibilidad, editor y compilación incremental {#projects}
 
@@ -53,7 +53,7 @@ Asocia cada migración a su inversa. `migrate` omite `*.down.sql`. En SQLite, Po
 
 DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza alias, etiquetas, claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres.
 
-<<< @/_archive/v0.6.0/analytics.vela
+<<< @/../examples/integration/analytics.vela
 
 ## Fechas, identificadores y entrada acotada {#language}
 

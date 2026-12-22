@@ -8,15 +8,15 @@ description: "Consulta los comandos, opciones, códigos de salida, registros y h
 Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
 
 ~~~text
-vela new app|kernel|realtime <name>
+vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
 Consulta las [novedades de 0.7.0](/es/overview/next#build) para probar el compilador local. Usa los ejemplos de la etiqueta `v0.7.0`.
 
-Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#metrics).
+Para medir los resultados, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#metrics).
 
-Comandos de la copia en desarrollo. Consulta [préstamos y destinos](/es/overview/next#loans) y [compatibilidad](/es/language/specification#wire) antes de distribuir una biblioteca.
+Consulta [préstamos y destinos](/es/overview/next#loans) y [compatibilidad](/es/language/specification#wire) antes de distribuir una biblioteca.
 
 ~~~text
 vela ir file.vela --target hir|mir
@@ -38,8 +38,8 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.6.0
-El [panorama general](/es/overview/) distingue los comandos publicados de los nuevos. La versión 0.6.0 incluye `vela doctor`, `vela workspace <check|test|build> [directorio]`, `vela test --watch` y `vela publish` con las opciones de `build`. Consulta las [pruebas reproducibles](/es/overview/support).
+::: info Vela 0.7.0
+Usa `vela doctor` para verificar el runtime. Ejecuta `vela workspace check examples/packages` y `vela workspace test examples/packages` desde la [copia de los ejemplos](../examples/#setup). Consulta la [secuencia de comandos probada](../examples/project-tools#checks).
 :::
 
 ```text
@@ -71,7 +71,7 @@ Las opciones comunes permiten configurar el color con `--color auto|always|never
 
 `run` y `build` guardan un espacio de trabajo por programa y destino en la carpeta temporal `vela`. Si el código generado, el proyecto, `global.json`, el runtime vinculado y los artefactos permanecen iguales, se omite el SDK. `vela clean` borra la caché. `run` transmite la salida en directo, reenvía la entrada estándar y utiliza el directorio actual. Ctrl+C cancela el comando y sus procesos dependientes y devuelve 130.
 
-Vela 0.6.0 admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. En 0.7.0 el modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
+Vela 0.7.0 admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. En 0.7.0 el modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
 `--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. La CLI rechaza usos incompatibles al analizar los argumentos.
 

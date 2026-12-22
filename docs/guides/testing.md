@@ -5,6 +5,8 @@ description: "@test functions, filters, statement coverage, property-based tests
 
 # Testing and coverage
 
+[Test a workspace and measure coverage](../examples/project-tools#checks).
+
 Mark top-level functions with `@test` and run them with `vela test`. A test
 takes no parameters, returns `Void` (it may be `async fn`), and fails when an
 `assert` fails or a runtime error escapes.

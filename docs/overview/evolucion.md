@@ -7,7 +7,7 @@ description: "Changes since Vela 0.5.0, implementation limits and acceptance cri
 
 See the [0.7.0 walkthrough](./next) and [changes since 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.6.0...v0.7.0). The numbered milestones are planning targets.
 
-## Changes available in development {#cambios-disponibles-en-el-codigo-de-desarrollo}
+## Features in Vela 0.7.0 {#cambios-disponibles-en-el-codigo-de-desarrollo}
 
 The [development examples](./development) run from the checkout. ✅ indicates a repeatable check for that specific case. 🟡 identifies a current limit. ⬜ marks a remaining acceptance criterion.
 

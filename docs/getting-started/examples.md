@@ -1,40 +1,55 @@
 ---
-title: Examples
-description: Representative programs in the repository.
+title: First projects with Vela
+description: Run a console test, start an API and select one of eight templates.
 ---
 
-# Examples
+# First projects with Vela
 
-Run any single-file example:
+These two exercises use the [installed 0.7.0 distribution](./install). Open an empty directory. For multi-file projects with migrations, native clients and automated checks, use [the complete example collection](../examples/).
 
-```powershell
-vela run examples/api-rest.vela
-```
+## Test a console application {#console}
 
-| Example | Topic |
-| --- | --- |
-| `void-functions.vela` | Console + Void helpers |
-| `ui-studio.vela` | GUI layouts, menus, lists |
-| `ui-rich-controls.vela` | Slider, textarea, numeric, radio |
-| `api-rest.vela` | REST loopback server |
-| `collections-advanced.vela` | Ordered/multivalue/LRU maps, Trie, UnionFind |
-| `dependency-injection.vela` | Microsoft DI-style composition root and scopes |
-| `api-swagger.vela` | Self-checking Swagger/OpenAPI API |
-| `ui-workspace.vela` | Tabs, panels, TreeView, and timer workspace |
-| `api-graphql.vela` | GraphQL over HTTP |
-| `api-grpc.vela` | Unary gRPC map + client |
-| `packages/vela-cli-app` | `vela.std.cli` |
-| `packages/vela-http-app` | Legacy plaintext HTTP client package |
+~~~sh
+vela --version
+vela doctor
+vela new console Hello
+vela check Hello
+vela test Hello
+vela run Hello
+~~~
 
-Prefer guided walkthroughs with expected output? The
-[examples section](/examples/) orders complete programs from simple to
-complex: control flow, records and `match`, JSON files, parameterized SQLite,
-an authorized REST route, structured concurrency, packages, native interop,
-and a debug session.
+Expect one passing test and `Hello, Vela!`. Open `Hello/src/main.vela`. In `main` change only the argument of `greet` to `"Ada"`. Run the last two commands again. The test stays green and the output changes to `Hello, Ada!`.
 
-For GUI CI or headless smoke tests:
+## Send the first HTTP request {#api}
 
-```powershell
-$env:VELA_UI_HEADLESS = '1'
-vela run examples/ui-rich-controls.vela
-```
+~~~sh
+vela new api Orders
+vela run Orders
+~~~
+
+Keep the terminal open. Visit [Swagger](http://127.0.0.1:8080/swagger) or run these commands in a second PowerShell session.
+
+~~~powershell
+$url = 'http://127.0.0.1:8080'
+(Invoke-RestMethod "$url/health").ok
+$body = @{ item = 'book'; quantity = 2 } | ConvertTo-Json
+$order = Invoke-RestMethod "$url/echo" -Method Post -ContentType 'application/json' -Body $body
+$order.quantity
+~~~
+
+Expect `True` and `2`. Press Ctrl+C in the first terminal. This starter echoes the request and includes no automated tests. For persistence, tests, DI and typed errors, continue with the [Tasks API on port 8081](../overview/tareas).
+
+## Choose a template {#templates}
+
+| Create | First check | Complete guide |
+| --- | --- | --- |
+| `vela new console Hello` | `vela test Hello` | [Language basics](../examples/language-lab) |
+| `vela new api Orders` | `vela run Orders` | [HTTP services](../examples/network-services) |
+| `vela new library MathKit` | `vela build MathKit` | [C client](../examples/native-library) |
+| `vela new package Labels` | `vela test Labels` | [Source libraries](../examples/project-tools#packages) |
+| `vela new gui Editor` | `vela run Editor` | [Desktop windows](../examples/desktop) |
+| `vela new app Stock` | `vela build Stock --target web` | [Desktop, web and Android](../overview/platforms#app) |
+| `vela new kernel Terminal` | `vela build Terminal --target kernel-x86` | [Experimental kernel](../overview/platforms#kernel) |
+| `vela new realtime Filter` | `vela build Filter --target realtime-avr` | [Simulated controller](../overview/platforms#time) |
+
+Each row is independent. Skip creation for names you already used. Check [platform prerequisites](../overview/platforms) before the web, kernel and device builds.

@@ -8,7 +8,7 @@ lang: es-MX
 
 Consulta la [guía de 0.7.0](./next) y los [cambios desde 0.6.0](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.6.0...v0.7.0). Los números de bloque son objetivos de planificación.
 
-## Cambios disponibles en el código de desarrollo
+## Funcionalidades de Vela 0.7.0 {#cambios-disponibles-en-el-codigo-de-desarrollo}
 
 Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. ✅ indica una prueba reproducible para ese caso concreto. 🟡 identifica un límite del soporte actual. ⬜ marca el criterio que aún debe cumplirse para cerrar el bloque.
 

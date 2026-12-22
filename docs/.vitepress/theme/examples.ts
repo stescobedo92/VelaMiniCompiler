@@ -1,0 +1,45 @@
+export const topics = {
+  language: ['Language', 'Lenguaje'],
+  cli: ['CLI and packages', 'CLI y paquetes'],
+  services: ['APIs and networking', 'API y redes'],
+  data: ['Data and databases', 'Datos y bases de datos'],
+  apps: ['Applications', 'Aplicaciones'],
+  native: ['Interop and systems', 'Interoperabilidad y sistemas'],
+} as const;
+
+type Guide = [topic: keyof typeof topics, route: string, en: string, es: string, keywords: string];
+
+// Routes are relative to a locale. The site build checks both targets, including fragments.
+export const examples: Guide[] = [
+  ['services', 'overview/tareas', 'Build a Tasks REST API', 'Crear una API REST de tareas', 'Swagger · DI · SQLite · JSON · CRUD'],
+  ['apps', 'overview/platforms#app', 'Ship one inventory app to three platforms', 'Publicar un inventario en tres plataformas', 'Desktop · WebAssembly · Android'],
+  ['cli', 'overview/modulos', 'Reserve stock across modules', 'Reservar existencias entre módulos', 'CLI · workspace · public · internal · private'],
+  ['language', 'examples/language-lab', 'From functions to interfaces', 'De funciones a interfaces', 'match · Option · Result · lambda · async'],
+  ['language', 'examples/language-lab#types', 'Model prices and validate inputs', 'Modelar precios y validar entradas', 'record · class · assert · @test'],
+  ['language', 'examples/collection-types', 'Choose collections by behavior', 'Elegir colecciones según su comportamiento', 'HashMap · Vector · Queue · Trie · LruCache'],
+  ['language', 'examples/concurrent-pipeline', 'Coordinate concurrent workers', 'Coordinar tareas concurrentes', 'Channel · Mutex · async · await'],
+  ['cli', 'examples/files-and-processes', 'Write reports and run a local program', 'Escribir informes y ejecutar un programa local', 'JSON · io · env · system.exec · defer'],
+  ['cli', 'examples/files-and-processes#message', 'Check a message and its encoding', 'Comprobar un mensaje y su codificación', 'UTF-8 · HMAC · Base64 · crypto'],
+  ['cli', 'examples/project-tools', 'Build a CLI with structured logs', 'Crear una CLI con registros estructurados', 'vela.std.cli · log · config · test'],
+  ['cli', 'examples/project-tools#packages', 'Consume a library and verify a registry', 'Usar una biblioteca y verificar un registro', 'vela.toml · vela.lock · TUF · package'],
+  ['cli', 'examples/project-tools#checks', 'Check, test and profile a project', 'Comprobar, probar y medir un proyecto', 'fmt · vet · test · coverage · bench · profile · doc'],
+  ['cli', 'examples/debug-session', 'Step through a stopped program', 'Recorrer un programa en pausa', 'vela-dap · DAP'],
+  ['services', 'examples/network-services', 'Start a server and call it in one program', 'Iniciar un servidor y llamarlo desde el programa', 'HTTP · REST · Swagger · OpenAPI'],
+  ['services', 'examples/network-services#rpc', 'Compare two request protocols', 'Comparar dos protocolos de petición', 'GraphQL · gRPC · HTTP/2 · Protobuf'],
+  ['services', 'examples/network-services#tcp', 'Exchange bytes on loopback', 'Intercambiar bytes en la máquina local', 'TCP · vela.std.http'],
+  ['services', 'examples/http-pipeline', 'Test controllers and access rules', 'Probar controladores y reglas de acceso', 'JWT · CORS · TLS · WebSocket · middleware'],
+  ['services', 'examples/network-services#di', 'Dependency injection and service lifetimes', 'Inyección de dependencias y ámbitos de servicio', 'DI · singleton · scoped · transient'],
+  ['data', 'examples/data-formats', 'Read typed documents and nested records', 'Leer documentos tipados y registros anidados', 'JSON · YAML · Option · Map'],
+  ['data', 'examples/data-formats#streams', 'Validate text and process binary data', 'Validar texto y procesar datos binarios', 'UUID · Date · XML · Regex · SIMD · ByteStream'],
+  ['data', 'examples/sql-engines', 'Catch schema changes before writing', 'Detectar cambios de esquema antes de escribir', 'SQLite · SQL · @table · CRUD'],
+  ['data', 'examples/sql-engines#duckdb', 'Analyze thousands of rows in a local database', 'Analizar miles de filas en una base de datos local', 'DuckDB · Decimal · SQL'],
+  ['data', 'examples/sql-engines#postgres', 'Test database rollback and migration recovery', 'Probar la reversión de transacciones y la recuperación de migraciones', 'PostgreSQL · SQL · rollback'],
+  ['apps', 'examples/desktop', 'Build forms with events and tabs', 'Crear formularios con eventos y pestañas', 'Avalonia · GUI · TreeView · headless'],
+  ['apps', 'overview/platforms#web', 'Run the offline inventory in a browser', 'Ejecutar el inventario sin conexión', 'Wasm · WebAssembly · HTML · Node.js'],
+  ['apps', 'overview/platforms#android', 'Build and test an Android APK', 'Compilar y probar un APK de Android', 'Android · SDK · NDK · APK'],
+  ['apps', 'examples/native-targets#managed', 'Use a .NET package and publish for browsers', 'Usar un paquete .NET y publicar para el navegador', 'NuGet · Humanizer · browser-wasm · AOT'],
+  ['native', 'examples/native-targets', 'Call Vela from C and C++', 'Llamar a Vela desde C y C++', 'FFI · ABI · LLVM · WebAssembly · WASI'],
+  ['native', 'examples/native-targets#ownership', 'Follow a resource through the compiler', 'Seguir un recurso por el compilador', 'HIR · MIR · ownership · borrow · ByteStream'],
+  ['native', 'overview/platforms#kernel', 'Run a terminal in a guest kernel', 'Ejecutar una terminal en un kernel invitado', 'x86 · Multiboot · COM1 · PS/2 · QEMU'],
+  ['native', 'overview/platforms#time', 'Simulate a real-time controller', 'Simular un controlador de tiempo real', 'realtime · AVR · ATmega2560 · simavr'],
+];

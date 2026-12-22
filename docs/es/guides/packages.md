@@ -5,6 +5,8 @@ description: "Declara dependencias locales y de registro y verifica qué versió
 
 # Paquetes
 
+[Restaura una biblioteca desde un registro local](../examples/project-tools#packages).
+
 Las aplicaciones importan con `include` las dependencias de código fuente declaradas en `vela.toml`.
 
 ```toml

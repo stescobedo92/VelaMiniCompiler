@@ -5,9 +5,7 @@ description: "Usa SQLite o PostgreSQL, vincula parámetros y prueba las transacc
 
 # Bases de datos
 
-Consulta las [novedades de 0.7.0](/es/overview/next#data) para probar el compilador local. Usa los ejemplos de la etiqueta `v0.7.0`.
-
-Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#data).
+[Compara SQLite, PostgreSQL y DuckDB con programas completos](../examples/sql-engines).
 
 Cada base de datos se activa mediante un módulo opcional con su propio adaptador.
 
@@ -50,4 +48,4 @@ fn main() -> Void {
 
 Ambos adaptadores devuelven los resultados de consultas convencionales como texto JSON.
 
-En la rama de desarrollo, `db.query_one<T>` comprueba la conversión a un registro en ejecución y devuelve `None` cuando no hay filas. `db.begin`, `db.commit` y `db.rollback` operan sobre la conexión. Consulta las [pruebas de transacciones con ambos motores](/es/overview/support#transactions).
+En Vela 0.7.0, `db.query_one<T>` comprueba la conversión a un registro en ejecución y devuelve `None` cuando no hay filas. `db.begin`, `db.commit` y `db.rollback` operan sobre la conexión. Consulta las [pruebas de transacciones con ambos motores](/es/overview/support#transactions).

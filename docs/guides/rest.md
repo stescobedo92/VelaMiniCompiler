@@ -5,9 +5,9 @@ description: Host JSON HTTP APIs with vela.core.http.
 
 # REST APIs
 
-For the compiler on `master`, see the [development examples and their limits](/overview/development#web).
+[Try the local clients and servers](../examples/network-services).
 
-The following example uses the 0.5.0 text handler. The [development Tasks API](/overview/tareas) demonstrates `http.route`, `HttpRequest`, status codes, parameters, headers, typed JSON, dependency injection and persistence.
+The following example uses a text handler. The [Tasks API](/overview/tareas) demonstrates `http.route`, `HttpRequest`, status codes, parameters, headers, typed JSON, dependency injection and persistence.
 
 `vela.core.http` starts a Kestrel server and maps routes to Vela lambdas.
 Handlers return response body text (typically JSON).

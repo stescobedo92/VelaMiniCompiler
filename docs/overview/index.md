@@ -5,11 +5,11 @@ description: "What Vela can build, what ships in the current release, and how to
 
 # Overview
 
-Read the [Vela 0.7.0 guide](./next) and [application and firmware examples](./platforms).
+Find a [complete example by task](../examples/) or read the [Vela 0.7.0 guide](./next) and [application and firmware examples](./platforms).
 
 Vela compiles `.vela` files to C# and uses the .NET SDK to produce executables and libraries. The same language can drive a command-line tool, a desktop application or an HTTP service. Each application needs a different set of components at deployment.
 
-Run the [development examples](./development) for controllers, nested JSON, typed SQL, NuGet, Native AOT with SQLite and the LLVM and WebAssembly subset.
+Run the [integration examples](./development) for controllers, nested JSON, typed SQL, NuGet, Native AOT with SQLite and the LLVM and WebAssembly subset.
 
 With the local compiler, follow [a record from Vela to C and C++](./next#ffi), try [ownership checks on inventory](./next#loans) and compare [the same package on Native AOT and WebAssembly](./next#adapters). Each example lists prerequisites and a way to verify the result.
 
@@ -21,13 +21,17 @@ Install [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/t
 On Windows x64, the inventory CLI ran as a Native AOT executable and the HTTP API with SQLite ran both as a framework-dependent application and as a [native executable](./development#aot). Tests executed **100% of the statements in the routes and repository** of the API. The [coverage report and its limits](./produccion#como-interpretar-el-100) explain how to interpret that result.
 
 ## What you can build {#que-puedes-construir}
-| Application | Available in 0.6.0 | Check before deployment |
+| Application | Examples in 0.7.0 | Check before deployment |
 | --- | --- | --- |
 | CLI tools, batch jobs and utilities | [Files, JSON, collections and processes](/reference/core-modules), arguments and tests | File permissions, input limits and native publishing on each platform |
 | Internal services and REST APIs | [HTTP](/guides/rest), [Swagger](/guides/swagger), [dependency injection](/guides/dependency-injection), GraphQL and gRPC | .NET runtime, authentication, transport security, limits, logs and load |
 | Data applications | [SQLite, PostgreSQL and DuckDB](/guides/data), SQL parameters and migrations | Locking, pooling, transactions, recovery and schema compatibility |
 | Desktop applications | [Windows, forms, events and controls](/guides/gui) | Graphics support, accessibility and distribution on each platform |
 | Native integrations | [Shared libraries and C ABI](/guides/native-interop) | Supported types, resource ownership and tests with the actual consumer |
+| Data formats and binary I/O | [Typed YAML, nested JSON, XML, streams and SIMD](../examples/data-formats) | Limits on structure, depth, size and invalid encodings |
+| Browser applications | [Stockroom offline](./platforms#web), [portable and managed Wasm](../examples/native-targets#portable) | Different entry points, browser dependencies and download sizes |
+| Android applications | [Stockroom APK](./platforms#android) | Tested on an API 35 x86-64 emulator. ARM64 was cross-compiled only. Use your own signing key for distribution. |
+| Experimental systems | [Multiboot terminal](./platforms#kernel) and [periodic filters](./platforms#time) | QEMU and simavr. Hardware deadlines, general operating systems and host drivers are outside this scope. |
 
 For a first project, choose a CLI with bounded input or an internal service. Before exposing an endpoint, use the [production checklist](./produccion). Vela 0.7.0 includes [desktop, WebAssembly and Android apps, an x86 kernel and ATmega2560 firmware](./platforms). Simulator tests cover the listed configurations. Physical timing remains unverified.
 

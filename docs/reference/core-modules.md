@@ -5,25 +5,31 @@ description: Opt-in vela.core.* surfaces and the runtime adapter each import pul
 
 # Core modules
 
-For the compiler on `master`, see the [development examples and their limits](/overview/development#language).
+Choose an import and follow its link to a complete program. The command examples assume [Vela 0.7.0](../examples/#setup).
 
-| Module | Purpose |
+| Import | Runnable example |
 | --- | --- |
-| `vela.core` | Built-in language operations and the small default runtime |
-| `vela.core.console` | stdout/stderr writes and color support |
-| `vela.core.io` / `env` / `system` | Files, environment, bounded process execution |
-| `vela.core.json` / `text` / `encoding` / `crypto` | Data conversion, hashing, constant-time comparison, random hex |
-| `vela.core.math` / `time` / `random` | Numeric, clock, and random helpers |
-| `vela.core.tcp` | Bounded plaintext TCP |
-| `vela.core.gui` | Avalonia desktop forms, controls, containers, tabs, trees, dialogs, clipboard, timers, dispatch |
-| `vela.core.http` | Kestrel REST hosting, TLS-capable detailed/streaming client, Swagger UI and OpenAPI |
-| `vela.core.graphql` | GraphQL schemas mounted on the HTTP host |
-| `vela.core.grpc` | Unary gRPC hosting and clients |
-| `vela.core.di` | Microsoft DI-style service collection/provider, constructor injection, scopes, keyed services |
-| `vela.core.sqlite` / `postgres` | Databases, parameterized commands, directory migrations |
-| `vela.concurrent` | Cancellation, mutexes, reader/writer locks, `sleep_async`, and task groups; use `Channel<T>` for typed queues |
+| `vela.core`, `vela.core.console` | [Read output and exit codes](../examples/language-lab#control) |
+| `vela.core.text`, `vela.core.math`, `vela.core.encoding`, `vela.core.env`, `vela.core.time`, `vela.core.random` | [Transform text, read environment settings and time work](../examples/files-and-processes#message) |
+| `vela.core.crypto` | [Verify a message with HMAC](../examples/files-and-processes#message) |
+| `vela.core.io`, `vela.core.system` | [Write a report and capture a child process](../examples/files-and-processes#process) |
+| `vela.core.json`, `vela.core.yaml` | [Deserialize nested records and collections](../examples/data-formats) |
+| `vela.core.date`, `vela.core.uuid` | [Check leap years and round-trip identifiers](../examples/data-formats#streams) |
+| `vela.core.bytes`, `vela.core.stream`, `vela.core.simd` | [Read binary data and compute a dot product](../examples/data-formats#streams) |
+| `vela.core.xml`, `vela.core.regex` | [Extract fields and handle a failed pattern](../examples/data-formats#streams) |
+| `vela.core.ownership` | [Transfer a resource and borrow it for a limited scope](../examples/native-targets#ownership) |
+| `vela.core.nuget` | [Call a static .NET method with a pinned dependency](../examples/native-targets#managed) |
+| `vela.core.tcp` | [Send and receive a local echo](../examples/network-services#tcp) |
+| `vela.core.http` | [Test REST routes, Swagger, controllers and middleware](../examples/http-pipeline) |
+| `vela.core.graphql`, `vela.core.grpc` | [Execute a query and call a unary RPC](../examples/network-services#rpc) |
+| `vela.core.di` | [Compare singleton, scoped, transient and keyed services](../examples/network-services#di) |
+| `vela.core.sqlite` | [Detect schema drift before writing](../examples/sql-engines#sqlite) |
+| `vela.core.duckdb` | [Analyze a batch in memory](../examples/sql-engines#duckdb) |
+| `vela.core.postgres` | [Commit, roll back and replay a migration](../examples/sql-engines#postgres) |
+| `vela.core.gui` | [Compose desktop windows, tabs and event handlers](../examples/desktop) |
+| `vela.concurrent` | [Coordinate tasks with a channel, cancellation and a mutex](../examples/concurrent-pipeline) |
 
-Importing `gui`, `http`/`graphql`, `grpc`, `sqlite`, or `postgres` pulls the matching adapter project into the generated `.csproj`. `vela.core.di` lives in the base Vela runtime and uses compiler-generated typed factories—no reflection-based activation or extra adapter project.
+The installer includes seven adapter projects beside the base runtime. GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.
 
 ## HTTP and Swagger essentials
 

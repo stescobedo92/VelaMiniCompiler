@@ -5,7 +5,14 @@ description: Put vela on your PATH from source or a GitHub release.
 
 # Install Vela
 
-With the development compiler, run `vela doctor` to check the SDK, signed catalog and adapters. [Verify the global installation](/overview/support#global).
+Run `vela doctor` to check the SDK, signed catalog and adapters. [Verify the global installation](/overview/support#global).
+
+Download [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0). Choose the installer or the full portable archive for your platform. Keep the runtime folders beside the compiler. Check the version before running the [example projects](../examples/#setup).
+
+~~~sh
+vela --version
+vela doctor
+~~~
 
 ## Local developer install (recommended while hacking)
 
@@ -29,7 +36,7 @@ vela --help
 
 ## Release installers
 
-Tag releases (`v0.3.0`, …) publish platform artifacts from GitHub Actions:
+Tag releases publish platform artifacts from GitHub Actions:
 
 | Platform | Packages |
 | --- | --- |
@@ -37,8 +44,7 @@ Tag releases (`v0.3.0`, …) publish platform artifacts from GitHub Actions:
 | macOS | `.pkg`, `.dmg`, portable `.tar.gz` |
 | Linux | `.deb`, `.rpm`, portable `.tar.gz` |
 
-Installers stage `runtime/`, `ui-runtime/`, `http-runtime/`, and `grpc-runtime/`
-so generated programs can reference adapter projects outside the repo.
+The distribution includes `runtime/`, UI, HTTP, gRPC, SQLite, PostgreSQL, DuckDB and YAML adapters, the capability catalog and `global.json`.
 
 See [Installers & signing](/release/installers) for credentials and PATH layout.
 

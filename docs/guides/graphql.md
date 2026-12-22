@@ -5,6 +5,8 @@ description: Mount a minimal GraphQL schema on an HTTP server.
 
 # GraphQL
 
+[Run a complete local GraphQL query](../examples/network-services#rpc).
+
 Use `vela.core.graphql` with `vela.core.http`. The executor supports a tiny
 document subset such as `{ hello }` and `{ echo(text: "hi") }`.
 

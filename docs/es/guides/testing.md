@@ -5,6 +5,8 @@ description: "Define funciones de prueba, mide sentencias y reproduce casos gene
 
 # Pruebas y cobertura
 
+[Prueba un workspace y mide la cobertura](../examples/project-tools#checks).
+
 Marca funciones de nivel superior con `@test` y ejecuta `vela test`. Una prueba no recibe parámetros, devuelve `Void` y admite `async fn`. Falla si una aserción no se cumple o escapa un error de ejecución.
 
 ```vela
@@ -60,4 +62,4 @@ Fuera de un paquete utiliza archivos `*_test.vela` y pasa el directorio a `vela 
 vela test .\checks
 ```
 
-Este descubrimiento solo se aplica a directorios sin `vela.toml`. Los paquetes usan `@test`. En la rama de desarrollo se incluyen también los archivos de `tests/` del paquete raíz.
+Este descubrimiento solo se aplica a directorios sin `vela.toml`. Los paquetes usan `@test`. En Vela 0.7.0 se incluyen también los archivos de `tests/` del paquete raíz.

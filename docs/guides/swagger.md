@@ -5,7 +5,9 @@ description: Enable the offline Swagger UI, describe routes, use Bearer authoriz
 
 # OpenAPI and Swagger
 
-The [development example](/overview/support#swagger) includes record and array schemas, route and query parameters, and indented JSON in the live **Response** panel. See the [full Tasks API](/overview/tareas) for the handlers and tests.
+[Create and list tasks in the interactive Swagger UI](../overview/tareas).
+
+The [Tasks example](/overview/support#swagger) includes record and array schemas, route and query parameters, and indented JSON in the live **Response** panel. See the [full Tasks API](/overview/tareas) for the handlers and tests.
 
 `vela.core.http` can expose the developer experience ASP.NET developers expect from a Web API: start the application, open `/swagger`, inspect operations, and execute requests from the browser.
 

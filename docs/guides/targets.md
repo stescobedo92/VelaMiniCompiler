@@ -5,6 +5,8 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 
 # Targets and publishing
 
+[Compare Wasm, WASI and the managed browser runtime](../examples/native-targets#portable).
+
 See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
 
 See [Native AOT, NuGet and compressed sites](/overview/next#targets) in Vela 0.7.0.

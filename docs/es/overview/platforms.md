@@ -29,6 +29,7 @@ Invoke-VelaLocal targets
 Invoke-VelaLocal new app Stock
 Invoke-VelaLocal build Stock --target desktop
 Invoke-VelaLocal new kernel Terminal
+Invoke-VelaLocal build Terminal --target kernel-x86
 Invoke-VelaLocal new realtime Filter
 Invoke-VelaLocal build Filter --target realtime-avr
 ~~~
@@ -39,33 +40,17 @@ Puedes usar un archivo `.vela` o un paquete de aplicación sin dependencias de o
 
 El ejemplo de inventario está en `examples/platforms/stock.vela`. Un proyecto creado con `new app` usa `src/main.vela` y `src/main.app.json`.
 
-~~~json
-{
-  "id": "org.vela.stock",
-  "title": "Stockroom",
-  "fields": ["Units in stock", "Free spaces", "Value (USD)"],
-  "actions": ["Receive", "Dispatch", "Reset"]
-}
-~~~
+::: code-group
 
-~~~vela
-public fn initial() -> Int { return 12; }
+<<< @/../examples/platforms/stock.app.json [stock.app.json]
 
-public fn update(state: Int, action: Int) -> Int {
-    if action == 0 && state < 40 { return state + 1; }
-    if action == 1 && state > 0 { return state - 1; }
-    if action == 2 { return initial(); }
-    return state;
-}
+<<< @/../examples/platforms/stock.vela [stock.vela]
 
-public fn view(state: Int, field: Int) -> Int {
-    if field == 0 { return state; }
-    if field == 1 { return 40 - state; }
-    return state * 25;
-}
-~~~
+:::
 
 La plataforma proporciona `main`. Los índices de acciones y campos empiezan en cero y siguen el orden del manifiesto. El estado es un `Int`. Admite de uno a seis campos numéricos y de una a ocho acciones. Cada etiqueta ocupa una línea de hasta 36 unidades UTF-16. El identificador usa segmentos en minúsculas separados por puntos. La lógica compartida usa el [subconjunto portable](./next#targets). Mantén breves los controladores de eventos y valida las entradas porque un fallo aritmético puede detener la aplicación nativa.
+
+Elige uno o varios comandos de compilación tras revisar los requisitos de cada destino. Ejecuta las dos primeras asignaciones en la misma sesión.
 
 ~~~powershell
 $stock = 'examples/platforms/stock.vela'
@@ -116,18 +101,11 @@ Cada compilación genera y descarta una clave de prueba. Un cambio de firma impi
 Usa Clang con el backend i386 y `ld.lld`. Define `VELA_LLD` si está en otra carpeta. El código de arranque [Multiboot](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html) prepara la pila y envía eventos a Vela. El ejemplo `serial.vela` interpreta parte de los códigos de teclado del conjunto 1 y recuerda el modo de mayúsculas entre eventos.
 
 ~~~powershell
+$out = 'artifacts/platforms'
 Invoke-VelaLocal build examples/platforms/serial.vela --target kernel-x86 --output "$out/kernel-x86"
 ~~~
 
-~~~vela
-public record Effect { state: Int; serial: Int; screen: Int; }
-
-public fn handle(state: Int, device: Int, value: Int) -> Effect {
-    if device == 0 { return Effect(0, 62, 62); }
-    if device == 1 { return Effect(state, value, value); }
-    return Effect(state, -2, -1);
-}
-~~~
+<<< @/../examples/platforms/serial.vela
 
 | Evento o resultado | Significado |
 | --- | --- |
@@ -148,15 +126,14 @@ El kernel usa un solo espacio de direcciones y consulta los dispositivos de form
 
 Ambos perfiles usan un byte de estado, inicialmente cero, y un byte de entrada. La salida pasa a ser el estado siguiente.
 
-~~~vela
-public fn tick(state: Int, sample: Int) -> Int {
-    return (state + sample) >> 1;
-}
-~~~
+<<< @/../examples/platforms/filter.vela
+
+Con estado 0 y dos muestras consecutivas de 100, las salidas son 50 y 75. Una suma impar se redondea hacia abajo. El nuevo estado siempre es la última salida.
 
 El compilador analiza todas las llamadas y ambas ramas. Permite variables inmutables, condiciones, llamadas directas y parte de las operaciones con `Int` y `Bool`. Rechaza recursión, bucles, variables mutables, aserciones, llamadas indirectas, operaciones incompatibles, posibles desbordamientos y salidas fuera de 0–255. El límite es de 512 nodos de sintaxis tras expandir las llamadas y de 16 llamadas activas. El análisis conservador puede rechazar programas válidos. Los nodos miden trabajo en el modelo del compilador. La temporización del hardware se evalúa aparte.
 
 ~~~powershell
+$out = 'artifacts/platforms'
 $filter = 'examples/platforms/filter.vela'
 Invoke-VelaLocal build $filter --target realtime-x86 --output "$out/realtime-x86"
 Invoke-VelaLocal build $filter --target realtime-avr --output "$out/realtime-avr"

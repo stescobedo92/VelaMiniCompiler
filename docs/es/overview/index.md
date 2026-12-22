@@ -6,11 +6,11 @@ lang: es-MX
 
 # Panorama general
 
-Consulta la [guía de Vela 0.7.0](./next) y los [destinos de aplicaciones y firmware](./platforms).
+Busca un [ejemplo completo por tarea](../examples/) o consulta la [guía de Vela 0.7.0](./next) y los [destinos de aplicaciones y firmware](./platforms).
 
 Vela compila archivos `.vela` a C# y usa el SDK de .NET para producir el ejecutable o la biblioteca. Puedes construir una herramienta de consola, una aplicación de escritorio y un servicio HTTP con el mismo lenguaje. El tipo de aplicación determina qué componentes debes distribuir.
 
-Consulta los [ejemplos de desarrollo](./development) para probar controladores, JSON anidado, SQL tipado, paquetes NuGet, Native AOT con SQLite y el subconjunto LLVM y WebAssembly.
+Consulta los [ejemplos de integración](./development) para probar controladores, JSON anidado, SQL tipado, paquetes NuGet, Native AOT con SQLite y el subconjunto LLVM y WebAssembly.
 
 En el compilador local puedes seguir el recorrido de un [registro desde Vela hasta C y C++](./next#ffi), probar la [propiedad de un inventario](./next#loans) y comparar [el mismo paquete en Native AOT y WebAssembly](./next#adapters). Cada ejemplo indica los requisitos y cómo verificar el resultado.
 
@@ -24,13 +24,17 @@ En Windows x64 se verificaron dos entregas distintas, una CLI de inventario comp
 
 ## Qué puedes construir
 
-| Aplicación | Capacidades disponibles en 0.6.0 | Qué evaluar al desplegar |
+| Aplicación | Ejemplos de 0.7.0 | Qué evaluar al desplegar |
 | --- | --- | --- |
 | CLI, procesos por lotes y utilidades | [Archivos, JSON, colecciones y procesos](/es/reference/core-modules), argumentos y pruebas | Permisos de archivos, límites de entrada y publicación nativa por plataforma |
 | Servicios internos y API REST | [HTTP](/es/guides/rest), [Swagger](/es/guides/swagger), [inyección de dependencias](/es/guides/dependency-injection), GraphQL y gRPC | Runtime de .NET, autenticación, transporte, límites, registros y carga |
 | Aplicaciones con persistencia | [SQLite, PostgreSQL y DuckDB](/es/guides/data), parámetros SQL y migraciones | Bloqueos, pool, transacciones, recuperación y compatibilidad de esquema |
 | Aplicaciones de escritorio | [Ventanas, formularios, eventos y controles](/es/guides/gui) | Compatibilidad del sistema gráfico, accesibilidad y distribución por plataforma |
 | Integraciones nativas | [Bibliotecas compartidas y ABI C](/es/guides/native-interop) | Tipos admitidos, propiedad de recursos y prueba contra el consumidor real |
+| Formatos y E/S binaria | [YAML tipado, JSON anidado, XML, flujos y SIMD](../examples/data-formats) | Límites de estructura, profundidad, tamaño y codificaciones inválidas |
+| Aplicaciones de navegador | [Inventario sin conexión](./platforms#web), [Wasm portable y administrado](../examples/native-targets#portable) | Diferencias de arranque, dependencias del navegador y tamaño de descarga |
+| Aplicaciones Android | [APK de inventario](./platforms#android) | Probado en emulador x86-64 API 35. ARM64 solo se compiló de forma cruzada. Usa tu propia clave para distribuir. |
+| Sistemas experimentales | [Terminal Multiboot](./platforms#kernel) y [filtros periódicos](./platforms#time) | QEMU y simavr. Quedan fuera los plazos de hardware, los sistemas operativos generales y los drivers del anfitrión. |
 
 **Para elegir un primer proyecto**, empieza por una CLI con entradas acotadas o un servicio de uso interno. Para un servicio público, aplica la [guía de producción](./produccion). Vela 0.7.0 incluye [aplicaciones de escritorio, WebAssembly y Android, un kernel x86 y firmware para ATmega2560](./platforms). Las pruebas con simuladores cubren configuraciones concretas. La temporización física sigue pendiente de verificación.
 

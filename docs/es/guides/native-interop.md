@@ -5,9 +5,9 @@ description: "Genera bibliotecas compartidas con manifiesto JSON y cabeceras C11
 
 # Interoperabilidad nativa (FFI/ABI)
 
-La copia en desarrollo añade [callbacks persistentes y registros de retorno anidados](/es/overview/next#ffi). Consulta [la disposición binaria y las reglas de propiedad](/es/language/specification#wire) antes de preparar el cliente.
+[Compila los clientes C y C++ y comprueba sus resultados](../examples/native-targets).
 
-Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#portable).
+Vela 0.7.0 admite [callbacks persistentes y registros de retorno anidados](/es/overview/next#ffi). Consulta [la disposición binaria y las reglas de propiedad](/es/language/specification#wire) antes de preparar el cliente.
 
 Los paquetes `library` exportan funciones `public ffi fn` mediante una ABI versionada. `VelaAbiHeaderWriter` genera cabeceras C11 que acompañan a la biblioteca y al manifiesto.
 

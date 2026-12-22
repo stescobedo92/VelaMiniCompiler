@@ -5,6 +5,8 @@ description: Avalonia-backed vela.core.gui forms, layout containers, tabs, trees
 
 # Desktop GUI
 
+[Run the desktop controls and workspace programs](../examples/desktop).
+
 See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
 
 Importing `vela.core.gui` links `Vela.Ui.Runtime` into the generated project. The runtime uses Avalonia, while Vela code works with opaque `GuiForm` and `GuiControl` handles.

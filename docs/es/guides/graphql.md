@@ -5,6 +5,8 @@ description: "Monta un esquema en un servidor HTTP."
 
 # GraphQL
 
+[Ejecuta una consulta GraphQL local completa](../examples/network-services#rpc).
+
 Combina `vela.core.graphql` con `vela.core.http`. El ejecutor admite un subconjunto reducido de consultas, entre ellas `{ hello }` y `{ echo(text: "hi") }`.
 
 ```vela

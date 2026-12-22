@@ -29,6 +29,7 @@ Invoke-VelaLocal targets
 Invoke-VelaLocal new app Stock
 Invoke-VelaLocal build Stock --target desktop
 Invoke-VelaLocal new kernel Terminal
+Invoke-VelaLocal build Terminal --target kernel-x86
 Invoke-VelaLocal new realtime Filter
 Invoke-VelaLocal build Filter --target realtime-avr
 ~~~
@@ -39,33 +40,17 @@ Use a single `.vela` file or an application package without package or NuGet dep
 
 The Stockroom example is in `examples/platforms/stock.vela`. A package created by `new app` uses `src/main.vela` and `src/main.app.json`.
 
-~~~json
-{
-  "id": "org.vela.stock",
-  "title": "Stockroom",
-  "fields": ["Units in stock", "Free spaces", "Value (USD)"],
-  "actions": ["Receive", "Dispatch", "Reset"]
-}
-~~~
+::: code-group
 
-~~~vela
-public fn initial() -> Int { return 12; }
+<<< @/../examples/platforms/stock.app.json [stock.app.json]
 
-public fn update(state: Int, action: Int) -> Int {
-    if action == 0 && state < 40 { return state + 1; }
-    if action == 1 && state > 0 { return state - 1; }
-    if action == 2 { return initial(); }
-    return state;
-}
+<<< @/../examples/platforms/stock.vela [stock.vela]
 
-public fn view(state: Int, field: Int) -> Int {
-    if field == 0 { return state; }
-    if field == 1 { return 40 - state; }
-    return state * 25;
-}
-~~~
+:::
 
 The host supplies `main`. Action and field indices start at zero and follow manifest order. State is one `Int`. Use one to six numeric fields and one to eight actions. Each label is a single line of up to 36 UTF-16 units. The app ID uses lowercase dotted identifiers. The shared code uses the [portable subset](./next#targets). Keep the handlers short and check inputs because a failed arithmetic check can stop a native app.
+
+Choose one or more build commands below after checking the requirements for that target. Run the first two assignments in the same session.
 
 ~~~powershell
 $stock = 'examples/platforms/stock.vela'
@@ -116,18 +101,11 @@ Each build uses a new local test key and discards it. A different signature prev
 Use Clang with the i386 backend and `ld.lld`. Set `VELA_LLD` if it lives outside Clang's directory. The [Multiboot](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html) host sets up the stack and dispatches events to Vela. The example `serial.vela` decodes a subset of translated set 1 key codes and remembers a case toggle between events.
 
 ~~~powershell
+$out = 'artifacts/platforms'
 Invoke-VelaLocal build examples/platforms/serial.vela --target kernel-x86 --output "$out/kernel-x86"
 ~~~
 
-~~~vela
-public record Effect { state: Int; serial: Int; screen: Int; }
-
-public fn handle(state: Int, device: Int, value: Int) -> Effect {
-    if device == 0 { return Effect(0, 62, 62); }
-    if device == 1 { return Effect(state, value, value); }
-    return Effect(state, -2, -1);
-}
-~~~
+<<< @/../examples/platforms/serial.vela
 
 | Event or result | Meaning |
 | --- | --- |
@@ -148,15 +126,14 @@ This is a single-address-space, polling kernel. It has no process isolation, sto
 
 Both profiles use a byte state, initially zero, and a byte input. The output becomes the next state.
 
-~~~vela
-public fn tick(state: Int, sample: Int) -> Int {
-    return (state + sample) >> 1;
-}
-~~~
+<<< @/../examples/platforms/filter.vela
+
+With state 0 and two consecutive samples of 100, the outputs are 50 and 75. An odd sum rounds down. The next state always equals the latest output.
 
 The compiler checks all calls and both branches. It permits immutable bindings, conditions, direct calls and a subset of `Int` and `Bool` operations. It rejects recursion, loops, mutable locals, assertions, indirect calls, unsupported operations, possible integer overflow and outputs outside 0–255. The budget is 512 expanded syntax nodes and 16 active calls. The conservative analysis may reject valid programs. Node counts describe work in the compiler's model. Hardware timing is evaluated separately.
 
 ~~~powershell
+$out = 'artifacts/platforms'
 $filter = 'examples/platforms/filter.vela'
 Invoke-VelaLocal build $filter --target realtime-x86 --output "$out/realtime-x86"
 Invoke-VelaLocal build $filter --target realtime-avr --output "$out/realtime-avr"

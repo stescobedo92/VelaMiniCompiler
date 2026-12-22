@@ -5,10 +5,10 @@ description: "Build and test an HTTP API with typed JSON, dependency injection, 
 
 # A complete Tasks REST API
 
-This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
+This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
 
-::: info Use Vela 0.6.0
-Follow [Set up the CLI](./modulos#preparar-la-cli) to define `$vela`. Start in the repository root. For the Vela 0.5.0 HTTP API, see the [REST](/guides/rest) and [Swagger](/guides/swagger) guides.
+::: info Vela 0.7.0
+Start in the [0.7.0 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
 :::
 
 ## Run locally {#ejecutar-en-local}
@@ -83,6 +83,8 @@ Expect `400`. For creation, the error body is `{"error":"titulo_invalido"}`. Ove
 `json.deserialize<T>` returns `Option<T>`. It requires the record's fields and rejects malformed JSON, nulls, incompatible types, unknown properties and duplicate keys. `@required` also rejects empty or whitespace-only text. `@max_length(120)` counts UTF-16 code units before trimming. `json.serialize` uses the declared field names.
 
 The compiler generates System.Text.Json metadata for non-generic records and nested lists. The repository binds typed parameters and returns `List<Tarea>` from `db.query_many<Tarea>`. The route calls `json.serialize` and declares the same type in OpenAPI. See the [nested record example](./development#data).
+
+<<< @/../examples/packages/tasks-api/vela.toml
 
 <<< @/../examples/packages/tasks-api/src/domain/models.vela
 
