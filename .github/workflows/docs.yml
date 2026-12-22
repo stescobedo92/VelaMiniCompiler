@@ -7,10 +7,8 @@ on:
       - feat/vela-0.5-features
     paths:
       - 'docs/**'
-      - 'examples/integration/**'
-      - 'examples/packages/stock/**'
-      - 'examples/packages/tasks-api/**'
-      - 'examples/packages/vela.workspace.json'
+      - 'examples/**'
+      - 'src/Vela.Grpc.Runtime/Protos/vela_rpc.proto'
       - 'VERSION'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
