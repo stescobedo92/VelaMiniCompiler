@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -346,7 +347,7 @@ public static partial class VelaGuiComponents
             return form.HeadlessClipboard;
         }
 
-        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () => await form.Native.Clipboard.GetTextAsync().ConfigureAwait(true) ?? string.Empty));
+        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () => await form.Native.Clipboard.TryGetTextAsync().ConfigureAwait(true) ?? string.Empty));
     }
 
     /// <summary>Runs work synchronously on the UI thread.</summary>
