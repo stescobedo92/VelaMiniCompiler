@@ -1,0 +1,146 @@
+namespace Vela.Registry.Server;
+
+/// <summary>Creates and upgrades the schema; <c>PRAGMA user_version</c> holds the number of applied steps.</summary>
+internal static class RegistrySchema
+{
+    // Times are Unix milliseconds; days and hours are whole days and hours. Append new steps, never edit applied ones.
+    private static readonly string[] Steps =
+    [
+        """
+        CREATE TABLE users(
+            id INTEGER PRIMARY KEY,
+            handle TEXT NOT NULL UNIQUE,
+            email TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            display_name TEXT, bio TEXT, website TEXT,
+            is_admin INTEGER NOT NULL DEFAULT 0,
+            totp_secret TEXT,
+            totp_enabled INTEGER NOT NULL DEFAULT 0,
+            totp_last_step INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL);
+        CREATE TABLE recovery_codes(
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            hash BLOB NOT NULL,
+            PRIMARY KEY(user_id, hash)) WITHOUT ROWID;
+        CREATE TABLE sessions(
+            hash BLOB PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE INDEX ix_sessions_user ON sessions(user_id);
+        CREATE INDEX ix_sessions_expiry ON sessions(expires_at);
+        CREATE TABLE api_keys(
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            hash BLOB NOT NULL UNIQUE,
+            scopes TEXT NOT NULL,
+            pattern TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            last_used_at INTEGER) WITHOUT ROWID;
+        CREATE INDEX ix_api_keys_user ON api_keys(user_id);
+
+        CREATE TABLE packages(
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL DEFAULT '',
+            verified INTEGER NOT NULL DEFAULT 0,
+            downloads INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            stable_id INTEGER,   -- highest listed stable version
+            latest_id INTEGER,   -- highest listed version, prereleases included
+            display_id INTEGER); -- stable_id, else latest_id, else the highest unlisted version
+        CREATE INDEX ix_stable_downloads ON packages(downloads DESC, name) WHERE stable_id IS NOT NULL;
+        CREATE INDEX ix_stable_updated ON packages(updated_at DESC, name) WHERE stable_id IS NOT NULL;
+        CREATE INDEX ix_stable_created ON packages(created_at DESC, name) WHERE stable_id IS NOT NULL;
+        CREATE INDEX ix_latest_downloads ON packages(downloads DESC, name) WHERE latest_id IS NOT NULL;
+        CREATE INDEX ix_latest_updated ON packages(updated_at DESC, name) WHERE latest_id IS NOT NULL;
+        CREATE INDEX ix_latest_created ON packages(created_at DESC, name) WHERE latest_id IS NOT NULL;
+        CREATE TABLE versions(
+            id INTEGER PRIMARY KEY,
+            package_id INTEGER NOT NULL REFERENCES packages(id),
+            version TEXT NOT NULL COLLATE NOCASE,
+            prerelease INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            title TEXT, summary TEXT, description TEXT,
+            authors TEXT NOT NULL, license TEXT, tags TEXT NOT NULL, targets TEXT NOT NULL,
+            project_url TEXT, repository_url TEXT, release_notes TEXT,
+            has_icon INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            listed INTEGER NOT NULL DEFAULT 1,
+            deprecation_reason TEXT, deprecation_message TEXT, alternate_id TEXT,
+            downloads INTEGER NOT NULL DEFAULT 0,
+            published_at INTEGER NOT NULL,
+            published_by INTEGER NOT NULL REFERENCES users(id),
+            UNIQUE(package_id, version));
+        CREATE TABLE readmes(version_id INTEGER PRIMARY KEY REFERENCES versions(id), content TEXT NOT NULL);
+        CREATE TABLE dependencies(
+            version_id INTEGER NOT NULL REFERENCES versions(id),
+            name TEXT NOT NULL,
+            range TEXT NOT NULL,
+            PRIMARY KEY(version_id, name)) WITHOUT ROWID;
+        CREATE INDEX ix_dependencies_name ON dependencies(name, version_id);
+        CREATE TABLE owners(
+            package_id INTEGER NOT NULL REFERENCES packages(id),
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            PRIMARY KEY(package_id, user_id)) WITHOUT ROWID;
+        CREATE INDEX ix_owners_user ON owners(user_id, package_id);
+        CREATE TABLE invitations(
+            package_id INTEGER NOT NULL REFERENCES packages(id),
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            invited_by INTEGER NOT NULL REFERENCES users(id),
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY(user_id, package_id)) WITHOUT ROWID;
+        CREATE TABLE package_tags(
+            tag TEXT NOT NULL, package_id INTEGER NOT NULL REFERENCES packages(id), PRIMARY KEY(tag, package_id)) WITHOUT ROWID;
+        CREATE INDEX ix_package_tags_package ON package_tags(package_id);
+        CREATE TABLE package_targets(
+            target TEXT NOT NULL, package_id INTEGER NOT NULL REFERENCES packages(id), PRIMARY KEY(package_id, target)) WITHOUT ROWID;
+        CREATE TABLE prefixes(prefix TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id)) WITHOUT ROWID;
+        CREATE TABLE reports(
+            id INTEGER PRIMARY KEY,
+            package_id INTEGER NOT NULL REFERENCES packages(id),
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            reason TEXT NOT NULL,
+            message TEXT NOT NULL,
+            created_at INTEGER NOT NULL);
+        CREATE TABLE downloads_daily(
+            version_id INTEGER NOT NULL REFERENCES versions(id),
+            day INTEGER NOT NULL,
+            count INTEGER NOT NULL,
+            PRIMARY KEY(version_id, day)) WITHOUT ROWID;
+        CREATE TABLE downloads_hourly(hour INTEGER PRIMARY KEY, count INTEGER NOT NULL);
+        CREATE VIRTUAL TABLE package_search USING fts5(
+            name, title, tags, authors, owners, summary, description,
+            tokenize = "unicode61 remove_diacritics 2", prefix = '2 3');
+        CREATE VIRTUAL TABLE package_names USING fts5(name, tokenize = 'trigram');
+        CREATE TABLE tuf_targets(
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            version INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            key_id TEXT NOT NULL,
+            content BLOB NOT NULL);
+        """
+    ];
+
+    public static void Migrate(RegistrySession session)
+    {
+        session.Execute("BEGIN IMMEDIATE");
+        var applied = (int)session.Number("PRAGMA user_version");
+        if (applied > Steps.Length)
+        {
+            throw new InvalidOperationException("The registry database was written by a newer version of vela-registry.");
+        }
+
+        for (; applied < Steps.Length; applied++)
+        {
+            session.Execute(Steps[applied]);
+            session.Execute($"PRAGMA user_version = {applied + 1}");
+        }
+
+        session.Execute("COMMIT");
+    }
+}
