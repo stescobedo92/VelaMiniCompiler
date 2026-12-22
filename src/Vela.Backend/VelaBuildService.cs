@@ -391,8 +391,45 @@ public sealed class VelaBuildService
         return process.ExitCode;
     }
 
-    /// <summary>Returns the directory that holds Vela's reusable build workspaces.</summary>
-    public static string CacheDirectory => Path.Combine(Path.GetTempPath(), "vela");
+    private static readonly Lazy<string> UserCacheDirectory = new(CreateCacheDirectory);
+
+    /// <summary>Returns the directory that holds Vela's reusable build workspaces. Only the current user can write to it.</summary>
+    public static string CacheDirectory => UserCacheDirectory.Value;
+
+    /// <summary>
+    /// Cached code is compiled and executed, so another account must not be able to provide it. The temporary directory
+    /// of Windows belongs to the user. On other systems it is usually shared, and the cache goes to the home directory.
+    /// </summary>
+    private static string CreateCacheDirectory()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return Path.Combine(Path.GetTempPath(), "vela");
+        }
+
+        const UnixFileMode onlyUser = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (home.Length != 0)
+        {
+            var directory = Path.Combine(home, ".vela", "build");
+            try
+            {
+                Directory.CreateDirectory(directory, onlyUser);
+
+                // An existing directory keeps its mode. Only its owner can change it, so this also rejects a foreign one.
+                File.SetUnixFileMode(directory, onlyUser);
+                return directory;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A read-only home, as in some containers, still allows builds without reuse.
+            }
+        }
+
+        var temporary = Directory.CreateTempSubdirectory("vela-build-").FullName;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDeleteDirectory(temporary);
+        return temporary;
+    }
 
     /// <summary>Returns the file that keeps the generated bodies of a package. Test builds contain more files and use their own.</summary>
     public static string GetDeclarationCachePath(string manifestPath, bool testMode) =>

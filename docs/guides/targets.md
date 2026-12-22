@@ -48,7 +48,7 @@ publishing surface.
 
 ## Incremental builds
 
-`run` and `build` keep per-program workspaces in the system temp directory.
+`run` and `build` keep per-program workspaces in the [build cache](/reference/cli).
 When the generated code, project file, `global.json`, linked runtime sources,
 and outputs are unchanged, the SDK is not invoked at all. `vela clean`
 deletes that cache, and `vela watch` turns the same incremental check into a

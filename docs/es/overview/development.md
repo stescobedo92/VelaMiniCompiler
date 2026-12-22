@@ -42,7 +42,7 @@ El compilador conserva el código generado de cada función y método. Un cuerpo
 | Un campo de `Item` | Las funciones y métodos que nombran `Item`, directamente o a través de otra firma o tipo |
 | Un `include` de un archivo | Todos los cuerpos de ese archivo |
 
-Los paquetes con al menos 128 K caracteres de código, dependencias incluidas, guardan además este resultado en la carpeta `vela/declarations` del directorio temporal del sistema. El siguiente `check`, `run`, `build` o `test` parte de ahí. El siguiente script crea un paquete con 6000 funciones y lo comprueba dos veces. La segunda debería tardar menos, y `bench` indica 6001 cuerpos reutilizados.
+Los paquetes con al menos 128 K caracteres de código, dependencias incluidas, guardan además este resultado en la [caché de compilación](../reference/cli). El siguiente `check`, `run`, `build` o `test` parte de ahí. El siguiente script crea un paquete con 6000 funciones y lo comprueba dos veces. La segunda debería tardar menos, y `bench` indica 6001 cuerpos reutilizados.
 
 ~~~powershell
 $app = New-Item -ItemType Directory large/src -Force

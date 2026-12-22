@@ -42,7 +42,7 @@ The compiler keeps the generated code of each function and method. A body is emi
 | A field of `Item` | Functions and methods that name `Item`, directly or through another signature or type |
 | An `include` in a file | Every body in that file |
 
-Packages with at least 128 K characters of source, dependencies included, also store this code in the `vela/declarations` folder of the system temp directory. The next `check`, `run`, `build` or `test` starts from it. The following script creates a package with 6,000 functions and checks it twice. The second time should be shorter, and `bench` reports 6,001 reused bodies.
+Packages with at least 128 K characters of source, dependencies included, also store this code in the [build cache](../reference/cli). The next `check`, `run`, `build` or `test` starts from it. The following script creates a package with 6,000 functions and checks it twice. The second time should be shorter, and `bench` reports 6,001 reused bodies.
 
 ~~~powershell
 $app = New-Item -ItemType Directory large/src -Force

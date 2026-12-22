@@ -36,6 +36,6 @@ La compilación Native AOT entre sistemas operativos se rechaza antes del enlace
 Instala la carga de trabajo experimental de .NET WebAssembly y configura `VELA_WASM_EXPERIMENTAL=1`. Este destino se ofrece para evaluación. Los destinos admitidos para publicación son los de escritorio y servidor.
 
 ## Compilaciones incrementales {#incremental-builds}
-`run` y `build` conservan espacios de trabajo por programa en el directorio temporal. Si el código generado, proyecto, `global.json`, fuentes de runtime y artefactos no cambiaron, se omite la invocación al SDK. `vela clean` elimina la caché y `vela watch` repite las comprobaciones al guardar.
+`run` y `build` conservan espacios de trabajo por programa en la [caché de compilación](/es/reference/cli). Si el código generado, proyecto, `global.json`, fuentes de runtime y artefactos no cambiaron, se omite la invocación al SDK. `vela clean` elimina la caché y `vela watch` repite las comprobaciones al guardar.
 
 Con un archivo individual, sin modo explícito y sin activar la carga experimental, `vela build archivo.vela --target wasm32` y `--target wasi` usan Clang. Consulta [los ejemplos portables](/es/overview/release-06#wasm) para distinguir esta ruta de la carga experimental de .NET. YAML también admite [publicación nativa](/es/overview/release-06#data).

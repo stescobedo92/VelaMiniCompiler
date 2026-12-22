@@ -11,6 +11,8 @@ Types and constants belong to their module. [Two modules can declare the same na
 
 The compiler [reuses the generated code of unchanged functions](../overview/development#body-cache) between commands in large packages.
 
+On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, which other accounts cannot write to. Delete the old folder after upgrading.
+
 ## 0.7.0
 
 Use `vela new app` for desktop, WebAssembly and Android applications. The experimental `kernel` and `realtime` templates create Multiboot guests and bounded controllers. Review [target requirements and limits](../overview/platforms).

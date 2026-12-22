@@ -229,6 +229,21 @@ public sealed class DeclarationCacheTests : IDisposable
             segment.Diagnostics.Select(error => (error.Code, error.Message, error.Span.Start - before.Length, error.Span.Length)));
     }
 
+    [Fact]
+    public void OnlyTheCurrentUserCanWriteToTheBuildCache()
+    {
+        var directory = VelaBuildService.CacheDirectory;
+        Assert.StartsWith(directory, VelaBuildService.GetDeclarationCachePath("vela.toml", testMode: false), StringComparison.Ordinal);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.StartsWith(Path.GetTempPath(), directory, StringComparison.OrdinalIgnoreCase);
+            return;
+        }
+
+        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), directory, StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+    }
+
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));
 
     /// <summary>One function per file, long enough to damage the stored code in several places.</summary>
