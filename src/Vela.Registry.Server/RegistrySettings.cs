@@ -5,6 +5,10 @@ namespace Vela.Registry.Server;
 /// <summary>Validated configuration; see <c>docs/registry-security.md</c> for the environment variables.</summary>
 internal sealed class RegistrySettings
 {
+    public const long DefaultMaxPackageBytes = 32L * 1024 * 1024;
+    public const long DefaultMaxExpandedBytes = 256L * 1024 * 1024;
+    public const int DefaultMaxArchiveEntries = 10_000;
+
     private RegistrySettings()
     {
     }
@@ -86,9 +90,9 @@ internal sealed class RegistrySettings
             AllowedOrigins = origins,
             TrustedProxies = Items(configuration, "TrustedProxies").Select(ParseNetwork).ToArray(),
             RequireHttps = !insecure,
-            MaxPackageBytes = Number(configuration, "MaxPackageBytes", 32L * 1024 * 1024, 256L * 1024 * 1024),
-            MaxExpandedBytes = Number(configuration, "MaxExpandedBytes", 256L * 1024 * 1024, 256L * 1024 * 1024),
-            MaxArchiveEntries = (int)Number(configuration, "MaxArchiveEntries", 10_000, 10_000),
+            MaxPackageBytes = Number(configuration, "MaxPackageBytes", DefaultMaxPackageBytes, 256L * 1024 * 1024),
+            MaxExpandedBytes = Number(configuration, "MaxExpandedBytes", DefaultMaxExpandedBytes, DefaultMaxExpandedBytes),
+            MaxArchiveEntries = (int)Number(configuration, "MaxArchiveEntries", DefaultMaxArchiveEntries, DefaultMaxArchiveEntries),
             MaxConcurrentUploads = (int)Number(configuration, "MaxConcurrentUploads", 4, 64),
             ReadRequestsPerMinute = (int)Number(configuration, "ReadRequestsPerMinute", 1200, 1_000_000),
             WriteRequestsPerMinute = (int)Number(configuration, "WriteRequestsPerMinute", 60, 1_000_000),

@@ -15,6 +15,12 @@ internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust 
 
     private TargetsSnapshot? _current;
 
+    /// <summary>
+    /// Clients refuse a version lower than one they have seen. Counting seconds keeps versions increasing even after the
+    /// database is restored from an older backup, and fits in the 32-bit version clients read until 2088.
+    /// </summary>
+    public static int VersionAt(DateTimeOffset now) => checked((int)(now - VersionEpoch).TotalSeconds);
+
     /// <summary>Returns the current document, re-reading it only when another process signed a newer one.</summary>
     public TargetsSnapshot Current()
     {
@@ -44,9 +50,7 @@ internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust 
             static row => new SignedTarget(row.GetString(0), row.GetString(1), row.GetInt64(2), row.GetString(3), row.GetBoolean(4)));
         var now = clock.GetUtcNow();
 
-        // Clients refuse a version lower than one they have seen. Counting seconds keeps versions increasing even after the
-        // database is restored from an older backup, and fits in the 32-bit version clients read until 2088.
-        var version = Math.Max(session.Number("SELECT version FROM tuf_targets") + 1, (long)(now - VersionEpoch).TotalSeconds);
+        var version = Math.Max(session.Number("SELECT version FROM tuf_targets") + 1, VersionAt(now));
         var expires = now + settings.TargetsLifetime;
         var content = TufDocuments.SignTargets(checked((int)version), expires, targets, trust.TargetsKey);
         session.Execute(

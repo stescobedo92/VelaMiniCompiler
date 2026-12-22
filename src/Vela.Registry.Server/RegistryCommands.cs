@@ -16,6 +16,8 @@ internal static class RegistryCommands
         vela-registry reset-password HANDLE [--disable-two-factor]
                                                            set a password read from stdin and end the account's sessions
         vela-registry import DIR [--owner HANDLE]          publish every .vpkg and .vlpkg file below DIR
+        vela-registry export-static --packages DIR --out DIR --public-url URL [--keys DIR] [--expires-days 90]
+                                                           write a read-only registry as static files from a directory of .vpkg files
         vela-registry backup DIR                           copy a consistent snapshot of the registry; keys are not included
         vela-registry healthcheck                          exit with 0 when the local server is healthy
 
@@ -58,6 +60,13 @@ internal static class RegistryCommands
                     return await WithServicesAsync(services => ImportAsync(services, rest[0], rest.Length == 3 ? Option(rest, "--owner") : null, output)).ConfigureAwait(false);
                 case "backup" when rest.Length == 1:
                     return await WithServicesAsync(services => BackupAsync(services, rest[0], output)).ConfigureAwait(false);
+                case "export-static":
+                    StaticFeedExporter.Export(
+                        Option(rest, "--packages"), Option(rest, "--out"), Option(rest, "--public-url"),
+                        rest.Contains("--keys", StringComparer.Ordinal) ? Option(rest, "--keys") : null,
+                        TimeSpan.FromDays(rest.Contains("--expires-days", StringComparer.Ordinal) ? Days(Option(rest, "--expires-days")) : 90),
+                        TimeProvider.System, output);
+                    return 0;
                 case "healthcheck":
                     return await CheckHealthAsync().ConfigureAwait(false);
                 case "help" or "-h":
@@ -193,6 +202,10 @@ internal static class RegistryCommands
         return (await input.ReadLineAsync().ConfigureAwait(false))?.TrimEnd('\r')
             ?? throw new InvalidOperationException("The password is read from standard input, and it was empty.");
     }
+
+    private static int Days(string text) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var days) && days is > 0 and <= 365
+        ? days
+        : throw new ArgumentException("--expires-days must be between 1 and 365.");
 
     private static string Option(string[] args, string name)
     {
