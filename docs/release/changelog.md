@@ -5,6 +5,10 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## Unreleased {#unreleased}
+
+Types and constants belong to their module. [Two modules can declare the same name](../overview/modulos#type-namespaces), and `alias.Type` chooses one. An ambiguous name reports `VEL3050`.
+
 ## 0.7.0
 
 Use `vela new app` for desktop, WebAssembly and Android applications. The experimental `kernel` and `realtime` templates create Multiboot guests and bounded controllers. Review [target requirements and limits](../overview/platforms).

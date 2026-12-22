@@ -14,6 +14,7 @@ export const examples: Guide[] = [
   ['services', 'overview/tareas', 'Build a Tasks REST API', 'Crear una API REST de tareas', 'Swagger · DI · SQLite · JSON · CRUD'],
   ['apps', 'overview/platforms#app', 'Ship one inventory app to three platforms', 'Publicar un inventario en tres plataformas', 'Desktop · WebAssembly · Android'],
   ['cli', 'overview/modulos', 'Reserve stock across modules', 'Reservar existencias entre módulos', 'CLI · workspace · public · internal · private'],
+  ['cli', 'overview/modulos#type-namespaces', 'Use one type name in two modules', 'Usar un nombre de tipo en dos módulos', 'module · include · alias · record · enum · const'],
   ['language', 'examples/language-lab', 'From functions to interfaces', 'De funciones a interfaces', 'match · Option · Result · lambda · async'],
   ['language', 'examples/language-lab#types', 'Model prices and validate inputs', 'Modelar precios y validar entradas', 'record · class · assert · @test'],
   ['language', 'examples/collection-types', 'Choose collections by behavior', 'Elegir colecciones según su comportamiento', 'HashMap · Vector · Queue · Trie · LruCache'],

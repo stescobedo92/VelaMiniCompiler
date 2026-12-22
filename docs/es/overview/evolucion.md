@@ -14,7 +14,7 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 
 | Funcionalidad | Estado comprobado | Límite actual |
 | --- | --- | --- |
-| Visibilidad | ✅ [Tipos, campos, métodos y módulos](./development#projects) | 🟡 Los nombres de tipos y constantes siguen siendo únicos en toda la compilación. |
+| Visibilidad | ✅ [Tipos, campos, métodos y módulos](./development#projects) | 🟡 0.7.0 exige nombres únicos de tipos y constantes. Los [espacios de nombres por módulo](./modulos#type-namespaces) están listos para la próxima versión. |
 | Compilación incremental | ✅ [Dependencias externas e invalidación transitiva](./release-06#build) | 🟡 Las declaraciones globales pueden exigir análisis completo. |
 | Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
@@ -34,7 +34,7 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 
 | Bloque | Implementación disponible | Para cerrar el bloque |
 | --- | --- | --- |
-| 0.6 · Proyectos | ✅ [Vigilancia de dependencias, invalidación y medición con 513 funciones](./release-06#build) | ⬜ Espacios de nombres de tipos y caché persistente por declaración. |
+| 0.6 · Proyectos | ✅ [Vigilancia de dependencias, invalidación y medición con 513 funciones](./release-06#build) | ✅ Los [espacios de nombres de tipos](./modulos#type-namespaces) están listos para la próxima versión. ⬜ Caché persistente por declaración. |
 | 0.7 · Web | ✅ [Controladores, filtros síncronos y asíncronos, rutas asíncronas, JWT, roles, CORS, límites, TLS y WebSockets](./development#web) | ⬜ Políticas por recurso, rotación de claves y pruebas sostenidas de carga y cancelación. |
 | 0.8 · Datos | ✅ [Deriva de esquema y recuperación de migraciones con promoción de réplica PostgreSQL](./next#recovery) | 🟡 Orquestación del clúster y replicación duradera a cargo del operador. |
 | 0.9 · Arquitectura | ✅ [Operaciones de expresión, conversiones, llamadas y regiones de control compartidas](./next#ir) | 🟡 Separar la resolución de tipos restante de la generación de C#. |

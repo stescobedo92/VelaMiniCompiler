@@ -1,0 +1,15 @@
+module checkout;
+
+include sales.orders as orders;
+include warehouse.stock as stock;
+
+/// Accepts a line when the order limit and the shelf allow it.
+public fn review(line: orders.Item, shelf: stock.Item) -> orders.Status {
+    if line.units > orders.LIMIT {
+        return orders.Status.Rejected;
+    }
+    return match stock.status(shelf) {
+        case stock.Status.Available(units) => if units >= line.units { orders.Status.Accepted } else { orders.Status.Rejected },
+        case SoldOut => orders.Status.Rejected
+    };
+}

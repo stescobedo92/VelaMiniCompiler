@@ -31,7 +31,7 @@ params     = "(" [ list(parameter) ] ")" ;
 parameter  = id ":" type [ "=" expr ] ;
 generics   = "<" list(id [ ":" type ]) ">" ;
 types      = "<" list(type) ">" ;
-type       = id [ types ] [ "?" ] | "(" type "," list(type) ")"
+type       = [ id "." ] id [ types ] [ "?" ] | "(" type "," list(type) ")"
            | "Fn" "<" "(" [ list(type) ] ")" "," type ">" ;
 function   = [ "ffi" ] [ "async" ] "fn" id [ generics ] params [ "->" type ] block ;
 record     = "record" id [ generics ] "{" { field | method } "}" ;
@@ -119,6 +119,8 @@ A loan may be passed positionally to a non-generic, synchronous Vela function wi
 ## 6. Packages, execution and binary compatibility {#abi}
 
 Explicit module imports are resolved before function bodies. The default alias is the final segment. A program entry `main` takes no parameters or generic arguments. Use `Int` for an exit status or `Void` for success. Test mode invokes `@test` functions. A test function takes no parameters or type arguments, returns `Void` and may be async. Compiler errors prevent artifact generation.
+
+An unqualified type or constant name denotes the declaration in its own module. If there is none, it denotes an accessible declaration in an imported module, and then one in a file without a module. Two accessible imports of the same name are an error (`VEL3050`). In `alias.Name`, the alias selects the module. Built-in type names keep their meaning except in a module that declares a type with that name. An enum pattern refers to the type of the matched value. Conformance examples — `TypeNamespaceTests` and `examples/packages/orders`.
 
 The generated C header defines each exported signature. The shared-library calling convention is Cdecl. Text input is a borrowed UTF-8 pointer with a byte count. ABI v2 and v3 buffer results contain a pointer, length, capacity and allocator identifier. Length must not exceed capacity. The client must release a successful owned result through the same library exactly once. Use `vela_buffer_drop` to clear a descriptor. ABI v3 includes supported scalar arrays and options. A replacement must preserve package identity, library name, target, protocol, existing symbols, parameter order and result types. See [the executable compatibility check](../overview/next#ffi).
 

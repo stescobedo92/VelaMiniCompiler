@@ -32,7 +32,7 @@ params     = "(" [ list(parameter) ] ")" ;
 parameter  = id ":" type [ "=" expr ] ;
 generics   = "<" list(id [ ":" type ]) ">" ;
 types      = "<" list(type) ">" ;
-type       = id [ types ] [ "?" ] | "(" type "," list(type) ")"
+type       = [ id "." ] id [ types ] [ "?" ] | "(" type "," list(type) ")"
            | "Fn" "<" "(" [ list(type) ] ")" "," type ">" ;
 function   = [ "ffi" ] [ "async" ] "fn" id [ generics ] params [ "->" type ] block ;
 record     = "record" id [ generics ] "{" { field | method } "}" ;
@@ -120,6 +120,8 @@ Un préstamo puede pasar como argumento posicional a una función síncrona de V
 ## 6. Paquetes, ejecución y compatibilidad binaria {#abi}
 
 Las importaciones explícitas se resuelven antes de los cuerpos de las funciones. El alias predeterminado es el segmento final. El punto de entrada `main` no recibe parámetros ni tipos genéricos. Usa `Int` para devolver un estado o `Void` para terminar con éxito. El modo de pruebas invoca funciones `@test` sin parámetros ni argumentos genéricos y con retorno `Void`. Pueden ser asíncronas. Los errores del compilador impiden generar artefactos.
+
+Un nombre de tipo o constante sin calificar designa la declaración de su propio módulo. Si no existe, designa una declaración accesible de un módulo importado y, después, una de un archivo sin módulo. Dos importaciones accesibles con el mismo nombre son un error (`VEL3050`). En `alias.Nombre`, el alias selecciona el módulo. Los nombres de los tipos integrados conservan su significado salvo en un módulo que declare un tipo con ese nombre. Un patrón de enum se refiere al tipo del valor comparado. Ejemplos de conformidad — `TypeNamespaceTests` y `examples/packages/orders`.
 
 La cabecera C generada define cada firma exportada. La biblioteca compartida usa Cdecl. El texto de entrada se presta como puntero UTF-8 y número de bytes. Los resultados en búfer de las ABI v2 y v3 contienen puntero, longitud, capacidad e identificador de asignador. La longitud no debe superar la capacidad. El cliente debe liberar cada resultado propio mediante la misma biblioteca exactamente una vez. Usa `vela_buffer_drop` para limpiar el descriptor. La ABI v3 incluye arreglos y opciones de escalares admitidos. Una sustitución debe conservar identidad del paquete, nombre de biblioteca, destino, protocolo, símbolos existentes, orden de parámetros y tipos de retorno. Consulta la [prueba ejecutable de compatibilidad](../overview/next#ffi).
 

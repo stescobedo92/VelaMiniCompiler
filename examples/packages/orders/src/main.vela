@@ -1,0 +1,16 @@
+include checkout;
+include sales.orders as orders;
+include warehouse.stock as stock;
+
+fn main() -> Void {
+    let line = orders.Item(product: "Keyboard", units: 2, price: 4990);
+    let shelf = stock.Item("Keyboard", 7);
+
+    match checkout.review(line, shelf) {
+        case Accepted { print(orders.total([line])); }
+        case Rejected { print("Rejected"); }
+    }
+
+    print(shelf);
+    print(orders.LIMIT + stock.LIMIT);
+}

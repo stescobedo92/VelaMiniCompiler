@@ -11,7 +11,7 @@ Empieza en la [raíz del repositorio](../examples/#setup) con Vela 0.7.0. Usa `v
 | --- | --- |
 | ✅ Proyectos multifichero y módulos | [Importar reglas de inventario](./modulos) y reservar cinco unidades de doce. |
 | ✅ `public`, `private` e `internal` | [Comprobar accesos permitidos y rechazados](#modules) entre archivos y paquetes. |
-| ✅ Workspaces | [Comprobar dos miembros y ejecutar sus pruebas](#cli) con un manifiesto de workspace compartido. |
+| ✅ Workspaces | [Comprobar todos los miembros y ejecutar sus pruebas](#cli) con un manifiesto de workspace compartido. |
 | ✅ HTTP con parámetros y códigos de estado | [Crear, listar, actualizar y eliminar tareas](./tareas). Comprobar `Location`, `201`, `204`, `400` y `404`. |
 | ✅ Serialización JSON tipada | [Leer y validar registros](./tareas#contratos-de-entrada-y-salida). Rechazar campos ausentes, duplicados o desconocidos. |
 | ✅ Swagger con esquemas y parámetros | [Ejecutar una petición](#swagger) con parámetros de ruta o consulta y leer la respuesta con sangría. |
@@ -61,7 +61,7 @@ dotnet $vela workspace test examples/packages
 dotnet $vela test examples/packages/stock --watch
 ~~~
 
-Deben aparecer dos miembros sin fallos. El inventario ejecuta dos pruebas y la API ejecuta tres. Guarda un cambio en `examples/packages/stock/tests/reservations.vela` para repetir las pruebas del inventario. Pulsa `Ctrl+C` para salir. En Windows x64, con los [requisitos de Native AOT](/es/guides/targets), publica y ejecuta la CLI.
+Todos los miembros deben terminar sin fallos. El inventario ejecuta dos pruebas y la API ejecuta tres. Guarda un cambio en `examples/packages/stock/tests/reservations.vela` para repetir las pruebas del inventario. Pulsa `Ctrl+C` para salir. En Windows x64, con los [requisitos de Native AOT](/es/guides/targets), publica y ejecuta la CLI.
 
 ~~~powershell
 dotnet $vela publish examples/packages/stock --target win-x64

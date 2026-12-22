@@ -11,7 +11,7 @@ Start at the [repository root](../examples/#setup) with Vela 0.7.0. Use `vela` f
 | --- | --- |
 | ✅ Multi-file packages and modules | [Import inventory rules](./modulos) and reserve five units out of twelve. |
 | ✅ `public`, `private` and `internal` | [Check allowed calls and rejected access](#modules) at file and package boundaries. |
-| ✅ Workspaces | [Check and test two members](#cli) using a shared workspace manifest. |
+| ✅ Workspaces | [Check and test every member](#cli) using a shared workspace manifest. |
 | ✅ HTTP parameters and status codes | [Create, list, update and delete tasks](./tareas). Check `Location`, `201`, `204`, `400` and `404`. |
 | ✅ Typed JSON | [Read and validate records](./tareas#contratos-de-entrada-y-salida). Reject missing, duplicated or unknown fields. |
 | ✅ Swagger schemas and parameters | [Execute a request](#swagger) with a path or query parameter and inspect the indented response. |
@@ -61,7 +61,7 @@ dotnet $vela workspace test examples/packages
 dotnet $vela test examples/packages/stock --watch
 ~~~
 
-Expect two members with zero failures. Inventory runs two tests and the API runs three. Save a change to `stock/tests/reservations.vela` under `examples/packages` to trigger another test run. Press `Ctrl+C` to exit watch mode. On a Windows x64 build host with [Native AOT prerequisites](/guides/targets), publish and run the CLI.
+Expect every member to finish with zero failures. Inventory runs two tests and the API runs three. Save a change to `stock/tests/reservations.vela` under `examples/packages` to trigger another test run. Press `Ctrl+C` to exit watch mode. On a Windows x64 build host with [Native AOT prerequisites](/guides/targets), publish and run the CLI.
 
 ~~~powershell
 dotnet $vela publish examples/packages/stock --target win-x64

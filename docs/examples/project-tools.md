@@ -104,6 +104,6 @@ vela bench examples/integration/arithmetic.vela
 vela profile examples/integration/arithmetic.vela
 ~~~
 
-Expect two workspace members, two inventory tests and three API tests. The inventory coverage report measures executed statements. The benchmark and profile vary by machine. Use `vela test examples/packages/stock --watch` in a dedicated terminal and stop with Ctrl+C.
+Expect every workspace member to pass, including two inventory tests and three API tests. The inventory coverage report measures executed statements. The benchmark and profile vary by machine. Use `vela test examples/packages/stock --watch` in a dedicated terminal and stop with Ctrl+C.
 
 For an editor check, open the stock package in an LSP client configured for `vela-lsp --stdio`. Navigate from `stock.reserve` to its definition and preview a rename across files. Continue with [breakpoints and inspection](./debug-session), [test filters](../guides/testing) and the [CLI reference](../reference/cli).

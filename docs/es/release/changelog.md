@@ -7,6 +7,10 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## Sin publicar {#unreleased}
+
+Los tipos y las constantes pertenecen a su módulo. [Dos módulos pueden declarar el mismo nombre](../overview/modulos#type-namespaces) y `alias.Tipo` elige uno. Un nombre ambiguo produce `VEL3050`.
+
 ## 0.7.0
 
 Crea aplicaciones de escritorio, WebAssembly y Android con `vela new app`. Las plantillas experimentales `kernel` y `realtime` generan proyectos para Multiboot y controladores de tiempo acotado. Consulta los [destinos, herramientas y límites](../overview/platforms).

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Types and constants belong to their module, so two modules can declare the same name. Write `alias.Type`, `alias.CONSTANT` or `alias.Enum.Variant` to choose one. An unqualified name exported by two imports reports `VEL3050`. Go to definition and rename in the language server tell them apart. See the [orders example](examples/packages/orders).
+- A type can reuse the name of a built-in type, such as `Date`, inside its own module. It previously failed while building the generated C#.
+
 ## 0.7.0 — 2026-12-22
 
 [Release guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) · [Guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/next.html) · [Application and firmware examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html)

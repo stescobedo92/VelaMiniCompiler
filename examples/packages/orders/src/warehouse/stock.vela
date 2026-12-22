@@ -1,0 +1,22 @@
+module warehouse.stock;
+
+/// Units of one product that fit on a shelf.
+public const LIMIT = 100;
+
+public enum Status {
+    Available(units: Int),
+    SoldOut
+}
+
+/// The units of a product on its shelf.
+public record Item {
+    product: Text;
+    units: Int;
+}
+
+public fn status(item: Item) -> Status {
+    if item.units == 0 {
+        return Status.SoldOut;
+    }
+    return Status.Available(item.units);
+}
