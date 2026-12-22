@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -19,8 +20,8 @@ public sealed record VelaPackageSearchResult(string Name, string Version, string
 public sealed record VelaPackageSearchPage(int Total, IReadOnlyList<VelaPackageSearchResult> Results);
 
 /// <summary>
-/// Searches file and HTTP(S) Vela registries by package name. HTTP registries answer through their
-/// <c>search</c> endpoint; file registries are scanned directly with the same matching and paging rules.
+/// Searches file and HTTP(S) Vela registries. HTTP registries answer through the search endpoint of their service index, or
+/// publish one document that is filtered here; file registries are scanned directly with the same matching and paging rules.
 /// Search results are discovery metadata only: restores still choose versions under TUF verification.
 /// </summary>
 public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null) : IDisposable
@@ -28,9 +29,11 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
     private const int MaxTake = 100;
     private const long MaxSearchBytes = 8L * 1024 * 1024;
 
-    private readonly HttpClient _http = handler is null
-        ? new HttpClient { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = MaxSearchBytes }
-        : new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30), MaxResponseContentBufferSize = MaxSearchBytes };
+    private readonly HttpClient _http = new(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All })
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+        MaxResponseContentBufferSize = MaxSearchBytes
+    };
 
     /// <summary>Searches <paramref name="registryUrl"/> for packages whose name matches <paramref name="query"/>.</summary>
     public async Task<VelaPackageSearchPage> SearchAsync(
@@ -51,7 +54,7 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
         return registryUri.Scheme switch
         {
             "file" => SearchDirectory(registryUri.LocalPath, query, skip, take),
-            "http" or "https" => await SearchHttpAsync(WithTrailingSlash(registryUri), query, skip, take, cancellationToken).ConfigureAwait(false),
+            "http" or "https" => await SearchHttpAsync(registryUri, query, skip, take, cancellationToken).ConfigureAwait(false),
             _ => throw new VelaRegistryRestoreException($"Registry scheme '{registryUri.Scheme}' is not supported.")
         };
     }
@@ -101,6 +104,33 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
                 versions)));
         }
 
+        return Select(matches, skip, take);
+    }
+
+    private async Task<VelaPackageSearchPage> SearchHttpAsync(Uri registryUri, string query, int skip, int take, CancellationToken cancellationToken)
+    {
+        var index = await VelaServiceIndex.LoadAsync(_http, registryUri, cancellationToken).ConfigureAwait(false);
+        if (index.Search is null)
+        {
+            var document = index.SearchDocument
+                ?? throw new VelaRegistryRestoreException($"Registry '{registryUri}' does not support search.");
+            var everything = await DownloadPageAsync(registryUri, document, cancellationToken).ConfigureAwait(false);
+            return Select(
+                everything.Results.Select(result => (Rank: Rank(result.Name, query), Result: result))
+                    .Where(static match => match.Rank is not null)
+                    .Select(static match => (match.Rank!.Value, match.Result)),
+                skip,
+                take);
+        }
+
+        var separator = index.Search.Query.Length == 0 ? '?' : '&';
+        return await DownloadPageAsync(registryUri, new Uri(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{index.Search.AbsoluteUri}{separator}q={Uri.EscapeDataString(query)}&skip={skip}&take={take}")), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static VelaPackageSearchPage Select(IEnumerable<(int Rank, VelaPackageSearchResult Result)> matches, int skip, int take)
+    {
         var ordered = matches
             .OrderBy(static match => match.Rank)
             .ThenBy(static match => match.Result.Name, StringComparer.OrdinalIgnoreCase)
@@ -109,12 +139,8 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
         return new VelaPackageSearchPage(ordered.Length, ordered.Skip(skip).Take(take).ToArray());
     }
 
-    private async Task<VelaPackageSearchPage> SearchHttpAsync(Uri registryUri, string query, int skip, int take, CancellationToken cancellationToken)
+    private async Task<VelaPackageSearchPage> DownloadPageAsync(Uri registryUri, Uri url, CancellationToken cancellationToken)
     {
-        var relative = $"search?q={Uri.EscapeDataString(query)}"
-            + $"&skip={skip.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
-            + $"&take={take.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
-        var url = new Uri(registryUri, relative);
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         HttpResponseMessage response;
@@ -287,9 +313,4 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
             throw new ArgumentOutOfRangeException(nameof(take), $"Take must be between 1 and {MaxTake}.");
         }
     }
-
-    private static Uri WithTrailingSlash(Uri registryUri) =>
-        registryUri.AbsolutePath.EndsWith('/')
-            ? registryUri
-            : new Uri(registryUri.GetLeftPart(UriPartial.Path) + "/", UriKind.Absolute);
 }

@@ -11,7 +11,7 @@ namespace Vela.Packages;
 /// unless <see cref="AllowInsecureTrustOnFirstUse"/> is set, because an on-path attacker could substitute its
 /// own root. A metadata-less registry requires an explicit unsigned opt-in.
 /// </remarks>
-public sealed class VelaRestoreOptions
+public sealed record VelaRestoreOptions
 {
     /// <summary>Environment variable that overrides <see cref="TrustStoreDirectory"/>.</summary>
     public const string TrustDirectoryVariable = "VELA_TRUST_DIR";
@@ -69,9 +69,14 @@ public sealed class VelaRestoreOptions
     /// </summary>
     public Action<string, string>? OnTrustAnchored { get; init; }
 
+    /// <summary>
+    /// Gets whether one client verifies the metadata of each registry only once. Set it for a command that restores many
+    /// packages; a client that lives longer must keep looking for newer metadata.
+    /// </summary>
+    public bool ReuseVerifiedMetadata { get; init; }
+
     /// <summary>Gets the default trust store directory, <c>~/.vela/trust</c>.</summary>
-    public static string DefaultTrustStoreDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela", "trust");
+    public static string DefaultTrustStoreDirectory => Path.Combine(VelaUserDirectory.Location, "trust");
 
     /// <summary>
     /// Creates options from <c>VELA_TRUST_DIR</c>, <c>VELA_TUF_ROOT</c>, <c>VELA_ALLOW_UNSIGNED</c>,

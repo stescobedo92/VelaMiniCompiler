@@ -20,7 +20,7 @@ public sealed class VelaPackageCache
     public VelaPackageCache()
         : this(Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } overrideRoot
             ? overrideRoot
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela", "cache"))
+            : Path.Combine(VelaUserDirectory.Location, "cache"))
     {
     }
 
