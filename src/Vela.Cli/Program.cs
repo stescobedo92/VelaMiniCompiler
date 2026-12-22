@@ -50,12 +50,18 @@ internal static partial class VelaCommandLine
 
             return options.Command switch
             {
-                "check" => Check(options, renderer),
+                "ir" when options.Target is "llvm" or "bitcode" => await BuildAsync(options with
+                {
+                    Mode = ExecutableMode.NativeAot, Target = "browser-wasm",
+                    OutputDirectory = options.OutputDirectory ?? Path.Combine("target", "ir")
+                }, renderer, cancellation.Token, options.Target),
+                "check" or "ir" => Check(options, renderer),
                 "run" or "profile" => await RunProgramAsync(options, renderer, cancellation.Token),
                 "nuget-lock" => await LockNuGetAsync(options, renderer, cancellation.Token),
                 "bench" => Benchmark(options, renderer, cancellation.Token),
                 "test" => await RunTestsAsync(options, renderer, cancellation.Token),
                 "build" or "publish" => await BuildAsync(options, renderer, cancellation.Token),
+                "abi-check" => CheckAbi(options, renderer),
                 "portable" => await PortableAsync(options, renderer, cancellation.Token),
                 "doctor" => await DoctorAsync(renderer, cancellation.Token),
                 "workspace" => await WorkspaceAsync(options, renderer, cancellation.Token),
@@ -313,11 +319,22 @@ internal static partial class VelaCommandLine
         }
 
         var imports = package is null ? [] : CreateCheckImports(package, BuildTargetResolver.Resolve(BuildTargetResolver.Auto).RuntimeIdentifier);
-        var compilation = Compile(input, imports, package, new VelaCompileOptions { SyntaxCache = options.SyntaxCache });
+        var compilation = Compile(input, imports, package, new VelaCompileOptions { SyntaxCache = options.SyntaxCache, CollectSemanticModel = options.Command == "ir" });
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
             return 1;
+        }
+
+        if (options.Command == "ir")
+        {
+            if (options.Target is not (null or "hir" or "mir"))
+            {
+                return Fail(renderer, "Usage: vela ir <file-or-package> --target hir|mir|llvm|bitcode");
+            }
+
+            Console.Write(compilation.Intermediate!.Describe(options.Target == "mir"));
+            return 0;
         }
 
         renderer.Success("Finished", $"check in {input}");
@@ -721,7 +738,7 @@ internal static partial class VelaCommandLine
         }
     }
 
-    private static async Task<int> BuildAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)
+    private static async Task<int> BuildAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken, string? llvmFormat = null)
     {
         var input = ResolveInput(options, renderer, out var package);
         if (input is null)
@@ -730,6 +747,17 @@ internal static partial class VelaCommandLine
         }
 
         var target = options.Target ?? BuildTargetResolver.Auto;
+        if (target is "desktop" or "web" or "android" or "kernel-x86" or "realtime-x86" or "realtime-avr")
+        {
+            if (options.BuildLibrary || (options.Mode is not null && target != "desktop") ||
+                package is { Root: not { Kind: VelaPackageKind.Application, Dependencies.Count: 0, NuGet.Count: 0 } })
+            {
+                return Fail(renderer, "Use a .vela file or a dependency-free application package. Only desktop accepts --mode.");
+            }
+
+            return await BuildPlatformAsync(input, target, package, options, renderer, cancellationToken);
+        }
+
         if (package is null && target is "wasm" or "wasm32" or "wasi" && !options.BuildLibrary &&
             options.Mode is null && Environment.GetEnvironmentVariable("VELA_WASM_EXPERIMENTAL") != "1")
         {
@@ -742,6 +770,18 @@ internal static partial class VelaCommandLine
             return Fail(renderer, "A source-library package is linked by an application and does not produce a standalone artifact.");
         }
 
+        int ReportPublishFailure(BuildResult result)
+        {
+            if (options.Verbosity < 2)
+            {
+                var message = result.StandardError.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .FirstOrDefault();
+                renderer.Error("VEL9000", message ?? "Publishing failed. Run with -vv to see the SDK diagnostics.");
+            }
+
+            return 1;
+        }
+
         var isLibrary = options.BuildLibrary || package?.Root.Kind == VelaPackageKind.Library;
         if (isLibrary && mode != ExecutableMode.NativeAot)
         {
@@ -749,6 +789,17 @@ internal static partial class VelaCommandLine
         }
 
         var resolvedTarget = BuildTargetResolver.Resolve(target);
+        var browser = resolvedTarget.RuntimeIdentifier == "browser-wasm";
+        if (browser && options.Mode is null)
+        {
+            mode = ExecutableMode.FrameworkDependent;
+        }
+
+        if (browser && (isLibrary || package?.Packages.Any(p => p.Kind == VelaPackageKind.Library) == true))
+        {
+            return Fail(renderer, "browser-wasm cannot link native shared libraries.");
+        }
+
         var outputDirectory = options.OutputDirectory ?? GetDefaultOutputDirectory(input, package, resolvedTarget.RuntimeIdentifier, isLibrary);
         renderer.Status("Resolving", package is null ? input : $"{package.Root.Name} v{package.Root.Version} ({package.Root.RootDirectory})");
         if (package is not null)
@@ -790,7 +841,7 @@ internal static partial class VelaCommandLine
                 renderer.PrintProcessOutput(new ProcessResult(result.Build.Succeeded ? 0 : 1, result.Build.StandardOutput, result.Build.StandardError), raw: options.Verbosity >= 2);
                 if (!result.Build.Succeeded)
                 {
-                    return 1;
+                    return ReportPublishFailure(result.Build);
                 }
 
                 renderer.Success(result.Build.UpToDate ? "Up to date" : "Finished", $"native library {result.Build.LibraryPath}");
@@ -806,21 +857,22 @@ internal static partial class VelaCommandLine
             var imports = package is null
                 ? []
                 : await BuildDependenciesAsync(package, buildService, dependencyStagingDirectory!, target, renderer, cancellationToken);
-            var compilation = Compile(input, imports, package, lockTarget: resolvedTarget.RuntimeIdentifier);
+            var compilation = Compile(input, imports, package, lockTarget: resolvedTarget.RuntimeIdentifier,
+                nativeLock: options.Mode == ExecutableMode.NativeAot);
             renderer.PrintDiagnostics(compilation);
             if (compilation.HasErrors)
             {
                 return 1;
             }
 
-            // Keep the smaller, portable HTTP directory by default. Native HTTP hosts opt in
-            // explicitly because they require a matching native toolchain and target platform.
-            if (options.Mode is null && compilation.RequiresHttp)
+            if (!browser)
             {
-                mode = ExecutableMode.FrameworkDependent;
+                mode = compilation.ResolvePublishMode(options.Mode);
             }
 
-            var artifact = compilation.ResolvePublishMode(mode) switch
+            var emitBitcode = llvmFormat is not null;
+            var artifact = emitBitcode ? "LLVM application bitcode" : browser ? (mode == ExecutableMode.NativeAot ? "WebAssembly AOT site" : "WebAssembly site")
+                : compilation.ResolvePublishMode(mode) switch
             {
                 ExecutableMode.NativeAot => "native executable",
                 ExecutableMode.SingleFile => "single-file executable",
@@ -830,12 +882,23 @@ internal static partial class VelaCommandLine
             renderer.Status("Publishing", $"{resolvedTarget.RuntimeIdentifier} {artifact}");
             var build = await buildService.BuildAsync(
                 compilation,
-                new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode),
+                new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode)
+                {
+                    EmitApplicationBitcode = emitBitcode
+                },
                 cancellationToken);
             renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError), raw: options.Verbosity >= 2);
             if (!build.Succeeded)
             {
-                return 1;
+                return ReportPublishFailure(build);
+            }
+
+            if (emitBitcode)
+            {
+                renderer.Success("Bitcode", build.ExecutablePath!);
+                return llvmFormat == "llvm"
+                    ? await DisassembleAsync(build.ExecutablePath!, renderer, cancellationToken)
+                    : 0;
             }
 
             CopyDependencyArtifacts(imports, build.ExecutablePath!);
@@ -843,7 +906,7 @@ internal static partial class VelaCommandLine
             renderer.Success(build.UpToDate ? "Up to date" : "Finished", $"{artifact} {build.ExecutablePath}");
             renderer.Detail("Target", build.RuntimeIdentifier);
             renderer.Detail("Size", DescribeArtifactSize(build.ExecutablePath!));
-            renderer.Detail("Bundle", DescribeBundleSize(Path.GetDirectoryName(build.ExecutablePath!)!));
+            renderer.Detail("Bundle", DescribeBundleSize(Path.GetDirectoryName(build.ExecutablePath!)!, browser));
             return 0;
         }
     }
@@ -874,6 +937,33 @@ internal static partial class VelaCommandLine
             null => Fail(renderer, "The package command requires a subcommand: pack, login, logout, push, restore, search, add, remove, update, or outdated."),
             _ => Fail(renderer, $"Unknown package subcommand '{options.SubCommand}'. Use pack, login, logout, push, restore, search, add, remove, update, or outdated.")
         };
+    }
+
+    private static int CheckAbi(CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        if (options.InputPath is null || options.SecondaryInputPath is null)
+        {
+            return Fail(renderer, "Usage: vela abi-check baseline.velaabi.json candidate.velaabi.json");
+        }
+
+        try
+        {
+            var baseline = Vela.Backend.Abi.VelaAbiCompatibility.Read(options.InputPath);
+            var candidate = Vela.Backend.Abi.VelaAbiCompatibility.Read(options.SecondaryInputPath);
+            var changes = Vela.Backend.Abi.VelaAbiCompatibility.BreakingChanges(baseline, candidate);
+            if (changes.Count != 0)
+            {
+                return Fail(renderer, string.Join(Environment.NewLine, changes));
+            }
+
+            renderer.Success("Compatible", $"{candidate.Package} {baseline.Version} -> {candidate.Version}");
+            return 0;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException or
+            UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return Fail(renderer, error.Message);
+        }
     }
 
     private static int PackagePack(CommandOptions options, VelaConsoleRenderer renderer)
@@ -1185,7 +1275,10 @@ internal static partial class VelaCommandLine
             options.SecondaryInputPath,
             options.OutputDirectory ?? Directory.GetCurrentDirectory());
         renderer.Success("Created", root);
-        renderer.Detail("Next", $"cd {options.SecondaryInputPath} && vela check . && vela test .");
+        var targets = VelaProjectTemplate.PlatformTargets(options.InputPath);
+        renderer.Detail("Next", targets.Count == 0
+            ? $"cd {options.SecondaryInputPath} && vela check . && vela test ."
+            : $"cd {options.SecondaryInputPath} && vela build . --target {targets[0]}");
         return 0;
     }
 
@@ -1235,10 +1328,19 @@ internal static partial class VelaCommandLine
 
         var target = BuildTargetResolver.Resolve(BuildTargetResolver.Auto);
         renderer.Status("Target", $"auto = {target.RuntimeIdentifier}");
-        renderer.Detail("Usage", "vela build [path] --target <rid | wasm32 | wasi>");
+        renderer.Detail("Usage", "vela build [path] --target <rid | wasm32 | wasi | app or firmware target>");
+        renderer.Detail("Apps", "desktop | web | android use a .vela file and .app.json. Desktop also accepts vela.core.gui.");
+        renderer.Detail("Guest", "kernel-x86 | realtime-x86 build freestanding Multiboot ELF images.");
+        renderer.Detail("Firmware", "realtime-avr builds a constant-cycle Intel HEX image for ATmega2560.");
         renderer.Detail("Portable", "Single files can use Clang for wasm32 and wasi. Use browser-wasm or wasi-wasm for the .NET workload.");
         foreach (var rid in BuildTargetResolver.KnownRuntimeIdentifiers)
         {
+            if (rid == "browser-wasm")
+            {
+                renderer.Detail(rid, "Managed web application. Add --mode native-aot with the matching wasm-tools workload.");
+                continue;
+            }
+
             var candidate = BuildTargetResolver.Resolve(rid);
             var (supported, reason) = BuildTargetResolver.NativeAotSupport(candidate);
             var marker = string.Equals(rid, target.RuntimeIdentifier, StringComparison.OrdinalIgnoreCase) ? " (host)" : string.Empty;
@@ -1282,7 +1384,7 @@ internal static partial class VelaCommandLine
         return Path.Combine(root, "target", runtimeIdentifier, profile, name);
     }
 
-    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null, string? lockTarget = null)
+    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null, string? lockTarget = null, bool nativeLock = false)
     {
         if (package is null)
         {
@@ -1296,7 +1398,7 @@ internal static partial class VelaCommandLine
             return compilation;
         }
 
-        var path = ManagedLockPath(package, lockTarget);
+        var path = ManagedLockPath(package, lockTarget, nativeLock);
         if (File.Exists(path))
         {
             return compilation with { NuGetLock = File.ReadAllText(path) };
@@ -1304,7 +1406,7 @@ internal static partial class VelaCommandLine
 
         if (Directory.EnumerateFiles(package.Root.RootDirectory, "vela.nuget*.lock.json").Any())
         {
-            var target = lockTarget is null ? "" : $" --target {lockTarget}";
+            var target = (lockTarget is null ? "" : $" --target {lockTarget}") + (nativeLock ? " --mode native-aot" : "");
             throw new VelaPackageException($"Missing {Path.GetFileName(path)}. Run 'vela nuget-lock{target}' in the application directory.");
         }
 
@@ -1423,11 +1525,11 @@ internal static partial class VelaCommandLine
 
     private static string FormatBytes(long length) => $"{length:N0} bytes ({length / 1024d / 1024d:F2} MiB)";
 
-    private static string DescribeBundleSize(string directory)
+    private static string DescribeBundleSize(string directory, bool recursive)
     {
         const long threeMiB = 3 * 1024 * 1024;
-        var length = Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
-            .Where(static path => !string.Equals(Path.GetExtension(path), ".velaabi.json", StringComparison.OrdinalIgnoreCase))
+        var length = Directory.EnumerateFiles(directory, "*", new EnumerationOptions { RecurseSubdirectories = recursive, AttributesToSkip = FileAttributes.ReparsePoint })
+            .Where(static path => !path.EndsWith(".velaabi.json", StringComparison.OrdinalIgnoreCase))
             .Sum(static path => new FileInfo(path).Length);
         var status = length <= threeMiB ? "within 3 MiB budget" : "over 3 MiB budget";
         return $"{length:N0} bytes ({length / 1024d / 1024d:F2} MiB; {status})";
@@ -1521,14 +1623,17 @@ internal static partial class VelaCommandLine
         renderer.Detail("repl", "vela repl");
         renderer.Detail("run", "vela run [file.vela | package-directory] [-- program arguments]");
         renderer.Detail("bench", "vela bench [file.vela | package] [--check]");
-        renderer.Detail("nuget-lock", "vela nuget-lock [package] [--target rid]");
+        renderer.Detail("nuget-lock", "vela nuget-lock [package] [--target rid] [--mode native-aot]");
         renderer.Detail("profile", "vela profile [file.vela | package] [-- arguments...]");
-        renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|wasm32|wasi [--output directory]");
+        renderer.Detail("ir", "vela ir file.vela --target hir|mir|llvm|bitcode");
+        renderer.Detail("abi-check", "vela abi-check baseline.velaabi.json candidate.velaabi.json");
+        renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|shared|wasm32|wasi [--output directory]");
         renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
+        renderer.Detail("apps", "vela build file.vela --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr");
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
         renderer.Detail("doc", "vela doc [file.vela | directory] [--output directory | file.md]");
-        renderer.Detail("new", "vela new <console|api|library|gui|package> <name> [--output directory]");
+        renderer.Detail("new", $"vela new <{string.Join("|", VelaProjectTemplate.Names)}> <name> [--output directory]");
         renderer.Detail("doctor", "vela doctor");
         renderer.Detail("workspace", "vela workspace <check|test|build> [directory]");
         renderer.Detail("publish", "Alias for vela build");
@@ -1799,7 +1904,7 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Option --deny-warnings is supported only by 'vela vet'.");
         }
 
-        if (secondaryInput is not null && command is not "new" && !(command == "package" && subCommand is "add" or "remove" or "update"))
+        if (secondaryInput is not null && command is not ("new" or "abi-check") && !(command == "package" && subCommand is "add" or "remove" or "update"))
         {
             throw new ArgumentException($"Unexpected argument '{secondaryInput}'.");
         }

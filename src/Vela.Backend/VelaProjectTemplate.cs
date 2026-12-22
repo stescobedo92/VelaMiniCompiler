@@ -11,7 +11,7 @@ namespace Vela.Backend;
 public static partial class VelaProjectTemplate
 {
     /// <summary>The built-in template names accepted by <see cref="Create"/>.</summary>
-    public static IReadOnlyList<string> Names { get; } = ["console", "api", "library", "gui", "package"];
+    public static IReadOnlyList<string> Names { get; } = ["console", "api", "library", "gui", "package", "app", "kernel", "realtime"];
 
     /// <summary>Creates a project from a built-in template.</summary>
     /// <param name="template">One of <see cref="Names"/>.</param>
@@ -41,6 +41,11 @@ public static partial class VelaProjectTemplate
             throw new VelaPackageException($"Directory '{projectRoot}' already exists and is not empty.");
         }
 
+        if (normalizedTemplate == "app" && name.Length > 36)
+        {
+            throw new VelaPackageException("An app title can contain at most 36 characters.");
+        }
+
         var packageName = name.ToLowerInvariant();
         var kind = normalizedTemplate switch
         {
@@ -51,6 +56,9 @@ public static partial class VelaProjectTemplate
         var sourceFileName = normalizedTemplate is "library" or "package" ? "lib.vela" : "main.vela";
         var source = normalizedTemplate switch
         {
+            "app" => PlatformSource("stock.vela"),
+            "kernel" => PlatformSource("serial.vela"),
+            "realtime" => PlatformSource("filter.vela"),
             "api" => ApiSource(),
             "library" => LibrarySource(packageName),
             "gui" => GuiSource(),
@@ -61,6 +69,14 @@ public static partial class VelaProjectTemplate
         Directory.CreateDirectory(Path.Combine(projectRoot, "src"));
         WriteFile(projectRoot, "vela.toml", $"[package]\nname = \"{packageName}\"\nversion = \"0.1.0\"\nkind = \"{kind}\"\n");
         WriteFile(projectRoot, Path.Combine("src", sourceFileName), source);
+        if (normalizedTemplate == "app")
+        {
+            var id = "org.vela." + packageName.Replace('.', '_').Replace('-', '_');
+            WriteFile(projectRoot, Path.Combine("src", "main.app.json"), PlatformSource("stock.app.json")
+                .Replace("org.vela.stock", id, StringComparison.Ordinal)
+                .Replace("Stockroom", name, StringComparison.Ordinal));
+        }
+
         WriteFile(projectRoot, ".gitignore", "bin/\nobj/\n.vela/\nartifacts/\ncoverage/\n");
         WriteFile(projectRoot, "README.md", Readme(normalizedTemplate, name));
         return projectRoot;
@@ -73,7 +89,32 @@ public static partial class VelaProjectTemplate
         File.WriteAllText(path, content.ReplaceLineEndings("\n"), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    private static string Readme(string template, string name) => $"""
+    private static string PlatformSource(string name)
+    {
+        using var stream = typeof(VelaProjectTemplate).Assembly.GetManifestResourceStream("Vela.Templates." + name)
+            ?? throw new VelaPackageException($"Missing template resource {name}.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    public static IReadOnlyList<string> PlatformTargets(string template) => template.Trim().ToLowerInvariant() switch
+    {
+        "app" => ["desktop", "web", "android"],
+        "kernel" => ["kernel-x86"],
+        "realtime" => ["realtime-avr", "realtime-x86"],
+        _ => []
+    };
+
+    private static string Readme(string template, string name)
+    {
+        var targets = PlatformTargets(template);
+        if (targets.Count != 0)
+        {
+            var commands = string.Join("\n", targets.Select(t => $"vela build . --target {t}"));
+            return $"# {name}\n\nEdit `src/main.vela` and build each target with the development CLI.\n\n```powershell\n{commands}\n```\n";
+        }
+
+        return $"""
         # {name}
 
         Created with `vela new {template} {name}`.
@@ -89,6 +130,7 @@ public static partial class VelaProjectTemplate
 
         `vela run` applies to application templates; libraries build with `vela build .`.
         """;
+    }
 
     private static string ConsoleSource() => """
         include vela.core;

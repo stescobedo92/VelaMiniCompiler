@@ -9,6 +9,7 @@
     <ProjectReference Include="..\Vela.Packages\Vela.Packages.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Platforms/Runtime/*" LogicalName="Vela.Platforms.%(Filename)%(Extension)" />
     <PackageReference Include="Spectre.Console" Version="0.57.0" />
   </ItemGroup>
 </Project>

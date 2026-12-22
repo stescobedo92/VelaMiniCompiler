@@ -1,0 +1,8 @@
+# Byte samples on COM1. Smooth each measurement with the previous output.
+fn average(previous: Int, sample: Int) -> Int {
+    return (previous + sample) >> 1;
+}
+
+public fn tick(state: Int, sample: Int) -> Int {
+    return average(state, sample);
+}

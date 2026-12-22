@@ -124,29 +124,18 @@ public sealed partial class GuiForm : IDisposable
         }
 
         ArgumentNullException.ThrowIfNull(_window);
-        if (_lifetimeStarted)
+        if (!_lifetimeStarted && Application.Current?.ApplicationLifetime is ClassicDesktopStyleApplicationLifetime lifetime)
         {
-            _window.Show();
-            return Dispatcher.UIThread.InvokeAsync(async () =>
-            {
-                var closed = new TaskCompletionSource();
-                _window.Closed += (_, _) => closed.TrySetResult();
-                await closed.Task.ConfigureAwait(true);
-                return 0;
-            }).GetAwaiter().GetResult();
+            _lifetimeStarted = true;
+            lifetime.MainWindow = _window;
+            lifetime.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            return lifetime.Start();
         }
 
-        _lifetimeStarted = true;
-        AppBuilder.Configure<App>()
-            .UsePlatformDetect()
-            .LogToTrace()
-            .StartWithClassicDesktopLifetime(
-                Array.Empty<string>(),
-                lifetime =>
-                {
-                    lifetime.MainWindow = _window;
-                    lifetime.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                });
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _window.Closed += (_, _) => closed.TrySetResult();
+        _window.Show();
+        VelaGui.WaitFor(closed.Task);
         return 0;
     }
 
@@ -271,9 +260,9 @@ public sealed partial class GuiControl
             list.ItemsSource = _listItems;
         }
 
-        if (control is DataGrid grid)
+        if (control is RowGrid grid)
         {
-            grid.ItemsSource = _gridRows.Select(static row => new GridRow(row)).ToList();
+            grid.Rows.ItemsSource = _gridRows;
         }
     }
 
@@ -498,20 +487,9 @@ public sealed partial class GuiControl
     {
         ArgumentNullException.ThrowIfNull(row);
         _gridRows.Add(row);
-        if (_control is DataGrid grid)
-        {
-            grid.ItemsSource = _gridRows.Select(static value => new GridRow(value)).ToList();
-        }
     }
 
-    internal void GridClear()
-    {
-        _gridRows.Clear();
-        if (_control is DataGrid grid)
-        {
-            grid.ItemsSource = Array.Empty<GridRow>();
-        }
-    }
+    internal void GridClear() => _gridRows.Clear();
 
     internal void SetEnabled(bool enabled)
     {
@@ -529,7 +507,20 @@ public sealed partial class GuiControl
         }
     }
 
-    internal sealed record GridRow(string Value);
+    // The Vela grid has a single read-only text column. Keep its rows observable and virtualized.
+    // Defining the column explicitly avoids reflection over the row model at startup.
+    internal sealed class RowGrid : DockPanel
+    {
+        internal ListBox Rows { get; } = new();
+
+        internal RowGrid()
+        {
+            var heading = new TextBlock { Text = "Value", FontWeight = FontWeight.SemiBold, Margin = new Thickness(8, 4) };
+            SetDock(heading, Dock.Top);
+            Children.Add(heading);
+            Children.Add(Rows);
+        }
+    }
 }
 
 /// <summary>Factory helpers for composing desktop UI from Vela (Avalonia-backed, cross-platform).</summary>
@@ -795,10 +786,8 @@ public static partial class VelaGuiComponents
             return form.AddControl("grid", string.Empty, null);
         }
 
-        var grid = new DataGrid
+        var grid = new GuiControl.RowGrid
         {
-            AutoGenerateColumns = true,
-            IsReadOnly = true,
             MinWidth = Math.Max(80, width),
             MinHeight = Math.Max(80, height)
         };
@@ -853,7 +842,7 @@ public static partial class VelaGuiComponents
             return string.Empty;
         }
 
-        return Dispatcher.UIThread.InvokeAsync(async () =>
+        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () =>
         {
             var files = await form.Native.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
@@ -861,7 +850,7 @@ public static partial class VelaGuiComponents
                 AllowMultiple = false
             }).ConfigureAwait(true);
             return files.Count > 0 ? files[0].TryGetLocalPath() ?? string.Empty : string.Empty;
-        }).GetAwaiter().GetResult();
+        }));
     }
 
     /// <summary>Shows a save-file dialog and returns the selected path, or empty text.</summary>
@@ -875,7 +864,7 @@ public static partial class VelaGuiComponents
             return string.Empty;
         }
 
-        return Dispatcher.UIThread.InvokeAsync(async () =>
+        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () =>
         {
             var file = await form.Native.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
@@ -883,7 +872,7 @@ public static partial class VelaGuiComponents
                 SuggestedFileName = suggestedName
             }).ConfigureAwait(true);
             return file?.TryGetLocalPath() ?? string.Empty;
-        }).GetAwaiter().GetResult();
+        }));
     }
 
     /// <summary>Registers a click callback.</summary>

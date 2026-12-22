@@ -1,0 +1,68 @@
+# Multiboot terminal. COM1 receives ASCII. PS/2 sends translated set 1 codes.
+# State carries the case mode between events. Press Caps Lock or send ! to toggle.
+public record Effect {
+    state: Int;
+    serial: Int;
+    screen: Int;
+}
+
+fn key(code: Int) -> Int {
+    switch code {
+        case 1 { return 4; }
+        case 2 { return 49; }
+        case 3 { return 50; }
+        case 4 { return 51; }
+        case 5 { return 52; }
+        case 6 { return 53; }
+        case 7 { return 54; }
+        case 8 { return 55; }
+        case 9 { return 56; }
+        case 10 { return 57; }
+        case 11 { return 48; }
+        case 14 { return 8; }
+        case 16 { return 113; }
+        case 17 { return 119; }
+        case 18 { return 101; }
+        case 19 { return 114; }
+        case 20 { return 116; }
+        case 21 { return 121; }
+        case 22 { return 117; }
+        case 23 { return 105; }
+        case 24 { return 111; }
+        case 25 { return 112; }
+        case 28 { return 10; }
+        case 30 { return 97; }
+        case 31 { return 115; }
+        case 32 { return 100; }
+        case 33 { return 102; }
+        case 34 { return 103; }
+        case 35 { return 104; }
+        case 36 { return 106; }
+        case 37 { return 107; }
+        case 38 { return 108; }
+        case 44 { return 122; }
+        case 45 { return 120; }
+        case 46 { return 99; }
+        case 47 { return 118; }
+        case 48 { return 98; }
+        case 49 { return 110; }
+        case 50 { return 109; }
+        case 57 { return 32; }
+        default { return -1; }
+    }
+}
+
+public fn handle(state: Int, device: Int, value: Int) -> Effect {
+    if device == 0 { return Effect(1, 62, 62); }
+    if device == 3 { return Effect(state, -2, -1); }
+    if (device == 2 && value == 58) || (device == 1 && value == 33) {
+        return Effect(1 - state, -2, -1);
+    }
+    let ch = if device == 2 { key(value) } else { value };
+    if ch == 4 { return Effect(state, -1, -1); }
+    if ch < 0 || ch == 13 { return Effect(state, -2, -1); }
+    if state == 1 && ch >= 97 && ch <= 122 {
+        return Effect(state, ch - 32, ch - 32);
+    }
+    return Effect(state, ch, ch);
+}

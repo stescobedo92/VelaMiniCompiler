@@ -1,0 +1,6 @@
+{
+  "id": "org.vela.stock",
+  "title": "Stockroom",
+  "fields": ["Units in stock", "Free spaces", "Value (USD)"],
+  "actions": ["Receive", "Dispatch", "Reset"]
+}

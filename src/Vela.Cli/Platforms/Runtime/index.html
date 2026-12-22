@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vela</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box }
+  body { --page: #edf2f3; --paper: #fff; --ink: #142d38; --line: #d5e0e3; --accent: #006458;
+    color-scheme: light dark; margin: 0; background: var(--page); color: var(--ink);
+    font: 1rem/1.45 system-ui, sans-serif; display: grid; place-items: center; min-height: 100svh; }
+  main { width: min(34rem, 95vw); background: var(--paper); padding: clamp(1.35rem, 5vw, 2.7rem);
+    box-shadow: 0 14px 48px #12344512; border: 1px solid var(--line); border-radius: 1.7rem; overflow-wrap: anywhere }
+  h1 { font-size: clamp(1.5rem, 6vw, 2.2rem); margin: 0; letter-spacing: -.035em; line-height: 1.1 }
+  dl { margin: 2rem 0 }
+  dl div { border-top: 1px solid var(--line); display: flex; gap: .5rem; align-items: baseline; justify-content: space-between; flex-wrap: wrap; padding: .65rem 0 }
+  dd { margin: 0; font-size: 1.65rem; font-variant-numeric: tabular-nums; font-weight: 650 }
+  dl div:first-child dd { font-size: 2.5rem; color: var(--accent) }
+  section { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem,100%),1fr)); gap: .65rem }
+  button { font: inherit; font-weight: 600; border-radius: .85rem; background: var(--page); cursor: pointer;
+    color: var(--ink); border: 1px solid var(--line); padding: .9rem; min-height: 3rem }
+  button:first-child { background: var(--accent); color: var(--paper); border-color: var(--accent) }
+  button:hover { filter: brightness(.92) }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+  #status:empty { display: none }
+  @media(prefers-color-scheme: dark) {
+    body { --page: #0c1820; --paper: #162831; --ink: #eef8fa; --line: #344c58; --accent: #6de3ca }
+  }
+</style>
+<main>
+  <h1></h1>
+  <dl aria-live="polite" aria-atomic="true"></dl>
+  <section></section>
+  <p role="alert" id="status">Loading…</p>
+  <noscript>Enable JavaScript and WebAssembly to run this app.</noscript>
+</main>
+<script type="application/json" id="manifest">__VELA_MANIFEST__</script>
+<script type="module">
+  const manifest = JSON.parse(document.getElementById("manifest").textContent)
+  const status = document.getElementById("status")
+  document.title = document.querySelector("h1").textContent = manifest.title
+  function fail(error) {
+    document.querySelectorAll("button").forEach(button => button.disabled = true)
+    status.textContent = "Application stopped. " + error.message
+  }
+  try {
+    const embedded = "__VELA_EMBEDDED__"
+    async function loadModule() {
+      if (embedded) return Uint8Array.from(atob(embedded), c => c.charCodeAt(0))
+      const response = await fetch("./app.wasm", { cache: "no-cache" })
+      if (!response.ok) throw new Error("HTTP " + response.status)
+      return response.arrayBuffer()
+    }
+    const { instance } = await WebAssembly.instantiate(await loadModule())
+    const api = instance.exports
+    const outputs = manifest.fields.map(label => {
+      const row = document.createElement("div")
+      const field = document.createElement("dt")
+      field.textContent = label
+      const value = document.createElement("dd")
+      row.append(field, value)
+      document.querySelector("dl").append(row)
+      return value
+    })
+    let state
+    function render(next) {
+      const values = outputs.map((_, index) => api.vela_view(next, index))
+      state = next
+      outputs.forEach((field, index) => field.textContent = String(values[index]))
+    }
+    render(api.vela_initial())
+    manifest.actions.forEach((label, index) => {
+      const button = document.createElement("button")
+      button.type = "button"
+      button.textContent = label
+      button.addEventListener("click", () => {
+        try { render(api.vela_update(state, index)) }
+        catch (error) { fail(error) }
+      })
+      document.querySelector("section").append(button)
+    })
+    status.textContent = ""
+  } catch (error) { fail(error) }
+</script>
+</html>

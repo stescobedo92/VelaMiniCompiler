@@ -267,7 +267,7 @@ public static partial class VelaGuiComponents
             return string.Empty;
         }
 
-        return Dispatcher.UIThread.InvokeAsync(async () =>
+        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () =>
         {
             var folders = await form.Native.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
@@ -275,7 +275,7 @@ public static partial class VelaGuiComponents
                 AllowMultiple = false,
             }).ConfigureAwait(true);
             return folders.Count > 0 ? folders[0].TryGetLocalPath() ?? string.Empty : string.Empty;
-        }).GetAwaiter().GetResult();
+        }));
     }
 
     /// <summary>Shows a modal Yes/No confirmation dialog. Headless mode safely returns false.</summary>
@@ -290,7 +290,7 @@ public static partial class VelaGuiComponents
             return false;
         }
 
-        return Dispatcher.UIThread.InvokeAsync(async () =>
+        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () =>
         {
             var yes = new Button { Content = "Yes", MinWidth = 84, Margin = new Thickness(0, 0, 8, 0) };
             var no = new Button { Content = "No", MinWidth = 84 };
@@ -320,7 +320,7 @@ public static partial class VelaGuiComponents
             yes.Click += (_, _) => dialog.Close(true);
             no.Click += (_, _) => dialog.Close(false);
             return await dialog.ShowDialog<bool>(form.Native).ConfigureAwait(true);
-        }).GetAwaiter().GetResult();
+        }));
     }
 
     /// <summary>Copies text to the system clipboard, or to the form's headless clipboard.</summary>
@@ -334,9 +334,7 @@ public static partial class VelaGuiComponents
             return;
         }
 
-        Dispatcher.UIThread.InvokeAsync(async () => await form.Native.Clipboard.SetTextAsync(text).ConfigureAwait(true))
-            .GetAwaiter()
-            .GetResult();
+        VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () => await form.Native.Clipboard.SetTextAsync(text).ConfigureAwait(true)));
     }
 
     /// <summary>Reads text from the system clipboard, or from the form's headless clipboard.</summary>
@@ -348,9 +346,7 @@ public static partial class VelaGuiComponents
             return form.HeadlessClipboard;
         }
 
-        return Dispatcher.UIThread.InvokeAsync(async () => await form.Native.Clipboard.GetTextAsync().ConfigureAwait(true) ?? string.Empty)
-            .GetAwaiter()
-            .GetResult();
+        return VelaGui.WaitFor(Dispatcher.UIThread.InvokeAsync(async () => await form.Native.Clipboard.GetTextAsync().ConfigureAwait(true) ?? string.Empty));
     }
 
     /// <summary>Runs work synchronously on the UI thread.</summary>

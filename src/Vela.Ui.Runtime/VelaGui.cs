@@ -48,7 +48,15 @@ public static class VelaGui
             return;
         }
 
-        // Configuration is completed by the first Run call.
+        // A Window needs an IWindowingPlatform before its constructor runs.
+        if (Application.Current is null)
+        {
+            AppBuilder.Configure<App>()
+                .UsePlatformDetect()
+                .LogToTrace()
+                .SetupWithClassicDesktopLifetime([]);
+        }
+
         _appConfigured = true;
     }
 
@@ -63,8 +71,7 @@ public static class VelaGui
             return;
         }
 
-        var window = CreateDialog(title, message, includeInput: false, initial: string.Empty, out _);
-        window.ShowDialog(GetActiveWindow()).GetAwaiter().GetResult();
+        ShowDialog(title, message, includeInput: false, string.Empty, out _);
     }
 
     /// <summary>Shows a single-line prompt dialog and returns the confirmed text.</summary>
@@ -80,8 +87,7 @@ public static class VelaGui
             return result;
         }
 
-        var window = CreateDialog(title, label, includeInput: true, initial: initialValue, out var box);
-        var ok = window.ShowDialog<bool>(GetActiveWindow()).GetAwaiter().GetResult();
+        var ok = ShowDialog(title, label, includeInput: true, initialValue, out var box);
         return ok ? box.Text ?? initialValue : initialValue;
     }
 
@@ -168,19 +174,34 @@ public static class VelaGui
         return VelaGuiComponents.Run(form);
     }
 
-    private static Window GetActiveWindow()
+    // Vela exposes synchronous dialogs. Keep dispatching native events until the
+    // asynchronous operation completes, including when invoked by a button handler.
+    internal static void WaitFor(Task operation)
     {
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
-            && desktop.MainWindow is { } main)
+        if (!operation.IsCompleted && Dispatcher.UIThread.CheckAccess())
         {
-            return main;
+            var frame = new DispatcherFrame();
+            operation.ConfigureAwait(false).GetAwaiter().OnCompleted(() =>
+                Dispatcher.UIThread.Post(() => frame.Continue = false));
+            Dispatcher.UIThread.PushFrame(frame);
+            if (!operation.IsCompleted)
+            {
+                throw new OperationCanceledException("The UI dispatcher stopped.");
+            }
         }
 
-        return new Window();
+        operation.GetAwaiter().GetResult();
     }
 
-    private static Window CreateDialog(string title, string message, bool includeInput, string initial, out TextBox input)
+    internal static T WaitFor<T>(Task<T> operation)
     {
+        WaitFor((Task)operation);
+        return operation.GetAwaiter().GetResult();
+    }
+
+    private static bool ShowDialog(string title, string message, bool includeInput, string initial, out TextBox input)
+    {
+        EnsureReady();
         input = new TextBox { Text = initial, IsVisible = includeInput, Margin = new Thickness(0, 8, 0, 0) };
         var ok = new Button { Content = "OK", Width = 80, Margin = new Thickness(0, 0, 8, 0) };
         var cancel = new Button { Content = "Cancel", Width = 80, IsVisible = includeInput };
@@ -210,8 +231,22 @@ public static class VelaGui
             Content = root,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        ok.Click += (_, _) => window.Close(true);
-        cancel.Click += (_, _) => window.Close(false);
-        return window;
+        var accepted = false;
+        ok.Click += (_, _) => { accepted = true; window.Close(); };
+        cancel.Click += (_, _) => window.Close();
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+            desktop.MainWindow is { IsVisible: true } main)
+        {
+            WaitFor(window.ShowDialog(main));
+        }
+        else
+        {
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            window.Closed += (_, _) => closed.TrySetResult();
+            window.Show();
+            WaitFor(closed.Task);
+        }
+
+        return accepted;
     }
 }

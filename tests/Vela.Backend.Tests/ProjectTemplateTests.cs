@@ -10,6 +10,9 @@ public sealed class ProjectTemplateTests
     [InlineData("api", "application", "main.vela")]
     [InlineData("library", "library", "lib.vela")]
     [InlineData("gui", "application", "main.vela")]
+    [InlineData("app", "application", "main.vela")]
+    [InlineData("kernel", "application", "main.vela")]
+    [InlineData("realtime", "application", "main.vela")]
     [InlineData("package", "source-library", "lib.vela")]
     public void BuiltInTemplatesResolveAsPackages(string template, string expectedKind, string sourceFile)
     {

@@ -9,6 +9,8 @@
     <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../examples/platforms/*.vela;../../examples/platforms/*.app.json"
+                      LogicalName="Vela.Templates.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Vela.Backend.Tests" />
   </ItemGroup>
 </Project>

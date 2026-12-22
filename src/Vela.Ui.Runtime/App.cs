@@ -1,5 +1,4 @@
 using Avalonia;
-using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
 using Avalonia.Themes.Fluent;
 
@@ -12,7 +11,6 @@ public sealed class App : Application
     public override void Initialize()
     {
         Styles.Add(new FluentTheme());
-        Styles.Add(new StyleInclude(new Uri("avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml")));
         RequestedThemeVariant = ThemeVariant.Default;
     }
 }

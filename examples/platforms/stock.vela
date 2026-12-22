@@ -1,0 +1,17 @@
+# One state machine for Avalonia, WebAssembly and Android.
+public fn initial() -> Int {
+    return 12;
+}
+
+public fn update(state: Int, action: Int) -> Int {
+    if action == 0 && state < 40 { return state + 1; }
+    if action == 1 && state > 0 { return state - 1; }
+    if action == 2 { return initial(); }
+    return state;
+}
+
+public fn view(state: Int, field: Int) -> Int {
+    if field == 0 { return state; }
+    if field == 1 { return 40 - state; }
+    return state * 25;
+}
