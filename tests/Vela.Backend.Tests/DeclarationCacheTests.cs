@@ -1,0 +1,262 @@
+using System.Text;
+using Vela.Core.Parsing;
+using Vela.Core.Source;
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+public sealed class DeclarationCacheTests : IDisposable
+{
+    private readonly string _directory = Directory.CreateTempSubdirectory("vela-bodies-").FullName;
+
+    private string CachePath => Path.Combine(_directory, "cache", "bodies.bin");
+
+    public void Dispose() => Directory.Delete(_directory, recursive: true);
+
+    [Theory]
+    [InlineData("record Item { value: Int; }", "record Item { value: Long; }", 3)]
+    [InlineData("record Item { value: Int; }", "record Item { value: Int; note: Text; }", 3)]
+    [InlineData("const Base: Int = 2;", "const Base: Int = 3;", 3)]
+    [InlineData("const Limit: Int = Base * 2;", "const Limit: Int = Base * 3;", 3)]
+    [InlineData("enum Mode { Fast, Slow }", "enum Mode { Slow, Fast }", 3)]
+    [InlineData("fn plain() -> Int { return 1; }", "fn plain() -> Int { return 2; }", 3)]
+    public void AnEditEmitsOnlyTheBodiesThatDependOnIt(string before, string after, int reused)
+    {
+        const string program = """
+            record Item { value: Int; }
+            enum Mode { Fast, Slow }
+            const Base: Int = 2;
+            const Limit: Int = Base * 2;
+            fn plain() -> Int { return 1; }
+            fn make() -> Item { return Item(1); }
+            fn limited() -> Text { let mode = Mode.Fast; return $"{Limit} {mode}"; }
+            fn main() -> Int { return 0; }
+            """;
+        Assert.Contains(before, program, StringComparison.Ordinal);
+
+        // Every declaration has its own file and keeps its position, so only its dependents can change.
+        VelaSourceDocument[] Split(string text) =>
+            text.ReplaceLineEndings("\n").Split('\n').Select((line, index) => Unit($"{index}.vela", line)).ToArray();
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Split(program), cache, 0);
+        AssertSameAsClean(Split(program), cache, 4);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
+    }
+
+    [Fact]
+    public void MethodsDependOnTheirOwnerButNotOnOtherBodies()
+    {
+        static VelaSourceDocument[] Program(string field, string body) =>
+        [
+            Unit("counter.vela", $$"""
+                class Counter() {
+                    private var count: {{field}} = 0;
+                    fn add() { self.count += 1; }
+                    fn read() -> Text { return $"{self.count}"; }
+                    fn other() -> Int { return {{body}}; }
+                }
+                """),
+            Unit("main.vela", "fn main() -> Int { let c = Counter(); c.add(); print(c.read()); return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("Int", "1"), cache, 0);
+        AssertSameAsClean(Program("Int", "2"), cache, 3);
+        AssertSameAsClean(Program("Long", "2"), cache, 0);
+    }
+
+    [Fact]
+    public void AnImportAliasIsPartOfEveryBodyInItsFile()
+    {
+        static VelaSourceDocument[] Program(string module) =>
+        [
+            Unit("a.vela", "module a; public fn value() -> Int { return 1; }"),
+            Unit("b.vela", "module b; public fn value() -> Int { return 1; }"),
+            Unit("main.vela", $"include {module} as m; fn main() -> Int {{ return m.value(); }}")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("a"), cache, 0);
+        AssertSameAsClean(Program("b"), cache, 2);
+    }
+
+    [Fact]
+    public void ABodyThatRegistersAJsonContractIsAlwaysEmitted()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("item.vela", "record Item { id: Int; }"),
+            Unit("main.vela", """
+                include vela.core.json as json;
+                fn plain() -> Int { return 1; }
+                fn main() -> Int { print(json.serialize(Item(plain()))); return 0; }
+                """)
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(program, cache, 0);
+        AssertSameAsClean(program, cache, 1);
+    }
+
+    [Fact]
+    public void AStoredCacheIsReusedByAnotherCompiler()
+    {
+        var program = LargeProgram();
+        var first = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, first, 0);
+        first.Persist();
+        Assert.True(File.Exists(CachePath));
+
+        var second = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, second, program.Length);
+        var written = File.GetLastWriteTimeUtc(CachePath);
+        second.Persist();
+        Assert.Equal(written, File.GetLastWriteTimeUtc(CachePath));
+
+        // One edit rewrites the file with stored and new bodies together.
+        program[3] = Unit(program[3].Source.FilePath, program[3].Source.Text.Replace("total += 3;", "total += 4;", StringComparison.Ordinal));
+        AssertSameAsClean(program, second, program.Length - 1);
+        second.Persist();
+        AssertSameAsClean(program, VelaSyntaxCache.Open(CachePath), program.Length);
+        Assert.Single(Directory.GetFiles(Path.GetDirectoryName(CachePath)!));
+    }
+
+    [Fact]
+    public void ADamagedCacheIsIgnoredAndReplaced()
+    {
+        var program = LargeProgram();
+        var cache = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, cache, 0);
+        cache.Persist();
+        var valid = File.ReadAllBytes(CachePath);
+
+        // The header, the compiler identity, the index, the code and the checksum, then files cut short.
+        foreach (var position in new[] { 0, 10, 24, 40, valid.Length / 2, valid.Length - 1 })
+        {
+            var damaged = valid.ToArray();
+            damaged[position] ^= 0x55;
+            File.WriteAllBytes(CachePath, damaged);
+            AssertSameAsClean(program, VelaSyntaxCache.Open(CachePath), 0);
+        }
+
+        foreach (var length in new[] { 0, 5, 31, valid.Length / 2, valid.Length - 1 })
+        {
+            File.WriteAllBytes(CachePath, valid[..length]);
+            var damaged = VelaSyntaxCache.Open(CachePath);
+            AssertSameAsClean(program, damaged, 0);
+            damaged.Persist();
+            AssertSameAsClean(program, VelaSyntaxCache.Open(CachePath), program.Length);
+        }
+    }
+
+    [Fact]
+    public void ASyntaxErrorKeepsTheStoredBodies()
+    {
+        var program = LargeProgram();
+        var cache = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, cache, 0);
+        cache.Persist();
+
+        var broken = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean([Unit("main.vela", "fn main( {")], broken, 0, allowErrors: true);
+        broken.Persist();
+        AssertSameAsClean(program, VelaSyntaxCache.Open(CachePath), program.Length);
+    }
+
+    [Fact]
+    public void ALockedCacheNeverStopsACompilation()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
+        File.WriteAllBytes(CachePath, []);
+        using var locked = new FileStream(CachePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var program = LargeProgram();
+        var blocked = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, blocked, 0);
+        if (OperatingSystem.IsWindows())
+        {
+            blocked.Persist();
+            Assert.Single(Directory.GetFiles(Path.GetDirectoryName(CachePath)!));
+        }
+    }
+
+    [Fact]
+    public void AnErrorIsReportedAgainFromACachedProgram()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("good.vela", "fn good() -> Int { return 1; }"),
+            Unit("main.vela", "fn main() -> Int { let x: Text = good(); return 0; }")
+        ];
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(program, cache, 0, allowErrors: true);
+        AssertSameAsClean(program, cache, 1, allowErrors: true);
+    }
+
+    [Fact]
+    public void OnlyCompilationsWithoutReuseKeepTheIntermediateModel()
+    {
+        VelaSourceDocument[] program = [Unit("main.vela", "fn main() -> Int { return 0; }")];
+        Assert.NotNull(VelaCompiler.Compile(program).Intermediate);
+        Assert.Null(VelaCompiler.Compile(program, options: new VelaCompileOptions { SyntaxCache = new VelaSyntaxCache() }).Intermediate);
+        Assert.NotNull(VelaCompiler.Compile(program, options: new VelaCompileOptions(CollectSemanticModel: true) { SyntaxCache = new VelaSyntaxCache() }).Intermediate);
+    }
+
+    [Theory]
+    [InlineData("fn main() -> Int { return 0; } // end")]
+    [InlineData("/// doc\nfn main() { print($\"a {1 + 2} b\"); }")]
+    [InlineData("let a = \"open")]
+    [InlineData("let a = $\"open {1")]
+    [InlineData("let a = 1_")]
+    [InlineData("let a = 0x")]
+    [InlineData("/* open")]
+    [InlineData("a /")]
+    [InlineData("é_1 .. 2.")]
+    [InlineData("\"\\")]
+    [InlineData("")]
+    public void ASegmentIsLexedAsIfItWereAlone(string text)
+    {
+        const string before = "// 9 \"\n1";
+        var combined = new SourceText(before + text + "9\"} */ x", "all.vela");
+        var alone = VelaParser.Parse(new SourceText(text, "one.vela"));
+        var segment = VelaParser.ParseDocument(combined, new SourceText(text, "one.vela"), before.Length);
+
+        Assert.Equal(alone.Lex!.Tokens.Select(token => (token.Kind, token.Text, token.Value, token.Span.Start, token.Span.Length)),
+            segment.Lex!.Tokens.Select(token => (token.Kind, token.Text, token.Value, token.Span.Start - before.Length, token.Span.Length)));
+        Assert.Equal(alone.Lex.Trivia.Select(trivia => (trivia.Kind, trivia.Text, trivia.Span.Start)),
+            segment.Lex.Trivia.Select(trivia => (trivia.Kind, trivia.Text, trivia.Span.Start - before.Length)));
+        Assert.Equal(alone.Diagnostics.Select(error => (error.Code, error.Message, error.Span.Start, error.Span.Length)),
+            segment.Diagnostics.Select(error => (error.Code, error.Message, error.Span.Start - before.Length, error.Span.Length)));
+    }
+
+    private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));
+
+    /// <summary>One function per file, long enough to damage the stored code in several places.</summary>
+    private static VelaSourceDocument[] LargeProgram()
+    {
+        var program = new VelaSourceDocument[24];
+        for (var file = 0; file < program.Length - 1; file++)
+        {
+            var text = new StringBuilder($"fn part{file}() -> Int {{\n    var total = 0;\n");
+            for (var line = 0; line < 60; line++)
+            {
+                text.Append("    total += 3;\n");
+            }
+
+            program[file] = Unit($"part{file}.vela", text.Append("    return total;\n}\n").ToString());
+        }
+
+        program[^1] = Unit("main.vela", "fn main() -> Int { print(\"é\"); return part0(); }");
+        return program;
+    }
+
+    private static void AssertSameAsClean(VelaSourceDocument[] program, VelaSyntaxCache cache, int reused, bool allowErrors = false)
+    {
+        var clean = VelaCompiler.Compile(program);
+        var cached = VelaCompiler.Compile(program, options: new VelaCompileOptions { SyntaxCache = cache });
+        Assert.True(allowErrors || !clean.HasErrors, string.Join("\n", clean.Diagnostics));
+        Assert.Equal(clean.Diagnostics, cached.Diagnostics);
+        Assert.Equal(clean.GeneratedSource, cached.GeneratedSource);
+        Assert.Equal(reused, cache.ReusedFunctions);
+    }
+}

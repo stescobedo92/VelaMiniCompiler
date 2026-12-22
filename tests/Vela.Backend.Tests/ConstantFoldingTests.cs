@@ -81,7 +81,8 @@ public sealed class ConstantFoldingTests
         var lines = compilation.GeneratedSource!.Split(Environment.NewLine).Select(static line => line.Trim()).ToArray();
         var chained = Array.IndexOf(lines, "if (score >= 80)");
         Assert.True(chained > 1);
-        Assert.Equal("#line 4 \"grades.vela\"", lines[chained - 1]);
+        Assert.Equal("#line 4", lines[chained - 1]);
+        Assert.Contains("#line 1 \"grades.vela\"", lines);
         Assert.Equal("else", lines[chained - 2]);
         Assert.Equal(3, lines.Count(static line => line == "else"));
     }

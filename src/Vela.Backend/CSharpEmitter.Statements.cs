@@ -14,6 +14,7 @@ internal sealed partial class CSharpEmitter
 {
     private void EmitScript(MirRegion statements)
     {
+        BeginDeclaration();
         _writer.WriteLine("private static int __script()");
         _writer.WriteLine("{");
         _writer.Indent();

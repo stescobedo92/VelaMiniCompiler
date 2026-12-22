@@ -1392,7 +1392,13 @@ internal static partial class VelaCommandLine
         }
 
         var documents = VelaProjectSources.Read(package, options?.TestMode == true);
-        var compilation = VelaCompiler.Compile(documents, imports ?? [], (options ?? VelaCompileOptions.Default) with { NuGet = package.Root.NuGet });
+        var settings = (options ?? VelaCompileOptions.Default) with { NuGet = package.Root.NuGet };
+        var bodies = settings.SyntaxCache is null && !settings.CollectSemanticModel
+            && documents.Sum(static document => document.Source.Length) >= VelaSyntaxCache.MinimumStoredSourceLength
+            ? VelaSyntaxCache.Open(VelaBuildService.GetDeclarationCachePath(package.Root.ManifestPath, settings.TestMode))
+            : null;
+        var compilation = VelaCompiler.Compile(documents, imports ?? [], bodies is null ? settings : settings with { SyntaxCache = bodies });
+        bodies?.Persist();
         if (compilation.NuGet.Count == 0)
         {
             return compilation;

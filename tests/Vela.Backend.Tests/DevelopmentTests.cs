@@ -30,7 +30,7 @@ public sealed class DevelopmentTests
     }
 
     [Fact]
-    public void InvalidatingAFunctionAlsoInvalidatesAllTransitiveUsers()
+    public void OnlyChangedInterfacesInvalidateTheirUsers()
     {
         var cache = new VelaSyntaxCache();
         var options = new VelaCompileOptions { SyntaxCache = cache };
@@ -42,12 +42,21 @@ public sealed class DevelopmentTests
             Unit("main.vela", "fn main() -> Int { return g(); }")
         ];
         Assert.False(VelaCompiler.Compile(inputs, options: options).HasErrors);
+
+        // A new body leaves every caller as it was. A new signature affects the function that names it, but not main.
         inputs[0] = Unit("f.vela", "fn f() -> Int { return 2; }");
-        var changed = VelaCompiler.Compile(inputs, options: options);
-        Assert.Equal(1, cache.ReusedFunctions);
-        Assert.Equal(VelaCompiler.Compile(inputs).GeneratedSource, changed.GeneratedSource);
+        AssertReused(3);
+        inputs[0] = Unit("f.vela", "fn f(extra: Int = 1) -> Int { return extra; }");
+        AssertReused(2);
         inputs[0] = Unit("f.vela", "fn z() -> Int { return 2; }");
         Assert.True(VelaCompiler.Compile(inputs, options: options).HasErrors);
+
+        void AssertReused(int expected)
+        {
+            var changed = VelaCompiler.Compile(inputs, options: options);
+            Assert.Equal(expected, cache.ReusedFunctions);
+            Assert.Equal(VelaCompiler.Compile(inputs).GeneratedSource, changed.GeneratedSource);
+        }
     }
 
     [Theory]

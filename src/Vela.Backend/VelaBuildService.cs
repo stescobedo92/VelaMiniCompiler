@@ -394,6 +394,10 @@ public sealed class VelaBuildService
     /// <summary>Returns the directory that holds Vela's reusable build workspaces.</summary>
     public static string CacheDirectory => Path.Combine(Path.GetTempPath(), "vela");
 
+    /// <summary>Returns the file that keeps the generated bodies of a package. Test builds contain more files and use their own.</summary>
+    public static string GetDeclarationCachePath(string manifestPath, bool testMode) =>
+        Path.Combine(CacheDirectory, "declarations", VelaBuildCache.Key(Path.GetFullPath(manifestPath), testMode ? "test" : "build") + ".bin");
+
     /// <summary>Publishes a Vela library and writes its ABI manifest beside the native artifact.</summary>
     public async Task<VelaLibraryBuildResult> BuildLibraryAsync(
         VelaLibraryCompilation compilation,

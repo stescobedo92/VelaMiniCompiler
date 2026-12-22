@@ -52,7 +52,7 @@ internal sealed partial class CSharpEmitter
                     return $"{api}.Text({value}, {(required ? "true" : "false")}, {(max ?? int.MaxValue).ToString(CultureInfo.InvariantCulture)})";
                 case "Int": case "Long": case "UInt": case "Double": case "Float": case "Decimal":
                 case "Bool": case "Date": case "Uuid": case "Bytes":
-                    _jsonRecords.Add(name);
+                    AddJsonContract(name);
                     return $"{api}.ReadScalar<{name}>({value}, __VelaJsonContext.Default)";
                 case "Option" when current.TypeArguments is [var inner]:
                     return $"{api}.Optional<{CSharpType(inner)}>({value}, static {arg} => {Reader(inner, arg, depth + 1)})";

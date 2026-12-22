@@ -1,0 +1,67 @@
+using Vela.Core.Syntax;
+
+namespace Vela.Backend;
+
+/// <summary>Reuses the generated code of functions and methods whose inputs did not change.</summary>
+internal sealed partial class CSharpEmitter
+{
+    /// <summary>The state before a body is emitted. A body is stored only if nothing outside its own text changed.</summary>
+    private readonly record struct BodyMark(bool IsReusable, UInt128 Key, int Start, int Diagnostics, int SharedUses);
+
+    private void PrepareReuse(CompilationUnitSyntax root)
+    {
+        // Tooling and instrumentation need to visit every node, and loan checks follow calls through every body.
+        if (_options.SyntaxCache is not { } cache || _semantic is not null || _options.Coverage || _options.DebugHooks
+            || _options.Profile || _libraryMode || _imports.Count != 0
+            || _coreModuleAliases.ContainsValue("vela.core.stream") || _coreModuleAliases.ContainsValue("vela.core.ownership"))
+        {
+            return;
+        }
+
+        // Reused bodies are never lowered, so an intermediate model would be incomplete.
+        Intermediate.IsRecording = false;
+        cache.BeginEmission();
+        _fingerprints = new DeclarationFingerprints(root, _source, _getLocation, _getPackage, _modules,
+            _options.NuGet.Select(static package => package.ToString()));
+    }
+
+    /// <summary>
+    /// Restarts the numbering of temporaries, which only have to be unique inside one C# method. The code of a
+    /// declaration then does not depend on what was emitted before it.
+    /// </summary>
+    private void BeginDeclaration()
+    {
+        _lineFile = null;
+        _switchIdentifier = 0;
+        _deferScopeIdentifier = 0;
+        _deferSnapshotIdentifier = 0;
+        _runtimeExceptionMemberIdentifier = 0;
+        _destructuringIdentifier = 0;
+        _callArgumentIdentifier = 0;
+        _compoundIdentifier = 0;
+        _rangeIdentifier = 0;
+        _armIdentifier = 0;
+    }
+
+    private bool TryReuse(FunctionDeclarationSyntax function, string? owner, out BodyMark mark)
+    {
+        BeginDeclaration();
+        if (_fingerprints is null || function.FfiKeyword is not null)
+        {
+            mark = default;
+            return false;
+        }
+
+        var key = _fingerprints.Of(function, owner);
+        mark = new BodyMark(true, key, _writer.Length, _diagnostics.Items.Count, _sharedUses);
+        return _options.SyntaxCache!.TryReuse(key, _writer);
+    }
+
+    private void Remember(in BodyMark mark)
+    {
+        if (mark.IsReusable && mark.Diagnostics == _diagnostics.Items.Count && mark.SharedUses == _sharedUses)
+        {
+            _options.SyntaxCache!.Save(mark.Key, _writer.Since(mark.Start));
+        }
+    }
+}

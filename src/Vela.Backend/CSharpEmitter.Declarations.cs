@@ -12,6 +12,7 @@ internal sealed partial class CSharpEmitter
 {
     private void EmitEnum(EnumDeclarationSyntax declaration)
     {
+        BeginDeclaration();
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
         var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
         var symbol = _enums[_modules.TypeKey(declaration.Identifier)];
@@ -177,6 +178,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitRecord(RecordDeclarationSyntax record)
     {
+        BeginDeclaration();
         ValidateAttributes(record.Attributes ?? [], AttributeTarget.Type);
         var symbol = _records[_modules.TypeKey(record.Identifier)];
         var genericNames = symbol.GenericNames;
@@ -237,7 +239,7 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
-                EmitObjectMethod(method.Function, symbol, genericNames, instance);
+                EmitObjectMethod(method.Function, record.Identifier.Text, symbol, genericNames, instance);
             }
         }
         finally
@@ -251,6 +253,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObject(ObjectDeclarationSyntax declaration)
     {
+        BeginDeclaration();
         var symbol = _objects[_modules.TypeKey(declaration.Identifier)];
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
         var outerGenericContext = EnterGenericContext(declaration.GenericParameters);
@@ -408,7 +411,7 @@ internal sealed partial class CSharpEmitter
             foreach (var method in declaration.Members.OfType<ObjectMethodSyntax>())
             {
                 _writer.WriteLine();
-                EmitObjectMethod(method.Function, symbol, genericNames, methodConstructorScope);
+                EmitObjectMethod(method.Function, declaration.Identifier.Text, symbol, genericNames, methodConstructorScope);
             }
         }
         finally
@@ -422,10 +425,16 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObjectMethod(
         FunctionDeclarationSyntax function,
+        string owner,
         TypeSymbol container,
         IReadOnlyCollection<string> objectGenericNames,
         Scope constructorScope)
     {
+        if (TryReuse(function, owner, out var mark))
+        {
+            return;
+        }
+
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Method);
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
@@ -436,6 +445,8 @@ internal sealed partial class CSharpEmitter
         {
             _genericContext = outerGenericContext;
         }
+
+        Remember(mark);
     }
 
     private void EmitObjectMethodCore(
@@ -569,54 +580,13 @@ internal sealed partial class CSharpEmitter
 
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
-        // Binding for tooling, instrumentation and generated contracts must always visit every node.
-        var cache = _options.SyntaxCache;
-        if (cache is null || _semantic is not null || _options.Coverage || _options.DebugHooks ||
-            _imports.Count != 0 || _options.Profile || _libraryMode ||
-            function is not { AsyncKeyword: null, FfiKeyword: null, GenericParameters.Count: 0 }
-            || function.Attributes is { Count: > 0 } || !function.Body.Statements.All(CanCache))
+        if (TryReuse(function, null, out var mark))
         {
-            EmitFunctionBody(function);
             return;
         }
 
-        if (cache.TryReuse(function, out var code))
-        {
-            _writer.AppendGenerated(code!);
-            return;
-        }
-
-        var start = _writer.Length;
-        var count = _diagnostics.Items.Count;
         EmitFunctionBody(function);
-        if (_diagnostics.Items.Count == count)
-        {
-            cache.Save(function, _writer.Since(start));
-        }
-
-        static bool CanCache(StatementSyntax statement) => statement switch
-        {
-            ReturnStatementSyntax { Expression: { } result } => IsReusable(result),
-            LetStatementSyntax local => IsReusable(local.Initializer),
-            VarStatementSyntax local => IsReusable(local.Initializer),
-            ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assign } =>
-                IsReusable(assign.Value),
-            WhileStatementSyntax loop => IsReusable(loop.Condition) && loop.Body.Statements.All(CanCache),
-            IfStatementSyntax branch => IsReusable(branch.Condition) && branch.ThenBlock.Statements.All(CanCache) &&
-                (branch.ElseClause is null || (branch.ElseClause.ElseIf is null && branch.ElseClause.Block.Statements.All(CanCache))),
-            _ => false
-        };
-
-        static bool IsReusable(ExpressionSyntax value) => value switch
-        {
-            NameExpressionSyntax or LiteralExpressionSyntax => true,
-            UnaryExpressionSyntax unary => IsReusable(unary.Operand),
-            BinaryExpressionSyntax binary => IsReusable(binary.Left) && IsReusable(binary.Right),
-            ParenthesizedExpressionSyntax grouped => IsReusable(grouped.Expression),
-            CallExpressionSyntax { Callee: NameExpressionSyntax, TypeArguments.Count: 0 } call =>
-                call.Arguments.All(a => !a.IsNamed && IsReusable(a.Expression)),
-            _ => false
-        };
+        Remember(mark);
     }
 
     private void EmitFunctionBody(FunctionDeclarationSyntax function)

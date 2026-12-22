@@ -47,13 +47,7 @@ public sealed class VelaParser
             throw new ArgumentException("The source segment does not match the document.", nameof(document));
         }
 
-        var local = new VelaLexer(document).Lex();
-        TextSpan Shift(TextSpan span) => new(start + span.Start, span.Length);
-        var shifted = new LexResult(
-            local.Tokens.Select(token => token with { Span = Shift(token.Span) }).ToArray(),
-            local.Diagnostics.Select(error => error with { Span = Shift(error.Span) }).ToArray(),
-            local.Trivia.Select(trivia => trivia with { Span = Shift(trivia.Span) }).ToArray());
-        return new VelaParser(combined, shifted).ParseCompilationUnit();
+        return new VelaParser(combined, new VelaLexer(combined, start, document.Length).Lex()).ParseCompilationUnit();
     }
 
     public ParseResult ParseCompilationUnit()

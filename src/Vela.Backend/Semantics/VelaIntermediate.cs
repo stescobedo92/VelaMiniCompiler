@@ -77,6 +77,12 @@ public sealed class VelaIntermediate
 
     internal MirRegion Script { get; }
 
+    /// <summary>
+    /// Whether regions, types and call targets are kept after they are emitted. The C# back end reads each one once,
+    /// so a compilation that no later stage analyzes avoids one table entry per expression.
+    /// </summary>
+    internal bool IsRecording { get; set; } = true;
+
     internal VelaType? TypeOf(ExpressionSyntax expression) => _values.GetValueOrDefault(expression)?.Type;
 
     internal FunctionDeclarationSyntax? CallTarget(CallExpressionSyntax call) =>
@@ -87,7 +93,10 @@ public sealed class VelaIntermediate
         if (!_values.TryGetValue(expression, out var instruction))
         {
             instruction = MirValue.Lower(expression);
-            _values.Add(expression, instruction);
+            if (IsRecording)
+            {
+                _values.Add(expression, instruction);
+            }
         }
 
         return instruction;
@@ -98,7 +107,10 @@ public sealed class VelaIntermediate
         if (!_regions.TryGetValue(block, out var region))
         {
             region = Lower(block.Statements);
-            _regions.Add(block, region);
+            if (IsRecording)
+            {
+                _regions.Add(block, region);
+            }
         }
 
         return region;

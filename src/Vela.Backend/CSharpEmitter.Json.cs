@@ -10,6 +10,12 @@ internal sealed partial class CSharpEmitter
 {
     private readonly SortedSet<string> _jsonRecords = new(StringComparer.Ordinal);
 
+    private void AddJsonContract(string type)
+    {
+        _jsonRecords.Add(type);
+        _sharedUses++;
+    }
+
     private ExpressionResult EmitRecordJson(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
     {
         var read = operation.Text == "deserialize";
@@ -21,7 +27,7 @@ internal sealed partial class CSharpEmitter
 
         var type = read ? ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span) : arguments[0].Type;
         var contract = JsonContract(type, call.Span);
-        _jsonRecords.Add(CSharpType(type));
+        AddJsonContract(CSharpType(type));
         if (!read)
         {
             return EmitCoreFunction(call, operation, arguments, VelaType.Text, [type],

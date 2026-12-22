@@ -77,7 +77,9 @@ public static class VelaCompiler
             NuGet = options.NuGet,
             RequiresDuckDb = emitter.RequiresDuckDb,
             RequiresYaml = emitter.RequiresYaml,
-            Intermediate = emitter.Intermediate
+
+            // The portable back ends bind the program again when this is null.
+            Intermediate = emitter.Intermediate is { IsRecording: true } intermediate ? intermediate : null
         };
     }
 
