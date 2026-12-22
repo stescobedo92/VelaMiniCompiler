@@ -6,6 +6,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Vela.Registry.Server;
 
@@ -38,6 +39,7 @@ public static class RegistryApplication
             context.ProblemDetails.Extensions.TryAdd("code", context.HttpContext.Response.StatusCode switch
             {
                 StatusCodes.Status404NotFound => "not_found",
+                StatusCodes.Status413PayloadTooLarge => "package_too_large",
                 >= 500 => "internal_error",
                 _ => "invalid_request"
             }));
@@ -76,7 +78,7 @@ public static class RegistryApplication
         Directory.CreateDirectory(settings.PackagesPath);
         services.AddDataProtection().SetApplicationName("vela-registry").PersistKeysToFileSystem(new DirectoryInfo(settings.ProtectionPath));
         services.AddSingleton(settings);
-        services.AddSingleton(TimeProvider.System);
+        services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton(static provider => new RegistryDatabase(provider.GetRequiredService<RegistrySettings>().DatabasePath));
         services.AddSingleton(static provider =>
         {

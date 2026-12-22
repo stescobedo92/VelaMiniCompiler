@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
 
@@ -10,6 +11,7 @@ internal static class RegistryEndpoints
 {
     public const string AuthPolicy = "auth";
     public const string PublishPolicy = "publish";
+    private const int EnvelopeBytes = 64 * 1024;
     private const string Immutable = "public, max-age=31536000, immutable";
     private static readonly string[] Reads = [HttpMethods.Get, HttpMethods.Head];
 
@@ -19,7 +21,10 @@ internal static class RegistryEndpoints
         MapGallery(app.MapGroup("/api/v1"));
         MapAccount(app.MapGroup("/api/v1"));
         MapManagement(app.MapGroup("/api/v1"));
-        app.MapPut("/api/v2/package", PublishAsync).RequireRateLimiting(PublishPolicy);
+        // The multipart envelope needs some room; every other route keeps the small global limit. As metadata it applies
+        // before any refusal, and Kestrel then reads the rest of a refused upload instead of resetting the connection.
+        app.MapPut("/api/v2/package", PublishAsync).RequireRateLimiting(PublishPolicy)
+            .WithMetadata(new BodyLimit(app.Services.GetRequiredService<RegistrySettings>().MaxPackageBytes + EnvelopeBytes));
         app.MapGet("/health", static (RegistryDatabase database) =>
         {
             database.Read(static session => session.Number("SELECT 1"));
@@ -231,17 +236,16 @@ internal static class RegistryEndpoints
     {
         var caller = await guard.RequireKeyOrSessionAsync(context);
 
-        // The multipart envelope needs some room. Every other route keeps the small global limit.
-        const int EnvelopeBytes = 64 * 1024;
-        var limit = settings.MaxPackageBytes + EnvelopeBytes;
-        if (context.Request.ContentLength > limit)
+        if (context.Request.ContentLength > settings.MaxPackageBytes + EnvelopeBytes)
         {
-            throw PackagePublisher.TooLarge(settings);
-        }
+            // Nothing reads this body. Without the limit Kestrel discards it, for at most five seconds, so that a client
+            // that is still sending can read the answer.
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
+            {
+                bodySize.MaxRequestBodySize = null;
+            }
 
-        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySize)
-        {
-            bodySize.MaxRequestBodySize = limit;
+            throw PackagePublisher.TooLarge(settings);
         }
 
         if (!MediaTypeHeaderValue.TryParse(context.Request.ContentType, out var contentType)
@@ -315,4 +319,6 @@ internal static class RegistryEndpoints
     private static int Skip(int? skip) => Math.Clamp(skip ?? 0, 0, 10_000);
 
     private static int Take(int? take) => Math.Clamp(take ?? 20, 1, 100);
+
+    private sealed record BodyLimit(long? MaxRequestBodySize) : IRequestSizeLimitMetadata;
 }
