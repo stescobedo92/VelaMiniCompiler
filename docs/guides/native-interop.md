@@ -5,6 +5,8 @@ description: Export Vela functions as a native shared library and call them from
 
 # Native interop (FFI/ABI)
 
+The development checkout adds [persistent callbacks and nested record returns](/overview/next#ffi). Review [wire layout and ownership rules](/language/specification#wire) before building a client.
+
 For the compiler on `master`, see the [development examples and their limits](/overview/development#portable).
 
 A `library` package exports `public ffi fn` functions through a small,

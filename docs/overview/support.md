@@ -97,7 +97,7 @@ The UI applies two-space indentation to JSON objects and arrays. It preserves la
 dotnet $vela test examples/integration/postgres-transactions.vela
 ~~~
 
-<<< @/../examples/integration/postgres-transactions.vela
+<<< @/_archive/v0.6.0/postgres-transactions.vela
 
 The PostgreSQL 17.12 test binds a value containing an apostrophe, reads it as a record, verifies its absence after rollback and reads the committed row. The temporary table belongs to the session and disappears when that session ends. This test requires a live database and runs separately from the workspace.
 

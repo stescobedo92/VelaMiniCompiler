@@ -97,7 +97,7 @@ La interfaz aplica dos espacios de sangría a los objetos y arreglos JSON. Conse
 dotnet $vela test examples/integration/postgres-transactions.vela
 ~~~
 
-<<< @/../examples/integration/postgres-transactions.vela
+<<< @/_archive/v0.6.0/postgres-transactions.vela
 
 La prueba con PostgreSQL 17.12 envía un valor con apóstrofo como parámetro, lo lee como registro, comprueba su ausencia tras revertir y recupera la fila confirmada. La tabla temporal desaparece cuando termina la sesión. Esta prueba requiere un servidor real y se ejecuta por separado del workspace.
 

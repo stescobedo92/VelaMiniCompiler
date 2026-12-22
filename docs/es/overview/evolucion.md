@@ -18,10 +18,13 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | Compilación incremental | ✅ [Dependencias externas e invalidación transitiva](./release-06#build) | 🟡 Las declaraciones globales pueden exigir análisis completo. |
 | Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
-| SQL | ✅ [SQL verificado, uniones, agrupación y reversión de migraciones](./release-06#sql) | 🟡 El esquema declarado puede diferir de la base real. |
-| Native AOT | ✅ [HTTP, SQLite](./development#aot) y [YAML](./release-06#data) | 🟡 GUI, gRPC, PostgreSQL, DuckDB y NuGet aún requieren el runtime. |
-| C y C++ | ✅ [C17 y C++17 con seis tipos escalares y registros planos](./release-06#portable) | 🟡 Sin propiedad compartida de memoria dinámica en la ABI portable. |
-| WebAssembly | ✅ [1.000 entradas en Chrome y Node y comando WASI Preview 1](./release-06#wasm) | 🟡 Subconjunto experimental sin asignación dinámica. |
+| SQL | ✅ [Contratos en vivo para tres motores y validación previa a una escritura](./next#data) | 🟡 Sin validación de índices, claves foráneas ni valores predeterminados. |
+| Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI y llamadas NuGet estáticas](./next#adapters) | 🟡 Comprueba recorte y dependencias nativas en cada destino y paquete. |
+| C y C++ | ✅ [Enlaces persistentes, entrada y salida anidada y liberación explícita](./next#ffi) | ℹ️ El cliente debe serializar los callbacks y conservar el contexto. |
+| WebAssembly | ✅ [Navegador con runtime administrado o AOT y perfil portable con WASI](./next#targets) | 🟡 El navegador no admite todos los adaptadores del sistema. |
+| Aplicaciones | ✅ [Ventanas, WebAssembly y Android](./platforms#app) con la misma lógica | 🟡 Estado entero, campos numéricos y acciones. Quedan iOS y la ejecución en ARM64. |
+| Kernel y controladores | ✅ [Multiboot, COM1, teclado PS/2, PIT y VGA en QEMU](./platforms#kernel) | 🟡 Un solo espacio de direcciones, con consulta periódica. |
+| Tiempo real | ✅ [Análisis de límites y simulación del ATmega2560](./platforms#time) | 🟡 El plazo físico depende de la placa y del reloj. |
 
 ## Límites de las nuevas interfaces
 
@@ -33,13 +36,13 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 | --- | --- | --- |
 | 0.6 · Proyectos | ✅ [Vigilancia de dependencias, invalidación y medición con 513 funciones](./release-06#build) | ⬜ Espacios de nombres de tipos y caché persistente por declaración. |
 | 0.7 · Web | ✅ [Controladores, filtros síncronos y asíncronos, rutas asíncronas, JWT, roles, CORS, límites, TLS y WebSockets](./development#web) | ⬜ Políticas por recurso, rotación de claves y pruebas sostenidas de carga y cancelación. |
-| 0.8 · Datos | ✅ [Tres motores, esquema, rangos, uniones, agrupaciones, asincronía y lotes atómicos](./release-06#sql) | ⬜ Comparación con el esquema real, gramática por motor y conmutación distribuida. |
-| 0.9 · Arquitectura | ✅ [Análisis de tipos portable separado, HIR, MIR con flujo de control, constantes y LLVM](./release-06#portable) | ⬜ Compartir la capa semántica con todo el backend administrado. |
-| 1.0 · Estabilidad | ✅ [76 ejemplos históricos](./release-06#verify), auditoría, [perfiles y límite de asignaciones](./release-06#build) | ⬜ Especificación normativa completa, compatibilidad binaria y mediciones sostenidas. |
-| 1.1 · Interoperabilidad | ✅ [Bloqueo transitivo de NuGet](./release-06#lock), llamadas estáticas y [registros C/C++](./release-06#portable) | ⬜ Funciones de retorno, estructuras anidadas y propiedad entre runtimes. |
-| 1.2 · Lenguaje | ✅ [UUID, fechas, bytes, XML, YAML, regex, SIMD y streams asíncronos](./release-06#data), métodos de registro | ⬜ Los formatos tienen límites. Falta deserialización YAML tipada general. |
-| 1.3 · Destinos | ✅ [WebAssembly en navegador y WASI](./release-06#wasm), HTTP, SQLite y YAML nativos | ⬜ Más navegadores, adaptadores, plataformas y garantías de ABI estable. |
-| 2.0 · Sistemas | ✅ [Flujo de control comprobado en LLVM](./release-06#portable) y [análisis del cierre de streams entre funciones](./release-06#resources) | ⬜ LLVM para todo el lenguaje, modelo de memoria y verificación de movimientos, préstamos y tiempos de vida. |
+| 0.8 · Datos | ✅ [Deriva de esquema y recuperación de migraciones con promoción de réplica PostgreSQL](./next#recovery) | 🟡 Orquestación del clúster y replicación duradera a cargo del operador. |
+| 0.9 · Arquitectura | ✅ [Operaciones de expresión, conversiones, llamadas y regiones de control compartidas](./next#ir) | 🟡 Separar la resolución de tipos restante de la generación de C#. |
+| 1.0 · Estabilidad | ✅ [Contratos y actualizaciones compatibles en Windows x64 y Linux x64](./next#ffi) | 🟡 Completar la gramática contextual, el modelo de memoria y las pruebas en otros destinos. |
+| 1.1 · Interoperabilidad | ✅ [Callbacks reutilizables con contexto y retorno de registros anidados en la ABI portable](./next#ffi) | ℹ️ Los enlaces usan llamadas serializadas y firmas escalares de callback. |
+| 1.2 · Lenguaje | ✅ [YAML tipado con registros genéricos, mapas, listas, arreglos y opcionales](./next#yaml) | 🟡 Perfil acotado a un documento sin alias ni etiquetas explícitas. |
+| 1.3 · Destinos | ✅ [Sitios de navegador comprimidos, adaptadores nativos y bloqueos NuGet por destino](./next#targets) | 🟡 Verificar por separado sistemas, navegadores, interfaz gráfica y paquetes externos. |
+| 2.0 · Sistemas | ✅ [Bitcode LLVM de aplicación, movimientos de registros portables, préstamos de flujos y agregados](./next#loans) | 🟡 LLVM autónomo aún cubre un subconjunto. La verificación de préstamos es explícita. |
 
 ## Dónde seguir los cambios
 

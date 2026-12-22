@@ -24,7 +24,7 @@ These checks use disposable data. For the [Tasks API](./tareas), use its separat
 
 The following ticket service declares two tables, creates them in memory and binds parameters by record field order. The returned records use column names, including aliases. Change `g.id = $1` to `g.name = $1` in the paginated query and run `vela check checked-sql.vela`. Expect `VEL3047` because the parameter is an integer and `name` is text. Restore the comparison before running the test again.
 
-<<< @/../examples/integration/checked-sql.vela
+<<< @/_archive/v0.6.0/checked-sql.vela
 
 | Operation | Contract |
 | --- | --- |
@@ -46,7 +46,7 @@ SQLite, PostgreSQL and DuckDB share a migration journal. Use ordered files such 
 
 `yaml.get` reads flat mappings. `yaml.get_path` adds nested maps and zero-based sequence indices, separated by dots. Lookup is bounded to 32 levels and one document of at most 1,048,576 characters. Duplicate keys, explicit tags and anchors fail validation. A missing or invalid value returns `None`.
 
-<<< @/../examples/integration/config.vela
+<<< @/_archive/v0.6.0/config.vela
 
 On a Windows x64 machine with the [native toolchain](/guides/targets), run `vela publish config.vela --target win-x64 --mode native-aot --output target/config` and then `./target/config/config.exe`. The native executable prints `Vela`. YAML joins [HTTP and SQLite](./development#aot) on this path. GUI, gRPC, PostgreSQL, DuckDB and managed NuGet packages still use the framework when AOT is requested.
 
@@ -75,7 +75,7 @@ Run the first and third commands when approving a graph change. Commit `vela.nug
 
 Install Clang and a target linker. The portable front end binds declarations and lexical scopes to typed expressions (HIR). Lowering builds blocks with explicit branches and single-assignment values (MIR). Constant folding preserves overflow checks. The LLVM writer emits guards before unsafe division and shifts. The ordinary .NET path still has its own semantic and emission pipeline.
 
-<<< @/../examples/integration/portable-control.vela
+<<< @/_archive/v0.6.0/portable-control.vela
 
 ~~~powershell
 $source = 'portable-control.vela'
@@ -90,7 +90,7 @@ node ../../eng/tests/portable-control.mjs target/web/portable-control.wasm targe
 
 The ABI passes `Int`, `UInt`, `Long`, `Float`, `Double` and `Bool` by value. The generated header includes a wrapper for a flat record. It expands the fields in declaration order, so the caller retains ownership. No allocator or pointer crosses this boundary. Use a Visual Studio developer shell on Windows. On Linux replace `.obj` with `.o` and remove the executable suffix.
 
-<<< @/../examples/integration/portable-control.c
+<<< @/_archive/v0.6.0/portable-control.c
 
 ~~~powershell
 clang -std=c17 -Itarget/obj portable-control.c target/obj/portable-control.obj -o target/check.exe

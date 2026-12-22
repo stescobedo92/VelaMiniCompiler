@@ -71,7 +71,7 @@ El proyecto genera `coverage/coverage.json`. Para verificar los paquetes de inst
 | `framework-dependent` | Carpeta publicada y runtime compatible en el destino | API del ejemplo, GUI y otros proyectos con adaptadores |
 | `single-file` | Ejecutable autocontenido y archivos externos de la aplicación | Si necesitas agrupar el runtime en un archivo. Conserva aparte migraciones, configuración y datos. |
 
-Al solicitar Native AOT en una aplicación con GUI, gRPC, PostgreSQL, DuckDB o NuGet, el publicador de Vela selecciona el modo dependiente del framework. La CLI muestra el modo efectivo. La compilación nativa de **la herramienta** y la forma de distribución de **tu aplicación** son decisiones separadas. Consulta [destinos de Vela](/es/guides/targets) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+En Vela 0.6.0 algunos adaptadores usan el runtime compartido aunque solicites AOT. En el compilador en desarrollo, `--mode native-aot` debe producir un binario nativo o fallar. Para desplegarlo, prueba el binario en el sistema de destino, incluye todas las dependencias nativas y valida la interfaz con una ventana real. Consulta [las pruebas por adaptador](./next#adapters) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Antes de exponer una API
 

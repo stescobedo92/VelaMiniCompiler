@@ -53,7 +53,7 @@ Asocia cada migración a su inversa. `migrate` omite `*.down.sql`. En SQLite, Po
 
 DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza alias, etiquetas, claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres.
 
-<<< @/../examples/integration/analytics.vela
+<<< @/_archive/v0.6.0/analytics.vela
 
 ## Fechas, identificadores y entrada acotada {#language}
 
@@ -88,7 +88,7 @@ dotnet $vela profile examples/integration/arithmetic.vela
 
 ## Native AOT con HTTP y SQLite {#aot}
 
-En Windows x64 con los [requisitos de Native AOT](/es/guides/targets), ejecuta el binario desde la carpeta de integración para que encuentre sus migraciones. Imprime `typed data OK`. Distribuye toda la salida, incluida la biblioteca nativa de SQLite, y proporciona las migraciones por separado. GUI, gRPC, PostgreSQL, DuckDB y las referencias NuGet externas siguen seleccionando el modo dependiente del framework ante una solicitud de AOT.
+En Windows x64 con los [requisitos de Native AOT](/es/guides/targets), ejecuta el binario desde la carpeta de integración para que encuentre sus migraciones. Imprime `typed data OK`. Distribuye toda la salida, incluida la biblioteca nativa de SQLite, y proporciona las migraciones por separado. En la copia en desarrollo, una solicitud explícita de AOT genera código nativo o devuelve un error. Comprueba la [matriz de adaptadores](./next#adapters).
 
 ~~~powershell
 Push-Location examples/integration

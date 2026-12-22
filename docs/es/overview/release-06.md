@@ -25,7 +25,7 @@ Las pruebas usan datos desechables. La [API de tareas](./tareas) tiene su propio
 
 El siguiente servicio de incidencias declara dos tablas, las crea en memoria y enlaza parámetros según el orden de los campos del registro. Los resultados se asignan por nombre de columna, incluidos los alias. Cambia `g.id = $1` por `g.name = $1` en la consulta paginada y ejecuta `vela check checked-sql.vela`. Debes obtener `VEL3047` porque el parámetro es entero y `name` es texto. Restaura la comparación antes de repetir la prueba.
 
-<<< @/../examples/integration/checked-sql.vela
+<<< @/_archive/v0.6.0/checked-sql.vela
 
 | Operación | Contrato |
 | --- | --- |
@@ -47,7 +47,7 @@ SQLite, PostgreSQL y DuckDB comparten el mecanismo de historial. Ordena los arch
 
 `yaml.get` lee mapas planos. `yaml.get_path` admite mapas anidados e índices de secuencia desde cero separados por puntos. La búsqueda acepta hasta 32 niveles y un documento de 1.048.576 caracteres como máximo. Rechaza claves repetidas, etiquetas explícitas y anclas. Un valor ausente o inválido devuelve `None`.
 
-<<< @/../examples/integration/config.vela
+<<< @/_archive/v0.6.0/config.vela
 
 En Windows x64 con las [herramientas nativas](/es/guides/targets), ejecuta `vela publish config.vela --target win-x64 --mode native-aot --output target/config` y después `./target/config/config.exe`. El ejecutable imprime `Vela`. YAML se suma a [HTTP y SQLite](./development#aot) en este modo. GUI, gRPC, PostgreSQL, DuckDB y paquetes NuGet administrados siguen usando el framework al solicitar AOT.
 
@@ -76,7 +76,7 @@ Ejecuta el primer y el tercer comando al aprobar cambios en el grafo. Guarda en 
 
 Instala Clang y el enlazador del destino. El analizador portable resuelve declaraciones y ámbitos en expresiones con tipos (HIR). La siguiente fase genera bloques con saltos explícitos y valores de asignación única (MIR). La reducción de constantes conserva las comprobaciones de desbordamiento. El emisor LLVM comprueba divisiones y desplazamientos antes de ejecutarlos. La ruta habitual de .NET mantiene su propio análisis y generación.
 
-<<< @/../examples/integration/portable-control.vela
+<<< @/_archive/v0.6.0/portable-control.vela
 
 ~~~powershell
 $source = 'portable-control.vela'
@@ -91,7 +91,7 @@ node ../../eng/tests/portable-control.mjs target/web/portable-control.wasm targe
 
 La ABI pasa `Int`, `UInt`, `Long`, `Float`, `Double` y `Bool` por valor. La cabecera generada incluye una función para recibir un registro plano. Expande sus campos en orden de declaración y el llamador conserva la propiedad de los datos. No se intercambian punteros ni asignadores de memoria. En Windows usa una consola de desarrollador de Visual Studio. En Linux sustituye `.obj` por `.o` y quita el sufijo del ejecutable.
 
-<<< @/../examples/integration/portable-control.c
+<<< @/_archive/v0.6.0/portable-control.c
 
 ~~~powershell
 clang -std=c17 -Itarget/obj portable-control.c target/obj/portable-control.obj -o target/check.exe

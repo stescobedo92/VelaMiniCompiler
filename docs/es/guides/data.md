@@ -5,6 +5,8 @@ description: "Usa SQLite o PostgreSQL, vincula parámetros y prueba las transacc
 
 # Bases de datos
 
+Consulta los [cambios posteriores a 0.6.0](/es/overview/next#data) para probar el compilador local. Los ejemplos de esa página requieren compilar este repositorio.
+
 Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#data).
 
 Cada base de datos se activa mediante un módulo opcional con su propio adaptador.

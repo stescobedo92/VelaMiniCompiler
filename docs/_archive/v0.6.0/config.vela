@@ -1,0 +1,12 @@
+include vela.core.yaml as yaml;
+
+fn main() -> Int {
+    let config = "service:\n  ports: [8080, 8081]\n  name: Vela";
+    assert yaml.get_path(config, "service.ports.1").value == "8081";
+    assert yaml.get_path(config, "service.name").value == "Vela";
+    assert !yaml.get_path("a: {b: 1, b: 2}", "a.b").has_value;
+    assert !yaml.get_path("a: 1\nb: &key 2\nc: *key", "a").has_value;
+    assert !yaml.get_path("a: 1\n---\na: 2", "a").has_value;
+    print(yaml.get_path(config, "service.name").value);
+    return 0;
+}

@@ -5,7 +5,28 @@ description: "Consulta los comandos, opciones, códigos de salida, registros y h
 
 # Referencia de la CLI
 
+Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
+
+~~~text
+vela new app|kernel|realtime <name>
+vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
+~~~
+
+Consulta los [cambios posteriores a 0.6.0](/es/overview/next#build) para probar el compilador local. Los ejemplos de esa página requieren compilar este repositorio.
+
 Para el compilador de la rama `master`, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#metrics).
+
+Comandos de la copia en desarrollo. Consulta [préstamos y destinos](/es/overview/next#loans) y [compatibilidad](/es/language/specification#wire) antes de distribuir una biblioteca.
+
+~~~text
+vela ir file.vela --target hir|mir
+vela ir file.vela --target bitcode|llvm --output directory
+vela portable file.vela --target shared --output directory
+vela abi-check baseline.velaabi.json candidate.velaabi.json
+vela nuget-lock package --target rid --mode native-aot
+~~~
+
+`ir --target llvm` genera el módulo de la aplicación mediante AOT de WebAssembly y requiere Clang. `portable --target llvm` genera LLVM autónomo para el subconjunto portable. El bloqueo AOT se guarda como `vela.nuget.<rid>.aot.lock.json`, separado del bloqueo administrado.
 
 La [guía de la versión 0.6.0](/es/overview/release-06) detalla los comandos y sus requisitos.
 

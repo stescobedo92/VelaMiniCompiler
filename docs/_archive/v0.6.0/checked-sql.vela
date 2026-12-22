@@ -1,0 +1,58 @@
+include vela.core.sqlite as db;
+include vela.concurrent as concurrent;
+
+@table("teams")
+record Team {
+    id: Int;
+    name: Text;
+}
+
+@table("tickets")
+record Ticket {
+    id: Int;
+    team_id: Int;
+    title: Text;
+}
+
+record Window {
+    min_id: Int;
+    max_id: Int;
+}
+
+record TeamKey { team_id: Int; }
+record Filter { right_id: Int; }
+record Assigned { left_title: Text; right_name: Text; }
+record Count { count: Long; }
+record Total { team_id: Int; count: Long; }
+record Page { team: Int; limit: Int; }
+record Summary { title: Text; team: Text; }
+
+@test
+async fn verify_queries() -> Void {
+    let conn = db.open(":memory:");
+    defer db.close(conn);
+    let token = concurrent.create();
+    db.create_table<Team>(conn);
+    db.create_table<Ticket>(conn);
+    db.execute_checked(conn, "INSERT INTO teams (id, name) VALUES ($1, $2)", Team(12, "Operations"));
+    let created = await db.execute_checked_async(conn, "INSERT INTO tickets (id, team_id, title) VALUES ($1, $2, $3)", Ticket(101, 12, "O'Brien"), token);
+    assert created == 1;
+    db.execute_checked(conn, "INSERT INTO tickets (id, team_id, title) VALUES ($1, $2, $3)", Ticket(102, 12, "Deploy"));
+    let all = await db.query_checked_async<Count>(conn, "SELECT COUNT(*) AS count FROM tickets", token);
+    assert all[0].count == 2L;
+    assert db.query_checked<Ticket>(conn, "SELECT id, team_id, title FROM tickets ORDER BY id").count == 2;
+    let range = db.select_range<Ticket>(conn, "tickets", Window(101, 101));
+    assert range.count == 1;
+    assert range[0].title == "O'Brien";
+    let assigned = db.select_join<Assigned>(conn, "tickets.team_id = teams.id", Filter(12));
+    assert assigned.count == 2;
+    assert assigned[0].right_name == "Operations";
+    let totals = db.group_count<Total>(conn, "tickets.team_id", TeamKey(12));
+    assert totals[0].count == 2L;
+    let page = await db.query_checked_async<Summary>(conn, "SELECT t.title, g.name AS team FROM tickets AS t JOIN teams AS g ON t.team_id = g.id WHERE g.id = $1 ORDER BY t.id DESC LIMIT $2", Page(12, 1), token);
+    assert page.count == 1;
+    assert page[0].title == "Deploy";
+    assert page[0].team == "Operations";
+    assert db.execute_checked(conn, "DELETE FROM tickets WHERE team_id = $1", TeamKey(12)) == 2;
+    assert db.query_checked<Ticket>(conn, "SELECT id, team_id, title FROM tickets WHERE team_id = $1", TeamKey(12)).count == 0;
+}

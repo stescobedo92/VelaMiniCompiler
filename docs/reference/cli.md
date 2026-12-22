@@ -5,7 +5,28 @@ description: vela check, run, test, fmt, build, package, related flags, and edit
 
 # CLI reference
 
+See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
+
+~~~text
+vela new app|kernel|realtime <name>
+vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
+~~~
+
+See [changes after 0.6.0](/overview/next#build) to test the local compiler. The examples on that page require a build from this checkout.
+
 For the compiler on `master`, see the [development examples and their limits](/overview/development#metrics).
+
+Commands for this development checkout. Read [loans and targets](/overview/next#loans) and [compatibility](/language/specification#wire) before distributing a library.
+
+~~~text
+vela ir file.vela --target hir|mir
+vela ir file.vela --target bitcode|llvm --output directory
+vela portable file.vela --target shared --output directory
+vela abi-check baseline.velaabi.json candidate.velaabi.json
+vela nuget-lock package --target rid --mode native-aot
+~~~
+
+`ir --target llvm` produces the application module through WebAssembly AOT and requires Clang. `portable --target llvm` emits standalone LLVM for the portable subset. The AOT dependency lock is stored as `vela.nuget.<rid>.aot.lock.json` separately from the managed lock.
 
 The [0.6.0 guide](/overview/release-06) covers the following commands and prerequisites.
 

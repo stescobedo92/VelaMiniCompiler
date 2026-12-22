@@ -1,0 +1,158 @@
+---
+title: "Contratos del lenguaje Vela"
+description: "Gramática, reglas de tipos, orden de evaluación, tiempos de vida y compatibilidad nativa del compilador en desarrollo."
+lang: es-MX
+---
+
+# Contratos del lenguaje Vela
+
+Esta especificación en desarrollo define las reglas siguientes para el código compilado desde este repositorio. “Debe” expresa un requisito de conformidad. Cada sección indica pruebas o ejemplos ejecutables. Las reglas específicas de un destino tienen prioridad sobre las generales. El [recorrido](./tour) presenta el lenguaje mediante ejemplos y los [cambios del compilador](../overview/next) distinguen lo incorporado después de 0.6.0.
+
+## 1. Texto fuente y nombres {#source}
+
+Los identificadores distinguen mayúsculas. La primera unidad UTF-16 debe ser una letra o `_`. Las siguientes también pueden ser dígitos. Los dígitos de los literales son ASCII. Espacios, saltos y comentarios separan tokens. Los comentarios de línea empiezan con `//` o `#`. Los comentarios de bloque `/* ... */` admiten anidamiento. Los comentarios de documentación `///` y `/** ... */` se asocian a la declaración siguiente si solo hay espacios o saltos de línea entre ambos. Las posiciones usan un inicio y un final exclusivo.
+
+Los enteros decimales, hexadecimales (`0x`) y binarios (`0b`) permiten `_` entre dígitos. La parte fraccionaria o el exponente indican un real. Los enteros sin sufijo usan `Int` y los reales `Double`. Los sufijos `U`, `L`, `f`, `d` y `m` seleccionan `UInt`, `Long`, `Float`, `Double` y `Decimal`. Tanto `nil` como `null` representan un valor opcional vacío en un contexto admisible.
+
+Pruebas de conformidad — casos del analizador léxico y sintáctico en `Vela.Core.Tests`.
+
+## 2. Gramática del código fuente {#grammar}
+
+Esta EBNF describe las formas principales. Los corchetes indican un elemento opcional. Las llaves repiten cero o más elementos. Los signos entre comillas representan tokens. `list(X)` indica una lista no vacía separada por comas. `literal` abarca números, booleanos, cadenas y nulos. `interpolation` es una cadena introducida por `$"` con expresiones entre llaves. Las reglas de ámbito siguientes restringen las declaraciones permitidas en cada posición.
+
+~~~text
+unit       = { import | declaration | statement } ;
+import     = ( "include" | "module" ) path [ "as" id ] ";" ;
+path       = id { "." id } ;
+visibility = "public" | "internal" | "private" ;
+attribute  = "@" id [ "(" [ list(expr) ] ")" ] ;
+declaration = { attribute } [ visibility ]
+              ( function | record | object | interface | enum | constant ) ;
+params     = "(" [ list(parameter) ] ")" ;
+parameter  = id ":" type [ "=" expr ] ;
+generics   = "<" list(id [ ":" type ]) ">" ;
+types      = "<" list(type) ">" ;
+type       = id [ types ] [ "?" ] | "(" type "," list(type) ")"
+           | "Fn" "<" "(" [ list(type) ] ")" "," type ">" ;
+function   = [ "ffi" ] [ "async" ] "fn" id [ generics ] params [ "->" type ] block ;
+record     = "record" id [ generics ] "{" { field | method } "}" ;
+field      = { attribute } [ visibility ] id ":" type ";" ;
+method     = { attribute } [ visibility ] function ;
+object     = ( "class" id [ generics ] params | "struct" id [ generics ] )
+             [ "implements" list(type) ] "{" { objectField | method } "}" ;
+objectField = { attribute } [ visibility ] [ "var" ] id ":" type [ "=" expr ] ";" ;
+interface  = "interface" id [ generics ] "{"
+             { { attribute } [ "async" ] "fn" id [ generics ] params [ "->" type ] ";" } "}" ;
+enum       = "enum" id "{" variant { separator variant } [ separator ] "}" ;
+separator  = "," | ";" | newline ;
+variant    = { attribute } id [ "(" list(id ":" type) ")" ] ;
+constant   = "const" id [ ":" type ] "=" expr ";" ;
+block      = "{" { statement } "}" ;
+statement  = constant | binding ";" | expr ";" | "return" [ expr ] ";"
+           | "assert" expr [ "," expr ] ";" | "defer" call ";"
+           | "break" ";" | "continue" ";" | conditional | loop | handler | dispatch ;
+binding    = ( "let" | "var" ) id [ ":" type ] "=" expr
+           | "let" ( "(" list(id) ")" | id "{" list(id) "}" ) "=" expr ;
+conditional = "if" expr block [ "else" ( block | conditional ) ] ;
+loop       = "while" expr block | "for" ( id | "(" list(id) ")" ) "in"
+             expr [ ( ".." | "..=" ) expr [ "step" expr ] ] block ;
+handler    = "try" block ( catch { catch } [ "finally" block ] | "finally" block ) ;
+catch      = "catch" type id block ;
+dispatch   = ( "switch" | "match" ) expr "{" { "case" pattern block } [ "default" block ] "}" ;
+pattern    = literal | path [ "(" list(id) ")" ] ;
+expr       = binary [ assign expr ] ;
+binary     = prefix { operator prefix } ;
+prefix     = { "-" | "!" | "~" | "await" } primary { postfix } ;
+postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")" ;
+argument   = [ id ":" ] expr ;
+call       = primary { postfix } [ types ] "(" [ list(argument) ] ")" ;
+primary    = literal | id | interpolation | "(" expr ")" | "(" expr "," list(expr) ")"
+           | "[" [ list(expr) ] "]" | "fn" params "->" type block
+           | ifValue
+           | "match" expr "{" list(arm) [ "," ] "}" ;
+ifValue    = "if" expr "{" expr "}" "else" ( "{" expr "}" | ifValue ) ;
+arm        = ( "case" pattern | "default" ) "=>" expr ;
+assign     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+~~~
+
+El compilador también admite expresiones condicionales encadenadas. `try` exige un manejador o finalizador. Los casos de `switch` usan valores y los de `match` pueden enlazar datos. `VelaParserTests` cubre programas válidos y formas rechazadas.
+
+## 3. Tipos, enlaces y llamadas {#types}
+
+- No se puede reasignar un enlace `let`. Un enlace `var` permite asignaciones de tipo compatible. El compilador debe evaluar las constantes, incluidas las que no se usan. Todo enlace debe estar visible en su punto de uso. Un miembro privado solo es accesible dentro del tipo que lo declara. Las declaraciones internas pertenecen al paquete y una declaración externa debe ser pública.
+- `Int` y `UInt` son enteros de 32 bits con y sin signo. `Long` tiene 64 bits con signo. `Float` y `Double` usan binary32 y binary64. `Decimal` usa el tipo decimal administrado. `Text` representa una cadena y `String` es un alias. `Void` es un tipo de retorno y `Unit` su forma antigua. `T?` representa `Option<T>`. Acceder al valor de un opcional vacío provoca un error.
+- El constructor de un registro sigue el orden de los campos declarados. Una clase declara los parámetros de construcción e inicializa cada campo. Una estructura se construye a partir de sus campos. Los métodos usan `self` para el receptor. Una implementación debe satisfacer sus interfaces. Las tuplas tienen de dos a ocho elementos. Los datos de variantes se asignan por posición y `_` descarta un valor. Un enum no debe contenerse recursivamente por valor.
+- Los parámetros obligatorios preceden a los opcionales y los argumentos posicionales preceden a los nombrados. Cada argumento se evalúa una vez. El valor predeterminado se evalúa en la llamada y puede usar parámetros anteriores. Los tipos concretos deben satisfacer sus restricciones, como `Numeric`, `Equatable`, `Comparable` o una interfaz del usuario. El código genérico solo admite operaciones permitidas por esas restricciones.
+
+Ejemplos de conformidad — `examples/generics.vela`, `examples/language-foundations.vela` y `ProjectTests`.
+
+## 4. Evaluación y flujo de control {#evaluation}
+
+Los operadores binarios se asocian a la izquierda. Las líneas siguientes van de menor a mayor precedencia. Los unarios tienen prioridad superior. Una expresión con cortocircuito debe omitir el operando derecho si el izquierdo determina el resultado. Una expresión condicional solo evalúa la rama elegida.
+
+~~~text
+||
+&&
+|
+^
+&
+== !=
+< <= > >=
+<< >>
++ -
+* / %
+~~~
+
+Las operaciones comprobadas deben detectar desbordamiento entero, división por cero, desplazamientos inválidos y resultados aritméticos no finitos. El desplazamiento debe ser no negativo e inferior al ancho del operando izquierdo. Los índices deben pertenecer a la colección. El backend administrado produce excepciones de ejecución y LLVM portable genera una trampa al fallar una comprobación.
+
+Los límites y el paso de un rango se evalúan una vez. `..` excluye el extremo y `..=` lo incluye si se alcanza. El paso predeterminado es uno. Un paso cero es inválido y uno negativo recorre en sentido descendente. Salir del dominio con signo termina la iteración. `continue` avanza el bucle más cercano y `break` sale de él. Un match debe cubrir cada variante o incluir una alternativa predeterminada. Un caso de switch no continúa al siguiente.
+
+Ejemplos de conformidad — `examples/integration/portable-control.vela` y `eng/tests/portable-control.mjs`.
+
+## 5. Excepciones, tareas y tiempos de vida {#resources}
+
+Una llamada asíncrona produce `Future<T>` y solo una función asíncrona puede esperarla. La cancelación es explícita. `defer` captura el receptor y los argumentos al registrarse. El bloque debe ejecutar las acciones en orden inverso al salir normalmente, retornar, interrumpir o continuar un bucle, o propagar una excepción. El manejador específico debe preceder al más general que cubra la misma excepción. El finalizador se ejecuta al abandonar la construcción protegida.
+
+En funciones con transferencias explícitas de streams, un propietario local procede de `memory`, `open_read`, `create` o `move` en un `let` directo. Un propietario movido o cerrado queda inutilizable. Si su cierre está diferido no se puede mover. Un préstamo mutable excluye otros préstamos y el uso del propietario. Los préstamos compartidos permiten consultar la longitud. Terminan al salir del bloque y no pueden devolverse ni capturarse. Si alguna rama puede mover el propietario, este queda invalidado en la unión. Un bucle no puede consumir un propietario externo. Las infracciones producen `VEL3048`. Véase `CompilerContractTests`.
+
+Un préstamo puede pasar como argumento posicional a una función síncrona de Vela con parámetro `ByteStream` y sin genéricos. La llamada debe aportar todos los argumentos. Un préstamo exclusivo puede ocupar una sola posición. El análisis usa el destino resuelto y propaga los permisos de lectura a través de las llamadas, incluidas las recursivas. Una función que recibe el préstamo no puede cerrarlo, devolverlo, almacenarlo ni transferir su propiedad.
+
+## 6. Paquetes, ejecución y compatibilidad binaria {#abi}
+
+Las importaciones explícitas se resuelven antes de los cuerpos de las funciones. El alias predeterminado es el segmento final. El punto de entrada `main` no recibe parámetros ni tipos genéricos. Usa `Int` para devolver un estado o `Void` para terminar con éxito. El modo de pruebas invoca funciones `@test` sin parámetros ni argumentos genéricos y con retorno `Void`. Pueden ser asíncronas. Los errores del compilador impiden generar artefactos.
+
+La cabecera C generada define cada firma exportada. La biblioteca compartida usa Cdecl. El texto de entrada se presta como puntero UTF-8 y número de bytes. Los resultados en búfer de las ABI v2 y v3 contienen puntero, longitud, capacidad e identificador de asignador. La longitud no debe superar la capacidad. El cliente debe liberar cada resultado propio mediante la misma biblioteca exactamente una vez. Usa `vela_buffer_drop` para limpiar el descriptor. La ABI v3 incluye arreglos y opciones de escalares admitidos. Una sustitución debe conservar identidad del paquete, nombre de biblioteca, destino, protocolo, símbolos existentes, orden de parámetros y tipos de retorno. Consulta la [prueba ejecutable de compatibilidad](../overview/next#ffi).
+
+## 7. Promoción numérica y operaciones tipadas {#conversions}
+
+Una asignación o argumento puede ampliar `Int` o `UInt` a `Long`, `Float`, `Double` o `Decimal`. Un `Long` puede pasar a `Float`, `Double` o `Decimal`. Un `Float` puede pasar a `Double`. Una conversión a coma flotante puede redondear. Los valores `UInt` se extienden con ceros. Los enteros con signo conservan el signo.
+
+En aritmética mixta se escoge `Decimal` cuando el otro operando es entero. Mezclar `Decimal` con `Float` o `Double` exige conversión explícita. En los demás casos se elige primero `Double`, luego `Float` y luego `Long`. La aritmética entre `UInt` y un entero con signo exige conversión explícita. Un operador de comparación produce `Bool`, aunque se promocionen sus operandos.
+
+Cada operación enlazada conserva su posición, operandos en orden y tipo de resultado. `AndThen` y `OrElse` solo evalúan el segundo operando si el primero no determina el resultado. `Select` y `Match` solo ejecutan la alternativa elegida. Un destino que no puede representar una instrucción debe rechazar el programa. El texto de `ir` es de diagnóstico y puede variar entre versiones.
+
+## 8. Propiedad explícita de agregados {#ownership}
+
+Las operaciones de `vela.core.ownership` deben inicializar directamente un `let` en una función. `own` recibe un agregado nuevo. Los argumentos de construcción deben ser escalares o nuevos. Un nombre de agregado existente, una referencia oculta en una lista y el resultado de una función arbitraria no prueban propiedad exclusiva.
+
+| Operación | Condición | Efecto |
+| --- | --- | --- |
+| `borrow(x)` | Propietario válido sin préstamo exclusivo | Permite leer campos y elementos escalares. |
+| `borrow_mut(x)` | Propietario válido sin préstamos vivos | Solo el préstamo puede leer o modificar los campos o elementos mutables. |
+| `move(x)` | Propietario local sin préstamos vivos, mismo nivel de bucle | Invalida el nombre anterior y crea otro propietario. |
+
+El análisis conserva los préstamos hasta el último uso de su región. Un uso en un bucle cuenta hasta la salida del bucle. Una transferencia posible en cualquier rama invalida al propietario en la unión. Las cláusulas de excepción y limpieza incluyen los movimientos anteriores. Un préstamo no puede atravesar `await`, quedar capturado en una función anónima, almacenarse, devolverse ni convertirse en propietario. Se permiten llamadas síncronas de Vela sin genéricos ni FFI con todos los argumentos posicionales. El análisis propaga los permisos al destino resuelto, incluso en recursión. Un argumento exclusivo no se puede repetir. La infracción produce `VEL3049`. Las reglas de `ByteStream` de la sección 5 son independientes.
+
+## 9. Contratos de interoperabilidad {#wire}
+
+Los clientes deben compilarse con el encabezado del destino. En los perfiles de 64 bits comprobados, `vela_text` ocupa 16 bytes. `vela_buffer` ocupa 32 bytes y contiene puntero, longitud, capacidad e identificador de asignador en los desplazamientos 0, 8, 16 y 24. `vela_decimal` contiene cuatro palabras de 32 bits en orden bajo, medio, alto y banderas. El estado es un entero de 32 bits. El éxito vale 0. Los códigos 1 a 7 indican argumento inválido, UTF-8 inválido, propietario incorrecto, tipo incorrecto, identificador obsoleto, cancelación y tiempo agotado. El error interno vale 255.
+
+En los búferes compuestos de ABI v3, los números se escriben en orden little-endian. Un arreglo comienza con un recuento de 32 bits con signo. Una opción comienza con un byte 0 o 1 y solo contiene valor si el byte es 1. Un texto lleva su longitud en bytes de 32 bits y el contenido UTF-8. El lector acepta hasta 1.000.000 de elementos y 16 MiB por texto. Debe rechazar longitudes inválidas, valores truncados y bytes sobrantes. El tipo del elemento viene de la firma.
+
+Para el perfil LLVM portable se expanden los registros en profundidad y en orden de declaración. La función externa recibe un puntero de salida válido, alineado y distinto por cada hoja del resultado. El cliente debe conservar el contexto del callback y serializar las invocaciones hasta liberar el enlace. Las funciones de enlace devuelven falso para operaciones inválidas y limpian el enlace antes de llamar al destructor opcional. No se permite desenrollar la pila a través de C ni conservar una copia activa del descriptor.
+
+## 10. Conformidad y límites {#conformance}
+
+`CompilerContractTests` comprueba préstamos y conversiones. `eng/tests/portable-control.mjs` verifica trampas, resultados y aritmética. `eng/tests/native-abi.ps1` comprueba tamaños, posiciones, huellas de clientes y ejecución antes y después de una actualización aditiva. La compatibilidad se evalúa por biblioteca, versión de ABI, sistema operativo y arquitectura. Hay evidencia local para Windows x64 y Linux x64. macOS requiere un resultado de CI. La matriz no autoriza intercambiar binarios entre plataformas.
+
+Siguen abiertos la gramática completa de construcciones contextuales y recuperación, un modelo general de memoria entre hilos y las garantías para otras combinaciones de plataformas y versiones. Consulta el [plan de trabajo](../overview/evolucion).

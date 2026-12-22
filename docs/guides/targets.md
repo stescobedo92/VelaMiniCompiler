@@ -5,6 +5,10 @@ description: Publish modes, runtime identifiers, friendly aliases, and the WebAs
 
 # Targets and publishing
 
+See [application and firmware targets](/overview/platforms) for desktop, browser, Android, Multiboot and ATmega2560 examples using the local CLI.
+
+For the development checkout see [Native AOT, NuGet and compressed sites](/overview/next#targets). The released feature set is described below.
+
 `vela build` publishes through the .NET SDK with three modes:
 
 | Mode | Flag | Output |

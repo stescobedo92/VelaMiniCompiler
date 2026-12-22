@@ -53,7 +53,7 @@ Pair each forward migration with its inverse. `migrate` ignores `*.down.sql`. On
 
 DuckDB supports typed local queries and transactions. This example reads a flat YAML mapping, rolls back a sale and then commits another. The flat YAML reader rejects aliases, tags, duplicate keys and nested collections. It accepts one document of up to 1,048,576 characters.
 
-<<< @/../examples/integration/analytics.vela
+<<< @/_archive/v0.6.0/analytics.vela
 
 ## Dates, identifiers and bounded input {#language}
 
@@ -88,7 +88,7 @@ dotnet $vela profile examples/integration/arithmetic.vela
 
 ## Native AOT with HTTP and SQLite {#aot}
 
-On a Windows x64 host with the [Native AOT prerequisites](/guides/targets), run the binary from the integration directory so it can read its migrations. It prints `typed data OK`. Distribute the complete output including the SQLite native library and supply migrations separately. GUI, gRPC, PostgreSQL, DuckDB and external NuGet bindings still select framework-dependent publishing for an AOT request.
+On a Windows x64 host with the [Native AOT prerequisites](/guides/targets), run the binary from the integration directory so it can read its migrations. It prints `typed data OK`. Distribute the complete output including the SQLite native library and supply migrations separately. In the development checkout, explicit AOT requests produce native code or return an error. Check [adapter coverage](./next#adapters).
 
 ~~~powershell
 Push-Location examples/integration

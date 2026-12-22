@@ -5,6 +5,10 @@ description: "Elige el modo de distribución y la plataforma de destino."
 
 # Destinos y publicación
 
+Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
+
+Para la copia en desarrollo consulta [Native AOT, NuGet y sitios comprimidos](/es/overview/next#targets). El alcance de la versión publicada se detalla a continuación.
+
 `vela build` utiliza el SDK de .NET.
 
 | Modo | Opción | Resultado |

@@ -66,7 +66,7 @@ The project generates `coverage/coverage.json`. Inspect the [installer tests](ht
 | `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
 | `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-When an application includes GUI, gRPC, PostgreSQL, DuckDB or NuGet and requests Native AOT, Vela selects framework-dependent mode. Vela reports the effective mode. The compiler's own packaging is independent of the application's packaging. See [Vela targets](/guides/targets) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. In the development compiler, `--mode native-aot` must produce a native binary or fail. Before deployment, run that binary on the target OS, ship all native dependencies and validate desktop behavior with a real window. See [adapter tests](./next#adapters) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Before exposing an API {#antes-de-exponer-una-api}
 | Area | Suggested acceptance criteria |

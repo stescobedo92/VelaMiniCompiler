@@ -13,6 +13,8 @@ const sections: Section[] = [
   ['Overview', 'Panorama general', [
     ['/overview/', 'Scope and support', 'Alcance y soporte'],
     ['/overview/support', 'End-to-end checks', 'Pruebas de extremo a extremo'],
+    ['/overview/next', 'Changes after 0.6.0', 'Cambios posteriores a 0.6.0'],
+    ['/overview/platforms', 'Application and firmware targets', 'Destinos para aplicaciones y firmware'],
     ['/overview/release-06', 'Vela 0.6.0 in practice', 'Vela 0.6.0 en la práctica'],
     ['/overview/development', 'Development examples', 'Ejemplos de desarrollo'],
     ['/overview/produccion', 'Production readiness', 'Preparación para producción'],
@@ -27,6 +29,7 @@ const sections: Section[] = [
     ['/getting-started/examples', 'Example gallery', 'Galería de ejemplos'],
   ]],
   ['Language', 'Lenguaje', [
+    ['/language/specification', 'Language contracts', 'Contratos del lenguaje'],
     ['/language/tour', 'Tour', 'Recorrido'],
     ['/language/collections', 'Collections', 'Colecciones'],
     ['/language/diagnostics', 'Diagnostics', 'Diagnósticos'],
