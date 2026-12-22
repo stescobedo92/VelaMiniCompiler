@@ -6,7 +6,7 @@ using Vela.Runtime;
 namespace Vela.Sqlite;
 
 /// <summary>SQLite database handle for Vela programs.</summary>
-public sealed class VelaSqliteDatabase : IDisposable
+public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
 {
     private SqliteConnection? _connection;
     private SqliteTransaction? _transaction;
@@ -133,6 +133,8 @@ public sealed class VelaSqliteDatabase : IDisposable
         Bind(command, parameters);
         return await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false);
     }
+
+    VelaSchemaSession IVelaSqlDatabase.Schema => new(GetOpenConnection(), _transaction, VelaCatalog.Sqlite);
 
     /// <summary>Executes a command with the original scalar parameter types.</summary>
     public int ExecuteTyped(string sql, IEnumerable<object> parameters)

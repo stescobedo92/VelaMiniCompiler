@@ -1,20 +1,25 @@
 using System.Data.Common;
 using DuckDB.NET.Data;
+using Vela.Runtime;
 
 namespace Vela.DuckDb;
 
 /// <summary>Embedded analytical database. An instance owns exactly one connection.</summary>
-public sealed class VelaDuckDatabase : IDisposable
+public sealed class VelaDuckDatabase : IDisposable, IVelaSqlDatabase
 {
     private static readonly Lock MigrationLock = new();
-    private readonly DuckDBConnection _connection;
+    private readonly DbConnection _connection;
     private DbTransaction? _transaction;
 
     public VelaDuckDatabase(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+#if VELA_NATIVE_DUCKDB
+        _connection = new NativeDuckConnection(path);
+#else
         var settings = new DbConnectionStringBuilder { ["Data Source"] = path };
         _connection = new DuckDBConnection(settings.ConnectionString);
+#endif
         try
         {
             _connection.Open();
@@ -66,6 +71,8 @@ public sealed class VelaDuckDatabase : IDisposable
             tx.Rollback();
         }
     }
+
+    VelaSchemaSession IVelaSqlDatabase.Schema => new(_connection, _transaction, VelaCatalog.DuckDb);
 
     public int ExecuteTyped(string sql, IEnumerable<object> parameters)
     {

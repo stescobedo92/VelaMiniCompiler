@@ -7,6 +7,16 @@ namespace Vela.Runtime.Tests;
 /// <summary>Runtime behavior behind the new language and concurrency features.</summary>
 public sealed class NewRuntimeFeaturesTests
 {
+    [Fact]
+    public void AbiBuffersValidateBoundsBeforeCopyAndRefuseForeignFree()
+    {
+        var invalid = new VelaAbiBuffer(0, 10, 0, 0);
+        Assert.Throws<ArgumentException>(() => invalid.ToArray());
+        Assert.Throws<ArgumentException>(() => invalid.ToUtf8String());
+        var foreign = new VelaAbiBuffer(0, 0, 0, 1);
+        Assert.Throws<InvalidOperationException>(() => foreign.Free());
+    }
+
     [Theory]
     [InlineData(1, 3, 8)]
     [InlineData(-8, 2, -2)]
@@ -188,8 +198,8 @@ public sealed class NewRuntimeFeaturesTests
         using var ints = Disposable(VelaAbiCodec.EncodeArray(new VelaArray<int>([3, -1, 42])));
         Assert.Equal([3, -1, 42], VelaAbiCodec.DecodeArray<int>(ints.Value).ToArray());
 
-        using var texts = Disposable(VelaAbiCodec.EncodeArray(new VelaArray<string>(["hÃ©llo", string.Empty])));
-        Assert.Equal(["hÃ©llo", string.Empty], VelaAbiCodec.DecodeArray<string>(texts.Value).ToArray());
+        using var texts = Disposable(VelaAbiCodec.EncodeArray(new VelaArray<string>(["héllo", string.Empty])));
+        Assert.Equal(["héllo", string.Empty], VelaAbiCodec.DecodeArray<string>(texts.Value).ToArray());
 
         using var some = Disposable(VelaAbiCodec.EncodeOption(Option.Some(1.25m)));
         Assert.Equal(1.25m, VelaAbiCodec.DecodeOption<decimal>(some.Value).Value);

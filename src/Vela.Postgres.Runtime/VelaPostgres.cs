@@ -6,7 +6,7 @@ using Vela.Runtime;
 namespace Vela.Postgres;
 
 /// <summary>PostgreSQL database handle for Vela programs.</summary>
-public sealed class VelaPostgresDatabase : IDisposable
+public sealed class VelaPostgresDatabase : IDisposable, IVelaSqlDatabase
 {
     private NpgsqlConnection? _connection;
     private NpgsqlTransaction? _transaction;
@@ -48,9 +48,22 @@ public sealed class VelaPostgresDatabase : IDisposable
     public static VelaPostgresDatabase Open(string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        return new VelaPostgresDatabase(OpenConnection(connectionString));
+    }
+
+    internal static NpgsqlConnection OpenConnection(string connectionString)
+    {
         var connection = new NpgsqlConnection(connectionString);
-        connection.Open();
-        return new VelaPostgresDatabase(connection);
+        try
+        {
+            connection.Open();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Executes non-query SQL and returns the number of rows affected.</summary>
@@ -132,6 +145,8 @@ public sealed class VelaPostgresDatabase : IDisposable
         return await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false);
     }
 
+    VelaSchemaSession IVelaSqlDatabase.Schema => new(GetOpenConnection(), _transaction, VelaCatalog.Postgres);
+
     /// <summary>Executes a command with the original scalar parameter types.</summary>
     public int ExecuteTyped(string sql, IEnumerable<object> parameters)
     {
@@ -194,6 +209,20 @@ public sealed class VelaPostgresDatabase : IDisposable
 /// <summary>Static helpers emitted by the Vela PostgreSQL core module.</summary>
 public static class VelaPostgres
 {
+    /// <summary>Resume one durable operation on a writable server, using a fresh connection on transient failures.</summary>
+    public static bool Recover(string connectionString, string directory, string operation, bool revert)
+    {
+        var options = new NpgsqlConnectionStringBuilder(connectionString);
+        if (options.Host?.Contains(',', StringComparison.Ordinal) == true)
+        {
+            options.TargetSessionAttributes = "read-write";
+        }
+
+        var target = options.ConnectionString;
+        return VelaMigrationJournal.RecoverPostgres(() => VelaPostgresDatabase.OpenConnection(target), directory, revert, operation,
+            static error => error is NpgsqlException { IsTransient: true } or TimeoutException);
+    }
+
     /// <summary>Opens a PostgreSQL database.</summary>
     public static VelaPostgresDatabase Open(string connectionString) => VelaPostgresDatabase.Open(connectionString);
 

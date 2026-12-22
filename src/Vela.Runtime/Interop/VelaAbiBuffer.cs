@@ -69,7 +69,8 @@ public readonly struct VelaAbiBuffer
     /// <returns>The buffer bytes, or an empty array when <see cref="Data"/> is zero.</returns>
     public byte[] ToArray()
     {
-        if (Data == 0 || Length == 0)
+        Validate();
+        if (Length == 0)
         {
             return [];
         }
@@ -83,7 +84,8 @@ public readonly struct VelaAbiBuffer
     /// <returns>The decoded string, or <see cref="string.Empty"/> when <see cref="Data"/> is zero.</returns>
     public string ToUtf8String()
     {
-        if (Data == 0)
+        Validate();
+        if (Length == 0)
         {
             return string.Empty;
         }
@@ -91,9 +93,22 @@ public readonly struct VelaAbiBuffer
         return Marshal.PtrToStringUTF8(Data, checked((int)Length)) ?? string.Empty;
     }
 
+    private void Validate()
+    {
+        if (Length > Capacity || Length > int.MaxValue || (Data == 0 && Capacity != 0))
+        {
+            throw new ArgumentException("Invalid ABI buffer pointer, length or capacity.");
+        }
+    }
+
     /// <summary>Releases the CoTaskMem allocation owned by this buffer.</summary>
     public void Free()
     {
+        if (AllocatorId != 0)
+        {
+            throw new InvalidOperationException("A foreign allocation must be released by its producer.");
+        }
+
         if (Data != 0)
         {
             Marshal.FreeCoTaskMem(Data);
