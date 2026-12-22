@@ -1,0 +1,89 @@
+using System.Globalization;
+using Vela.Core.Lexing;
+using Vela.Core.Syntax;
+
+namespace Vela.Backend;
+
+internal sealed partial class CSharpEmitter
+{
+    private ExpressionResult EmitYaml(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
+    {
+        if (call.TypeArguments.Count != 1 || arguments.Length != 1)
+        {
+            Report("VEL3006", call.Span, "Expected yaml.deserialize<T>(text).");
+            return new(VelaType.Unknown, "default");
+        }
+
+        const string api = "global::Vela.Yaml.VelaYaml";
+        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var nodes = 0;
+        var active = new HashSet<string>(StringComparer.Ordinal);
+        var read = Reader(type, "__root", 0);
+        return EmitCoreFunction(call, operation, arguments, new VelaType("Option", [type]), [VelaType.Text],
+            v => $"{api}.Deserialize<{CSharpType(type)}>({v[0]}, static __root => {read})");
+
+        static bool Bounded(VelaType value)
+        {
+            var count = 0;
+            bool Visit(VelaType type, int level) => ++count <= 2048 && level <= 32 &&
+                type.TypeArguments.All(t => Visit(t, level + 1));
+            return Visit(value, 0);
+        }
+
+        string Reader(VelaType current, string value, int depth, RecordFieldSyntax? member = null)
+        {
+            if (++nodes > 2048 || depth > 32 || !Bounded(current))
+            {
+                if (nodes <= 2049)
+                {
+                    Report("VEL3045", call.Span, "YAML contract exceeds 2048 nodes or 32 nested levels.");
+                }
+
+                return "default";
+            }
+
+            var arg = "__yaml" + depth.ToString(CultureInfo.InvariantCulture);
+            var name = CSharpType(current);
+            switch (current.Name)
+            {
+                case "Text":
+                    var required = member?.Attributes?.Any(a => a.Name.Text == "required") == true;
+                    var max = member?.Attributes?.Where(a => a.Name.Text == "max_length").Select(MaxLength).Min();
+                    return $"{api}.Text({value}, {(required ? "true" : "false")}, {(max ?? int.MaxValue).ToString(CultureInfo.InvariantCulture)})";
+                case "Int": case "Long": case "UInt": case "Double": case "Float": case "Decimal":
+                case "Bool": case "Date": case "Uuid": case "Bytes":
+                    _jsonRecords.Add(name);
+                    return $"{api}.ReadScalar<{name}>({value}, __VelaJsonContext.Default)";
+                case "Option" when current.TypeArguments is [var inner]:
+                    return $"{api}.Optional<{CSharpType(inner)}>({value}, static {arg} => {Reader(inner, arg, depth + 1)})";
+                case "List" or "Array" when current.TypeArguments is [var item]:
+                    return $"new {name}({api}.Sequence<{CSharpType(item)}>({value}, static {arg} => {Reader(item, arg, depth + 1)}))";
+                case "HashMap" when current.TypeArguments is [{ Name: "Text" }, var mapped]:
+                    return $"{api}.Map<{CSharpType(mapped)}>({value}, static {arg} => {Reader(mapped, arg, depth + 1)})";
+            }
+
+            if (!_records.TryGetValue(current.Name, out var record) || record.GenericNames.Length != current.TypeArguments.Count ||
+                !active.Add(current.ToString()))
+            {
+                Report("VEL3045", call.Span, $"Unsupported or recursive YAML type '{current}'.");
+                return "default";
+            }
+
+            var substitutions = CreateGenericSubstitutions(record.GenericNames, current.TypeArguments.ToArray());
+            var fields = new List<string>();
+            foreach (var field in record.Syntax.Members.OfType<RecordFieldSyntax>())
+            {
+                if (field.Visibility?.Text is "private" or "internal")
+                {
+                    Report("VEL3045", field.Span, $"YAML cannot assign non-public field '{field.Identifier.Text}'.");
+                }
+
+                var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+                fields.Add(Reader(fieldType, $"{arg}.Take({QuoteString(field.Identifier.Text)})", depth + 1, field));
+            }
+
+            active.Remove(current.ToString());
+            return $"{api}.Record<{name}>({value}, static {arg} => new {name}({string.Join(", ", fields)}))";
+        }
+    }
+}

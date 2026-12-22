@@ -3,14 +3,22 @@ using System.Text;
 
 namespace Vela.Backend.Portable;
 
-internal sealed class LlvmWriter(StringBuilder ir)
+internal sealed class LlvmWriter(StringBuilder ir, bool bound = false)
 {
     private int _guard;
     private static string Type(Scalar scalar) => scalar switch
     {
         Scalar.Int or Scalar.UInt => "i32", Scalar.Long => "i64", Scalar.Bool => "i1",
-        Scalar.Float => "float", Scalar.Double => "double", _ => throw new InvalidOperationException()
+        Scalar.Float => "float", Scalar.Double => "double", Scalar.Pointer => "ptr", _ => throw new InvalidOperationException()
     };
+
+    private static string Aggregate(Parameter layout) => "%vela.record." + layout.Record;
+
+    internal static string AggregateDeclaration(Parameter layout) =>
+        Aggregate(layout) + " = type { " + string.Join(", ", layout.Fields.Select(field => Type(field.Type))) + " }";
+
+    private string ExportName(Signature fn) => (bound ? "VelaBound_" : "vela_") + fn.Name;
+    private string RecordProducer(Signature fn) => (bound ? "vela.bound.record." : "vela.record.") + fn.Name;
 
     private static string Input(Scalar type) => type == Scalar.Bool ? "i1 zeroext" : Type(type);
     private static string Output(Scalar type) => type == Scalar.Bool ? "zeroext i1" : Type(type);
@@ -21,7 +29,24 @@ internal sealed class LlvmWriter(StringBuilder ir)
     {
         var fn = body.Function;
         var args = string.Join(", ", fn.Inputs.Select((f, i) => $"{Input(f.Type)} %v{i}"));
-        ir.AppendLine(CultureInfo.InvariantCulture, $"define {(fn.Export ? "" : "internal ")}{Output(fn.Result)} @vela_{fn.Name}({args}) {{");
+        if (bound)
+        {
+            args = "ptr %context, " + args;
+        }
+
+        if (fn.RecordResult is { } layout)
+        {
+            if (fn.Export)
+            {
+                WriteRecordExport(fn, layout, args);
+            }
+
+            ir.AppendLine(CultureInfo.InvariantCulture, $"define internal {Aggregate(layout)} @{RecordProducer(fn)}({args}) {{");
+        }
+        else
+        {
+            ir.AppendLine(CultureInfo.InvariantCulture, $"define {(fn.Export ? "" : "internal ")}{Output(fn.Result)} @{ExportName(fn)}({args}) {{");
+        }
         ir.AppendLine("entry:");
         for (var i = 0; i < body.Slots.Length; i++)
         {
@@ -41,6 +66,7 @@ internal sealed class LlvmWriter(StringBuilder ir)
             {
                 Jump jump => $"br label %b{jump.Block}",
                 Conditional branch => $"br i1 {Name(branch.Condition)}, label %b{branch.WhenTrue}, label %b{branch.WhenFalse}",
+                FinishRecord record => PackResult(fn.RecordResult!, record.Values, block.Id),
                 Finish end => $"ret {Type(end.Value.Type)} {Name(end.Value)}",
                 Unreachable => "unreachable",
                 _ => throw new InvalidOperationException("Unterminated portable block.")
@@ -52,6 +78,60 @@ internal sealed class LlvmWriter(StringBuilder ir)
             ir.AppendLine("trap:\n  call void @llvm.trap()\n  unreachable");
         }
 
+        ir.AppendLine("}");
+    }
+
+    private string PackResult(Parameter layout, Value[] values, int block)
+    {
+        var type = Aggregate(layout);
+        var packed = "poison";
+        for (var i = 0; i < values.Length; i++)
+        {
+            var next = $"%result{block}.{i}";
+            Line($"{next} = insertvalue {type} {packed}, {Type(values[i].Type)} {Name(values[i])}, {i}");
+            packed = next;
+        }
+
+        return $"ret {type} {packed}";
+    }
+
+    // Native struct return conventions differ by ABI. Export individual output pointers and
+    // reconstruct the nested record in the caller's C compiler with its own padding rules.
+    private void WriteRecordExport(Signature fn, Parameter layout, string inputs)
+    {
+        var type = Aggregate(layout);
+        var outputs = string.Join(", ", layout.Fields.Select((_, i) => $"ptr %out{i}"));
+        var parameters = inputs.Length == 0 ? outputs : inputs + ", " + outputs;
+        ir.AppendLine(CultureInfo.InvariantCulture, $"define void @{ExportName(fn)}({parameters}) {{");
+        ir.AppendLine("entry:");
+        for (var i = 0; i < layout.Fields.Length; i++)
+        {
+            Line($"%missing{i} = icmp eq ptr %out{i}, null");
+            if (i != 0)
+            {
+                Line($"%invalid{i} = or i1 %missing{i}, {(i == 1 ? "%missing0" : $"%invalid{i - 1}")}");
+            }
+        }
+
+        var invalid = layout.Fields.Length == 1 ? "%missing0" : $"%invalid{layout.Fields.Length - 1}";
+        Line($"br i1 {invalid}, label %trap, label %produce");
+        ir.AppendLine("trap:\n  call void @llvm.trap()\n  unreachable\nproduce:");
+        Line($"%record = call {type} @{RecordProducer(fn)}({inputs})");
+        for (var i = 0; i < layout.Fields.Length; i++)
+        {
+            Line($"%field{i} = extractvalue {type} %record, {i}");
+            if (layout.Fields[i].Type == Scalar.Bool)
+            {
+                Line($"%bool{i} = zext i1 %field{i} to i8");
+                Line($"store i8 %bool{i}, ptr %out{i}, align 1");
+            }
+            else
+            {
+                Line($"store {Type(layout.Fields[i].Type)} %field{i}, ptr %out{i}, align 1");
+            }
+        }
+
+        Line("ret void");
         ir.AppendLine("}");
     }
 
@@ -68,7 +148,7 @@ internal sealed class LlvmWriter(StringBuilder ir)
     {
         var id = Name(op.Result);
         var items = op.Inputs;
-        var output = Type(op.Result.Type);
+        var output = op.Result.Type == Scalar.Aggregate ? Aggregate(op.Layout!) : Type(op.Result.Type);
         switch (op.Operation)
         {
             case "store":
@@ -76,6 +156,48 @@ internal sealed class LlvmWriter(StringBuilder ir)
                 return;
             case "load":
                 Line($"{id} = load {output}, ptr %slot{op.Slot}");
+                return;
+            case "select":
+                Line($"{id} = select i1 {Name(items[0])}, i1 {Name(items[1])}, i1 {Name(items[2])}");
+                return;
+            case "widen":
+                var cast = (items[0].Type, op.Result.Type) switch
+                {
+                    (Scalar.Int, Scalar.Long) => "sext",
+                    (Scalar.UInt, Scalar.Long) => "zext",
+                    (Scalar.Float, Scalar.Double) => "fpext",
+                    (Scalar.UInt, Scalar.Float or Scalar.Double) => "uitofp",
+                    (Scalar.Int or Scalar.Long, Scalar.Float or Scalar.Double) => "sitofp",
+                    _ => throw new InvalidOperationException("Invalid portable numeric conversion.")
+                };
+                Line($"{id} = {cast} {Type(items[0].Type)} {Name(items[0])} to {output}");
+                return;
+            case "range-step":
+                Line($"{id}.sum = call {{ {output}, i1 }} @llvm.sadd.with.overflow.{output}({output} {Name(items[0])}, {output} {Name(items[1])})");
+                Line($"{id} = extractvalue {{ {output}, i1 }} {id}.sum, 0");
+                Line($"{id}.overflow = extractvalue {{ {output}, i1 }} {id}.sum, 1");
+                return;
+            case "range-valid":
+                Line($"{id} = xor i1 {Name(items[0])}.overflow, true");
+                return;
+            case "invoke":
+                var pointer = Name(items[0]);
+                var parameters = string.Join(", ", items.Skip(1).Select(a => $"{Input(a.Type)} {Name(a)}"));
+                if (bound)
+                {
+                    parameters = parameters.Length == 0 ? "ptr %context" : "ptr %context, " + parameters;
+                }
+
+                Line($"{id}.null = icmp eq ptr {pointer}, null");
+                Guard(id + ".null");
+                Line($"{id} = call {Output(op.Result.Type)} {pointer}({parameters})");
+                return;
+            case "record-call":
+                var inputs = string.Join(", ", items.Select(a => $"{Input(a.Type)} {Name(a)}"));
+                Line($"{id} = call {output} @vela.record.{op.Callee}({inputs})");
+                return;
+            case "field":
+                Line($"{id} = extractvalue {Aggregate(op.Layout!)} {Name(items[0])}, {op.Slot}");
                 return;
             case "call":
                 var args = string.Join(", ", items.Select(a => $"{Input(a.Type)} {Name(a)}"));

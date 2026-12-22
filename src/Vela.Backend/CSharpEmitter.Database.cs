@@ -26,7 +26,7 @@ internal sealed partial class CSharpEmitter
         var name = async ? operation.Text[..^6] : operation.Text;
         var execute = name is "execute_typed" or "execute_checked";
         var builder = name is "select_where" or "select_range" or "select_join" or "group_count";
-        var create = name == "create_table";
+        var create = name is "create_table" or "matches_table";
         var noParameters = name == "query_checked" && arguments.Length == (async ? 3 : 2);
         if ((!noParameters && arguments.Length != (create ? 1 : async ? 4 : 3)) || call.TypeArguments.Count != (execute ? 0 : 1))
         {
@@ -42,13 +42,28 @@ internal sealed partial class CSharpEmitter
             return new(VelaType.Unknown, "default");
         }
 
+        var pg = database == VelaType.PostgresDatabase;
+        var sqlite = database == VelaType.SqliteDatabase;
+        string Describe(SqlContracts contract, string table)
+        {
+            var metadata = contract.Columns(table, pg, sqlite).Select(c => $"new VelaColumn({QuoteString(c.Key)}, {QuoteString(c.Value)})");
+            return $"new VelaTable({QuoteString(table)}, [{string.Join(", ", metadata)}])";
+        }
+
         if (create)
         {
             var table = SqlContracts.TableName(_records[result.Name].Syntax)
                 ?? throw new FormatException("create_table requires a record annotated with @table.");
-            var sql = new SqlContracts(declarations, [], []).Create(table, database == VelaType.PostgresDatabase, database == VelaType.SqliteDatabase);
+            var schema = new SqlContracts(declarations, [], []);
+            var description = Describe(schema, table);
+            if (name == "matches_table")
+            {
+                return EmitCoreFunction(call, operation, arguments, VelaType.Bool, [database], v => $"{v[0]}.Matches({description})");
+            }
+
+            var sql = schema.Create(table, pg, sqlite);
             return EmitCoreFunction(call, operation, arguments, VelaType.Int, [database],
-                v => $"{v[0]}.ExecuteTyped({QuoteString(sql)}, global::System.Array.Empty<object>())");
+                v => $"{v[0]}.CreateChecked({QuoteString(sql)}, {description})");
         }
 
         var parameters = noParameters ? VelaType.Unit : arguments[2].Type;
@@ -66,6 +81,7 @@ internal sealed partial class CSharpEmitter
         }
 
         string? query = null;
+        var tables = "";
         if (builder || check)
         {
             if (call.Arguments[1].Expression is not LiteralExpressionSyntax { LiteralToken.Value: string literal })
@@ -82,7 +98,9 @@ internal sealed partial class CSharpEmitter
             var sql = builder ? SqlBuilder.Build(name, literal, fields, columns) : literal;
             if (check)
             {
-                new SqlContracts(declarations, fields, columns).Validate(sql, execute);
+                var schema = new SqlContracts(declarations, fields, columns);
+                schema.Validate(sql, execute);
+                tables = $", [{string.Join(", ", schema.UsedTables.Select(table => Describe(schema, table)))}]";
             }
 
             query = QuoteString(sql);
@@ -111,11 +129,13 @@ internal sealed partial class CSharpEmitter
         VelaType ReturnType(VelaType type) => async ? new VelaType("Future", [type]) : type;
         if (execute)
         {
+            var command = check ? "ExecuteChecked" : "ExecuteTyped";
             return EmitCoreFunction(call, operation, arguments, ReturnType(VelaType.Int), signature, v => async
-                ? $"{v[0]}.ExecuteTypedAsync({query ?? v[1]}, {Bind(v[2])}, {v[3]}.Token)"
-                : $"{v[0]}.ExecuteTyped({query ?? v[1]}, {Bind(v[2])})");
+                ? $"{v[0]}.{command}Async({query ?? v[1]}, {Bind(v[2])}{tables}, {v[3]}.Token)"
+                : $"{v[0]}.{command}({query ?? v[1]}, {Bind(v[2])}{tables})");
         }
 
+        var read = check ? "ReadChecked" : "ReadRows";
         var single = name == "query_one";
         var type = CSharpType(result);
         var names = string.Join(", ", columns.Select(field => QuoteString(field.Identifier.Text)));
@@ -130,8 +150,8 @@ internal sealed partial class CSharpEmitter
             v =>
             {
                 var values = noParameters ? "global::System.Array.Empty<object>()" : Bind(v[2]);
-                return async ? $"{v[0]}.ReadRowsAsync({query ?? v[1]}, {values}, {map}, {v[^1]}.Token)"
-                    : $"{v[0]}.ReadRows({query ?? v[1]}, {values}, {map})";
+                return async ? $"{v[0]}.{read}Async({query ?? v[1]}, {values}{tables}, {map}, {v[^1]}.Token)"
+                    : $"{v[0]}.{read}({query ?? v[1]}, {values}{tables}, {map})";
             });
 
         RecordFieldSyntax[] ScalarFields(VelaType type)

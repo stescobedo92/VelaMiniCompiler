@@ -26,20 +26,23 @@ public sealed record VelaCompilation(
     /// <summary>Only an explicit nuget-lock command can regenerate a dependency graph.</summary>
     internal bool GenerateNuGetLock { get; init; }
 
+    public Semantics.VelaIntermediate? Intermediate { get; init; }
+
     public bool RequiresDuckDb { get; init; }
 
     public bool RequiresYaml { get; init; }
 
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
-    /// <summary>Gets whether publish should avoid Native AOT for adapter-heavy hosts.</summary>
-    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresGrpc || RequiresPostgres || RequiresDuckDb || NuGet.Count != 0;
+    /// <summary>Use the managed runtime by default for programs whose dependencies determine AOT support.</summary>
+    public bool RequiresFrameworkDependentPublish => RequiresGui || RequiresDuckDb || NuGet.Count != 0;
 
-    /// <summary>Returns the packaging mode actually used by the publisher.</summary>
-    public ExecutableMode ResolvePublishMode(ExecutableMode requested) =>
-        RequiresFrameworkDependentPublish && requested == ExecutableMode.NativeAot
-            ? ExecutableMode.FrameworkDependent
-            : requested;
+    /// <summary>A requested mode must be honored or fail with an SDK diagnostic, never silently downgraded.</summary>
+    public ExecutableMode ResolvePublishMode(ExecutableMode requested) => ResolvePublishMode((ExecutableMode?)requested);
+
+    /// <summary>Determine the default before launching the SDK. An explicit mode always takes precedence.</summary>
+    public ExecutableMode ResolvePublishMode(ExecutableMode? requested) =>
+        requested ?? (RequiresFrameworkDependentPublish || RequiresHttp ? ExecutableMode.FrameworkDependent : ExecutableMode.NativeAot);
 
     /// <summary>Gets a diagnostic with the physical source document that owns its location.</summary>
     public VelaMappedDiagnostic MapDiagnostic(Diagnostic diagnostic)

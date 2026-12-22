@@ -34,7 +34,7 @@ internal sealed partial class CSharpEmitter
 
         // Shared ABI v2 lifecycle symbol — only once per library, zero cost when unused by callers.
         _writer.WriteLine("[UnmanagedCallersOnly(EntryPoint = \"vela_buffer_release\", CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
-        _writer.WriteLine("public static void BufferRelease(VelaAbiBuffer value) => value.Free();");
+        _writer.WriteLine("public static void BufferRelease(VelaAbiBuffer value) { if (value.AllocatorId == 0) value.Free(); }");
         _writer.WriteLine();
 
         _writer.Unindent();
@@ -68,6 +68,11 @@ internal sealed partial class CSharpEmitter
         var parameters = string.Join(", ", function.Parameters.Select((parameter, index) =>
             $"{FfiCSharpType(parameterTypes[index])} {EscapeIdentifier(parameter.Identifier.Text)}"));
         var outClause = VelaAbiEmitter.ExportOutParameterClause(returnType);
+        if (parameters.Length == 0 && outClause.StartsWith(", ", StringComparison.Ordinal))
+        {
+            outClause = outClause[2..];
+        }
+
         var exportReturn = VelaAbiEmitter.ExportReturnCSharpType(returnType);
         var arguments = function.Parameters.Select((parameter, index) => FfiIncomingCode(parameterTypes[index], EscapeIdentifier(parameter.Identifier.Text)));
         var invocation = $"Program.{EscapeIdentifier(function.Identifier.Text)}({string.Join(", ", arguments)})";
@@ -138,6 +143,15 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         foreach (var pair in _importsByAlias.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
         {
+            var release = "Release_" + SanitizeNativeName(pair.Key);
+            if (pair.Value.Manifest.AbiVersion >= 2 && pair.Value.Manifest.Exports.Any(e =>
+                e.ReturnType == "Text" || IsCompositeType(ParseAbiType(e.ReturnType))))
+            {
+                _writer.WriteLine($"[LibraryImport(\"{EscapeStringForAttribute(pair.Value.LibraryName)}\", EntryPoint = \"vela_buffer_release\")]");
+                _writer.WriteLine("[UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
+                _writer.WriteLine($"private static partial void {release}(VelaAbiBuffer value);");
+            }
+
             foreach (var exportItem in pair.Value.Manifest.Exports.OrderBy(static exportItem => exportItem.Symbol, StringComparer.Ordinal))
             {
                 var returnType = ParseAbiType(exportItem.ReturnType);
@@ -184,11 +198,26 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"internal static {managedReturn} {methodName}({managedParameters})");
                 _writer.WriteLine("{");
                 _writer.Indent();
+                // Wire values that own unmanaged memory are released after the call, on success and on failure.
+                var textParams = Enumerable.Range(0, parameterTypes.Length).Where(index => parameterTypes[index].IsSameAs(VelaType.Text) || IsCompositeType(parameterTypes[index])).ToArray();
+                if (textParams.Length > 0)
+                {
+                    foreach (var index in textParams)
+                    {
+                        var type = parameterTypes[index].IsSameAs(VelaType.Text) ? "VelaText" : "VelaAbiBuffer";
+                        _writer.WriteLine($"{type} __wire{index.ToString(CultureInfo.InvariantCulture)} = default;");
+                    }
+
+                    _writer.WriteLine("try");
+                    _writer.WriteLine("{");
+                    _writer.Indent();
+                }
+
                 for (var index = 0; index < parameterTypes.Length; index++)
                 {
                     if (parameterTypes[index].IsSameAs(VelaType.Text))
                     {
-                        _writer.WriteLine($"var __wire{index.ToString(CultureInfo.InvariantCulture)} = VelaText.FromString(value{index.ToString(CultureInfo.InvariantCulture)});");
+                        _writer.WriteLine($"__wire{index.ToString(CultureInfo.InvariantCulture)} = VelaText.FromString(value{index.ToString(CultureInfo.InvariantCulture)});");
                     }
                     else if (parameterTypes[index].IsSameAs(VelaType.Decimal))
                     {
@@ -196,21 +225,12 @@ internal sealed partial class CSharpEmitter
                     }
                     else if (parameterTypes[index].Name == "Array")
                     {
-                        _writer.WriteLine($"var __wire{index.ToString(CultureInfo.InvariantCulture)} = VelaAbiCodec.EncodeArray(value{index.ToString(CultureInfo.InvariantCulture)});");
+                        _writer.WriteLine($"__wire{index.ToString(CultureInfo.InvariantCulture)} = VelaAbiCodec.EncodeArray(value{index.ToString(CultureInfo.InvariantCulture)});");
                     }
                     else if (parameterTypes[index].Name == "Option")
                     {
-                        _writer.WriteLine($"var __wire{index.ToString(CultureInfo.InvariantCulture)} = VelaAbiCodec.EncodeOption(value{index.ToString(CultureInfo.InvariantCulture)});");
+                        _writer.WriteLine($"__wire{index.ToString(CultureInfo.InvariantCulture)} = VelaAbiCodec.EncodeOption(value{index.ToString(CultureInfo.InvariantCulture)});");
                     }
-                }
-
-                // Wire values that own unmanaged memory are released after the call, on success and on failure.
-                var textParams = Enumerable.Range(0, parameterTypes.Length).Where(index => parameterTypes[index].IsSameAs(VelaType.Text) || IsCompositeType(parameterTypes[index])).ToArray();
-                if (textParams.Length > 0)
-                {
-                    _writer.WriteLine("try");
-                    _writer.WriteLine("{");
-                    _writer.Indent();
                 }
 
                 var callArgs = string.Join(", ", parameterTypes.Select((type, index) =>
@@ -225,17 +245,17 @@ internal sealed partial class CSharpEmitter
                         ? $"VelaAbiCodec.DecodeArray<{CSharpType(returnType.TypeArguments[0])}>(__buf)"
                         : $"VelaAbiCodec.DecodeOption<{CSharpType(returnType.TypeArguments[0])}>(__buf)";
                     _writer.WriteLine($"var __status = {statusCall};");
-                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { __buf.Free(); throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { " + release + "(__buf); throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
                     _writer.WriteLine($"try {{ return {decode}; }}");
-                    _writer.WriteLine("finally { __buf.Free(); }");
+                    _writer.WriteLine($"finally {{ {release}(__buf); }}");
                 }
                 else if (abiV2 && returnType.IsSameAs(VelaType.Text))
                 {
                     var statusCall = string.IsNullOrEmpty(callArgs) ? $"{rawName}(out var __buf)" : $"{rawName}({callArgs}, out var __buf)";
                     _writer.WriteLine($"var __status = {statusCall};");
-                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { " + release + "(__buf); throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
                     _writer.WriteLine("try { return __buf.ToUtf8String(); }");
-                    _writer.WriteLine("finally { __buf.Free(); }");
+                    _writer.WriteLine($"finally {{ {release}(__buf); }}");
                 }
                 else if (abiV2 && returnType.IsSameAs(VelaType.Decimal))
                 {

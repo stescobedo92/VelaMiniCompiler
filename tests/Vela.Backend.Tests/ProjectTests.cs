@@ -110,8 +110,10 @@ public sealed class ProjectTests
     [Theory]
     [InlineData("http", ExecutableMode.NativeAot)]
     [InlineData("sqlite", ExecutableMode.NativeAot)]
-    [InlineData("postgres", ExecutableMode.FrameworkDependent)]
-    [InlineData("duckdb", ExecutableMode.FrameworkDependent)]
+    [InlineData("postgres", ExecutableMode.NativeAot)]
+    [InlineData("grpc", ExecutableMode.NativeAot)]
+    [InlineData("duckdb", ExecutableMode.NativeAot)]
+    [InlineData("gui", ExecutableMode.NativeAot)]
     [InlineData("yaml", ExecutableMode.NativeAot)]
     public void ExplicitPublishModeDependsOnAdapterSupport(string adapter, ExecutableMode expected)
     {

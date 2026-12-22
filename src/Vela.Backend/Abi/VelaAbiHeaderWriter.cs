@@ -40,7 +40,15 @@ public static class VelaAbiHeaderWriter
 
         if (manifest.AbiVersion >= 2)
         {
+            builder.AppendLine("/* Inputs are borrowed. Successful buffer outputs are owned by the caller. */");
             builder.AppendLine("void vela_buffer_release(vela_buffer value);");
+            builder.AppendLine("static inline void vela_buffer_drop(vela_buffer* value) {");
+            builder.AppendLine("    if (value && value->data) {");
+            builder.AppendLine("        vela_buffer owned = *value;");
+            builder.AppendLine("        value->data = NULL; value->length = value->capacity = 0; value->allocator_id = 0;");
+            builder.AppendLine("        vela_buffer_release(owned);");
+            builder.AppendLine("    }");
+            builder.AppendLine("}");
         }
 
         builder.AppendLine();

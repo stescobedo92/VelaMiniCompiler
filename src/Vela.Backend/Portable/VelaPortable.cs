@@ -5,7 +5,14 @@ using Vela.Core.Syntax;
 namespace Vela.Backend.Portable;
 
 /// <summary>Checked LLVM module and matching C header. Records are expanded in field order.</summary>
-public sealed record PortableModule(string Ir, string Header, IReadOnlyList<string> Exports);
+public sealed record PortableModule(string Ir, string Header, IReadOnlyList<string> Exports)
+{
+    public RealtimeAnalysis? Realtime { get; init; }
+}
+
+public enum PortableProfile { Application, KernelX86, RealtimeX86 }
+
+public sealed record RealtimeAnalysis(int ExpandedNodes, int MaxCallDepth, int NodeLimit, int DepthLimit);
 
 /// <summary>Bind, lower and emit the allocation-free portable language.</summary>
 public static partial class VelaPortable
@@ -18,13 +25,30 @@ public static partial class VelaPortable
             throw new InvalidOperationException("Resolve source diagnostics before lowering.");
         }
 
-        return Emit(compilation.ParseResult.Root, executable, wasi);
+        return EmitCore(compilation.ParseResult.Root, compilation.Intermediate, executable, wasi);
+    }
+
+    public static PortableModule EmitPlatform(VelaCompilation compilation, PortableProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(compilation);
+        if (compilation.HasErrors)
+        {
+            throw new InvalidOperationException("Resolve source diagnostics before lowering.");
+        }
+
+        return EmitCore(compilation.ParseResult.Root, compilation.Intermediate, false, false, profile);
     }
 
     public static PortableModule Emit(CompilationUnitSyntax root, bool executable = false, bool wasi = false)
     {
         ArgumentNullException.ThrowIfNull(root);
-        var functions = new PortableSemantics().Bind(root);
+        return EmitCore(root, null, executable, wasi);
+    }
+
+    private static PortableModule EmitCore(CompilationUnitSyntax root, Semantics.VelaIntermediate? model, bool executable, bool wasi, PortableProfile? profile = null)
+    {
+        var functions = new PortableSemantics(model ?? new Semantics.VelaIntermediate(root)).Bind(root);
+        var analysis = profile is { } selected ? PlatformContract.Check(functions, selected) : null;
         var exports = functions.Select(f => f.Signature).Where(s => s.Export).ToArray();
         if (exports.Length == 0)
         {
@@ -45,10 +69,19 @@ public static partial class VelaPortable
             }
         }
 
+        foreach (var layout in functions.Select(f => f.Signature.RecordResult).OfType<Parameter>().DistinctBy(p => p.Record))
+        {
+            ir.AppendLine(LlvmWriter.AggregateDeclaration(layout));
+        }
+
         foreach (var function in functions)
         {
             var body = new PortableLowering().Lower(function);
             new LlvmWriter(ir).Write(body);
+            if (function.Signature.Export && function.Signature.Parameters.Any(p => p.Callback is not null))
+            {
+                new LlvmWriter(ir, bound: true).Write(body);
+            }
         }
 
         if (executable)
@@ -57,6 +90,7 @@ public static partial class VelaPortable
         }
 
         var names = exports.Select(s => "vela_" + s.Name).ToList();
+        names.AddRange(exports.Where(s => s.Parameters.Any(p => p.Callback is not null)).Select(s => "VelaBound_" + s.Name));
         if (wasi)
         {
             ir.AppendLine("""
@@ -71,39 +105,159 @@ public static partial class VelaPortable
             names.Add("_start");
         }
 
-        return new(ir.ToString(), Header(exports), names);
+        return new(ir.ToString(), Header(exports), names) { Realtime = analysis };
     }
 
     private static string Header(Signature[] functions)
     {
         var header = new StringBuilder("#pragma once\n#include <stdint.h>\n#include <stdbool.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
-        foreach (var record in functions.SelectMany(s => s.Parameters).Where(p => p.Record is not null).DistinctBy(p => p.Record))
+        var written = new HashSet<string>(StringComparer.Ordinal);
+        void Declare(Parameter record)
         {
-            header.AppendLine("typedef struct {");
-            foreach (var field in record.Fields)
+            if (record.Record is null || !written.Add(record.Record))
             {
-                header.AppendLine(CultureInfo.InvariantCulture, $"    {CType(field.Type)} field_{field.Name};");
+                return;
+            }
+
+            foreach (var child in record.Children!)
+            {
+                Declare(child);
+            }
+
+            header.AppendLine("typedef struct {");
+            foreach (var field in record.Children)
+            {
+                header.AppendLine(CultureInfo.InvariantCulture, $"    {ParameterType(field)} field_{field.Name};");
             }
 
             header.AppendLine(CultureInfo.InvariantCulture, $"}} Vela_{record.Record};");
         }
 
+        static string ParameterType(Parameter parameter) => parameter.Record is null
+            ? CType(parameter.Fields[0].Type) : "Vela_" + parameter.Record;
+
         foreach (var fn in functions)
         {
-            var types = fn.Inputs.Length == 0 ? "void" : string.Join(", ", fn.Inputs.Select(f => CType(f.Type)));
-            header.AppendLine(CultureInfo.InvariantCulture, $"{CType(fn.Result)} vela_{fn.Name}({types});");
-            if (fn.Parameters.All(p => p.Record is null))
+            var flattened = new List<string>();
+            var wrapped = new List<string>();
+            var fields = new List<string>();
+            var output = new List<string>();
+            var result = fn.RecordResult is null ? CType(fn.Result) : "Vela_" + fn.RecordResult.Record;
+            var wireResult = fn.RecordResult is null ? result : "void";
+            var handlers = new List<(string Type, string Name)>();
+            var boundTypes = new List<string> { "void *" };
+            var boundParameters = new List<string>();
+            var boundArgs = new List<string> { "self->context" };
+
+            for (var i = 0; i < fn.Parameters.Length; i++)
             {
-                continue;
+                var p = fn.Parameters[i];
+                if (p.Callback is { } callback)
+                {
+                    var inputs = callback.Inputs.Select(CType).ToArray();
+                    var signature = inputs.Length == 0 ? "void" : string.Join(", ", inputs);
+                    var suffix = fn.Name + "_" + i.ToString(CultureInfo.InvariantCulture);
+                    var alias = "VelaCallback_" + suffix;
+                    var handler = "VelaHandler_" + suffix;
+                    header.AppendLine(CultureInfo.InvariantCulture, $"typedef {CType(callback.Result)} (*{alias})({signature});");
+                    header.AppendLine(CultureInfo.InvariantCulture, $"typedef {CType(callback.Result)} (*{handler})({string.Join(", ", inputs.Prepend("void *"))});");
+                    flattened.Add(alias);
+                    wrapped.Add($"{alias} p{i}");
+                    fields.Add($"p{i}");
+                    boundTypes.Add(handler);
+                    handlers.Add((handler, $"callback{i}"));
+                    boundArgs.Add($"self->callback{i}");
+                }
+                else
+                {
+                    Declare(p);
+                    var values = p.Fields.Select(f => p.Record is null ? $"p{i}" : $"p{i}.field_{Path(f)}").ToArray();
+                    fields.AddRange(values);
+                    boundArgs.AddRange(values);
+                    flattened.AddRange(p.Fields.Select(f => CType(f.Type)));
+                    boundTypes.AddRange(p.Fields.Select(f => CType(f.Type)));
+                    wrapped.Add($"{ParameterType(p)} p{i}");
+                    boundParameters.Add($"{ParameterType(p)} p{i}");
+                }
             }
 
-            var args = string.Join(", ", fn.Parameters.Select((p, i) =>
-                $"{(p.Record is null ? CType(p.Fields[0].Type) : "Vela_" + p.Record)} p{i}"));
-            var fields = string.Join(", ", fn.Parameters.SelectMany((p, i) => p.Fields.Select(f =>
-                p.Record is null ? $"p{i}" : $"p{i}.field_{f.Name}")));
-            header.AppendLine(CultureInfo.InvariantCulture,
-                $"static inline {CType(fn.Result)} VelaCall_{fn.Name}({args}) {{ return vela_{fn.Name}({fields}); }}");
+            if (fn.RecordResult is { } layout)
+            {
+                Declare(layout);
+                var pointers = layout.Fields.Select(f => CType(f.Type) + " *").ToArray();
+                flattened.AddRange(pointers);
+                boundTypes.AddRange(pointers);
+                output.AddRange(layout.Fields.Select(f => "&value.field_" + Path(f)));
+                boundArgs.AddRange(layout.Fields.Select(f => "&out->field_" + Path(f)));
+            }
+
+            var types = flattened.Count == 0 ? "void" : string.Join(", ", flattened);
+            header.AppendLine(CultureInfo.InvariantCulture, $"{wireResult} vela_{fn.Name}({types});");
+            if (fn.RecordResult is not null || fn.Parameters.Any(p => p.Record is not null))
+            {
+                var args = wrapped.Count == 0 ? "void" : string.Join(", ", wrapped);
+                var call = $"vela_{fn.Name}({string.Join(", ", fields.Concat(output))})";
+                var body = fn.RecordResult is null ? $"return {call};" : $"{result} value; {call}; return value;";
+                header.AppendLine(CultureInfo.InvariantCulture, $"static inline {result} VelaCall_{fn.Name}({args}) {{ {body} }}");
+            }
+
+            if (handlers.Count > 0)
+            {
+                var id = fn.Name;
+                var binding = "VelaBinding_" + id;
+                var callbacks = string.Join(", ", handlers.Select(h => h.Type + " " + h.Name));
+                var declarations = string.Join(" ", handlers.Select(h => h.Type + " " + h.Name + ";"));
+                var invalid = string.Join(" || ", handlers.Select(h => "!" + h.Name));
+                var assignments = string.Join(" ", handlers.Select(h => $"self->{h.Name} = {h.Name};"));
+                var empty = string.Join(", ", handlers.Select(_ => "0"));
+                boundParameters.Add(result + " *out");
+                var invoke = $"VelaBound_{id}({string.Join(", ", boundArgs)});";
+                if (fn.RecordResult is null)
+                {
+                    invoke = "*out = " + invoke;
+                }
+
+                header.AppendLine(CultureInfo.InvariantCulture, $$"""
+                    /* Caller-owned binding. Initialize once, serialize access, never copy a live binding. */
+                    {{wireResult}} VelaBound_{{id}}({{string.Join(", ", boundTypes)}});
+                    typedef struct {
+                        void *context;
+                        void (*release)(void *);
+                        bool active, busy;
+                        {{declarations}}
+                    } {{binding}};
+                    static inline {{binding}} VelaEmpty_{{id}}(void) {
+                        {{binding}} value = { 0, 0, false, false, {{empty}} };
+                        return value;
+                    }
+                    static inline bool VelaBind_{{id}}({{binding}} *self, void *context, void (*release)(void *), {{callbacks}}) {
+                        if (!self || self->active || self->busy || {{invalid}}) return false;
+                        self->context = context;
+                        self->release = release;
+                        {{assignments}}
+                        self->active = true;
+                        return true;
+                    }
+                    static inline bool VelaInvoke_{{id}}({{binding}} *self, {{string.Join(", ", boundParameters)}}) {
+                        if (!self || !out || !self->active || self->busy) return false;
+                        self->busy = true;
+                        {{invoke}}
+                        self->busy = false;
+                        return true;
+                    }
+                    static inline bool VelaRelease_{{id}}({{binding}} *self) {
+                        if (!self || !self->active || self->busy) return false;
+                        void (*release)(void *) = self->release;
+                        void *context = self->context;
+                        *self = VelaEmpty_{{id}}();
+                        if (release) release(context);
+                        return true;
+                    }
+                    """);
+            }
         }
+
+        static string Path(Field field) => field.Name.Replace(".", ".field_", StringComparison.Ordinal);
 
         return header.AppendLine("#ifdef __cplusplus\n}\n#endif").ToString();
 

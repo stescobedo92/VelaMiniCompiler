@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using Vela.Backend.Emission;
+using Vela.Backend.Semantics;
 using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -11,13 +12,13 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
-    private void EmitScript(StatementSyntax[] statements)
+    private void EmitScript(MirRegion statements)
     {
         _writer.WriteLine("private static int __script()");
         _writer.WriteLine("{");
         _writer.Indent();
         var scope = new Scope(null);
-        _bindingScope = TextSpan.FromBounds(statements[0].Span.Start, statements[^1].Span.End);
+        _bindingScope = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
@@ -43,9 +44,10 @@ internal sealed partial class CSharpEmitter
     private bool EmitBlockCore(BlockSyntax block, Scope parent, VelaType returnType, bool isTailBlock)
     {
         var scope = new Scope(parent);
-        if (!block.Statements.Any(static statement => statement is DeferStatementSyntax))
+        var region = Intermediate.Region(block);
+        if (!region.HasDefers)
         {
-            var blockReturns = EmitStatements(block.Statements, scope, returnType, isTailBlock);
+            var blockReturns = EmitStatements(region, scope, returnType, isTailBlock);
             ReportUnusedBindings(scope);
             return blockReturns;
         }
@@ -62,7 +64,7 @@ internal sealed partial class CSharpEmitter
         bool returns;
         try
         {
-            returns = EmitStatements(block.Statements, scope, returnType, isTailBlock);
+            returns = EmitStatements(region, scope, returnType, isTailBlock);
         }
         finally
         {
@@ -88,28 +90,32 @@ internal sealed partial class CSharpEmitter
         return returns;
     }
 
-    private bool EmitStatements(IReadOnlyList<StatementSyntax> statements, Scope scope, VelaType returnType, bool tailReturnsValue)
+    private bool EmitStatements(MirRegion region, Scope scope, VelaType returnType, bool tailReturnsValue)
     {
-        for (var index = 0; index < statements.Count; index++)
+        var index = 0;
+        foreach (var statement in region.Statements())
         {
-            var isTail = tailReturnsValue && index == statements.Count - 1;
-            var returns = EmitStatement(statements[index], scope, returnType, isTail);
-            if (returns && index < statements.Count - 1)
+            var isTail = tailReturnsValue && index == region.Operations.Length - 1;
+            var returns = EmitStatement(statement, scope, returnType, isTail);
+            if (returns && index < region.Operations.Length - 1)
             {
-                Report("VEL3011", statements[index + 1].Span, "Unreachable statement after a return.", "Remove the statement or move it before the return.");
+                Report("VEL3011", region.Operations[index + 1].Source.Span, "Unreachable statement after a return.", "Remove the statement or move it before the return.");
             }
 
             if (isTail)
             {
                 return returns;
             }
+
+            index++;
         }
 
         return false;
     }
 
-    private bool EmitStatement(StatementSyntax statement, Scope scope, VelaType returnType, bool isTail)
+    private bool EmitStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail)
     {
+        var statement = operation.Source;
         WriteLineDirective(statement);
         if (_options.Coverage)
         {
@@ -122,54 +128,48 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"VelaDebugger.Statement({SourceLocationCode(statement)}{DebugVariablesCode(scope)});");
         }
 
-        switch (statement)
+        switch (operation)
         {
-            case LetStatementSyntax let:
-                EmitVariable(let.Identifier.Text, let.Type, let.Initializer, false, scope, let.Identifier.Span);
+            case HirBinding local:
+                EmitVariable(local.Name.Text, local.Annotation, local.Initializer, local.Mutable, scope, local.Name.Span);
                 return false;
-            case VarStatementSyntax variable:
-                EmitVariable(variable.Identifier.Text, variable.Type, variable.Initializer, true, scope, variable.Identifier.Span);
-                return false;
-            case ConstStatementSyntax constant:
+            case HirDeclaration { Syntax: ConstStatementSyntax constant }:
                 EmitLocalConstant(constant, scope);
                 return false;
-            case TupleDestructuringStatementSyntax tupleDestructuring:
+            case HirDeclaration { Syntax: TupleDestructuringStatementSyntax tupleDestructuring }:
                 EmitTupleDestructuring(tupleDestructuring, scope);
                 return false;
-            case RecordDestructuringStatementSyntax recordDestructuring:
+            case HirDeclaration { Syntax: RecordDestructuringStatementSyntax recordDestructuring }:
                 EmitRecordDestructuring(recordDestructuring, scope);
                 return false;
-            case ReturnStatementSyntax returnStatement:
-                EmitReturn(returnStatement, scope, returnType);
+            case HirReturn result:
+                EmitReturn(result.Syntax, scope, returnType);
                 return true;
-            case AssertStatementSyntax assertion:
-                EmitAssert(assertion, scope);
+            case HirCheck assertion:
+                EmitAssert(assertion.Syntax, scope);
                 return false;
-            case DeferStatementSyntax defer:
-                EmitDefer(defer, scope);
+            case HirDefer defer:
+                EmitDefer(defer.Syntax, scope);
                 return false;
-            case TryStatementSyntax protectedStatement:
-                return EmitTry(protectedStatement, scope, returnType, isTail);
-            case ExpressionStatementSyntax expressionStatement:
-                return EmitExpressionStatement(expressionStatement.Expression, scope, returnType, isTail);
-            case IfStatementSyntax conditional:
+            case HirProtect guard:
+                return EmitTry(guard.Syntax, scope, returnType, isTail);
+            case HirEvaluate eval:
+                return EmitExpressionStatement(eval.Expression, scope, returnType, isTail);
+            case HirBranch conditional:
                 return EmitIf(conditional, scope, returnType, isTail);
-            case ForStatementSyntax loop:
+            case HirFor loop:
                 EmitFor(loop, scope, returnType);
                 return false;
-            case WhileStatementSyntax loop:
+            case HirWhile loop:
                 EmitWhile(loop, scope, returnType);
                 return false;
-            case BreakStatementSyntax breakStatement:
-                return EmitLoopControl(breakStatement.BreakKeyword, "break");
-            case ContinueStatementSyntax continueStatement:
-                return EmitLoopControl(continueStatement.ContinueKeyword, "continue");
-            case SwitchStatementSyntax selection:
+            case HirLoopTransfer transfer:
+                return EmitLoopControl(transfer.Keyword, transfer.Continue ? "continue" : "break");
+            case HirSelect selection:
                 return EmitSwitch(selection, scope, returnType, isTail);
-            case MatchStatementSyntax match:
-                return EmitMatch(match, scope, returnType, isTail);
-            case FunctionDeclarationSyntax:
-            case RecordDeclarationSyntax:
+            case HirMatch match:
+                return EmitMatch(match.Syntax, scope, returnType, isTail);
+            case HirDeclaration { Syntax: FunctionDeclarationSyntax or RecordDeclarationSyntax }:
                 Report("VEL3012", statement.Span, "Declarations are only allowed at the top level.", "Move this declaration outside the current function or block.");
                 return false;
             default:
@@ -545,27 +545,27 @@ internal sealed partial class CSharpEmitter
         _ => false
     };
 
-    private bool EmitIf(IfStatementSyntax conditional, Scope scope, VelaType returnType, bool isTail)
+    private bool EmitIf(HirBranch conditional, Scope scope, VelaType returnType, bool isTail)
     {
         var condition = EmitExpression(conditional.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
         _writer.WriteLine($"if ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
-        var thenReturns = EmitBlock(conditional.ThenBlock, scope, returnType, isTail);
+        var thenReturns = EmitBlock(conditional.Then, scope, returnType, isTail);
         _writer.Unindent();
         _writer.WriteLine("}");
 
-        if (conditional.ElseClause is null)
+        if (conditional.Otherwise is null)
         {
             return false;
         }
 
-        if (conditional.ElseClause.ElseIf is { } elseIf)
+        if (conditional.Chained && Intermediate.Region(conditional.Otherwise).Operations is [HirBranch elseIf])
         {
             // Emit a real C# `else if` chain: no extra block, scope, or nesting per branch.
             _writer.WriteLine("else");
-            WriteLineDirective(elseIf);
+            WriteLineDirective(elseIf.Source);
             var chainReturns = EmitIf(elseIf, scope, returnType, isTail);
             return isTail && thenReturns && chainReturns;
         }
@@ -573,19 +573,19 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("else");
         _writer.WriteLine("{");
         _writer.Indent();
-        var elseReturns = EmitBlock(conditional.ElseClause.Block, scope, returnType, isTail);
+        var elseReturns = EmitBlock(conditional.Otherwise, scope, returnType, isTail);
         _writer.Unindent();
         _writer.WriteLine("}");
         return isTail && thenReturns && elseReturns;
     }
 
-    private void EmitFor(ForStatementSyntax loop, Scope scope, VelaType returnType)
+    private void EmitFor(HirFor loop, Scope scope, VelaType returnType)
     {
         if (loop.Collection is RangeExpressionSyntax range)
         {
-            if (loop.IsDestructuring)
+            if (loop.Syntax.IsDestructuring)
             {
-                Report("VEL3032", loop.LeftParenthesis!.Span, "A range yields one number per iteration and cannot be destructured.", "Bind one name, for example 'for i in 0..n { ... }'.");
+                Report("VEL3032", loop.Syntax.LeftParenthesis!.Span, "A range yields one number per iteration and cannot be destructured.", "Bind one name, for example 'for i in 0..n { ... }'.");
             }
 
             EmitRangeFor(loop, range, scope, returnType);
@@ -596,7 +596,7 @@ internal sealed partial class CSharpEmitter
         var elementType = GetIterationElementType(collection.Type, loop.Collection.Span);
         var loopScope = new Scope(scope);
         string entryName;
-        if (loop.DestructuringBindings is { } bindings)
+        if (loop.Syntax.DestructuringBindings is { } bindings)
         {
             if (elementType.Name != "Tuple")
             {
@@ -604,21 +604,21 @@ internal sealed partial class CSharpEmitter
             }
             else if (elementType.TypeArguments.Count != bindings.Count)
             {
-                Report("VEL3025", loop.LeftParenthesis!.Span, $"Loop destructuring expects {bindings.Count} element(s), but each entry contains {elementType.TypeArguments.Count}.", "Use exactly one binding per tuple element, or '_' to discard one.");
+                Report("VEL3025", loop.Syntax.LeftParenthesis!.Span, $"Loop destructuring expects {bindings.Count} element(s), but each entry contains {elementType.TypeArguments.Count}.", "Use exactly one binding per tuple element, or '_' to discard one.");
             }
 
             entryName = "__velaEntry" + _destructuringIdentifier++.ToString(CultureInfo.InvariantCulture);
         }
         else
         {
-            AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable, loop.Span);
-            entryName = EscapeIdentifier(loop.Identifier.Text);
+            AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
+            entryName = EscapeIdentifier(loop.Syntax.Identifier.Text);
         }
 
         _writer.WriteLine($"foreach (var {entryName} in {collection.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
-        if (loop.DestructuringBindings is { } destructured)
+        if (loop.Syntax.DestructuringBindings is { } destructured)
         {
             // Fresh bindings per iteration, matching tuple destructuring of a let statement.
             for (var index = 0; index < destructured.Count; index++)
@@ -632,7 +632,7 @@ internal sealed partial class CSharpEmitter
                 var bindingType = elementType.Name == "Tuple" && index < elementType.TypeArguments.Count
                     ? elementType.TypeArguments[index]
                     : VelaType.Unknown;
-                AddVariable(loopScope, binding.Text, new VariableSymbol(bindingType, false), binding.Span, BindingKind.LoopVariable, loop.Span);
+                AddVariable(loopScope, binding.Text, new VariableSymbol(bindingType, false), binding.Span, BindingKind.LoopVariable, loop.Syntax.Span);
                 _writer.WriteLine($"{CSharpType(bindingType)} {EscapeIdentifier(binding.Text)} = {entryName}.Item{(index + 1).ToString(CultureInfo.InvariantCulture)};");
             }
         }
@@ -656,7 +656,7 @@ internal sealed partial class CSharpEmitter
     /// (<c>for (i = start; i &lt; end; i++)</c>), which cannot overflow because <c>i &lt; end</c>; every other range
     /// iterates an unsigned counter up to <see cref="Vela.Runtime.VelaRange.Count"/>.
     /// </summary>
-    private void EmitRangeFor(ForStatementSyntax loop, RangeExpressionSyntax range, Scope scope, VelaType returnType)
+    private void EmitRangeFor(HirFor loop, RangeExpressionSyntax range, Scope scope, VelaType returnType)
     {
         var start = EmitExpression(range.Start, scope);
         var end = EmitExpression(range.End, scope);
@@ -679,8 +679,8 @@ internal sealed partial class CSharpEmitter
         var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var endName = "__velaRangeEnd" + identifier;
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Identifier.Text, new VariableSymbol(elementType, false), loop.Identifier.Span, BindingKind.LoopVariable, loop.Span);
-        var variable = EscapeIdentifier(loop.Identifier.Text);
+        AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
+        var variable = EscapeIdentifier(loop.Syntax.Identifier.Text);
 
         if (step is null && !range.IsInclusive)
         {
@@ -736,7 +736,7 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void EmitWhile(WhileStatementSyntax loop, Scope scope, VelaType returnType)
+    private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
@@ -768,7 +768,7 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    private bool EmitSwitch(SwitchStatementSyntax selection, Scope scope, VelaType returnType, bool isTail)
+    private bool EmitSwitch(HirSelect selection, Scope scope, VelaType returnType, bool isTail)
     {
         var subject = EmitExpression(selection.Expression, scope);
         var isEnum = _enums.TryGetValue(subject.Type.Name, out var enumSymbol);
@@ -830,26 +830,26 @@ internal sealed partial class CSharpEmitter
 
         var isExhaustiveEnum = isEnum && enumSymbol!.Syntax.Members.All(member => seenCases.Contains($"{subject.Type}|{EscapeIdentifier(subject.Type.Name)}.{EscapeIdentifier(member.Identifier.Text)}"));
         var defaultReturns = false;
-        if (selection.DefaultClause is not null)
+        if (selection.Fallback is not null)
         {
             _writer.WriteLine(hasCase ? "else" : "if (true)");
             _writer.WriteLine("{");
             _writer.Indent();
-            defaultReturns = EmitBlock(selection.DefaultClause.Body, scope, returnType, isTailBlock: isTail);
+            defaultReturns = EmitBlock(selection.Fallback, scope, returnType, isTailBlock: isTail);
             _writer.Unindent();
             _writer.WriteLine("}");
         }
 
-        if (isEnum && selection.DefaultClause is null && !isExhaustiveEnum)
+        if (isEnum && selection.Fallback is null && !isExhaustiveEnum)
         {
             var missing = enumSymbol!.Syntax.Members
                 .Where(member => !seenCases.Contains($"{subject.Type}|{EscapeIdentifier(subject.Type.Name)}.{EscapeIdentifier(member.Identifier.Text)}"))
                 .Select(member => member.Identifier.Text)
                 .ToArray();
-            Report("VEL3016", selection.Span, $"Switch over enum '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every enum member or add a default block.");
+            Report("VEL3016", selection.Source.Span, $"Switch over enum '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every enum member or add a default block.");
         }
 
-        if (isExhaustiveEnum && selection.DefaultClause is null)
+        if (isExhaustiveEnum && selection.Fallback is null)
         {
             _writer.WriteLine("else");
             _writer.WriteLine("{");
@@ -1270,12 +1270,13 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Lowers an if expression to a C# conditional expression; else-if chains nest.</summary>
-    private ExpressionResult EmitIfExpression(IfExpressionSyntax conditional, Scope scope)
+    private ExpressionResult EmitIfExpression(MirValue instruction, Scope scope)
     {
-        var condition = EmitExpression(conditional.Condition, scope);
+        var conditional = (IfExpressionSyntax)instruction.Source;
+        var condition = EmitExpression(instruction.Inputs[0], scope);
         EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
-        var whenTrue = EmitExpression(conditional.WhenTrue, scope);
-        var whenFalse = EmitExpression(conditional.WhenFalse, scope);
+        var whenTrue = EmitExpression(instruction.Inputs[1], scope);
+        var whenFalse = EmitExpression(instruction.Inputs[2], scope);
         var type = UnifyValueTypes([(whenTrue, conditional.WhenTrue), (whenFalse, conditional.WhenFalse)]);
         return new ExpressionResult(
             type,

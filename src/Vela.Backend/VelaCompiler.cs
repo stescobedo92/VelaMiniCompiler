@@ -76,7 +76,8 @@ public static class VelaCompiler
         {
             NuGet = options.NuGet,
             RequiresDuckDb = emitter.RequiresDuckDb,
-            RequiresYaml = emitter.RequiresYaml
+            RequiresYaml = emitter.RequiresYaml,
+            Intermediate = emitter.Intermediate
         };
     }
 
@@ -105,12 +106,13 @@ public static class VelaCompiler
             return new VelaLibraryCompilation(compilation, []);
         }
 
-        var emission = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, getPackage: bundle is null ? null : bundle.GetPackage).EmitLibrary(parseResult.Root, packageName);
+        var emitter = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, getPackage: bundle is null ? null : bundle.GetPackage);
+        var emission = emitter.EmitLibrary(parseResult.Root, packageName);
         var result = new VelaCompilation(
             source,
             parseResult,
             diagnostics.Items.ToArray(),
-            diagnostics.HasErrors ? null : emission.GeneratedSource, bundle);
+            diagnostics.HasErrors ? null : emission.GeneratedSource, bundle) { Intermediate = emitter.Intermediate };
         return new VelaLibraryCompilation(result, diagnostics.HasErrors ? [] : emission.Exports);
     }
 }

@@ -36,7 +36,7 @@ internal sealed partial class CSharpEmitter
         "vela.core.time", "vela.core.random", "vela.core.io", "vela.core.encoding", "vela.core.env",
         "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http", "vela.core.di",
         "vela.core.graphql", "vela.core.grpc", "vela.core.sqlite", "vela.core.postgres",
-        "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.simd",
+        "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.ownership", "vela.core.simd",
         "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", "vela.concurrent"
     };
     private static readonly Dictionary<string, int> RuntimeExceptionRanks = new(StringComparer.Ordinal)
@@ -102,6 +102,8 @@ internal sealed partial class CSharpEmitter
     private bool _isEmittingAsyncFunction;
 
     /// <summary>Gets the collected declarations and references, when requested through the compile options.</summary>
+    internal VelaIntermediate Intermediate { get; private set; } = null!;
+
     public VelaSemanticModel? SemanticModel => _semantic;
 
     /// <summary>Gets whether the compiled program imports the desktop GUI module.</summary>
@@ -158,6 +160,7 @@ internal sealed partial class CSharpEmitter
 
     private string EmitCore(CompilationUnitSyntax root)
     {
+        Intermediate = new VelaIntermediate(root);
         _modules.Bind(root);
         RegisterDeclarations(root);
         RegisterImports(root);
@@ -217,6 +220,11 @@ internal sealed partial class CSharpEmitter
         }
 
         _writer.WriteLine();
+        if (_importsByAlias.Count != 0)
+        {
+            _writer.WriteLine("[assembly: global::System.Runtime.CompilerServices.DisableRuntimeMarshalling]");
+        }
+
         _writer.WriteLine("namespace Vela.Generated;");
         _writer.WriteLine();
 
@@ -258,11 +266,10 @@ internal sealed partial class CSharpEmitter
             EmitFunction(function);
         }
 
-        var topLevelStatements = root.Members.Where(static member => member is not FunctionDeclarationSyntax and not RecordDeclarationSyntax and not ObjectDeclarationSyntax and not EnumDeclarationSyntax and not IncludeDirectiveSyntax and not ConstStatementSyntax).ToArray();
-        if (topLevelStatements.Length > 0)
+        if (Intermediate.Script.Operations.Length > 0)
         {
             _writer.WriteLine();
-            EmitScript(topLevelStatements);
+            EmitScript(Intermediate.Script);
         }
 
         _writer.Unindent();
@@ -275,6 +282,9 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonContext();
+        // Resolve actual call targets before propagating loan requirements across functions and modules.
+        new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
+        new ValueLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
         _semantic?.Freeze();
         return _writer.ToString();
     }
@@ -459,6 +469,11 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private void EmitTestEntryPoint(CompilationUnitSyntax root)
     {
+        if (RequiresGui)
+        {
+            _writer.WriteLine("[System.STAThread]");
+        }
+
         _writer.WriteLine("public static int Main(string[] args)");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -497,6 +512,11 @@ internal sealed partial class CSharpEmitter
         {
             EmitTestEntryPoint(root);
             return;
+        }
+
+        if (RequiresGui)
+        {
+            _writer.WriteLine("[System.STAThread]");
         }
 
         _writer.WriteLine("public static int Main(string[] args)");
@@ -550,27 +570,30 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope)
     {
-        return expression switch
+        var op = Intermediate.Instruction(expression);
+        var result = op.Opcode switch
         {
-            LiteralExpressionSyntax literal => EmitLiteral(literal),
-            NameExpressionSyntax name => EmitName(name, scope),
-            MemberAccessExpressionSyntax member => EmitMember(member, scope),
-            IndexExpressionSyntax index => EmitIndex(index, scope),
-            UnaryExpressionSyntax unary => EmitUnary(unary, scope),
-            AwaitExpressionSyntax awaited => EmitAwait(awaited, scope),
-            BinaryExpressionSyntax binary => EmitBinary(binary, scope),
-            AssignmentExpressionSyntax assignment => EmitAssignment(assignment, scope),
-            ParenthesizedExpressionSyntax parenthesized => EmitParenthesized(parenthesized, scope),
-            TupleExpressionSyntax tuple => EmitTuple(tuple, scope),
-            CallExpressionSyntax call => EmitCall(call, scope),
-            ListExpressionSyntax list => EmitList(list, scope),
-            LambdaExpressionSyntax lambda => EmitLambda(lambda, scope),
-            RangeExpressionSyntax range => ReportRangeOutsideFor(range),
-            InterpolatedStringExpressionSyntax interpolated => EmitInterpolatedString(interpolated, scope),
-            MatchExpressionSyntax match => EmitMatchExpression(match, scope),
-            IfExpressionSyntax conditional => EmitIfExpression(conditional, scope),
+            MirOpcode.Literal => EmitLiteral((LiteralExpressionSyntax)op.Source),
+            MirOpcode.Read => EmitName((NameExpressionSyntax)op.Source, scope),
+            MirOpcode.Member => EmitMember((MemberAccessExpressionSyntax)op.Source, scope),
+            MirOpcode.Index => EmitIndex((IndexExpressionSyntax)op.Source, scope),
+            MirOpcode.Unary => EmitUnary((UnaryExpressionSyntax)op.Source, scope),
+            MirOpcode.Await => EmitAwait((AwaitExpressionSyntax)op.Source, scope),
+            MirOpcode.Binary or MirOpcode.AndThen or MirOpcode.OrElse => EmitBinary(op, scope),
+            MirOpcode.Store => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Group => EmitParenthesized((ParenthesizedExpressionSyntax)op.Source, scope),
+            MirOpcode.Tuple => EmitTuple((TupleExpressionSyntax)op.Source, scope),
+            MirOpcode.Call => EmitCall((CallExpressionSyntax)op.Source, scope),
+            MirOpcode.List => EmitList((ListExpressionSyntax)op.Source, scope),
+            MirOpcode.Closure => EmitLambda((LambdaExpressionSyntax)op.Source, scope),
+            MirOpcode.Range => ReportRangeOutsideFor((RangeExpressionSyntax)op.Source),
+            MirOpcode.Interpolate => EmitInterpolatedString((InterpolatedStringExpressionSyntax)op.Source, scope),
+            MirOpcode.Match => EmitMatchExpression((MatchExpressionSyntax)op.Source, scope),
+            MirOpcode.Select => EmitIfExpression(op, scope),
             _ => UnsupportedExpression(expression)
         };
+        op.Type = result.Type;
+        return result;
     }
 
     private ExpressionResult EmitLambda(LambdaExpressionSyntax lambda, Scope scope)
@@ -1038,10 +1061,11 @@ internal sealed partial class CSharpEmitter
         return new ExpressionResult(VelaType.Unknown, $"{unary.OperatorToken.Text}{operand.Code}");
     }
 
-    private ExpressionResult EmitBinary(BinaryExpressionSyntax binary, Scope scope)
+    private ExpressionResult EmitBinary(MirValue instruction, Scope scope)
     {
-        var left = EmitExpression(binary.Left, scope);
-        var right = EmitExpression(binary.Right, scope);
+        var binary = (BinaryExpressionSyntax)instruction.Source;
+        var left = EmitExpression(instruction.Inputs[0], scope);
+        var right = EmitExpression(instruction.Inputs[1], scope);
         var operation = binary.OperatorToken.Kind;
 
         if (operation is TokenKind.AmpersandAmpersand or TokenKind.PipePipe)
@@ -1078,7 +1102,7 @@ internal sealed partial class CSharpEmitter
 
             if (left.Type.IsNumeric && right.Type.IsNumeric)
             {
-                var comparisonType = GetNumericResultType(left.Type, right.Type, binary.Span);
+                var comparisonType = instruction.Promote(GetNumericResultType(left.Type, right.Type, binary.Span));
                 return new ExpressionResult(VelaType.Bool, $"{CoerceNumeric(comparisonType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(comparisonType, right, binary.Right)}");
             }
 
@@ -1102,7 +1126,7 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' requires numeric operands.");
             }
 
-            var comparisonType = GetNumericResultType(left.Type, right.Type, binary.Span);
+            var comparisonType = instruction.Promote(GetNumericResultType(left.Type, right.Type, binary.Span));
             return new ExpressionResult(VelaType.Bool, $"{CoerceNumeric(comparisonType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(comparisonType, right, binary.Right)}");
         }
 
@@ -1114,7 +1138,7 @@ internal sealed partial class CSharpEmitter
 
         if (left.Type.IsNumeric && right.Type.IsNumeric)
         {
-            var type = GetNumericResultType(left.Type, right.Type, binary.Span);
+            var type = instruction.Promote(GetNumericResultType(left.Type, right.Type, binary.Span));
             if (left.IntConstant is int leftConstant && right.IntConstant is int rightConstant)
             {
                 if (TryFoldIntArithmetic(operation, leftConstant, rightConstant, out var folded))
@@ -2013,6 +2037,8 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitFunctionCall(CallExpressionSyntax call, FunctionSymbol function, ExpressionResult[] arguments, VelaType[] explicitTypes)
     {
+        Intermediate.Instruction(call).CallTarget = function.Syntax;
+
         ReportAttributeUse(function.Syntax.Attributes ?? [], call.Callee.Span, $"function '{function.Syntax.Identifier.Text}'");
         var bound = BindCallArguments(call, function.Syntax.Parameters, arguments, function.GenericNames, $"function '{function.Syntax.Identifier.Text}'");
         arguments = bound.Values;
@@ -2836,58 +2862,8 @@ internal sealed partial class CSharpEmitter
     }
 
 
-    private VelaType GetNumericResultType(VelaType left, VelaType right, TextSpan span)
-    {
-        if (!left.IsNumeric || !right.IsNumeric)
-        {
-            return VelaType.Unknown;
-        }
-
-        if (left.IsSameAs(right))
-        {
-            return left;
-        }
-
-        if (left.IsSameAs(VelaType.Decimal) || right.IsSameAs(VelaType.Decimal))
-        {
-            if (left.IsSameAs(VelaType.Float) || left.IsSameAs(VelaType.Double) || right.IsSameAs(VelaType.Float) || right.IsSameAs(VelaType.Double))
-            {
-                Report("VEL3002", span, "Decimal values cannot be combined with Float or Double values.", "Convert both operands explicitly to Decimal or to the same binary floating-point type.");
-                return VelaType.Unknown;
-            }
-
-            return VelaType.Decimal;
-        }
-
-        if (left.IsSameAs(VelaType.Double) || right.IsSameAs(VelaType.Double))
-        {
-            return VelaType.Double;
-        }
-
-        if (left.IsSameAs(VelaType.Float) || right.IsSameAs(VelaType.Float))
-        {
-            return VelaType.Float;
-        }
-
-        if (left.IsSameAs(VelaType.Long) || right.IsSameAs(VelaType.Long))
-        {
-            if (left.IsSameAs(VelaType.UInt) || right.IsSameAs(VelaType.UInt))
-            {
-                Report("VEL3002", span, "UInt values cannot be combined implicitly with signed integer values.", "Convert one operand explicitly before performing arithmetic.");
-                return VelaType.Unknown;
-            }
-
-            return VelaType.Long;
-        }
-
-        if (left.IsSameAs(VelaType.UInt) || right.IsSameAs(VelaType.UInt))
-        {
-            Report("VEL3002", span, "UInt values cannot be combined implicitly with Int values.", "Convert one operand explicitly before performing arithmetic.");
-            return VelaType.Unknown;
-        }
-
-        return VelaType.Int;
-    }
+    private VelaType GetNumericResultType(VelaType left, VelaType right, TextSpan span) =>
+        NumericSemantics.Promote(_diagnostics, left, right, span);
 
     private string CoerceNumeric(VelaType targetType, ExpressionResult expression, SyntaxNode source)
     {
@@ -2961,12 +2937,6 @@ internal sealed partial class CSharpEmitter
         return actual.Code;
     }
 
-    private static bool CanWidenNumeric(VelaType expected, VelaType actual) =>
-        actual.IsSameAs(VelaType.Int) && expected.Name is "Long" or "Float" or "Double" or "Decimal"
-        || actual.IsSameAs(VelaType.UInt) && expected.Name is "Long" or "Float" or "Double" or "Decimal"
-        || actual.IsSameAs(VelaType.Long) && expected.Name is "Float" or "Double" or "Decimal"
-        || actual.IsSameAs(VelaType.Float) && expected.IsSameAs(VelaType.Double);
-
     private string SourceLocationCode(SyntaxNode syntax) => SourceLocationCode(syntax.Span);
 
     private string SourceLocationCode(TextSpan span)
@@ -2983,7 +2953,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (expected.IsUnknown || actual.IsUnknown || expected.IsSameAs(actual) || expected.IsSameAs(VelaType.Any) || (actual.IsSameAs(VelaType.Nil) && expected.IsOptional) || CanWidenNumeric(expected, actual))
+        if (expected.IsUnknown || actual.IsUnknown || expected.IsSameAs(actual) || expected.IsSameAs(VelaType.Any) || (actual.IsSameAs(VelaType.Nil) && expected.IsOptional) || NumericSemantics.CanWiden(actual.Name, expected.Name))
         {
             return;
         }

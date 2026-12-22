@@ -34,6 +34,12 @@ internal sealed partial class CSharpEmitter
                 VelaType.Int, [VelaType.Bytes], static v => $"{v[0]}.Length"),
             ("vela.core.bytes", "get") => EmitCoreFunction(call, operation, arguments,
                 VelaType.Int, [VelaType.Bytes, VelaType.Int], static v => $"(int){v[0]}.Span[{v[1]}]"),
+            ("vela.core.ownership", "own" or "move" or "borrow" or "borrow_mut") when arguments.Length == 1 =>
+                EmitCoreFunction(call, operation, arguments, arguments[0].Type, [arguments[0].Type], static v => v[0]),
+            ("vela.core.stream", "move" or "borrow" or "borrow_mut") => EmitCoreFunction(call, operation, arguments,
+                VelaType.ByteStream, [VelaType.ByteStream], static v => v[0]),
+            ("vela.core.stream", "length") => EmitCoreFunction(call, operation, arguments,
+                VelaType.Long, [VelaType.ByteStream], static v => $"{v[0]}.Length"),
             ("vela.core.stream", "memory") => EmitCoreFunction(call, operation, arguments,
                 VelaType.ByteStream, [], static v => "(global::System.IO.Stream)new global::System.IO.MemoryStream()"),
             ("vela.core.stream", "open_read") => EmitCoreFunction(call, operation, arguments,
@@ -65,6 +71,7 @@ internal sealed partial class CSharpEmitter
             ("vela.core.xml", "attribute") => EmitCoreFunction(call, operation, arguments,
                 new VelaType("Option", [VelaType.Text]), [VelaType.Text, VelaType.Text, VelaType.Text],
                 static v => $"VelaData.XmlText({v[0]}, {v[1]}, {v[2]})"),
+            ("vela.core.yaml", "deserialize") => EmitYaml(call, operation, arguments),
             ("vela.core.yaml", "get_path") => EmitCoreFunction(call, operation, arguments,
                 new VelaType("Option", [VelaType.Text]), [VelaType.Text, VelaType.Text], static v => $"global::Vela.Yaml.VelaYaml.GetPath({v[0]}, {v[1]})"),
             ("vela.core.yaml", "get") => EmitCoreFunction(call, operation, arguments,
@@ -85,7 +92,7 @@ internal sealed partial class CSharpEmitter
                 VelaType.Unit, [VelaType.DuckDatabase], static v => $"{v[0]}.Commit()"),
             ("vela.core.duckdb", "rollback") => EmitCoreFunction(call, operation, arguments,
                 VelaType.Unit, [VelaType.DuckDatabase], static v => $"{v[0]}.Rollback()"),
-            ("vela.core.duckdb", "query_one" or "query_many" or "select_where" or "create_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async" or "execute_typed" or "execute_checked" or "execute_typed_async" or "execute_checked_async") =>
+            ("vela.core.duckdb", "query_one" or "query_many" or "select_where" or "create_table" or "matches_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async" or "execute_typed" or "execute_checked" or "execute_typed_async" or "execute_checked_async") =>
                 EmitTypedQuery(call, operation, arguments, VelaType.DuckDatabase),
             _ => ReportUnknownCoreOperation(operation, module)
         };

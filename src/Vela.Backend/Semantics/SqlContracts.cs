@@ -60,15 +60,22 @@ internal sealed class SqlContracts
     internal static bool Identifier(string text) => text.Length is > 0 and <= 63 &&
         (char.IsAsciiLetter(text[0]) || text[0] == '_') && text.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
 
+    internal SortedSet<string> UsedTables { get; } = new(StringComparer.Ordinal);
+
     internal string Create(string table, bool postgres, bool sqlite)
+    {
+        var columns = Columns(table, postgres, sqlite).Select(f => $"{Quote(f.Key)} {f.Value} NOT NULL");
+        return $"CREATE TABLE IF NOT EXISTS {Quote(table)} ({string.Join(", ", columns)})";
+    }
+
+    internal IEnumerable<KeyValuePair<string, string>> Columns(string table, bool postgres, bool sqlite)
     {
         if (!_tables.TryGetValue(table, out var fields))
         {
             throw new FormatException($"Missing @table declaration for '{table}'.");
         }
 
-        var columns = fields.Select(f => $"{Quote(f.Key)} {SqlType(f.Value)} NOT NULL");
-        return $"CREATE TABLE IF NOT EXISTS {Quote(table)} ({string.Join(", ", columns)})";
+        return fields.Select(f => KeyValuePair.Create(f.Key, SqlType(f.Value)));
 
         string SqlType(string type) => type switch
         {
@@ -301,6 +308,7 @@ internal sealed class SqlContracts
             throw new FormatException($"Unknown table or duplicate alias '{table}'.");
         }
 
+        UsedTables.Add(table);
         return alias;
     }
 
