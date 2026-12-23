@@ -233,35 +233,46 @@ public static class VelaPackageArchiveInspector
     /// Rejects an oversized central directory before <see cref="ZipArchive"/> allocates one object per entry: a small
     /// upload can otherwise declare hundreds of thousands of empty entries.
     /// </summary>
+    /// <remarks>
+    /// <see cref="ZipArchive"/> takes the last end record signature in the file, without looking at its comment length, and
+    /// follows a Zip64 record when a field holds a marker. This check reads the same signature and accepts only a record that
+    /// ends the file, has no markers and directly follows its directory, so there is no other record to choose.
+    /// </remarks>
     private static void EnsureBoundedDirectory(FileStream stream, int maxEntries)
     {
         const int EndRecordLength = 22;
-        const uint EndRecordSignature = 0x06054b50;
+        ReadOnlySpan<byte> endRecordSignature = "PK\u0005\u0006"u8;
         var tail = new byte[(int)Math.Min(stream.Length, EndRecordLength + ushort.MaxValue)];
         stream.Position = stream.Length - tail.Length;
         stream.ReadExactly(tail);
         stream.Position = 0;
-        for (var offset = tail.Length - EndRecordLength; offset >= 0; offset--)
+        var position = tail.Length < EndRecordLength
+            ? -1
+            : tail.AsSpan(0, tail.Length - EndRecordLength + sizeof(uint)).LastIndexOf(endRecordSignature);
+        if (position < 0)
         {
-            var record = tail.AsSpan(offset);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(record) != EndRecordSignature
-                || BinaryPrimitives.ReadUInt16LittleEndian(record[20..]) != record.Length - EndRecordLength)
-            {
-                continue;
-            }
+            throw new InvalidDataException("The file is not a Zip archive.");
+        }
 
-            // The Zip64 marker 0xFFFF is above every accepted limit, so it is refused here too.
-            const long MaxHeaderBytes = 46 + 1024 + 1024;
-            if (BinaryPrimitives.ReadUInt16LittleEndian(record[10..]) <= maxEntries
-                && BinaryPrimitives.ReadUInt32LittleEndian(record[12..]) <= maxEntries * MaxHeaderBytes)
-            {
-                return;
-            }
+        var record = tail.AsSpan(position);
+        var entries = BinaryPrimitives.ReadUInt16LittleEndian(record[10..]);
+        long directoryBytes = BinaryPrimitives.ReadUInt32LittleEndian(record[12..]);
+        long directoryOffset = BinaryPrimitives.ReadUInt32LittleEndian(record[16..]);
 
+        // The Zip64 marker 0xFFFF is above every accepted limit, so it is refused here too.
+        const long MaxHeaderBytes = 46 + 1024 + 1024;
+        if (entries > maxEntries || directoryBytes > maxEntries * MaxHeaderBytes)
+        {
             throw new VelaDependencyArchiveException($"Archive exceeds the limit of {maxEntries} entries.");
         }
 
-        throw new InvalidDataException("The file is not a Zip archive.");
+        if (BinaryPrimitives.ReadUInt16LittleEndian(record[20..]) != record.Length - EndRecordLength
+            || BinaryPrimitives.ReadUInt32LittleEndian(record[4..]) != 0
+            || BinaryPrimitives.ReadUInt16LittleEndian(record[8..]) != entries
+            || directoryOffset + directoryBytes != stream.Length - record.Length)
+        {
+            throw new InvalidDataException("The Zip archive has an ambiguous end record. Create it again with 'vela package pack'.");
+        }
     }
 }
 
