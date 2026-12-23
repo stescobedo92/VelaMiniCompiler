@@ -22,7 +22,7 @@ internal sealed partial class CSharpEmitter
         Intermediate.IsRecording = false;
         cache.BeginEmission();
         _fingerprints = new DeclarationFingerprints(root, _source, _getLocation, _getPackage, _modules,
-            _options.NuGet.Select(static package => package.ToString()));
+            _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked"));
     }
 
     /// <summary>
@@ -41,6 +41,11 @@ internal sealed partial class CSharpEmitter
         _compoundIdentifier = 0;
         _rangeIdentifier = 0;
         _armIdentifier = 0;
+        _valueIdentifier = 0;
+        _hasClosures = true;
+        _hasHandlers = true;
+        _namesUsed = null;
+        _group = null;
     }
 
     private bool TryReuse(FunctionDeclarationSyntax function, string? owner, out BodyMark mark)

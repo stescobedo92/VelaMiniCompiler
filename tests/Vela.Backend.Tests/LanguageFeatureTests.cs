@@ -807,14 +807,19 @@ public sealed class LanguageFeatureTests
         var compilation = VelaCompiler.Compile(new SourceText("""
             fn main() -> Void {
                 var total: Int = 17 % 5;
-                total %= 2;
                 print(total);
+            }
+
+            fn reduce(start: Int, divisor: Int) -> Int {
+                var total = start;
+                total %= divisor;
+                return total;
             }
             """, "remainder.vela"));
 
         Assert.False(compilation.HasErrors);
         Assert.Contains("int total = 2;", compilation.GeneratedSource, StringComparison.Ordinal);
-        Assert.Contains("total = VelaNumeric.Remainder(total, 2, \"remainder.vela:3:11\");", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("total = VelaNumeric.Remainder(total, divisor, \"remainder.vela:8:11\");", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -28,14 +28,14 @@ internal sealed partial class CSharpEmitter
     {
         EnsureAssignable(VelaType.WholeNumber, indexValue.Type, index.Index.Span);
         var elementType = receiver.Type.TypeArguments.Count == 1 ? receiver.Type.TypeArguments[0] : VelaType.Unknown;
-        return new ExpressionResult(elementType, $"{receiver.Code}.Get({indexValue.Code}, {SourceLocationCode(index)})");
+        return ElementRead(receiver, indexValue, elementType, index);
     }
 
     private ExpressionResult EmitArrayIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
     {
         EnsureAssignable(VelaType.Int, indexValue.Type, index.Index.Span);
         var elementType = receiver.Type.TypeArguments.Count == 1 ? receiver.Type.TypeArguments[0] : VelaType.Unknown;
-        return new ExpressionResult(elementType, $"{receiver.Code}.Get({indexValue.Code}, {SourceLocationCode(index)})");
+        return ElementRead(receiver, indexValue, elementType, index);
     }
 
     private ExpressionResult EmitHashMapIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)

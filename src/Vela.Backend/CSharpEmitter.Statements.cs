@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using Vela.Backend.Emission;
 using Vela.Backend.Semantics;
+using Vela.Backend.Optimization;
 using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -19,7 +20,9 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         _writer.Indent();
         var scope = new Scope(null);
-        _bindingScope = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
+        var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
+        _bindingScope = script;
+        InspectBody(script);
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
@@ -105,18 +108,30 @@ internal sealed partial class CSharpEmitter
 
             if (isTail)
             {
+                FlushGroup();
                 return returns;
             }
 
             index++;
         }
 
+        FlushGroup();
         return false;
     }
 
     private bool EmitStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail)
     {
         var statement = operation.Source;
+        _namesUsed = null;
+        if (_optimize && MayJoinGroup(operation, returnType, isTail))
+        {
+            _namesUsed = [];
+        }
+        else
+        {
+            FlushGroup();
+        }
+
         WriteLineDirective(statement);
         if (_options.Coverage)
         {
@@ -209,8 +224,15 @@ internal sealed partial class CSharpEmitter
             ? initializerResult.Type
             : ResolveType(declaredTypeSyntax, CurrentGenericNames, declaredTypeSyntax.Span);
         EnsureAssignable(declaredType, initializerResult.Type, initializer.Span);
-        var variable = AddVariable(scope, name, new VariableSymbol(declaredType, mutable), span);
-        _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {CoerceCode(declaredType, initializerResult, initializer)};");
+        var symbol = new VariableSymbol(declaredType, mutable);
+        var variable = AddVariable(scope, name, symbol, span);
+        var value = Coerce(declaredType, initializerResult, initializer);
+        SetRange(scope, symbol, value);
+        if (!TryJoinGroup(variable, declaredType, value, initializer))
+        {
+            FlushGroup();
+            _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
+        }
     }
 
     private void EmitTupleDestructuring(TupleDestructuringStatementSyntax statement, Scope scope)
@@ -483,6 +505,12 @@ internal sealed partial class CSharpEmitter
         }
 
         var result = EmitExpression(expression, scope);
+        if (expression is AssignmentExpressionSyntax assignment && (!isTail || returnType.IsSameAs(VelaType.Unit)))
+        {
+            WriteAssignment(result, assignment, scope);
+            return false;
+        }
+
         if (isTail && !returnType.IsSameAs(VelaType.Unit))
         {
             EnsureAssignable(returnType, result.Type, expression.Span);
@@ -508,7 +536,7 @@ internal sealed partial class CSharpEmitter
             IndexExpressionSyntax index => index with
             {
                 Receiver = StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
-                Index = StabilizeOperand(index.Index, scope, statementScope, isFieldReceiver: false)
+                Index = StabilizeOperand(index.Index, scope, statementScope, isFieldReceiver: false, isRealIndex: HasRealElements(index.Receiver, scope))
             },
             _ => assignment.Target
         };
@@ -516,10 +544,14 @@ internal sealed partial class CSharpEmitter
         var operatorToken = new SyntaxToken(assignment.BinaryOperatorKind, assignment.EqualsToken.Span, assignment.EqualsToken.Text[..^1]);
         var equalsToken = new SyntaxToken(TokenKind.Equals, assignment.EqualsToken.Span, "=");
         var lowered = new AssignmentExpressionSyntax(target, equalsToken, new BinaryExpressionSyntax(target, operatorToken, assignment.Value));
-        _writer.WriteLine($"{EmitAssignment(lowered, statementScope).Code};");
+        WriteAssignment(EmitAssignment(lowered, statementScope), assignment, scope);
     }
 
-    private ExpressionSyntax StabilizeOperand(ExpressionSyntax operand, Scope scope, Scope statementScope, bool isFieldReceiver)
+    private static bool HasRealElements(ExpressionSyntax collection, Scope scope) => collection is NameExpressionSyntax name
+        && scope.TryLookup(name.Identifier.Text, out var variable)
+        && variable.Type is { Name: "List" or "Array", TypeArguments: [var element] } && IsReal(element);
+
+    private ExpressionSyntax StabilizeOperand(ExpressionSyntax operand, Scope scope, Scope statementScope, bool isFieldReceiver, bool isRealIndex = false)
     {
         if (IsStableOperand(operand))
         {
@@ -534,8 +566,27 @@ internal sealed partial class CSharpEmitter
         }
 
         var name = "__velaCompound" + _compoundIdentifier++.ToString(CultureInfo.InvariantCulture);
-        _writer.WriteLine($"var {name} = {value.Code};");
-        _ = statementScope.TryAdd(name, new VariableSymbol(value.Type, false, name) { Name = name, Kind = BindingKind.Synthetic });
+        var symbol = new VariableSymbol(value.Type, false, name) { Name = name, Kind = BindingKind.Synthetic };
+        if (_optimize && isRealIndex && value.Pure is null && value.Wide is { } wide)
+        {
+            // Computed with 64 bits, the index needs no test of its own: a wrong one finds no element.
+            _writer.WriteLine($"long {name} = {wide.Code};");
+            _ = statementScope.TryAdd(name, symbol with
+            {
+                Value = value with { Wide = wide with { Code = name }, IsReadBefore = true }
+            });
+            return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
+        }
+
+        if (value.Pure is null)
+        {
+            FlushGroup();
+        }
+
+        _writer.WriteLine($"var {name} = {value.Pure?.Code ?? value.Code};");
+        _ = statementScope.TryAdd(name, _optimize
+            ? symbol with { Value = new ExpressionResult(value.Type, name) { Range = value.Range, Pure = new PureValue(name) } }
+            : symbol);
         return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
     }
 
@@ -555,28 +606,39 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"if ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
-        var thenReturns = EmitBlock(conditional.Then, scope, returnType, isTail);
+        var thenScope = new Scope(scope);
+        Assume(conditional.Condition, true, thenScope);
+        var thenReturns = EmitBlock(conditional.Then, thenScope, returnType, isTail);
         _writer.Unindent();
         _writer.WriteLine("}");
 
         if (conditional.Otherwise is null)
         {
+            if (AlwaysLeaves(conditional.Then))
+            {
+                // Only a false condition reaches the next statement.
+                Assume(conditional.Condition, false, scope);
+            }
+
             return false;
         }
+
+        var elseScope = new Scope(scope);
+        Assume(conditional.Condition, false, elseScope);
 
         if (conditional.Chained && Intermediate.Region(conditional.Otherwise).Operations is [HirBranch elseIf])
         {
             // Emit a real C# `else if` chain: no extra block, scope, or nesting per branch.
             _writer.WriteLine("else");
             WriteLineDirective(elseIf.Source);
-            var chainReturns = EmitIf(elseIf, scope, returnType, isTail);
+            var chainReturns = EmitIf(elseIf, elseScope, returnType, isTail);
             return isTail && thenReturns && chainReturns;
         }
 
         _writer.WriteLine("else");
         _writer.WriteLine("{");
         _writer.Indent();
-        var elseReturns = EmitBlock(conditional.Otherwise, scope, returnType, isTail);
+        var elseReturns = EmitBlock(conditional.Otherwise, elseScope, returnType, isTail);
         _writer.Unindent();
         _writer.WriteLine("}");
         return isTail && thenReturns && elseReturns;
@@ -639,6 +701,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
+        ForgetAssigned(loop.Syntax, loopScope);
         _loopDepth++;
         try
         {
@@ -655,8 +718,9 @@ internal sealed partial class CSharpEmitter
     /// <summary>
     /// Lowers a range loop to a plain counted C# loop with no allocation. Start, end and step are evaluated once,
     /// in that order. An exclusive range with the default step uses the JIT's preferred shape
-    /// (<c>for (i = start; i &lt; end; i++)</c>), which cannot overflow because <c>i &lt; end</c>; every other range
-    /// iterates an unsigned counter up to <see cref="Vela.Runtime.VelaRange.Count"/>.
+    /// (<c>for (i = start; i &lt; end; i++)</c>), which cannot overflow because <c>i &lt; end</c>. Other ranges use the
+    /// same shape when their step has a known sign and the counter has a type where passing the end does not overflow.
+    /// The rest iterate an unsigned counter up to <see cref="Vela.Runtime.VelaRange.Count"/>.
     /// </summary>
     private void EmitRangeFor(HirFor loop, RangeExpressionSyntax range, Scope scope, VelaType returnType)
     {
@@ -681,20 +745,69 @@ internal sealed partial class CSharpEmitter
         var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var endName = "__velaRangeEnd" + identifier;
         var loopScope = new Scope(scope);
-        var variable = AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
+        var loopVariable = new VariableSymbol(elementType, false);
+        var variable = AddVariable(loopScope, loop.Syntax.Identifier.Text, loopVariable, loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
 
+        var first = RangeOf(start);
+        var last = RangeOf(end);
+        var stride = step is null ? ValueRange.Of(1) : RangeOf(step);
+        if (_optimize && (stride.Min > 0 || stride.Max < 0) && HasRange(start.Type) && HasRange(end.Type))
+        {
+            // Every value of the loop lies between the start and the end.
+            loopVariable.Range = (stride.Min > 0
+                ? new ValueRange(first.Min, Math.Max(first.Min, last.Max - (range.IsInclusive ? 0 : 1)))
+                : new ValueRange(Math.Min(first.Max, last.Min + (range.IsInclusive ? 0 : 1)), first.Max)).Intersect(FullRange(elementType));
+            if (stride.Min > 0)
+            {
+                // The body only runs when the start comes before the end.
+                Refine(range.End, range.IsInclusive ? TokenKind.GreaterOrEqual : TokenKind.Greater, first, loopScope);
+                Refine(range.Start, range.IsInclusive ? TokenKind.LessOrEqual : TokenKind.Less, last, loopScope);
+            }
+        }
+
+        ForgetAssigned(loop.Syntax, loopScope);
+        var diagnostics = _diagnostics.Items.Count;
+        var loopStart = 0;
+        string? vectorStart = null;
+        var isLongCursor = false;
         if (step is null && !range.IsInclusive)
         {
             var cursor = "__velaRangeValue" + identifier;
             var firstName = "__velaRangeStart" + identifier;
             _writer.WriteLine($"{elementCSharp} {firstName} = {CoerceCode(elementType, start, range.Start)};");
             _writer.WriteLine($"{elementCSharp} {endName} = {CoerceCode(elementType, end, range.End)};");
+            loopStart = _writer.Length;
+            vectorStart = firstName;
             _writer.WriteLine($"for ({elementCSharp} {cursor} = {firstName}; {cursor} < {endName}; {cursor}++)");
             _writer.WriteLine("{");
             _writer.Indent();
 
             // A fresh binding per iteration, so lambdas capture the value of their own iteration.
             _writer.WriteLine($"{elementCSharp} {variable} = {cursor};");
+        }
+        else if (_optimize && CountedLoopType(range, elementType, stride, last) is { } cursorType)
+        {
+            var cursor = "__velaRangeValue" + identifier;
+            var firstName = "__velaRangeStart" + identifier;
+            var stepName = "__velaRangeStep" + identifier;
+            var cursorCSharp = CSharpType(cursorType);
+            _writer.WriteLine($"{cursorCSharp} {firstName} = {CoerceCode(cursorType, start, range.Start)};");
+            _writer.WriteLine($"{cursorCSharp} {endName} = {CoerceCode(cursorType, end, range.End)};");
+            var advance = cursor + "++";
+            if (step is not null)
+            {
+                _writer.WriteLine($"{cursorCSharp} {stepName} = {CoerceCode(cursorType, step, range.Step!)};");
+                advance = $"{cursor} += {stepName}";
+            }
+
+            var comparison = (stride.Min > 0 ? "<" : ">") + (range.IsInclusive ? "=" : string.Empty);
+            loopStart = _writer.Length;
+            vectorStart = firstName;
+            isLongCursor = cursorType.IsSameAs(VelaType.Long);
+            _writer.WriteLine($"for ({cursorCSharp} {cursor} = {firstName}; {cursor} {comparison} {endName}; {advance})");
+            _writer.WriteLine("{");
+            _writer.Indent();
+            _writer.WriteLine($"{elementCSharp} {variable} = {(cursorType.IsSameAs(elementType) ? string.Empty : "(int)")}{cursor};");
         }
         else
         {
@@ -727,6 +840,35 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (_optimize && vectorStart is not null && diagnostics == _diagnostics.Items.Count
+            && VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) is { } lines)
+        {
+            var normalLoop = _writer.Since(loopStart);
+            _writer.Truncate(loopStart);
+            foreach (var line in lines)
+            {
+                _writer.WriteLine(line);
+            }
+
+            _writer.WriteLine();
+            _writer.AppendGenerated(normalLoop);
+        }
+    }
+
+    /// <summary>Chooses the type of the counter of a loop, or null when advancing past the end could overflow a Long.</summary>
+    private static VelaType? CountedLoopType(RangeExpressionSyntax range, VelaType elementType, ValueRange stride, ValueRange last)
+    {
+        if (stride.Min <= 0 && stride.Max >= 0)
+        {
+            return null;
+        }
+
+        var overshoot = stride.Min > 0
+            ? ValueRange.Apply(TokenKind.Plus, ValueRange.Of(last.Max), ValueRange.Of(range.IsInclusive ? stride.Max : stride.Max - 1))
+            : ValueRange.Apply(TokenKind.Plus, ValueRange.Of(last.Min), ValueRange.Of(range.IsInclusive ? stride.Min : stride.Min + 1));
+        return overshoot is not { } reached ? null
+            : elementType.IsSameAs(VelaType.Int) && reached.IsInside(ValueRange.Int) ? VelaType.Int
+            : VelaType.Long;
     }
 
     private void RequireRangeBound(ExpressionResult value, SyntaxNode source)
@@ -739,15 +881,18 @@ internal sealed partial class CSharpEmitter
 
     private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
+        ForgetAssigned(loop.Syntax, scope);
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
+        var bodyScope = new Scope(scope);
+        Assume(loop.Condition, true, bodyScope);
         _loopDepth++;
         try
         {
-            _ = EmitBlock(loop.Body, scope, returnType, isTailBlock: false);
+            _ = EmitBlock(loop.Body, bodyScope, returnType, isTailBlock: false);
         }
         finally
         {
@@ -1287,8 +1432,12 @@ internal sealed partial class CSharpEmitter
         var conditional = (IfExpressionSyntax)instruction.Source;
         var condition = EmitExpression(instruction.Inputs[0], scope);
         EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
-        var whenTrue = EmitExpression(instruction.Inputs[1], scope);
-        var whenFalse = EmitExpression(instruction.Inputs[2], scope);
+        var trueScope = new Scope(scope);
+        Assume(conditional.Condition, true, trueScope);
+        var whenTrue = EmitExpression(instruction.Inputs[1], trueScope);
+        var falseScope = new Scope(scope);
+        Assume(conditional.Condition, false, falseScope);
+        var whenFalse = EmitExpression(instruction.Inputs[2], falseScope);
         var type = UnifyValueTypes([(whenTrue, conditional.WhenTrue), (whenFalse, conditional.WhenFalse)]);
         return new ExpressionResult(
             type,

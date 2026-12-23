@@ -185,7 +185,13 @@ internal sealed partial class CSharpEmitter
                 }
             }
 
-            var numbers = values.Select(value => CoerceNumeric(VelaType.Double, value, call)).ToArray();
+            var operands = values.Select(value => ConvertNumeric(VelaType.Double, value, call)).ToArray();
+            if (EmitRealFunction(operation.Text, VelaType.Double, operands, SourceLocationCode(call)) is { } root)
+            {
+                return root;
+            }
+
+            var numbers = operands.Select(static value => value.Code).ToArray();
             return operation.Text == "sqrt"
                 ? new ExpressionResult(VelaType.Double, $"VelaMath.Sqrt({numbers[0]}, {SourceLocationCode(call)})")
                 : new ExpressionResult(VelaType.Double, $"VelaMath.Pow({numbers[0]}, {numbers[1]}, {SourceLocationCode(call)})");
@@ -214,7 +220,13 @@ internal sealed partial class CSharpEmitter
             EnsureAssignable(resultType, value.Type, call.Span);
         }
 
-        var codes = numericValues.Select(value => CoerceCode(resultType, value, call)).ToArray();
+        var converted = numericValues.Select(value => Coerce(resultType, value, call)).ToArray();
+        if (EmitRealFunction(operation.Text, resultType, converted, SourceLocationCode(call)) is { } real)
+        {
+            return real;
+        }
+
+        var codes = converted.Select(static value => value.Code).ToArray();
         var method = operation.Text switch
         {
             "abs" => "Abs",
@@ -225,7 +237,10 @@ internal sealed partial class CSharpEmitter
         var location = method == "Abs" && resultType.Name is "Int" or "Long"
             ? ", " + SourceLocationCode(call)
             : string.Empty;
-        return new ExpressionResult(resultType, $"VelaMath.{method}({string.Join(", ", codes)}{location})");
+        return new ExpressionResult(resultType, $"VelaMath.{method}({string.Join(", ", codes)}{location})")
+        {
+            Range = _optimize && HasRange(resultType) ? FunctionRange(operation.Text, converted) : null
+        };
     }
 
     private ExpressionResult EmitTimeCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch

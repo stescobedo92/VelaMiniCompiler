@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Vela.Backend.Emission;
+using Vela.Backend.Optimization;
 using Vela.Backend.Semantics;
 using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
@@ -152,6 +153,9 @@ internal sealed partial class CSharpEmitter
         _diagnostics = diagnostics;
         _source = source;
         _options = options ?? VelaCompileOptions.Default;
+
+        // Instrumented programs report every statement, so their statements stay separate.
+        _optimize = _options.Optimize && !_options.Coverage && !_options.DebugHooks;
         _semantic = _options.CollectSemanticModel ? new VelaSemanticModel() : null;
         _imports = (imports ?? []).ToDictionary(static importItem => importItem.PackageName, StringComparer.Ordinal);
         _sourcePackages = sourcePackages ?? new HashSet<string>(StringComparer.Ordinal);
@@ -793,7 +797,7 @@ internal sealed partial class CSharpEmitter
         switch (token.Text[^1])
         {
             case 'L' or 'l':
-                return new ExpressionResult(VelaType.Long, value.ToString(CultureInfo.InvariantCulture) + "L", IsConstant: true);
+                return new ExpressionResult(VelaType.Long, value.ToString(CultureInfo.InvariantCulture) + "L", IsConstant: true) { Range = ValueRange.Of(value) };
             case 'U' or 'u':
                 if (value > uint.MaxValue)
                 {
@@ -889,14 +893,25 @@ internal sealed partial class CSharpEmitter
     {
         if (name.Identifier.Text == "self" && _currentObject is not null)
         {
-            return new ExpressionResult(_currentObject.ToType(), "this");
+            return new ExpressionResult(_currentObject.ToType(), "this") { Pure = _optimize ? new PureValue("this") : null };
         }
 
         if (scope.TryLookup(name.Identifier.Text, out var variable))
         {
             variable.IsRead = true;
             Reference(name.Span, variable.Semantic);
-            return new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant);
+            _namesUsed?.Add(variable);
+            if (variable.Value is { } known)
+            {
+                return known;
+            }
+
+            var read = new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant);
+            return !_optimize || variable.Kind == BindingKind.Synthetic ? read : read with
+            {
+                Range = HasRange(variable.Type) ? RangeOf(variable, scope) : null,
+                Pure = VariableRead(variable)
+            };
         }
 
         var constantKey = _modules.ConstantKey(name.Identifier);
@@ -1079,7 +1094,7 @@ internal sealed partial class CSharpEmitter
                 ReportAttributeUse(field.Attributes ?? [], member.Member.Span, $"field '{record.DisplayName}.{member.Member.Text}'");
                 var substitutions = CreateGenericSubstitutions(record.GenericNames, receiver.Type.TypeArguments.ToArray());
                 var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
-                return new ExpressionResult(fieldType, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
+                return FieldRead(receiver, fieldType, record.Key, member.Member.Text, isMutable: false);
             }
         }
 
@@ -1093,7 +1108,7 @@ internal sealed partial class CSharpEmitter
                 ReportAttributeUse(field.Attributes ?? [], member.Member.Span, $"field '{objectSymbol.DisplayName}.{member.Member.Text}'");
                 var substitutions = CreateGenericSubstitutions(objectSymbol.GenericNames, receiver.Type.TypeArguments.ToArray());
                 var fieldType = ResolveType(field.Type, objectSymbol.GenericNames, field.Type.Span).Substitute(substitutions);
-                return new ExpressionResult(fieldType, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
+                return FieldRead(receiver, fieldType, objectSymbol.Key, member.Member.Text, field.IsMutable);
             }
         }
 
@@ -1109,7 +1124,7 @@ internal sealed partial class CSharpEmitter
 
         if (member.Member.Text == "count" && HasCountProperty(receiver.Type))
         {
-            return new ExpressionResult(VelaType.WholeNumber, $"{receiver.Code}.Count");
+            return CountRead(receiver, VelaType.WholeNumber, "Count");
         }
 
         if (member.Member.Text == "capacity" && HasCapacityProperty(receiver.Type))
@@ -1119,7 +1134,7 @@ internal sealed partial class CSharpEmitter
 
         if (member.Member.Text == "length" && receiver.Type.Name == "Array")
         {
-            return new ExpressionResult(VelaType.Int, $"{receiver.Code}.Length");
+            return CountRead(receiver, VelaType.Int, "Length");
         }
 
         Report("VEL3009", member.Member.Span, $"Type '{receiver.Type}' does not contain member '{member.Member.Text}'.", "Use a declared record field or correct the member name.");
@@ -1165,7 +1180,10 @@ internal sealed partial class CSharpEmitter
             && operand.Type.Name is "Long" or "Float" or "Double" or "Decimal")
         {
             // A literal is at most the type's maximum, so its negation is always representable and finite.
-            return new ExpressionResult(operand.Type, $"(-{operand.Code})", IsConstant: true);
+            return new ExpressionResult(operand.Type, $"(-{operand.Code})", IsConstant: true)
+            {
+                Range = operand.Range is { } positive ? ValueRange.Of(-positive.Min) : null
+            };
         }
 
         if (unary.OperatorToken.Kind == TokenKind.Minus && IsNumericGeneric(operand.Type))
@@ -1198,16 +1216,23 @@ internal sealed partial class CSharpEmitter
 
         if (unary.OperatorToken.Kind == TokenKind.Minus && operand.Type.IsNumeric && !operand.Type.IsSameAs(VelaType.UInt))
         {
-            var operation = operand.Type.Name switch
+            if (_optimize && IsReal(operand.Type))
             {
-                "Int" => "Negate",
-                "Long" => "Negate",
-                "Float" => "Negate",
-                "Double" => "Negate",
-                "Decimal" => "Negate",
-                _ => string.Empty
-            };
-            return new ExpressionResult(operand.Type, $"VelaNumeric.{operation}({operand.Code}, {SourceLocationCode(unary)})");
+                return EmitRealNegation(unary, operand);
+            }
+
+            if (_optimize && HasRange(operand.Type) && !RangeOf(operand).Contains(FullRange(operand.Type).Min))
+            {
+                var range = RangeOf(operand);
+                return new ExpressionResult(operand.Type, $"(-{operand.Code})")
+                {
+                    CheckedCode = operand.IsChecked ? $"(-{operand.CheckedCode})" : null!,
+                    Range = new ValueRange(-range.Max, -range.Min),
+                    Pure = PureOf(operand) is { } value ? PureValue.From($"(-{value.Code})", value) : null
+                };
+            }
+
+            return new ExpressionResult(operand.Type, $"VelaNumeric.Negate({operand.Code}, {SourceLocationCode(unary)})");
         }
 
         Report("VEL3002", unary.Span, $"Operator '{unary.OperatorToken.Text}' cannot be applied to {operand.Type}.");
@@ -1217,9 +1242,17 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitBinary(MirValue instruction, Scope scope)
     {
         var binary = (BinaryExpressionSyntax)instruction.Source;
-        var left = EmitExpression(instruction.Inputs[0], scope);
-        var right = EmitExpression(instruction.Inputs[1], scope);
         var operation = binary.OperatorToken.Kind;
+        var left = EmitExpression(instruction.Inputs[0], scope);
+        var rightScope = scope;
+        if (_optimize && operation is TokenKind.AmpersandAmpersand or TokenKind.PipePipe)
+        {
+            // The right operand only runs when the left one did not decide the result.
+            rightScope = new Scope(scope);
+            Assume(binary.Left, operation == TokenKind.AmpersandAmpersand, rightScope);
+        }
+
+        var right = EmitExpression(instruction.Inputs[1], rightScope);
 
         if (operation is TokenKind.AmpersandAmpersand or TokenKind.PipePipe)
         {
@@ -1306,16 +1339,7 @@ internal sealed partial class CSharpEmitter
                 _diagnostics.ReportWarning("VELW004", binary.Span, $"This constant expression always {reason} at run time.", "Use a Long literal (for example 2147483648L) or fix the operands.");
             }
 
-            var method = operation switch
-            {
-                TokenKind.Plus => "Add",
-                TokenKind.Minus => "Subtract",
-                TokenKind.Star => "Multiply",
-                TokenKind.Slash => "Divide",
-                TokenKind.Percent => "Remainder",
-                _ => string.Empty
-            };
-            return new ExpressionResult(type, $"VelaNumeric.{method}({CoerceNumeric(type, left, binary.Left)}, {CoerceNumeric(type, right, binary.Right)}, {SourceLocationCode(binary.OperatorToken.Span)})");
+            return EmitArithmetic(binary, type, ConvertNumeric(type, left, binary.Left), ConvertNumeric(type, right, binary.Right));
         }
 
         Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot be applied to {left.Type} and {right.Type}.");
@@ -1347,6 +1371,16 @@ internal sealed partial class CSharpEmitter
             }
 
             var shiftMethod = operation == TokenKind.LessLess ? "ShiftLeft" : "ShiftRight";
+            if (_optimize && right.IntConstant is int shift && shift >= 0 && shift < (left.Type.IsSameAs(VelaType.Long) ? 64 : 32))
+            {
+                // A constant count in the range of the type needs no test.
+                var known = HasRange(left.Type) && operation == TokenKind.GreaterGreater ? RangeOf(left) : (ValueRange?)null;
+                return new ExpressionResult(left.Type, $"({left.Code} {binary.OperatorToken.Text} {right.Code})")
+                {
+                    Range = known is { } values ? new ValueRange(values.Min >> shift, values.Max >> shift) : null
+                };
+            }
+
             return new ExpressionResult(left.Type, $"VelaNumeric.{shiftMethod}({left.Code}, {right.Code}, {SourceLocationCode(binary.OperatorToken.Span)})");
         }
 
@@ -1384,7 +1418,10 @@ internal sealed partial class CSharpEmitter
         return new ExpressionResult(
             resultType,
             $"({CoerceNumeric(resultType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(resultType, right, binary.Right)})",
-            IsConstant: left.IsConstant && right.IsConstant);
+            IsConstant: left.IsConstant && right.IsConstant)
+        {
+            Range = _optimize && operation == TokenKind.Ampersand && HasRange(resultType) ? MaskRange(left, right) : null
+        };
     }
 
     private void RequireBoolOperand(ExpressionResult operand, SyntaxNode source, string operatorText)
@@ -1444,7 +1481,18 @@ internal sealed partial class CSharpEmitter
         }
 
         EnsureAssignable(variable.Type, value.Type, assignment.Value.Span);
-        return new ExpressionResult(variable.Type, $"{variable.CSharpCode} = {CoerceCode(variable.Type, value, assignment.Value)}");
+        scope.Forget(variable);
+        var stored = Coerce(variable.Type, value, assignment.Value);
+        return new ExpressionResult(variable.Type, null!)
+        {
+            Build = () => $"{variable.CSharpCode} = {stored.Code}",
+            Store = new PendingStore(stored)
+            {
+                Local = variable,
+                Assign = name => $"{variable.CSharpCode} = {name}",
+                Replay = code => $"{variable.CSharpCode} = {code}"
+            }
+        };
     }
 
     private ExpressionResult EmitMemberAssignment(MemberAccessExpressionSyntax member, ExpressionSyntax valueSyntax, Scope scope)
@@ -1473,7 +1521,19 @@ internal sealed partial class CSharpEmitter
 
         var expected = ResolveType(field.Type, objectSymbol.GenericNames, field.Type.Span);
         EnsureAssignable(expected, value.Type, valueSyntax.Span);
-        return new ExpressionResult(expected, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)} = {CoerceCode(expected, value, valueSyntax)}");
+        var stored = Coerce(expected, value, valueSyntax);
+        var place = $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}";
+        return new ExpressionResult(expected, null!)
+        {
+            Build = () => $"{place} = {stored.Code}",
+            Store = receiver.Pure is not { } target ? null : new PendingStore(stored)
+            {
+                Memory = objectSymbol.Key + "." + member.Member.Text,
+                Place = target.Code,
+                Assign = name => $"{place} = {name}",
+                Replay = code => $"{place} = {code}"
+            }
+        };
     }
 
     private ExpressionResult EmitIndexedAssignment(IndexExpressionSyntax index, ExpressionSyntax valueSyntax, Scope scope)
@@ -1483,14 +1543,22 @@ internal sealed partial class CSharpEmitter
         var value = EmitExpression(valueSyntax, scope);
         switch (receiver.Type.Name)
         {
-            case "List" when receiver.Type.TypeArguments.Count == 1:
+            case "List" or "Array" when receiver.Type.TypeArguments.Count == 1:
                 EnsureAssignable(VelaType.Int, indexValue.Type, index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[0], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[0], $"{receiver.Code}.Set({indexValue.Code}, {CoerceCode(receiver.Type.TypeArguments[0], value, valueSyntax)}, {SourceLocationCode(index)})");
-            case "Array" when receiver.Type.TypeArguments.Count == 1:
-                EnsureAssignable(VelaType.Int, indexValue.Type, index.Index.Span);
-                EnsureAssignable(receiver.Type.TypeArguments[0], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[0], $"{receiver.Code}.Set({indexValue.Code}, {CoerceCode(receiver.Type.TypeArguments[0], value, valueSyntax)}, {SourceLocationCode(index)})");
+                var element = Coerce(receiver.Type.TypeArguments[0], value, valueSyntax);
+                var location = SourceLocationCode(index);
+                return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
+                {
+                    Build = () => $"{receiver.Code}.Set({indexValue.Code}, {element.Code}, {location})",
+                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } place ? null : new PendingStore(element)
+                    {
+                        Memory = receiver.Type + "[]",
+                        Place = $"{target.Code}[{place}]",
+                        Assign = name => $"{receiver.Code}.Set({VerifiedIndex(indexValue)}, {name}, {location})",
+                        Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
+                    }
+                };
             case "HashMap" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
@@ -1515,7 +1583,18 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitParenthesized(ParenthesizedExpressionSyntax expression, Scope scope)
     {
         var inner = EmitExpression(expression.Expression, scope);
-        return inner.IntConstant is not null ? inner : new ExpressionResult(inner.Type, $"({inner.Code})", IsConstant: inner.IsConstant);
+        if (inner.IntConstant is not null || (_optimize && inner.Build is not null))
+        {
+            return inner;
+        }
+
+        return new ExpressionResult(inner.Type, $"({inner.Code})", IsConstant: inner.IsConstant)
+        {
+            CheckedCode = inner.IsChecked ? $"({inner.CheckedCode})" : null!,
+            Range = inner.Range,
+            Pure = inner.Pure,
+            Wide = inner.Wide
+        };
     }
 
     private ExpressionResult EmitTuple(TupleExpressionSyntax tuple, Scope scope)
@@ -1653,6 +1732,11 @@ internal sealed partial class CSharpEmitter
         if (!argument.Type.IsNumeric && !IsNumericGeneric(argument.Type))
         {
             Report("VEL3002", call.Arguments.Count == 0 ? call.Span : call.Arguments[0].Span, $"Conversion '{targetType}' requires a numeric value.");
+        }
+
+        if (_optimize && argument.Type.IsNumeric && (HasRange(targetType) || !targetType.IsSameAs(argument.Type)))
+        {
+            return ConvertNumeric(targetType, argument, call);
         }
 
         var method = targetType.Name switch
@@ -2239,7 +2323,8 @@ internal sealed partial class CSharpEmitter
             return bound.UseNamedEmission ? $"{EscapeIdentifier(function.Syntax.Parameters[index].Identifier.Text)}: {code}" : code;
         });
         var qualifier = CurrentOwner is null ? string.Empty : "Program.";
-        var code = $"{qualifier}{EscapeIdentifier(_modules.FunctionKey(function.Syntax.Identifier))}{typeArguments}({string.Join(", ", argumentCodes)})";
+        var target = ReferenceEquals(function.Syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(_modules.FunctionKey(function.Syntax.Identifier));
+        var code = $"{qualifier}{target}{typeArguments}({string.Join(", ", argumentCodes)})";
         return WrapBoundCall(callableReturnType, code, bound);
     }
 
@@ -3035,32 +3120,8 @@ internal sealed partial class CSharpEmitter
     private VelaType GetNumericResultType(VelaType left, VelaType right, TextSpan span) =>
         NumericSemantics.Promote(_diagnostics, left, right, span);
 
-    private string CoerceNumeric(VelaType targetType, ExpressionResult expression, SyntaxNode source)
-    {
-        if (targetType.IsSameAs(expression.Type) || targetType.IsUnknown || expression.Type.IsUnknown)
-        {
-            return expression.Code;
-        }
-
-        if (expression.IntConstant is int constant && TryFormatWidenedConstant(targetType, constant, out var literal))
-        {
-            return literal;
-        }
-
-        var conversion = targetType.Name switch
-        {
-            "Int" => "ToInt",
-            "UInt" => "ToUInt",
-            "Long" => "ToLong",
-            "Float" => "ToFloat",
-            "Double" => "ToDouble",
-            "Decimal" => "ToDecimal",
-            _ => string.Empty
-        };
-        return string.IsNullOrEmpty(conversion)
-            ? expression.Code
-            : $"VelaNumeric.{conversion}({expression.Code}, {SourceLocationCode(source)})";
-    }
+    private string CoerceNumeric(VelaType targetType, ExpressionResult expression, SyntaxNode source) =>
+        ConvertNumeric(targetType, expression, source).Code;
 
     /// <summary>Formats an Int constant as an exact literal of a wider numeric type.</summary>
     private static bool TryFormatWidenedConstant(VelaType targetType, int value, out string literal)
@@ -3515,7 +3576,45 @@ internal sealed partial class CSharpEmitter
 
     /// <param name="IntConstant">The compile-time value when the expression is a foldable Int constant.</param>
     /// <param name="IsConstant">Whether the code is a compile-time constant (literal-only, no side effects).</param>
-    private sealed record ExpressionResult(VelaType Type, string Code, int? IntConstant = null, bool IsConstant = false);
+    private sealed record ExpressionResult(VelaType Type, string Code, int? IntConstant = null, bool IsConstant = false)
+    {
+        private readonly string? _checkedCode;
+        private string? _code = Code;
+
+        /// <summary>Gets the C# expression, which reports its own failures.</summary>
+        public string Code
+        {
+            get => _code ??= Build!();
+            init => _code = value;
+        }
+
+        /// <summary>Creates <see cref="Code"/> when somebody needs it. An operand of a larger expression often does not.</summary>
+        public Func<string>? Build { get; init; }
+
+        /// <summary>Gets code with the same result whose checks are out of line, for the repetition that reports a failure.</summary>
+        public string CheckedCode
+        {
+            get => _checkedCode ?? Code;
+            init => _checkedCode = value;
+        }
+
+        public bool IsChecked => _checkedCode is not null;
+
+        /// <summary>Gets the possible values of an Int or a Long, or null when nothing is known.</summary>
+        public ValueRange? Range { get; init; }
+
+        /// <summary>Gets the code that computes the value and tests nothing, if the expression has one.</summary>
+        public PureValue? Pure { get; init; }
+
+        /// <summary>Gets the value of an Int as an index of 64 bits.</summary>
+        public WideIndex? Wide { get; init; }
+
+        /// <summary>Gets whether an earlier part of the same statement has read the element with this index.</summary>
+        public bool IsReadBefore { get; init; }
+
+        /// <summary>Gets the parts of an assignment that can wait for a test.</summary>
+        public PendingStore? Store { get; init; }
+    }
 
     private sealed record BoundCallArguments(
         ExpressionResult[] Values,
@@ -3544,6 +3643,12 @@ internal sealed partial class CSharpEmitter
         public bool IsAssigned { get; set; }
 
         public VelaSymbol? Semantic { get; set; }
+
+        /// <summary>The values of an immutable Int or Long.</summary>
+        public ValueRange? Range { get; set; }
+
+        /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
+        public ExpressionResult? Value { get; init; }
     }
 
     private enum ConstraintKind
@@ -3647,6 +3752,37 @@ internal sealed partial class CSharpEmitter
         private readonly Dictionary<string, CSharpName> _csharpNames = parent?._csharpNames ?? new(StringComparer.Ordinal);
         private readonly Dictionary<string, VariableSymbol> _variables = new(StringComparer.Ordinal);
         private List<VariableSymbol>? _declared;
+        private Dictionary<VariableSymbol, ValueRange>? _facts;
+
+        /// <summary>Gets whether something is known here about the current value of a variable.</summary>
+        public bool HasFacts => _facts is { Count: > 0 } || (_parent is not null && _parent.HasFacts);
+
+        /// <summary>Gets the values that a variable can have at this point. The innermost scope knows most.</summary>
+        public bool TryGetFact(VariableSymbol variable, out ValueRange range)
+        {
+            for (var current = this; current is not null; current = current._parent)
+            {
+                if (current._facts is not null && current._facts.TryGetValue(variable, out range))
+                {
+                    return true;
+                }
+            }
+
+            range = default;
+            return false;
+        }
+
+        public void SetFact(VariableSymbol variable, ValueRange range) =>
+            (_facts ??= new(ReferenceEqualityComparer.Instance))[variable] = range;
+
+        /// <summary>Discards what this scope and the ones around it know about a variable, because it changes.</summary>
+        public void Forget(VariableSymbol variable)
+        {
+            for (var current = this; current is not null; current = current._parent)
+            {
+                current._facts?.Remove(variable);
+            }
+        }
 
         /// <summary>Gets the bindings declared directly in this scope, in declaration order.</summary>
         public IReadOnlyList<VariableSymbol> Declared => (IReadOnlyList<VariableSymbol>?)_declared ?? [];

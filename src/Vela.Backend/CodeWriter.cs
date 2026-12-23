@@ -22,6 +22,9 @@ internal sealed class CodeWriter
 
     public string Since(int start) => _builder.ToString(start, _builder.Length - start);
 
+    /// <summary>Removes everything written since <paramref name="start"/>.</summary>
+    public void Truncate(int start) => _builder.Length = start;
+
     public void AppendGenerated(ReadOnlySpan<char> text) => _builder.Append(text);
 
     /// <summary>Maps the next line to a source line, in the file of the previous directive when <paramref name="path"/> is null.</summary>

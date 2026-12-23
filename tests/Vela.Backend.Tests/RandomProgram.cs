@@ -1,0 +1,526 @@
+using System.Globalization;
+using System.Text;
+
+namespace Vela.Backend.Tests;
+
+/// <summary>
+/// Writes valid Vela programs with random arithmetic, close to the limits of the numeric types. Each function runs with
+/// several arguments, and the program prints the result or the failure and everything that the function could change.
+/// </summary>
+internal sealed class RandomProgram(int seed)
+{
+    private const int Functions = 30;
+    private static readonly string[] IntLiterals = ["0", "1", "2", "3", "7", "-1", "-3", "46341", "65536", "2147483647", "-2147483647", "1000000000", "5"];
+    private static readonly string[] LongLiterals = ["0L", "1L", "2L", "-1L", "3037000500L", "4294967296L", "9223372036854775807L", "-9223372036854775807L", "48271L"];
+    private static readonly string[] DoubleLiterals = ["0.0", "1.0", "-1.0", "0.5", "3.25", "1.0e308", "-1.7e308", "1.0e-308", "1.0e154", "2147483648.0", "-0.75"];
+    private static readonly string[] FloatLiterals = ["0.0f", "1.5f", "-2.0f", "3.0e38f", "1.0e-38f", "1.0e19f"];
+
+    // Most values are small, so that most functions reach their end.
+    private static readonly string[] SmallInts = ["0", "1", "2", "3", "7", "-1", "-3", "5", "1", "2"];
+    private static readonly string[] SmallLongs = ["0L", "1L", "2L", "-1L", "12L", "48271L"];
+    private static readonly string[] SmallDoubles = ["0.0", "1.0", "-1.0", "0.5", "3.25", "-0.75", "2.0", "1.5"];
+    private static readonly string[] SmallFloats = ["0.0f", "1.5f", "-2.0f", "0.25f"];
+
+    private readonly Random _random = new(seed);
+    private readonly StringBuilder _text = new();
+    private readonly List<(string Name, string Type, bool Mutable)> _names = [];
+    private int _identifier;
+    private int _indentation;
+    private int _loops;
+
+    // One of these many literals is close to a limit.
+    private int _rarity;
+
+    public static string Create(int seed) => new RandomProgram(seed).Write();
+
+    private string Write()
+    {
+        _text.Append("""
+            include vela.core.math as math;
+
+            class Box(a: Double, b: Double, n: Int) {
+                var x: Double = a;
+                var y: Double = b;
+                var k: Int = n;
+                next: Box? = nil;
+            }
+
+            fn show(name: Text, d: Array<Double>, v: List<Double>, q: List<Int>, g: Array<Float>, p: Box, r: Box) -> Void {
+                print($"{name} {d[0]} {d[1]} {d[2]} {d[3]} | {v[0]} {v[1]} {v[2]} | {q[0]} {q[1]} {q[2]} | {g[0]} {g[1]}");
+                print($"  {p.x} {p.y} {p.k} | {r.x} {r.y} {r.k}");
+            }
+
+            class Large() {
+                w: Array<Double> = Array<Double>(40);
+                z: List<Double> = List<Double>();
+                h: Array<Float> = Array<Float>(40);
+                m: Array<Array<Double>> = Array<Array<Double>>(3);
+            }
+
+            fn fill(large: Large, seed: Int, limit: Double, place: Int) -> Void {
+                for row in 0..3 {
+                    large.m[row] = Array<Double>(40);
+                }
+                for index in 0..40 {
+                    let value = Double((index * 7 + seed) % 11) - 4.5;
+                    large.w[index] = value;
+                    large.z.append(value * 0.5);
+                    large.h[index] = Float((index * 5 + seed) % 7) - 3.0f;
+                    for row in 0..3 {
+                        large.m[row][index] = value + Double(row);
+                    }
+                }
+                large.w[place] = limit;
+                large.z[(place * 3) % 40] = limit;
+                large.m[1][(place * 7) % 40] = limit;
+                if seed % 3 == 0 {
+                    large.m[2] = large.m[0];
+                }
+                if seed % 5 == 0 {
+                    large.m[2] = large.w;
+                }
+            }
+
+            fn show_large(large: Large) -> Void {
+                for index in 0..40 {
+                    print($"  {index}: {large.w[index]} {large.z[index]} {large.h[index]} {large.m[0][index]} {large.m[1][index]} {large.m[2][index]}");
+                }
+            }
+
+
+            """);
+        for (var index = 0; index < Functions; index++)
+        {
+            WriteFunction(index);
+        }
+
+        Line("fn main() -> Void {");
+        _indentation++;
+        for (var index = 0; index < Functions; index++)
+        {
+            for (var call = 0; call < 4; call++)
+            {
+                WriteCall(index, call);
+            }
+        }
+
+        _indentation--;
+        Line("}");
+        return _text.ToString();
+    }
+
+    private void WriteFunction(int index)
+    {
+        _names.Clear();
+        _rarity = _random.Next(3) == 0 ? 2 : 12;
+        _names.AddRange([
+            ("i", "Int", false), ("j", "Int", false), ("l", "Long", false), ("x", "Double", false), ("y", "Double", false), ("f", "Float", false)
+        ]);
+        Line($"fn f{index}(i: Int, j: Int, l: Long, x: Double, y: Double, f: Float, d: Array<Double>, v: List<Double>, q: List<Int>, g: Array<Float>, p: Box, r: Box, large: Large) -> Double {{");
+        _indentation++;
+        if (IsVectorFunction(index))
+        {
+            Line("let w = large.w;");
+            Line("let z = large.z;");
+            Line("let h = large.h;");
+            for (var loop = 0; loop < 3; loop++)
+            {
+                WriteVectorLoop();
+            }
+        }
+        else
+        {
+            WriteStatements(4 + _random.Next(8), 0);
+        }
+
+        Line($"return {Expression("Double", 3)};");
+        _indentation--;
+        Line("}");
+        Line(string.Empty);
+    }
+
+    // One of every three functions has loops over large collections.
+    private static bool IsVectorFunction(int index) => index % 3 == 2;
+
+    private void WriteVectorLoop()
+    {
+        var name = $"n{_identifier++}";
+        var isFloat = _random.Next(5) == 0;
+        var start = Pick(["0", "0", "0", "1", "3", "i", "p.k"]);
+        var end = Pick(["40", "40", "w.length", "39", "36", "36", "20 + i", "Int(z.count)", "41", "33"]);
+        Line($"for {name} in {start}{(_random.Next(6) == 0 ? "..=" : "..")}{end} {{");
+        _indentation++;
+        var place = $"n{_identifier++}";
+        var hasPlace = _random.Next(3) == 0;
+        if (hasPlace)
+        {
+            Line($"let {place} = {VectorIndex(name)};");
+        }
+
+        var values = new List<string>();
+        for (var count = _random.Next(3); count > 0; count--)
+        {
+            var value = $"n{_identifier++}";
+            Line($"let {value} = {VectorExpression(name, hasPlace ? place : null, isFloat, values, 2)};");
+            values.Add(value);
+        }
+
+        var target = VectorElement(name, hasPlace ? place : null, isFloat);
+        Line($"{target} {Pick(["=", "=", "+=", "-=", "*=", "/="])} {VectorExpression(name, hasPlace ? place : null, isFloat, values, 3)};");
+        _indentation--;
+        Line("}");
+    }
+
+    private string VectorIndex(string name) => _random.Next(12) switch
+    {
+        < 5 => name,
+        5 => $"{name} + 1",
+        6 => $"{name} - 1",
+        7 => $"i + {name}",
+        8 => $"{name} + 4",
+        9 => $"j * 2 + {name}",
+        10 => $"({name} + 3) - i",
+        _ => $"39 - {name}"
+    };
+
+    private string VectorElement(string name, string? place, bool isFloat)
+    {
+        var index = place is not null && _random.Next(2) == 0 ? place : VectorIndex(name);
+        var collection = isFloat ? Pick(["h", "large.h"]) : Pick(["w", "w", "z", "z", "large.w", "large.m[0]", "large.m[1]", "large.m[2]", "large.m[i & 1]"]);
+        return $"{collection}[{index}]";
+    }
+
+    private string VectorExpression(string name, string? place, bool isFloat, List<string> values, int depth)
+    {
+        if (depth == 0 || _random.Next(4) == 0)
+        {
+            return _random.Next(10) switch
+            {
+                < 5 => VectorElement(name, place, isFloat),
+                < 7 when values.Count > 0 => values[_random.Next(values.Count)],
+                7 when !isFloat => Pick(["w[5]", "z[i]", "large.m[0][2]", "p.x", "r.y", "d[0]", "(x / y)", "(x * r.x)"]),
+                8 when !isFloat => Pick(["x", "y", "(2 * x)", "(x + y)", "Double(i)"]),
+                _ => Literal(isFloat ? "Float" : "Double")
+            };
+        }
+
+        string Part() => VectorExpression(name, place, isFloat, values, depth - 1);
+        return _random.Next(12) switch
+        {
+            0 when !isFloat => $"math.sqrt(math.abs({Part()}))",
+            1 when !isFloat => $"math.sqrt({Part()})",
+            2 => $"math.{Pick(["min", "max"])}({Part()}, {Part()})",
+            3 => $"(-{Part()})",
+            4 => $"({Part()} / {Part()})",
+            _ => $"({Part()} {Pick(["+", "-", "*"])} {Part()})"
+        };
+    }
+
+    private void WriteCall(int index, int call)
+    {
+        var suffix = $"{index}_{call}";
+        _rarity = call < 3 ? 25 : 2;
+        Line($"let d{suffix} = Array<Double>(4);");
+        Line($"d{suffix}[0] = {Value("Double")}; d{suffix}[1] = {Value("Double")}; d{suffix}[2] = 2.5;");
+        Line($"let v{suffix} = List<Double>(); v{suffix}.append({Value("Double")}); v{suffix}.append(1.25); v{suffix}.append({Value("Double")});");
+        Line($"let q{suffix} = List<Int>(); q{suffix}.append({Value("Int")}); q{suffix}.append(4); q{suffix}.append({Value("Int")});");
+        Line($"let g{suffix} = Array<Float>(2); g{suffix}[0] = {Value("Float")}; g{suffix}[1] = {Value("Float")};");
+        Line($"let p{suffix} = Box({Value("Double")}, {Value("Double")}, {Value("Int")});");
+
+        Line($"let large{suffix} = Large();");
+        Line($"fill(large{suffix}, {_random.Next(20)}, {(_random.Next(2) == 0 ? Pick(DoubleLiterals) : "0.5")}, {_random.Next(40)});");
+
+        // The two objects are sometimes the same one, so an assignment to one changes the other.
+        Line($"let r{suffix} = {(_random.Next(3) == 0 ? $"p{suffix}" : $"Box({Value("Double")}, {Value("Double")}, {Value("Int")})")};");
+        Line("try {");
+        Line($"    print(f{index}({Value("Int")}, {Value("Int")}, {Value("Long")}, {Value("Double")}, {Value("Double")}, {Value("Float")}, d{suffix}, v{suffix}, q{suffix}, g{suffix}, p{suffix}, r{suffix}, large{suffix}));");
+        Line("} catch VelaRuntimeException error {");
+        Line("    print(error.message);");
+        Line("}");
+        Line($"show(\"f{suffix}\", d{suffix}, v{suffix}, q{suffix}, g{suffix}, p{suffix}, r{suffix});");
+        if (IsVectorFunction(index))
+        {
+            Line($"show_large(large{suffix});");
+        }
+    }
+
+    private void WriteStatements(int count, int depth)
+    {
+        var visible = _names.Count;
+        for (var index = 0; index < count; index++)
+        {
+            WriteStatement(depth);
+        }
+
+        _names.RemoveRange(visible, _names.Count - visible);
+    }
+
+    private void WriteStatement(int depth)
+    {
+        switch (_random.Next(depth < 3 ? 22 : 14))
+        {
+            case < 4:
+                Declare(_random.Next(3) switch { 0 => "Int", 1 => "Double", _ => RandomType() });
+                break;
+            case < 8:
+                AssignVariable();
+                break;
+            case < 11:
+                Assign($"{Pick(["p", "r"])}.{Pick(["x", "y"])}", "Double");
+                break;
+            case 11:
+                Assign($"{Pick(["p", "r"])}.k", "Int");
+                break;
+            case 12:
+                Assign($"{Pick(["d", "v"])}[{Index()}]", "Double");
+                break;
+            case 13:
+                Assign(_random.Next(2) == 0 ? $"q[{Index()}]" : $"g[{Index()}]", null);
+                break;
+            case < 17:
+                WriteIf(depth);
+                break;
+            case < 20 when _loops < 2:
+                WriteLoop(depth);
+                break;
+            case 20 when _loops < 2:
+                WriteWhile(depth);
+                break;
+            default:
+                WriteTry(depth);
+                break;
+        }
+    }
+
+    private void Declare(string type)
+    {
+        var name = $"n{_identifier++}";
+        var mutable = _random.Next(2) == 0;
+        Line($"{(mutable ? "var" : "let")} {name}: {type} = {Expression(type, 3)};");
+        _names.Add((name, type, mutable));
+    }
+
+    private void AssignVariable()
+    {
+        var mutable = _names.Where(static name => name.Mutable).ToArray();
+        if (mutable.Length == 0)
+        {
+            Declare("Double");
+            return;
+        }
+
+        var (target, type, _) = mutable[_random.Next(mutable.Length)];
+        Assign(target, type);
+    }
+
+    private void Assign(string target, string? type)
+    {
+        type ??= target[0] == 'q' ? "Int" : "Float";
+        var operation = _random.Next(3) == 0 ? "=" : Pick(["+=", "-=", "*=", "+=", "-=", "+=", "-=", "/="]);
+        Line($"{target} {operation} {Expression(type, 2)};");
+    }
+
+    private void WriteIf(int depth)
+    {
+        Line($"if {Condition(2)} {{");
+        _indentation++;
+        WriteStatements(1 + _random.Next(3), depth + 1);
+        if (_random.Next(4) == 0)
+        {
+            Line($"return {Expression("Double", 2)};");
+        }
+
+        _indentation--;
+        if (_random.Next(2) == 0)
+        {
+            Line("} else {");
+            _indentation++;
+            WriteStatements(1 + _random.Next(3), depth + 1);
+            _indentation--;
+        }
+
+        Line("}");
+    }
+
+    private void WriteLoop(int depth)
+    {
+        var name = $"n{_identifier++}";
+        var start = _random.Next(3) == 0 ? $"n{_identifier++}" : null;
+        if (start is not null)
+        {
+            Line($"let {start}: Int = {Expression("Int", 1)};");
+            _names.Add((start, "Int", false));
+        }
+
+        // The end is close to the start, so the loop is short even when both are large.
+        var first = start ?? Pick(["0", "1", "-2", "2147483645"]);
+        var range = _random.Next(6) switch
+        {
+            0 => $"{first}..{first} + 3",
+            1 => $"{first}..={first}",
+            2 => $"{first}..{first} + 5 step 2",
+            3 => $"{first} + 2..={first} step -1",
+            4 => $"{first}..={first} + 4 step {Pick(["i", "j", "p.k", "2", "-1"])}",
+            _ => "0..3"
+        };
+        Line($"for {name} in {range} {{");
+        _indentation++;
+        _loops++;
+        var visible = _names.Count;
+        _names.Add((name, "Int", false));
+        WriteStatements(1 + _random.Next(4), depth + 1);
+        if (_random.Next(5) == 0)
+        {
+            Line($"if {Condition(1)} {{ {Pick(["break", "continue"])}; }}");
+        }
+
+        _names.RemoveRange(visible, _names.Count - visible);
+        _loops--;
+        _indentation--;
+        Line("}");
+    }
+
+    private void WriteWhile(int depth)
+    {
+        var name = $"n{_identifier++}";
+        Line($"var {name} = {Pick(["0", "1", "-1"])};");
+        Line($"while {name} < 3 && ({Condition(1)}) {{");
+        _indentation++;
+        _loops++;
+        var visible = _names.Count;
+
+        // The body can read the counter, and only the last statement changes it.
+        _names.Add((name, "Int", false));
+        WriteStatements(1 + _random.Next(3), depth + 1);
+        _names.RemoveRange(visible, _names.Count - visible);
+        Line($"{name} += 1;");
+        _loops--;
+        _indentation--;
+        Line("}");
+        _names.Add((name, "Int", false));
+    }
+
+    private void WriteTry(int depth)
+    {
+        Line("try {");
+        _indentation++;
+        WriteStatements(1 + _random.Next(4), depth + 1);
+        _indentation--;
+        Line("} catch VelaRuntimeException error {");
+        _indentation++;
+        Line("print(error.message);");
+        WriteStatements(1, depth + 1);
+        _indentation--;
+        Line("}");
+    }
+
+    private string Condition(int depth)
+    {
+        if (depth > 0 && _random.Next(3) == 0)
+        {
+            return $"{Condition(depth - 1)} {Pick(["&&", "||"])} {Condition(depth - 1)}";
+        }
+
+        var type = _random.Next(3) == 0 ? "Double" : RandomType();
+        var comparison = $"{Expression(type, 1)} {Pick(["<", "<=", ">", ">=", "==", "!="])} {Expression(type, 1)}";
+        return _random.Next(6) == 0 ? $"!({comparison})" : $"({comparison})";
+    }
+
+    private string Index() => _random.Next(12) switch
+    {
+        0 => Expression("Int", 2),
+        1 => "3",
+        < 6 => $"math.abs({Expression("Int", 1)} % 2)",
+        _ => Pick(["0", "1"])
+    };
+
+    private string Expression(string type, int depth)
+    {
+        if (depth == 0 || _random.Next(5) == 0)
+        {
+            return Operand(type);
+        }
+
+        switch (_random.Next(10))
+        {
+            case 0:
+                return Conversion(type, depth);
+            case 1:
+                return type == "Double" && _random.Next(2) == 0
+                    ? (_random.Next(5) == 0 ? $"math.sqrt({Expression("Double", depth - 1)})" : $"math.sqrt(math.abs({Expression("Double", depth - 1)}))")
+                    : $"math.{Pick(["min", "max"])}({Expression(type, depth - 1)}, {Expression(type, depth - 1)})";
+            case 2:
+                return _random.Next(2) == 0 ? $"(-{Operand(type)})" : $"math.abs({Expression(type, depth - 1)})";
+            case 3 when type is "Int" or "Long":
+                return $"({Expression(type, depth - 1)} {Pick(["& 255", ">> 3", "& 7", "<< 2"])})";
+            case 4 when type == "Int":
+                return $"(if {Condition(1)} {{ {Expression(type, depth - 1)} }} else {{ {Expression(type, depth - 1)} }})";
+            default:
+                return $"({Expression(type, depth - 1)} {Pick(["+", "-", "*", "+", "-", "*", "+", "-", "*", "+", "-", "*", "/", "%"])} {Expression(type, depth - 1)})";
+        }
+    }
+
+    private string Conversion(string type, int depth) => type switch
+    {
+        "Int" => $"Int({Expression(Pick(["Long", "Double"]), depth - 1)})",
+        "Long" => $"Long({Expression(Pick(["Int", "Double"]), depth - 1)})",
+        "Double" => $"Double({Expression(Pick(["Int", "Long", "Float"]), depth - 1)})",
+        _ => $"Float({Expression(Pick(["Int", "Double"]), depth - 1)})"
+    };
+
+    private string Operand(string type)
+    {
+        var candidates = _names.Where(name => name.Type == type).Select(static name => name.Name).ToArray();
+        if (candidates.Length > 0 && _random.Next(10) < 6)
+        {
+            return candidates[_random.Next(candidates.Length)];
+        }
+
+        return (type, _random.Next(3)) switch
+        {
+            ("Double", 0) => $"{Pick(["p", "r"])}.{Pick(["x", "y"])}",
+            ("Double", 1) => $"{Pick(["d", "v"])}[{SimpleIndex()}]",
+            ("Float", 0) => $"g[{SimpleIndex()}]",
+            ("Int", 0) => Pick(["p.k", "r.k", "d.length", "Int(v.count)", "q[1]"]),
+            ("Int", 1) => $"q[{SimpleIndex()}]",
+            _ => Literal(type)
+        };
+    }
+
+    private string SimpleIndex()
+    {
+        var candidates = _names.Where(static name => name.Type == "Int").Select(static name => name.Name).ToArray();
+        return _random.Next(16) switch
+        {
+            0 => candidates[_random.Next(candidates.Length)],
+            1 => $"{candidates[_random.Next(candidates.Length)]} * {candidates[_random.Next(candidates.Length)]} + {Pick(["0", "1", "2"])}",
+            2 => "2",
+            < 7 => $"({candidates[_random.Next(candidates.Length)]} & 1)",
+            _ => Pick(["0", "1"])
+        };
+    }
+
+    private string RandomType() => Pick(["Int", "Int", "Long", "Double", "Double", "Float"]);
+
+    private string Literal(string type)
+    {
+        var literal = Value(type);
+        return literal[0] == '-' ? $"({literal})" : literal;
+    }
+
+    private string Value(string type)
+    {
+        var isLimit = _random.Next(_rarity) == 0;
+        return Pick(type switch
+        {
+            "Int" => isLimit ? IntLiterals : SmallInts,
+            "Long" => isLimit ? LongLiterals : SmallLongs,
+            "Float" => isLimit ? FloatLiterals : SmallFloats,
+            _ => isLimit ? DoubleLiterals : SmallDoubles
+        });
+    }
+
+    private string Pick(string[] options) => options[_random.Next(options.Length)];
+
+    private void Line(string text) => _text.Append(' ', _indentation * 4).Append(CultureInfo.InvariantCulture, $"{text}").Append('\n');
+}

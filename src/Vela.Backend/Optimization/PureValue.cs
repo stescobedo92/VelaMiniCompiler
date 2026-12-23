@@ -1,0 +1,137 @@
+namespace Vela.Backend.Optimization;
+
+/// <summary>
+/// C# code that computes a value and does nothing else: it changes no state and cannot fail, so it can run earlier, twice
+/// or not at all. A wrong result, such as an infinite sum, is found afterwards.
+/// </summary>
+internal sealed class PureValue(string code)
+{
+    internal string Code { get; } = code;
+
+    /// <summary>
+    /// Gets whether a result that is not finite proves that the checked operations fail. Every operation keeps an infinite
+    /// or missing operand, except a division by one and a minimum or maximum, whose operands become <see cref="Steps"/>.
+    /// </summary>
+    internal bool IsVerifiable { get; init; }
+
+    /// <summary>
+    /// Gets whether the value is an element, or a selection of elements, that no operation has used. It is NaN when the
+    /// index is wrong, but it can also be a NaN that the element holds, so a test of the value proves nothing.
+    /// </summary>
+    internal bool MayBeMissing { get; init; }
+
+    /// <summary>Gets how many tests the checked code makes to compute the same value.</summary>
+    internal int Checks { get; init; }
+
+    /// <summary>Gets the intermediate results that need a name, because they are tested apart from the final result.</summary>
+    internal IReadOnlyList<PureStep> Steps { get; init; } = [];
+
+    /// <summary>Gets the memory that the value depends on and that an assignment to another object could change.</summary>
+    internal IReadOnlyList<string> Reads { get; init; } = [];
+
+    /// <summary>
+    /// Gets the variables that make this value infinite or NaN when they are. A test of this value also tests them.
+    /// </summary>
+    internal IReadOnlyList<string> Carries { get; init; } = [];
+
+    /// <summary>Creates the value of an operation, with everything its operands need.</summary>
+    internal static PureValue Combine(string code, PureValue left, PureValue right, int checks = 0, bool isVerifiable = false, bool mayBeMissing = false, IReadOnlyList<string>? carries = null) => new(code)
+    {
+        Carries = carries ?? Join(left.Carries, right.Carries),
+        IsVerifiable = isVerifiable,
+        MayBeMissing = mayBeMissing,
+        Checks = left.Checks + right.Checks + checks,
+        Steps = Join(left.Steps, right.Steps),
+        Reads = Join(left.Reads, right.Reads)
+    };
+
+    /// <summary>Creates the value of an operation with one operand.</summary>
+    internal static PureValue From(string code, PureValue operand, int checks = 0, bool isVerifiable = false, bool mayBeMissing = false) => new(code)
+    {
+        Carries = operand.Carries,
+        IsVerifiable = isVerifiable,
+        MayBeMissing = mayBeMissing,
+        Checks = operand.Checks + checks,
+        Steps = operand.Steps,
+        Reads = operand.Reads
+    };
+
+    /// <summary>Gives the value a name, under which it is tested.</summary>
+    internal PureValue AsStep(string name, string type) => new(name)
+    {
+        Checks = Checks,
+        Steps = [.. Steps, new PureStep(name, type, Code, Carries)],
+        Reads = Reads
+    };
+
+    private static IReadOnlyList<T> Join<T>(IReadOnlyList<T> left, IReadOnlyList<T> right) =>
+        right.Count == 0 ? left : left.Count == 0 ? right : [.. left, .. right];
+}
+
+/// <summary>A named intermediate result.</summary>
+internal readonly record struct PureStep(string Name, string Type, string Code, IReadOnlyList<string> Carries);
+
+/// <summary>
+/// An index computed with 64 bits, where the operations that could overflow an Int are exact. If one of them does overflow,
+/// the index is outside any collection, so reading the element reveals the failure.
+/// </summary>
+/// <param name="Range">The values of the index when no operation has overflowed, and of the last operation if it does.</param>
+/// <param name="Slack">
+/// How far below 2^31 an index that has overflowed can be, <see cref="AnySide"/> if it can also be negative, or null when
+/// no operation can overflow.
+/// </param>
+/// <param name="IsFar">Whether an operand that overflowed was replaced by a number that no addition brings back.</param>
+internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, bool IsFar = false)
+{
+    // No array of .NET has an element at this distance of 2^31 or nearer.
+    private const int UnusedIndexes = 56;
+
+    private const int AnySide = int.MaxValue;
+
+    // The number that replaces an overflow is 2^40, so its product with this factor still fits in 64 bits.
+    private const int MaximumFactor = 1 << 22;
+
+    /// <summary>Combines two indexes, or returns null when an overflow could end in a valid index.</summary>
+    internal static WideIndex? Combine(Vela.Core.Lexing.TokenKind operation, string symbol, WideIndex left, WideIndex right)
+    {
+        left = StaysOutside(operation, left, right, isLeft: true) ? left : left.Replaced();
+        right = StaysOutside(operation, right, left, isLeft: false) ? right : right.Replaced();
+        if ((left.IsFar && right.IsFar)
+            || (operation == Vela.Core.Lexing.TokenKind.Star && ((left.IsFar && !right.IsSmallFactor) || (right.IsFar && !left.IsSmallFactor)))
+            || ValueRange.Apply(operation, left.Range, right.Range) is not { } range)
+        {
+            return null;
+        }
+
+        int? slack = left.Slack is null && right.Slack is null ? null : (left.Slack ?? 0) + (right.Slack ?? 0);
+        if (slack is not null && operation == Vela.Core.Lexing.TokenKind.Minus)
+        {
+            slack += (int)right.Range.Max;
+        }
+
+        if (range.Max > int.MaxValue)
+        {
+            slack ??= 0;
+        }
+
+        return new WideIndex($"({left.Code} {symbol} {right.Code})", range, range.Min < int.MinValue || slack > UnusedIndexes ? AnySide : slack, left.IsFar || right.IsFar);
+    }
+
+    private bool IsSmallFactor => Slack is null && Range.Min >= 1 && Range.Max <= MaximumFactor;
+
+    /// <summary>Tells whether an operand that has overflowed gives a result that is still larger than any index.</summary>
+    private static bool StaysOutside(Vela.Core.Lexing.TokenKind operation, WideIndex operand, WideIndex other, bool isLeft) => operand.Slack switch
+    {
+        null => true,
+        AnySide => false,
+        _ => operation switch
+        {
+            Vela.Core.Lexing.TokenKind.Plus => other.Range.Min >= 0,
+            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && other.Range.Max <= UnusedIndexes,
+            Vela.Core.Lexing.TokenKind.Star => operand.Range.Min >= 0 && other.Range.Min >= 1,
+            _ => false
+        }
+    };
+
+    private WideIndex Replaced() => new($"VelaElements.Exact({Code})", Range.Intersect(ValueRange.Int), null, IsFar: true);
+}

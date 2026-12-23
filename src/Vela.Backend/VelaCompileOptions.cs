@@ -17,6 +17,12 @@ public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool 
 {
     public bool Profile { get; init; }
 
+    /// <summary>
+    /// Gets whether the generated code omits the checks that cannot fail and groups the others. The results and the
+    /// failures of a program are the same without it, which the tests of the optimizer rely on.
+    /// </summary>
+    public bool Optimize { get; init; } = true;
+
     public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
 
     /// <summary>Optional cache of parsed files and generated bodies for repeated builds of a package.</summary>

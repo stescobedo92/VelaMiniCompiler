@@ -316,6 +316,7 @@ internal sealed partial class CSharpEmitter
         var constructorParameters = declaration.ConstructorParameters;
         var constructorScope = new Scope(null);
         var methodConstructorScope = new Scope(null);
+        var capturedParameters = new HashSet<string>(StringComparer.Ordinal);
         if (declaration.Kind == ObjectDeclarationKind.Class)
         {
             foreach (var parameter in constructorParameters)
@@ -329,10 +330,16 @@ internal sealed partial class CSharpEmitter
                 var captured = new VariableSymbol(parameterType, false, $"this.{captureName}");
                 AddVariable(methodConstructorScope, parameter.Identifier.Text, captured, parameter.Identifier.Span, BindingKind.Synthetic);
                 captured.Semantic = constructorParameter.Semantic;
-                _writer.WriteLine($"private readonly {CSharpType(parameterType)} {captureName};");
+
+                // Every object pays for its fields, so a parameter that no method names is not stored.
+                if (IsNamedInMethods(declaration, parameter.Identifier.Text))
+                {
+                    capturedParameters.Add(parameter.Identifier.Text);
+                    _writer.WriteLine($"private readonly {CSharpType(parameterType)} {captureName};");
+                }
             }
 
-            if (constructorParameters.Count > 0)
+            if (capturedParameters.Count > 0)
             {
                 _writer.WriteLine();
             }
@@ -344,6 +351,17 @@ internal sealed partial class CSharpEmitter
             var modifier = field.IsMutable ? "public" : "public readonly";
             var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
             SetMemberType(symbol.Key, field.Identifier.Text, fieldType);
+            if (IsCompactOption(fieldType))
+            {
+                // Null already means "no value" for a reference, so the field does not need the flag of an Option.
+                var storage = CompactFieldName(field.Identifier.Text);
+                var content = CSharpType(fieldType.TypeArguments[0]);
+                var setter = field.IsMutable ? $" set => {storage} = Option.ToNullable(value);" : string.Empty;
+                _writer.WriteLine($"private {(field.IsMutable ? string.Empty : "readonly ")}{content} {storage};");
+                _writer.WriteLine($"public {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)} {{ get => Option.FromNullable({storage});{setter} }}");
+                continue;
+            }
+
             _writer.WriteLine($"{modifier} {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)};");
         }
 
@@ -359,7 +377,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
-            foreach (var parameter in constructorParameters)
+            foreach (var parameter in constructorParameters.Where(parameter => capturedParameters.Contains(parameter.Identifier.Text)))
             {
                 _writer.WriteLine($"this.{ConstructorCaptureName(parameter.Identifier.Text)} = {EscapeIdentifier(parameter.Identifier.Text)};");
             }
@@ -370,13 +388,13 @@ internal sealed partial class CSharpEmitter
                 if (field.Initializer is null)
                 {
                     Report("VEL3021", field.Identifier.Span, $"Class field '{field.Identifier.Text}' must have an initializer.", "Initialize the field from a primary constructor parameter or another expression.");
-                    _writer.WriteLine($"this.{EscapeIdentifier(field.Identifier.Text)} = {DefaultValue(fieldType)};");
+                    _writer.WriteLine($"{FieldInitialization(field, fieldType, DefaultValue(fieldType))};");
                     continue;
                 }
 
                 var initializer = EmitExpression(field.Initializer, constructorScope);
                 EnsureAssignable(fieldType, initializer.Type, field.Initializer.Span);
-                _writer.WriteLine($"this.{EscapeIdentifier(field.Identifier.Text)} = {CoerceCode(fieldType, initializer, field.Initializer)};");
+                _writer.WriteLine($"{FieldInitialization(field, fieldType, CoerceCode(fieldType, initializer, field.Initializer))};");
             }
 
             _writer.Unindent();
@@ -423,6 +441,33 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
     }
 
+    /// <summary>Whether the text of a method contains the name. It may be another use of the same word, which only costs a field.</summary>
+    private bool IsNamedInMethods(ObjectDeclarationSyntax declaration, string name)
+    {
+        foreach (var method in declaration.Members.OfType<ObjectMethodSyntax>())
+        {
+            if (_source.Text.AsSpan(method.Span.Start, method.Span.Length).Contains(name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether a class stores an optional field as a nullable reference, which takes half the space of an Option.</summary>
+    private bool IsCompactOption(VelaType type) => type is { IsOptional: true, TypeArguments: [var content] }
+        && (content.IsSameAs(VelaType.Text)
+            || (content.Name is "List" or "Array" or "HashMap" or "HashSet" && !content.IsUnknown)
+            || _records.ContainsKey(content.Name)
+            || (_objects.TryGetValue(content.Name, out var declared) && declared.Syntax.Kind != ObjectDeclarationKind.Struct));
+
+    private static string CompactFieldName(string name) => "__velaField_" + name;
+
+    private string FieldInitialization(ObjectFieldSyntax field, VelaType type, string value) => IsCompactOption(type)
+        ? $"this.{CompactFieldName(field.Identifier.Text)} = Option.ToNullable<{CSharpType(type.TypeArguments[0])}>({value})"
+        : $"this.{EscapeIdentifier(field.Identifier.Text)} = {value}";
+
     private void EmitObjectMethod(
         FunctionDeclarationSyntax function,
         string owner,
@@ -467,6 +512,7 @@ internal sealed partial class CSharpEmitter
         var parameters = new List<string>();
         var scope = new Scope(constructorScope);
         _bindingScope = function.Span;
+        InspectBody(function.Body.Span);
 
         foreach (var parameter in function.Parameters)
         {
@@ -623,6 +669,7 @@ internal sealed partial class CSharpEmitter
         var parameters = new List<string>();
         var scope = new Scope(null);
         _bindingScope = function.Span;
+        InspectBody(function.Body.Span);
 
         foreach (var parameter in function.Parameters)
         {
@@ -640,7 +687,11 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {EscapeIdentifier(_modules.FunctionKey(function.Identifier))}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
+        var emittedName = EscapeIdentifier(_modules.FunctionKey(function.Identifier));
+        var levels = UnrolledLevels(function);
+        var functionStart = _writer.Length;
+        _unrolled = levels > 0 ? function : null;
+        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         if (_options.Profile)
@@ -671,5 +722,10 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        _unrolled = null;
+        if (levels > 0)
+        {
+            WriteUnrolled(functionStart, emittedName, levels);
+        }
     }
 }
