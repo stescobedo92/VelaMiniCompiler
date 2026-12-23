@@ -78,7 +78,7 @@ public sealed class DeclarationCacheTests : IDisposable
             Unit("types.vela", $"record Book {{ id: Int; {field} }}\nrecord Author {{ name: Text; }}\nenum Match {{ Title(book: Book), Writer(author: Author) }}"),
             Unit("books.vela", "include vela.core.graphql as gql;\nfn books(schema: GraphqlSchema) { gql.query<List<Book>>(schema, \"books\", fn() -> List<Book> { return Vector<Book>(); }); }"),
             Unit("search.vela", "include vela.core.graphql as gql;\nfn search(schema: GraphqlSchema) { gql.query<Match>(schema, \"search\", fn() -> Match { return Match.Writer(Author(\"Ada\")); }); }"),
-            Unit("main.vela", $$"""fn one() -> Int { return {{body}}; } fn main() -> Int { return one(); }""")
+            Unit("main.vela", $$"""fn one() -> Int { let value = {{body}}; return value; } fn main() -> Int { return one(); }""")
         ];
 
         var cache = new VelaSyntaxCache();
@@ -99,7 +99,7 @@ public sealed class DeclarationCacheTests : IDisposable
             Unit("client.vela", "include vela.core.grpc as grpc;\nfn ask(client: GrpcClient) -> Future<Result<Book, GrpcError>> { return grpc.call_async<BookId, Book>(client, \"shop.Books/Get\", BookId(1)); }"),
             Unit("get.vela", "fn get(id: BookId) -> Result<Book, GrpcError> { return err<Book, GrpcError>(missing()); }"),
             Unit("error.vela", "include vela.core.grpc as grpc;\nfn missing() -> GrpcError { return grpc.error(\"NOT_FOUND\", \"\"); }"),
-            Unit("main.vela", $$"""fn one() -> Int { return {{body}}; } fn main() -> Int { return one(); }""")
+            Unit("main.vela", $$"""fn one() -> Int { let value = {{body}}; return value; } fn main() -> Int { return one(); }""")
         ];
 
         var cache = new VelaSyntaxCache();
@@ -142,7 +142,7 @@ public sealed class DeclarationCacheTests : IDisposable
                     fn token() -> Token { return Token(1); }
                 }
                 """),
-            Unit("other.vela", $$"""fn other() -> Int { return {{body}}; }"""),
+            Unit("other.vela", $$"""fn other() -> Int { let value = {{body}}; return value; }"""),
             Unit("main.vela", """
                 fn text(x: Int) -> Text { return $"{x}"; }
                 fn main() -> Void { let box = Box(2); print(box.map(text)); let token = box.token(); print(token); print(other()); }
@@ -154,6 +154,26 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program("", "size", "2"), cache, 4);
         AssertSameAsClean(Program(", extra: Int? = nil", "size", "2"), cache, 2);
         AssertSameAsClean(Program(", extra: Int? = nil", "Token", "2"), cache, 2);
+    }
+
+    [Fact]
+    public void ACallDependsOnTheBodyAndThePlaceOfAShortFunction()
+    {
+        static VelaSourceDocument[] Program(string space, string factor, string divisor) =>
+        [
+            Unit("scale.vela", $"{space}fn scale(a: Int) -> Int {{ return a * {factor} + 1; }}"),
+            Unit("ratio.vela", $"{space}fn ratio(a: Int, b: Int = 6 / {divisor}) -> Int {{ let c = a - b; return c; }}"),
+            Unit("grow.vela", "fn grow(a: Int) -> Int { return scale(a) - 2; }"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return grow(n) + ratio(n); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "3", "2"), cache, 0);
+        AssertSameAsClean(Program("", "3", "2"), cache, 5);
+        AssertSameAsClean(Program("", "5", "2"), cache, 2);
+        AssertSameAsClean(Program("", "5", "a"), cache, 3);
+        AssertSameAsClean(Program("\n\n", "5", "a"), cache, 1);
     }
 
     [Fact]

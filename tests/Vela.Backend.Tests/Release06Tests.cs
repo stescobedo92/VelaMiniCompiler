@@ -14,14 +14,14 @@ public sealed class Release06Tests
         var options = new VelaCompileOptions { SyntaxCache = cache };
         VelaSourceDocument[] inputs =
         [
-            new(new SourceText("module pricing; public fn amount() -> Int { return 8; }", "rate.vela"), "pricing"),
+            new(new SourceText("module pricing; public fn amount() -> Int { let value = 8; return value; }", "rate.vela"), "pricing"),
             new(new SourceText("include pricing; fn result() -> Int { return pricing.amount(); }", "calc.vela")),
             new(new SourceText("fn stable() -> Int { var i = 0; while i < 8 { i = i + 1; } return i; }", "stable.vela")),
             new(new SourceText("fn main() -> Int { return result(); }", "main.vela"))
         ];
         var clean = VelaCompiler.Compile(inputs, options: options);
         Assert.False(clean.HasErrors, string.Join(", ", clean.Diagnostics.Select(d => d.Message)));
-        inputs[0] = new(new SourceText("module pricing; public fn amount() -> Int { return 128; }", "rate.vela"), "pricing");
+        inputs[0] = new(new SourceText("module pricing; public fn amount() -> Int { let value = 128; return value; }", "rate.vela"), "pricing");
         var edited = VelaCompiler.Compile(inputs, options: options);
         Assert.False(edited.HasErrors);
         Assert.Equal(3, cache.ReusedFunctions);

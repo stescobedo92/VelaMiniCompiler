@@ -940,7 +940,11 @@ internal sealed partial class CSharpEmitter
         {
             variable.IsRead = true;
             Reference(name.Span, variable.Semantic);
-            _namesUsed?.Add(variable);
+            if (variable.Kind != BindingKind.Argument)
+            {
+                _namesUsed?.Add(variable);
+            }
+
             if (variable.Value is { } known)
             {
                 return known;
@@ -1486,10 +1490,8 @@ internal sealed partial class CSharpEmitter
             {
                 // A constant count in the range of the type needs no test.
                 var known = HasRange(left.Type) && operation == TokenKind.GreaterGreater ? RangeOf(left) : (ValueRange?)null;
-                return new ExpressionResult(left.Type, $"({left.Code} {binary.OperatorToken.Text} {right.Code})")
-                {
-                    Range = known is { } values ? new ValueRange(values.Min >> shift, values.Max >> shift) : null
-                };
+                return BitOperation(
+                    binary.OperatorToken.Text, left.Type, left, right, known is { } values ? new ValueRange(values.Min >> shift, values.Max >> shift) : null);
             }
 
             return new ExpressionResult(left.Type, $"VelaNumeric.{shiftMethod}({left.Code}, {right.Code}, {SourceLocationCode(binary.OperatorToken.Span)})");
@@ -1526,13 +1528,9 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
         }
 
-        return new ExpressionResult(
-            resultType,
-            $"({CoerceNumeric(resultType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(resultType, right, binary.Right)})",
-            IsConstant: left.IsConstant && right.IsConstant)
-        {
-            Range = _optimize && operation == TokenKind.Ampersand && HasRange(resultType) ? MaskRange(left, right) : null
-        };
+        return BitOperation(
+            binary.OperatorToken.Text, resultType, ConvertNumeric(resultType, left, binary.Left), ConvertNumeric(resultType, right, binary.Right),
+            HasRange(resultType) ? BitRange(operation, RangeOf(left), RangeOf(right)) : null);
     }
 
     private void RequireBoolOperand(ExpressionResult operand, SyntaxNode source, string operatorText)
@@ -1713,7 +1711,8 @@ internal sealed partial class CSharpEmitter
             CheckedCode = inner.IsChecked ? $"({inner.CheckedCode})" : null!,
             Range = inner.Range,
             Pure = inner.Pure,
-            Wide = inner.Wide
+            Wide = inner.Wide,
+            Whole = inner.Whole
         };
     }
 
@@ -3263,6 +3262,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the value of an Int as an index of 64 bits.</summary>
         public WideIndex? Wide { get; init; }
 
+        /// <summary>Gets the value of an Int with 64 bits, when one test can replace the ones of its operations.</summary>
+        public WholeValue? Whole { get; init; }
+
         /// <summary>Gets whether an earlier part of the same statement has read the element with this index.</summary>
         public bool IsReadBefore { get; init; }
 
@@ -3326,7 +3328,10 @@ internal sealed partial class CSharpEmitter
         LoopVariable,
         CatchVariable,
         PatternVariable,
-        Synthetic
+        Synthetic,
+
+        /// <summary>A parameter of a function whose expression replaces the call. The argument has already named its variables.</summary>
+        Argument
     }
 
     private sealed class ConstantSymbol(ConstStatementSyntax syntax)

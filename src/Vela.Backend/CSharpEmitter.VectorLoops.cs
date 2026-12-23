@@ -252,7 +252,7 @@ internal sealed partial class CSharpEmitter
                 return VectorOf(binary.Left, vector) is { } left && VectorOf(binary.Right, vector) is { } right
                     ? CombineVectors(binary.OperatorToken.Text, left, right, vector)
                     : null;
-            case CallExpressionSyntax { Callee: MemberAccessExpressionSyntax function } call:
+            case CallExpressionSyntax { Callee: MemberAccessExpressionSyntax function } call when IsMathFunction(call):
                 return VectorFunction(function.Member.Text, call.Arguments.Select(argument => VectorOf(argument.Expression, vector)).ToArray(), vector);
             default:
                 return null;

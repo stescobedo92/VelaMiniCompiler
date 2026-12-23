@@ -10,6 +10,7 @@ namespace Vela.Backend.Tests;
 internal sealed class RandomProgram(int seed)
 {
     private const int Functions = 30;
+    private const int ShortFunctions = 12;
     private static readonly string[] IntLiterals = ["0", "1", "2", "3", "7", "-1", "-3", "46341", "65536", "2147483647", "-2147483647", "1000000000", "5"];
     private static readonly string[] LongLiterals = ["0L", "1L", "2L", "-1L", "3037000500L", "4294967296L", "9223372036854775807L", "-9223372036854775807L", "48271L"];
     private static readonly string[] DoubleLiterals = ["0.0", "1.0", "-1.0", "0.5", "3.25", "1.0e308", "-1.7e308", "1.0e-308", "1.0e154", "2147483648.0", "-0.75"];
@@ -27,6 +28,7 @@ internal sealed class RandomProgram(int seed)
     private int _identifier;
     private int _indentation;
     private int _loops;
+    private int _shortFunctions;
 
     // One of these many literals is close to a limit.
     private int _rarity;
@@ -116,6 +118,11 @@ internal sealed class RandomProgram(int seed)
 
 
             """);
+        for (; _shortFunctions < ShortFunctions; _shortFunctions++)
+        {
+            WriteShortFunction();
+        }
+
         for (var index = 0; index < Functions; index++)
         {
             WriteFunction(index);
@@ -166,6 +173,46 @@ internal sealed class RandomProgram(int seed)
         Line("}");
         Line(string.Empty);
     }
+
+    // The compiler writes the expression of such a function in the place of the call.
+    private void WriteShortFunction()
+    {
+        _rarity = _random.Next(3) == 0 ? 3 : 25;
+        Line($"fn s{_shortFunctions}(a: Int, b: Int, u: Double, o: Box) -> {ShortType(_shortFunctions)} {{");
+        Line($"    return {ShortExpression(ShortType(_shortFunctions), 3)};");
+        Line("}");
+        Line(string.Empty);
+    }
+
+    private static string ShortType(int index) => index % 2 == 0 ? "Int" : "Double";
+
+    private string ShortExpression(string type, int depth)
+    {
+        string Part() => ShortExpression(type, depth - 1);
+        if (depth == 0 || _random.Next(6) == 0)
+        {
+            return type == "Int" ? Pick(["a", "b", "a", "b", "a", "b", "o.k", Literal("Int")]) : Pick(["u", "u", "o.x", "o.y", Literal("Double")]);
+        }
+
+        return (type, _random.Next(15)) switch
+        {
+            (_, 0) when _shortFunctions > 1 && ShortCall(type, _random.Next(_shortFunctions), () => ShortExpression("Int", 1), () => ShortExpression("Double", 1), "o") is { } call => call,
+            (_, 14) => $"(-{Part()})",
+            ("Int", 1) => $"({Part()} / {Pick(["2", "2", "3", "7", "-1", "b", "(b & 3)"])})",
+            ("Int", 2) => $"({Part()} % {Pick(["2", "5", "a", "-1"])})",
+            ("Int", 3) => $"({Part()} {Pick(["& 255", "& 1023", ">> 3", "<< 2", "| 5"])})",
+            ("Int", 4) => $"({Part()} {Pick(["&", "|", "^"])} {Part()})",
+            ("Int", _) => $"({Part()} {Pick(["+", "+", "*", "-"])} {Part()})",
+            (_, < 5) => $"Double({ShortExpression("Int", depth - 1)})",
+            (_, 5) => $"({Part()} / {Part()})",
+            (_, 6) => $"math.{Pick(["min", "max"])}({Part()}, {Part()})",
+            (_, 7) => $"math.{Pick(["sqrt", "abs", "floor"])}({Part()})",
+            _ => $"({Part()} {Pick(["+", "-", "*"])} {Part()})"
+        };
+    }
+
+    private static string? ShortCall(string type, int index, Func<string> whole, Func<string> real, string box) =>
+        ShortType(index) == type ? $"s{index}({whole()}, {whole()}, {real()}, {box})" : null;
 
     // One of every three functions has loops over large collections.
     private static bool IsVectorFunction(int index) => index % 3 == 2;
@@ -533,7 +580,7 @@ internal sealed class RandomProgram(int seed)
             case 2:
                 return _random.Next(2) == 0 ? $"(-{Operand(type)})" : $"math.abs({Expression(type, depth - 1)})";
             case 3 when type is "Int" or "Long":
-                return $"({Expression(type, depth - 1)} {Pick(["& 255", ">> 3", "& 7", "<< 2"])})";
+                return $"({Expression(type, depth - 1)} {Pick(["& 255", ">> 3", "& 7", "<< 2", "| 6", "^ 9"])})";
             case 4 when type == "Int":
                 return $"(if {Condition(1)} {{ {Expression(type, depth - 1)} }} else {{ {Expression(type, depth - 1)} }})";
             default:
@@ -560,6 +607,11 @@ internal sealed class RandomProgram(int seed)
         if (_random.Next(6) == 0 && Call(type) is { } call)
         {
             return call;
+        }
+
+        if (_random.Next(5) == 0 && ShortCall(type, _random.Next(ShortFunctions), () => _random.Next(4) == 0 ? Literal("Int") : SimpleIndex(), () => Pick(["x", "y", "p.x", "2.0", "(x * y)", "(-1.5)"]), Pick(["p", "r"])) is { } expanded)
+        {
+            return expanded;
         }
 
         return (type, _random.Next(3)) switch

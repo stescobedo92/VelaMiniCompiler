@@ -10,7 +10,8 @@ namespace Vela.Backend;
 /// <summary>
 /// Computes a content key for every function and method body. The key covers the text of the body, its position and
 /// imports, and the interface of each declaration that its names can reach: signatures, fields, enums and constants,
-/// but not the bodies of other functions. Equal keys therefore mean equal generated code.
+/// but not the bodies of other functions, except the short ones that a call can be replaced with. Equal keys therefore
+/// mean equal generated code.
 /// </summary>
 /// <remarks>
 /// Names are matched by text without resolving them. A local that shadows a declaration only adds a dependency, which
@@ -28,13 +29,15 @@ internal sealed class DeclarationFingerprints
     private readonly KeyBuilder _key = new();
 
     /// <param name="program">Every option outside the source text that changes generated code.</param>
+    /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
         Func<TextSpan, TextLocation> getLocation,
         Func<TextSpan, string?>? getPackage,
         VelaModuleIndex modules,
-        IEnumerable<string> program)
+        IEnumerable<string> program,
+        Func<FunctionDeclarationSyntax, bool> isExpandable)
     {
         _source = source;
         _getLocation = getLocation;
@@ -75,7 +78,16 @@ internal sealed class DeclarationFingerprints
             // Modules may repeat a name, so a name stands for all of its declarations.
             _key.Append(own[name]);
             _key.Append(FileOf(syntax.Span));
-            foreach (var span in InterfaceOf(syntax))
+            var isWritten = syntax is FunctionDeclarationSyntax function && isExpandable(function);
+            if (isWritten)
+            {
+                // Its failures report where they happen, so the code also changes when the function moves.
+                var location = _getLocation(new TextSpan(StartOf(syntax), 0));
+                _key.Append(location.Line);
+                _key.Append(location.Column);
+            }
+
+            foreach (var span in isWritten ? [TextSpan.FromBounds(StartOf(syntax), syntax.Span.End)] : InterfaceOf(syntax))
             {
                 var text = _source.Text.AsSpan(span.Start, span.Length);
                 _key.Append(text);

@@ -91,6 +91,9 @@ internal sealed partial class CSharpEmitter
     private static WideIndex? WideOf(ExpressionResult value) => value.Wide
         ?? (value.Type.IsSameAs(VelaType.Int) && PureOf(value) is { } pure ? new WideIndex($"(long){pure.Code}", RangeOf(value), null) : null);
 
+    private static WholeValue? WholeOf(ExpressionResult value) => value.Whole
+        ?? (value.Type.IsSameAs(VelaType.Int) && PureOf(value) is { Checks: 0, Steps.Count: 0, Kept.Count: 0 } pure ? WholeValue.Of(pure.Code, RangeOf(value)) : null);
+
     private string NextValueName() => "__velaValue" + _valueIdentifier++.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Emits an operation between two operands of the same type.</summary>
@@ -170,17 +173,24 @@ internal sealed partial class CSharpEmitter
         return new PureValue(code) { Kept = [kept] };
     }
 
-    private static ExpressionResult EmitWholeArithmetic(TokenKind operation, string symbol, string method, VelaType type, ExpressionResult left, ExpressionResult right, string location)
+    private ExpressionResult EmitWholeArithmetic(TokenKind operation, string symbol, string method, VelaType type, ExpressionResult left, ExpressionResult right, string location)
     {
         var range = ValueRange.Apply(operation, RangeOf(left), RangeOf(right));
         var full = FullRange(type);
+        var whole = type.IsSameAs(VelaType.Int) && WholeOf(left) is { } leftWhole && WholeOf(right) is { } rightWhole
+            ? WholeValue.Combine(operation, symbol, leftWhole, rightWhole, NextValueName)
+            : null;
+        string OneTest(string checkedCode) => whole.Verified($"VelaReplay.Failure({checkedCode}, {location})", NextValueName);
         if (range is { } exact && exact.IsInside(full))
         {
-            var plain = $"({left.Code} {symbol} {right.Code})";
-            return new ExpressionResult(type, plain)
+            var isChecked = left.IsChecked || right.IsChecked;
+            var checkedCode = isChecked ? $"({left.CheckedCode} {symbol} {right.CheckedCode})" : null!;
+            return new ExpressionResult(type, null!)
             {
-                CheckedCode = left.IsChecked || right.IsChecked ? $"({left.CheckedCode} {symbol} {right.CheckedCode})" : plain,
+                Build = () => whole is { IsWorthwhile: true } ? OneTest(checkedCode) : $"({left.Code} {symbol} {right.Code})",
+                CheckedCode = checkedCode,
                 Range = exact,
+                Whole = whole,
                 Pure = PureOf(left) is { } leftValue && PureOf(right) is { } rightValue
                     ? PureValue.Combine($"({leftValue.Code} {symbol} {rightValue.Code})", leftValue, rightValue)
                     : null,
@@ -193,17 +203,20 @@ internal sealed partial class CSharpEmitter
         // A sum of a number that is not negative overflows when it is smaller than the other number.
         var isOrdered = RangeOf(right).Min >= 0;
         var canSwap = operation == TokenKind.Plus && RangeOf(left).Min >= 0 && PureOf(left) is not null && PureOf(right) is not null;
-        var code = operation switch
+        var repeated = $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})";
+        string Separate() => operation switch
         {
             TokenKind.Plus when isOrdered => $"VelaNumeric.Increase({left.Code}, {right.Code}, {location})",
             TokenKind.Plus when canSwap => $"VelaNumeric.Increase({right.Code}, {left.Code}, {location})",
             TokenKind.Minus when isOrdered => $"VelaNumeric.Decrease({left.Code}, {right.Code}, {location})",
             _ => $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})"
         };
-        return new ExpressionResult(type, code)
+        return new ExpressionResult(type, null!)
         {
-            CheckedCode = $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})",
+            Build = () => whole is { IsWorthwhile: true } ? OneTest(repeated) : Separate(),
+            CheckedCode = repeated,
             Range = range?.Intersect(full),
+            Whole = whole,
             Wide = CombineWide(operation, symbol, type, left, right)
         };
     }
@@ -500,18 +513,36 @@ internal sealed partial class CSharpEmitter
         };
     }
 
-    /// <summary>Returns the values of a bitwise and. Neither the sign nor the size of a mask without sign can grow.</summary>
-    private static ValueRange? MaskRange(ExpressionResult left, ExpressionResult right)
-    {
-        var first = RangeOf(left);
-        var second = RangeOf(right);
-        return (first.Min >= 0, second.Min >= 0) switch
+    /// <summary>Creates an operation on the bits of whole numbers, which cannot fail.</summary>
+    private ExpressionResult BitOperation(string symbol, VelaType type, ExpressionResult left, ExpressionResult right, ValueRange? range) =>
+        new(type, $"({left.Code} {symbol} {right.Code})", IsConstant: left.IsConstant && right.IsConstant)
         {
-            (true, true) => new ValueRange(0, Math.Min(first.Max, second.Max)),
-            (true, false) => new ValueRange(0, first.Max),
-            (false, true) => new ValueRange(0, second.Max),
-            _ => null
+            CheckedCode = left.IsChecked || right.IsChecked ? $"({left.CheckedCode} {symbol} {right.CheckedCode})" : null!,
+            Range = _optimize && HasRange(type) ? range : null,
+            Pure = _optimize && PureOf(left) is { } first && PureOf(right) is { } second && PureValue.CanRunTogether(first, second)
+                ? PureValue.Combine($"({first.Code} {symbol} {second.Code})", first, second)
+                : null
         };
+
+    /// <summary>Returns the values of an operation on bits, or null when nothing is known about them.</summary>
+    private static ValueRange? BitRange(TokenKind operation, ValueRange left, ValueRange right)
+    {
+        if (operation == TokenKind.Ampersand)
+        {
+            // Neither the sign nor the size of a mask without sign can grow.
+            return (left.Min >= 0, right.Min >= 0) switch
+            {
+                (true, true) => new ValueRange(0, Math.Min(left.Max, right.Max)),
+                (true, false) => new ValueRange(0, left.Max),
+                (false, true) => new ValueRange(0, right.Max),
+                _ => null
+            };
+        }
+
+        // The result uses no bit above the highest one of the operands.
+        return left.Min >= 0 && right.Min >= 0
+            ? new ValueRange(0, long.MaxValue >> (System.Numerics.BitOperations.LeadingZeroCount((ulong)(left.Max | right.Max)) - 1))
+            : null;
     }
 
     /// <summary>Returns code for an index that cannot fail, whose value is exact or larger than any collection.</summary>
@@ -535,7 +566,11 @@ internal sealed partial class CSharpEmitter
         IndexExpressionSyntax index => IsPlainArithmetic(index.Receiver) && IsPlainArithmetic(index.Index),
         ParenthesizedExpressionSyntax group => IsPlainArithmetic(group.Expression),
         UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation => IsPlainArithmetic(negation.Operand),
-        BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent } binary =>
+        BinaryExpressionSyntax
+        {
+            OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
+                or TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret or TokenKind.LessLess or TokenKind.GreaterGreater
+        } binary =>
             IsPlainArithmetic(binary.Left) && IsPlainArithmetic(binary.Right),
         CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call) && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression)),
         _ => false
@@ -543,12 +578,17 @@ internal sealed partial class CSharpEmitter
 
     private bool IsPlainFunction(CallExpressionSyntax call) => call.Callee switch
     {
-        NameExpressionSyntax name => TryGetNumericType(name.Identifier.Text, out _),
-        MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax alias } member => _coreModuleAliases.TryGetValue(alias.Identifier.Text, out var module)
-            && module == "vela.core.math"
-            && (member.Member.Text is "sqrt" or "abs" or "min" or "max" || (call.Arguments.Count == 1 && member.Member.Text is "round" or "round_even" or "floor" or "ceil" or "truncate")),
-        _ => false
+        NameExpressionSyntax name when TryGetNumericType(name.Identifier.Text, out _) => true,
+        _ when CalledFunction(call) is { } function => IsExpandable(function),
+        _ => IsMathFunction(call)
     };
+
+    private bool IsMathFunction(CallExpressionSyntax call) =>
+        call.Callee is MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax alias } member
+        && CalledFunction(call) is null
+        && _coreModuleAliases.TryGetValue(alias.Identifier.Text, out var module)
+        && module == "vela.core.math"
+        && (member.Member.Text is "sqrt" or "abs" or "min" or "max" || (call.Arguments.Count == 1 && member.Member.Text is "round" or "round_even" or "floor" or "ceil" or "truncate"));
 
     /// <summary>Declares a variable whose value the group verifies later. Returns false when the value cannot wait.</summary>
     private bool TryJoinGroup(string name, VelaType type, ExpressionResult value, SyntaxNode source)

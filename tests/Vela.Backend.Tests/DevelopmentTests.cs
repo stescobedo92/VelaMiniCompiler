@@ -36,7 +36,7 @@ public sealed class DevelopmentTests
         var options = new VelaCompileOptions { SyntaxCache = cache };
         VelaSourceDocument[] inputs =
         [
-            Unit("f.vela", "fn f() -> Int { return 1; }"),
+            Unit("f.vela", "fn f() -> Int { let value = 1; return value; }"),
             Unit("g.vela", "fn g() -> Int { return f(); }"),
             Unit("unrelated.vela", "fn unrelated() -> Int { return 8; }"),
             Unit("main.vela", "fn main() -> Int { return g(); }")
@@ -44,9 +44,9 @@ public sealed class DevelopmentTests
         Assert.False(VelaCompiler.Compile(inputs, options: options).HasErrors);
 
         // A new body leaves every caller as it was. A new signature affects the function that names it, but not main.
-        inputs[0] = Unit("f.vela", "fn f() -> Int { return 2; }");
+        inputs[0] = Unit("f.vela", "fn f() -> Int { let value = 2; return value; }");
         AssertReused(3);
-        inputs[0] = Unit("f.vela", "fn f(extra: Int = 1) -> Int { return extra; }");
+        inputs[0] = Unit("f.vela", "fn f(extra: Int = 1) -> Int { let value = extra; return value; }");
         AssertReused(2);
         inputs[0] = Unit("f.vela", "fn z() -> Int { return 2; }");
         Assert.True(VelaCompiler.Compile(inputs, options: options).HasErrors);

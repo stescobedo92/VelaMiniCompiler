@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -455,5 +456,136 @@ public sealed class OptimizerTests
 
         Assert.Equal(isVerifiedLater, GeneratedProgram.Generate(source, optimize: true).Contains("VelaElements.Read(", StringComparison.Ordinal));
         _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData("(a + b) * (a + b + 1) / 2 + a", "int.MaxValue")]
+    [InlineData("(a + 7) * (b + 3) % 1000", "int.MaxValue")]
+    [InlineData("a * b - a * 3 + b * b", "uint.MaxValue")]
+    [InlineData("((c * a) + b) * (c - a)", "uint.MaxValue")]
+    [InlineData("(c * 31 + a) / 7 - b * c", "uint.MaxValue")]
+    [InlineData("c * 31 + b", null)]
+    [InlineData("(a * b) / (c * b + 1) + a * a", null)]
+    [InlineData("((a & 4095) | b) * ((a ^ b) + 1) + a", "int.MaxValue")]
+    public void OneTestFindsTheOverflowOfAnyOperation(string expression, string? test)
+    {
+        var source = $$"""
+            fn work(first: Int, second: Int, c: Int) -> Int {
+                var result = 0;
+                for a in first..first + 2 {
+                    if a >= 0 && second >= 0 {
+                        let b = second;
+                        result = {{expression}};
+                    }
+                }
+                return result;
+            }
+
+            fn main() -> Void {
+                for a in [0, 1, 5, 46340, 65535, 65536, 1000000000, 2147483640] {
+                    for b in [0, 1, 3, 32767, 46341, 65536, 2147483647] {
+                        for c in [0, 1, -1, 7, -46341, 65536, 2147483647, -2147483647, -1 - 2147483647] {
+                            try { print(work(a, b, c)); } catch VelaRuntimeException error { print(error.message); }
+                        }
+                    }
+                }
+            }
+            """;
+
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Equal(test == "int.MaxValue", generated.Contains(") <= int.MaxValue ?", StringComparison.Ordinal));
+        Assert.Equal(test == "uint.MaxValue", generated.Contains(") <= uint.MaxValue ?", StringComparison.Ordinal));
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Contains("overflow", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("cell(i, j)", true)]
+    [InlineData("cell(j, 3) + cell(i, i)", true)]
+    [InlineData("cell(i + 1, j + 2)", true)]
+    [InlineData("cell(i, j - i)", false)]
+    [InlineData("twice(i, j)", true)]
+    [InlineData("cell(j, count(box))", false)]
+    [InlineData("cell(box.size, j)", false)]
+    [InlineData("cell(b: i, a: j)", false)]
+    [InlineData("even(j)", false)]
+    public void ACallToAShortFunctionBecomesItsExpression(string call, bool isExpanded)
+    {
+        var source = $$"""
+            class Box() { var size: Int = 0; }
+
+            fn cell(a: Int, b: Int) -> Double {
+                return 1.0 / Double((a + b) * (a + b + 1) / 2 + a + 1);
+            }
+
+            fn twice(a: Int, b: Int) -> Double { return cell(a, b) + cell(b, a) * 0.5; }
+
+            fn even(n: Int) -> Double { return if n <= 0 { 1.0 } else { odd(n - 1) }; }
+
+            fn odd(n: Int) -> Double { return if n <= 0 { 0.0 } else { even(n - 1) }; }
+
+            fn count(box: Box) -> Int {
+                box.size += 1;
+                print($"count {box.size}");
+                return box.size;
+            }
+
+            fn work(from: Int, to: Int, box: Box) -> Double {
+                var sum = 0.25;
+                for i in from..to {
+                    for j in 0..3 { sum = sum * 0.5 + {{call}}; }
+                }
+                return sum;
+            }
+
+            fn main() -> Void {
+                let box = Box();
+                for from in [0, 3, -1, -4, 46340, 65535, 2147483640] {
+                    try { print(work(from, from + 3, box)); } catch VelaRuntimeException error { print(error.message); }
+                }
+            }
+            """;
+
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        var start = generated.IndexOf(" work(int from", StringComparison.Ordinal);
+        var body = generated[start..generated.IndexOf(" main(", start, StringComparison.Ordinal)];
+        Assert.Equal(!isExpanded, body.Contains(call[..(call.IndexOf('(', StringComparison.Ordinal) + 1)], StringComparison.Ordinal));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AShortFunctionReportsItsOwnErrorsOnce()
+    {
+        const string source = """
+            fn broken(a: Int) -> Int { return a + missing; }
+            fn never(a: Int) -> Int { return a + 1 / 0; }
+            fn main() -> Void {
+                for i in 0..3 { print(broken(i) + broken(i) + never(i) + never(3)); }
+            }
+            """;
+
+        var diagnostics = VelaCompiler.Compile(new SourceText(source, "program.vela")).Diagnostics;
+        Assert.Single(diagnostics, static diagnostic => diagnostic.Code == "VEL3001");
+        Assert.Single(diagnostics, static diagnostic => diagnostic.Code == "VELW004");
+    }
+
+    [Fact]
+    public void AModuleCanHaveAFunctionWithTheNameOfAMathFunction()
+    {
+        VelaSourceDocument[] program =
+        [
+            new(new SourceText("module app.shapes;\nfn min(a: Double, b: Double) -> Double { return a - b; }", "src/shapes.vela")),
+            new(new SourceText("""
+                include app.shapes as shapes;
+                fn work(a: Array<Double>, b: Array<Double>) -> Void {
+                    for i in 0..a.length { a[i] = shapes.min(a[i], b[i]); }
+                }
+                fn main() -> Void { work(Array<Double>(40), Array<Double>(40)); }
+                """, "src/main.vela"))
+        ];
+
+        var compilation = VelaCompiler.Compile(program);
+        Assert.False(compilation.HasErrors, string.Join('\n', compilation.Diagnostics));
+        Assert.DoesNotContain(".Min(", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 }

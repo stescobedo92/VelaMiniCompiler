@@ -22,7 +22,8 @@ internal sealed partial class CSharpEmitter
         Intermediate.IsRecording = false;
         cache.BeginEmission();
         _fingerprints = new DeclarationFingerprints(root, _source, _getLocation, _getPackage, _modules,
-            _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked"));
+            _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked"),
+            IsExpandable);
     }
 
     /// <summary>

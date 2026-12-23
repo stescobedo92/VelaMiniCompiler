@@ -162,7 +162,13 @@ internal sealed partial class CSharpEmitter
         var description = $"function '{syntax.Identifier.Text}'";
         ReportAttributeUse(syntax.Attributes ?? [], call.Callee.Span, description);
         var typeArguments = BindTypeArguments(call, syntax.GenericParameters, description);
-        var arguments = EmitArguments(call, new CallTarget(description, syntax.Parameters, function.GenericNames, syntax.GenericParameters), typeArguments, scope);
+        var values = CanExpand(call, syntax) ? new ExpressionResult[syntax.Parameters.Count] : null;
+        var arguments = EmitArguments(call, new CallTarget(description, syntax.Parameters, function.GenericNames, syntax.GenericParameters), typeArguments, scope, values);
+        if (values is not null && Expand(syntax, values, scope) is { } expanded)
+        {
+            return expanded;
+        }
+
         var qualifier = CurrentOwner is null ? string.Empty : "Program.";
         var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(_modules.FunctionKey(syntax.Identifier));
         return new ExpressionResult(
@@ -291,7 +297,9 @@ internal sealed partial class CSharpEmitter
     /// Emits the arguments of a call in the order of the source, and then the default values of the parameters that the call
     /// leaves out. <paramref name="typeArguments"/> starts with the known type arguments and ends with all of them.
     /// </summary>
-    private string EmitArguments(CallExpressionSyntax call, CallTarget target, Dictionary<string, VelaType> typeArguments, Scope scope)
+    /// <param name="values">Receives the value of each parameter, when the caller wants more than their code.</param>
+    private string EmitArguments(
+        CallExpressionSyntax call, CallTarget target, Dictionary<string, VelaType> typeArguments, Scope scope, ExpressionResult[]? values = null)
     {
         var parameters = target.Parameters;
         var types = new VelaType[parameters.Count];
@@ -362,7 +370,17 @@ internal sealed partial class CSharpEmitter
         {
             var type = types[index].Substitute(typeArguments);
             var argument = bound[index]!;
-            codes[index] = ConvertCode(type, argument.Value, argument.Source);
+            if (values is null)
+            {
+                codes[index] = ConvertCode(type, argument.Value, argument.Source);
+            }
+            else
+            {
+                EnsureAssignable(type, argument.Value.Type, argument.Source.Span);
+                values[index] = Coerce(type, argument.Value, argument.Source);
+                codes[index] = values[index].Code;
+            }
+
             if (argument.Kept is not null)
             {
                 codes[index] = $"VelaCalls.Keep<{CSharpType(type)}>({codes[index]}, out var {argument.Kept})";

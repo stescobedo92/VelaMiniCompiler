@@ -68,18 +68,7 @@ internal sealed partial class CSharpEmitter
     private bool IsShort(FunctionDeclarationSyntax function)
     {
         if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
-            || function.Body.Statements is not [var statement])
-        {
-            return false;
-        }
-
-        ExpressionSyntax? result = statement switch
-        {
-            ReturnStatementSyntax { Expression: { } value } => value,
-            ExpressionStatementSyntax { Expression: not AssignmentExpressionSyntax and var value } => value,
-            _ => null
-        };
-        if (result is null)
+            || OnlyResult(function) is not { } result)
         {
             return false;
         }
@@ -96,6 +85,14 @@ internal sealed partial class CSharpEmitter
 
         return true;
     }
+
+    /// <summary>Returns the expression of a function that does nothing but return it, or null for any other function.</summary>
+    private static ExpressionSyntax? OnlyResult(FunctionDeclarationSyntax function) => function.Body.Statements switch
+    {
+        [ReturnStatementSyntax { Expression: { } value }] => value,
+        [ExpressionStatementSyntax { Expression: not AssignmentExpressionSyntax and var value }] => value,
+        _ => null
+    };
 
     /// <summary>Replaces the function written since <paramref name="start"/> with its copies.</summary>
     private void WriteUnrolled(int start, string name, int levels)
