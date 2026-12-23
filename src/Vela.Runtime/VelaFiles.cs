@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.IO.Enumeration;
 using System.Security.Cryptography;
 
@@ -105,20 +106,23 @@ public static partial class VelaIo
 
     /// <summary>
     /// Renames a file over another one. Windows refuses while a program has the old file open, which an antivirus or a
-    /// reader does for a moment, so this tries again for a quarter of a second.
+    /// reader does for a moment, so this tries again for one second. The waits are short, because a file that somebody
+    /// reads all the time is free only between two readings.
     /// </summary>
     private static void Replace(string source, string target)
     {
-        for (var wait = 1; ; wait *= 2)
+        var start = Stopwatch.GetTimestamp();
+        while (true)
         {
             try
             {
                 File.Move(source, target, overwrite: true);
                 return;
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException && OperatingSystem.IsWindows() && wait <= 128)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && OperatingSystem.IsWindows()
+                && Stopwatch.GetElapsedTime(start) < TimeSpan.FromSeconds(1))
             {
-                Thread.Sleep(wait);
+                Thread.Sleep(1);
             }
         }
     }

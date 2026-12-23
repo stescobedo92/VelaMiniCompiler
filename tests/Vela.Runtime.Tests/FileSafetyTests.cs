@@ -180,19 +180,49 @@ public sealed class FileSafetyTests : IDisposable
                 {
                     // For an instant of the rename, Windows does not open the file.
                 }
+
+                if (OperatingSystem.IsWindows())
+                {
+                    // Windows cannot replace a file that somebody always has open.
+                    Thread.Sleep(1);
+                }
             }
 
             return reads;
         });
 
-        for (var write = 0; write < 100; write++)
+        try
         {
-            VelaIo.WriteTextAtomic(path, new string((char)('0' + (write % 10)), 50_000), Line);
+            for (var write = 0; write < 100; write++)
+            {
+                VelaIo.WriteTextAtomic(path, new string((char)('0' + (write % 10)), 50_000), Line);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
         }
 
-        await stop.CancelAsync();
         Assert.True(await reader > 0);
         Assert.Equal([path], Directory.GetFileSystemEntries(_folder));
+    }
+
+    [Fact]
+    public async Task AWriteWaitsForAReaderThatHasTheFileOpen()
+    {
+        var path = Path.Combine(_folder, "state.txt");
+        File.WriteAllText(path, "old");
+        var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(400);
+            await reader.DisposeAsync();
+        });
+
+        VelaIo.WriteTextAtomic(path, "new", Line);
+
+        await release;
+        Assert.Equal("new", File.ReadAllText(path));
     }
 
     [Fact]
