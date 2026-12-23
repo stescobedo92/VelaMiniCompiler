@@ -138,6 +138,17 @@ jobs:
           echo '{"type":"module"}' > "$out/package.json"
           node "$out/vela-main.js" | grep -Fx Vela
 
+      - name: Use a web application in Chromium, Firefox and WebKit
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          dotnet src/Vela.Cli/bin/Release/net10.0/vela.dll build examples/packages/tasks-app --target web --output "$out/site"
+          npm install --prefix "$out/tools" --no-save --ignore-scripts playwright@1.66.1
+          "$out/tools/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
+          PLAYWRIGHT_ROOT="$out/tools" node eng/tests/app-browsers.mjs "$out/site"
+
       - name: Publish a native Tasks API and exercise Swagger and SQLite
         if: runner.os == 'Linux'
         shell: pwsh

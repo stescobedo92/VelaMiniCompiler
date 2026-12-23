@@ -1848,7 +1848,7 @@ internal sealed class VelaConsoleRenderer
         var builder = new System.Text.StringBuilder();
         for (var index = 0; index < source.Length;)
         {
-            if (source[index] == '/' && index + 1 < source.Length && source[index + 1] == '/')
+            if (source[index] == '#' || (source[index] == '/' && index + 1 < source.Length && source[index + 1] == '/'))
             {
                 builder.Append("[green]").Append(Markup.Escape(source[index..])).Append("[/]");
                 break;

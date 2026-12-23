@@ -42,7 +42,7 @@ The tests cover specific cases listed in the [production report](./produccion). 
 | 1.0 · Stability | ✅ [Language contracts and compatible upgrades on Windows x64 and Linux x64](./next#ffi), the [complete grammar](../language/grammar) and the [memory model](../language/specification#memory) | 🟡 Check native upgrades on other targets. |
 | 1.1 · Interoperability | ✅ [Reusable callbacks with context and nested record returns in the portable ABI](./next#ffi), with [records in callbacks and calls from several threads](../examples/native-targets#callback-records) after 0.7.0 | ℹ️ Portable records contain numbers, `Bool` and other records. Text and lists use `public ffi fn`. |
 | 1.2 · Language | ✅ [Typed YAML for generic records, maps, lists, arrays and options](./next#yaml), with [several documents, aliases and standard tags](../examples/data-formats#yaml-documents) after 0.7.0 | ℹ️ Tags of other types and complex keys are rejected. |
-| 1.3 · Targets | ✅ [Compressed browser sites, native adapters and target-specific NuGet locks](./next#targets) | 🟡 Verify each OS, browser, UI and third-party package separately. |
+| 1.3 · Targets | ✅ [Compressed browser sites, native adapters and target-specific NuGet locks](./next#targets) and [applications in Chromium, Firefox and WebKit, and on the Windows and Linux desktop](../guides/apps#limits) | 🟡 Check macOS, ARM64 phones, iPhones and each third-party package. |
 | 2.0 · Systems | ✅ [LLVM application bitcode, portable record transfers, stream and aggregate loans](./next#loans) | 🟡 Standalone LLVM remains a subset. Loan checking is opt-in. |
 
 ## Follow development {#donde-seguir-los-cambios}

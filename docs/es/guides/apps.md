@@ -205,7 +205,8 @@ El resultado es una carpeta con el programa, sus bibliotecas y los archivos incl
 - iOS no está disponible. Apple exige macOS y Xcode para compilar y firmar una aplicación. Un iPhone puede instalar la versión web desde el menú Compartir de Safari.
 - El módulo cubre formularios, listas y páginas. No tiene lienzo, animaciones, notificaciones, cámara ni ubicación.
 - Las pruebas de Android se ejecutan en emuladores x86-64. La biblioteca ARM64 se compila, pero no se ha ejecutado en un teléfono.
-- La versión de escritorio se probó en Windows.
+- La versión de escritorio se probó en Windows y en Linux con X11. No se probó en macOS.
+- La versión web se probó en Chromium, Firefox y WebKit, el motor de Safari. No se probó en un iPhone.
 - Una aplicación no puede enlazar bibliotecas nativas de Vela. La versión web tampoco tiene los módulos de servidor, bases de datos ni gRPC.
 
 ## Tamaño del ejemplo {#size}
@@ -217,3 +218,4 @@ Estos son los resultados de `tasks-app`, con almacenamiento, JSON y peticiones a
 | Web | 2,6 MB de descarga |
 | Android | 2,6 MB con los dos procesadores |
 | Escritorio en Windows, nativo | 41 MB en disco, sin instalar .NET aparte |
+| Escritorio en Linux, nativo | 37 MB en disco, sin instalar .NET aparte |

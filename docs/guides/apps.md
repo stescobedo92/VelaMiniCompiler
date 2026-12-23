@@ -205,7 +205,8 @@ The result is one folder with the program, its libraries and the assets. The fir
 - iOS is not available. Apple requires macOS and Xcode to build and sign an application. An iPhone can install the web version from the Share menu of Safari.
 - The module covers forms, lists and pages. It has no canvas, animations, notifications, camera or location.
 - Android builds run on x86-64 emulators in our tests. The ARM64 library is built but was not run on a phone.
-- The desktop version was tested on Windows.
+- The desktop version was tested on Windows and on Linux with X11. It was not tested on macOS.
+- The web version was tested in Chromium, Firefox and WebKit, the engine of Safari. It was not tested on an iPhone.
 - An application cannot link native Vela libraries. The web version also has no server, database or gRPC modules.
 
 ## Size of the example {#size}
@@ -217,3 +218,4 @@ These are the results of `tasks-app`, with storage, JSON and requests to a serve
 | Web | 2.6 MB to download |
 | Android | 2.6 MB with both processors |
 | Desktop on Windows, native | 41 MB on disk, without a separate .NET |
+| Desktop on Linux, native | 37 MB on disk, without a separate .NET |
