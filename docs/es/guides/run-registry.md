@@ -119,6 +119,18 @@ La copia es coherente aunque el servidor esté en uso y la siguiente solo agrega
 
 Para restaurarla, detén el servidor, coloca la copia en un directorio de datos vacío y vuelve a iniciarlo. Al arrancar firma el estado restaurado y los clientes lo aceptan.
 
+### Actualizar el servidor {#upgrade}
+
+::: warning Haz una copia antes de cada actualización
+Una versión nueva puede cambiar la base de datos al arrancar. Después, una versión anterior se niega a abrirla con el mensaje `The registry database was written by a newer version of vela-registry.` La copia es la única forma de volver atrás.
+:::
+
+1. Haz una copia y comprueba que el comando termina sin errores.
+2. Detén el servidor e inicia la versión nueva con el mismo directorio de datos.
+3. Ejecuta `healthcheck` y restaura un paquete desde un proyecto.
+
+Para volver atrás, detén el servidor y restaura la copia con la versión anterior. Se pierde todo lo que se publicó después de la copia, así que comprueba pronto la actualización.
+
 ### Renovar la raíz {#renew}
 
 Una raíz dura un año. El servidor avisa en su registro de eventos 60 días antes de que caduque. En el equipo que tiene la clave sin conexión ejecuta lo siguiente.

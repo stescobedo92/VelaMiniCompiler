@@ -151,6 +151,21 @@ signing keys: keep those separately.
 To restore, stop the server, put the copy in an empty data directory and start it
 again. It signs the restored state when it starts, and clients accept it.
 
+### Upgrade the server {#upgrade}
+
+::: warning Back up before each upgrade
+A new version can change the database when it starts. An older version then
+refuses to open it, with the message `The registry database was written by a newer
+version of vela-registry.` The backup is the only way back.
+:::
+
+1. Make a backup and check that the command ends without an error.
+2. Stop the server and start the new version with the same data directory.
+3. Run `healthcheck` and restore a package from a project.
+
+To go back, stop the server and restore the backup with the old version. Everything
+published after the backup is lost, so check the upgrade soon.
+
 ### Renew the root {#renew}
 
 A root lasts one year. The server warns in its log 60 days before it expires.
