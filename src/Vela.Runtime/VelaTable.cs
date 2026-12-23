@@ -94,6 +94,7 @@ public sealed record VelaTable(string Name, VelaColumn[] Columns)
         "FLOAT" or "FLOAT4" => "REAL",
         "FLOAT8" or "DOUBLE" => "DOUBLE PRECISION",
         "VARCHAR" or "CHARACTER VARYING" => "TEXT",
+        "TIMESTAMP WITH TIME ZONE" => "TIMESTAMPTZ",
         var value => value
     };
 
