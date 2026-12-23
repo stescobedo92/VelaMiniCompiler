@@ -204,10 +204,9 @@ internal sealed partial class CSharpEmitter
 
     private void EmitVariable(string name, TypeSyntax? declaredTypeSyntax, ExpressionSyntax initializer, bool mutable, Scope scope, TextSpan span)
     {
-        var initializerResult = EmitExpression(initializer, scope);
-        var declaredType = declaredTypeSyntax is null
-            ? initializerResult.Type
-            : ResolveType(declaredTypeSyntax, CurrentGenericNames, declaredTypeSyntax.Span);
+        var annotation = declaredTypeSyntax is null ? null : ResolveWrittenType(declaredTypeSyntax, declaredTypeSyntax.Span);
+        var initializerResult = EmitExpression(initializer, scope, annotation);
+        var declaredType = annotation ?? (RequireValue(initializerResult, initializer) ? initializerResult.Type : VelaType.Unknown);
         EnsureAssignable(declaredType, initializerResult.Type, initializer.Span);
         var variable = AddVariable(scope, name, new VariableSymbol(declaredType, mutable), span);
         _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {CoerceCode(declaredType, initializerResult, initializer)};");
@@ -306,7 +305,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        var expression = EmitExpression(statement.Expression, scope);
+        var expression = EmitExpression(statement.Expression, scope, returnType);
         if (returnType.IsSameAs(VelaType.Unit))
         {
             Report("VEL3020", statement.Expression.Span, "A Void function cannot return a value.", "Remove the expression and use 'return;'.");
@@ -315,8 +314,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        EnsureAssignable(returnType, expression.Type, statement.Expression.Span);
-        _writer.WriteLine($"return {CoerceCode(returnType, expression, statement.Expression)};");
+        _writer.WriteLine($"return {ConvertCode(returnType, expression, statement.Expression)};");
     }
 
     private void EmitAssert(AssertStatementSyntax assertion, Scope scope)
@@ -354,7 +352,7 @@ internal sealed partial class CSharpEmitter
         var caughtBaseException = false;
         foreach (var catchClause in protectedStatement.Catches)
         {
-            var exceptionType = ResolveType(catchClause.ExceptionType, CurrentGenericNames, catchClause.ExceptionType.Span);
+            var exceptionType = ResolveWrittenType(catchClause.ExceptionType, catchClause.ExceptionType.Span);
             if (!RuntimeExceptionRanks.TryGetValue(exceptionType.Name, out var rank))
             {
                 Report("VEL3018", catchClause.ExceptionType.Span, $"Type '{exceptionType}' cannot be used in a Vela catch clause.", "Catch one of the documented Vela runtime exception types.");
@@ -462,14 +460,13 @@ internal sealed partial class CSharpEmitter
                 member.Member);
         }
 
-        Report("VEL3017", callee.Span, "A deferred call must have a named function or member target.", "Call a function directly or defer an instance/core-module method call.");
-        return callee;
+        return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, callee.Span, CreateDeferSnapshot(EmitExpression(callee, scope), snapshotScope)));
     }
 
     private string CreateDeferSnapshot(ExpressionResult value, Scope scope)
     {
         var name = "__velaDeferValue" + _deferSnapshotIdentifier++.ToString(CultureInfo.InvariantCulture);
-        _writer.WriteLine($"var {name} = {value.Code};");
+        _writer.WriteLine($"{(IsUntyped(value.Type) ? "object" : "var")} {name} = {value.Code};");
         AddVariable(scope, name, new VariableSymbol(value.Type, false), default, BindingKind.Synthetic);
         return name;
     }
@@ -482,11 +479,11 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
-        var result = EmitExpression(expression, scope);
-        if (isTail && !returnType.IsSameAs(VelaType.Unit))
+        var returns = isTail && !returnType.IsSameAs(VelaType.Unit);
+        var result = EmitExpression(expression, scope, returns ? returnType : null);
+        if (returns)
         {
-            EnsureAssignable(returnType, result.Type, expression.Span);
-            _writer.WriteLine($"return {result.Code};");
+            _writer.WriteLine($"return {ConvertCode(returnType, result, expression)};");
             return true;
         }
 
@@ -1163,7 +1160,7 @@ internal sealed partial class CSharpEmitter
     /// variants become property patterns that bind the payload, and a verified-exhaustive match without a
     /// default gets an unreachable throwing arm to satisfy C#'s own exhaustiveness check.
     /// </summary>
-    private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope)
+    private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope, VelaType? expected)
     {
         var subject = EmitExpression(match.Subject, scope);
         var isOption = subject.Type.IsOptional;
@@ -1249,7 +1246,7 @@ internal sealed partial class CSharpEmitter
                     break;
             }
 
-            values.Add((EmitExpression(arm.Value, armScope), arm.Value));
+            values.Add((EmitExpression(arm.Value, armScope, expected), arm.Value));
         }
 
         _bindingScope = outerBindingScope;
@@ -1265,11 +1262,11 @@ internal sealed partial class CSharpEmitter
             Report("VEL3024", match.Span, $"Match over '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every variant/member or add a default arm.");
         }
 
-        var resultType = UnifyValueTypes(values);
+        var resultType = UnifyValueTypes(values, expected);
         var code = new StringBuilder("(").Append(subject.Code).Append(" switch { ");
         for (var index = 0; index < patterns.Count; index++)
         {
-            code.Append(patterns[index]).Append(" => ").Append(CoerceCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
+            code.Append(patterns[index]).Append(" => ").Append(BranchCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
         }
 
         if (!hasDefault)
@@ -1282,26 +1279,32 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Lowers an if expression to a C# conditional expression; else-if chains nest.</summary>
-    private ExpressionResult EmitIfExpression(MirValue instruction, Scope scope)
+    private ExpressionResult EmitIfExpression(MirValue instruction, Scope scope, VelaType? expected)
     {
         var conditional = (IfExpressionSyntax)instruction.Source;
         var condition = EmitExpression(instruction.Inputs[0], scope);
         EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
-        var whenTrue = EmitExpression(instruction.Inputs[1], scope);
-        var whenFalse = EmitExpression(instruction.Inputs[2], scope);
-        var type = UnifyValueTypes([(whenTrue, conditional.WhenTrue), (whenFalse, conditional.WhenFalse)]);
+        var whenTrue = EmitExpression(instruction.Inputs[1], scope, expected);
+        var whenFalse = EmitExpression(instruction.Inputs[2], scope, expected);
+        var type = UnifyValueTypes([(whenTrue, conditional.WhenTrue), (whenFalse, conditional.WhenFalse)], expected);
         return new ExpressionResult(
             type,
-            $"({condition.Code} ? {CoerceCode(type, whenTrue, conditional.WhenTrue)} : {CoerceCode(type, whenFalse, conditional.WhenFalse)})",
+            $"({condition.Code} ? {BranchCode(type, whenTrue, conditional.WhenTrue)} : {BranchCode(type, whenFalse, conditional.WhenFalse)})",
             IsConstant: condition.IsConstant && whenTrue.IsConstant && whenFalse.IsConstant);
     }
 
     /// <summary>
-    /// Picks the type every branch converts to: numeric branches widen to their common numeric type, nil
-    /// branches adopt the optional type of the others, and anything else must match the first branch.
+    /// Picks the type every branch converts to: the one that the place of the expression asks for when all of them do.
+    /// Otherwise numeric branches widen to their common numeric type, nil branches adopt the optional type of the
+    /// others, and anything else must match the first branch.
     /// </summary>
-    private VelaType UnifyValueTypes(IReadOnlyList<(ExpressionResult Value, ExpressionSyntax Syntax)> branches)
+    private VelaType UnifyValueTypes(IReadOnlyList<(ExpressionResult Value, ExpressionSyntax Syntax)> branches, VelaType? expected)
     {
+        if (expected is { IsUnknown: false } && branches.All(branch => !branch.Value.Type.IsSameAs(VelaType.Unit) && IsAssignable(expected, branch.Value.Type)))
+        {
+            return expected;
+        }
+
         var type = VelaType.Unknown;
         foreach (var (value, syntax) in branches)
         {
@@ -1311,7 +1314,7 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            if (value.Type.IsUnknown || value.Type.IsSameAs(VelaType.Nil))
+            if (value.Type.IsUnknown || IsUntyped(value.Type))
             {
                 continue;
             }
@@ -1329,7 +1332,15 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        return type;
+        // Without a type, every branch is 'nil' or '[]': the place of the expression decides.
+        return type.IsUnknown && branches.FirstOrDefault(static branch => IsUntyped(branch.Value.Type)).Value is { } untyped ? untyped.Type : type;
+    }
+
+    /// <summary>Converts a branch to the common type. C# needs a cast when the branches have different classes.</summary>
+    private string BranchCode(VelaType type, ExpressionResult value, ExpressionSyntax source)
+    {
+        var code = CoerceCode(type, value, source);
+        return type.IsUnknown || value.Type.IsUnknown || value.Type.IsNumeric || IsUntyped(value.Type) || type.IsSameAs(value.Type) ? code : $"({CSharpType(type)})({code})";
     }
 
     private static string[] GetMissingMatchPatterns(VelaType type, EnumSymbol? enumSymbol, HashSet<string> seen)

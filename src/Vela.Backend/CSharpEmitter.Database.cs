@@ -37,7 +37,7 @@ internal sealed partial class CSharpEmitter
         // SQL text names a table, and the record behind it is found by its @table attribute.
         _sharedUses++;
         var declarations = _records.Values.Select(r => r.Syntax);
-        var result = execute ? VelaType.Int : ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var result = execute ? VelaType.Int : ResolveWrittenType(call.TypeArguments[0], call.Span);
         var columns = execute ? [] : ScalarFields(result);
         if (!execute && columns.Length == 0)
         {

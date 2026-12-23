@@ -48,6 +48,9 @@ public sealed class VelaType
     public static readonly VelaType ServiceScope = new("ServiceScope");
     public static readonly VelaType Unit = new("Unit");
     public static readonly VelaType Nil = new("Nil");
+
+    /// <summary>The type of <c>[]</c> until its place says which list it is.</summary>
+    internal static readonly VelaType EmptyList = new("[]", displayName: "an empty list");
 #pragma warning restore CA1720
 
     /// <summary>Compatibility alias for Vela's default signed whole number type.</summary>

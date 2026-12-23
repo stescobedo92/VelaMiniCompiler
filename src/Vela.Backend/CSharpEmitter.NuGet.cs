@@ -46,7 +46,7 @@ internal sealed partial class CSharpEmitter
             return new(VelaType.Unknown, "default");
         }
 
-        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var type = ResolveWrittenType(call.TypeArguments[0], call.Span);
         var args = call.Arguments.Skip(2).Select(a => EmitExpression(a.Expression, scope)).ToArray();
         if (!Scalar(type) || args.Any(a => !Scalar(a.Type)))
         {

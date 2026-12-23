@@ -66,7 +66,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult ReportUnsupportedIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
     {
-        Report("VEL3009", index.Span, $"Type '{receiver.Type}' does not support indexing.", "Use Vector or HashMap indexing, or call a supported collection method.");
+        ReportMissingMember(receiver.Type, index.Span, $"Type '{receiver.Type}' does not support indexing.", "Use Vector or HashMap indexing, or call a supported collection method.");
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}[{indexValue.Code}]");
     }
     private ExpressionResult EmitCollectionMethodCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, Scope scope, ExpressionResult? knownReceiver = null)
@@ -77,7 +77,8 @@ internal sealed partial class CSharpEmitter
         }
 
         var receiver = knownReceiver ?? EmitExpression(member.Receiver, scope);
-        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+        var element = receiver.Type.TypeArguments.Count == 0 ? null : receiver.Type.TypeArguments[^1];
+        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope, element)).ToArray();
         return receiver.Type.Name switch
         {
             "List" when receiver.Type.TypeArguments.Count == 1 => EmitVectorMethod(call, receiver, member.Member, arguments),
@@ -483,7 +484,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult ReportUnsupportedCollectionMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
     {
-        Report("VEL3009", member.Span, $"Type '{receiver.Type}' does not contain method '{member.Text}'.", "Use a supported collection operation or correct the method name.");
+        ReportMissingMember(receiver.Type, member.Span, $"Type '{receiver.Type}' does not contain method '{member.Text}'.", "Use a supported collection operation or correct the method name.");
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}.{EscapeIdentifier(member.Text)}({string.Join(", ", arguments.Select(static argument => argument.Code))})");
     }
 
@@ -619,25 +620,44 @@ internal sealed partial class CSharpEmitter
         value = default;
         return false;
     }
-    private ExpressionResult EmitList(ListExpressionSyntax list, Scope scope)
+    private ExpressionResult EmitList(ListExpressionSyntax list, Scope scope, VelaType? expected)
     {
-        var elements = list.Elements.Select(element => EmitExpression(element, scope)).ToArray();
-        var elementType = elements.Length == 0 ? VelaType.Unknown : elements[0].Type;
-        foreach (var element in elements.Skip(1))
+        if (list.Elements.Count == 0)
         {
-            elementType = UnifyViews(elementType, element.Type);
-            EnsureAssignable(elementType, element.Type, list.Span);
+            return new ExpressionResult(VelaType.EmptyList, "null");
         }
 
-        if (elementType.IsUnknown)
-        {
-            Report("VEL3006", list.Span, "Cannot infer the type of an empty list.", "Add at least one element or use an explicitly typed variable.");
-        }
-
+        var expectedElement = expected is { Name: "List", TypeArguments: [var argument] } ? argument : null;
+        var elements = list.Elements.Select(element => EmitExpression(element, scope, expectedElement)).ToArray();
+        var elementType = expectedElement is not null && elements.All(element => IsAssignable(expectedElement, element.Type))
+            ? expectedElement
+            : InferElementType(list, elements);
         return new ExpressionResult(
             new VelaType("List", [elementType]),
-            $"new VelaVector<{CSharpType(elementType)}>(new {CSharpType(elementType)}[] {{ {string.Join(", ", elements.Select(static element => element.Code))} }})");
+            $"new VelaVector<{CSharpType(elementType)}>(new {CSharpType(elementType)}[] {{ {string.Join(", ", elements.Select((element, index) => CoerceCode(elementType, element, list.Elements[index])))} }})");
     }
+
+    /// <summary>Returns the type of the first element that has one. The other elements must convert to it.</summary>
+    private VelaType InferElementType(ListExpressionSyntax list, ExpressionResult[] elements)
+    {
+        var first = Array.FindIndex(elements, static element => !IsUntyped(element.Type));
+        if (first < 0 || elements[first].Type.IsSameAs(VelaType.Unit))
+        {
+            var unknown = Math.Max(first, 0);
+            _ = RequireValue(elements[unknown], list.Elements[unknown]);
+            return VelaType.Unknown;
+        }
+
+        var type = elements[first].Type;
+        for (var index = 0; index < elements.Length; index++)
+        {
+            type = UnifyViews(type, elements[index].Type);
+            EnsureAssignable(type, elements[index].Type, list.Elements[index].Span);
+        }
+
+        return type;
+    }
+
     private VelaType GetIterationElementType(VelaType collectionType, TextSpan span)
     {
         if (collectionType.Name == "Trie" && collectionType.TypeArguments.Count == 1)
@@ -661,6 +681,11 @@ internal sealed partial class CSharpEmitter
         {
             // A bit set iterates the indexes of its set bits in ascending order.
             return VelaType.Int;
+        }
+
+        if (collectionType.IsUnknown)
+        {
+            return VelaType.Unknown;
         }
 
         Report("VEL3006", span, $"Type '{collectionType}' cannot be iterated.", "Use Vector, HashSet, SortedSet, Queue, Stack, RingBuffer, Deque, LinkedList, PriorityQueue, HashMap, SortedMap, or BitSet in a for loop.");

@@ -102,7 +102,7 @@ internal sealed partial class CSharpEmitter
         return key is null ? null : _enums.GetValueOrDefault(key);
     }
 
-    private ExpressionResult EmitModuleMember(SyntaxToken name, string module)
+    private ExpressionResult EmitModuleMember(SyntaxToken name, string module, VelaType? expected)
     {
         if (_modules.ConstantKey(module, name) is { } key && _constants.TryGetValue(key, out var constant))
         {
@@ -113,7 +113,7 @@ internal sealed partial class CSharpEmitter
         var functionKey = VelaModuleIndex.Key(module, name.Text);
         if (name.Text != "main" && _functions.TryGetValue(functionKey, out var function))
         {
-            return EmitFunctionName(name, functionKey, function);
+            return EmitFunctionName(name, functionKey, function, expected);
         }
 
         Report("VEL3044", name.Span, $"Module '{module}' has no constant or function '{name.Text}'.", "Construct its types with parentheses.");
@@ -121,18 +121,18 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Emits the construction of the record, class, or struct with <paramref name="key"/>, or returns null for any other name.</summary>
-    private ExpressionResult? EmitConstruction(CallExpressionSyntax call, SyntaxToken name, string key, ExpressionResult[] arguments, VelaType[] explicitTypes)
+    private ExpressionResult? EmitConstruction(CallExpressionSyntax call, SyntaxToken name, string key, Scope scope)
     {
         if (_records.TryGetValue(key, out var record))
         {
             ReferenceType(name, key);
-            return EmitRecordConstruction(call, record, arguments, explicitTypes);
+            return EmitRecordConstruction(call, record, scope);
         }
 
         if (_objects.TryGetValue(key, out var symbol) && symbol.Syntax.Kind != ObjectDeclarationKind.Interface)
         {
             ReferenceType(name, key);
-            return EmitObjectConstruction(call, symbol, arguments, explicitTypes);
+            return EmitObjectConstruction(call, symbol, scope);
         }
 
         return null;

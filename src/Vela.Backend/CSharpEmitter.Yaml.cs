@@ -15,7 +15,7 @@ internal sealed partial class CSharpEmitter
         }
 
         const string api = "global::Vela.Yaml.VelaYaml";
-        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var type = ResolveWrittenType(call.TypeArguments[0], call.Span);
         var nodes = 0;
         var active = new HashSet<string>(StringComparer.Ordinal);
         var read = Reader(type, "__root", 0);
