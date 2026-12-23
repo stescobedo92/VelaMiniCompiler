@@ -39,7 +39,7 @@ public static class VelaCrypto
 }
 
 /// <summary>Provides ordinal, allocation-conscious text operations.</summary>
-public static class VelaTextOperations
+public static partial class VelaTextOperations
 {
     /// <summary>Gets the UTF-16 code-unit length of a text value.</summary>
     public static int Length(string value) => value.Length;
@@ -89,7 +89,7 @@ public static class VelaTextOperations
 }
 
 /// <summary>Provides direct numeric helpers without boxing.</summary>
-public static class VelaMath
+public static partial class VelaMath
 {
     public static int Abs(int value, string location) => value < 0 ? VelaNumeric.Negate(value, location) : value;
     public static uint Abs(uint value) => value;

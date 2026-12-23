@@ -247,6 +247,15 @@ internal sealed partial class CSharpEmitter
                     $"VelaMath.Abs({arguments[0].CheckedCode})",
                     () => $"VelaMath.Abs({arguments[0].Code})",
                     location);
+            case "round" or "round_even" or "floor" or "ceil" or "truncate":
+                // These functions keep infinity and NaN, so a later test still finds the failure of the operand.
+                var rounding = MathMethod(function);
+                return Verified(
+                    type,
+                    PureValue.From($"VelaMath.{rounding}({first.Code})", first, isVerifiable: first.IsVerifiable, mayBeMissing: first.MayBeMissing),
+                    $"VelaMath.{rounding}({arguments[0].CheckedCode})",
+                    () => $"VelaMath.{rounding}({arguments[0].Code})",
+                    location);
             case "min" or "max":
                 // The smaller of infinity and a number is the number, which hides the failure of the other operand.
                 var left = first.IsVerifiable ? first.AsStep(NextValueName(), CSharpType(type)) : first;
@@ -436,15 +445,16 @@ internal sealed partial class CSharpEmitter
         UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation => IsPlainArithmetic(negation.Operand),
         BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent } binary =>
             IsPlainArithmetic(binary.Left) && IsPlainArithmetic(binary.Right),
-        CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call.Callee) && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression)),
+        CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call) && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression)),
         _ => false
     };
 
-    private bool IsPlainFunction(ExpressionSyntax callee) => callee switch
+    private bool IsPlainFunction(CallExpressionSyntax call) => call.Callee switch
     {
         NameExpressionSyntax name => TryGetNumericType(name.Identifier.Text, out _),
         MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax alias } member => _coreModuleAliases.TryGetValue(alias.Identifier.Text, out var module)
-            && module == "vela.core.math" && member.Member.Text is "sqrt" or "abs" or "min" or "max",
+            && module == "vela.core.math"
+            && (member.Member.Text is "sqrt" or "abs" or "min" or "max" || (call.Arguments.Count == 1 && member.Member.Text is "round" or "round_even" or "floor" or "ceil" or "truncate")),
         _ => false
     };
 

@@ -105,6 +105,7 @@ internal sealed partial class CSharpEmitter
             "Array" when receiver.Type.TypeArguments.Count == 1 => EmitArrayMethod(call, receiver, member.Member, arguments),
             "Option" when receiver.Type.TypeArguments.Count == 1 => EmitFallbackMethod(call, receiver, member.Member, arguments),
             "Result" when receiver.Type.TypeArguments.Count == 2 => EmitFallbackMethod(call, receiver, member.Member, arguments),
+            "TextBuilder" => EmitTextBuilderMethod(call, receiver, member.Member, arguments),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments)
         };
     }
@@ -489,7 +490,7 @@ internal sealed partial class CSharpEmitter
         {
             "count" or "is_empty" => HasCountProperty(receiver.Type),
             "capacity" => HasCapacityProperty(receiver.Type),
-            "length" => receiver.Type.Name == "Array",
+            "length" => receiver.Type.Name is "Array" or "TextBuilder",
             "has_value" => receiver.Type.IsOptional,
             "is_ok" => receiver.Type.Name == "Result",
             _ => false

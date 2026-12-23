@@ -120,6 +120,17 @@ internal sealed partial class CSharpEmitter
         ? EmitCollectionOperation(call, receiver, member, "GetValueOrDefault", receiver.Type.TypeArguments[0], arguments, [receiver.Type.TypeArguments[0]])
         : ReportUnsupportedCollectionMethod(call, receiver, member, arguments);
 
+    private ExpressionResult EmitTextBuilderMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments) => member.Text switch
+    {
+        "append" => EmitLocatedOperation(call, receiver, member, "AddText", VelaType.Unit, arguments, [VelaType.Text]),
+        "append_int" => EmitLocatedOperation(call, receiver, member, "AddInt", VelaType.Unit, arguments, [VelaType.Int]),
+        "append_char" => EmitLocatedOperation(call, receiver, member, "AddChar", VelaType.Unit, arguments, [VelaType.Int]),
+        "append_line" => EmitLocatedOperation(call, receiver, member, "AddLine", VelaType.Unit, arguments, [VelaType.Text]),
+        "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+        "to_text" => EmitCollectionOperation(call, receiver, member, "ToString", VelaType.Text, arguments, []),
+        _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+    };
+
     /// <summary>Returns the type of the values that a function argument gives.</summary>
     private VelaType ResultOfFunction(CallExpressionSyntax call, SyntaxToken member, ExpressionResult[] arguments, VelaType element)
     {

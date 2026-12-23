@@ -205,13 +205,14 @@ internal sealed class RandomProgram(int seed)
         }
 
         string Part() => VectorExpression(name, place, isFloat, values, depth - 1);
-        return _random.Next(12) switch
+        return _random.Next(13) switch
         {
             0 when !isFloat => $"math.sqrt(math.abs({Part()}))",
             1 when !isFloat => $"math.sqrt({Part()})",
             2 => $"math.{Pick(["min", "max"])}({Part()}, {Part()})",
             3 => $"(-{Part()})",
             4 => $"({Part()} / {Part()})",
+            5 => Rounding(Part()),
             _ => $"({Part()} {Pick(["+", "-", "*"])} {Part()})"
         };
     }
@@ -426,6 +427,10 @@ internal sealed class RandomProgram(int seed)
         return _random.Next(6) == 0 ? $"!({comparison})" : $"({comparison})";
     }
 
+    private string Rounding(string value) => _random.Next(5) == 0
+        ? $"math.{Pick(["round", "round_even"])}({value}, 2)"
+        : $"math.{Pick(["round", "round_even", "floor", "ceil", "truncate"])}({value})";
+
     private string Index() => _random.Next(12) switch
     {
         0 => Expression("Int", 2),
@@ -449,6 +454,8 @@ internal sealed class RandomProgram(int seed)
                 return type == "Double" && _random.Next(2) == 0
                     ? (_random.Next(5) == 0 ? $"math.sqrt({Expression("Double", depth - 1)})" : $"math.sqrt(math.abs({Expression("Double", depth - 1)}))")
                     : $"math.{Pick(["min", "max"])}({Expression(type, depth - 1)}, {Expression(type, depth - 1)})";
+            case 2 when type is "Double" or "Float" && _random.Next(2) == 0:
+                return Rounding(Expression(type, depth - 1));
             case 2:
                 return _random.Next(2) == 0 ? $"(-{Operand(type)})" : $"math.abs({Expression(type, depth - 1)})";
             case 3 when type is "Int" or "Long":

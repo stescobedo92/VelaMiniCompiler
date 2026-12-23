@@ -1179,7 +1179,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.WholeNumber, $"{receiver.Code}.Capacity");
         }
 
-        if (member.Member.Text == "length" && receiver.Type.Name == "Array")
+        if (member.Member.Text == "length" && receiver.Type.Name is "Array" or "TextBuilder")
         {
             return CountRead(receiver, VelaType.Int, "Length");
         }
@@ -3120,6 +3120,7 @@ internal sealed partial class CSharpEmitter
         "ServiceCollection" => "VelaServiceCollection",
         "ServiceProvider" => "VelaServiceProvider",
         "ServiceScope" => "VelaServiceScope",
+        "TextBuilder" => "global::System.Text.StringBuilder",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Tuple" => $"({string.Join(", ", type.TypeArguments.Select(CSharpType))})",
         "Unit" => "void",
