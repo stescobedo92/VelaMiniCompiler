@@ -1332,8 +1332,8 @@ internal static partial class VelaCommandLine
         renderer.Detail("package", "vela package pack [package-directory] [--version semver] [--output directory]");
         renderer.Detail(string.Empty, "vela package source [url | none]  (shows, sets or removes your default registry)");
         renderer.Detail(string.Empty, "vela package trust --source url --fingerprint sha256");
-        renderer.Detail(string.Empty, "vela package login [--source url] [--api-key key]");
-        renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url] [--api-key key]");
+        renderer.Detail(string.Empty, "vela package login [--source url]  (asks for the API key, or reads it from standard input or VELA_API_KEY)");
+        renderer.Detail(string.Empty, "vela package push <archive.vpkg> [--source url]");
         renderer.Detail(string.Empty, "vela package logout [--source url]");
         renderer.Detail(string.Empty, "vela package search [query] [--source url]");
         renderer.Detail(string.Empty, "vela package add <name>[@range] [package-directory] [--source url]");

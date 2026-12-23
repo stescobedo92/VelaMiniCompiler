@@ -107,7 +107,7 @@ internal static partial class VelaCommandLine
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return Fail(renderer, "An API key is required. Pass --api-key, set VELA_API_KEY, or enter it when prompted.");
+            return Fail(renderer, "An API key is required. Enter it when prompted, pass it through standard input, or set VELA_API_KEY.");
         }
 
         var store = new VelaRegistryCredentialStore();
@@ -155,7 +155,7 @@ internal static partial class VelaCommandLine
             ?? new VelaRegistryCredentialStore().Find(source);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return Fail(renderer, $"No API key for {VelaRegistryCredentialStore.NormalizeSource(source)}. Run 'vela package login' first or pass --api-key.");
+            return Fail(renderer, $"No API key for {VelaRegistryCredentialStore.NormalizeSource(source)}. Run 'vela package login' first or set VELA_API_KEY.");
         }
 
         renderer.Status("Publishing", $"{manifest.Name} v{manifest.Version} to {endpoint}");

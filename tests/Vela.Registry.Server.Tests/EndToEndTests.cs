@@ -26,7 +26,12 @@ public sealed class EndToEndTests
 
         using var author = VelaCommand.Create();
         author.Environment["VELA_REGISTRY_SOURCE"] = source;
-        await author.SucceedAsync("package", "login", "--api-key", key);
+
+        // The key goes through standard input: other users of a computer can read the arguments of a command.
+        Assert.Contains("API key is required", await author.FailAsync("package", "login"), StringComparison.Ordinal);
+        author.Input = key + "\n";
+        await author.SucceedAsync("package", "login");
+        author.Input = string.Empty;
         author.Environment["VELA_API_KEY"] = string.Empty;
         await PublishAsync(author, "acme.numbers", "1.0.0", "fn numbers_two() -> Int { return 2; }");
         await PublishAsync(author, "Acme.Greeting", "1.0.0", GreetingSource(0), "acme.numbers = \"^1.0.0\"");

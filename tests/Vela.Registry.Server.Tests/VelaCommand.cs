@@ -17,6 +17,9 @@ internal sealed class VelaCommand(string root) : IDisposable
 
     public Dictionary<string, string> Environment { get; } = [];
 
+    /// <summary>Gets or sets what commands read from standard input.</summary>
+    public string Input { get; set; } = string.Empty;
+
     // The tests run in tests/Vela.Registry.Server.Tests/bin/<configuration>/net10.0.
     public static string RepositoryPath(params ReadOnlySpan<string> path) =>
         Path.GetFullPath(Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", .. path]));
@@ -81,6 +84,7 @@ internal sealed class VelaCommand(string root) : IDisposable
         }
 
         using var process = Process.Start(start)!;
+        await process.StandardInput.WriteAsync(Input);
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
