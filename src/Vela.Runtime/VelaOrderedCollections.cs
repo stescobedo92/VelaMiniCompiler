@@ -22,7 +22,7 @@ internal static class VelaOrdering
 /// </summary>
 /// <remarks>
 /// Keys are kept in an ordered tree for the ordering operations and values in a hash map for
-/// lookups. Ordered keys are restricted by the compiler to numbers, Bool, and Text, whose default
+/// lookups. Ordered keys are restricted by the compiler to the types with an order, whose default
 /// equality agrees with the deterministic ordering comparer.
 /// </remarks>
 /// <typeparam name="TKey">The non-null, ordered key type.</typeparam>
@@ -88,6 +88,33 @@ public sealed class VelaSortedMap<TKey, TValue>
     public Option<TValue> TryGet(TKey key) => _values.TryGetValue(key, out var value)
         ? Option.Some(value)
         : Option.None<TValue>();
+
+    /// <summary>Returns the value of <paramref name="key"/>, or <paramref name="fallback"/> when it is absent.</summary>
+    public TValue GetOr(TKey key, TValue fallback) => _values.TryGetValue(key, out var value) ? value : fallback;
+
+    /// <summary>Returns a new list with the keys, from the smallest to the largest.</summary>
+    public VelaVector<TKey> Keys()
+    {
+        var keys = new VelaVector<TKey>(Count);
+        foreach (var key in _keys)
+        {
+            keys.Append(key);
+        }
+
+        return keys;
+    }
+
+    /// <summary>Returns a new list with the values, in the order of their keys.</summary>
+    public VelaVector<TValue> Values()
+    {
+        var values = new VelaVector<TValue>(Count);
+        foreach (var entry in this)
+        {
+            values.Append(entry.Value);
+        }
+
+        return values;
+    }
 
     /// <summary>Determines whether <paramref name="key"/> is present.</summary>
     /// <param name="key">The key to test.</param>

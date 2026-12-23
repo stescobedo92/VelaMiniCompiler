@@ -35,7 +35,6 @@ internal sealed partial class CSharpEmitter
         _switchIdentifier = 0;
         _deferScopeIdentifier = 0;
         _deferSnapshotIdentifier = 0;
-        _runtimeExceptionMemberIdentifier = 0;
         _destructuringIdentifier = 0;
         _callArgumentIdentifier = 0;
         _compoundIdentifier = 0;
