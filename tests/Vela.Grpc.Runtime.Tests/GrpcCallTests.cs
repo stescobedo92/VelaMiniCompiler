@@ -220,6 +220,43 @@ public sealed class GrpcCallTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task AnotherSpellingOfThePathDoesNotAvoidACheck()
+    {
+        MapEcho();
+        _server.Before(static call => call.Method == "shop.Orders/Get" ? Option.Some(GrpcError.Create("PERMISSION_DENIED", "No.")) : default);
+        foreach (var name in new[] { "shop.Orders/Get", "shop.Orders/GET", "SHOP.orders/get", "shop.Orders/Get/" })
+        {
+            var endpoint = new GrpcEndpoint<Item, Item>(name, GrpcKind.Unary, Shop.Item, Shop.Item);
+            var error = (await Client().CallAsync(endpoint, Item.Named(""), 5000, null)).Error;
+            Assert.True(error.Code is "PERMISSION_DENIED" or "UNIMPLEMENTED", $"{name} was answered: {error}");
+        }
+    }
+
+    [Fact]
+    public void AMappedMethodIsCheckedByItsOwnName()
+    {
+        _server.Map("old.Service/Delete", static body => body);
+        _server.Map("old.Service/Get", static body => body);
+        _server.Before(static call => call.Method == "old.Service/Delete" ? Option.Some(GrpcError.Create("PERMISSION_DENIED", "No.")) : default);
+        var port = _server.Start();
+        Assert.Equal("x", VelaGrpc.ClientCall("127.0.0.1", port, "old.Service/Get", "x"));
+        Assert.Equal(StatusCode.PermissionDenied, Assert.Throws<RpcException>(() => VelaGrpc.ClientCall("127.0.0.1", port, "old.Service/Delete", "x")).StatusCode);
+    }
+
+    [Fact]
+    public async Task TheErrorOfAnotherServiceIsHidden()
+    {
+        static Item Fail() => throw new RpcException(new Status(StatusCode.Unavailable, "No connection to 10.0.0.7:5432"));
+        _server.Unary(Shop.Get, 0, static (_, _, _) => new(Result.Ok<Item, GrpcError>(Fail())));
+        _server.Map("old.Service/Call", static _ => Fail().Name);
+        Assert.Equal(new GrpcError("INTERNAL", "The call could not be completed."), (await Client().CallAsync(Shop.Get, Item.Named(""), 5000, null)).Error);
+        var error = Assert.Throws<RpcException>(() => VelaGrpc.ClientCall("127.0.0.1", _server.Start(), "old.Service/Call", "x"));
+        Assert.Equal(new Status(StatusCode.Internal, "The call could not be completed."), new Status(error.StatusCode, error.Status.Detail));
+        Assert.All(_errors, static message => Assert.Contains("10.0.0.7", message, StringComparison.Ordinal));
+        Assert.Equal(2, _errors.Count);
+    }
+
+    [Fact]
     public async Task AnInvalidMessageEndsTheCallAsInvalidArgument()
     {
         MapEcho();

@@ -28,6 +28,29 @@ public sealed class ProtobufTests
     }
 
     [Fact]
+    public void ASmallMessageCannotTakeMuchMemory()
+    {
+        // Each child takes two bytes here and hundreds in memory.
+        var bytes = new byte[4 * 1024 * 1024];
+        for (var index = 0; index < bytes.Length; index += 2)
+        {
+            bytes[index] = (14 << 3) | 2;
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Contains("small parts", Assert.ThrowsAny<RpcException>(() => Read(bytes)).Message, StringComparison.Ordinal);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 140L * 1024 * 1024);
+
+        var list = Item.Named("list");
+        for (var index = 0; index < 60_000; index++)
+        {
+            list.Children.Append(Item.Named($"The product {index} of a long list that a warehouse sends once a day", index));
+        }
+
+        Assert.Equal(60_000, Read(Write(list)).Children.Count);
+    }
+
+    [Fact]
     public void DamagedMessagesFailWithoutAnotherException()
     {
         var random = new Random(7);
@@ -143,7 +166,7 @@ public sealed class ProtobufTests
     [InlineData(new byte[] { 0xA3, 6, 0xAC, 6 }, "not valid Protobuf")]
     public void MistakesHaveAClearMessage(byte[] bytes, string message)
     {
-        var exception = Assert.Throws<RpcException>(() => Read(bytes));
+        var exception = Assert.ThrowsAny<RpcException>(() => Read(bytes));
         Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
         Assert.Contains(message, exception.Status.Detail, StringComparison.Ordinal);
     }
@@ -161,7 +184,7 @@ public sealed class ProtobufTests
             bytes = [0x6A, .. length.AsSpan(0, (int)output.Position), .. bytes];
         }
 
-        Assert.Contains("nested more than 100 levels", Assert.Throws<RpcException>(() => Read(bytes)).Status.Detail, StringComparison.Ordinal);
+        Assert.Contains("nested more than 100 levels", Assert.ThrowsAny<RpcException>(() => Read(bytes)).Status.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -180,7 +203,7 @@ public sealed class ProtobufTests
 
     [Fact]
     public void TextWithAnIncompleteCharacterIsAnError() =>
-        Assert.Equal(StatusCode.Internal, Assert.Throws<RpcException>(() => Write(Item.Named("\uD800"))).StatusCode);
+        Assert.Equal(StatusCode.Internal, Assert.ThrowsAny<RpcException>(() => Write(Item.Named("\uD800"))).StatusCode);
 
     [Fact]
     public void SmallMessagesAllocateOnlyTheirValues()

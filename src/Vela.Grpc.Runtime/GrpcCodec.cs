@@ -52,7 +52,7 @@ public static class GrpcCodec
         }
         catch (EncoderFallbackException)
         {
-            throw new RpcException(new Status(StatusCode.Internal, "A text of the message has an incomplete Unicode character."));
+            throw new GrpcRejection(new Status(StatusCode.Internal, "A text of the message has an incomplete Unicode character."));
         }
         finally
         {
@@ -77,7 +77,7 @@ public static class GrpcCodec
         }
         catch (ProtoException exception)
         {
-            throw new RpcException(new Status(StatusCode.InvalidArgument, exception.Message));
+            throw new GrpcRejection(new Status(StatusCode.InvalidArgument, exception.Message));
         }
         finally
         {

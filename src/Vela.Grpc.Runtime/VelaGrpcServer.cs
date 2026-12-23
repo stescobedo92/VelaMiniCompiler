@@ -282,7 +282,7 @@ public sealed class GrpcServer : IAsyncDisposable
     {
         if (!_handlers.TryGetValue(method, out var handler))
         {
-            throw new RpcException(new Status(StatusCode.NotFound, $"Unknown method '{method}'."));
+            throw new GrpcRejection(new Status(StatusCode.NotFound, $"Unknown method '{method}'."));
         }
 
         return handler(body ?? string.Empty) ?? string.Empty;
@@ -356,13 +356,13 @@ public sealed class VelaRpcDispatcher : VelaRpc.VelaRpcBase
     public override async Task<RpcResponse> Call(RpcRequest request, ServerCallContext context)
     {
         ArgumentNullException.ThrowIfNull(request);
-        using var call = new GrpcCall(context, default);
+        using var call = new GrpcCall(context, request.Method, default);
         try
         {
             await _server.CheckAsync(call);
             return new RpcResponse { Body = _server.Dispatch(request.Method, request.Body), Status = 0 };
         }
-        catch (Exception exception) when (exception is not RpcException)
+        catch (Exception exception) when (exception is not GrpcRejection)
         {
             // Exception messages can expose file paths, SQL, and other internals; clients get a generic error.
             _server.Report(request.Method, exception);

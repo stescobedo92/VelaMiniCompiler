@@ -13,12 +13,19 @@ public ref struct ProtoReader
     // Protobuf implementations accept 100 levels. The limit protects the stack.
     private const int MaximumDepth = 100;
 
+    // An empty message takes two bytes, but its record and its lists can take hundreds.
+    private const int MemoryFactor = 32;
+    private const long FreeMemory = 16 * 1024 * 1024;
+    private const int MessagesBetweenChecks = 256;
+
     private readonly ReadOnlySpan<byte> _data;
     private int _position;
     private int _end;
     private int _depth;
     private int _number;
     private int _wire;
+    private int _messages;
+    private long _allocated;
 
     internal ProtoReader(ReadOnlySpan<byte> data)
     {
@@ -197,6 +204,11 @@ public ref struct ProtoReader
             throw new ProtoException($"The message is nested more than {MaximumDepth} levels.");
         }
 
+        if (++_messages % MessagesBetweenChecks == 0)
+        {
+            CheckMemory();
+        }
+
         var end = _end;
         _end = _position + length;
         return end;
@@ -207,6 +219,21 @@ public ref struct ProtoReader
     {
         _end = end;
         _depth--;
+    }
+
+    /// <summary>Rejects a message that would take much more memory than its size.</summary>
+    private void CheckMemory()
+    {
+        // The message is read on one thread and without waiting, so everything allocated since then belongs to it.
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        if (_messages == MessagesBetweenChecks)
+        {
+            _allocated = allocated;
+        }
+        else if (allocated - _allocated > Math.Max(FreeMemory, (long)MemoryFactor * _data.Length))
+        {
+            throw new ProtoException("The message has too many small parts.");
+        }
     }
 
     private int ReadLength()

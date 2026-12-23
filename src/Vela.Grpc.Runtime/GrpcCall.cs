@@ -11,10 +11,12 @@ public sealed class GrpcCall : IDisposable
     private VelaCancellation? _cancellation;
 
     /// <param name="context">The call.</param>
+    /// <param name="method">The name with which the program registered the method. The path of the request can differ in case.</param>
     /// <param name="stopping">Ends the call when the server stops. A call without streams can finish.</param>
-    internal GrpcCall(ServerCallContext context, CancellationToken stopping)
+    internal GrpcCall(ServerCallContext context, string method, CancellationToken stopping)
     {
         _context = context;
+        Method = method;
         _source = stopping.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken, stopping) : null;
         Token = _source?.Token ?? context.CancellationToken;
     }
@@ -25,7 +27,7 @@ public sealed class GrpcCall : IDisposable
     private ServerCallContext Context => _context ?? throw new InvalidOperationException("The call has already ended.");
 
     /// <summary>Gets the method, such as <c>shop.Orders/Get</c>.</summary>
-    public string Method => Context.Method.TrimStart('/');
+    public string Method { get; }
 
     /// <summary>Gets the address of the client.</summary>
     public string Peer => Context.Peer;

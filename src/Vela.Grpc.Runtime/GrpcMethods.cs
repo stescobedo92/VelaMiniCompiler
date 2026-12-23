@@ -55,12 +55,12 @@ internal abstract class GrpcMethod(GrpcServer server, string name, GrpcKind kind
     /// <summary>Hides the exceptions of a handler from the client, since their text can contain paths or SQL.</summary>
     protected RpcException Translate(Exception exception, GrpcCall call, ServerCallContext context)
     {
-        if (exception is RpcException known)
+        if (exception is GrpcRejection known)
         {
             return known;
         }
 
-        if (call.Token.IsCancellationRequested && exception is OperationCanceledException or VelaCancellationException or IOException or InvalidOperationException)
+        if (call.Token.IsCancellationRequested && exception is OperationCanceledException or VelaCancellationException or IOException or InvalidOperationException or RpcException { StatusCode: StatusCode.Cancelled })
         {
             return new RpcException(context.CancellationToken.IsCancellationRequested
                 ? new Status(StatusCode.Cancelled, "The call was cancelled.")
@@ -118,7 +118,7 @@ internal sealed class GrpcRequests<T> : IAsyncDisposable
 {
     private readonly CancellationTokenSource _source;
     private readonly Task _reading;
-    private RpcException? _invalid;
+    private GrpcRejection? _invalid;
 
     public GrpcRequests(IAsyncStreamReader<T> stream, GrpcCall call, int buffer)
     {
@@ -167,8 +167,9 @@ internal sealed class GrpcRequests<T> : IAsyncDisposable
         }
         catch (Exception exception)
         {
-            _invalid = exception is RpcException { StatusCode: not StatusCode.Cancelled } invalid ? invalid : null;
-            Channel.Fail(exception);
+            // The messages of a client come only from the reader, so its error says nothing about the server.
+            _invalid = exception is RpcException { StatusCode: not StatusCode.Cancelled } invalid ? new GrpcRejection(invalid.Status) : null;
+            Channel.Fail(_invalid ?? exception);
         }
     }
 }
@@ -192,7 +193,7 @@ internal sealed class GrpcUnaryMethod<THandler, TRequest, TResponse>(
 
     private async Task<TResponse> AnswerAsync(VelaGrpcService service, TRequest message, ServerCallContext context)
     {
-        using var call = new GrpcCall(context, default);
+        using var call = new GrpcCall(context, FullName, default);
         try
         {
             if (!isOpen)
@@ -220,7 +221,7 @@ internal sealed class GrpcServerStreamMethod<THandler, TRequest, TResponse>(
 
     private async Task AnswerAsync(VelaGrpcService service, TRequest message, IServerStreamWriter<TResponse> stream, ServerCallContext context)
     {
-        using var call = new GrpcCall(context, Server.Stopping);
+        using var call = new GrpcCall(context, FullName, Server.Stopping);
         try
         {
             await Server.CheckAsync(call);
@@ -244,7 +245,7 @@ internal sealed class GrpcClientStreamMethod<THandler, TRequest, TResponse>(
 
     private async Task<TResponse> AnswerAsync(VelaGrpcService service, IAsyncStreamReader<TRequest> stream, ServerCallContext context)
     {
-        using var call = new GrpcCall(context, Server.Stopping);
+        using var call = new GrpcCall(context, FullName, Server.Stopping);
         try
         {
             await Server.CheckAsync(call);
@@ -279,7 +280,7 @@ internal sealed class GrpcDuplexMethod<THandler, TRequest, TResponse>(
     private async Task AnswerAsync(
         VelaGrpcService service, IAsyncStreamReader<TRequest> stream, IServerStreamWriter<TResponse> output, ServerCallContext context)
     {
-        using var call = new GrpcCall(context, Server.Stopping);
+        using var call = new GrpcCall(context, FullName, Server.Stopping);
         try
         {
             await Server.CheckAsync(call);
