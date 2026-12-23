@@ -40,6 +40,18 @@ El programa imprime `42`.
 ## Canales {#channels}
 Una capacidad positiva limita `Channel<T>(capacity)`. En los demás casos el canal no tiene límite. `try_send` y `try_receive` regresan de inmediato y la recepción devuelve un valor opcional. `send_async` y `receive_async` esperan con cancelación. `close` señala el final del flujo.
 
+::: info Después de Vela 0.7.0
+`next_async` es la forma más sencilla de leer un canal completo. Espera un valor y no devuelve ninguno cuando el canal está cerrado y vacío, así que el bucle termina sin una excepción.
+:::
+
+```vela
+var next = await channel.next_async(cancellation);
+while next.has_value {
+    print(next.value);
+    next = await channel.next_async(cancellation);
+}
+```
+
 ## Grupos de tareas {#task-groups}
 Cada grupo parte de una señal de cancelación superior. El primer fallo cancela a las tareas hermanas. `task_group_join_async` espera a que todas terminen antes de devolver el control.
 

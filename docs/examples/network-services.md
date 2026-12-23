@@ -34,7 +34,7 @@ The first program prints two responses in order. Change the value in the POST bo
 
 The Swagger program fetches the OpenAPI document and the offline UI and prints their nonzero lengths. The annotation on `/orders` describes a bearer requirement. The handler only echoes the body. To enforce authorization use [request policies](./http-pipeline). To keep Swagger open, start [the Tasks API](../overview/tareas) and execute `GET /tareas` after creating a task.
 
-## Compare GraphQL and unary gRPC {#rpc}
+## Compare GraphQL and gRPC {#rpc}
 
 ~~~sh
 vela run examples/api-graphql.vela
@@ -52,11 +52,9 @@ vela run examples/api-grpc.vela
 | Transport | Request | Response |
 | --- | --- | --- |
 | GraphQL | `POST /graphql` ∙ `{"query":"{ orders(status: Open) { id note } }"}` | `{"data":{"orders":[{"id":1,"note":"Call first"}]}}` |
-| gRPC | `hello.Greeter/SayHello` ∙ `Ada` | `{"message":"Hello Ada"}` |
+| gRPC | `hello.Greeter/SayHello` ∙ `HelloRequest("Ada")` | `HelloReply("Hello Ada")` |
 
-The GraphQL program needs a CLI built from the current source. Its schema comes from the records and enums, and the client chooses the fields. Continue with [a complete GraphQL API](../guides/graphql#books). The [gRPC adapter](../guides/grpc) routes the text values `method` and `body` through one shared unary RPC. To call it from another language generate a client from the following protocol. In the gRPC handler, serialize the response instead of concatenating untrusted text into JSON.
-
-<<< @/../src/Vela.Grpc.Runtime/Protos/vela_rpc.proto{text}
+Both programs need a CLI built from the current source. The compiler derives the GraphQL schema and the Protobuf format from the same kind of declarations, records and enums. GraphQL lets the client choose the fields and works from a browser. gRPC sends compact binary messages between services and supports streams in both directions. Continue with [a complete GraphQL API](../guides/graphql#books) or [a complete gRPC service](../guides/grpc#inventory).
 
 ## Resolve services within one scope {#di}
 

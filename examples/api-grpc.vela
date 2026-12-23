@@ -1,14 +1,31 @@
 include vela.core.grpc as grpc;
-include vela.core.console as console;
 
-fn main() -> Int {
+record HelloRequest {
+    name: Text;
+}
+
+record HelloReply {
+    message: Text;
+}
+
+fn say_hello(request: HelloRequest) -> HelloReply {
+    return HelloReply($"Hello {request.name}");
+}
+
+async fn main() -> Int {
     let server = grpc.create_server("127.0.0.1", 0);
-    grpc.map(server, "hello.Greeter/SayHello", fn(request: Text) -> Text {
-        return "{\"message\":\"Hello " + request + "\"}";
-    });
-    let port = grpc.start(server);
-    let body = grpc.client_call("127.0.0.1", port, "hello.Greeter/SayHello", "Ada");
-    grpc.stop(server);
-    console.write_line(body);
+    defer grpc.stop(server);
+    grpc.unary<HelloRequest, HelloReply>(server, "hello.Greeter/SayHello", say_hello);
+
+    let client = grpc.connect($"http://127.0.0.1:{grpc.start(server)}");
+    defer grpc.close(client);
+    match await grpc.call_async<HelloRequest, HelloReply>(
+        client,
+        "hello.Greeter/SayHello",
+        HelloRequest("Ada")
+    ) {
+        case Ok(reply) { print(reply.message); }
+        case Err(error) { print($"{error.code}: {error.message}"); }
+    }
     return 0;
 }

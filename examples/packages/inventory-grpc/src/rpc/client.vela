@@ -1,0 +1,62 @@
+module inventory.client;
+include inventory.models;
+include vela.core.grpc as grpc;
+
+private fn authorization(key: Text) -> HashMap<Text, Text> {
+    let headers = HashMap<Text, Text>();
+    headers.set("authorization", "Bearer " + key);
+    return headers;
+}
+
+/// Calls the service from another program. One connection serves many calls at the same time.
+public class InventoryClient(connection: GrpcClient, key: Text) {
+    public async fn find(code: Text) -> Result<Product, GrpcError> {
+        return await grpc.call_async<ProductCode, Product>(
+            connection,
+            "inventory.v1.Inventory/Get",
+            ProductCode(code),
+            timeout_ms: 2000,
+            headers: authorization(key)
+        );
+    }
+
+    public async fn reserve(code: Text, units: Int) -> Result<Product, GrpcError> {
+        return await grpc.call_async<Reservation, Product>(
+            connection,
+            "inventory.v1.Inventory/Reserve",
+            Reservation(code, units),
+            timeout_ms: 2000,
+            headers: authorization(key)
+        );
+    }
+
+    /// Sends the products one by one, and waits for the summary.
+    public async fn receive(products: List<Product>) -> Result<ImportResult, GrpcError> {
+        let upload = grpc.open<Product, ImportResult>(
+            connection,
+            "inventory.v1.Inventory/Receive",
+            timeout_ms: 30000,
+            headers: authorization(key)
+        );
+        for product in products {
+            // The server has already answered, usually with an error.
+            if !await upload.send_async(product) {
+                break;
+            }
+        }
+        await upload.finish_async();
+        return match await upload.next_async() {
+            case Ok(result) => ok<ImportResult, GrpcError>(result.value),
+            case Err(error) => err<ImportResult, GrpcError>(error)
+        };
+    }
+
+    public fn watch(code: Text) -> GrpcStream<ProductCode, Product> {
+        return grpc.read<ProductCode, Product>(
+            connection,
+            "inventory.v1.Inventory/Watch",
+            ProductCode(code),
+            headers: authorization(key)
+        );
+    }
+}

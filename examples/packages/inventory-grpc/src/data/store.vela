@@ -1,0 +1,40 @@
+module inventory.data;
+include inventory.models;
+include vela.concurrent as concurrent;
+include vela.core.sqlite as db;
+
+private record Code {
+    code: Text;
+}
+
+/// Reads and writes products. A SQLite connection serves one request at a time, so every call takes the lock.
+public class Store(connection: SqliteDatabase, lock: Mutex) {
+    public fn find(code: Text) -> Product? {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        return db.query_one<Product>(
+            connection,
+            "SELECT code, name, units FROM products WHERE code = $1",
+            Code(code)
+        );
+    }
+
+    /// Takes the units with one statement, so two clients cannot reserve the same ones.
+    public fn reserve(reservation: Reservation) -> Product? {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        return db.query_one<Product>(
+            connection,
+            "UPDATE products SET units = units - $2 WHERE code = $1 AND units >= $2 RETURNING code, name, units",
+            reservation
+        );
+    }
+
+    /// Adds the units to a product, or creates it.
+    public fn receive(product: Product) -> Product {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let sql = "INSERT INTO products(code, name, units) VALUES ($1, $2, $3) ON CONFLICT(code) DO UPDATE SET name = excluded.name, units = units + excluded.units RETURNING code, name, units";
+        return db.query_one<Product>(connection, sql, product).value;
+    }
+}

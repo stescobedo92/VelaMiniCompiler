@@ -46,6 +46,18 @@ otherwise. `try_send`/`try_receive` never block (receive returns an option),
 `send_async`/`receive_async` await capacity under cancellation, and `close`
 ends the stream so receivers finish deterministically.
 
+::: info After Vela 0.7.0
+`next_async` is the simplest way to read a whole channel. It waits for a value and returns nothing when the channel is closed and empty, so the loop ends without an exception.
+:::
+
+```vela
+var next = await channel.next_async(cancellation);
+while next.has_value {
+    print(next.value);
+    next = await channel.next_async(cancellation);
+}
+```
+
 ## Task groups
 
 A task group is created from a parent cancellation token. The first failure

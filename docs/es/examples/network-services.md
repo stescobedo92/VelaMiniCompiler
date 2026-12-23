@@ -34,7 +34,7 @@ El primer programa imprime dos respuestas en orden. Cambia el valor del cuerpo d
 
 El programa de Swagger descarga el documento OpenAPI y la interfaz local e imprime dos longitudes mayores que cero. La anotación de `/orders` describe el requisito de un token Bearer. El manejador solo devuelve el cuerpo. Para exigir autorización usa [las políticas de petición](./http-pipeline). Para mantener Swagger abierto, inicia la [API de tareas](../overview/tareas) y ejecuta `GET /tareas` después de crear una tarea.
 
-## Comparar GraphQL y gRPC unario {#rpc}
+## Comparar GraphQL y gRPC {#rpc}
 
 ~~~sh
 vela run examples/api-graphql.vela
@@ -52,11 +52,9 @@ vela run examples/api-grpc.vela
 | Transporte | Petición | Respuesta |
 | --- | --- | --- |
 | GraphQL | `POST /graphql` ∙ `{"query":"{ orders(status: Open) { id note } }"}` | `{"data":{"orders":[{"id":1,"note":"Call first"}]}}` |
-| gRPC | `hello.Greeter/SayHello` ∙ `Ada` | `{"message":"Hello Ada"}` |
+| gRPC | `hello.Greeter/SayHello` ∙ `HelloRequest("Ada")` | `HelloReply("Hello Ada")` |
 
-El programa de GraphQL necesita una CLI compilada desde el código actual. Su esquema sale de los registros y enumeraciones, y el cliente elige los campos. Continúa con [una API GraphQL completa](../guides/graphql#books). El [adaptador gRPC](../guides/grpc) dirige los campos de texto `method` y `body` a través de una única llamada unaria compartida. Para invocarla desde otro lenguaje genera un cliente con el protocolo siguiente. Si la función gRPC acepta entradas externas, serializa la respuesta para que el texto quede correctamente escapado.
-
-<<< @/../src/Vela.Grpc.Runtime/Protos/vela_rpc.proto{text}
+Los dos programas necesitan una CLI compilada desde el código actual. El compilador obtiene el esquema GraphQL y el formato Protobuf de las mismas declaraciones, registros y enumeraciones. GraphQL permite que el cliente elija los campos y funciona desde un navegador. gRPC envía mensajes binarios compactos entre servicios y admite flujos en ambas direcciones. Continúa con [una API GraphQL completa](../guides/graphql#books) o [un servicio gRPC completo](../guides/grpc#inventory).
 
 ## Resolver servicios dentro de un ámbito {#di}
 

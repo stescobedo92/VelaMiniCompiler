@@ -40,6 +40,7 @@ name that starts with `_` is never reported. Recent additions:
 | `VEL3037` | A type argument does not satisfy the constraint of a type parameter |
 | `VEL3038` | A `@test` function declares parameters or generic parameters, does not return `Void`, or is `main` |
 | `VEL3051` | A type, name or field that a [GraphQL schema](../guides/graphql#types) cannot represent |
+| `VEL3052` | A type, name, number or error code that [gRPC](../guides/grpc#types) cannot represent |
 | `VELW004` | Warning: a constant `Int` expression always overflows or divides by zero |
 | `VELW005` | Warning: a local variable or constant is never used; prefix it with `_` to keep it |
 | `VELW006` | Warning: a `var` binding is never reassigned; declare it with `let` |

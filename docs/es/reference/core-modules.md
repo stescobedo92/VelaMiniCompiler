@@ -21,7 +21,7 @@ Elige una importación y sigue el enlace a un programa completo. Los comandos pa
 | `vela.core.nuget` | [Llamar a un método estático .NET con una dependencia fijada](../examples/native-targets#managed) |
 | `vela.core.tcp` | [Enviar y recibir un eco local](../examples/network-services#tcp) |
 | `vela.core.http` | [Probar rutas REST, Swagger, controladores y middleware](../examples/http-pipeline) |
-| `vela.core.graphql`, `vela.core.grpc` | [Ejecutar una consulta y llamar a un RPC unario](../examples/network-services#rpc) |
+| `vela.core.graphql`, `vela.core.grpc` | [Ejecutar una consulta y llamar a un método tipado](../examples/network-services#rpc) |
 | `vela.core.di` | [Comparar servicios singleton, de ámbito, transitorios y con clave](../examples/network-services#di) |
 | `vela.core.sqlite` | [Detectar cambios de esquema antes de escribir](../examples/sql-engines#sqlite) |
 | `vela.core.duckdb` | [Analizar un lote en memoria](../examples/sql-engines#duckdb) |

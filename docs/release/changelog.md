@@ -15,6 +15,8 @@ On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, wh
 
 [GraphQL](../guides/graphql) now builds a typed schema from records and enums, with batches, subscriptions and limits. The endpoint accepts `POST` only as `application/json`, and hides the message of an exception from the client.
 
+[gRPC](../guides/grpc) now uses typed messages from records and enums, with streams in both directions, a client, authentication, TLS and a health check. Vela prints the `.proto` contract for other languages. An exception in a `grpc.map` handler reaches the client without its message.
+
 The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
 
 ## 0.7.0

@@ -1,0 +1,123 @@
+module inventory.api;
+include inventory.changes;
+include inventory.data;
+include inventory.models;
+include vela.core.crypto as crypto;
+include vela.core.grpc as grpc;
+
+private fn find(store: Store, code: Text) -> Result<Product, GrpcError> {
+    return match store.find(code) {
+        case Some(product) => ok<Product, GrpcError>(product),
+        case None => err<Product, GrpcError>(grpc.error(
+            "NOT_FOUND",
+            $"There is no product '{code}'."
+        ))
+    };
+}
+
+private fn reserve(
+    store: Store,
+    changes: Changes,
+    reservation: Reservation
+) -> Result<Product, GrpcError> {
+    if reservation.units < 1 {
+        return err<Product, GrpcError>(grpc.error("INVALID_ARGUMENT", "'units' must be positive."));
+    }
+    let reserved = store.reserve(reservation);
+    if reserved.has_value {
+        changes.publish(reserved.value);
+        return ok<Product, GrpcError>(reserved.value);
+    }
+    return match store.find(reservation.code) {
+        case Some(product) => err<Product, GrpcError>(grpc.error(
+            "FAILED_PRECONDITION",
+            $"Only {product.units} units left."
+        )),
+        case None => find(store, reservation.code)
+    };
+}
+
+private async fn receive(
+    store: Store,
+    changes: Changes,
+    products: Channel<Product>,
+    call: GrpcCall
+) -> Result<ImportResult, GrpcError> {
+    var count = 0;
+    var units = 0;
+    var next = await products.next_async(call.cancellation);
+    while next.has_value {
+        let product = next.value;
+        if product.units < 1 {
+            return err<ImportResult, GrpcError>(grpc.error(
+                "INVALID_ARGUMENT",
+                $"'{product.code}' has no units."
+            ));
+        }
+        changes.publish(store.receive(product));
+        count += 1;
+        units += product.units;
+        next = await products.next_async(call.cancellation);
+    }
+    return ok<ImportResult, GrpcError>(ImportResult(count, units));
+}
+
+/// Sends the product as it is now, and again each time it changes.
+private async fn watch(
+    store: Store,
+    changes: Changes,
+    code: Text,
+    replies: Channel<Product>,
+    call: GrpcCall
+) -> GrpcError? {
+    // Listening before reading does not lose a change between both.
+    let received = changes.listen();
+    defer received.close();
+    var next = store.find(code);
+    if !next.has_value {
+        return some<GrpcError>(grpc.error("NOT_FOUND", $"There is no product '{code}'."));
+    }
+    while next.has_value {
+        if next.value.code == code {
+            await replies.send_async(next.value, call.cancellation);
+        }
+        next = await received.next_async(call.cancellation);
+    }
+    return some<GrpcError>(grpc.error("RESOURCE_EXHAUSTED", "The client reads too slowly."));
+}
+
+/// Builds the server. Every call needs the header `authorization: Bearer <key>`, except the health check.
+public fn server(port: Int, store: Store, changes: Changes, key: Text) -> GrpcServer {
+    let server = grpc.create_server("127.0.0.1", port);
+    grpc.before(server, fn(call: GrpcCall) -> GrpcError? {
+        if key != "" && crypto.constant_time_equals(
+            grpc.header(call, "authorization"),
+            "Bearer " + key
+        ) {
+            return none<GrpcError>();
+        }
+        return some<GrpcError>(grpc.error("UNAUTHENTICATED", "Send a valid key."));
+    });
+    grpc.on_error(
+        server,
+        fn(method: Text, message: Text) -> Void { print($"{method}: {message}"); }
+    );
+    grpc.health(server);
+
+    grpc.unary<ProductCode, Product>(server, "inventory.v1.Inventory/Get", fn(
+        request: ProductCode
+    ) -> Result<Product, GrpcError> { return find(store, request.code); });
+    grpc.unary<Reservation, Product>(server, "inventory.v1.Inventory/Reserve", fn(
+        request: Reservation
+    ) -> Result<Product, GrpcError> { return reserve(store, changes, request); });
+    grpc.client_stream<Product, ImportResult>(server, "inventory.v1.Inventory/Receive", fn(
+        products: Channel<Product>,
+        call: GrpcCall
+    ) -> Future<Result<ImportResult, GrpcError>> { return receive(store, changes, products, call); });
+    grpc.server_stream<ProductCode, Product>(server, "inventory.v1.Inventory/Watch", fn(
+        request: ProductCode,
+        replies: Channel<Product>,
+        call: GrpcCall
+    ) -> Future<Option<GrpcError>> { return watch(store, changes, request.code, replies, call); });
+    return server;
+}

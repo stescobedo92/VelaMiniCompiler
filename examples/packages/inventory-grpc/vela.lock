@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.inventory",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "09abcb21a0678f274409965ac8295d610d3b58eb529a3e05388540c357b68586"
+    }
+  ]
+}

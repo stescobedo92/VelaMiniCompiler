@@ -1,0 +1,32 @@
+module inventory.changes;
+include inventory.models;
+include vela.concurrent as concurrent;
+
+/// Sends every product that changes to the clients that are watching.
+public class Changes(lock: Mutex) {
+    private var listeners: List<Channel<Product>> = Vector<Channel<Product>>();
+
+    /// The listener closes the channel when it leaves.
+    public fn listen() -> Channel<Product> {
+        let channel = Channel<Product>(64);
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        self.listeners.append(channel);
+        return channel;
+    }
+
+    /// Never waits. A client with 64 pending changes stops receiving them.
+    public fn publish(product: Product) -> Void {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let active = Vector<Channel<Product>>();
+        for channel in self.listeners {
+            if channel.try_send(product) {
+                active.append(channel);
+            } else {
+                channel.close();
+            }
+        }
+        self.listeners = active;
+    }
+}

@@ -28,6 +28,7 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `VEL3037` | El argumento de tipo incumple una restricción |
 | `VEL3038` | Firma de `@test` inválida o prueba sobre `main` |
 | `VEL3051` | Tipo, nombre o campo que un [esquema GraphQL](../guides/graphql#types) no puede representar |
+| `VEL3052` | Tipo, nombre, número o código de error que [gRPC](../guides/grpc#types) no puede representar |
 | `VELW004` | Expresión constante `Int` que siempre desborda o divide por cero |
 | `VELW005` | Variable local o constante sin usar. Para conservarla, antepón `_`. |
 | `VELW006` | Variable `var` que nunca se reasigna. Usa `let`. |

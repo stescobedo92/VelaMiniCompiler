@@ -21,7 +21,7 @@ Choose an import and follow its link to a complete program. The command examples
 | `vela.core.nuget` | [Call a static .NET method with a pinned dependency](../examples/native-targets#managed) |
 | `vela.core.tcp` | [Send and receive a local echo](../examples/network-services#tcp) |
 | `vela.core.http` | [Test REST routes, Swagger, controllers and middleware](../examples/http-pipeline) |
-| `vela.core.graphql`, `vela.core.grpc` | [Execute a query and call a unary RPC](../examples/network-services#rpc) |
+| `vela.core.graphql`, `vela.core.grpc` | [Execute a query and call a typed method](../examples/network-services#rpc) |
 | `vela.core.di` | [Compare singleton, scoped, transient and keyed services](../examples/network-services#di) |
 | `vela.core.sqlite` | [Detect schema drift before writing](../examples/sql-engines#sqlite) |
 | `vela.core.duckdb` | [Analyze a batch in memory](../examples/sql-engines#duckdb) |

@@ -18,6 +18,7 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | Compilación incremental | ✅ [Dependencias externas e invalidación transitiva](./release-06#build) | 🟡 En 0.7.0 las declaraciones globales pueden exigir análisis completo. La [caché guardada de cuerpos de función](./development#body-cache) está lista para la próxima versión. |
 | Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
 | GraphQL | 🟡 0.7.0 devuelve texto JSON para una sintaxis reducida. El [esquema tipado con lotes, suscripciones y límites](../guides/graphql) está listo para la próxima versión. | 🟡 Sin interfaces, directivas propias ni suscripciones por WebSocket. |
+| gRPC | 🟡 0.7.0 intercambia texto por un único método compartido. Los [mensajes tipados, las cuatro clases de métodos y el cliente](../guides/grpc) están listos para la próxima versión. | 🟡 Sin importación de `.proto`, reflexión, reintentos ni certificados de cliente. |
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
 | SQL | ✅ [Contratos en vivo para tres motores y validación previa a una escritura](./next#data) | 🟡 Sin validación de índices, claves foráneas ni valores predeterminados. |
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI y llamadas NuGet estáticas](./next#adapters) | 🟡 Comprueba recorte y dependencias nativas en cada destino y paquete. |

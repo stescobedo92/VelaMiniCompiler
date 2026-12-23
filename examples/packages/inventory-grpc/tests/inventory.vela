@@ -1,0 +1,92 @@
+include inventory.api as api;
+include inventory.changes;
+include inventory.client;
+include inventory.data;
+include inventory.models;
+include vela.concurrent as concurrent;
+include vela.core.grpc as grpc;
+include vela.core.sqlite as db;
+
+/// A server with its own database in memory, and a client of it.
+class Service(connection: SqliteDatabase, server: GrpcServer, address: Text) {
+    public fn client(key: Text) -> InventoryClient {
+        return InventoryClient(grpc.connect(address), key);
+    }
+
+    public fn stop() -> Void {
+        grpc.stop(server);
+        db.close(connection);
+    }
+}
+
+fn start() -> Service {
+    let connection = db.open(":memory:");
+    db.migrate(connection, "migrations");
+    let server = api.server(
+        0,
+        Store(connection, concurrent.mutex_create()),
+        Changes(concurrent.mutex_create()),
+        "secret"
+    );
+    return Service(connection, server, $"http://127.0.0.1:{grpc.start(server)}");
+}
+
+fn describe(result: Result<Product, GrpcError>) -> Text {
+    return match result {
+        case Ok(product) => $"{product.name}: {product.units}",
+        case Err(error) => $"{error.code}: {error.message}"
+    };
+}
+
+@test
+async fn finds_and_reserves() -> Void {
+    let service = start();
+    defer service.stop();
+    let client = service.client("secret");
+    assert describe(await client.find("tea")) == "Green tea: 3";
+    assert describe(await client.find("milk")) == "NOT_FOUND: There is no product 'milk'.";
+    assert describe(await client.find(" ")) == "INVALID_ARGUMENT: 'code' cannot be blank.";
+    assert describe(await client.reserve("tea", 2)) == "Green tea: 1";
+    assert describe(await client.reserve("tea", 2)) == "FAILED_PRECONDITION: Only 1 units left.";
+    assert describe(await client.reserve(
+        "tea",
+        0
+    )) == "INVALID_ARGUMENT: 'units' must be positive.";
+}
+
+@test
+async fn a_call_needs_the_key() -> Void {
+    let service = start();
+    defer service.stop();
+    assert describe(await service.client("other").find("tea")) == "UNAUTHENTICATED: Send a valid key.";
+}
+
+@test
+async fn watching_shows_every_change() -> Void {
+    let service = start();
+    defer service.stop();
+    let client = service.client("secret");
+    let products = client.watch("tea");
+    defer products.cancel();
+    assert await units(products) == 3;
+
+    match await client.receive([Product("milk", "Milk", 1), Product("tea", "Green tea", 5)]) {
+        case Ok(result) { assert result.products == 2 && result.units == 6; }
+        case Err(error) { assert false, error.message; }
+    }
+    assert await units(products) == 8;
+    assert describe(await client.reserve("tea", 8)) == "Green tea: 0";
+    assert await units(products) == 0;
+
+    match await client.receive([Product("milk", "Milk", 0)]) {
+        case Ok(result) { assert false; }
+        case Err(error) { assert error.message == "'milk' has no units."; }
+    }
+}
+
+async fn units(products: GrpcStream<ProductCode, Product>) -> Int {
+    return match await products.next_async() {
+        case Ok(product) => product.value.units,
+        case Err(error) => -1
+    };
+}

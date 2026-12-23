@@ -17,6 +17,8 @@ En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`
 
 [GraphQL](../guides/graphql) crea ahora un esquema tipado a partir de registros y enumeraciones, con lotes, suscripciones y límites. La ruta solo acepta `POST` como `application/json` y oculta al cliente el mensaje de una excepción.
 
+[gRPC](../guides/grpc) usa ahora mensajes tipados a partir de registros y enumeraciones, con flujos en ambas direcciones, un cliente, autenticación, TLS y comprobación de estado. Vela imprime el contrato `.proto` para otros lenguajes. Una excepción en una función de `grpc.map` llega al cliente sin su mensaje.
+
 El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
 
 ## 0.7.0
