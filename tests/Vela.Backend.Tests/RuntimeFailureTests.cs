@@ -330,16 +330,22 @@ public sealed class RuntimeFailureTests
     }
 
     /// <summary>Runs a program as <c>vela run</c> does, and reads its output as UTF-8.</summary>
-    internal static async Task<(int ExitCode, string Output, string Error)> RunAsync(string code, params (string Name, string Value)[] variables)
+    internal static Task<(int ExitCode, string Output, string Error)> RunAsync(string code, params (string Name, string Value)[] variables) =>
+        RunWithInputAsync(code, null, variables);
+
+    /// <summary>Runs a program that reads <paramref name="input"/> as UTF-8.</summary>
+    internal static async Task<(int ExitCode, string Output, string Error)> RunWithInputAsync(string code, string? input, params (string Name, string Value)[] variables)
     {
         var compilation = Compile(code);
         var service = new VelaBuildService(RuntimeProject("Vela.Runtime"), httpRuntimeProjectPath: RuntimeProject("Vela.Http.Runtime"),
-            sqliteRuntimeProjectPath: RuntimeProject("Vela.Sqlite.Runtime"), duckDbRuntimeProjectPath: RuntimeProject("Vela.DuckDb.Runtime"));
+            sqliteRuntimeProjectPath: RuntimeProject("Vela.Sqlite.Runtime"), duckDbRuntimeProjectPath: RuntimeProject("Vela.DuckDb.Runtime"),
+            yamlRuntimeProjectPath: RuntimeProject("Vela.Yaml.Runtime"));
         using var prepared = await service.PrepareRunAsync(compilation, "Failure", "runtime-failure-tests-" + code.GetHashCode(StringComparison.Ordinal));
         Assert.True(prepared.Succeeded, prepared.BuildOutput.StandardOutput + prepared.BuildOutput.StandardError);
 
         var start = new ProcessStartInfo("dotnet", ["exec", prepared.EntryAssemblyPath!])
         {
+            RedirectStandardInput = input is not null,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
@@ -355,6 +361,12 @@ public sealed class RuntimeFailureTests
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
+        if (input is not null)
+        {
+            await process.StandardInput.BaseStream.WriteAsync(Encoding.UTF8.GetBytes(input));
+            process.StandardInput.Close();
+        }
+
         await process.WaitForExitAsync();
         return (process.ExitCode, await output, await error);
     }

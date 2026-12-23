@@ -53,7 +53,7 @@ internal sealed partial class CSharpEmitter
                     var max = member?.Attributes?.Where(a => a.Name.Text == "max_length").Select(MaxLength).Min();
                     return $"{api}.Text({value}, {(required ? "true" : "false")}, {(max ?? int.MaxValue).ToString(CultureInfo.InvariantCulture)})";
                 case "Int": case "Long": case "UInt": case "Double": case "Float": case "Decimal":
-                case "Bool": case "Date": case "Uuid": case "Bytes":
+                case "Bool": case "Date": case "Instant": case "Uuid": case "Bytes": case "Secret":
                     AddJsonContract(name);
                     return $"{api}.ReadScalar<{name}>({value}, __VelaJsonContext.Default)";
                 case "Option" when current.TypeArguments is [var inner]:

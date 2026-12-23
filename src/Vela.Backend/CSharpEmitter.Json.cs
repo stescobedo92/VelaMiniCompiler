@@ -133,6 +133,11 @@ internal sealed partial class CSharpEmitter
                     return new() { ["type"] = "string", ["format"] = "uuid" };
                 case "Date":
                     return new() { ["type"] = "string", ["format"] = "date" };
+                case "Instant":
+                    return new() { ["type"] = "string", ["format"] = "date-time" };
+                case "Secret":
+                    predicates.Add($"{access} is not null");
+                    return new() { ["type"] = "string", ["format"] = "password" };
                 case "Bytes":
                     return new() { ["type"] = "string", ["format"] = "byte" };
                 case "Bool":

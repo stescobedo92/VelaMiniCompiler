@@ -38,7 +38,7 @@ internal sealed partial class CSharpEmitter
         "vela.core.time", "vela.core.random", "vela.core.io", "vela.core.encoding", "vela.core.env",
         "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http", "vela.core.di",
         "vela.core.graphql", "vela.core.grpc", "vela.core.app", "vela.core.sqlite", "vela.core.postgres",
-        "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.ownership", "vela.core.simd",
+        "vela.core.secret", "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.ownership", "vela.core.simd",
         "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", "vela.concurrent"
     };
     private static readonly Dictionary<string, int> RuntimeExceptionRanks = new(StringComparer.Ordinal)
@@ -1084,6 +1084,16 @@ internal sealed partial class CSharpEmitter
             };
         }
 
+        if (receiver.Type.IsSameAs(VelaType.PasswordCheck))
+        {
+            return member.Member.Text switch
+            {
+                "valid" => new ExpressionResult(VelaType.Bool, $"{receiver.Code}.Valid"),
+                "needs_rehash" => new ExpressionResult(VelaType.Bool, $"{receiver.Code}.NeedsRehash"),
+                _ => ReportUnsupportedMember(member, receiver)
+            };
+        }
+
         if (receiver.Type.IsSameAs(VelaType.HttpRequest))
         {
             return member.Member.Text switch
@@ -1390,6 +1400,11 @@ internal sealed partial class CSharpEmitter
 
         if (operation is TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual)
         {
+            if (left.Type.IsSameAs(right.Type) && left.Type.Name is "Instant" or "Date")
+            {
+                return new ExpressionResult(VelaType.Bool, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
+            }
+
             if (!left.Type.IsNumeric || !right.Type.IsNumeric)
             {
                 Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' requires numeric operands.");
@@ -2422,10 +2437,10 @@ internal sealed partial class CSharpEmitter
         {
             ConstraintKind.None => true,
             ConstraintKind.Numeric => type.IsNumeric || inner?.Kind == ConstraintKind.Numeric,
-            ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text"
+            ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant"
                 || (_enums.TryGetValue(type.Name, out var comparableEnum) && !comparableEnum.IsAlgebraic)
                 || inner?.Kind is ConstraintKind.Comparable or ConstraintKind.Numeric,
-            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Option" or "Result" or "Tuple"
+            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" or "Tuple"
                 || _records.ContainsKey(type.Name)
                 || _enums.ContainsKey(type.Name)
                 || (_objects.TryGetValue(type.Name, out var equatableObject) && equatableObject.Syntax.Kind == ObjectDeclarationKind.Struct)
@@ -2810,7 +2825,7 @@ internal sealed partial class CSharpEmitter
 
     private void EnsureHashable(VelaType type, TextSpan span)
     {
-        if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text" or "Date" or "Uuid" or "Option" or "Result" || _records.ContainsKey(type.Name) || _enums.ContainsKey(type.Name) || _objects.TryGetValue(type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
+        if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" || _records.ContainsKey(type.Name) || _enums.ContainsKey(type.Name) || _objects.TryGetValue(type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
         {
             return;
         }
@@ -2834,12 +2849,12 @@ internal sealed partial class CSharpEmitter
 
     private void EnsureOrdered(VelaType type, TextSpan span)
     {
-        if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text")
+        if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text" or "Date" or "Instant")
         {
             return;
         }
 
-        Report("VEL3006", span, $"Type '{type}' does not have a defined ordering.", "Use a numeric type, Bool, or Text for ordered collections.");
+        Report("VEL3006", span, $"Type '{type}' does not have a defined ordering.", "Use a numeric type, Bool, Text, Date, or Instant for ordered collections.");
     }
 
 
@@ -3074,9 +3089,13 @@ internal sealed partial class CSharpEmitter
         "Bool" => "bool",
         "Text" => "string",
         "Date" => "global::System.DateOnly",
+        "Instant" => "VelaInstant",
         "Uuid" => "global::System.Guid",
         "Bytes" => "global::System.ReadOnlyMemory<byte>",
         "ByteStream" => "global::System.IO.Stream",
+        "Secret" => "VelaSecret",
+        "CryptoKey" => "VelaCryptoKey",
+        "PasswordCheck" => "VelaPasswordCheck",
         "DuckDatabase" => "global::Vela.DuckDb.VelaDuckDatabase",
         "Any" => "object",
         "TcpConnection" => "TcpConnection",
