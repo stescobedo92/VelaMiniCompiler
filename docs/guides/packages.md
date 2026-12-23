@@ -25,9 +25,26 @@ Shipped std packages:
 - `vela.std.log` — leveled logging
 - `vela.std.config` — env/JSON config helpers
 - `vela.std.http` — bounded plaintext HTTP/1.1 **client** over TCP
+- `vela.std.test` — comparisons and generated values for tests
 
 Hosted REST/GraphQL/gRPC use **core modules** (`vela.core.http`, …), not the
 plaintext client package.
+
+### Install the standard packages {#install-standard}
+
+::: info After Vela 0.7.0
+`vela package trust` and `vela package source` are not in version 0.7.0.
+:::
+
+The [package gallery](https://stescobedo92.github.io/vela-packages-io/) has the standard packages. Trust its key and make it your registry once on each computer. Then add packages in the folder of your project.
+
+```sh
+vela package trust --source https://stescobedo92.github.io/vela-packages-io/registry/v3/index.json --fingerprint fc783e36239cc84abfdf8faacfa6bd086a0c2d2ac8fe51e99afe4553651da71c
+vela package source https://stescobedo92.github.io/vela-packages-io/registry/v3/index.json
+vela package add vela.std.cli@^0.1.0
+```
+
+The gallery is read-only for now. New packages arrive by pull request.
 
 ## Registry dependencies
 

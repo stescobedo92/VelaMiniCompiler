@@ -25,8 +25,25 @@ La biblioteca estándar incluye estos paquetes.
 - `vela.std.log` registra mensajes por nivel.
 - `vela.std.config` lee variables de entorno y JSON.
 - `vela.std.http` proporciona un cliente HTTP/1.1 sin cifrado sobre TCP con límites de recursos.
+- `vela.std.test` compara valores en las pruebas y las repite con valores generados.
 
 Para alojar REST, GraphQL o gRPC usa módulos del núcleo como `vela.core.http`.
+
+### Instalar los paquetes estándar {#install-standard}
+
+::: info Después de Vela 0.7.0
+`vela package trust` y `vela package source` no están en la versión 0.7.0.
+:::
+
+La [galería de paquetes](https://stescobedo92.github.io/vela-packages-io/) tiene los paquetes estándar. Confía en su clave y elígela como tu registro una vez en cada equipo. Después agrega paquetes en la carpeta de tu proyecto.
+
+```sh
+vela package trust --source https://stescobedo92.github.io/vela-packages-io/registry/v3/index.json --fingerprint fc783e36239cc84abfdf8faacfa6bd086a0c2d2ac8fe51e99afe4553651da71c
+vela package source https://stescobedo92.github.io/vela-packages-io/registry/v3/index.json
+vela package add vela.std.cli@^0.1.0
+```
+
+Por ahora la galería es de solo lectura. Los paquetes nuevos llegan por pull request.
 
 ## Dependencias de registro {#registry-dependencies}
 Una dependencia también puede proceder de un registro, que puede ser un servidor, una fuente estática o una carpeta.
