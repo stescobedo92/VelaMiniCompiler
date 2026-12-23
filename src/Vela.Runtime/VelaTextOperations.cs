@@ -11,7 +11,11 @@ public static partial class VelaTextOperations
     private const int MaximumLength = 1_073_741_791;
 
     // Decimal keeps 28 decimals and Double about 15, so no format needs more.
-    private static readonly string[] FixedFormats = [.. Enumerable.Range(0, 29).Select(static decimals => "F" + decimals.ToString(CultureInfo.InvariantCulture))];
+    private static readonly string[] FixedFormats =
+    [
+        "F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14",
+        "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "F25", "F26", "F27", "F28"
+    ];
 
     /// <summary>Returns the position of the first occurrence.</summary>
     public static Option<int> IndexOf(string value, string search) => Position(value.IndexOf(search, StringComparison.Ordinal));
