@@ -4,8 +4,11 @@ using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features.Authentication;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Vela.Runtime;
 
@@ -14,9 +17,10 @@ namespace Vela.Http;
 /// <summary>Immutable request data. A handler can keep it after the HTTP context is recycled.</summary>
 public sealed class VelaHttpRequest
 {
-    private readonly Dictionary<string, string> _route;
-    private readonly Dictionary<string, string> _query;
-    private readonly Dictionary<string, string> _headers;
+    private readonly KeyValuePair<string, object?>[] _route;
+    private readonly KeyValuePair<string, StringValues>[] _headers;
+    private readonly string _queryText;
+    private Dictionary<string, StringValues>? _query;
     private readonly ClaimsPrincipal? _user;
     private readonly CancellationToken _aborted;
     private VelaCancellation? _cancellation;
@@ -27,7 +31,9 @@ public sealed class VelaHttpRequest
     private VelaHttpRequest()
     {
         (Subject, Method, Path, Body) = ("", "", "", "");
-        _route = _query = _headers = [];
+        _route = [];
+        _headers = [];
+        _queryText = "";
     }
 
     /// <param name="request">The request that arrived.</param>
@@ -35,9 +41,10 @@ public sealed class VelaHttpRequest
     /// <param name="path">The path that the program wrote, for a route without a pattern of its own.</param>
     internal VelaHttpRequest(HttpRequest request, string body, string? path = null)
     {
-        _user = request.HttpContext.User;
+        // HttpContext.User creates a user when nobody has checked who it is.
+        _user = request.HttpContext.Features.Get<IHttpAuthenticationFeature>()?.User;
         _aborted = request.HttpContext.RequestAborted;
-        Subject = _user.Identity?.Name ?? "";
+        Subject = _user?.Identity?.Name ?? "";
         Method = request.Method;
         Body = body;
         if (path is not null)
@@ -49,12 +56,37 @@ public sealed class VelaHttpRequest
         {
             var received = request.Path.Value ?? "/";
             Path = request.HttpContext.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route } ? SpellAs(route, received) : received;
-            _route = request.RouteValues.ToDictionary(static p => p.Key,
-                static p => Convert.ToString(p.Value, CultureInfo.InvariantCulture) ?? "", StringComparer.OrdinalIgnoreCase);
+            _route = Copy(request.RouteValues);
         }
 
-        _query = request.Query.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
-        _headers = request.Headers.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+        _queryText = request.QueryString.Value ?? "";
+        _headers = Copy(request.Headers);
+    }
+
+    // A request has few values, and a program reads one or two, so a search is cheaper than a table for each request.
+    private static KeyValuePair<string, T>[] Copy<T>(ICollection<KeyValuePair<string, T>> values)
+    {
+        if (values.Count == 0)
+        {
+            return [];
+        }
+
+        var copy = new KeyValuePair<string, T>[values.Count];
+        values.CopyTo(copy, 0);
+        return copy;
+    }
+
+    private static T? Find<T>(KeyValuePair<string, T>[] values, string name)
+    {
+        foreach (var (key, value) in values)
+        {
+            if (key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return default;
     }
 
     /// <summary>
@@ -97,11 +129,11 @@ public sealed class VelaHttpRequest
     /// <summary>Gets the bounded UTF-8 request body.</summary>
     public string Body { get; }
     /// <summary>Gets a route segment or an empty string.</summary>
-    public string Param(string name) => _route.GetValueOrDefault(name, "");
+    public string Param(string name) => Convert.ToString(Find(_route, name), CultureInfo.InvariantCulture) ?? "";
     /// <summary>Gets a query value or an empty string.</summary>
-    public string Query(string name) => _query.GetValueOrDefault(name, "");
+    public string Query(string name) => _queryText.Length == 0 ? "" : (_query ??= QueryHelpers.ParseQuery(_queryText)).GetValueOrDefault(name).ToString();
     /// <summary>Gets a request header or an empty string.</summary>
-    public string Header(string name) => _headers.GetValueOrDefault(name, "");
+    public string Header(string name) => Find(_headers, name).ToString();
     /// <summary>Parses one integer query value without throwing on invalid or repeated values.</summary>
     public Option<int> QueryInt(string name) => Integer(Query(name));
     /// <summary>Parses one integer route segment.</summary>
@@ -211,10 +243,10 @@ public static class VelaHttpResults
     }
 
     /// <summary>Writes the headers that the program added.</summary>
-    /// <returns>The type of the body.</returns>
-    internal static string Send(string headers, IHeaderDictionary target)
+    /// <returns>The type of the body, or null when the program did not choose it.</returns>
+    internal static string? Send(string headers, IHeaderDictionary target)
     {
-        var type = "application/json";
+        string? type = null;
         foreach (var line in headers.AsSpan().EnumerateLines())
         {
             var colon = line.IndexOf(':');
@@ -332,25 +364,7 @@ public sealed partial class HttpServer
         foreach (var (key, handler) in _endpoints)
         {
             var split = key.IndexOf(' ');
-            var endpoint = app.MapMethods(key[(split + 1)..], [key[..split]], AsRequestDelegate(async context =>
-            {
-                string body;
-                try
-                {
-                    body = await ReadBodyAsync(context.Request, _maxBodyBytes, context.RequestAborted);
-                }
-                catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
-                {
-                    return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: 413);
-                }
-
-                var request = new VelaHttpRequest(context.Request, body);
-                var filtered = await FilterAsync(context, request);
-                return filtered.HasValue ? Respond(context, filtered.Value)
-                    : handler.Access is { Policies.Length: > 0 } access && !await AcceptsAsync(access, request)
-                        ? Results.Content("{\"error\":\"forbidden\"}", "application/json", statusCode: 403)
-                        : Respond(context, await handler.Invoke(request));
-            }));
+            var endpoint = app.MapMethods(key[(split + 1)..], [key[..split]], context => InvokeAsync(context, handler));
             if (handler.Access is { Role: { } role })
             {
                 endpoint.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole(role));
@@ -373,6 +387,28 @@ public sealed partial class HttpServer
         }
 
         return true;
+    }
+
+    private async Task InvokeAsync(HttpContext context, Handler handler)
+    {
+        if (await TryReadBodyAsync(context) is not { } body)
+        {
+            return;
+        }
+
+        var request = new VelaHttpRequest(context.Request, body);
+        if (_filters.Count > 0 && await FilterAsync(context, request) is { HasValue: true } filtered)
+        {
+            await Respond(context, filtered.Value);
+        }
+        else if (handler.Access is { Policies.Length: > 0 } access && !await AcceptsAsync(access, request))
+        {
+            await Write(context.Response, StatusCodes.Status403Forbidden, "{\"error\":\"forbidden\"}");
+        }
+        else
+        {
+            await Respond(context, await handler.Invoke(request));
+        }
     }
 
     /// <summary>Runs the filters in order, and returns the first response.</summary>
@@ -398,40 +434,39 @@ public sealed partial class HttpServer
     {
         // These endpoints do not read a body.
         var filtered = await FilterAsync(context, new VelaHttpRequest(context.Request, ""));
-        await (filtered.HasValue ? Respond(context, filtered.Value).ExecuteAsync(context) : next(context));
+        await (filtered.HasValue ? Respond(context, filtered.Value) : next(context));
     };
 
-    private static IResult Respond(HttpContext context, VelaHttpDetailedResponse result)
+    private static Task Respond(HttpContext context, VelaHttpDetailedResponse result)
     {
+        var response = context.Response;
         if (result.Location is not null)
         {
-            context.Response.Headers.Location = result.Location;
+            response.Headers.Location = result.Location;
         }
 
-        var type = result.IsOwn && result.Headers.Length != 0 ? VelaHttpResults.Send(result.Headers, context.Response.Headers) : "application/json";
-        return result.StatusCode is 204 or 205 or 304
-            ? Results.StatusCode(result.StatusCode)
-            : Results.Content(result.Body, type, Encoding.UTF8, result.StatusCode);
+        var type = result.IsOwn && result.Headers.Length != 0 ? VelaHttpResults.Send(result.Headers, response.Headers) : null;
+        if (result.StatusCode is 204 or 205 or 304)
+        {
+            response.StatusCode = result.StatusCode;
+            return Task.CompletedTask;
+        }
+
+        return Write(response, result.StatusCode, result.Body, type);
     }
 
     /// <summary>Gives the filters the same request that a typed route has, and then runs the operation.</summary>
     private async Task FilterGraphqlAsync(HttpContext context, VelaGraphqlSchema schema)
     {
-        string body;
-        try
+        if (await TryReadBodyAsync(context) is not { } body)
         {
-            body = await ReadBodyAsync(context.Request, _maxBodyBytes, context.RequestAborted);
-        }
-        catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
-        {
-            await Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: 413).ExecuteAsync(context);
             return;
         }
 
         var filtered = await FilterAsync(context, new VelaHttpRequest(context.Request, body));
         if (filtered.HasValue)
         {
-            await Respond(context, filtered.Value).ExecuteAsync(context);
+            await Respond(context, filtered.Value);
             return;
         }
 

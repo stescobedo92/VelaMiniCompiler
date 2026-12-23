@@ -225,9 +225,31 @@ public sealed class SecurityTests
         }
     }
 
-    private static HttpServer CreateServer(Action called)
+    [Theory]
+    [InlineData("GET", "/simple", 200)]
+    [InlineData("GET", "/typed/7", 200)]
+    [InlineData("POST", "/graphql", 200)]
+    [InlineData("GET", "/swagger", 200)]
+    [InlineData("GET", "/unknown", 404)]
+    [InlineData("GET", "/fails", 500)]
+    public async Task EveryAnswerForbidsToGuessItsTypeAndHidesTheServer(string method, string path, int status)
     {
-        var server = HttpServer.Create("127.0.0.1", 0);
+        await using var server = CreateServer(static () => { }, new StringWriter());
+        server.Get("/fails", static _ => throw new VelaIoException("The disk is full.", Here));
+        using var client = Connect(server.Start());
+        using var request = new HttpRequestMessage(new HttpMethod(method), path);
+        request.Content = method == "POST" ? new StringContent("{\"query\":\"{ a }\"}", Encoding.UTF8, "application/json") : null;
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(status, (int)response.StatusCode);
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.False(response.Headers.Contains("Server"));
+    }
+
+    private static HttpServer CreateServer(Action called, TextWriter? errors = null)
+    {
+        var server = new HttpServer("127.0.0.1", 0) { Errors = errors };
         server.UseSwagger("Test", "1", "");
         var schema = new VelaGraphqlSchema();
         schema.Query("a", () => Answer("1"));

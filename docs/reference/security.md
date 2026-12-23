@@ -42,7 +42,8 @@ findings SEC-01 through SEC-12.
   buffered bodies cap at 32 MiB; streamed reads are individually time-bounded.
 - **HTTP server:** [filters](/guides/rest#filters) run before every answer except
   health checks; handler errors return a generic `internal_error` and the reason
-  goes to the log; bodies over the limit answer 413; TLS starts at 1.2, also in gRPC.
+  goes to the log; bodies over the limit answer 413; TLS starts at 1.2, also in gRPC. Every
+  answer has `X-Content-Type-Options: nosniff`, and none names the server.
 - **Processes:** `system.exec` starts the program that `system.which` finds in
   `PATH`, never one of the current folder, and uses no shell. Windows runs `.cmd`
   and `.bat` files with `cmd.exe`, so their arguments cannot have quotation

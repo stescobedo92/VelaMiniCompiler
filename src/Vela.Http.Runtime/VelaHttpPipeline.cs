@@ -332,6 +332,7 @@ public sealed partial class HttpServer
         app.Use(async (context, next) =>
         {
             var start = _logging ? Stopwatch.GetTimestamp() : 0;
+            ForbidGuessing(context.Response);
             try
             {
                 await next(context);
@@ -406,6 +407,9 @@ public sealed partial class HttpServer
         }
     }
 
+    /// <summary>Tells a browser to use the type of the response. If it guesses, a text of a user can become a page with scripts.</summary>
+    private static void ForbidGuessing(HttpResponse response) => response.Headers.XContentTypeOptions = "nosniff";
+
     private static async Task RejectAsync(HttpContext context, int status, string body)
     {
         if (context.Response.HasStarted)
@@ -415,9 +419,8 @@ public sealed partial class HttpServer
         }
 
         context.Response.Clear();
-        context.Response.StatusCode = status;
-        context.Response.ContentType = "application/json";
-        await context.Response.WriteAsync(body, context.RequestAborted);
+        ForbidGuessing(context.Response);
+        await Write(context.Response, status, body);
     }
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
