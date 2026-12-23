@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Vela.Runtime;
 
 namespace Vela.Http.Graphql;
@@ -161,6 +162,7 @@ public sealed class GraphqlList<T>(GraphqlOutput<T> item) : GraphqlOutput<VelaVe
 
     internal override bool Write(GraphqlResponse response, VelaVector<T> value)
     {
+        response.Context?.CountItems(value.Count);
         var isValid = true;
         var level = response.Enter();
         response.Byte((byte)'[');
@@ -267,7 +269,16 @@ public sealed class GraphqlObject<T> : GraphqlOutput<T>
                 continue;
             }
 
-            var column = ((GraphqlField<T>)field.Field).ExecuteAsync(context, field, values);
+            ValueTask<GraphqlColumn> column;
+            try
+            {
+                column = ((GraphqlField<T>)field.Field).ExecuteAsync(context, field, values);
+            }
+            catch (Exception exception) when (pending is not null)
+            {
+                column = ValueTask.FromException<GraphqlColumn>(exception);
+            }
+
             if (column.IsCompletedSuccessfully)
             {
                 columns[index] = column.Result;
@@ -288,11 +299,21 @@ public sealed class GraphqlObject<T> : GraphqlOutput<T>
 
     private static async ValueTask<GraphqlColumn> WaitAsync(GraphqlPlan plan, GraphqlColumn[] columns, ValueTask<GraphqlColumn>[] pending)
     {
+        ExceptionDispatchInfo? failure = null;
         for (var index = 0; index < columns.Length; index++)
         {
-            columns[index] ??= await pending[index];
+            try
+            {
+                columns[index] ??= await pending[index];
+            }
+            catch (Exception exception)
+            {
+                // The other handlers still use the request, so the response has to wait for them.
+                failure ??= ExceptionDispatchInfo.Capture(exception);
+            }
         }
 
+        failure?.Throw();
         return new Column(plan, columns);
     }
 

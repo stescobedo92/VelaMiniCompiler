@@ -155,12 +155,12 @@ The server closes the channel when the client disconnects, when you close it you
 | Limit | Default | Change it with |
 | --- | --- | --- |
 | Levels of fields | 20 | `gql.limits(schema, levels, fields, items)` |
-| Fields in a document, after expanding fragments | 2,000 | `gql.limits` |
+| Fields in all the operations of a document, after expanding fragments | 2,000 | `gql.limits` |
 | List items in a response | 100,000 | `gql.limits` |
 | Nesting of the document text | 64 | Fixed |
 | Request body | The limit of the server | `http.set_max_body(server, bytes)` |
 
-- Check permissions inside the handler. An alias can request the same field several times.
+- Check permissions inside the handler, or for the whole endpoint with `http.middleware`. An alias can request the same field several times.
 - Call `gql.introspection(schema, false)` to hide the schema from clients.
 - Limit the size of each page in the handler, as `find` does in the example.
 - Add TLS, authentication and [rate limits](../overview/development#web) as for any other route.

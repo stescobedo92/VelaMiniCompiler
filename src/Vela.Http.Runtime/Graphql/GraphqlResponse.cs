@@ -25,6 +25,10 @@ internal sealed class GraphqlResponse(string document) : IDisposable
     private List<Error>? _errors;
 
     public int Length { get; private set; }
+
+    /// <summary>The context whose limits apply to the values.</summary>
+    public GraphqlContext? Context { get; set; }
+
     public ReadOnlyMemory<byte> Content => _buffer.AsMemory(0, Length);
     public bool HasErrors => _errors is not null;
 
@@ -66,7 +70,13 @@ internal sealed class GraphqlResponse(string document) : IDisposable
     }
 
     /// <summary>Records an error of the whole request.</summary>
-    public void AddError(string message, GraphqlLocation? location) => (_errors ??= []).Add(new Error(message, location, []));
+    public void AddError(string message, GraphqlLocation? location)
+    {
+        if ((_errors ??= []).Count < MaximumErrors)
+        {
+            _errors.Add(new Error(message, location, []));
+        }
+    }
 
     public void Byte(byte value) => Reserve(1)[Length++] = value;
 

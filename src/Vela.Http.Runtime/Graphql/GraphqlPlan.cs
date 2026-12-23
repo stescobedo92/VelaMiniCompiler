@@ -56,22 +56,23 @@ internal sealed class GraphqlPlanner
     private readonly GraphqlModel _model;
     private readonly GraphqlDocument _document;
     private readonly GraphqlContext? _context;
-    private int _remainingFields;
+    private readonly GraphqlBudget _budget;
 
-    private GraphqlPlanner(GraphqlModel model, GraphqlDocument document, GraphqlContext? context)
+    private GraphqlPlanner(GraphqlModel model, GraphqlDocument document, GraphqlContext? context, GraphqlBudget budget)
     {
         _model = model;
         _document = document;
         _context = context;
-        _remainingFields = model.Limits.Fields;
+        _budget = budget;
     }
 
     /// <summary>
     /// Plans an operation. Without a <paramref name="context"/> the plan contains every field, whatever its
     /// <c>@skip</c> and <c>@include</c> say, which is what validation has to check.
     /// </summary>
-    public static GraphqlPlan Plan(GraphqlModel model, GraphqlDocument document, GraphqlOperation operation, GraphqlContext? context) =>
-        new GraphqlPlanner(model, document, context).Merge(model.Root(operation.Kind)!, [operation.Selections], 1);
+    public static GraphqlPlan Plan(
+        GraphqlModel model, GraphqlDocument document, GraphqlOperation operation, GraphqlContext? context, GraphqlBudget budget) =>
+        new GraphqlPlanner(model, document, context, budget).Merge(model.Root(operation.Kind)!, [operation.Selections], 1);
 
     private GraphqlPlan Merge(GraphqlType type, List<List<GraphqlSelection>> selections, int depth)
     {
@@ -102,6 +103,7 @@ internal sealed class GraphqlPlanner
         {
             foreach (var selection in set)
             {
+                _budget.UseStep(selection.Location);
                 var isSelected = isIncluded && IsIncluded(selection);
                 switch (selection)
                 {
@@ -123,11 +125,7 @@ internal sealed class GraphqlPlanner
 
         void Add(GraphqlFieldNode node, bool isIncluded)
         {
-            if (--_remainingFields < 0)
-            {
-                throw new GraphqlRequestException($"The document selects more than {_model.Limits.Fields} fields.", node.Location);
-            }
-
+            _budget.UseField(node.Location);
             if (!byName.TryGetValue(node.Key, out var group))
             {
                 group = new Group(node, _model.FindField(type, node.Name));

@@ -187,6 +187,12 @@ public sealed class GraphqlResolver<TParent, THandler, TArguments, T>(
             }
             catch (Exception exception)
             {
+                if (context.Cancellation.IsCancellationRequested)
+                {
+                    // The other handlers still use the request, so it cannot end before them.
+                    await ((Task)Task.WhenAll(running.Where(static task => task is not null))).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                }
+
                 (errors ??= new string?[values.Length])[index] = Hide(context, exception);
             }
         }

@@ -156,23 +156,23 @@ internal static class GraphqlInputChecker
     /// <param name="type">The expected type.</param>
     /// <param name="value">The value to check.</param>
     /// <param name="isJson">Whether the value comes from JSON, where the values of an enum are strings.</param>
-    /// <param name="report">Receives every problem.</param>
+    /// <param name="report">Receives every problem, and returns whether to look for more.</param>
     /// <param name="onVariable">Receives every variable inside the value and the type of its position.</param>
-    public static void Check(GraphqlType type, GraphqlValue value, bool isJson,
-        Action<string, GraphqlValue> report, Action<GraphqlValue, GraphqlType>? onVariable = null)
+    /// <returns>Whether to look for more problems.</returns>
+    public static bool Check(GraphqlType type, GraphqlValue value, bool isJson,
+        Func<string, GraphqlValue, bool> report, Action<GraphqlValue, GraphqlType>? onVariable = null)
     {
         if (value.Kind == GraphqlValueKind.Variable)
         {
             onVariable?.Invoke(value, type);
-            return;
+            return true;
         }
 
         if (type.Kind == GraphqlKind.NonNull)
         {
             if (value.Kind == GraphqlValueKind.Null)
             {
-                report($"Expected a value of type {type}, but found null.", value);
-                return;
+                return report($"Expected a value of type {type}, but found null.", value);
             }
 
             type = type.Item!;
@@ -180,71 +180,47 @@ internal static class GraphqlInputChecker
 
         if (value.Kind == GraphqlValueKind.Null)
         {
-            return;
+            return true;
         }
 
         switch (type.Kind)
         {
             case GraphqlKind.List when value.Kind == GraphqlValueKind.List:
-                foreach (var item in value.Items)
-                {
-                    Check(type.Item!, item, isJson, report, onVariable);
-                }
-
-                break;
+                return value.Items.TrueForAll(item => Check(type.Item!, item, isJson, report, onVariable));
             case GraphqlKind.List:
-                Check(type.Item!, value, isJson, report, onVariable);
-                break;
+                return Check(type.Item!, value, isJson, report, onVariable);
             case GraphqlKind.InputObject when value.Kind == GraphqlValueKind.Object:
-                CheckFields(type.Inputs!.Value, value.Fields, $"The type {type}", value, isJson, report, onVariable);
-                break;
+                return CheckFields(type.Inputs!.Value, value.Fields, $"The type {type}", value, isJson, report, onVariable);
             case GraphqlKind.Enum when value.Kind == GraphqlValueKind.Enum || (isJson && value.Kind == GraphqlValueKind.String):
-                if (!type.Values.Any(member => member.Name == value.Text))
-                {
-                    report($"The type {type} has no value '{Shorten(value.Text)}'.", value);
-                }
-
-                break;
+                return type.Values.Any(member => member.Name == value.Text) || report($"The type {type} has no value '{Shorten(value.Text)}'.", value);
             case GraphqlKind.Scalar when type.Accepts!(value):
-                break;
+                return true;
             default:
-                report($"Expected a value of type {type}.", value);
-                break;
+                return report($"Expected a value of type {type}.", value);
         }
     }
 
-    public static void CheckFields(GraphqlInputField[] fields, List<GraphqlArgument> values, string owner, GraphqlValue parent, bool isJson,
-        Action<string, GraphqlValue> report, Action<GraphqlValue, GraphqlType>? onVariable)
+    public static bool CheckFields(GraphqlInputField[] fields, List<GraphqlArgument> values, string owner, GraphqlValue parent, bool isJson,
+        Func<string, GraphqlValue, bool> report, Action<GraphqlValue, GraphqlType>? onVariable)
     {
-        for (var index = 0; index < values.Count; index++)
+        var names = values.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        foreach (var value in values)
         {
-            var value = values[index];
-            for (var previous = 0; previous < index; previous++)
+            if (names?.Add(value.Name) == false && !report($"'{Shorten(value.Name)}' appears more than once.", value.Value))
             {
-                if (values[previous].Name == value.Name)
-                {
-                    report($"'{Shorten(value.Name)}' appears more than once.", value.Value);
-                    break;
-                }
+                return false;
             }
 
-            if (Array.Find(fields, field => field.Name == value.Name) is { } field)
+            if (Array.Find(fields, field => field.Name == value.Name) is { } field
+                ? !Check(field.Type, value.Value, isJson, report, onVariable)
+                : !report($"{owner} has no argument or field '{Shorten(value.Name)}'.", value.Value))
             {
-                Check(field.Type, value.Value, isJson, report, onVariable);
-            }
-            else
-            {
-                report($"{owner} has no argument or field '{Shorten(value.Name)}'.", value.Value);
+                return false;
             }
         }
 
-        foreach (var field in fields)
-        {
-            if (field.IsMandatory && !values.Exists(value => value.Name == field.Name))
-            {
-                report($"{owner} requires '{field.Name}' of type {field.Type}.", parent);
-            }
-        }
+        return Array.TrueForAll(fields, field => !field.IsMandatory || values.Exists(value => value.Name == field.Name)
+            || report($"{owner} requires '{field.Name}' of type {field.Type}.", parent));
     }
 
     [return: NotNullIfNotNull(nameof(text))]

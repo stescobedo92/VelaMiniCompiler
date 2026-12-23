@@ -162,7 +162,7 @@ public sealed class VelaGraphqlSchema
 
                 var variables = ReadVariables(model, operation, request.Variables, problems);
                 context = new GraphqlContext(this, model, variables, http, cancellation);
-                plan = problems.Count == 0 ? operation.Plan ?? GraphqlPlanner.Plan(model, document, operation, context) : null!;
+                plan = problems.Count == 0 ? operation.Plan ?? GraphqlPlanner.Plan(model, document, operation, context, new GraphqlBudget(model.Limits)) : null!;
             }
             else
             {
@@ -196,6 +196,7 @@ public sealed class VelaGraphqlSchema
     {
         response.Raw("{\"data\":"u8);
         var start = response.Length;
+        response.Context = context;
         try
         {
             if (!(await resolve()).Write(response))
@@ -274,10 +275,29 @@ public sealed class VelaGraphqlSchema
         }
 
         var values = new Dictionary<string, GraphqlValue>(StringComparer.Ordinal);
+        var given = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (json is { ValueKind: JsonValueKind.Object } members)
+        {
+            // Reads the object once, because each search in a JsonElement starts from the beginning.
+            var names = operation.Variables.Select(static variable => variable.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var member in members.EnumerateObject())
+            {
+                if (names.Contains(member.Name))
+                {
+                    given[member.Name] = member.Value;
+                }
+            }
+        }
+
         foreach (var variable in operation.Variables)
         {
+            if (problems.Count >= GraphqlValidator.MaximumProblems)
+            {
+                break;
+            }
+
             var type = model.FindType(variable.Type)!;
-            if (json is { ValueKind: JsonValueKind.Object } object_ && object_.TryGetProperty(variable.Name, out var element))
+            if (given.TryGetValue(variable.Name, out var element))
             {
                 GraphqlValue value;
                 try
@@ -290,7 +310,10 @@ public sealed class VelaGraphqlSchema
                 }
 
                 GraphqlInputChecker.Check(type, value, isJson: true, (message, _) =>
-                    problems.Add(new GraphqlRequestException($"The variable '${variable.Name}' is not valid. {message}", variable.Location)));
+                {
+                    problems.Add(new GraphqlRequestException($"The variable '${variable.Name}' is not valid. {message}", variable.Location));
+                    return problems.Count < GraphqlValidator.MaximumProblems;
+                });
                 values[variable.Name] = value;
             }
             else if (variable.Default is not null)

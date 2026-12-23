@@ -17,7 +17,10 @@ internal static class GraphqlEndpoint
     // Proxies usually close a connection that stays silent for a minute.
     private static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(15);
 
-    public static async Task HandleAsync(HttpContext http, VelaGraphqlSchema schema)
+    /// <param name="http">The request.</param>
+    /// <param name="schema">The schema to run.</param>
+    /// <param name="text">The body, if a filter has read it already.</param>
+    public static async Task HandleAsync(HttpContext http, VelaGraphqlSchema schema, string? text = null)
     {
         JsonDocument? body = null;
         try
@@ -40,7 +43,7 @@ internal static class GraphqlEndpoint
                         return;
                     }
 
-                    body = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted);
+                    body = text is null ? await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted) : JsonDocument.Parse(text);
                     request = Read(body.RootElement);
                 }
             }

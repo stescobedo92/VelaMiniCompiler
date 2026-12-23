@@ -457,4 +457,98 @@ public sealed class GraphqlTypedTests
 
         Assert.Same(stop, await Task.WhenAny(stop, Task.Delay(TimeSpan.FromSeconds(10))));
     }
+
+    [Fact]
+    public void EveryOperationOfADocumentSharesTheLimits()
+    {
+        var schema = CreateSchema();
+        var fields = string.Join(' ', Enumerable.Range(0, 500).Select(static i => $"a{i}: id"));
+        var operations = string.Concat(Enumerable.Range(0, 5).Select(static i => $"query Q{i} {{ customer {{ ...F }} }} "));
+
+        Assert.Equal(["The document selects more than 2000 fields."], Errors(schema.Execute($"{operations} fragment F on Customer {{ {fields} }}")));
+
+        // Undefined variables in a shared fragment are not reported once for every operation.
+        var many = string.Concat(Enumerable.Range(0, 700).Select(static i => $"query Q{i} {{ customer {{ ...F }} }} "));
+        Assert.InRange(Errors(schema.Execute($"{many} fragment F on Customer {{ id @skip(if: $a) name @skip(if: $b) }}")).Length, 1, 20);
+    }
+
+    [Fact]
+    public void InvalidVariablesStopAtAFewProblems()
+    {
+        var schema = CreateSchema();
+        const string query = "mutation($address: AddressInput!) { create(title: \"a\", address: $address) }";
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Equal(20, Errors(schema.Execute(query, $"{{\"address\":{{\"city\":\"a\",\"tags\":[{string.Join(',', Enumerable.Repeat("1", 200_000))}]}}}}")).Length);
+        Assert.Equal(20, Errors(schema.Execute(query, $"{{\"address\":{{{string.Join(',', Enumerable.Range(0, 200_000).Select(static i => $"\"x{i}\":1"))}}}}}")).Length);
+        Assert.InRange(clock.ElapsedMilliseconds, 0, 5_000);
+    }
+
+    [Fact]
+    public void ScalarListsCountTowardsTheLimitOfItems()
+    {
+        var schema = CreateSchema();
+        schema.AddQuery(Root("numbers", new GraphqlOption<VelaVector<int>>(new GraphqlList<int>(GraphqlScalars.Int)), static () => Option.Some(new VelaVector<int>([1, 2, 3]))));
+        schema.Limit(depth: 5, fields: 10, items: 5);
+
+        Assert.Equal("""{"numbers":[1,2,3]}""", Data_(schema.Execute("{ numbers }")));
+        Assert.Equal(["The response has more than 5 items. Request fewer."], Errors(schema.Execute("{ numbers more: numbers }")));
+    }
+
+    [Fact]
+    public async Task FiltersRunBeforeGraphql()
+    {
+        var bodies = new List<string>();
+        await using var server = VelaHttp.CreateServer("127.0.0.1", 0);
+        server.SetMaxBodyBytes(200);
+        server.Middleware(request =>
+        {
+            bodies.Add(request.Body);
+            return request.Header("X-Key") == "secret" ? Option.None<VelaHttpDetailedResponse>() : Option.Some(VelaHttpResults.Response(403, "{\"error\":\"key\"}"));
+        });
+        server.MountGraphql("/graphql", CreateSchema());
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Start()}") };
+        const string body = """{"query":"{ customer { id } }"}""";
+
+        async Task<(int, string)> Send(string? key, string text)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/graphql") { Content = new StringContent(text, System.Text.Encoding.UTF8, "application/json") };
+            if (key is not null)
+            {
+                request.Headers.Add("X-Key", key);
+            }
+
+            using var response = await client.SendAsync(request);
+            return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal((403, """{"error":"key"}"""), await Send(null, body));
+        Assert.Equal((200, """{"data":{"customer":{"id":10}}}"""), await Send("secret", body));
+        Assert.Equal([body, body], bodies);
+        Assert.Equal(413, (await Send("secret", new string('a', 300))).Item1);
+        Assert.Equal(400, (await Send("secret", "{")).Item1);
+    }
+
+    [Fact]
+    public void NoHandlerIsRunningWhenTheResponseIsReady()
+    {
+        var schema = CreateSchema();
+        var running = 0;
+        schema.AddQuery(new GraphqlResolver<GraphqlRoot, int, GraphqlNoArguments, VelaVector<Customer>>("late", new GraphqlList<Customer>(CustomerType), null, 0, static async (_, _, _, _) =>
+        {
+            await Task.Delay(10);
+            return Result.Ok<VelaVector<Customer>, string>(new VelaVector<Customer>([new Customer(1, "a"), new Customer(2, "b")]));
+        }));
+        schema.AddQuery(new GraphqlResolver<GraphqlRoot, int, GraphqlNoArguments, int>("slow", GraphqlScalars.Int, null, 0, async (_, _, _, context) =>
+        {
+            Interlocked.Increment(ref running);
+            await Task.Delay(300);
+            Interlocked.Decrement(ref running);
+            return Result.Ok<int, string>(context.Request.Path.Length);
+        }));
+        schema.Limit(depth: 5, fields: 10, items: 1);
+
+        Assert.Equal(["The response has more than 1 items. Request fewer."], Errors(schema.Execute("{ late { id } slow }")));
+        Assert.Equal(0, Volatile.Read(ref running));
+    }
 }

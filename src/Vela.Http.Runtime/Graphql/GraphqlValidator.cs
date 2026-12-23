@@ -3,7 +3,7 @@ namespace Vela.Http.Graphql;
 /// <summary>Checks a document against a schema, so that resolvers only run for valid requests.</summary>
 internal sealed class GraphqlValidator
 {
-    private const int MaximumProblems = 20;
+    internal const int MaximumProblems = 20;
 
     /// <summary>What an operation or a fragment uses by itself, without the fragments that it spreads.</summary>
     private sealed class Uses
@@ -17,18 +17,29 @@ internal sealed class GraphqlValidator
     private readonly GraphqlDocument _document;
     private readonly List<GraphqlRequestException> _problems = [];
     private readonly Dictionary<string, Uses> _fragments = new(StringComparer.Ordinal);
+    private readonly GraphqlBudget _budget;
 
     private GraphqlValidator(GraphqlModel model, GraphqlDocument document)
     {
         _model = model;
         _document = document;
+        _budget = new GraphqlBudget(model.Limits);
     }
 
     public static List<GraphqlRequestException> Validate(GraphqlModel model, GraphqlDocument document)
     {
         var validator = new GraphqlValidator(model, document);
-        validator.Validate();
-        return validator._problems.Count <= MaximumProblems ? validator._problems : validator._problems[..MaximumProblems];
+        try
+        {
+            validator.Validate();
+        }
+        catch (GraphqlRequestException limit)
+        {
+            validator._problems.Clear();
+            validator._problems.Add(limit);
+        }
+
+        return validator._problems;
     }
 
     private void Validate()
@@ -88,7 +99,7 @@ internal sealed class GraphqlValidator
         {
             try
             {
-                var plan = GraphqlPlanner.Plan(_model, _document, operation, context: null);
+                var plan = GraphqlPlanner.Plan(_model, _document, operation, context: null, _budget);
                 if (operation.Kind == GraphqlOperationKind.Subscription && (plan.Fields.Length != 1 || plan.Fields[0].Field is null))
                 {
                     Report("A subscription must select exactly one field.", operation.Location);
@@ -96,14 +107,26 @@ internal sealed class GraphqlValidator
 
                 operation.Plan = _document.HasConditions ? null : plan;
             }
-            catch (GraphqlRequestException problem)
+            catch (GraphqlRequestException problem) when (!_budget.IsExhausted)
             {
-                _problems.Add(problem);
+                if (!Report(problem.Message, problem.Location!.Value))
+                {
+                    return;
+                }
             }
         }
     }
 
-    private void Report(string message, GraphqlLocation location) => _problems.Add(new GraphqlRequestException(message, location));
+    /// <summary>Records a problem, and returns whether to look for more.</summary>
+    private bool Report(string message, GraphqlLocation location)
+    {
+        if (_problems.Count < MaximumProblems)
+        {
+            _problems.Add(new GraphqlRequestException(message, location));
+        }
+
+        return _problems.Count < MaximumProblems;
+    }
 
     private static string Shorten(string name) => GraphqlInputChecker.Shorten(name);
 
@@ -123,7 +146,7 @@ internal sealed class GraphqlValidator
     {
         foreach (var selection in selections)
         {
-            if (_problems.Count > MaximumProblems)
+            if (_problems.Count >= MaximumProblems)
             {
                 return;
             }
@@ -355,6 +378,7 @@ internal sealed class GraphqlValidator
         {
             foreach (var (value, expected) in uses.Variables)
             {
+                _budget.UseStep(value.Location);
                 used.Add(value.Text);
                 if (!variables.TryGetValue(value.Text, out var defined))
                 {
@@ -368,6 +392,7 @@ internal sealed class GraphqlValidator
 
             foreach (var spread in uses.Spreads)
             {
+                _budget.UseStep(spread.Location);
                 if (visited.Add(spread.Name))
                 {
                     reached.Add(spread.Name);

@@ -174,27 +174,8 @@ public sealed partial class HttpServer
                 try
                 {
                     var request = new VelaHttpRequest(context.Request, body);
-                    var filtered = default(Option<VelaHttpDetailedResponse>);
-                    foreach (var filter in _filters)
-                    {
-                        context.RequestAborted.ThrowIfCancellationRequested();
-                        filtered = await filter(request);
-                        if (filtered.HasValue)
-                        {
-                            break;
-                        }
-                    }
-
-                    context.RequestAborted.ThrowIfCancellationRequested();
-                    var result = filtered.HasValue ? filtered.Value : await handler.Invoke(request);
-                    if (result.Location is not null)
-                    {
-                        context.Response.Headers.Location = result.Location;
-                    }
-
-                    return result.StatusCode is 204 or 205 or 304
-                        ? Results.StatusCode(result.StatusCode)
-                        : Results.Content(result.Body, "application/json", Encoding.UTF8, result.StatusCode);
+                    var filtered = await FilterAsync(context, request);
+                    return Respond(context, filtered.HasValue ? filtered.Value : await handler.Invoke(request));
                 }
                 catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
                 {
@@ -210,5 +191,59 @@ public sealed partial class HttpServer
                 endpoint.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole(role));
             }
         }
+    }
+
+    /// <summary>Runs the filters in order, and returns the first response.</summary>
+    private async ValueTask<Option<VelaHttpDetailedResponse>> FilterAsync(HttpContext context, VelaHttpRequest request)
+    {
+        var filtered = default(Option<VelaHttpDetailedResponse>);
+        foreach (var filter in _filters)
+        {
+            context.RequestAborted.ThrowIfCancellationRequested();
+            filtered = await filter(request);
+            if (filtered.HasValue)
+            {
+                break;
+            }
+        }
+
+        context.RequestAborted.ThrowIfCancellationRequested();
+        return filtered;
+    }
+
+    private static IResult Respond(HttpContext context, VelaHttpDetailedResponse result)
+    {
+        if (result.Location is not null)
+        {
+            context.Response.Headers.Location = result.Location;
+        }
+
+        return result.StatusCode is 204 or 205 or 304
+            ? Results.StatusCode(result.StatusCode)
+            : Results.Content(result.Body, "application/json", Encoding.UTF8, result.StatusCode);
+    }
+
+    /// <summary>Gives the filters the same request that a typed route has, and then runs the operation.</summary>
+    private async Task FilterGraphqlAsync(HttpContext context, VelaGraphqlSchema schema)
+    {
+        string body;
+        try
+        {
+            body = await ReadBodyAsync(context.Request, _maxBodyBytes, context.RequestAborted);
+        }
+        catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
+        {
+            await Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: 413).ExecuteAsync(context);
+            return;
+        }
+
+        var filtered = await FilterAsync(context, new VelaHttpRequest(context.Request, body));
+        if (filtered.HasValue)
+        {
+            await Respond(context, filtered.Value).ExecuteAsync(context);
+            return;
+        }
+
+        await Graphql.GraphqlEndpoint.HandleAsync(context, schema, body);
     }
 }

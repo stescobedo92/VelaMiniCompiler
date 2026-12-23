@@ -73,7 +73,7 @@ The test binds to a random loopback port. The synchronous filter returns 403 for
 
 For `GET /private/profile` on port 8093, a missing or invalid token yields 401. An authenticated caller without the `admin` role gets 403. A valid HS256 token with issuer `vela-demo`, audience `admin-api`, expiry and `role` set to `admin` gets 200. Supply tokens from your own trusted issuer. JWT applies to the entire configured server, including health and documentation endpoints. Use separate listeners when access rules differ.
 
-Configure `http.use_tls(server, pfxPath, password)` before startup. Use HTTPS outside local tests. The CORS policy accepts a single exact origin. Rate limits use fixed windows per remote IP and return 429. `http.middleware` and `http.middleware_async` run in registration order on typed routes. The first response stops the chain. WebSockets handle bounded UTF-8 text messages. The [live transport tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) exercise TLS, authorization, origins, rate limits and fragmented frames.
+Configure `http.use_tls(server, pfxPath, password)` before startup. Use HTTPS outside local tests. The CORS policy accepts a single exact origin. Rate limits use fixed windows per remote IP and return 429. `http.middleware` and `http.middleware_async` run in registration order on typed routes and before each GraphQL request. The first response stops the chain. WebSockets handle bounded UTF-8 text messages. The [live transport tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) exercise TLS, authorization, origins, rate limits and fragmented frames.
 
 ## Nested JSON and typed SQL {#data}
 

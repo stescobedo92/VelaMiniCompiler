@@ -159,7 +159,8 @@ public sealed partial class HttpServer : IAsyncDisposable
         foreach (var (path, schema) in _graphqlMounts)
         {
             var mountSchema = schema;
-            RequestDelegate handler = context => Graphql.GraphqlEndpoint.HandleAsync(context, mountSchema);
+            RequestDelegate handler = _filters.Count == 0 ? context => Graphql.GraphqlEndpoint.HandleAsync(context, mountSchema)
+                : context => FilterGraphqlAsync(context, mountSchema);
             app.MapMethods(path, ["GET", "POST"], handler);
         }
 
