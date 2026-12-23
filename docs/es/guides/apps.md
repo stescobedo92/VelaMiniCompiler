@@ -7,8 +7,8 @@ description: Escribe una aplicación en Vela y publícala para la web, Android y
 
 Escribe la aplicación una sola vez con `vela.core.app`. El compilador la convierte en un sitio web que se puede instalar y funciona sin conexión, en un paquete de Android con controles nativos o en un programa de escritorio.
 
-::: info Después de Vela 0.7.0
-Este módulo necesita una CLI compilada con el código actual. En la versión 0.7.0, `vela new app` crea la [aplicación portable](../overview/platforms#portable-app), más pequeña.
+::: info Desde Vela 0.8.0
+Este módulo necesita Vela 0.8.0 o posterior. En la versión 0.7.0, `vela new app` crea la [aplicación portable](../overview/platforms#portable-app), más pequeña.
 :::
 
 ## Crear una aplicación {#start}

@@ -7,7 +7,7 @@ description: Put vela on your PATH from source or a GitHub release.
 
 Run `vela doctor` to check the SDK, signed catalog and adapters. [Verify the global installation](/overview/support#global).
 
-Download [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0). Choose the installer or the full portable archive for your platform. Keep the runtime folders beside the compiler. Check the version before running the [example projects](../examples/#setup).
+Download [Vela 0.8.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.0). Choose the installer or the full portable archive for your platform. Keep the runtime folders beside the compiler. Check the version before running the [example projects](../examples/#setup).
 
 ~~~sh
 vela --version

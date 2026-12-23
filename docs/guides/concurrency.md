@@ -46,7 +46,7 @@ otherwise. `try_send`/`try_receive` never block (receive returns an option),
 `send_async`/`receive_async` await capacity under cancellation, and `close`
 ends the stream so receivers finish deterministically.
 
-::: info After Vela 0.7.0
+::: info Since Vela 0.8.0
 `next_async` is the simplest way to read a whole channel. It waits for a value and returns nothing when the channel is closed and empty, so the loop ends without an exception.
 :::
 

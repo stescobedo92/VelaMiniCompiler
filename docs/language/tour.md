@@ -79,8 +79,8 @@ let moved = home with { x: 10 };   // Point(10, 4)
 
 The new values are evaluated in the order in which you write them. For a nested record, use another `with` inside. A name that is not a field reports `VEL3009`, and a class or a struct reports `VEL3002`. The word `with` remains valid as a name in other places.
 
-::: info After Vela 0.7.0
-`with`, and the use of a variant as a function, need a CLI built from the current source. Run `vela run examples/record-updates.vela` to try both.
+::: info Since Vela 0.8.0
+`with`, and the use of a variant as a function, need Vela 0.8.0 or later. Run `vela run examples/record-updates.vela` to try both.
 :::
 
 ## Enums with data

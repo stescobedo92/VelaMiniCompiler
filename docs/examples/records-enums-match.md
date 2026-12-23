@@ -36,7 +36,7 @@ The `examples/record-updates.vela` program applies events to a record. `with` re
 
 <<< @/../examples/record-updates.vela
 
-Output: `Ada 1 London`, `Ada 6 Paris`, `pack`, `2 pay send`. This program needs a CLI built after version 0.7.0.
+Output: `Ada 1 London`, `Ada 6 Paris`, `pack`, `2 pay send`. This program needs Vela 0.8.0 or later.
 
 ## Enums with data
 

@@ -7,8 +7,8 @@ description: "Crea una API GraphQL tipada con consultas, mutaciones, suscripcion
 
 Declara tus datos como registros y enumeraciones de Vela y conecta funciones a los campos. El compilador obtiene el esquema GraphQL de esos tipos y comprueba cada función con él.
 
-::: info Después de Vela 0.7.0
-Los campos tipados necesitan una CLI compilada desde el código actual. La versión 0.7.0 solo admite [campos que devuelven texto JSON](#json) y una parte pequeña de la sintaxis de consulta.
+::: info Desde Vela 0.8.0
+Los campos tipados necesitan Vela 0.8.0 o posterior. La versión 0.7.0 solo admite [campos que devuelven texto JSON](#json) y una parte pequeña de la sintaxis de consulta.
 :::
 
 ## Responder una consulta tipada {#start}

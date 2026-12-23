@@ -5,7 +5,7 @@ description: "Build a shared Vela application, boot a Multiboot guest and test a
 
 # Application and firmware targets
 
-Install [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) and replace `Invoke-VelaLocal` with `vela` in the examples. To reproduce the checks from [the tagged source](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0), run this block at the repository root with PowerShell 7 and the .NET 10 SDK.
+Install [Vela 0.8.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.0) and replace `Invoke-VelaLocal` with `vela` in the examples. To reproduce the checks from [the tagged source](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0), run this block at the repository root with PowerShell 7 and the .NET 10 SDK.
 
 ~~~powershell
 dotnet build Vela.slnx -c Release
@@ -47,8 +47,8 @@ Invoke-VelaLocal build $notes --target web --output artifacts/platforms/notes-we
 Invoke-VelaLocal build $notes --target android --output artifacts/platforms/notes-android
 ~~~
 
-::: info After Vela 0.7.0
-`vela.core.app` needs a CLI built from the current source. In version 0.7.0, `new app` creates the portable application of the next section.
+::: info Since Vela 0.8.0
+`vela.core.app` needs Vela 0.8.0 or later. In version 0.7.0, `new app` creates the portable application of the next section.
 :::
 
 ## Portable app without .NET {#portable-app}

@@ -69,8 +69,8 @@ let moved = home with { x: 10 };   // Point(10, 4)
 
 Los valores nuevos se evalúan en el orden en que los escribes. Para un registro anidado, usa otro `with` dentro. Un nombre que no es un campo produce `VEL3009`, y una clase o una estructura producen `VEL3002`. La palabra `with` sigue siendo válida como nombre en otros lugares.
 
-::: info Después de Vela 0.7.0
-`with` y el uso de una variante como función necesitan una CLI compilada con el código actual. Ejecuta `vela run examples/record-updates.vela` para probar ambos.
+::: info Desde Vela 0.8.0
+`with` y el uso de una variante como función necesitan Vela 0.8.0 o posterior. Ejecuta `vela run examples/record-updates.vela` para probar ambos.
 :::
 
 ## Enumeraciones con datos {#enums-with-data}

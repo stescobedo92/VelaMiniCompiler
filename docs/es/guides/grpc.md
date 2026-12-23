@@ -7,8 +7,8 @@ description: "Crea servicios y clientes gRPC tipados con flujos, plazos, autenti
 
 Declara tus mensajes como registros y enumeraciones de Vela y conecta funciones a los métodos. El compilador obtiene el formato Protobuf de esos tipos, así que no tienes que escribir ni compilar un archivo `.proto`. Los programas en otros lenguajes llaman al mismo servicio con [el contrato que imprime Vela](#proto).
 
-::: info Después de Vela 0.7.0
-Los métodos tipados necesitan una CLI compilada desde el código actual. La versión 0.7.0 solo admite [métodos que intercambian texto](#text).
+::: info Desde Vela 0.8.0
+Los métodos tipados necesitan Vela 0.8.0 o posterior. La versión 0.7.0 solo admite [métodos que intercambian texto](#text).
 :::
 
 ## Llamar a un método tipado {#start}

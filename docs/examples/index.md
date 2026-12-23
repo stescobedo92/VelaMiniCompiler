@@ -1,6 +1,6 @@
 ---
 title: Vela examples
-description: Find complete programs by task and run them with Vela 0.7.0. Compare output, expected diagnostics and platform requirements.
+description: Find complete programs by task and run them with Vela 0.8.0. Compare output, expected diagnostics and platform requirements.
 ---
 
 <script setup>
@@ -13,19 +13,19 @@ Choose what you want to build. Each guide includes code, commands and a way to c
 
 <ExampleFinder />
 
-## Get the 0.7.0 examples {#setup}
+## Get the 0.8.0 examples {#setup}
 
-Install the [full Vela distribution](../getting-started/install) and the SDK specified by [global.json](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.7.0/global.json). Use a fresh directory for experiments. The installer supplies the tools. The following checkout supplies the code, manifests, migrations, test clients and local dependencies used in these guides.
+Install the [full Vela distribution](../getting-started/install) and the SDK specified by [global.json](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/global.json). Use a fresh directory for experiments. The installer supplies the tools. The following checkout supplies the code, manifests, migrations, test clients and local dependencies used in these guides.
 
 ~~~sh
-git clone --branch v0.7.0 https://github.com/stescobedo92/VelaMiniCompiler.git Vela-0.7.0
-cd Vela-0.7.0
+git clone --branch v0.8.0 https://github.com/stescobedo92/VelaMiniCompiler.git Vela-0.8.0
+cd Vela-0.8.0
 vela --version
 vela doctor
 vela run examples/hello.vela
 ~~~
 
-You should see `vela 0.7.0`, the runtime and its adapters, then `Hello, Vela!`. You can also [download the source ZIP](https://github.com/stescobedo92/VelaMiniCompiler/archive/refs/tags/v0.7.0.zip) and open the extracted folder. Historical compatibility tests need Git history. If your CLI is older, [build a local copy](../overview/modulos#preparar-la-cli) and substitute `dotnet $vela` for `vela`.
+You should see `vela 0.8.0`, the runtime and its adapters, then `Hello, Vela!`. You can also [download the source ZIP](https://github.com/stescobedo92/VelaMiniCompiler/archive/refs/tags/v0.8.0.zip) and open the extracted folder. Historical compatibility tests need Git history. If your CLI is older, [build a local copy](../overview/modulos#preparar-la-cli) and substitute `dotnet $vela` for `vela`.
 
 Start each recipe at the root of this checkout unless its first step changes directory. `vela check` checks the source, `vela test` runs test functions and `vela run` executes `main`. Native and device targets need [additional tools](../overview/platforms).
 

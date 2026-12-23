@@ -6,8 +6,8 @@ lang: es-MX
 
 # Proyectos, módulos y pruebas
 
-::: info Vela 0.7.0
-Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.7.0 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
+::: info Vela 0.8.0
+Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.8.0 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
 :::
 
 ## Preparar la CLI
@@ -15,7 +15,7 @@ Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes
 Instala el [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) compatible con el `global.json` del repositorio. En una consola de PowerShell, ejecuta lo siguiente. Si ya tienes el repositorio, empieza en su raíz y omite la clonación.
 
 ~~~powershell
-git clone --branch v0.7.0 https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.8.0 https://github.com/stescobedo92/VelaMiniCompiler.git
 Set-Location VelaMiniCompiler
 dotnet build Vela.slnx -c Release
 $vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
@@ -26,7 +26,7 @@ En Bash puedes guardar la ruta con `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/
 
 ## Construir una reserva de inventario
 
-El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
+El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
 
 ### 1. Declarar el paquete
 
@@ -87,14 +87,14 @@ Revisa si guardabas borradores o copias de funciones en `src/`. Ahora se compila
 | `public` | Desde otros archivos o paquetes de código fuente que importen el módulo. |
 | Sin modificador | En un módulo explícito se limita al paquete. Los archivos sin módulo mantienen las convenciones anteriores. |
 
-Un archivo admite un único `module` y varios archivos pueden contribuir al mismo módulo. Las funciones de módulos distintos pueden tener el mismo nombre. Para llamarlas desde otro módulo usa `include nombre as alias` y `alias.funcion()`. Los [tipos y constantes](#type-namespaces) siguen la misma regla después de la versión 0.7.0. Los alias de módulos de la biblioteca estándar y paquetes externos conservan el ámbito compartido de la compilación. `public` por sí solo no crea una exportación de [ABI nativa](/es/guides/native-interop).
+Un archivo admite un único `module` y varios archivos pueden contribuir al mismo módulo. Las funciones de módulos distintos pueden tener el mismo nombre. Para llamarlas desde otro módulo usa `include nombre as alias` y `alias.funcion()`. Los [tipos y constantes](#type-namespaces) siguen la misma regla desde la versión 0.8.0. Los alias de módulos de la biblioteca estándar y paquetes externos conservan el ámbito compartido de la compilación. `public` por sí solo no crea una exportación de [ABI nativa](/es/guides/native-interop).
 
 Prueba reemplazar `stock.reserve(12, 5)` por `stock.valid(5)` en una copia del programa. El compilador debe señalar el archivo del llamador con `VEL3043`. Los ciclos entre módulos producen `VEL3042`. Una operación inexistente en un módulo importado produce `VEL3044`.
 
 ## Repetir un nombre de tipo en varios módulos {#type-namespaces}
 
-::: info Después de Vela 0.7.0
-Esta sección necesita una CLI compilada desde el código actual. La versión 0.7.0 exige que los nombres de tipos y constantes sean únicos en la compilación, y su etiqueta no incluye este ejemplo.
+::: info Desde Vela 0.8.0
+Esta sección necesita Vela 0.8.0 o posterior. La versión 0.7.0 exige que los nombres de tipos y constantes sean únicos en la compilación, y su etiqueta no incluye este ejemplo.
 :::
 
 El paquete `examples/packages/orders` tiene dos registros llamados `Item`. Uno es una línea de un pedido y el otro cuenta las unidades de un estante del almacén. Cada módulo declara además su propio `Status` y su propio `LIMIT`.

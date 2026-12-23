@@ -82,7 +82,7 @@ The portable header declares child types first. `VelaCall_restock` returns a `Ve
 
 The client owns the binding. Never copy an active binding or throw across C. A release during a call returns false. In version 0.7.0 the client must also serialize the calls, and a call inside another one returns false. The C and C++ test calls the binding 10,000 times and checks that the context is released exactly once. This portable interface is separate from the `public ffi fn` status and buffer protocol. Clients were validated on Windows x64 and Linux x64. The CI matrix also runs the script on macOS.
 
-::: info After Vela 0.7.0
+::: info Since Vela 0.8.0
 A callback can receive and return records, also nested ones. The header gives them to the client as C structures. Several threads can call one binding at the same time, a callback can call it again, and `VelaRelease_invoice` returns false until every call ends. This count costs 7 ns for each call: 10 ns instead of 3 ns in a test with one thread. See [records and threads in one example](../examples/native-targets#callback-records).
 :::
 
@@ -98,7 +98,7 @@ Invoke-VelaLocal run examples/integration/config.vela
 
 `yaml.deserialize<T>(text)` returns `Option<T>`. The compiler generates readers for public, acyclic records, concrete generic records, lists, fixed arrays, `HashMap<Text, T>`, optional fields and scalar values. A missing or null optional field is `None`. Extra or repeated keys, missing required fields and invalid values reject the entire document. Quote numeric or Boolean text. The reader uses JSON-style decimal numbers, finite floats and common Boolean and null spellings. It accepts up to 1,048,576 UTF-16 code units and depth 32, and rejects complex keys.
 
-::: info After Vela 0.7.0
+::: info Since Vela 0.8.0
 `yaml.deserialize_all<T>(text)` returns `Option<List<T>>` with a value for each document. The reader accepts aliases, the merge key `<<` and the tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map` and `!!seq`. Other tags reject the text, and no tag creates a type of the program. Aliases can add up to 1,048,576 nodes and characters to a text, so a small file cannot fill the memory. An alias cannot contain itself. See the [example with several documents](../examples/data-formats#yaml-documents).
 :::
 

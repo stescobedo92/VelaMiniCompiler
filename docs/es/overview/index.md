@@ -6,7 +6,7 @@ lang: es-MX
 
 # Panorama general
 
-Busca un [ejemplo completo por tarea](../examples/) o consulta la [guía de Vela 0.7.0](./next) y los [destinos de aplicaciones y firmware](./platforms).
+Busca un [ejemplo completo por tarea](../examples/) o consulta las [novedades de Vela 0.8.0](../release/changelog#v0-8-0) y los [destinos de aplicaciones y firmware](./platforms).
 
 Vela compila archivos `.vela` a C# y usa el SDK de .NET para producir el ejecutable o la biblioteca. Puedes construir una herramienta de consola, una aplicación de escritorio y un servicio HTTP con el mismo lenguaje. El tipo de aplicación determina qué componentes debes distribuir.
 
@@ -15,7 +15,7 @@ Consulta los [ejemplos de integración](./development) para probar controladores
 En el compilador local puedes seguir el recorrido de un [registro desde Vela hasta C y C++](./next#ffi), probar la [propiedad de un inventario](./next#loans) y comparar [el mismo paquete en Native AOT y WebAssembly](./next#adapters). Cada ejemplo indica los requisitos y cómo verificar el resultado.
 
 ::: tip Cómo leer esta sección
-Instala [Vela 0.7.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) y usa los [ejemplos de esa versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples). Conservamos la [guía de 0.6.0](./release-06) y las [pruebas de compatibilidad](./support) para comparar versiones. Consulta los [límites actuales](./evolucion).
+Instala [Vela 0.8.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.0) y usa los [ejemplos de esa versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples). Conservamos las guías de [0.7.0](./next) y [0.6.0](./release-06) y las [pruebas de compatibilidad](./support) para comparar versiones. Consulta los [límites actuales](./evolucion).
 :::
 
 ## Estado de la verificación
@@ -24,7 +24,7 @@ En Windows x64 se verificaron dos entregas distintas, una CLI de inventario comp
 
 ## Qué puedes construir
 
-| Aplicación | Ejemplos de 0.7.0 | Qué evaluar al desplegar |
+| Aplicación | Ejemplos de 0.8.0 | Qué evaluar al desplegar |
 | --- | --- | --- |
 | CLI, procesos por lotes y utilidades | [Archivos, JSON, colecciones y procesos](/es/reference/core-modules), argumentos y pruebas | Permisos de archivos, límites de entrada y publicación nativa por plataforma |
 | Servicios internos y API REST | [HTTP](/es/guides/rest), [Swagger](/es/guides/swagger), [inyección de dependencias](/es/guides/dependency-injection), GraphQL y gRPC | Runtime de .NET, autenticación, transporte, límites, registros y carga |
@@ -36,7 +36,7 @@ En Windows x64 se verificaron dos entregas distintas, una CLI de inventario comp
 | Aplicaciones Android | [APK de inventario](./platforms#android) | Probado en emulador x86-64 API 35. ARM64 solo se compiló de forma cruzada. Usa tu propia clave para distribuir. |
 | Sistemas experimentales | [Terminal Multiboot](./platforms#kernel) y [filtros periódicos](./platforms#time) | QEMU y simavr. Quedan fuera los plazos de hardware, los sistemas operativos generales y los drivers del anfitrión. |
 
-**Para elegir un primer proyecto**, empieza por una CLI con entradas acotadas o un servicio de uso interno. Para un servicio público, aplica la [guía de producción](./produccion). Vela 0.7.0 incluye [aplicaciones de escritorio, WebAssembly y Android, un kernel x86 y firmware para ATmega2560](./platforms). Las pruebas con simuladores cubren configuraciones concretas. La temporización física sigue pendiente de verificación.
+**Para elegir un primer proyecto**, empieza por una CLI con entradas acotadas o un servicio de uso interno. Para un servicio público, aplica la [guía de producción](./produccion). Vela 0.8.0 incluye [aplicaciones de escritorio, WebAssembly y Android, un kernel x86 y firmware para ATmega2560](./platforms). Las pruebas con simuladores cubren configuraciones concretas. La temporización física sigue pendiente de verificación.
 
 ## Alcance del compilador
 

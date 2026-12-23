@@ -1,6 +1,6 @@
 ---
 title: Ejemplos de Vela
-description: Encuentra programas completos por tarea y ejecútalos con Vela 0.7.0. Compara salidas, diagnósticos previstos y requisitos de cada plataforma.
+description: Encuentra programas completos por tarea y ejecútalos con Vela 0.8.0. Compara salidas, diagnósticos previstos y requisitos de cada plataforma.
 ---
 
 <script setup>
@@ -13,19 +13,19 @@ Elige qué quieres construir. Cada guía incluye código, comandos y una forma d
 
 <ExampleFinder />
 
-## Descargar los ejemplos de 0.7.0 {#setup}
+## Descargar los ejemplos de 0.8.0 {#setup}
 
-Instala la [distribución completa de Vela](../getting-started/install) y el SDK que indica [global.json](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.7.0/global.json). Usa un directorio nuevo para experimentar. El instalador aporta las herramientas. Esta copia del repositorio incluye el código, los manifiestos, las migraciones, los clientes de prueba y las dependencias locales de las guías.
+Instala la [distribución completa de Vela](../getting-started/install) y el SDK que indica [global.json](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/global.json). Usa un directorio nuevo para experimentar. El instalador aporta las herramientas. Esta copia del repositorio incluye el código, los manifiestos, las migraciones, los clientes de prueba y las dependencias locales de las guías.
 
 ~~~sh
-git clone --branch v0.7.0 https://github.com/stescobedo92/VelaMiniCompiler.git Vela-0.7.0
-cd Vela-0.7.0
+git clone --branch v0.8.0 https://github.com/stescobedo92/VelaMiniCompiler.git Vela-0.8.0
+cd Vela-0.8.0
 vela --version
 vela doctor
 vela run examples/hello.vela
 ~~~
 
-Deberías ver `vela 0.7.0`, el runtime y sus adaptadores, y por último `Hello, Vela!`. También puedes [descargar el ZIP del código](https://github.com/stescobedo92/VelaMiniCompiler/archive/refs/tags/v0.7.0.zip) y abrir la carpeta descomprimida. Las pruebas de compatibilidad histórica requieren el historial de Git. Si tu CLI es anterior, [compila una copia local](../overview/modulos#preparar-la-cli) y sustituye `vela` por `dotnet $vela`.
+Deberías ver `vela 0.8.0`, el runtime y sus adaptadores, y por último `Hello, Vela!`. También puedes [descargar el ZIP del código](https://github.com/stescobedo92/VelaMiniCompiler/archive/refs/tags/v0.8.0.zip) y abrir la carpeta descomprimida. Las pruebas de compatibilidad histórica requieren el historial de Git. Si tu CLI es anterior, [compila una copia local](../overview/modulos#preparar-la-cli) y sustituye `vela` por `dotnet $vela`.
 
 Empieza cada ejercicio en la raíz del repositorio salvo que el primer paso cambie de carpeta. `vela check` comprueba el código, `vela test` ejecuta las pruebas y `vela run` llama a `main`. Los destinos nativos y de dispositivos requieren [herramientas adicionales](../overview/platforms).
 

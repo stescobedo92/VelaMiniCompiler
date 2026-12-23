@@ -7,8 +7,8 @@ description: Decide quién puede llamar a cada ruta con roles, políticas y toke
 
 Un servidor con claves JWT responde 401 a toda petición sin un token válido. Después, cada ruta de un controlador indica quién más puede llamarla. También puedes entregar tokens desde tu propio inicio de sesión y cambiar las claves mientras el servidor funciona.
 
-::: info Después de Vela 0.7.0
-`@policy`, `@anonymous` y las funciones de esta página necesitan una CLI compilada desde el código actual. La versión 0.7.0 admite `http.use_jwt` con un único secreto fijo y `@role`.
+::: info Desde Vela 0.8.0
+`@policy`, `@anonymous` y las funciones de esta página necesitan Vela 0.8.0 o posterior. La versión 0.7.0 admite `http.use_jwt` con un único secreto fijo y `@role`.
 :::
 
 ## Ejecutar una API completa {#start}

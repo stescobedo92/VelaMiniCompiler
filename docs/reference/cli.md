@@ -12,7 +12,7 @@ vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-See [changes in 0.7.0](/overview/next#build) to test the local compiler. Use the examples from tag `v0.7.0`.
+See [what is new in 0.8.0](/release/changelog#v0-8-0). Use the examples from tag `v0.8.0`.
 
 For practical measurements, see the [development examples and their limits](/overview/development#metrics).
 
@@ -38,7 +38,7 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.7.0
+::: info Vela 0.8.0
 Use `vela doctor` to verify the runtime. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 
@@ -71,7 +71,7 @@ vela package outdated [package-directory] [--source url]
 Common flags: `--color auto|always|never`, verbosity / `--quiet`.
 
 `run` and `build` are incremental. Each program/output pair keeps a workspace in
-the system temp directory's `vela` folder. After version 0.7.0 Linux and macOS use
+the system temp directory's `vela` folder. Since version 0.8.0, Linux and macOS use
 `~/.vela/build`, which only the current user can open. The administrator account
 uses `/var/cache/vela/build` on Linux. With `VELA_BUILD_DIR`,
 Vela uses the `vela-build` folder inside the directory you choose. Vela creates
@@ -79,14 +79,14 @@ that directory if needed and rejects one that every account can write to. Choose
 trust, because Vela runs the programs stored there. Unchanged files are not rewritten, and
 when the generated code, project, `global.json`, linked runtime sources, and
 published outputs are all unchanged the .NET SDK is not invoked at all.
-`vela clean` deletes that cache. After version 0.7.0, large packages also keep the
+`vela clean` deletes that cache. Since version 0.8.0, large packages also keep the
 [generated code of unchanged functions](../overview/development#body-cache) there. `run` streams output live, forwards standard
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
-Vela 0.7.0 supports Native AOT for SQLite. HTTP applications
+Vela supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
-pass `--mode native-aot`. In 0.7.0 explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
+pass `--mode native-aot`. Explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
 lists the known targets and whether Native AOT can publish each from the current
 host. Native AOT does not cross operating systems, so cross-OS requests fail

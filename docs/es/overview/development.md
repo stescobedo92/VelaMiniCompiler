@@ -29,8 +29,8 @@ La vigilancia incluye carpetas de dependencias externas e invalida la cadena de 
 
 ## Reutilizar cuerpos de función sin cambios {#body-cache}
 
-::: info Después de Vela 0.7.0
-Esta sección necesita una CLI compilada desde el código actual. La versión 0.7.0 solo reutiliza cuerpos mientras `vela watch` está en marcha.
+::: info Desde Vela 0.8.0
+Esta sección necesita Vela 0.8.0 o posterior. La versión 0.7.0 solo reutiliza cuerpos mientras `vela watch` está en marcha.
 :::
 
 El compilador conserva el código generado de cada función y método. Un cuerpo se vuelve a generar cuando cambia su texto, su posición, las importaciones de su archivo o la interfaz de algo que nombra. La interfaz es una firma, un tipo con sus campos, un enum o una constante. Por eso, cambiar el cuerpo de una función no afecta a quienes la llaman, y cambiar un registro solo afecta al código que puede llegar a él.
@@ -71,7 +71,7 @@ La prueba escucha en un puerto aleatorio de la interfaz local. El filtro síncro
 
 <<< @/../examples/integration/web-pipeline.vela
 
-Para `GET /private/profile` en el puerto 8093, un token ausente o inválido produce 401. Un usuario autenticado sin el rol `admin` recibe 403. Un token HS256 válido con emisor `vela-demo`, audiencia `admin-api`, caducidad y `role` igual a `admin` recibe 200. Usa un emisor de confianza. JWT protege todo el servidor configurado, incluidas las rutas de salud y documentación. Separa los servidores si necesitan políticas distintas. Después de 0.7.0, [cada ruta puede tener su propia política](../guides/protect-api) o responder sin token.
+Para `GET /private/profile` en el puerto 8093, un token ausente o inválido produce 401. Un usuario autenticado sin el rol `admin` recibe 403. Un token HS256 válido con emisor `vela-demo`, audiencia `admin-api`, caducidad y `role` igual a `admin` recibe 200. Usa un emisor de confianza. JWT protege todo el servidor configurado, incluidas las rutas de salud y documentación. Separa los servidores si necesitan políticas distintas. Desde la versión 0.8.0, [cada ruta puede tener su propia política](../guides/protect-api) o responder sin token.
 
 Configura `http.use_tls(server, pfxPath, password)` antes de iniciar. Usa HTTPS fuera de las pruebas locales. CORS admite un origen exacto. Los límites usan ventanas fijas por IP remota y devuelven 429. `http.middleware` y `http.middleware_async` se ejecutan en orden de registro en las rutas tipadas y antes de cada petición GraphQL. La primera respuesta detiene la cadena. WebSockets procesa mensajes de texto UTF-8 con tamaño limitado. Las [pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren TLS, autorización, orígenes, límites y tramas fragmentadas.
 

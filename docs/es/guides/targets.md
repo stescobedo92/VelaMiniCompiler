@@ -9,7 +9,7 @@ description: "Elige el modo de distribución y la plataforma de destino."
 
 Consulta los [destinos de aplicaciones y firmware](/es/overview/platforms) para probar escritorio, navegador, Android, Multiboot y ATmega2560 con la CLI local.
 
-Consulta [Native AOT, NuGet y sitios comprimidos](/es/overview/next#targets) en Vela 0.7.0.
+Consulta [Native AOT, NuGet y sitios comprimidos](/es/overview/next#targets).
 
 `vela build` utiliza el SDK de .NET.
 
@@ -19,7 +19,7 @@ Consulta [Native AOT, NuGet y sitios comprimidos](/es/overview/next#targets) en 
 | Archivo único | `--mode single-file` | Ejecutable autocontenido en un archivo |
 | Dependiente del framework | `--mode framework-dependent` | Requiere el runtime de .NET |
 
-En Vela 0.7.0, `--mode native-aot` genera un ejecutable nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters), la [guía de despliegue](/es/overview/produccion) y los [registros anidados y callbacks del perfil portable](/es/overview/next#ffi).
+`--mode native-aot` genera un ejecutable nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters), la [guía de despliegue](/es/overview/produccion) y los [registros anidados y callbacks del perfil portable](/es/overview/next#ffi).
 
 ## Identificadores de runtime y alias {#runtime-identifiers-and-aliases}
 `--target` acepta identificadores como `win-x64` y `linux-arm64` y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` indica los destinos disponibles y la compatibilidad de Native AOT con el equipo.

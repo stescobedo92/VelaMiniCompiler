@@ -7,8 +7,8 @@ description: Build a typed GraphQL API with queries, mutations, subscriptions, b
 
 Declare your data as Vela records and enums, and connect functions to fields. The compiler derives the GraphQL schema from those types and checks every function against it.
 
-::: info After Vela 0.7.0
-Typed fields need a CLI built from the current source. Version 0.7.0 supports only [fields that return JSON text](#json) and a small part of the query syntax.
+::: info Since Vela 0.8.0
+Typed fields need Vela 0.8.0 or later. Version 0.7.0 supports only [fields that return JSON text](#json) and a small part of the query syntax.
 :::
 
 ## Answer a typed query {#start}

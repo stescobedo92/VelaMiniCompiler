@@ -7,8 +7,8 @@ description: Build typed gRPC services and clients with streams, deadlines, auth
 
 Declare your messages as Vela records and enums, and connect functions to methods. The compiler derives the Protobuf format from those types, so you do not write or compile a `.proto` file. Programs in other languages call the same service with [the contract that Vela prints](#proto).
 
-::: info After Vela 0.7.0
-Typed methods need a CLI built from the current source. Version 0.7.0 supports only [methods that exchange text](#text).
+::: info Since Vela 0.8.0
+Typed methods need Vela 0.8.0 or later. Version 0.7.0 supports only [methods that exchange text](#text).
 :::
 
 ## Call a typed method {#start}

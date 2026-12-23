@@ -83,7 +83,7 @@ El encabezado portable declara los hijos antes que sus contenedores. `VelaCall_r
 
 El cliente conserva la estructura. No copies un enlace activo ni dejes que una excepción atraviese C. Una liberación durante una llamada devuelve falso. En la versión 0.7.0 el cliente también debe serializar las llamadas, y una llamada dentro de otra devuelve falso. La prueba de C y C++ invoca 10.000 veces y comprueba que se libera el contexto una sola vez. Esta interfaz portable es independiente del protocolo con estado y búfer de `public ffi fn`. Se validaron clientes en Windows x64 y Linux x64. La matriz de CI también ejecuta el guion en macOS.
 
-::: info Después de Vela 0.7.0
+::: info Desde Vela 0.8.0
 Un callback puede recibir y devolver registros, también anidados. El encabezado los entrega al cliente como estructuras de C. Varios hilos pueden usar un enlace a la vez, un callback puede volver a llamarlo, y `VelaRelease_invoice` devuelve falso hasta que terminan todas las llamadas. Este recuento cuesta 7 ns por llamada: 10 ns en lugar de 3 ns en una prueba con un hilo. Mira [registros e hilos en un ejemplo](../examples/native-targets#callback-records).
 :::
 
@@ -99,7 +99,7 @@ Invoke-VelaLocal run examples/integration/config.vela
 
 `yaml.deserialize<T>(texto)` devuelve `Option<T>`. El compilador genera lectores para registros públicos acíclicos, registros genéricos concretos, listas, arreglos de tamaño fijo, `HashMap<Text, T>`, campos opcionales y escalares. Un opcional ausente o nulo produce `None`. Una clave extra o duplicada, un campo obligatorio ausente o un valor inválido rechaza el documento completo. Pon entre comillas el texto que parezca un número o booleano. El lector usa números decimales al estilo JSON, flotantes finitos y las formas habituales de booleanos y nulos. Acepta hasta 1.048.576 unidades UTF-16 y profundidad 32, y rechaza las claves complejas.
 
-::: info Después de Vela 0.7.0
+::: info Desde Vela 0.8.0
 `yaml.deserialize_all<T>(texto)` devuelve `Option<List<T>>` con un valor por documento. El lector acepta alias, la clave de combinación `<<` y las etiquetas `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map` y `!!seq`. Cualquier otra etiqueta rechaza el texto, y ninguna crea un tipo del programa. Los alias pueden añadir hasta 1.048.576 nodos y caracteres a un texto, así que un archivo pequeño no puede llenar la memoria. Un alias no puede contenerse a sí mismo. Mira el [ejemplo con varios documentos](../examples/data-formats#yaml-documents).
 :::
 

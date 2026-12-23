@@ -31,7 +31,7 @@ Para alojar REST, GraphQL o gRPC usa módulos del núcleo como `vela.core.http`.
 
 ### Instalar los paquetes estándar {#install-standard}
 
-::: info Después de Vela 0.7.0
+::: info Desde Vela 0.8.0
 `vela package trust` y `vela package source` no están en la versión 0.7.0.
 :::
 
@@ -42,6 +42,8 @@ vela package trust --source https://stescobedo92.github.io/vela-packages-io/regi
 vela package source https://stescobedo92.github.io/vela-packages-io/registry/v3/index.json
 vela package add vela.std.cli@^0.1.0
 ```
+
+La galería tiene también una página y un paquete para cada módulo `vela.core`, con sus funciones y un ejemplo. El compilador contiene esos módulos, así que un programa los usa sin instalar nada. Un paquete nunca puede sustituirlos.
 
 Por ahora la galería es de solo lectura. Los paquetes nuevos llegan por pull request.
 

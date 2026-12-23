@@ -32,7 +32,7 @@ plaintext client package.
 
 ### Install the standard packages {#install-standard}
 
-::: info After Vela 0.7.0
+::: info Since Vela 0.8.0
 `vela package trust` and `vela package source` are not in version 0.7.0.
 :::
 
@@ -43,6 +43,8 @@ vela package trust --source https://stescobedo92.github.io/vela-packages-io/regi
 vela package source https://stescobedo92.github.io/vela-packages-io/registry/v3/index.json
 vela package add vela.std.cli@^0.1.0
 ```
+
+The gallery also has a page and a package for each `vela.core` module, with its functions and an example. The compiler contains those modules, so a program uses them without installing anything. A package can never replace one.
 
 The gallery is read-only for now. New packages arrive by pull request.
 

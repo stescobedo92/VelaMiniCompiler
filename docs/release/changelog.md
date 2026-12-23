@@ -5,7 +5,9 @@ description: What changed in each Vela release.
 
 # Changelog
 
-## Unreleased {#unreleased}
+## 0.8.0 {#v0-8-0}
+
+**Update if you use packages of other people.** A dependency could replace a module of the compiler by using its name, such as `vela.core.crypto`. The compiler now always uses its own module.
 
 Types and constants belong to their module. [Two modules can declare the same name](../overview/modulos#type-namespaces), and `alias.Type` chooses one. An ambiguous name reports `VEL3050`.
 
@@ -32,6 +34,8 @@ Android test builds keep their signing key, so a new build updates the installed
 `yaml.deserialize_all<T>` reads [YAML texts with several documents](../examples/data-formats#yaml-documents). The reader accepts aliases, the merge key `<<` and the standard tags, with a limit for what aliases can add. Some texts that are not YAML ended the program, and they now return nothing.
 
 Portable libraries for C and C++ [exchange records with callbacks](../examples/native-targets#callback-records), and several threads can call one binding.
+
+Desktop programs build when the build cache is behind a link, such as `/tmp` on macOS.
 
 A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK. `NO_COLOR` and `--color never` also work on a build server such as GitHub Actions.
 

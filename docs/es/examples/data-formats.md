@@ -5,7 +5,7 @@ description: "Valida JSON anidado, lee la configuración YAML de un servicio y p
 
 # Documentos tipados y flujos binarios
 
-Abre el [código de 0.7.0](./#setup). Ejecuta esta página desde `examples/integration`. El primer programa busca la carpeta `migrations` en ese directorio.
+Abre el [código de 0.8.0](./#setup). Ejecuta esta página desde `examples/integration`. El primer programa busca la carpeta `migrations` en ese directorio.
 
 ~~~sh
 cd examples/integration
@@ -53,7 +53,7 @@ Revisa los [límites del documento y las construcciones rechazadas](../overview/
 
 ## Leer varios documentos con valores compartidos {#yaml-documents}
 
-::: info Después de Vela 0.7.0
+::: info Desde Vela 0.8.0
 La versión 0.7.0 no tiene `deserialize_all`, alias, `<<` ni etiquetas, y rechaza estos documentos.
 :::
 

@@ -5,7 +5,7 @@ description: "Validate nested JSON, read service configuration from YAML and tes
 
 # Typed documents and binary streams
 
-Open the [0.7.0 sources](./#setup). Run this page from `examples/integration`. The first program reads the `migrations` folder relative to that directory.
+Open the [0.8.0 sources](./#setup). Run this page from `examples/integration`. The first program reads the `migrations` folder relative to that directory.
 
 ~~~sh
 cd examples/integration
@@ -53,7 +53,7 @@ See [document limits and rejected constructs](../overview/next#yaml) before acce
 
 ## Read several documents with shared values {#yaml-documents}
 
-::: info After Vela 0.7.0
+::: info Since Vela 0.8.0
 `deserialize_all`, aliases, `<<` and tags are not in version 0.7.0, which rejects these documents.
 :::
 

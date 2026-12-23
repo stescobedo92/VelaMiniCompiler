@@ -7,8 +7,8 @@ description: Write one application in Vela and publish it for the web, Android a
 
 Write the application once with `vela.core.app`. The compiler turns it into a website that can be installed and works without a connection, an Android package with native controls, or a desktop program.
 
-::: info After Vela 0.7.0
-This module needs a CLI built from the current source. In version 0.7.0, `vela new app` creates the smaller [portable application](../overview/platforms#portable-app).
+::: info Since Vela 0.8.0
+This module needs Vela 0.8.0 or later. In version 0.7.0, `vela new app` creates the smaller [portable application](../overview/platforms#portable-app).
 :::
 
 ## Create an application {#start}

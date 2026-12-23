@@ -29,8 +29,8 @@ Watch mode observes external package directories and invalidates transitive call
 
 ## Reuse unchanged function bodies {#body-cache}
 
-::: info After Vela 0.7.0
-This section needs a CLI built from the current source. Version 0.7.0 reuses bodies only while `vela watch` is running.
+::: info Since Vela 0.8.0
+This section needs Vela 0.8.0 or later. Version 0.7.0 reuses bodies only while `vela watch` is running.
 :::
 
 The compiler keeps the generated code of each function and method. A body is emitted again when its text, its position, the imports of its file or the interface of something it names changes. An interface is a signature, a type with its fields, an enum or a constant. Changing the body of a function therefore leaves its callers alone, and changing a record affects only the code that can reach that record.
@@ -71,7 +71,7 @@ The test binds to a random loopback port. The synchronous filter returns 403 for
 
 <<< @/../examples/integration/web-pipeline.vela
 
-For `GET /private/profile` on port 8093, a missing or invalid token yields 401. An authenticated caller without the `admin` role gets 403. A valid HS256 token with issuer `vela-demo`, audience `admin-api`, expiry and `role` set to `admin` gets 200. Supply tokens from your own trusted issuer. JWT applies to the entire configured server, including health and documentation endpoints. Use separate listeners when access rules differ. After 0.7.0, [each route can have its own policy](../guides/protect-api) or answer without a token.
+For `GET /private/profile` on port 8093, a missing or invalid token yields 401. An authenticated caller without the `admin` role gets 403. A valid HS256 token with issuer `vela-demo`, audience `admin-api`, expiry and `role` set to `admin` gets 200. Supply tokens from your own trusted issuer. JWT applies to the entire configured server, including health and documentation endpoints. Use separate listeners when access rules differ. Since version 0.8.0, [each route can have its own policy](../guides/protect-api) or answer without a token.
 
 Configure `http.use_tls(server, pfxPath, password)` before startup. Use HTTPS outside local tests. The CORS policy accepts a single exact origin. Rate limits use fixed windows per remote IP and return 429. `http.middleware` and `http.middleware_async` run in registration order on typed routes and before each GraphQL request. The first response stops the chain. WebSockets handle bounded UTF-8 text messages. The [live transport tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) exercise TLS, authorization, origins, rate limits and fragmented frames.
 

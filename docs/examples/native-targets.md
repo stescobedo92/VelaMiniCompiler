@@ -49,7 +49,7 @@ Read `invoice` alongside `VelaInvoke_invoice`. The C client supplies the callbac
 
 ## Exchange records with a callback from several threads {#callback-records}
 
-::: info After Vela 0.7.0
+::: info Since Vela 0.8.0
 In version 0.7.0 a callback uses only numbers and `Bool`, and one thread at a time can call a binding.
 :::
 
@@ -89,7 +89,7 @@ vela portable $control --target wasi --output artifacts/wasi
 node eng/tests/portable-control.mjs artifacts/wasm/portable-control.wasm artifacts/wasi/portable-control.wasm
 ~~~
 
-The [Node test](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.7.0/eng/tests/portable-control.mjs) calls the reactor exports, inspects memory and runs the WASI command. It checks invalid output pointers and arithmetic boundaries too. For a visible app with controls, build [Stockroom with `--target web`](../overview/platforms#web).
+The [Node test](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/eng/tests/portable-control.mjs) calls the reactor exports, inspects memory and runs the WASI command. It checks invalid output pointers and arithmetic boundaries too. For a visible app with controls, build [Stockroom with `--target web`](../overview/platforms#web).
 
 ## Use NuGet and the managed browser runtime {#managed}
 

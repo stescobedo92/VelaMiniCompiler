@@ -7,7 +7,7 @@ description: SQLite and PostgreSQL adapters for Vela programs.
 
 [Compare SQLite, PostgreSQL and DuckDB with complete programs](../examples/sql-engines).
 
-Vela 0.7.0 supports `db.query_one<T>` for a single typed row and `begin`, `commit` and `rollback` for transactions. [Run the SQLite and PostgreSQL examples](/overview/support#transactions).
+Vela supports `db.query_one<T>` for a single typed row and `begin`, `commit` and `rollback` for transactions. [Run the SQLite and PostgreSQL examples](/overview/support#transactions).
 
 Vela exposes databases as opt-in core modules with isolated runtimes.
 

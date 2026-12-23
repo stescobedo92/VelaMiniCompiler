@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-23
 
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-8-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-8-0) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)
+
+Use an installer or a portable archive for the compiler, language server and runtime projects. After installing, run `vela --version` and `vela doctor`. Entries marked **Breaking** or **Changed**, and **Upgrading** at the end, explain what an existing project may need.
+
+- **Security, packages:** a dependency can no longer replace a module of the compiler. A package named, for example, `vela.core.crypto` took the place of the module with that name, also when it came through another package.
+- `vela run`, `vela build` and `vela test` find every runtime project when the build cache is behind a link, such as `/tmp` or `/var` on macOS. Desktop programs failed there with `MSB3202`.
 - Types and constants belong to their module, so two modules can declare the same name. Write `alias.Type`, `alias.CONSTANT` or `alias.Enum.Variant` to choose one. An unqualified name exported by two imports reports `VEL3050`. Go to definition and rename in the language server tell them apart. See the [orders example](examples/packages/orders).
 - A type can reuse the name of a built-in type, such as `Date`, inside its own module. It previously failed while building the generated C#.
 - The compiler reuses the generated code of functions and methods whose own text and dependencies did not change. Editing a type, a constant or an import no longer discards everything else. Packages with at least 128 K characters of source store this code between commands, and `vela clean` removes it. `vela check` on 10,001 functions went from 729 ms to 255 ms, or 481 ms without a stored cache.

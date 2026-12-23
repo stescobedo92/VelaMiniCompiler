@@ -7,8 +7,8 @@ description: Decide who can call each route with roles, policies and tokens, and
 
 A server with JWT keys answers 401 to every request without a valid token. Then each route of a controller says who else can call it. You can also give tokens from your own login, and replace the keys while the server runs.
 
-::: info After Vela 0.7.0
-`@policy`, `@anonymous` and the functions of this page need a CLI built from the current source. Version 0.7.0 supports `http.use_jwt` with one fixed secret, and `@role`.
+::: info Since Vela 0.8.0
+`@policy`, `@anonymous` and the functions of this page need Vela 0.8.0 or later. Version 0.7.0 supports `http.use_jwt` with one fixed secret, and `@role`.
 :::
 
 ## Run a complete API {#start}

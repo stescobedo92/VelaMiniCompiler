@@ -40,7 +40,7 @@ El programa imprime `42`.
 ## Canales {#channels}
 Una capacidad positiva limita `Channel<T>(capacity)`. En los demás casos el canal no tiene límite. `try_send` y `try_receive` regresan de inmediato y la recepción devuelve un valor opcional. `send_async` y `receive_async` esperan con cancelación. `close` señala el final del flujo.
 
-::: info Después de Vela 0.7.0
+::: info Desde Vela 0.8.0
 `next_async` es la forma más sencilla de leer un canal completo. Espera un valor y no devuelve ninguno cuando el canal está cerrado y vacío, así que el bucle termina sin una excepción.
 :::
 

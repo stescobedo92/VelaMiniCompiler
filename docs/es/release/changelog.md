@@ -7,7 +7,9 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
-## Sin publicar {#unreleased}
+## 0.8.0 {#v0-8-0}
+
+**Actualiza si usas paquetes de otras personas.** Una dependencia podía sustituir un módulo del compilador usando su nombre, por ejemplo `vela.core.crypto`. Ahora el compilador usa siempre su propio módulo.
 
 Los tipos y las constantes pertenecen a su módulo. [Dos módulos pueden declarar el mismo nombre](../overview/modulos#type-namespaces) y `alias.Tipo` elige uno. Un nombre ambiguo produce `VEL3050`.
 
@@ -34,6 +36,8 @@ Las compilaciones de prueba de Android conservan su clave de firma, así que una
 `yaml.deserialize_all<T>` lee [textos YAML con varios documentos](../examples/data-formats#yaml-documents). El lector acepta alias, la clave `<<` y las etiquetas estándar, con un límite para lo que añaden los alias. Algunos textos que no son YAML cerraban el programa y ahora no devuelven nada.
 
 Las bibliotecas portables para C y C++ [intercambian registros con los callbacks](../examples/native-targets#callback-records), y varios hilos pueden usar un mismo enlace.
+
+Los programas de escritorio se compilan cuando la caché está detrás de un enlace, como `/tmp` en macOS.
 
 Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET. `NO_COLOR` y `--color never` funcionan también en un servidor de compilación como GitHub Actions.
 

@@ -40,8 +40,8 @@ print(changed.remove_at(1)); // pack
 print(steps.count);          // 2
 ```
 
-::: info Después de Vela 0.7.0
-Estas tres operaciones necesitan una CLI compilada con el código actual.
+::: info Desde Vela 0.8.0
+Estas tres operaciones necesitan Vela 0.8.0 o posterior.
 :::
 
 ## OrderedMap

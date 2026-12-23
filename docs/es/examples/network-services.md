@@ -54,7 +54,7 @@ vela run examples/api-grpc.vela
 | GraphQL | `POST /graphql` ∙ `{"query":"{ orders(status: Open) { id note } }"}` | `{"data":{"orders":[{"id":1,"note":"Call first"}]}}` |
 | gRPC | `hello.Greeter/SayHello` ∙ `HelloRequest("Ada")` | `HelloReply("Hello Ada")` |
 
-Los dos programas necesitan una CLI compilada desde el código actual. El compilador obtiene el esquema GraphQL y el formato Protobuf de las mismas declaraciones, registros y enumeraciones. GraphQL permite que el cliente elija los campos y funciona desde un navegador. gRPC envía mensajes binarios compactos entre servicios y admite flujos en ambas direcciones. Continúa con [una API GraphQL completa](../guides/graphql#books) o [un servicio gRPC completo](../guides/grpc#inventory).
+Los dos programas necesitan Vela 0.8.0 o posterior. El compilador obtiene el esquema GraphQL y el formato Protobuf de las mismas declaraciones, registros y enumeraciones. GraphQL permite que el cliente elija los campos y funciona desde un navegador. gRPC envía mensajes binarios compactos entre servicios y admite flujos en ambas direcciones. Continúa con [una API GraphQL completa](../guides/graphql#books) o [un servicio gRPC completo](../guides/grpc#inventory).
 
 ## Resolver servicios dentro de un ámbito {#di}
 
