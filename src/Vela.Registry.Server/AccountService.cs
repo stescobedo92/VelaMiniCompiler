@@ -12,6 +12,7 @@ internal sealed class AccountService(
 {
     public const int MinPasswordLength = 10;
     private const int MaxPasswordLength = 256;
+    private const int MaxEmailLength = 254;
     private const int MaxApiKeys = 50;
     private const int RecoveryCodeCount = 10;
 
@@ -52,7 +53,7 @@ internal sealed class AccountService(
         }
 
         var email = (emailText ?? string.Empty).Trim().ToLowerInvariant();
-        if (email.Length > 254 || !MailAddress.TryCreate(email, out var address) || address.Address != email || !address.Host.Contains('.', StringComparison.Ordinal))
+        if (email.Length > MaxEmailLength || !MailAddress.TryCreate(email, out var address) || address.Address != email || !address.Host.Contains('.', StringComparison.Ordinal))
         {
             throw RegistryProblem.Invalid("The email address is not valid.", "email", "invalid_email");
         }
@@ -78,13 +79,13 @@ internal sealed class AccountService(
     }
 
     /// <summary>Checks a sign-in and returns the user. Unknown accounts and wrong passwords are indistinguishable.</summary>
-    public async Task<long> SignInAsync(LoginRequest request, CancellationToken cancellationToken)
+    public async Task<long> SignInAsync(LoginRequest request, ulong network, CancellationToken cancellationToken)
     {
         var login = (request.Login ?? string.Empty).Trim().ToLowerInvariant();
-        var account = login.Length is 0 or > 254 ? null : Find("handle = $value OR email = $value", login);
-        var throttleKey = account is null ? "?" + (login.Length > 254 ? login[..254] : login) : ThrottleKey(account.Id);
-        throttle.EnsureAllowed(throttleKey);
-        await VerifyPasswordAsync(account, request.Password, throttleKey, "invalid_credentials", null, cancellationToken).ConfigureAwait(false);
+        login = login.Length > MaxEmailLength ? login[..MaxEmailLength] : login;
+        var account = login.Length == 0 ? null : Find("handle = $value OR email = $value", login);
+        var counter = FailureCounter.SignIn(login, network);
+        await VerifyPasswordAsync(account, request.Password, null, counter, FailureCounter.SignInAnywhere(login), cancellationToken).ConfigureAwait(false);
         if (account!.TotpEnabled)
         {
             if (string.IsNullOrWhiteSpace(request.Code))
@@ -95,7 +96,7 @@ internal sealed class AccountService(
             await VerifyCodeAsync(account, request.Code, StatusCodes.Status401Unauthorized, cancellationToken).ConfigureAwait(false);
         }
 
-        throttle.Succeed(throttleKey);
+        throttle.Succeed(counter);
         return account.Id;
     }
 
@@ -125,7 +126,7 @@ internal sealed class AccountService(
     public async Task ChangePasswordAsync(Caller caller, PasswordRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
-        await VerifyPasswordAsync(account, request.CurrentPassword, ThrottleKey(account.Id), "invalid_credentials", "currentPassword", cancellationToken)
+        await VerifyPasswordAsync(account, request.CurrentPassword, "currentPassword", FailureCounter.Password(account.Id), null, cancellationToken)
             .ConfigureAwait(false);
         EnsurePassword(request.NewPassword, "newPassword", account.Handle, Me(account.Id).Email);
         var hash = Hasher.HashPassword(HasherUser, request.NewPassword!);
@@ -213,7 +214,7 @@ internal sealed class AccountService(
     public async Task DisableTwoFactorAsync(Caller caller, DisableTwoFactorRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
-        await VerifyPasswordAsync(account, request.Password, ThrottleKey(account.Id), "invalid_credentials", "password", cancellationToken).ConfigureAwait(false);
+        await VerifyPasswordAsync(account, request.Password, "password", FailureCounter.Password(account.Id), null, cancellationToken).ConfigureAwait(false);
         if (account.TotpEnabled)
         {
             await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
@@ -336,14 +337,13 @@ internal sealed class AccountService(
                 $"Enter your password again: more than {RecentSignIn.TotalMinutes:0} minutes passed since you signed in.", "password");
         }
 
-        await VerifyPasswordAsync(Find("id = $value", caller.UserId), password, ThrottleKey(caller.UserId), "invalid_credentials", "password", cancellationToken)
+        await VerifyPasswordAsync(Find("id = $value", caller.UserId), password, "password", FailureCounter.Password(caller.UserId), null, cancellationToken)
             .ConfigureAwait(false);
         await database.WriteAsync(
             session => session.Execute("UPDATE sessions SET confirmed_at = $now WHERE hash = $hash", ("$now", clock.GetUtcNow()), ("$hash", caller.Session)),
             cancellationToken).ConfigureAwait(false);
     }
 
-    private static string ThrottleKey(long userId) => userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static void RemoveTwoFactor(RegistrySession session, long userId)
     {
@@ -357,18 +357,29 @@ internal sealed class AccountService(
         static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5)),
         ("$value", value)));
 
+    /// <summary>Checks a password: for a sign-in, or for the form field that a signed-in user filled in.</summary>
     private async Task VerifyPasswordAsync(
-        Account? account, string? password, string throttleKey, string code, string? field, CancellationToken cancellationToken)
+        Account? account, string? password, string? field, FailureCounter counter, FailureCounter? wider, CancellationToken cancellationToken)
     {
-        throttle.EnsureAllowed(throttleKey);
+        throttle.EnsureAllowed(counter);
+        if (wider is { } limit)
+        {
+            throttle.EnsureAllowed(limit);
+        }
+
         // The length limit bounds the work an attacker can request with one very long password.
         var candidate = password is { Length: > 0 and <= MaxPasswordLength } ? password : "?";
         var result = Hasher.VerifyHashedPassword(HasherUser, account?.PasswordHash ?? AbsentPasswordHash.Value, candidate);
         if (account is null || result == PasswordVerificationResult.Failed)
         {
-            throttle.Fail(throttleKey);
+            throttle.Fail(counter);
+            if (wider is { } failed)
+            {
+                throttle.Fail(failed);
+            }
+
             throw new RegistryProblem(
-                field is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, code,
+                field is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, "invalid_credentials",
                 field is null ? "The account or the password is not correct." : "The password is not correct.", field);
         }
 
@@ -386,8 +397,8 @@ internal sealed class AccountService(
     /// <summary>Accepts a current authenticator code or consumes one recovery code.</summary>
     private async Task VerifyCodeAsync(Account account, string? code, int failureStatus, CancellationToken cancellationToken)
     {
-        var key = ThrottleKey(account.Id);
-        throttle.EnsureAllowed(key);
+        var counter = FailureCounter.Code(account.Id);
+        throttle.EnsureAllowed(counter);
         code ??= string.Empty;
         var step = account.TotpSecret is null
             ? 0
@@ -403,8 +414,10 @@ internal sealed class AccountService(
             cancellationToken).ConfigureAwait(false);
         if (!accepted)
         {
-            throttle.Fail(key);
+            throttle.Fail(counter);
             throw new RegistryProblem(failureStatus, "invalid_code", "The code is not correct or was already used.", "code");
         }
+
+        throttle.Succeed(counter);
     }
 }

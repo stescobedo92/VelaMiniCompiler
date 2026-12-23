@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Vela.Registry.Server.Tests;
@@ -132,6 +133,95 @@ public sealed class AccountTests
         await Browser.SucceedAsync(browser.PostAsync("api/v1/auth/login", new { login = "bea", password = RegistryFixture.Password }));
         registry.Clock.Advance(TimeSpan.FromMinutes(16));
         await Browser.SucceedAsync(browser.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+    }
+
+    [Fact]
+    public async Task FailuresOfOneNetworkDoNotBlockTheOwnerNorLinkHandleAndEmail()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("TrustedProxies", "127.0.0.1"));
+        using var ana = await registry.SignUpAsync("ana");
+        const string Attacker = "198.51.100.1";
+        await FailAsync("ana", Attacker, 10);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", await SignInAsync("ana", RegistryFixture.Password, Attacker));
+
+        // The email of the same account answers as if the handle had never been tried.
+        await FailAsync("ana@example.test", Attacker, 1);
+        using var owner = await SignInAsync("ana", RegistryFixture.Password, "203.0.113.9");
+        Assert.Equal(HttpStatusCode.OK, owner.StatusCode);
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "another-good-one" }));
+
+        // From many networks the limit is ten times higher, and an unknown account behaves in the same way.
+        var throttle = registry.Services.GetRequiredService<FailureThrottle>();
+        foreach (var (login, counted) in new[] { ("ana", 10), ("nobody", 0) })
+        {
+            for (var attempt = counted; attempt < 99; attempt++)
+            {
+                throttle.Fail(FailureCounter.SignInAnywhere(login));
+            }
+
+            await FailAsync(login, "203.0.113.10", 1);
+            using var blocked = await SignInAsync(login, "another-good-one", "203.0.113.11");
+            Assert.InRange(blocked.Headers.RetryAfter!.Delta!.Value, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(15));
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", blocked);
+        }
+
+        // Somebody who is signed in is not affected, and the block ends by itself.
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = "another-good-one", newPassword = "yet-another-one" }));
+        registry.Clock.Advance(TimeSpan.FromMinutes(16));
+        using var later = await SignInAsync("ana", "yet-another-one", Attacker);
+        Assert.Equal(HttpStatusCode.OK, later.StatusCode);
+
+        async Task FailAsync(string login, string client, int times)
+        {
+            for (var attempt = 0; attempt < times; attempt++)
+            {
+                await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_credentials", await SignInAsync(login, "wrong-password", client));
+            }
+        }
+
+        Task<HttpResponseMessage> SignInAsync(string login, string password, string client) =>
+            SendForwardedAsync(registry, new { login, password }, "login", client);
+    }
+
+    [Fact]
+    public async Task TwoFactorCodesKeepTheStrictLimitFromEveryNetwork()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("TrustedProxies", "127.0.0.1"));
+        using var ana = await registry.SignUpAsync("ana");
+        var secret = DecodeBase32((await ana.PostJsonAsync("api/v1/account/two-factor/setup")).GetProperty("secret").GetString()!);
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/enable", new { code = Code(registry, secret) }));
+        registry.Clock.Advance(TimeSpan.FromMinutes(1));
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_code", await SignInAsync("wrong!", "198.51.100." + attempt));
+        }
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", await SignInAsync(Code(registry, secret), "203.0.113.9"));
+        registry.Clock.Advance(TimeSpan.FromMinutes(16));
+        using var accepted = await SignInAsync(Code(registry, secret), "203.0.113.9");
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+
+        Task<HttpResponseMessage> SignInAsync(string code, string client) =>
+            SendForwardedAsync(registry, new { login = "ana", password = RegistryFixture.Password, code }, "login", client);
+    }
+
+    [Fact]
+    public void InventedNamesDoNotResetTheCounterUnderAttack()
+    {
+        var throttle = new FailureThrottle(new TestClock());
+        var target = FailureCounter.SignIn("ana", 1);
+        for (var attempt = 0; attempt < target.Limit; attempt++)
+        {
+            throttle.Fail(target);
+        }
+
+        for (var index = 0; index < FailureThrottle.MaxEntries * 2; index++)
+        {
+            throttle.Fail(FailureCounter.SignIn("invented" + index, 1));
+        }
+
+        Assert.Equal("rate_limited", Assert.Throws<RegistryProblem>(() => throttle.EnsureAllowed(target)).Code);
+        throttle.EnsureAllowed(FailureCounter.SignIn("ana", 2));
     }
 
     [Theory]

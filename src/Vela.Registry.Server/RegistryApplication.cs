@@ -1,7 +1,5 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -101,9 +99,9 @@ public static class RegistryApplication
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, ClientKey>(context =>
         {
             var write = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method);
-            return PerMinute(ClientKey.Create(context, write), write ? settings.WriteRequestsPerMinute : settings.ReadRequestsPerMinute);
+            return PerMinute(new ClientKey(write, ClientNetwork.Of(context)), write ? settings.WriteRequestsPerMinute : settings.ReadRequestsPerMinute);
         });
-        options.AddPolicy(RegistryEndpoints.AuthPolicy, context => PerMinute(ClientKey.Create(context, write: true), settings.AuthRequestsPerMinute));
+        options.AddPolicy(RegistryEndpoints.AuthPolicy, context => PerMinute(new ClientKey(Write: true, ClientNetwork.Of(context)), settings.AuthRequestsPerMinute));
         options.AddConcurrencyLimiter(RegistryEndpoints.PublishPolicy, limiter =>
         {
             limiter.PermitLimit = settings.MaxConcurrentUploads;
@@ -147,9 +145,9 @@ public static class RegistryApplication
         catch (RegistryProblem problem) when (!context.Response.HasStarted)
         {
             context.Response.Headers.CacheControl = "no-store";
-            if (problem.Status == StatusCodes.Status429TooManyRequests)
+            if (problem.RetryAfter is { } wait)
             {
-                context.Response.Headers.RetryAfter = "900";
+                context.Response.Headers.RetryAfter = Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             }
 
             await problem.ToResult().ExecuteAsync(context);
@@ -167,21 +165,5 @@ public static class RegistryApplication
         }
     }
 
-    /// <summary>One client: an IPv4 address, or the /64 network that an IPv6 subscriber controls.</summary>
-    private readonly record struct ClientKey(bool Write, ulong Address)
-    {
-        public static ClientKey Create(HttpContext context, bool write)
-        {
-            if (context.Connection.RemoteIpAddress is not { } address)
-            {
-                return new ClientKey(write, 0);
-            }
-
-            address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-            Span<byte> bytes = stackalloc byte[16];
-            address.TryWriteBytes(bytes, out _);
-            return new ClientKey(
-                write, address.AddressFamily == AddressFamily.InterNetwork ? BinaryPrimitives.ReadUInt32BigEndian(bytes) : BinaryPrimitives.ReadUInt64BigEndian(bytes));
-        }
-    }
+    private readonly record struct ClientKey(bool Write, ulong Network);
 }

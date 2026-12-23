@@ -123,7 +123,7 @@ internal static class RegistryEndpoints
         auth.MapPost("/login", static async (HttpContext context, RequestGuard guard, AccountService accounts, LoginRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
-            var user = await accounts.SignInAsync(request, context.RequestAborted);
+            var user = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
             await guard.SignInAsync(context, user);
             return accounts.Me(user);
         }).RequireRateLimiting(AuthPolicy);
