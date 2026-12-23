@@ -32,7 +32,8 @@ vela watch . --test
 ## Coverage
 
 `--coverage` builds an instrumented test program in its own cached workspace,
-prints per-file statement coverage with uncovered lines, and writes
+prints the statement coverage and uncovered lines of each file, with its path in
+the project, and writes
 `coverage.json` under `coverage/` (or `--output`). The exit code is still the
 test run's exit code, so CI can gate on tests first and report coverage from
 the same invocation.

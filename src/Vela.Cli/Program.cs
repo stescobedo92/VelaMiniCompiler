@@ -521,14 +521,14 @@ internal static partial class VelaCommandLine
         var exitCode = await VelaBuildService.RunInteractiveAsync(prepared.EntryAssemblyPath!, arguments, cancellationToken);
         if (coverageHitsPath is not null)
         {
-            WriteCoverageReport(options, renderer, compilation, coverageHitsPath);
+            WriteCoverageReport(options, renderer, compilation, package?.Root.RootDirectory ?? Path.GetDirectoryName(input)!, coverageHitsPath);
         }
 
         return exitCode;
     }
 
     /// <summary>Writes the JSON coverage report and prints one summary line per file.</summary>
-    private static void WriteCoverageReport(CommandOptions options, VelaConsoleRenderer renderer, VelaCompilation compilation, string coverageHitsPath)
+    private static void WriteCoverageReport(CommandOptions options, VelaConsoleRenderer renderer, VelaCompilation compilation, string root, string coverageHitsPath)
     {
         try
         {
@@ -546,7 +546,7 @@ internal static partial class VelaCommandLine
                 var uncovered = file.UncoveredLines.Count == 0
                     ? string.Empty
                     : $" (uncovered lines: {string.Join(", ", file.UncoveredLines)})";
-                renderer.Detail("Coverage", $"{Path.GetFileName(file.FilePath)}: {file.CoveredStatements}/{file.TotalStatements} statements, {percent}%{uncovered}");
+                renderer.Detail("Coverage", $"{CoveragePath(root, file.FilePath)}: {file.CoveredStatements}/{file.TotalStatements} statements, {percent}%{uncovered}");
             }
 
             renderer.Success("Coverage", $"{report.CoveredStatements}/{report.TotalStatements} statements, {report.Percent.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}% -> {reportPath}");
@@ -566,6 +566,13 @@ internal static partial class VelaCommandLine
                 // The hits file is a temporary hand-off; leaving it behind is harmless.
             }
         }
+    }
+
+    /// <summary>Shortens the path of a file of the project, so files with the same name are told apart. Other files keep theirs.</summary>
+    internal static string CoveragePath(string root, string file)
+    {
+        var relative = Path.GetRelativePath(root, file);
+        return Path.IsPathRooted(relative) || relative.StartsWith("..", StringComparison.Ordinal) ? file : relative.Replace('\\', '/');
     }
 
     /// <summary>
