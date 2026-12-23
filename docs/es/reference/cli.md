@@ -72,6 +72,8 @@ Las opciones comunes permiten configurar el color con `--color auto|always|never
 
 `run` y `build` guardan un espacio de trabajo por programa y destino en la carpeta temporal `vela`. Desde la versión 0.8.0, Linux y macOS usan `~/.vela/build`, que solo puede abrir el usuario actual. La cuenta de administrador usa `/var/cache/vela/build` en Linux. Con `VELA_BUILD_DIR`, Vela usa la carpeta `vela-build` dentro del directorio que elijas. Vela crea ese directorio si hace falta y rechaza uno en el que cualquier cuenta pueda escribir. Elige uno cuyo propietario y grupo sean de confianza, porque Vela ejecuta los programas guardados ahí. Si el código generado, el proyecto, `global.json`, el runtime vinculado y los artefactos permanecen iguales, se omite el SDK. `vela clean` borra la caché. Desde la versión 0.8.0, los paquetes grandes guardan también ahí el [código generado de las funciones sin cambios](../overview/development#body-cache). `run` transmite la salida en directo, reenvía la entrada estándar y utiliza el directorio actual. Ctrl+C cancela el comando y sus procesos dependientes y devuelve 130.
 
+Un programa que termina con un [fallo que nadie capturó](../guides/failures#uncaught) escribe una línea en la salida de errores y `run` devuelve 1. Asigna `1` a `VELA_BACKTRACE` para añadir la traza de .NET.
+
 Vela admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. El modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
 `--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto. La CLI rechaza usos incompatibles al analizar los argumentos.
@@ -91,7 +93,7 @@ test suma_negativos ... FAILED (0.06 ms)
 
 failures:
   suma_negativos (suma.vela:15:4)
-    assertion failed: suma(-2, -3) == -4 (at suma.vela:16:5)
+    assertion failed: suma(-2, -3) == -4 (suma.vela:16:5)
 
 test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 ```

@@ -32,12 +32,27 @@ Choose an import and follow its link to a complete program. The [package gallery
 
 The installer includes eight adapter projects beside the base runtime. Applications, GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.
 
+## Failures of the modules {#failures}
+
+Every module reports an expected failure as an exception that `catch VelaRuntimeException` receives, with the line of the program. The [guide to failures](../guides/failures) lists the type of each module, the kinds of `VelaDatabaseException` and what happens when nobody catches a failure.
+
+## Text and files {#text-and-files}
+
+- `io.write_text`, `io.append_text` and `io.write_lines` write UTF-8 without a byte order mark. `io.read_text` accepts a file with or without the mark.
+- `json.serialize`, `json.quote`, `json.compact` and `json.pretty` keep the letters of every language. They escape `<`, `>`, `&`, `'` and `"`, so the text is safe inside an HTML page. Emoji are escaped too.
+- `print` writes UTF-8 when the output goes to a file or to another program, also on Windows.
+
 ## HTTP and Swagger essentials
 
 ```vela
 http.use_swagger(server, "Orders API", "v1", "Order operations.");
 http.describe(server, "GET", "/health", "Health", "Checks health.", "System", "", "{}", false);
+http.describe(server, "GET", "/orders", "Orders", "Lists the orders.", "Orders", "", "[]", false);
+http.contract<List<Text>>(server, "GET", "/orders", 200);
+http.describe_query<Date>(server, "GET", "/orders", "since", "Orders from this day.", false);
 ```
+
+`http.with_header(response, name, value)` adds a header to the [response of a route](../guides/rest#response-headers).
 
 Swagger serves `/swagger`, `/swagger/index.html`, and `/swagger/v1/swagger.json`. See [OpenAPI and Swagger](/guides/swagger).
 

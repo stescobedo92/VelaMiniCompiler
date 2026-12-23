@@ -279,7 +279,9 @@ fn send(payload: Text) -> Int {
 
 Use typed handlers for predictable runtime failures. Handlers must be ordered
 from specific to general; caught errors expose `message` and
-`source_location`.
+`source_location`. `VelaDatabaseException` also exposes `kind` and `code`. A
+failure that no handler receives ends the program with one line on standard
+error and exit code 1. See [Handle failures](guides/failures.md).
 
 ```vela
 include vela.core.io as io;

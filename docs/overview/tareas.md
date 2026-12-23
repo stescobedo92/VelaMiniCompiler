@@ -107,7 +107,7 @@ The composition root registers the repository by interface and enables provider 
 ### Routes and OpenAPI {#rutas-y-contrato-openapi}
 `http.route` takes an `HttpRequest → HttpResponse` handler. Read the body, path and method from `req.body`, `req.path` and `req.method`. `http.param_int` and `http.query_int` return `Option<Int>`. Check the range after parsing.
 
-`http.describe` adds examples and text. `http.contract` publishes schemas and the expected success status. `http.describe_query_int` documents the filter range. The handler enforces these rules and returns the actual status. The contract alone does not validate responses.
+`http.describe` adds examples and text. `http.contract` publishes schemas and the expected success status. `http.describe_query_int` documents the filter range, and `http.describe_query<T>` any other [parameter of the query](../guides/swagger#query-parameters). The handler enforces these rules and returns the actual status. The contract alone does not validate responses.
 
 <<< @/../examples/packages/tasks-api/src/web/routes.vela
 

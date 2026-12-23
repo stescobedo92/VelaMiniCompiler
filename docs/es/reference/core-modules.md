@@ -32,12 +32,27 @@ Elige una importación y sigue el enlace a un programa completo. La [galería de
 
 El instalador incluye ocho proyectos adaptadores junto al runtime base. Las aplicaciones, GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
 
+## Fallos de los módulos {#failures}
+
+Cada módulo informa de un fallo esperado con una excepción que `catch VelaRuntimeException` recibe, con la línea del programa. La [guía de fallos](../guides/failures) muestra el tipo de cada módulo, las clases de `VelaDatabaseException` y qué ocurre cuando nadie captura un fallo.
+
+## Texto y archivos {#text-and-files}
+
+- `io.write_text`, `io.append_text` e `io.write_lines` escriben UTF-8 sin marca de orden de bytes. `io.read_text` acepta un archivo con la marca o sin ella.
+- `json.serialize`, `json.quote`, `json.compact` y `json.pretty` conservan las letras de todos los idiomas. Escapan `<`, `>`, `&`, `'` y `"`, de modo que el texto es seguro dentro de una página HTML. Los emojis también se escapan.
+- `print` escribe UTF-8 cuando la salida va a un archivo o a otro programa, también en Windows.
+
 ## HTTP y Swagger {#http-and-swagger-essentials}
 
 ```vela
 http.use_swagger(server, "Orders API", "v1", "Order operations.");
 http.describe(server, "GET", "/health", "Health", "Checks health.", "System", "", "{}", false);
+http.describe(server, "GET", "/orders", "Orders", "Lists the orders.", "Orders", "", "[]", false);
+http.contract<List<Text>>(server, "GET", "/orders", 200);
+http.describe_query<Date>(server, "GET", "/orders", "since", "Orders from this day.", false);
 ```
+
+`http.with_header(response, name, value)` añade una cabecera a la [respuesta de una ruta](../guides/rest#response-headers).
 
 Swagger sirve `/swagger`, `/swagger/index.html` y `/swagger/v1/swagger.json`. Consulta [OpenAPI y Swagger](/es/guides/swagger).
 

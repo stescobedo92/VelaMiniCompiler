@@ -35,6 +35,30 @@ and see the [SQLite notes example](/examples/sqlite-notes) for an injection
 payload that round-trips as a stored string.
 :::
 
+### One connection for each request {#pooling}
+
+`db.close` closes the file, so another program can move or delete it. Opening a file again costs about 0.4 ms. A program that opens the database for every request can add `Pooling=True` to the connection string, for example `db.open("Data Source=app.db;Pooling=True")`. The file then stays open after `db.close`, until the program ends.
+
+## Failures {#failures}
+
+Every error of SQLite, PostgreSQL and DuckDB raises `VelaDatabaseException`. Its `kind` is the same for the three engines, and `code` is the code of the engine.
+
+```vela
+try {
+    db.execute_params(database, "insert into items(name) values ($1);", [name]);
+}
+catch VelaDatabaseException error {
+    if error.kind == "unique" {
+        print("This name already exists.");
+    }
+    else {
+        print($"{error.kind} {error.code}: {error.message}");
+    }
+}
+```
+
+See the [table of kinds](./failures#database).
+
 ## PostgreSQL
 
 Use a test database and set the `VELA_TEST_POSTGRES` environment variable to its connection string. This example applies the files in `migrations/` to that database.

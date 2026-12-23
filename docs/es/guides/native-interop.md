@@ -41,5 +41,13 @@ vela build . --lib
 
 Se rechazan los búferes truncados o con datos sobrantes. Las exportaciones usan punteros de resultado para mantener la misma convención en C, Native AOT y los clientes administrados con `LibraryImport`.
 
+## Fallos {#failures}
+
+Un fallo nunca sale de una función exportada que devuelve `Text`, `Decimal`, `Void`, `Array<T>` u `Option<T>`. La función devuelve un estado: `0` si termina bien, `1` por un argumento incorrecto, `2` por texto que no es UTF-8, `6` cuando el programa canceló la operación, `7` por un tiempo agotado y `255` por cualquier otro fallo. El mensaje se queda en la biblioteca.
+
+Un programa de Vela que llama a la biblioteca recibe `VelaIoException` con un estado distinto de `0`, o `VelaCancellationException` con `6`.
+
+Una función que devuelve `Bool`, `Int`, `UInt`, `Long`, `Float` o `Double` no tiene estado. Un fallo en ella termina el proceso, así que captúralo antes de que la función devuelva el valor.
+
 ## Consumir Vela desde Vela {#consuming-vela-from-vela}
 Un paquete puede llamar mediante su alias a funciones `public ffi fn` de otro paquete. Durante la compilación se comprueban las firmas escalares y la biblioteca se enlaza al publicar. El [ejemplo de biblioteca nativa](/es/examples/native-library) muestra la llamada desde C.

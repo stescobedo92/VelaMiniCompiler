@@ -50,6 +50,14 @@ instead of being read, and native exports receive buffer results through
 pointers so the C header, the Native AOT export, and managed
 `LibraryImport` callers all agree on the calling convention.
 
+## Failures {#failures}
+
+A failure never leaves an exported function that returns `Text`, `Decimal`, `Void`, `Array<T>` or `Option<T>`. The function returns a status: `0` for success, `1` for a wrong argument, `2` for text that is not UTF-8, `6` when the program cancelled the operation, `7` for a timeout and `255` for any other failure. The message stays in the library.
+
+A Vela program that calls the library receives `VelaIoException` for a status other than `0`, or `VelaCancellationException` for `6`.
+
+A function that returns `Bool`, `Int`, `UInt`, `Long`, `Float` or `Double` has no status. A failure inside it ends the process, so catch it before the function returns.
+
 ## Consuming Vela from Vela
 
 Cross-package imports accept the same scalar surface without going through a

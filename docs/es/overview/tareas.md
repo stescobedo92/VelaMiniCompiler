@@ -114,7 +114,7 @@ La raíz de composición registra el repositorio por interfaz y activa la valida
 
 `http.route` recibe una función `HttpRequest → HttpResponse`. El cuerpo, la ruta y el método se consultan en `req.body`, `req.path` y `req.method`. `http.param_int` y `http.query_int` devuelven `Option<Int>`. Un entero válido todavía requiere comprobar su rango.
 
-`http.describe` añade ejemplos y texto. `http.contract` publica esquemas y el estado de éxito esperado, mientras `http.describe_query_int` documenta el rango del filtro. El manejador debe aplicar esas reglas y devolver el estado real. El contrato por sí solo no valida la respuesta.
+`http.describe` añade ejemplos y texto. `http.contract` publica esquemas y el estado de éxito esperado, mientras `http.describe_query_int` documenta el rango del filtro y `http.describe_query<T>` cualquier otro [parámetro de la consulta](../guides/swagger#query-parameters). El manejador debe aplicar esas reglas y devolver el estado real. El contrato por sí solo no valida la respuesta.
 
 <<< @/../examples/packages/tasks-api/src/web/routes.vela
 

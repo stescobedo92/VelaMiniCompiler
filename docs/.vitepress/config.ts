@@ -39,6 +39,7 @@ const sections: Section[] = [
     ['/guides/apps', 'Web, Android and desktop apps', 'Aplicaciones web, Android y escritorio'],
     ['/guides/gui', 'Desktop GUI', 'Interfaz de escritorio'],
     ['/guides/ui-strategy', 'UI strategy', 'Estrategia de interfaz'],
+    ['/guides/failures', 'Handle failures', 'Controlar los fallos'],
     ['/guides/data', 'Databases', 'Bases de datos'],
     ['/guides/rest', 'REST APIs and HTTP client', 'API REST y cliente HTTP'],
     ['/guides/protect-api', 'Protect an API', 'Proteger una API'],

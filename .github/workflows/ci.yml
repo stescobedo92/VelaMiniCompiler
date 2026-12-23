@@ -232,6 +232,7 @@ jobs:
             'examples/line-breaks.vela',
             'examples/shared-state.vela',
             'examples/db-sqlite.vela',
+            'examples/runtime-failures.vela',
             'examples/packages/vela-cli-app',
             'examples/packages/vela-logging-app',
             'examples/packages/vela-server-tool'

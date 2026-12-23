@@ -45,6 +45,7 @@ Empieza cada ejercicio en la raíz del repositorio salvo que el primer paso camb
 | Ejemplo | Qué aprenderás |
 | --- | --- |
 | [Notas con SQLite](/es/examples/sqlite-notes) | Parámetros `$1…$n` y almacenamiento del texto como datos |
+| [Controlar los fallos](/es/guides/failures) | Una clave repetida, un archivo que falta, un servidor que no responde y un `assert` que no se cumple |
 | [API REST con autorización](/es/examples/rest-api) | Rutas Kestrel, cabeceras y cliente local |
 | [API con Swagger](/es/examples/swagger-api) | Interfaz integrada, OpenAPI, ejemplos y esquema Bearer |
 | [Procesamiento concurrente](/es/examples/concurrent-pipeline) | Canales, grupos, mutex y cancelación |
