@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.graphql"
+version = "0.8.0"
+kind = "source-library"
+summary = "A typed GraphQL schema from records and enums, with batches and subscriptions."
+authors = "Vela"
+tags = "core, graphql, api, web"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/graphql.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

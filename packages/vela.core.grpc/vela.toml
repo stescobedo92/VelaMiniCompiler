@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.grpc"
+version = "0.8.0"
+kind = "source-library"
+summary = "Typed gRPC services and clients from records and enums."
+authors = "Vela"
+tags = "core, grpc, protobuf, api"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/grpc.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

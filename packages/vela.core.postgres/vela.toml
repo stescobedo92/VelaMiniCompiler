@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.postgres"
+version = "0.8.0"
+kind = "source-library"
+summary = "PostgreSQL with typed rows, transactions and migrations."
+authors = "Vela"
+tags = "core, database, sql, postgresql"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/sql-engines.html#postgres"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

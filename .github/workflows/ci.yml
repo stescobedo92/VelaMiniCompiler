@@ -93,6 +93,9 @@ jobs:
       - name: Test offline Swagger response formatting
         run: node --test eng/tests/swagger-response.test.mjs
 
+      - name: Check the reference packages of the core modules
+        run: node eng/packages/core-packages.mjs --check
+
       - name: Test projects included in Overview
         shell: pwsh
         run: |

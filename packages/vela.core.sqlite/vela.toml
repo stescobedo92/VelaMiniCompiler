@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.sqlite"
+version = "0.8.0"
+kind = "source-library"
+summary = "SQLite with typed rows, transactions and migrations."
+authors = "Vela"
+tags = "core, database, sql, sqlite"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/sql-engines.html#sqlite"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

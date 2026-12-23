@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.gui"
+version = "0.8.0"
+kind = "source-library"
+summary = "Desktop windows, controls and dialogs."
+authors = "Vela"
+tags = "core, desktop, gui, windows"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/gui.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"
