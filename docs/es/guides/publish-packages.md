@@ -49,7 +49,7 @@ vela package source https://packages.example/v3/index.json
 
 ## 3. Publicar {#publish}
 
-Crea una cuenta en el sitio del registro y después una clave de API en la página de tu cuenta. Da a la clave solo los permisos necesarios, un patrón de nombres como `examples.*` y una fecha de caducidad. El sitio la muestra una sola vez.
+Crea una cuenta en el sitio del registro y después una clave de API en la página de tu cuenta. Da a la clave solo los permisos necesarios, un patrón de nombres como `examples.*` y una fecha de caducidad. El sitio la muestra una sola vez. Si iniciaste sesión hace más de diez minutos, pide otra vez tu contraseña.
 
 ```sh
 vela test examples/packages/receipt-text
@@ -58,9 +58,13 @@ vela package login
 vela package push examples/packages/receipt-text/artifacts/examples.receipt.1.0.0.vpkg
 ```
 
-`pack` comprueba el archivo con las reglas del registro, por lo que un icono ausente o una licencia incorrecta se detectan antes de subirlo. `login` pide la clave sin mostrarla. En CI, define `VELA_API_KEY` en lugar de ejecutar `login`.
+`pack` comprueba el archivo con las reglas del registro, por lo que un icono ausente o una licencia incorrecta se detectan antes de subirlo. `login` pide la clave sin mostrarla o la lee de la entrada estándar. En CI, define `VELA_API_KEY` en lugar de ejecutar `login`. No escribas una clave en un comando, porque otros usuarios del equipo pueden leer los argumentos de un programa y la consola los guarda en su historial.
 
-Quien publica un nombre por primera vez es su propietario y puede invitar a otras personas desde la página del paquete. Una versión publicada no cambia nunca. Para corregir un error, publica otra versión y oculta o marca como obsoleta la incorrecta.
+Quien publica un nombre por primera vez es su propietario y puede invitar a otras personas desde la página del paquete. Ahí también ve las invitaciones sin responder y puede retirarlas. Una versión publicada no cambia nunca. Para corregir un error, publica otra versión y oculta o marca como obsoleta la incorrecta.
+
+Un registro limita cuánto publica una cuenta al día y cuánto conserva en total. El error dice qué límite alcanzaste y cuándo se reinicia. Quien administra el registro puede dar otros [límites](/es/registry-security#quotas) a tu cuenta.
+
+Si alguien conoce tu contraseña, cámbiala en la página de tu cuenta. Eso también borra tus claves de API, salvo que desmarques la casilla.
 
 ::: tip Dependencias de una biblioteca
 Un paquete publicado solo puede depender de paquetes del mismo registro. Antes de empaquetar, cambia las dependencias `path` por versiones publicadas. `pack` indica las que faltan.
@@ -115,6 +119,10 @@ vela build
 
 `restore` instala las versiones de `vela.lock`, aunque haya otras más recientes o se haya ocultado alguna. La compilación no descarga nada y usa las copias restauradas.
 
+`vela.lock` también contiene el SHA-256 de cada archivo. Una versión publicada no cambia nunca, por lo que `restore`, `update` y `build` se detienen cuando el registro o la caché tienen otro archivo para una versión bloqueada, aunque la firma sea válida. Pregunta qué ocurrió a quien mantiene el paquete o administra el registro. Para aceptar el archivo nuevo, borra la entrada de ese paquete en `vela.lock` y ejecuta `vela package restore`.
+
+Un archivo de bloqueo escrito por una versión anterior de Vela no tiene resúmenes. Sigue siendo válido y el siguiente `restore` o `build` los agrega. Guárdalo otra vez en el repositorio.
+
 ```sh
 vela package outdated
 vela package update
@@ -130,8 +138,10 @@ Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes neces
 ```sh
 export VELA_REGISTRY_SOURCE=https://packages.example/v3/index.json
 vela package trust --fingerprint "$REGISTRY_FINGERPRINT"
-vela package restore
+vela package restore --locked
 vela build
 ```
+
+`--locked` falla en lugar de modificar `vela.lock`. Ocurre cuando el archivo falta, cuando no corresponde a `vela.toml` y cuando un paquete no tiene resumen. Sin esa opción, `restore` corrige el archivo, y en CI nadie notaría que no se guardó en el repositorio.
 
 `VELA_HOME` cambia de lugar la caché, los registros de confianza, el registro predeterminado y las credenciales guardadas. Conserva su directorio `cache` entre ejecuciones para no descargar los paquetes otra vez.

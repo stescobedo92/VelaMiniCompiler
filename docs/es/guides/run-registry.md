@@ -82,6 +82,8 @@ packages.example {
 }
 ```
 
+Una carga puede durar diez minutos. Si limitas en el proxy el tiempo para recibir el contenido, como con `read_body` en las opciones `servers` de Caddy, usa un valor mayor. Limita también la memoria del contenedor. Bastan 640 MB con los ajustes predeterminados.
+
 Crea la primera cuenta de administración. El comando lee la contraseña de su entrada, por lo que no queda en el historial de la consola.
 
 ```sh
@@ -132,9 +134,14 @@ Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes
 | Comando | Uso |
 | --- | --- |
 | `import DIR [--owner HANDLE]` | Publica una carpeta de archivos `.vpkg` y `.vlpkg` antiguos |
-| `reset-password HANDLE [--disable-two-factor]` | Cambia la contraseña por la que lee de la entrada y cierra las sesiones |
+| `reset-password HANDLE [--disable-two-factor]` | Cambia la contraseña por la que lee de la entrada, cierra las sesiones y borra las claves de API |
+| `set-limits HANDLE [--versions-per-day N] [--new-packages-per-day N] [--bytes-per-day N] [--total-bytes N] [--defaults]` | Muestra los [límites de una cuenta](/es/registry-security#quotas) o cambia los que indiques |
+| `remove-version NAME VERSION [--reason TEXT] [--yes]` | [Quita](/es/registry-security#removal) una versión. Sin `--yes` solo dice lo que haría |
+| `remove-package NAME [--reason TEXT] [--yes]` | Quita un paquete y bloquea su nombre |
+| `disable-account HANDLE [--reason TEXT] [--yes]` | Cierra una cuenta y quita lo que publicó |
+| `audit` | Muestra lo que se quitó y los cambios de límites, con sus motivos |
 | `healthcheck` | Termina con 0 cuando el servidor responde. La imagen lo utiliza |
 
 ### Tamaño y velocidad {#capacity}
 
-Con 5000 paquetes y 10 000 versiones, limitado a 4 CPU en un contenedor Linux y con 16 clientes, el servidor atiende por segundo unas 2100 búsquedas de texto, 27 000 páginas de paquete y 18 000 descargas pequeñas, con 143 MB de memoria. Una publicación tarda unos 90 ms porque firma la lista de todas las versiones. Esa lista ocupa 1,4 MB, o 0,5 MB comprimida, y cada restauración la descarga. `benchmarks/Vela.Registry.Benchmarks` repite las mediciones en tu máquina.
+Con 5000 paquetes y 10 000 versiones, limitado a 4 CPU en un contenedor Linux y con 16 clientes, el servidor atiende por segundo unas 2100 búsquedas de texto, 27 000 páginas de paquete y 18 000 descargas pequeñas, con 143 MB de memoria. Una publicación tarda unos 30 ms. Firma la lista de todas las versiones, así que tarda más cuando el registro crece, pero las demás escrituras no esperan por ello. La lista ocupa 1,4 MB, o 0,5 MB comprimida, y cada restauración la descarga. `benchmarks/Vela.Registry.Benchmarks` repite las mediciones de lectura en tu máquina.

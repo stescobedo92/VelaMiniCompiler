@@ -7,17 +7,19 @@ namespace Vela.Registry.Server;
 internal static class RegistryCommands
 {
     private const string Usage =
-        """
+        $"""
         vela-registry [serve]                              start the server (default)
         vela-registry init-trust --out DIR                 create the offline root key, the online targets key and 1.root.json
         vela-registry renew-trust --dir DIR [--new-targets-key]
                                                            sign the next root with the offline key before the current one expires
         vela-registry create-admin HANDLE EMAIL            create an administrator; the password is read from stdin
         vela-registry reset-password HANDLE [--disable-two-factor]
-                                                           set a password read from stdin and end the account's sessions
+                                                           set a password read from stdin, end the account's sessions and
+                                                           delete its API keys
         vela-registry import DIR [--owner HANDLE]          publish every .vpkg and .vlpkg file below DIR
         vela-registry export-static --packages DIR --out DIR --public-url URL [--keys DIR] [--expires-days 90]
                                                            write a read-only registry as static files from a directory of .vpkg files
+        {ModerationCommands.Usage}
         vela-registry backup DIR                           copy a consistent snapshot of the registry; keys are not included
         vela-registry healthcheck                          exit with 0 when the local server is healthy
 
@@ -54,10 +56,19 @@ internal static class RegistryCommands
                     {
                         await services.GetRequiredService<AccountService>()
                             .ResetPasswordAsync(rest[0], await ReadPasswordAsync(input, output).ConfigureAwait(false), rest.Length == 2, CancellationToken.None).ConfigureAwait(false);
-                        await output.WriteLineAsync($"Password of '{rest[0].ToLowerInvariant()}' changed; every session was closed.").ConfigureAwait(false);
+                        await output.WriteLineAsync($"Password of '{rest[0].ToLowerInvariant()}' changed; every session was closed and every API key was deleted.").ConfigureAwait(false);
                     }).ConfigureAwait(false);
                 case "import" when rest.Length is 1 or 3:
                     return await WithServicesAsync(services => ImportAsync(services, rest[0], rest.Length == 3 ? Option(rest, "--owner") : null, output)).ConfigureAwait(false);
+                case "set-limits" or "remove-version" or "remove-package" or "disable-account" or "audit":
+                    var understood = false;
+                    await WithServicesAsync(async services => understood = await ModerationCommands.RunAsync(services, command, rest, output).ConfigureAwait(false)).ConfigureAwait(false);
+                    if (!understood)
+                    {
+                        goto default;
+                    }
+
+                    return 0;
                 case "backup" when rest.Length == 1:
                     return await BackupAsync(RegistrySettings.ReadDataPath(ReadEnvironment()), rest[0], output).ConfigureAwait(false);
                 case "export-static":
@@ -88,6 +99,7 @@ internal static class RegistryCommands
     {
         const int BatchSize = 200;
         var publisher = services.GetRequiredService<PackagePublisher>();
+        var quota = services.GetRequiredService<PublishQuota>();
         var owner = services.GetRequiredService<RegistryDatabase>().Read(session => session.First(
             ownerHandle is null
                 ? "SELECT id, handle FROM users WHERE is_admin AND $handle IS NULL ORDER BY id LIMIT 1"
@@ -110,7 +122,7 @@ internal static class RegistryCommands
                     await using var content = File.OpenRead(path);
                     try
                     {
-                        staged.Add(await publisher.StageAsync(content, Path.GetExtension(path) != ".vpkg", CancellationToken.None).ConfigureAwait(false));
+                        staged.Add(await publisher.StageAsync(content, Path.GetExtension(path) != ".vpkg", CancellationToken.None, import: true).ConfigureAwait(false));
                     }
                     catch (RegistryProblem problem)
                     {
@@ -118,7 +130,12 @@ internal static class RegistryCommands
                     }
                 }
 
-                imported += (await publisher.ImportAsync(owner, staged).ConfigureAwait(false)).Count;
+                var (added, skipped) = await publisher.ImportAsync(owner, staged).ConfigureAwait(false);
+                imported += added;
+                foreach (var reason in skipped)
+                {
+                    await output.WriteLineAsync("skipped: " + reason).ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -131,6 +148,14 @@ internal static class RegistryCommands
 
         await output.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{imported} of {total} archives imported for '{owner.Handle}'; existing versions were left as they are."))
             .ConfigureAwait(false);
+        var (limits, used) = services.GetRequiredService<RegistryDatabase>().Read(session => (quota.Limits(session, owner.UserId), quota.Usage(session, owner.UserId)));
+        if (used.TotalBytes > limits.TotalBytes)
+        {
+            await output.WriteLineAsync(
+                $"'{owner.Handle}' now keeps {PublishQuota.Size(used.TotalBytes)}, more than its limit of {PublishQuota.Size(limits.TotalBytes)}, and cannot push until you raise it with set-limits.")
+                .ConfigureAwait(false);
+        }
+
         return 0;
     }
 

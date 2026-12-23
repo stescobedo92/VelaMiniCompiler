@@ -123,10 +123,57 @@ internal static class RegistrySchema
             expires_at INTEGER NOT NULL,
             key_id TEXT NOT NULL,
             content BLOB NOT NULL);
+        """,
+
+        // Invitations of owners who were removed before removing an owner withdrew them.
+        """
+        DELETE FROM invitations WHERE NOT EXISTS (
+            SELECT 1 FROM owners o WHERE o.package_id = invitations.package_id AND o.user_id = invitations.invited_by);
+        """,
+
+        // When the session last proved that it knows the password.
+        "ALTER TABLE sessions ADD COLUMN confirmed_at INTEGER NOT NULL DEFAULT 0;",
+
+        // Quotas, removals, and signatures without a second copy of the signed list.
+        """
+        ALTER TABLE users ADD COLUMN disabled_at INTEGER;
+        ALTER TABLE packages ADD COLUMN removed_at INTEGER; -- set when an operator removed it: its name stays blocked
+        ALTER TABLE versions ADD COLUMN stored INTEGER NOT NULL DEFAULT 0; -- archive, icon and texts, in bytes
+        UPDATE versions SET stored = size + coalesce((SELECT length(CAST(content AS BLOB)) FROM readmes r WHERE r.version_id = versions.id), 0);
+        CREATE INDEX ix_versions_publisher ON versions(published_by);
+        CREATE TABLE usage(
+            user_id INTEGER PRIMARY KEY, -- 0 counts every account
+            day INTEGER NOT NULL,        -- the day of the next three; another day means zero
+            versions INTEGER NOT NULL,
+            packages INTEGER NOT NULL,
+            bytes INTEGER NOT NULL,
+            total_bytes INTEGER NOT NULL);
+        INSERT INTO usage SELECT published_by, 0, 0, 0, 0, sum(stored) FROM versions GROUP BY published_by;
+        INSERT INTO usage SELECT 0, 0, 0, 0, 0, coalesce(sum(stored), 0) FROM versions;
+        CREATE TABLE account_limits( -- NULL is the limit of the configuration
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            versions_per_day INTEGER, packages_per_day INTEGER, bytes_per_day INTEGER, total_bytes INTEGER);
+        CREATE TABLE removed_versions(
+            package_id INTEGER NOT NULL REFERENCES packages(id),
+            version TEXT NOT NULL COLLATE NOCASE,
+            sha256 TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            published_at INTEGER NOT NULL,
+            published_by INTEGER NOT NULL REFERENCES users(id),
+            removed_at INTEGER NOT NULL,
+            reason TEXT,
+            PRIMARY KEY(package_id, version)) WITHOUT ROWID;
+        CREATE TABLE audit_log(
+            id INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL);
+        ALTER TABLE tuf_targets ADD COLUMN signature TEXT NOT NULL DEFAULT '';
+        ALTER TABLE tuf_targets DROP COLUMN content;
         """
     ];
 
-    public static void Migrate(RegistrySession session)
+    public static void Migrate(RegistrySession session) => Migrate(session, Steps.Length);
+
+    /// <summary>Applies the steps up to <paramref name="target"/>; tests create the database of an older version with it.</summary>
+    internal static void Migrate(RegistrySession session, int target)
     {
         session.Execute("BEGIN IMMEDIATE");
         var applied = (int)session.Number("PRAGMA user_version");
@@ -135,7 +182,7 @@ internal static class RegistrySchema
             throw new InvalidOperationException("The registry database was written by a newer version of vela-registry.");
         }
 
-        for (; applied < Steps.Length; applied++)
+        for (; applied < target; applied++)
         {
             session.Execute(Steps[applied]);
             session.Execute($"PRAGMA user_version = {applied + 1}");

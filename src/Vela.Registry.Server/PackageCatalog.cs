@@ -229,7 +229,7 @@ internal sealed class PackageCatalog(RegistryDatabase database, RegistrySettings
     internal static RegistryProblem UnknownPackage(string id) => RegistryProblem.NotFound($"There is no package or version '{id}'.");
 
     internal static long FindPackage(RegistrySession session, string id) =>
-        session.Number("SELECT id FROM packages WHERE name = $name", ("$name", id.ToLowerInvariant())) is var found and > 0
+        session.Number("SELECT id FROM packages WHERE name = $name AND removed_at IS NULL", ("$name", id.ToLowerInvariant())) is var found and > 0
             ? found
             : throw UnknownPackage(id);
 

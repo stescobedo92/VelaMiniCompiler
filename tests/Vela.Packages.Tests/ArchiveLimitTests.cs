@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
 using Xunit;
 
@@ -56,6 +57,95 @@ public sealed class ArchiveLimitTests : IDisposable
             () => client.RestoreAsync("acme.bomb", "1.0.0", new Uri(registryRoot).AbsoluteUri));
         Assert.Contains("entries", error.Message, StringComparison.Ordinal);
         Assert.False(cache.HasExtracted("acme.bomb", "1.0.0"));
+    }
+
+    // ZipArchive reads the last end record in the file, whatever its comment length says, and follows Zip64 records from it.
+    // The check before it must look at the same record, or a small upload makes it allocate one object per header.
+    [Theory]
+    [InlineData("second end record")]
+    [InlineData("second end record, Zip64")]
+    [InlineData("Zip64")]
+    [InlineData("Zip64 behind honest counts")]
+    [InlineData("more headers than declared")]
+    [InlineData("trailing bytes")]
+    [InlineData("other disk")]
+    [InlineData("gap before the end record")]
+    public void Inspect_RefusesAmbiguousEndRecordsBeforeReadingTheDirectory(string trick)
+    {
+        const int Headers = 200_000;
+        var header = new byte[46];
+        BinaryPrimitives.WriteUInt32LittleEndian(header, 0x02014b50);
+        var directory = Enumerable.Repeat(header, Headers).SelectMany(static bytes => bytes).ToArray();
+        var size = (uint)directory.Length;
+        byte[] tail = trick switch
+        {
+            "second end record" => [.. EndRecord(1, 46, 0, comment: 23), .. EndRecord(1, size, 0), 0],
+            "second end record, Zip64" =>
+                [.. Zip64Record(Headers, size), .. EndRecord(1, 46, 0, comment: 43), .. Zip64Locator(size), .. EndRecord(0xFFFF, uint.MaxValue, uint.MaxValue), 0],
+            "Zip64" => [.. Zip64Record(Headers, size), .. Zip64Locator(size), .. EndRecord(0xFFFF, uint.MaxValue, uint.MaxValue)],
+            "Zip64 behind honest counts" => [.. Zip64Record(Headers, size), .. Zip64Locator(size), .. EndRecord(1, 46, uint.MaxValue)],
+            "more headers than declared" => EndRecord(1, size, 0),
+            "trailing bytes" => [.. EndRecord(1, 46, 0), 0],
+            "other disk" => [.. Zip64Record(Headers, size), .. Zip64Locator(size), .. EndRecord(1, 46, 0, disk: 0xFFFF)],
+            _ => [.. new byte[8], .. EndRecord(1, 46, 0)]
+        };
+        var path = Path.Combine(_root, "ambiguous.vpkg");
+        File.WriteAllBytes(path, [.. directory, .. tail]);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var error = Record.Exception(() => VelaPackageArchiveInspector.Inspect(path, 1024 * 1024, VelaDependencyArchive.MaxEntryCount));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(error is InvalidDataException or VelaDependencyArchiveException, $"{error}");
+        Assert.True(allocated < 1024 * 1024, $"{allocated:N0} bytes were allocated for a refused archive.");
+    }
+
+    [Fact]
+    public void Inspect_AcceptsAnArchiveWithAComment()
+    {
+        var path = Path.Combine(_root, "comment.vpkg");
+        using (var zip = new ZipArchive(File.Create(path), ZipArchiveMode.Create) { Comment = "made by another tool" })
+        {
+            foreach (var (name, text) in new[] { ("vela.toml", "[package]\nname = \"acme.demo\"\nversion = \"1.0.0\"\nkind = \"source-library\"\n"), ("src/lib.vela", "") })
+            {
+                using var entry = new StreamWriter(zip.CreateEntry(name).Open());
+                entry.Write(text);
+            }
+        }
+
+        Assert.Equal("acme.demo", VelaPackageArchiveInspector.Inspect(path, 1024, 4, requireFileList: false).Manifest.Name);
+    }
+
+    private static byte[] EndRecord(ushort entries, uint size, uint offset, ushort comment = 0, ushort disk = 0)
+    {
+        var record = new byte[22];
+        BinaryPrimitives.WriteUInt32LittleEndian(record, 0x06054b50);
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(4), disk);
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(8), entries);
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(10), entries);
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(12), size);
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(16), offset);
+        BinaryPrimitives.WriteUInt16LittleEndian(record.AsSpan(20), comment);
+        return record;
+    }
+
+    private static byte[] Zip64Record(ulong entries, ulong size)
+    {
+        var record = new byte[56];
+        BinaryPrimitives.WriteUInt32LittleEndian(record, 0x06064b50);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(4), 44);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(24), entries);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(32), entries);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(40), size);
+        return record;
+    }
+
+    private static byte[] Zip64Locator(ulong recordOffset)
+    {
+        var record = new byte[20];
+        BinaryPrimitives.WriteUInt32LittleEndian(record, 0x07064b50);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(8), recordOffset);
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(16), 1);
+        return record;
     }
 
     private string WriteArchive(string fileName, int entryCount, int entryBytes)

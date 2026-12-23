@@ -10,29 +10,42 @@ public static class VelaPackageRestorer
     /// <param name="client">The client that downloads and verifies packages.</param>
     /// <param name="update">
     /// Selects the packages that may move to a newer version. The others keep the locked version while their range and
-    /// registry are the same. <see langword="null"/> keeps every locked version.
+    /// registry are the same. <see langword="null"/> keeps every locked version. The recorded archives always count.
+    /// </param>
+    /// <param name="lockedOnly">
+    /// Whether the lock file must already record everything: the restore then fails instead of writing it.
     /// </param>
     /// <param name="cancellationToken">Cancels the restore.</param>
     /// <returns>The resolved graph.</returns>
     /// <exception cref="VelaPackageException">The graph is invalid.</exception>
     /// <exception cref="VelaRegistryRestoreException">A package cannot be found, downloaded or verified.</exception>
     public static async Task<VelaPackageGraph> RestoreAsync(
-        string packagePath, VelaRestoreClient client, Func<string, bool>? update = null, CancellationToken cancellationToken = default)
+        string packagePath, VelaRestoreClient client, Func<string, bool>? update = null, bool lockedOnly = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         var manifestPath = VelaPackageResolver.ResolveManifestPath(packagePath);
         var locked = VelaPackageResolver.ReadLock(manifestPath);
         if (update is not null)
         {
-            locked = locked.Where(entry => !update(entry.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+            // Without its range an entry pins no version. Its archive stays: a routine update must not accept another one.
+            locked = locked.ToDictionary(
+                static entry => entry.Key, entry => update(entry.Key) ? entry.Value with { VersionRange = null } : entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
         var graph = await new VelaPackageGraphBuilder(locked, request => LocateAsync(client, request, cancellationToken)).BuildAsync(manifestPath).ConfigureAwait(false);
-        VelaPackageResolver.WriteLockFile(graph);
+        if (lockedOnly)
+        {
+            VelaPackageResolver.EnsureLockIsCurrent(graph, locked);
+        }
+        else
+        {
+            VelaPackageResolver.WriteLockFile(graph);
+        }
+
         return graph;
     }
 
-    private static async ValueTask<string> LocateAsync(VelaRestoreClient client, VelaPackageRequest request, CancellationToken cancellationToken)
+    private static async ValueTask<VelaLocatedPackage> LocateAsync(VelaRestoreClient client, VelaPackageRequest request, CancellationToken cancellationToken)
     {
         if (request.Source is null)
         {
@@ -44,8 +57,15 @@ public static class VelaPackageRestorer
 
         try
         {
-            var restored = await client.RestoreAsync(request.Name, request.LockedVersion ?? request.VersionRange, request.Source, cancellationToken).ConfigureAwait(false);
-            return restored.Path;
+            var restored = await client.RestoreAsync(
+                request.Name, request.LockedVersion ?? request.VersionRange, request.Source, request.LockedArchive, cancellationToken).ConfigureAwait(false);
+            return new VelaLocatedPackage(restored.Path, restored.ArchiveSha256);
+        }
+        catch (VelaLockedArchiveException exception)
+        {
+            throw new VelaRegistryRestoreException(
+                $"{exception.Message} To accept the new archive, delete the entry of '{request.Name}' from vela.lock and run 'vela package restore'. "
+                + "A computer that already has the old one in its cache can still build with it.", exception);
         }
         catch (VelaRegistryRestoreException exception) when (request.LockedVersion is not null)
         {

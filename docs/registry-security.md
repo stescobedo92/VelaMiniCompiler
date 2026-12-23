@@ -35,13 +35,35 @@ refuses to start with a value that it does not understand.
 | `Registry__MaxExpandedBytes` | 256 MiB | Size of its content |
 | `Registry__MaxArchiveEntries` | 10,000 | Files in an archive |
 | `Registry__MaxConcurrentUploads` | 4 | Uploads at the same time, up to 64 |
+| `Registry__MaxUploadsPerClient` | 2 | Of those, how many one account and one address may have |
+| `Registry__MinUploadBytesPerSecond` | 8,192 | A slower request is closed, after 5 seconds of grace |
+| `Registry__UploadTimeoutSeconds` | 600 | How long one upload may take. Give your proxy a little more |
+| `Registry__MaxVersionsPerDay` | 200 | Versions that one account may publish in a day |
+| `Registry__MaxNewPackagesPerDay` | 50 | New names that one account may publish in a day |
+| `Registry__MaxBytesPerDay` | 256 MiB | Size of what one account may publish in a day |
+| `Registry__MaxAccountBytes` | 1 GiB | Size of everything that one account published |
+| `Registry__MaxTotalBytes` | 20 GiB | Size of all the packages. Choose less than half of your disk if the backups are on it |
+| `Registry__MaxSignedListBytes` | 16 MiB | Size of the signed list, up to 30 MiB. Clients refuse a list above 32 MiB |
 | `Registry__ReadRequestsPerMinute` | 1,200 | Reads for each address or user |
 | `Registry__WriteRequestsPerMinute` | 60 | Writes for each address or user |
 | `Registry__AuthRequestsPerMinute` | 10 | Sign-in, registration and similar requests |
 | `Registry__TargetsLifetimeDays` | 14 | Validity of a signature. The server renews it at half of this time |
 
-List only your own proxy in `TrustedProxies`. Everyone in that range can choose
-the address that the rate limits count.
+Sizes are in bytes. List only your own proxy in `TrustedProxies`. Everyone in that
+range can choose the address that the rate limits count.
+
+### Limits of an account {#quotas}
+
+The limits are checked in the transaction that publishes, so simultaneous uploads
+cannot exceed them. Days start at 00:00 UTC. `vela-registry set-limits` shows the
+limits of one account and gives it others.
+
+The limits of an account do not stop someone who can create many accounts. When
+registration is open, only `MaxTotalBytes` and `MaxSignedListBytes` protect the
+disk and the clients. An entry of the signed list takes 140 to 310 bytes, depending
+on the length of the name, so 16 MiB hold at least 50,000 versions. When one of
+these two is reached, nobody can publish until you raise it or remove something.
+Imports ignore the limits of the account, but not these two.
 
 ## Configure publication {#configure-publication}
 
@@ -79,23 +101,30 @@ is checked before anything is visible:
 
 The version, its place in the search and the new signed list become visible in
 one transaction. When two people publish the same version, one of them receives
-409. Nobody can replace or delete a published version, not even its owner.
+409. Nobody can replace or delete a published version, not even its owner. Only
+the operator of the server can [remove one](#removal).
 
 | Status | Meaning |
 | --- | --- |
 | 201 | Published and signed |
 | 400 | The archive or its manifest is not valid. `detail` explains why |
 | 401 | The key or session is missing, unknown or expired |
-| 403 | You do not own the package, the prefix is reserved or the key has no such scope |
-| 409 | The version exists |
+| 403 | You do not own the package, the prefix is reserved or the key has no such scope. `storage_quota_exceeded`: the account has no space left |
+| 408 | The upload took too long |
+| 409 | The version exists, or the operator removed it |
 | 413 | The archive is too large |
-| 429 | Too many requests, or all upload places are in use |
+| 429 | Too many requests, or all upload places are in use. `daily_quota_exceeded`: the account published enough today. `Retry-After` says when to try again |
+| 507 | `registry_full`: the registry accepts no more packages |
 
 ## Accounts and secrets {#accounts}
 
-- Passwords use the ASP.NET Core password hasher. After ten wrong passwords or
-  codes in 15 minutes, the account does not accept sign-ins for the rest of
-  them.
+- Passwords use the ASP.NET Core password hasher. After ten wrong passwords in 15
+  minutes, the name that was typed is blocked for the network that sent them, and
+  after a hundred for every network. The owner of the account can therefore sign in
+  from elsewhere while somebody guesses. The user name and the email address count
+  separately, so the answers do not tell that they belong together.
+- Ten wrong two-factor codes block the account for every network, because whoever
+  sends them knows the password.
 - Two-factor authentication uses time-based codes, with ten recovery codes that
   work once. A code cannot be used twice.
 - Sessions last 14 days, in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie.
@@ -103,8 +132,13 @@ one transaction. When two people publish the same version, one of them receives
   own origin.
 - API keys and sessions are random, and the database has only their hashes. The
   log never contains them.
+- Creating an API key needs the password again when more than ten minutes passed
+  since the sign-in. Changing the password closes the other sessions and deletes the
+  API keys, unless the person keeps the keys. `reset-password` always deletes them.
+- An invitation to own a package is withdrawn when the owner who sent it is removed.
+  Owners can see and withdraw the pending ones.
 
-Three points need your attention:
+Two points need your attention:
 
 - The keys that encrypt two-factor secrets are in the `protection` directory of
   the data, without encryption of their own. Protect the data directory and its
@@ -112,8 +146,32 @@ Three points need your attention:
 - The registration form cannot send a confirmation email. When an address is
   already in use, the answer is neutral, but it is not the answer of a new
   account. Keep registration closed if that matters to you.
-- No command deletes a malicious package. An administrator can unlist it, so new
-  projects do not select it, but projects that locked it can still download it.
+
+## Remove a malicious package {#removal}
+
+Unlisting hides a version from new projects, but projects that locked it can still
+download it. The operator removes it with these commands, also while the server
+works:
+
+| Command | Removes |
+| --- | --- |
+| `remove-version NAME VERSION` | One version |
+| `remove-package NAME` | Every version, and blocks the name |
+| `disable-account HANDLE` | Every version that the account published, its sessions and its API keys. The account cannot sign in |
+
+Without `--yes` they only say what they would remove. `--reason TEXT` goes to the
+history that `audit` shows. The files and the entries of the signed list disappear
+together, and a removed version number is never accepted again. The exception is
+`import` with exactly the same archive, which brings the version back: use it to
+correct a mistake.
+
+Three things remain outside the reach of the server:
+
+- A project that restored the version keeps its copy in the cache.
+- Backups made before still contain the version. Run the command again after you
+  restore one.
+- `disable-account` leaves the packages where other people also published. If nobody
+  else owns one, `import --owner` gives it an owner.
 
 ## Signed metadata {#signed-metadata}
 
@@ -128,6 +186,11 @@ The server signs `targets.json` again when it starts, at half of its lifetime an
 with every publication, always with a higher version. Clients refuse an expired
 list and one older than they have seen, so a copy that someone keeps serving
 stops working.
+
+`vela.lock` records the SHA-256 of each archive. A restore refuses another archive
+for a locked version even when the signature is valid, so a stolen server cannot
+change what an existing project uses. A project that has not locked the version has
+only the signature.
 
 The root expires one year after `init-trust` or `renew-trust`. If you miss that
 date, restores fail for everyone until you renew it.

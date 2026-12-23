@@ -142,7 +142,10 @@ internal sealed record LoginRequest(string? Login, string? Password, string? Cod
 
 internal sealed record ProfileRequest(string? DisplayName, string? Bio, string? Website);
 
-internal sealed record PasswordRequest(string? CurrentPassword, string? NewPassword);
+/// <param name="CurrentPassword">The password to replace.</param>
+/// <param name="NewPassword">The new password.</param>
+/// <param name="RevokeApiKeys">Whether to delete every API key as well: yes, unless it is <see langword="false"/>.</param>
+internal sealed record PasswordRequest(string? CurrentPassword, string? NewPassword, bool? RevokeApiKeys);
 
 internal sealed record CodeRequest(string? Code);
 
@@ -152,7 +155,12 @@ internal sealed record TwoFactorSetup(string Secret, string OtpauthUri);
 
 internal sealed record RecoveryCodes([property: JsonPropertyName("recoveryCodes")] IReadOnlyList<string> Codes);
 
-internal sealed record ApiKeyRequest(string? Name, IReadOnlyList<string>? Scopes, string? Pattern, int? ExpiresInDays);
+/// <param name="Name">What the key is for.</param>
+/// <param name="Scopes">What it may do.</param>
+/// <param name="Pattern">The packages it is valid for.</param>
+/// <param name="ExpiresInDays">Its lifetime.</param>
+/// <param name="Password">The account's password; needed when the sign-in is not recent.</param>
+internal sealed record ApiKeyRequest(string? Name, IReadOnlyList<string>? Scopes, string? Pattern, int? ExpiresInDays, string? Password);
 
 internal record ApiKeyResponse(
     string Id, string Name, IReadOnlyList<string> Scopes, string Pattern, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? LastUsedAt);
@@ -162,6 +170,8 @@ internal sealed record CreatedApiKey(
     : ApiKeyResponse(Id, Name, Scopes, Pattern, CreatedAt, ExpiresAt, LastUsedAt);
 
 internal sealed record InvitationResponse(string PackageId, string InvitedBy, DateTimeOffset CreatedAt);
+
+internal sealed record PendingInvitation(string Handle, string InvitedBy, DateTimeOffset CreatedAt);
 
 internal sealed record ListingRequest(bool? Listed);
 
@@ -213,6 +223,7 @@ internal sealed record RestoreSearchResult(string Name, string Version, string K
 [JsonSerializable(typeof(IReadOnlyList<ApiKeyResponse>))]
 [JsonSerializable(typeof(CreatedApiKey))]
 [JsonSerializable(typeof(IReadOnlyList<InvitationResponse>))]
+[JsonSerializable(typeof(IReadOnlyList<PendingInvitation>))]
 [JsonSerializable(typeof(ListingRequest))]
 [JsonSerializable(typeof(DeprecationRequest))]
 [JsonSerializable(typeof(HandleRequest))]

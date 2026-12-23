@@ -47,6 +47,33 @@ internal sealed class RegistrySettings
 
     public required int MaxConcurrentUploads { get; init; }
 
+    /// <summary>Gets how many uploads one account, and one client network, may have in progress.</summary>
+    public required int MaxUploadsPerClient { get; init; }
+
+    /// <summary>Gets the average rate below which a request body is given up, after a few seconds of grace.</summary>
+    public required int MinUploadBytesPerSecond { get; init; }
+
+    /// <summary>Gets how long one upload may take in total. The proxy in front should allow a little more.</summary>
+    public required TimeSpan UploadTimeout { get; init; }
+
+    /// <summary>Gets how many versions one account may publish in a day (UTC), unless it has its own limit.</summary>
+    public required long MaxVersionsPerDay { get; init; }
+
+    /// <summary>Gets how many packages one account may create in a day.</summary>
+    public required long MaxNewPackagesPerDay { get; init; }
+
+    /// <summary>Gets how much one account may publish in a day.</summary>
+    public required long MaxBytesPerDay { get; init; }
+
+    /// <summary>Gets how much one account may keep.</summary>
+    public required long MaxAccountBytes { get; init; }
+
+    /// <summary>Gets how much every account together may keep.</summary>
+    public required long MaxTotalBytes { get; init; }
+
+    /// <summary>Gets the length at which the signed list accepts no more versions; clients refuse one above 32 MiB.</summary>
+    public required long MaxSignedListBytes { get; init; }
+
     public required int ReadRequestsPerMinute { get; init; }
 
     public required int WriteRequestsPerMinute { get; init; }
@@ -103,6 +130,16 @@ internal sealed class RegistrySettings
             MaxExpandedBytes = Number(configuration, "MaxExpandedBytes", DefaultMaxExpandedBytes, DefaultMaxExpandedBytes),
             MaxArchiveEntries = (int)Number(configuration, "MaxArchiveEntries", DefaultMaxArchiveEntries, DefaultMaxArchiveEntries),
             MaxConcurrentUploads = (int)Number(configuration, "MaxConcurrentUploads", 4, 64),
+            MaxUploadsPerClient = (int)Number(configuration, "MaxUploadsPerClient", 2, 64),
+            MinUploadBytesPerSecond = (int)Number(configuration, "MinUploadBytesPerSecond", 8 * 1024, 1024 * 1024),
+            UploadTimeout = TimeSpan.FromSeconds(Number(configuration, "UploadTimeoutSeconds", 600, 3600)),
+            MaxVersionsPerDay = Number(configuration, "MaxVersionsPerDay", 200, long.MaxValue),
+            MaxNewPackagesPerDay = Number(configuration, "MaxNewPackagesPerDay", 50, long.MaxValue),
+            MaxBytesPerDay = Number(configuration, "MaxBytesPerDay", 256L * 1024 * 1024, long.MaxValue / 2),
+            MaxAccountBytes = Number(configuration, "MaxAccountBytes", 1024L * 1024 * 1024, long.MaxValue / 2),
+            MaxTotalBytes = Number(configuration, "MaxTotalBytes", 20L * 1024 * 1024 * 1024, long.MaxValue / 2),
+            // Unlisting makes an entry a little longer and is never refused, so the maximum stays below what clients read.
+            MaxSignedListBytes = Number(configuration, "MaxSignedListBytes", 16L * 1024 * 1024, 30L * 1024 * 1024),
             ReadRequestsPerMinute = (int)Number(configuration, "ReadRequestsPerMinute", 1200, 1_000_000),
             WriteRequestsPerMinute = (int)Number(configuration, "WriteRequestsPerMinute", 60, 1_000_000),
             AuthRequestsPerMinute = (int)Number(configuration, "AuthRequestsPerMinute", 10, 1_000_000),

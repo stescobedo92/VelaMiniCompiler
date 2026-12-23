@@ -70,7 +70,8 @@ internal sealed class RegistryFixture : IAsyncDisposable
             ["Registry:Registration"] = "open",
             ["Registry:AuthRequestsPerMinute"] = "10000",
             ["Registry:WriteRequestsPerMinute"] = "10000",
-            ["Registry:ReadRequestsPerMinute"] = "100000"
+            ["Registry:ReadRequestsPerMinute"] = "100000",
+            ["Registry:MaxUploadsPerClient"] = "4"
         };
         foreach (var (key, value) in settings)
         {
@@ -117,6 +118,25 @@ internal sealed class RegistryFixture : IAsyncDisposable
     {
         _settings["Registry:" + key] = value;
         return StartAsync();
+    }
+
+    /// <summary>Creates the services of an administration command: another process on the same data.</summary>
+    public ServiceProvider CreateCommandServices()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(Clock);
+        RegistryApplication.AddServices(services, Services.GetRequiredService<RegistrySettings>());
+        return services.BuildServiceProvider();
+    }
+
+    /// <summary>Runs an administration command while the server runs, and returns what it prints.</summary>
+    public async Task<string> CommandAsync(string command, params string[] args)
+    {
+        var output = new StringWriter();
+        await using var services = CreateCommandServices();
+        Assert.True(await ModerationCommands.RunAsync(services, command, args, output));
+        return output.ToString();
     }
 
     /// <summary>Opens a browser: cookies are kept, and writes carry the origin and header of the site.</summary>

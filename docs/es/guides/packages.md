@@ -50,7 +50,7 @@ vela package update acme.math --version ^2.0.0
 vela package remove acme.math
 ```
 
-`add` y `restore` descargan los paquetes con sus dependencias en `~/.vela/cache` o `VELA_CACHE_DIR` y escriben `vela.lock`. La compilación solo lee esa caché, usa las versiones bloqueadas y rechaza copias sin verificar para el registro declarado. Los resultados de `search` no determinan nunca la confianza, porque eso corresponde a la lista firmada.
+`add` y `restore` descargan los paquetes con sus dependencias en `~/.vela/cache` o `VELA_CACHE_DIR` y escriben `vela.lock`. La compilación solo lee esa caché, usa las versiones bloqueadas y rechaza copias sin verificar para el registro declarado o cuyo archivo no sea el que anota `vela.lock`. Los resultados de `search` no determinan nunca la confianza, porque eso corresponde a la lista firmada.
 
 En la convención clásica, el último segmento del paquete es el prefijo de las funciones. Si `acme.math` declara `fn math_answer(...)`, los consumidores llaman a `math.answer(...)` mediante su alias.
 

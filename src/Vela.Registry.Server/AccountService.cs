@@ -12,8 +12,12 @@ internal sealed class AccountService(
 {
     public const int MinPasswordLength = 10;
     private const int MaxPasswordLength = 256;
+    private const int MaxEmailLength = 254;
     private const int MaxApiKeys = 50;
     private const int RecoveryCodeCount = 10;
+
+    /// <summary>How long a session may create API keys after its password was typed.</summary>
+    private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
 
     private static readonly string[] ReservedHandles = ["admin", "administrator", "api", "registry", "root", "security", "support", "system", "vela"];
     private static readonly object HasherUser = new();
@@ -27,7 +31,7 @@ internal sealed class AccountService(
 
     private readonly IDataProtector _totpProtector = protection.CreateProtector("Vela.Registry.Totp.v1");
 
-    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep);
+    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep, bool Disabled);
 
     public async Task<long> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
     {
@@ -49,7 +53,7 @@ internal sealed class AccountService(
         }
 
         var email = (emailText ?? string.Empty).Trim().ToLowerInvariant();
-        if (email.Length > 254 || !MailAddress.TryCreate(email, out var address) || address.Address != email || !address.Host.Contains('.', StringComparison.Ordinal))
+        if (email.Length > MaxEmailLength || !MailAddress.TryCreate(email, out var address) || address.Address != email || !address.Host.Contains('.', StringComparison.Ordinal))
         {
             throw RegistryProblem.Invalid("The email address is not valid.", "email", "invalid_email");
         }
@@ -75,13 +79,13 @@ internal sealed class AccountService(
     }
 
     /// <summary>Checks a sign-in and returns the user. Unknown accounts and wrong passwords are indistinguishable.</summary>
-    public async Task<long> SignInAsync(LoginRequest request, CancellationToken cancellationToken)
+    public async Task<long> SignInAsync(LoginRequest request, ulong network, CancellationToken cancellationToken)
     {
         var login = (request.Login ?? string.Empty).Trim().ToLowerInvariant();
-        var account = login.Length is 0 or > 254 ? null : Find("handle = $value OR email = $value", login);
-        var throttleKey = account is null ? "?" + (login.Length > 254 ? login[..254] : login) : ThrottleKey(account.Id);
-        throttle.EnsureAllowed(throttleKey);
-        await VerifyPasswordAsync(account, request.Password, throttleKey, "invalid_credentials", null, cancellationToken).ConfigureAwait(false);
+        login = login.Length > MaxEmailLength ? login[..MaxEmailLength] : login;
+        var account = login.Length == 0 ? null : Find("handle = $value OR email = $value", login);
+        var counter = FailureCounter.SignIn(login, network);
+        await VerifyPasswordAsync(account, request.Password, null, counter, FailureCounter.SignInAnywhere(login), cancellationToken).ConfigureAwait(false);
         if (account!.TotpEnabled)
         {
             if (string.IsNullOrWhiteSpace(request.Code))
@@ -92,8 +96,10 @@ internal sealed class AccountService(
             await VerifyCodeAsync(account, request.Code, StatusCodes.Status401Unauthorized, cancellationToken).ConfigureAwait(false);
         }
 
-        throttle.Succeed(throttleKey);
-        return account.Id;
+        throttle.Succeed(counter);
+        return account.Disabled
+            ? throw RegistryProblem.Forbidden("account_disabled", "The operator of this registry disabled this account.")
+            : account.Id;
     }
 
     public MeResponse Me(long userId) => database.Read(session => session.First(
@@ -118,11 +124,11 @@ internal sealed class AccountService(
             cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Changes the password and ends every other session of the account.</summary>
+    /// <summary>Changes the password, ends every other session of the account and, unless refused, deletes its API keys.</summary>
     public async Task ChangePasswordAsync(Caller caller, PasswordRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
-        await VerifyPasswordAsync(account, request.CurrentPassword, ThrottleKey(account.Id), "invalid_credentials", "currentPassword", cancellationToken)
+        await VerifyPasswordAsync(account, request.CurrentPassword, "currentPassword", FailureCounter.Password(account.Id), null, cancellationToken)
             .ConfigureAwait(false);
         EnsurePassword(request.NewPassword, "newPassword", account.Handle, Me(account.Id).Email);
         var hash = Hasher.HashPassword(HasherUser, request.NewPassword!);
@@ -130,10 +136,17 @@ internal sealed class AccountService(
         {
             session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
             session.Execute("DELETE FROM sessions WHERE user_id = $id AND hash <> $current", ("$id", account.Id), ("$current", caller.Session));
+            if (request.RevokeApiKeys is not false)
+            {
+                session.Execute("DELETE FROM api_keys WHERE user_id = $id", ("$id", account.Id));
+            }
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Sets a password without the current one; for the administration command.</summary>
+    /// <summary>
+    /// Sets a password without the current one; for the administration command. It is what ends a break-in, so nothing that
+    /// was signed in or could publish before is left.
+    /// </summary>
     public async Task ResetPasswordAsync(string handle, string? password, bool disableTwoFactor, CancellationToken cancellationToken)
     {
         var account = Find("handle = $value", handle.Trim().ToLowerInvariant())
@@ -144,6 +157,7 @@ internal sealed class AccountService(
         {
             session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
             session.Execute("DELETE FROM sessions WHERE user_id = $id", ("$id", account.Id));
+            session.Execute("DELETE FROM api_keys WHERE user_id = $id", ("$id", account.Id));
             if (disableTwoFactor)
             {
                 RemoveTwoFactor(session, account.Id);
@@ -202,7 +216,7 @@ internal sealed class AccountService(
     public async Task DisableTwoFactorAsync(Caller caller, DisableTwoFactorRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
-        await VerifyPasswordAsync(account, request.Password, ThrottleKey(account.Id), "invalid_credentials", "password", cancellationToken).ConfigureAwait(false);
+        await VerifyPasswordAsync(account, request.Password, "password", FailureCounter.Password(account.Id), null, cancellationToken).ConfigureAwait(false);
         if (account.TotpEnabled)
         {
             await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
@@ -216,8 +230,10 @@ internal sealed class AccountService(
         static row => new ApiKeyResponse(row.GetString(0), row.GetString(1), row.Items(2), row.GetString(3), row.Time(4), row.Time(5), row.OptionalTime(6)),
         ("$id", userId)));
 
-    public async Task<CreatedApiKey> CreateApiKeyAsync(long userId, ApiKeyRequest request, CancellationToken cancellationToken)
+    /// <summary>Creates a key. It outlives the session, so a session left open or stolen needs the password for it.</summary>
+    public async Task<CreatedApiKey> CreateApiKeyAsync(Caller caller, ApiKeyRequest request, CancellationToken cancellationToken)
     {
+        var userId = caller.UserId;
         var name = Trim(request.Name, 100, "name") ?? throw RegistryProblem.Invalid("Give the key a name.", "name");
         var scopes = ApiKeyGrant.AllScopes.Where(scope => request.Scopes?.Contains(scope, StringComparer.Ordinal) == true).ToArray();
         if (scopes.Length == 0 || request.Scopes!.Any(static scope => !ApiKeyGrant.AllScopes.Contains(scope, StringComparer.Ordinal)))
@@ -236,6 +252,7 @@ internal sealed class AccountService(
             throw RegistryProblem.Invalid("A key is valid for 1 to 365 days.", "expiresInDays");
         }
 
+        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
         var secret = Secrets.ApiKeyPrefix + Secrets.CreateToken();
         var now = clock.GetUtcNow();
         var created = new CreatedApiKey(
@@ -271,7 +288,7 @@ internal sealed class AccountService(
         SELECT u.handle, u.display_name, u.bio, u.website, u.created_at,
             (SELECT count(*) FROM owners o JOIN packages p ON p.id = o.package_id WHERE o.user_id = u.id AND p.latest_id IS NOT NULL),
             (SELECT coalesce(sum(p.downloads), 0) FROM owners o JOIN packages p ON p.id = o.package_id WHERE o.user_id = u.id)
-        FROM users u WHERE u.handle = $handle
+        FROM users u WHERE u.handle = $handle AND u.disabled_at IS NULL
         """,
         static row => new OwnerProfile(row.GetString(0), row.Text(1), row.Text(2), row.Text(3), row.Time(4), row.GetInt64(5), row.GetInt64(6)),
         ("$handle", handle.ToLowerInvariant()))) ?? throw RegistryProblem.NotFound($"There is no owner '{handle}'.");
@@ -307,7 +324,28 @@ internal sealed class AccountService(
         }
     }
 
-    private static string ThrottleKey(long userId) => userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>Requires the password, unless this session proved it a moment ago.</summary>
+    private async Task ConfirmAsync(Caller caller, string? password, CancellationToken cancellationToken)
+    {
+        if (clock.GetUtcNow() - caller.ConfirmedAt < RecentSignIn)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new RegistryProblem(
+                StatusCodes.Status403Forbidden, "password_required",
+                $"Enter your password again: more than {RecentSignIn.TotalMinutes:0} minutes passed since you signed in.", "password");
+        }
+
+        await VerifyPasswordAsync(Find("id = $value", caller.UserId), password, "password", FailureCounter.Password(caller.UserId), null, cancellationToken)
+            .ConfigureAwait(false);
+        await database.WriteAsync(
+            session => session.Execute("UPDATE sessions SET confirmed_at = $now WHERE hash = $hash", ("$now", clock.GetUtcNow()), ("$hash", caller.Session)),
+            cancellationToken).ConfigureAwait(false);
+    }
+
 
     private static void RemoveTwoFactor(RegistrySession session, long userId)
     {
@@ -317,22 +355,33 @@ internal sealed class AccountService(
 
     // The condition is one of three constants in this class.
     private Account? Find(string condition, object value) => database.Read(session => session.First(
-        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step FROM users WHERE " + condition,
-        static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5)),
+        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step, disabled_at IS NOT NULL FROM users WHERE " + condition,
+        static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5), row.GetBoolean(6)),
         ("$value", value)));
 
+    /// <summary>Checks a password: for a sign-in, or for the form field that a signed-in user filled in.</summary>
     private async Task VerifyPasswordAsync(
-        Account? account, string? password, string throttleKey, string code, string? field, CancellationToken cancellationToken)
+        Account? account, string? password, string? field, FailureCounter counter, FailureCounter? wider, CancellationToken cancellationToken)
     {
-        throttle.EnsureAllowed(throttleKey);
+        throttle.EnsureAllowed(counter);
+        if (wider is { } limit)
+        {
+            throttle.EnsureAllowed(limit);
+        }
+
         // The length limit bounds the work an attacker can request with one very long password.
         var candidate = password is { Length: > 0 and <= MaxPasswordLength } ? password : "?";
         var result = Hasher.VerifyHashedPassword(HasherUser, account?.PasswordHash ?? AbsentPasswordHash.Value, candidate);
         if (account is null || result == PasswordVerificationResult.Failed)
         {
-            throttle.Fail(throttleKey);
+            throttle.Fail(counter);
+            if (wider is { } failed)
+            {
+                throttle.Fail(failed);
+            }
+
             throw new RegistryProblem(
-                field is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, code,
+                field is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, "invalid_credentials",
                 field is null ? "The account or the password is not correct." : "The password is not correct.", field);
         }
 
@@ -350,8 +399,8 @@ internal sealed class AccountService(
     /// <summary>Accepts a current authenticator code or consumes one recovery code.</summary>
     private async Task VerifyCodeAsync(Account account, string? code, int failureStatus, CancellationToken cancellationToken)
     {
-        var key = ThrottleKey(account.Id);
-        throttle.EnsureAllowed(key);
+        var counter = FailureCounter.Code(account.Id);
+        throttle.EnsureAllowed(counter);
         code ??= string.Empty;
         var step = account.TotpSecret is null
             ? 0
@@ -367,8 +416,10 @@ internal sealed class AccountService(
             cancellationToken).ConfigureAwait(false);
         if (!accepted)
         {
-            throttle.Fail(key);
+            throttle.Fail(counter);
             throw new RegistryProblem(failureStatus, "invalid_code", "The code is not correct or was already used.", "code");
         }
+
+        throttle.Succeed(counter);
     }
 }

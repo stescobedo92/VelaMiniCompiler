@@ -10,7 +10,7 @@ namespace Vela.Registry.Server;
 internal static class RegistryEndpoints
 {
     public const string AuthPolicy = "auth";
-    public const string PublishPolicy = "publish";
+
     private const int EnvelopeBytes = 64 * 1024;
     private const string Immutable = "public, max-age=31536000, immutable";
     private static readonly string[] Reads = [HttpMethods.Get, HttpMethods.Head];
@@ -23,7 +23,7 @@ internal static class RegistryEndpoints
         MapManagement(app.MapGroup("/api/v1"));
         // The multipart envelope needs some room; every other route keeps the small global limit. As metadata it applies
         // before any refusal, and Kestrel then reads the rest of a refused upload instead of resetting the connection.
-        app.MapPut("/api/v2/package", PublishAsync).RequireRateLimiting(PublishPolicy)
+        app.MapPut("/api/v2/package", PublishAsync)
             .WithMetadata(new BodyLimit(app.Services.GetRequiredService<RegistrySettings>().MaxPackageBytes + EnvelopeBytes));
         app.MapGet("/health", static (RegistryDatabase database) =>
         {
@@ -123,7 +123,7 @@ internal static class RegistryEndpoints
         auth.MapPost("/login", static async (HttpContext context, RequestGuard guard, AccountService accounts, LoginRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
-            var user = await accounts.SignInAsync(request, context.RequestAborted);
+            var user = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
             await guard.SignInAsync(context, user);
             return accounts.Me(user);
         }).RequireRateLimiting(AuthPolicy);
@@ -162,7 +162,7 @@ internal static class RegistryEndpoints
             accounts.ApiKeys((await guard.RequireSessionAsync(context)).UserId));
         account.MapPost("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts, ApiKeyRequest request) =>
         {
-            var key = await accounts.CreateApiKeyAsync((await guard.RequireSessionAsync(context)).UserId, request, context.RequestAborted);
+            var key = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
             return Results.Json(key, RegistryJsonContext.Default.CreatedApiKey, statusCode: StatusCodes.Status201Created);
         });
         account.MapDelete("/api-keys/{id}", static async (HttpContext context, RequestGuard guard, AccountService accounts, string id) =>
@@ -203,6 +203,8 @@ internal static class RegistryEndpoints
             await packages.InviteAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
             return Results.NoContent();
         });
+        group.MapGet("/packages/{id}/invitations", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id) =>
+            packages.PendingInvitations(await guard.RequireSessionAsync(context), id));
         group.MapDelete("/packages/{id}/owners/{handle}", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id, string handle) =>
         {
             await packages.RemoveOwnerAsync(await guard.RequireSessionAsync(context), id, handle, context.RequestAborted);
@@ -240,9 +242,11 @@ internal static class RegistryEndpoints
     }
 
     /// <summary>Accepts one multipart upload. The caller is authenticated before the first body byte is read.</summary>
-    private static async Task<IResult> PublishAsync(HttpContext context, RequestGuard guard, PackagePublisher publisher, RegistrySettings settings)
+    private static async Task<IResult> PublishAsync(
+        HttpContext context, RequestGuard guard, UploadSlots slots, PackagePublisher publisher, RegistrySettings settings)
     {
         var caller = await guard.RequireKeyOrSessionAsync(context);
+        using var slot = slots.Take(caller.UserId, ClientNetwork.Of(context));
 
         if (context.Request.ContentLength > settings.MaxPackageBytes + EnvelopeBytes)
         {
@@ -263,10 +267,12 @@ internal static class RegistryEndpoints
             throw RegistryProblem.InvalidPackage("Send the archive as multipart/form-data in a field named 'package'.");
         }
 
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        limit.CancelAfter(settings.UploadTimeout);
         var reader = new MultipartReader(boundary.ToString(), context.Request.Body) { HeadersCountLimit = 8, HeadersLengthLimit = 8 * 1024 };
         try
         {
-            while (await reader.ReadNextSectionAsync(context.RequestAborted) is { } section)
+            while (await reader.ReadNextSectionAsync(limit.Token) is { } section)
             {
                 if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition)
                     || HeaderUtilities.RemoveQuotes(disposition.Name) != "package")
@@ -274,8 +280,8 @@ internal static class RegistryEndpoints
                     continue;
                 }
 
-                using var package = await publisher.StageAsync(section.Body, legacyArchive: false, context.RequestAborted);
-                await publisher.PublishAsync(caller, package, context.RequestAborted);
+                using var package = await publisher.StageAsync(section.Body, legacyArchive: false, limit.Token);
+                await publisher.PublishAsync(caller, package, limit.Token);
                 var url = $"{settings.PublicUrl}/packages/{package.Name}/{package.Version}";
                 context.Response.Headers.Location = url;
                 return Results.Json(
@@ -286,6 +292,12 @@ internal static class RegistryEndpoints
             && exception.Message.Contains("Unexpected end of Stream", StringComparison.Ordinal)))
         {
             throw RegistryProblem.InvalidPackage("The multipart body is malformed or incomplete.");
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            throw new RegistryProblem(
+                StatusCodes.Status408RequestTimeout, "upload_timeout",
+                string.Create(CultureInfo.InvariantCulture, $"The upload took more than {settings.UploadTimeout.TotalSeconds:0} seconds."));
         }
 
         throw RegistryProblem.InvalidPackage("The request has no field named 'package'.");
@@ -321,7 +333,7 @@ internal static class RegistryEndpoints
         return false;
     }
 
-    private static IResult Metadata(HttpContext context, byte[] content, string etag)
+    private static IResult Metadata(HttpContext context, ReadOnlyMemory<byte> content, string etag)
     {
         context.Response.Headers.CacheControl = "no-cache";
         return Results.Bytes(content, "application/json", entityTag: new EntityTagHeaderValue(etag));

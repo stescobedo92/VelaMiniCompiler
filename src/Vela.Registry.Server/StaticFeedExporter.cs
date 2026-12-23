@@ -54,7 +54,7 @@ internal static class StaticFeedExporter
                 File.WriteAllBytes(Path.Combine(tuf, "root.json"), trust.Roots[trust.Root.Version]);
                 File.WriteAllBytes(
                     Path.Combine(tuf, "targets.json"),
-                    TufDocuments.SignTargets(TargetsPublisher.VersionAt(now), now + lifetime, targets, trust.TargetsKey));
+                    TargetsDocument.Sign(targets, TargetsPublisher.VersionAt(now), now + lifetime, trust.TargetsKey).Content.Span);
                 resources.Insert(1, new ServiceResource(baseUrl + "tuf/", "TufRepository/1.0.0"));
             }
 
@@ -132,7 +132,7 @@ internal static class StaticFeedExporter
         }
 
         Write(Path.Combine(staging, SearchFile), new RestoreSearchPage(results.Count, results), RegistryJsonContext.Default.RestoreSearchPage);
-        targets.Sort(static (left, right) => string.CompareOrdinal(TufDocuments.TargetPath(left.Name, left.Version), TufDocuments.TargetPath(right.Name, right.Version)));
+        targets.Sort(static (left, right) => string.CompareOrdinal(left.Path, right.Path));
         return targets;
     }
 

@@ -1,12 +1,11 @@
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
-using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using MinDataRate = Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate;
 
 namespace Vela.Registry.Server;
 
@@ -30,6 +29,7 @@ public static class RegistryApplication
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = MaxJsonBodyBytes;
+            options.Limits.MinRequestBodyDataRate = new MinDataRate(settings.MinUploadBytesPerSecond, gracePeriod: TimeSpan.FromSeconds(5));
         });
         AddServices(builder.Services, settings);
         builder.Services.AddHostedService(static services => services.GetRequiredService<DownloadCounter>());
@@ -46,6 +46,7 @@ public static class RegistryApplication
         AddRateLimits(builder.Services, settings);
 
         var app = builder.Build();
+        PackagePublisher.EmptyUploads(settings, app.Services.GetRequiredService<TimeProvider>().GetUtcNow());
         app.Services.GetRequiredService<RegistryTrust>().PublishRoots(settings.RootsPath);
         app.Services.GetRequiredService<TargetsPublisher>().RenewAsync(CancellationToken.None).GetAwaiter().GetResult();
         app.Use(AddDefaultHeaders);
@@ -88,7 +89,10 @@ public static class RegistryApplication
         services.AddSingleton<TargetsPublisher>();
         services.AddSingleton<PackageCatalog>();
         services.AddSingleton<PackageManager>();
+        services.AddSingleton<PackageRemover>();
+        services.AddSingleton<PublishQuota>();
         services.AddSingleton<PackagePublisher>();
+        services.AddSingleton<UploadSlots>();
         services.AddSingleton<FailureThrottle>();
         services.AddSingleton<AccountService>();
         services.AddSingleton<RequestGuard>();
@@ -100,14 +104,10 @@ public static class RegistryApplication
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, ClientKey>(context =>
         {
             var write = !HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method);
-            return PerMinute(ClientKey.Create(context, write), write ? settings.WriteRequestsPerMinute : settings.ReadRequestsPerMinute);
+            return PerMinute(new ClientKey(write, ClientNetwork.Of(context)), write ? settings.WriteRequestsPerMinute : settings.ReadRequestsPerMinute);
         });
-        options.AddPolicy(RegistryEndpoints.AuthPolicy, context => PerMinute(ClientKey.Create(context, write: true), settings.AuthRequestsPerMinute));
-        options.AddConcurrencyLimiter(RegistryEndpoints.PublishPolicy, limiter =>
-        {
-            limiter.PermitLimit = settings.MaxConcurrentUploads;
-            limiter.QueueLimit = 0;
-        });
+        options.AddPolicy(RegistryEndpoints.AuthPolicy, context => PerMinute(new ClientKey(Write: true, ClientNetwork.Of(context)), settings.AuthRequestsPerMinute));
+
         options.OnRejected = static async (rejected, _) =>
         {
             var wait = rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var time) ? Math.Max(1, (int)Math.Ceiling(time.TotalSeconds)) : 1;
@@ -146,9 +146,9 @@ public static class RegistryApplication
         catch (RegistryProblem problem) when (!context.Response.HasStarted)
         {
             context.Response.Headers.CacheControl = "no-store";
-            if (problem.Status == StatusCodes.Status429TooManyRequests)
+            if (problem.RetryAfter is { } wait)
             {
-                context.Response.Headers.RetryAfter = "900";
+                context.Response.Headers.RetryAfter = Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             }
 
             await problem.ToResult().ExecuteAsync(context);
@@ -156,9 +156,12 @@ public static class RegistryApplication
         catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
         {
             // The exception text may quote the request, so it is not repeated.
-            await (exception.StatusCode == StatusCodes.Status413PayloadTooLarge
-                ? RegistryProblem.Create(exception.StatusCode, "package_too_large", "The request body is too large.")
-                : RegistryProblem.Create(exception.StatusCode, "invalid_request", "The request is malformed.")).ExecuteAsync(context);
+            await (exception.StatusCode switch
+            {
+                StatusCodes.Status413PayloadTooLarge => RegistryProblem.Create(exception.StatusCode, "package_too_large", "The request body is too large."),
+                StatusCodes.Status408RequestTimeout => RegistryProblem.Create(exception.StatusCode, "upload_timeout", "The request body arrived too slowly."),
+                _ => RegistryProblem.Create(exception.StatusCode, "invalid_request", "The request is malformed.")
+            }).ExecuteAsync(context);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
@@ -166,21 +169,5 @@ public static class RegistryApplication
         }
     }
 
-    /// <summary>One client: an IPv4 address, or the /64 network that an IPv6 subscriber controls.</summary>
-    private readonly record struct ClientKey(bool Write, ulong Address)
-    {
-        public static ClientKey Create(HttpContext context, bool write)
-        {
-            if (context.Connection.RemoteIpAddress is not { } address)
-            {
-                return new ClientKey(write, 0);
-            }
-
-            address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-            Span<byte> bytes = stackalloc byte[16];
-            address.TryWriteBytes(bytes, out _);
-            return new ClientKey(
-                write, address.AddressFamily == AddressFamily.InterNetwork ? BinaryPrimitives.ReadUInt32BigEndian(bytes) : BinaryPrimitives.ReadUInt64BigEndian(bytes));
-        }
-    }
+    private readonly record struct ClientKey(bool Write, ulong Network);
 }

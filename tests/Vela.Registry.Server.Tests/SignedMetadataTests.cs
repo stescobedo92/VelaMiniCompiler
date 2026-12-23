@@ -12,7 +12,7 @@ public sealed class SignedMetadataTests
     [Fact]
     public async Task ConcurrentPushesOfDifferentPackagesKeepTheMetadataValid()
     {
-        await using var registry = await RegistryFixture.CreateAsync(("MaxConcurrentUploads", "16"));
+        await using var registry = await RegistryFixture.CreateAsync(("MaxConcurrentUploads", "16"), ("MaxUploadsPerClient", "16"));
         using var ana = await registry.SignUpAsync("ana");
         var key = await ana.CreateKeyAsync();
         await registry.PublishAsync(key, "acme.first");
@@ -53,7 +53,7 @@ public sealed class SignedMetadataTests
         Assert.False((await registry.VerifiedTargetsAsync())[TestArchive.Target("acme.demo", "1.0.0")].IsUnlisted);
 
         // An administration command is another process that signs through the same database.
-        await using (var command = CreateCommandServices(registry))
+        await using (var command = registry.CreateCommandServices())
         {
             await command.GetRequiredService<PackageManager>()
                 .SetListedAsync(new Caller(1, "ana", false, null), "acme.demo", "1.0.0", new ListingRequest(false), CancellationToken.None);
@@ -242,14 +242,6 @@ public sealed class SignedMetadataTests
         {
             Directory.Delete(directory, recursive: true);
         }
-    }
-
-    private static ServiceProvider CreateCommandServices(RegistryFixture registry)
-    {
-        var services = new ServiceCollection();
-        services.AddLogging();
-        RegistryApplication.AddServices(services, registry.Services.GetRequiredService<RegistrySettings>());
-        return services.BuildServiceProvider();
     }
 }
 

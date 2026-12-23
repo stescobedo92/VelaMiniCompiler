@@ -522,9 +522,10 @@ public sealed class VelaRegistryClient : IDisposable
             throw new VelaRegistryException(status switch
             {
                 401 => "The registry rejected the API key. Run 'vela package login' with a valid key from your publisher profile.",
-                403 => "The API key may not publish this package.",
+                403 => "The registry refused to publish this package with this API key.",
                 409 => $"{package} already exists in the registry. Bump the version and pack again.",
                 413 => "The registry rejected the archive because it is too large.",
+                429 or 507 => $"The registry does not accept {package} now.",
                 >= 300 and < 400 => $"The registry answered with a redirect to '{response.Headers.Location}', and an API key does not follow redirects. Use the final address as the source.",
                 _ => $"The registry returned HTTP {status} for {package}."
             } + (detail is null ? string.Empty : $" The registry says: {detail}"));

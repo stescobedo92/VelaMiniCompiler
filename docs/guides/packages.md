@@ -59,8 +59,9 @@ vela package remove acme.math
 `add` and `restore` download packages with their dependencies into the local
 cache (`~/.vela/cache`, or `VELA_CACHE_DIR`) and write `vela.lock`. Builds only
 read that cache. They use the locked versions and refuse copies that were not
-verified against the declared registry. The results of `search` never decide what
-is trusted: the signed list does.
+verified against the declared registry, or whose archive is not the one that
+`vela.lock` records. The results of `search` never decide what is trusted: the
+signed list does.
 
 Functions exported by a source package are prefixed with the package's last
 name segment: package `acme.math` declares `fn math_answer(...)` and consumers

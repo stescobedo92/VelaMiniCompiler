@@ -11,6 +11,9 @@ internal sealed class RegistryProblem(int status, string code, string detail, st
 
     public string? Field { get; } = field;
 
+    /// <summary>Gets how long to wait before the same request can succeed; sent as <c>Retry-After</c>.</summary>
+    public TimeSpan? RetryAfter { get; init; }
+
     public static RegistryProblem NotFound(string detail = "The resource does not exist.") => new(StatusCodes.Status404NotFound, "not_found", detail);
 
     public static RegistryProblem Invalid(string detail, string? field = null, string code = "invalid_request") =>

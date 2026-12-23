@@ -224,7 +224,7 @@ public sealed partial class VelaPackageResolver
     }
 
     /// <summary>Finds a restored copy that was verified against the dependency's registry.</summary>
-    private static string FindInCache(VelaPackageRequest request)
+    private static VelaLocatedPackage FindInCache(VelaPackageRequest request)
     {
         var sourceUri = Uri.TryCreate(request.Source, UriKind.Absolute, out var parsed) ? parsed : null;
         var cache = new VelaPackageCache();
@@ -232,7 +232,13 @@ public sealed partial class VelaPackageResolver
         var wanted = request.LockedVersion ?? request.VersionRange;
         if (scopedCache.FindExtracted(request.Name, wanted, sourceUri) is { } cached)
         {
-            return cached;
+            var version = Path.GetFileName(cached);
+            var archive = scopedCache.FindArchiveSha256(request.Name, version);
+            return request.LockedArchive is not { } locked || locked.Version != version || string.Equals(locked.Sha256, archive, StringComparison.OrdinalIgnoreCase)
+                ? new VelaLocatedPackage(cached, archive)
+                : throw new VelaPackageException(
+                    $"The copy of '{request.Name}' {version} in the package cache does not come from the archive that vela.lock records: "
+                    + $"its SHA-256 is {archive ?? "unknown"}, and the lock has {locked.Sha256}. Run 'vela package restore' in the project, which checks what the registry has.");
         }
 
         var origin = $"Dependency '{request.Name}' version '{wanted}' in '{request.ManifestPath}'";
@@ -279,7 +285,38 @@ public sealed partial class VelaPackageResolver
         return manifestPath;
     }
 
+    /// <summary>Requires a lock file that already records exactly this graph, for a build that must not choose anything.</summary>
+    internal static void EnsureLockIsCurrent(VelaPackageGraph graph, IReadOnlyDictionary<string, VelaPackageLockPackage> locked)
+    {
+        if (LockHasContent(graph, FormatLock(graph)))
+        {
+            return;
+        }
+
+        var unhashed = graph.Packages.FirstOrDefault(package => graph.Registry.TryGetValue(package.ManifestPath, out var origin)
+            && origin.ArchiveSha256 is not null && locked.TryGetValue(package.Name, out var entry) && entry.Version == origin.Version && entry.ArchiveHash is null);
+        throw new VelaPackageException(
+            (unhashed is null
+                ? $"'{graph.LockFilePath}' does not match the project and its dependencies, and --locked does not change it. "
+                : $"'{graph.LockFilePath}' has no archive hash for '{unhashed.Name}', so --locked cannot tell whether the registry still has the same archive. ")
+            + "Run 'vela package restore' without --locked and commit the file.");
+    }
+
     internal static void WriteLockFile(VelaPackageGraph graph)
+    {
+        // Rewriting an unchanged lock churns version control and fails in read-only checkouts.
+        var content = FormatLock(graph);
+        if (!LockHasContent(graph, content))
+        {
+            File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+    }
+
+    private static bool LockHasContent(VelaPackageGraph graph, string content) =>
+        File.Exists(graph.LockFilePath)
+        && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal);
+
+    private static string FormatLock(VelaPackageGraph graph)
     {
         var entries = graph.Packages
             .OrderBy(static package => package.Name, StringComparer.Ordinal)
@@ -292,7 +329,8 @@ public sealed partial class VelaPackageResolver
                     "registry",
                     HashManifest(package.ManifestPath),
                     origin.Source,
-                    origin.VersionRange)
+                    origin.VersionRange,
+                    origin.ArchiveSha256)
                 : new VelaPackageLockPackage(
                     package.Name,
                     package.Version,
@@ -301,18 +339,9 @@ public sealed partial class VelaPackageResolver
                     HashManifest(package.ManifestPath)))
             .ToArray();
         // LF everywhere, so the lock is byte-identical on every OS and git checkout setting.
-        var content = JsonSerializer.Serialize(
+        return JsonSerializer.Serialize(
             new VelaPackageLockDocument(graph.Registry.Count > 0 ? 2 : 1, entries),
             VelaJsonSerializerContext.Default.VelaPackageLockDocument).ReplaceLineEndings("\n") + "\n";
-
-        // Rewriting an unchanged lock churns version control and fails in read-only checkouts.
-        if (File.Exists(graph.LockFilePath)
-            && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
     /// <summary>
@@ -386,6 +415,9 @@ public sealed partial class VelaPackageResolver
 internal sealed record VelaPackageLockDocument(int LockVersion, IReadOnlyList<VelaPackageLockPackage> Packages);
 
 /// <summary>Represents one package entry in a package lock file.</summary>
+/// <remarks>
+/// <c>ArchiveHash</c> is missing in locks written before it existed. They stay valid and gain it when the lock is written.
+/// </remarks>
 internal sealed record VelaPackageLockPackage(
     string Name,
     string Version,
@@ -393,4 +425,5 @@ internal sealed record VelaPackageLockPackage(
     string Path,
     string ManifestHash,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VersionRange = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VersionRange = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArchiveHash = null);

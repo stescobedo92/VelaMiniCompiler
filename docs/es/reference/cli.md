@@ -56,9 +56,10 @@ vela clean
 vela new <console|api|library|gui|package> <name> [--output dir]
 vela watch [file|package] [--test]
 vela package pack [package-directory] [--version semver] [--output dir]
-vela package login [--source url] [--api-key key]
-vela package push <archive.vpkg> [--source url] [--api-key key]
+vela package login [--source url]
+vela package push <archive.vpkg> [--source url]
 vela package logout [--source url]
+vela package restore [package-directory] [--locked]
 vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
@@ -73,7 +74,7 @@ Las opciones comunes permiten configurar el color con `--color auto|always|never
 
 Vela 0.7.0 admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. En 0.7.0 el modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
-`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. La CLI rechaza usos incompatibles al analizar los argumentos.
+`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto. La CLI rechaza usos incompatibles al analizar los argumentos.
 
 ## Plantillas y vigilancia {#scaffolding-and-watch}
 `vela new <plantilla> <nombre>` crea un proyecto sin dependencias con `vela.toml`, un archivo en `src/`, README y `.gitignore`. Admite `console`, `api`, `library`, `gui`, `package`, `app`, `kernel` y `realtime`. `--output` selecciona la carpeta superior. Se rechazan destinos con contenido.
@@ -127,7 +128,7 @@ vela fmt src --check
 ## Publicación de paquetes {#package-publishing}
 
 - **pack** lee `vela.toml`, comprueba SemVer 2.0 y escribe `<nombre>.<versión>.vpkg` en `artifacts/` o `--output`. `--version` publica otra versión distinta de la del manifiesto. El archivo contiene las fuentes, la licencia, el readme y el icono que nombra el manifiesto y un `vpkg.json` con SHA-256 por archivo. El resultado se comprueba con las reglas del registro. Las marcas temporales fijas permiten reproducir el contenido.
-- **login** guarda la clave del origen en `~/.vela/credentials.json`. La obtiene de `--api-key`, `VELA_API_KEY` o un diálogo oculto. Windows cifra el archivo para el usuario actual. En Linux y macOS solo puede leerlo su propietario.
+- **login** guarda la clave del origen en `~/.vela/credentials.json`. La obtiene de `VELA_API_KEY`, de la entrada estándar o de un diálogo oculto. Windows cifra el archivo para el usuario actual. En Linux y macOS solo puede leerlo su propietario. La opción anterior `--api-key` sigue funcionando, pero otros usuarios del equipo pueden leer los argumentos de un programa.
 - **push** envía un archivo `.vpkg`. Un origen terminado en `.json` es un índice de servicios cuyo recurso `PackagePublish`, en el mismo origen, recibe la carga. Las demás URL se usan directamente. Un registro sin ese recurso es de solo lectura. Las cargas exigen HTTPS fuera de la interfaz local.
 - **logout** elimina la credencial del origen.
 
@@ -138,9 +139,9 @@ vela fmt src --check
 - **trust** fija la raíz de un registro firmado cuando coincide con `--fingerprint`. Sin una huella muestra la que sirve el registro, no fija nada y termina con el código 2.
 - **search** muestra los paquetes que coinciden con su última versión y todas las publicadas. En una fuente estática el filtro se aplica en tu equipo.
 - **add** descarga la versión más reciente del intervalo con sus dependencias, escribe `name = { version = "...", source = "..." }` en `vela.toml` y anota las versiones exactas en `vela.lock`. Si un paso falla, ambos archivos quedan igual. `VELA_CACHE_DIR` cambia el destino de caché.
-- **restore**, en un proyecto o con su directorio, descarga todo lo que indica `vela.lock`. Ejecútalo después de clonar. Con el nombre de un paquete descarga solo ese y `--version` admite un intervalo.
+- **restore**, en un proyecto o con su directorio, descarga todo lo que indica `vela.lock`. Ejecútalo después de clonar. Rechaza un archivo cuyo SHA-256 no sea el del bloqueo. Con `--locked` falla en lugar de modificar el bloqueo, también cuando falta o no tiene el resumen de un archivo. Con el nombre de un paquete descarga solo ese y `--version` admite un intervalo.
 - **remove** quita la declaración y actualiza el bloqueo, manteniendo la copia de caché para otros proyectos.
-- **update** pasa cada dependencia a la versión más reciente de su intervalo. Con un nombre y `--version` cambia una dependencia a otro intervalo.
+- **update** pasa cada dependencia a la versión más reciente de su intervalo. Con un nombre y `--version` cambia una dependencia a otro intervalo. También rechaza otro archivo para la versión bloqueada.
 - **outdated** compara la versión bloqueada, la más reciente del intervalo y la última publicada.
 
 Un proyecto usa una sola versión de cada paquete. La aplicación elige primero y una petición incompatible de una dependencia es un error que nombra ambas. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
