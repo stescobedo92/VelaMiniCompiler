@@ -64,7 +64,11 @@ fn main() -> Void {
 - `for i in a..b`, `a..=b`, and `step n` compile to allocation-free loops.
 - `if … else if … else` works as a statement and as an expression
   (`let x = if c { a } else { b };`); `match` expressions use
-  `case pattern => value` arms.
+  `case pattern => value` arms. A `match` over a `Bool` needs `true` and
+  `false`, or a `default`.
+- A statement must do something: a value that nobody uses is an error
+  (`VEL3053`), and the result of a call can be ignored. In an `async fn`, write
+  `await` before the call of another one, or keep its task with `let`.
 - `$"…{expression}…"` formats with the invariant culture.
 - `const` values are computed at compile time and substituted at each use.
 
@@ -185,6 +189,55 @@ fn main() -> Void {
   interface methods can be called on interface-typed values.
 - Lambdas take up to 16 parameters of any type and return any type. A lambda
   that captures nothing is cached instead of allocating on every evaluation.
+
+## Functions as values {#functions-as-values}
+
+A function is a value: a variable, a field, a list or a map can hold it. You can call every expression that has a function type, such as `steps[0](5)` or `make()()`. A method can have its own type parameters, also in a generic class.
+
+```vela
+class Box<T>(value: T) {
+    fn map<R>(change: Fn<(T), R>) -> Box<R> {
+        return Box<R>(change(value));
+    }
+
+    fn get() -> T {
+        return value;
+    }
+}
+
+class Button(label: Text, on_click: Fn<(Text), Void>? = nil) {
+    fn click() -> Void {
+        if on_click.has_value {
+            on_click.value(label);
+        }
+    }
+}
+
+fn double(x: Int) -> Int {
+    return x * 2;
+}
+
+fn main() -> Void {
+    let text = Box(4).map(fn(x: Int) -> Text { return $"number {x}"; });
+    print(text.get());
+
+    let steps: List<Fn<(Int), Int>> = [];
+    steps.append(double);
+    steps.append(fn(x: Int) -> Int { return x + 1; });
+    print(steps[1](steps[0](5)));
+
+    Button("Cancel").click();
+    Button("Save", some<Fn<(Text), Void>>(fn(label: Text) -> Void { print(label); })).click();
+}
+```
+
+It prints `number 4`, `11` and `Save`.
+
+- `[]` and `nil` take their type from their place: the type of a variable, a field, a parameter or the result. Without one, the compiler reports `VEL3006`.
+- `Fn<(Text), Void>?` is an optional function. Test `has_value` before you call `value`.
+- A parameter can have `nil`, a lambda or the name of a function as its default value. The default is evaluated in each call that omits the argument, and it can read the parameters before it.
+- Write the type arguments when no argument gives them: `box.map<Text>(change)`.
+- A type parameter of a method needs a name that its class does not use (`VEL3000`).
 
 ## Concurrency
 
