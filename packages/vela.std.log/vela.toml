@@ -2,3 +2,8 @@
 name = "vela.std.log"
 version = "0.1.0"
 kind = "source-library"
+summary = "Log messages with levels and fields, as text or JSON."
+authors = "Vela"
+tags = "logging, json"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

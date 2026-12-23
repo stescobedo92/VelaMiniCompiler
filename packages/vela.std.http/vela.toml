@@ -2,3 +2,8 @@
 name = "vela.std.http"
 version = "0.1.0"
 kind = "source-library"
+summary = "Small HTTP/1.1 requests without TLS, for services in your own network."
+authors = "Vela"
+tags = "http, network"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"
