@@ -8,7 +8,7 @@
 
 - The installers and archives of 0.8.0 lacked source files of two runtime projects. Every program with `vela.core.http`, `vela.core.graphql` or `vela.core.grpc` failed to build with errors such as `CS0234: 'Graphql' does not exist in the namespace 'Vela.Http'`.
 - The Windows installers (`.msi` and `-setup.exe`) of 0.8.0 also lacked `app-runtime`, which programs with `vela.core.app` and `vela.core.gui` need. The `.zip` archive had it.
-- Each installer now builds and runs programs, one of them with every core module, before a release is published.
+- A release is published only after the archive and the MSI, PKG or DEB of each platform build and run programs, one of them with every core module.
 
 See the [notes of 0.8.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.0) for everything new in this series.
 
