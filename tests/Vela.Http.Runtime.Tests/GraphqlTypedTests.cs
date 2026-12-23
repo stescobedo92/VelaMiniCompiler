@@ -207,21 +207,31 @@ public sealed class GraphqlTypedTests
     public async Task MutationsRunInOrderAndQueriesTogether()
     {
         var log = new List<string>();
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var schema = new VelaGraphqlSchema();
-        GraphqlResolver<GraphqlRoot, string, GraphqlNoArguments, string> Slow(string name) => new(name, GraphqlScalars.Text, null, name, async (value, _, _, _) =>
+        GraphqlResolver<GraphqlRoot, string, GraphqlNoArguments, string> Slow(string name, Func<Task> wait) => new(name, GraphqlScalars.Text, null, name, async (value, _, _, _) =>
         {
-            lock (log) { log.Add("+" + value); }
-            await Task.Delay(20);
+            lock (log)
+            {
+                log.Add("+" + value);
+                if (log is ["+a", "+b"] or ["+b", "+a"])
+                {
+                    bothStarted.SetResult();
+                }
+            }
+
+            await wait();
             lock (log) { log.Add("-" + value); }
             return Result.Ok<string, string>(value);
         });
-        schema.AddQuery(Slow("a"));
-        schema.AddQuery(Slow("b"));
-        schema.AddMutation(Slow("c"));
-        schema.AddMutation(Slow("d"));
+
+        // Each query ends only after the other one starts, so they cannot run one after the other.
+        schema.AddQuery(Slow("a", () => bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(30))));
+        schema.AddQuery(Slow("b", () => bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(30))));
+        schema.AddMutation(Slow("c", static () => Task.Delay(20)));
+        schema.AddMutation(Slow("d", static () => Task.Delay(20)));
 
         Assert.Equal("""{"a":"a","b":"b"}""", Data_(await Task.Run(() => schema.Execute("{ a b }"))));
-        Assert.Equal(["+a", "+b"], log.Take(2));
         log.Clear();
         Assert.Equal("""{"c":"c","d":"d"}""", Data_(await Task.Run(() => schema.Execute("mutation { c d }"))));
         Assert.Equal(["+c", "-c", "+d", "-d"], log);
