@@ -1139,7 +1139,17 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Int, $"{receiver.Code}.Length");
         }
 
-        ReportMissingMember(receiver.Type, member.Member.Span, $"Type '{receiver.Type}' does not contain member '{member.Member.Text}'.", "Use a declared record field or correct the member name.");
+        StatementSyntax? declaration = _objects.TryGetValue(receiver.Type.Name, out var type) ? type.Syntax
+            : _records.TryGetValue(receiver.Type.Name, out var record) ? record.Syntax : null;
+        if (declaration is not null && DeclaredMembers.Of(declaration).Any(declared => declared.Name.Text == member.Member.Text))
+        {
+            Report("VEL3009", member.Member.Span, $"'{member.Member.Text}' is a method of '{receiver.Type}', not a value.", "Call it with parentheses. To pass it to a function, write a lambda that calls it.");
+        }
+        else
+        {
+            ReportMissingMember(receiver.Type, member.Member.Span, $"Type '{receiver.Type}' does not contain member '{member.Member.Text}'.", "Use a declared record field or correct the member name.");
+        }
+
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
     }
 

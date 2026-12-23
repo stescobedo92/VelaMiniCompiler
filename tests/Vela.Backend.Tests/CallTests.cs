@@ -59,6 +59,7 @@ public sealed class CallTests
     [InlineData("let n = 5; print(n(1));", "VEL3005", "'n' is a value of type 'Int', which cannot be called.")]
     [InlineData("let f: Fn<(Int), Int>? = nil; print(f(1));", "VEL3005", "cannot be called.")]
     [InlineData("let f = double; print(f(x: 1));", "VEL3023", "does not name its parameters")]
+    [InlineData("let f = box.pick; print(f(1));", "VEL3009", "'pick' is a method of 'Box', not a value.")]
     [InlineData("print(self_default());", "VEL3001", "Unknown name 'hidden'")]
     public void MistakesHaveOneClearMessage(string statement, string code, string message)
     {

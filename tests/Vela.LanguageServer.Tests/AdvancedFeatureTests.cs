@@ -54,6 +54,38 @@ public sealed class AdvancedFeatureTests
     }
 
     [Fact]
+    public async Task GenericMethodsAndDefaultValuesHaveEditorFeatures()
+    {
+        const string code = """
+            const STEP = 2;
+            fn twice(x: Int) -> Int { return x * 2; }
+            class Box<T>(value: T) {
+                fn map<R>(change: Fn<(T), R>, note: Text? = nil) -> R { return change(value); }
+            }
+            fn run(apply: Fn<(Int), Int> = twice, times: Int = STEP) -> Int { return apply(times); }
+            fn main() -> Void {
+                let handlers: List<Fn<(Int), Int>?> = [];
+                print(handlers.count + run());
+                print(Box(1).map(twice, nil));
+            }
+            """;
+        var session = await RunAsync(
+            DidOpen(Uri, code),
+            DocumentRequest(1, "textDocument/hover", Uri, PositionOf(code, "map(twice", 1)),
+            DocumentRequest(2, "textDocument/signatureHelp", Uri, PositionOf(code, "map(twice, ", "map(twice, ".Length)),
+            DocumentRequest(3, "textDocument/definition", Uri, PositionOf(code, "= twice", 3)),
+            DocumentRequest(4, "textDocument/hover", Uri, PositionOf(code, "= STEP)", 3)),
+            DocumentRequest(5, "textDocument/hover", Uri, PositionOf(code, "handlers.count", 2)));
+
+        Assert.Contains("fn map<R>(change: Fn<(T), R>, note: Text? = nil) -> R", (string?)session.Result(1)!["contents"]!["value"], StringComparison.Ordinal);
+        Assert.Equal(1, (int)session.Result(2)!["activeParameter"]!);
+        Assert.Equal("note: Text? = nil", (string?)session.Result(2)!["signatures"]![0]!["parameters"]![1]!["label"]);
+        Assert.Contains("\"line\":1", session.Result(3)!.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("STEP", (string?)session.Result(4)!["contents"]!["value"], StringComparison.Ordinal);
+        Assert.Contains("let handlers: List<", (string?)session.Result(5)!["contents"]!["value"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task InlayHintsAnnotateInferredLocalsOnly()
     {
         var session = await RunAsync(
