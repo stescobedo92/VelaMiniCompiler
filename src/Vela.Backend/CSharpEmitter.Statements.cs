@@ -434,7 +434,7 @@ internal sealed partial class CSharpEmitter
             arguments,
             call.RightParenthesis);
         var invocation = EmitCall(snapshot, snapshotScope);
-        _writer.WriteLine($"{deferScope}.Push(() => {{ {invocation.Code}; }});");
+        _writer.WriteLine($"{deferScope}.Push(() => {{ {(invocation.Type.IsSameAs(VelaType.Unit) ? string.Empty : "_ = ")}{invocation.Code}; }});");
     }
 
     private ExpressionSyntax SnapshotDeferredCallee(ExpressionSyntax callee, Scope scope, Scope snapshotScope)
@@ -487,7 +487,23 @@ internal sealed partial class CSharpEmitter
             return true;
         }
 
-        _writer.WriteLine($"{result.Code};");
+        while (expression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
+        if (expression is not (CallExpressionSyntax or AwaitExpressionSyntax or AssignmentExpressionSyntax))
+        {
+            Report("VEL3053", expression.Span, $"The value of '{DescribeSource(expression)}' is not used.", "Assign it, pass it to a call, or remove the statement.");
+        }
+        else if (expression is CallExpressionSyntax && result.Type.Name == "Future" && _isEmittingAsyncFunction)
+        {
+            Report("VEL3053", expression.Span, $"The result of '{DescribeSource(expression)}' is not used, so its errors would be lost.", "Write 'await' before the call, or keep the task with 'let' and wait for it later.");
+        }
+
+        // C# accepts only some expressions as a statement, and the code of a call can be any other one, such as a cast.
+        var discards = expression is not AssignmentExpressionSyntax && !result.Type.IsSameAs(VelaType.Unit);
+        _writer.WriteLine($"{(discards ? "_ = " : string.Empty)}{result.Code};");
         return false;
     }
 
