@@ -133,7 +133,7 @@ public sealed class AccessTests
         Console.SetError(TextWriter.Synchronized(errors));
         try
         {
-            foreach (var broken in new Func<string>[] { () => throw new IOException("private path"), () => "", () => "k1:short-private" })
+            foreach (var broken in new Func<string>[] { () => throw new IOException("private path"), () => "k1:short-private" })
             {
                 read = broken;
                 clock.Advance(JwtKeys.Refresh);
@@ -148,6 +148,36 @@ public sealed class AccessTests
         var line = Assert.Single(errors.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries), static line => line.Contains("JWT", StringComparison.Ordinal));
         Assert.Contains("IOException", line, StringComparison.Ordinal);
         Assert.DoesNotContain("private", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARemovedKeyStopsWorkingAlsoWhenTheKeysHaveAnError()
+    {
+        var (first, second, clock) = ("k1:" + Secret(), "k10:" + Secret(), new Clock());
+        Func<string> read = () => first + "\n" + second;
+        await using var server = HttpServer.Create("127.0.0.1", 0, clock);
+        server.UseJwtKeys("issuer", "api", () => read());
+        server.Route("GET", "/x", static request => VelaHttpResults.Response(200, request.Subject));
+        using var client = Start(server);
+        var token = server.IssueToken("ada", Roles(), 600);
+        async Task<HttpStatusCode> After(TimeSpan time, Func<string> next)
+        {
+            read = next;
+            clock.Advance(time);
+            return (await Get(client, "/x", token)).Status;
+        }
+
+        // Somebody removes the first key and breaks another line.
+        Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => second + "\nk3:short"));
+        Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
+        Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => ""));
+        Assert.Throws<InvalidOperationException>(() => server.IssueToken("ada", Roles(), 5));
+
+        // The previous keys work for an hour when nobody can say which ones are valid.
+        Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
+        Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Grace - JwtKeys.Refresh, () => throw new IOException()));
+        Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => throw new IOException()));
+        Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
     }
 
     [Theory]

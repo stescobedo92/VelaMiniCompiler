@@ -16,6 +16,12 @@ internal sealed class JwtKeys
     /// <summary>The shortest time between two reads, which a stranger can cause with an unknown key.</summary>
     internal static readonly TimeSpan Pause = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long the previous keys are used while the new ones cannot be read.</summary>
+    internal static readonly TimeSpan Grace = TimeSpan.FromHours(1);
+
+    /// <summary>The time between two warnings about the same problem.</summary>
+    internal static readonly TimeSpan Reminder = TimeSpan.FromMinutes(10);
+
     private const int MaximumKeys = 16;
     private const int MinimumSecret = 32;
     private static readonly SearchValues<char> IdCharacters =
@@ -27,7 +33,8 @@ internal sealed class JwtKeys
     private readonly Lock _gate = new();
     private volatile SymmetricSecurityKey[] _keys;
     private long _lastRead;
-    private bool _hasFailed;
+    private long _lastSuccess;
+    private long? _lastReport;
 
     /// <summary>Uses one secret that never changes.</summary>
     public JwtKeys(string secret)
@@ -41,12 +48,13 @@ internal sealed class JwtKeys
     public JwtKeys(Func<string> read, Action<string> report, TimeProvider clock)
     {
         (_read, _report, _clock) = (read, report, clock);
-        _keys = Parse(read());
-        _lastRead = clock.GetTimestamp();
+        _keys = Parse(read() ?? "");
+        _lastRead = _lastSuccess = clock.GetTimestamp();
     }
 
     /// <summary>Gets the key that signs new tokens.</summary>
-    public SymmetricSecurityKey Signing => Current(Refresh)[0];
+    public SymmetricSecurityKey Signing => Current(Refresh) is [var first, ..] ? first
+        : throw new InvalidOperationException("The server has no JWT keys, so it cannot give tokens.");
 
     /// <summary>Returns the keys that can have signed a token.</summary>
     /// <param name="id">The key that the token names. A token without a name is checked with all of them.</param>
@@ -90,20 +98,17 @@ internal sealed class JwtKeys
                 return _keys;
             }
 
+            string? text = null;
             try
             {
-                _keys = Parse(_read());
-                _hasFailed = false;
+                text = _read() ?? "";
+                _keys = Parse(text);
+                _lastSuccess = _clock.GetTimestamp();
+                _lastReport = null;
             }
             catch (Exception exception)
             {
-                // The tokens of the users stay valid while the keys cannot be read. The message of the system can contain them.
-                if (!_hasFailed)
-                {
-                    _report($"The JWT keys were not read again, so the previous ones stay in use: {(exception is KeyFormatException ? exception.Message : exception.GetType().Name)}");
-                }
-
-                _hasFailed = true;
+                Keep(text, exception);
             }
 
             Volatile.Write(ref _lastRead, _clock.GetTimestamp());
@@ -111,11 +116,50 @@ internal sealed class JwtKeys
         }
     }
 
+    /// <summary>
+    /// Chooses the previous keys that stay in use after a failed read, so a short failure does not sign out the users. A key
+    /// that somebody removed always stops working, also when another line of the text has a mistake.
+    /// </summary>
+    private void Keep(string? text, Exception exception)
+    {
+        if (_clock.GetElapsedTime(_lastSuccess) >= Grace)
+        {
+            _keys = [];
+        }
+        else if (text is not null)
+        {
+            _keys = Array.FindAll(_keys, key => Names(text, key.KeyId));
+        }
+
+        if (_lastReport is { } last && _clock.GetElapsedTime(last) < Reminder)
+        {
+            return;
+        }
+
+        // The message of the system can contain the secrets, so only its type is shown.
+        _lastReport = _clock.GetTimestamp();
+        _report($"The JWT keys were not read again. The server uses {_keys.Length} of the previous ones, for one hour at most: {(exception is KeyFormatException ? exception.Message : exception.GetType().Name)}");
+
+        static bool Names(string text, string id)
+        {
+            foreach (var line in text.AsSpan().EnumerateLines())
+            {
+                var entry = line.Trim();
+                if (entry.Length > id.Length && entry[id.Length] == ':' && entry.StartsWith(id, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     private static SymmetricSecurityKey[] Parse(string text)
     {
         var keys = new List<SymmetricSecurityKey>();
         var number = 0;
-        foreach (var line in (text ?? "").AsSpan().EnumerateLines())
+        foreach (var line in text.AsSpan().EnumerateLines())
         {
             number++;
             var entry = line.Trim();

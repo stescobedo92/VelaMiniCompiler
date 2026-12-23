@@ -120,7 +120,7 @@ In the example, `vela run . --quiet -- rotate second` does the first step. The n
 
 The server reads the keys again every minute. It also reads them when a token names a key that it does not know, at most once every ten seconds, so several servers can share the keys. A removed key can work for one more minute.
 
-If the keys cannot be read or are not valid, the server keeps the previous ones and writes a warning without the secrets. At the start, the same problem stops the program.
+If the keys cannot be read or a line is not valid, the server uses the previous ones for one hour at most and writes a warning without the secrets. A key that you removed stops working anyway, so an empty text refuses every token. At the start, the same problem stops the program.
 
 - Only the user of the server should be able to read the file. Do not add it to the repository.
 - Replace the file in one step, as the example does. A server that reads half of a file could take an incomplete secret.
