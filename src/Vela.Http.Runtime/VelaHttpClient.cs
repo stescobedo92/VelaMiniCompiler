@@ -20,11 +20,8 @@ public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, strin
     /// <summary>Gets the address that a response of this server points to.</summary>
     internal string? Location { get; init; }
 
-    /// <summary>
-    /// Gets the lines of <see cref="Headers"/> that the program added. The headers of another server stay out of the
-    /// answers of this one, because they can have cookies or describe a different body.
-    /// </summary>
-    internal string Sent { get; init; } = "";
+    /// <summary>Gets whether the program built this response, and did not receive it from another server.</summary>
+    internal bool IsOwn => FinalUrl.Length == 0;
 }
 
 /// <summary>
@@ -62,7 +59,7 @@ public static class VelaHttpClient
 
     /// <summary>Performs an HTTP GET and returns the response body.</summary>
     public static string Get(string url, int timeoutMs = 30000, string? sourceLocation = null) =>
-        GetWithHeaders(url, timeoutMs, sourceLocation).Body;
+        Send("GET", url, body: null, headersText: string.Empty, timeoutMs, DefaultMaxRedirects, sourceLocation).Body;
 
     /// <summary>Performs an HTTP POST and returns the response body.</summary>
     public static string Post(string url, string body, string contentType = "application/json", int timeoutMs = 30000, string? sourceLocation = null)

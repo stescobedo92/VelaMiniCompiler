@@ -53,7 +53,7 @@ public sealed class ResponseHeaderTests
         await using var server = HttpServer.Create("127.0.0.1", 0);
         var received = new VelaHttpDetailedResponse(200, "{}", "Set-Cookie: secret=1\nX-A: 1\n", "https://example.org/");
         var added = VelaHttpResults.WithHeader(received, "X-A", "2");
-        Assert.Equal("Set-Cookie: secret=1\nX-A: 2\n", added.Headers);
+        Assert.Equal("X-A: 2\n", added.Headers);
         Assert.Equal("Set-Cookie: secret=1\nX-A: 1\n", received.Headers);
         server.Route("GET", "/", _ => added);
         using var client = new HttpClient();

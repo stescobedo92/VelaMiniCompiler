@@ -134,7 +134,8 @@ public static class VelaHttpResults
 
     /// <summary>
     /// Returns a copy of a response with one more header. It replaces a header with the same name, except <c>Set-Cookie</c>,
-    /// because each cookie needs its own.
+    /// because each cookie needs its own. The headers of a response from another server stay out of the copy, because they
+    /// can have cookies or describe a different body.
     /// </summary>
     /// <param name="response">The response, which does not change.</param>
     /// <param name="name">The name of the header.</param>
@@ -148,10 +149,10 @@ public static class VelaHttpResults
             throw new VelaNetworkException(mistake, sourceLocation);
         }
 
-        var headers = With(response.Headers, name, value);
-        return name.Equals("Location", StringComparison.OrdinalIgnoreCase)
-            ? response with { Headers = headers, Location = value }
-            : response with { Headers = headers, Sent = ReferenceEquals(response.Headers, response.Sent) ? headers : With(response.Sent, name, value) };
+        return new VelaHttpDetailedResponse(response.StatusCode, response.Body, With(response.IsOwn ? response.Headers : "", name, value), "")
+        {
+            Location = name.Equals("Location", StringComparison.OrdinalIgnoreCase) ? value : response.Location
+        };
     }
 
     /// <summary>Explains why HTTP does not allow a header. The text can go to a log, so it does not repeat the value.</summary>
@@ -211,6 +212,12 @@ public static class VelaHttpResults
             }
 
             var name = line[..colon];
+            if (name.Equals("Location", StringComparison.OrdinalIgnoreCase))
+            {
+                // The response already has it as a text.
+                continue;
+            }
+
             var value = line[(colon + 2)..].ToString();
             if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
             {
@@ -334,7 +341,11 @@ public sealed partial class HttpServer
                             ? Results.Content("{\"error\":\"forbidden\"}", "application/json", statusCode: 403)
                             : Respond(context, await handler.Invoke(request));
                 }
-                catch (Exception error) when (IsAbandoned(context, error))
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (VelaCancellationException) when (context.RequestAborted.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -392,7 +403,7 @@ public sealed partial class HttpServer
             context.Response.Headers.Location = result.Location;
         }
 
-        var type = result.Sent.Length == 0 ? "application/json" : VelaHttpResults.Send(result.Sent, context.Response.Headers);
+        var type = result.IsOwn && result.Headers.Length != 0 ? VelaHttpResults.Send(result.Headers, context.Response.Headers) : "application/json";
         return result.StatusCode is 204 or 205 or 304
             ? Results.StatusCode(result.StatusCode)
             : Results.Content(result.Body, type, Encoding.UTF8, result.StatusCode);

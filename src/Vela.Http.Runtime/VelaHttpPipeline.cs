@@ -292,10 +292,6 @@ public sealed partial class HttpServer
     private static readonly Action<ILogger, string, Exception?> LogProblem =
         LoggerMessage.Define<string>(LogLevel.Warning, new EventId(2, "Problem"), "{Problem}");
 
-    /// <summary>Tells whether an operation stopped because the client left. Nobody can read an answer then.</summary>
-    private static bool IsAbandoned(HttpContext context, Exception error) =>
-        error is OperationCanceledException or VelaCancellationException && context.RequestAborted.IsCancellationRequested;
-
     private void ConfigurePipeline(WebApplication app)
     {
         app.Use(async (context, next) =>
@@ -304,7 +300,12 @@ public sealed partial class HttpServer
             {
                 await next(context);
             }
-            catch (Exception error) when (IsAbandoned(context, error))
+            // Two clauses and not a filter with a variable, which every request would keep in its state.
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                context.Abort();
+            }
+            catch (VelaCancellationException) when (context.RequestAborted.IsCancellationRequested)
             {
                 context.Abort();
             }
