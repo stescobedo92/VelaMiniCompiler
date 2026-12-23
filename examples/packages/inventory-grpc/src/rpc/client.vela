@@ -45,10 +45,20 @@ public class InventoryClient(connection: GrpcClient, key: Text) {
             }
         }
         await upload.finish_async();
-        return match await upload.next_async() {
-            case Ok(result) => ok<ImportResult, GrpcError>(result.value),
-            case Err(error) => err<ImportResult, GrpcError>(error)
-        };
+        match await upload.next_async() {
+            case Ok(result) {
+                if result.has_value {
+                    return ok<ImportResult, GrpcError>(result.value);
+                }
+                return err<ImportResult, GrpcError>(grpc.error(
+                    "INTERNAL",
+                    "The server did not send a summary."
+                ));
+            }
+            case Err(error) {
+                return err<ImportResult, GrpcError>(error);
+            }
+        }
     }
 
     public fn watch(code: Text) -> GrpcStream<ProductCode, Product> {
