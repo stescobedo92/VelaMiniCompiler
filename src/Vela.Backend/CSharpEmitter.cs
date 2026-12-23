@@ -1543,6 +1543,14 @@ internal sealed partial class CSharpEmitter
 
         var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
         var explicitTypes = call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray();
+        // A local name hides every other declaration, as it does when it is read.
+        if (scope.TryLookup(name.Identifier.Text, out var callback) && string.Equals(callback.Type.Name, "Fn", StringComparison.Ordinal))
+        {
+            callback.IsRead = true;
+            Reference(name.Span, callback.Semantic);
+            return EmitFunctionValueCall(call, name, callback, arguments, explicitTypes);
+        }
+
         if (name.Identifier.Text == "print")
         {
             if (arguments.Length != 1)
@@ -1585,13 +1593,6 @@ internal sealed partial class CSharpEmitter
         if (EmitConstruction(call, name.Identifier, _modules.TypeKey(name.Identifier), arguments, explicitTypes) is { } constructed)
         {
             return constructed;
-        }
-
-        if (scope.TryLookup(name.Identifier.Text, out var callback) && string.Equals(callback.Type.Name, "Fn", StringComparison.Ordinal))
-        {
-            callback.IsRead = true;
-            Reference(name.Span, callback.Semantic);
-            return EmitFunctionValueCall(call, name, callback, arguments, explicitTypes);
         }
 
         Report("VEL3005", name.Span, $"Unknown function or record '{name.Identifier.Text}'.", "Declare it before calling it or correct the spelling.");
@@ -3173,7 +3174,7 @@ internal sealed partial class CSharpEmitter
     private string AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
     {
         symbol.Name = name;
-        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name));
+        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, kind == BindingKind.Local && _functions.ContainsKey(name)));
         symbol.Kind = kind;
         symbol.Declaration = span;
         if (_semantic is not null && kind != BindingKind.Synthetic)
@@ -3673,12 +3674,13 @@ internal sealed partial class CSharpEmitter
         /// <summary>
         /// Chooses the C# name of a new variable. Vela lets a scope reuse a name of the scopes around it, or one that a
         /// block before it has declared. C# rejects both, so the second variable gets a suffix. Separate blocks can
-        /// share a name in both languages.
+        /// share a name in both languages. A variable with the name of a function gets one too, because C# hides the
+        /// function in the whole block, and Vela only after the declaration.
         /// </summary>
-        public string ReserveCSharpName(string name)
+        public string ReserveCSharpName(string name, bool isFunction)
         {
             var candidate = name;
-            for (var suffix = 2; IsTaken(candidate); suffix++)
+            for (var suffix = 2; IsTaken(candidate) || (isFunction && suffix == 2); suffix++)
             {
                 candidate = $"{name}__{suffix.ToString(CultureInfo.InvariantCulture)}";
             }

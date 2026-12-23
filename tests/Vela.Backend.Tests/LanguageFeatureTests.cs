@@ -38,6 +38,61 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task ALocalFunctionValueHidesTheFunctionWithItsName()
+    {
+        var lines = await RunAsync("""
+            fn apply(x: Int) -> Void {
+                print("global");
+            }
+
+            fn call(apply: Fn<(Int), Int>) -> Int {
+                return apply(1);
+            }
+
+            fn main() -> Void {
+                apply(0);
+                print(call(fn(x: Int) -> Int { return x + 1; }));
+                let apply = fn(x: Int) -> Text { return "local"; };
+                let print_it = fn(text: Text) -> Text { return text + "!"; };
+                print(print_it(apply(2)));
+            }
+            """);
+
+        Assert.Equal(["global", "2", "local!"], lines);
+    }
+
+    [Fact]
+    public async Task AnExpressionContinuesOnTheNextLineAndCallsAcceptAnyTypeArgument()
+    {
+        var lines = await RunAsync("""
+            fn main() -> Void
+            {
+                let pairs = Vector<(Int, Text)>();
+                pairs.append((1, "one"));
+                let actions = Vector<Fn<(Int), Int>>();
+                actions.append(fn(x: Int) -> Int { return x * 10; });
+
+                let action = actions[0];
+                let (number, name) = pairs[0];
+                let total = action(number)
+                    + action(
+                        2
+                    )
+                    - 5;
+                if total > 20
+                    && name == "one"
+                {
+                    print(name
+                        + " "
+                        + $"{total}");
+                }
+            }
+            """);
+
+        Assert.Equal(["one 25"], lines);
+    }
+
+    [Fact]
     public async Task RemainderAndCompoundAssignmentEvaluateTargetsOnce()
     {
         var lines = await RunAsync("""
