@@ -345,7 +345,8 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            if (_sourcePackages.Contains(include.PackageName))
+            // A dependency with the name of a core module must not replace it.
+            if (_sourcePackages.Contains(include.PackageName) && !CoreModules.Contains(include.PackageName))
             {
                 var sourceAlias = include.Alias?.Text ?? include.PackageSegments[^1].Text;
                 if (_sourcePackageAliases.TryGetValue(sourceAlias, out var existingSourcePackage))

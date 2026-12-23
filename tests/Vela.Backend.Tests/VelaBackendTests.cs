@@ -793,6 +793,21 @@ public sealed class VelaBackendTests
         }
     }
 
+    [Theory]
+    [InlineData("fn json_quote(value: Text) -> Text {\n    return \"replaced\";\n}\n")]
+    [InlineData("// The compiler contains this module.\n")]
+    public void APackageCannotReplaceACoreModule(string library)
+    {
+        var compilation = VelaCompiler.Compile(
+        [
+            new VelaSourceDocument(new SourceText(library, "vela.core.json/src/lib.vela"), "vela.core.json"),
+            new VelaSourceDocument(new SourceText("include vela.core.json as json;\nfn main() -> Void { print(json.quote(\"a\")); }\n", "app/src/main.vela"))
+        ]);
+
+        Assert.False(compilation.HasErrors, string.Join('\n', compilation.Diagnostics));
+        Assert.Contains("VelaJson.Quote(", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void CompileSourceLibraryMapsDiagnosticsToOwningDocument()
     {
