@@ -46,6 +46,7 @@ public static class RegistryApplication
         AddRateLimits(builder.Services, settings);
 
         var app = builder.Build();
+        PackagePublisher.EmptyUploads(settings, app.Services.GetRequiredService<TimeProvider>().GetUtcNow());
         app.Services.GetRequiredService<RegistryTrust>().PublishRoots(settings.RootsPath);
         app.Services.GetRequiredService<TargetsPublisher>().RenewAsync(CancellationToken.None).GetAwaiter().GetResult();
         app.Use(AddDefaultHeaders);

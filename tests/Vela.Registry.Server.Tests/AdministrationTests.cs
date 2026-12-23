@@ -31,6 +31,26 @@ public sealed class AdministrationTests
     }
 
     [Fact]
+    public async Task AStartRemovesInterruptedUploadsButNotARunningImport()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        await registry.StopAsync();
+        var (upload, import) = (Path.Combine(registry.UploadsPath, "0123456789abcdef"), Path.Combine(registry.UploadsPath, "import-0123456789abcdef"));
+        foreach (var directory in new[] { upload, import })
+        {
+            Directory.CreateDirectory(directory);
+            await File.WriteAllBytesAsync(Path.Combine(directory, PackagePublisher.ArchiveFile), new byte[1000]);
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(registry.UploadsPath, "aspnet.tmp"), "left by a crash");
+        await registry.StartAsync();
+        Assert.Equal([import], Directory.GetFileSystemEntries(registry.UploadsPath));
+        registry.Clock.Advance(TimeSpan.FromDays(2));
+        await registry.RestartAsync();
+        Assert.Empty(Directory.GetFileSystemEntries(registry.UploadsPath));
+    }
+
+    [Fact]
     public async Task BackupRestoresEverythingButTheKeys()
     {
         await using var registry = await RegistryFixture.CreateAsync();

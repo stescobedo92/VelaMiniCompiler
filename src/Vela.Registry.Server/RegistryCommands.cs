@@ -110,7 +110,7 @@ internal static class RegistryCommands
                     await using var content = File.OpenRead(path);
                     try
                     {
-                        staged.Add(await publisher.StageAsync(content, Path.GetExtension(path) != ".vpkg", CancellationToken.None).ConfigureAwait(false));
+                        staged.Add(await publisher.StageAsync(content, Path.GetExtension(path) != ".vpkg", CancellationToken.None, import: true).ConfigureAwait(false));
                     }
                     catch (RegistryProblem problem)
                     {

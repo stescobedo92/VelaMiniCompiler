@@ -35,16 +35,52 @@ internal sealed class PackagePublisher(
 {
     public const string ArchiveFile = "package.vpkg";
     public const string IconFile = "icon.png";
+    private const string ImportPrefix = "import-";
     private const int MaxVersionLength = 64;
     private const int BufferSize = 81_920;
 
     public static string VersionDirectory(RegistrySettings settings, string name, string version) =>
         Path.Combine(settings.PackagesPath, name, version);
 
-    /// <summary>Streams an upload to disk while hashing and counting it, then validates it. Nothing is published yet.</summary>
-    public async Task<StagedPackage> StageAsync(Stream content, bool legacyArchive, CancellationToken cancellationToken)
+    /// <summary>
+    /// Removes what uploads left behind when the server stopped without warning. An import runs in another process, perhaps
+    /// at this moment, so only its files from before yesterday are removed.
+    /// </summary>
+    public static void EmptyUploads(RegistrySettings settings, DateTimeOffset now)
     {
-        var directory = Path.Combine(settings.UploadsPath, Guid.NewGuid().ToString("N"));
+        foreach (var entry in new DirectoryInfo(settings.UploadsPath).EnumerateFileSystemInfos())
+        {
+            if (entry.Name.StartsWith(ImportPrefix, StringComparison.Ordinal) && now - entry.LastWriteTimeUtc < TimeSpan.FromDays(1))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (entry is DirectoryInfo directory)
+                {
+                    directory.Delete(recursive: true);
+                }
+                else
+                {
+                    entry.Delete();
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Another process may be using or removing it. The next start tries again.
+            }
+        }
+    }
+
+    /// <summary>Streams an archive to disk while hashing and counting it, then validates it. Nothing is published yet.</summary>
+    /// <param name="content">The archive.</param>
+    /// <param name="legacyArchive">Whether the archive may lack <c>vpkg.json</c>.</param>
+    /// <param name="cancellationToken">Stops receiving.</param>
+    /// <param name="import">Whether an administration command stages it, so that a server that starts leaves it alone.</param>
+    public async Task<StagedPackage> StageAsync(Stream content, bool legacyArchive, CancellationToken cancellationToken, bool import = false)
+    {
+        var directory = Path.Combine(settings.UploadsPath, (import ? ImportPrefix : string.Empty) + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
