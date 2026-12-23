@@ -57,14 +57,10 @@ public sealed class GraphqlSchemaTests
     [InlineData("{ echo } trailing")]
     [InlineData("{ echo } { echo }")]
     [InlineData("{ echo other }")]
-    [InlineData("{ alias: echo }")]
     [InlineData("{ echo { nested } }")]
-    [InlineData("mutation Named { echo }")]
     [InlineData("MUTATION { echo }")]
     [InlineData("{ echo(text: $value) }")]
     [InlineData("{ echo(text: VALUE) }")]
-    [InlineData("{ echo(text: [1, 2]) }")]
-    [InlineData("{ echo(text: {value: 1}) }")]
     [InlineData("{ echo(text: true, text: false) }")]
     [InlineData("{ echo(text: falsehood) }")]
     [InlineData("{ echo(text: 01) }")]
@@ -75,12 +71,12 @@ public sealed class GraphqlSchemaTests
     [InlineData("{ echo(text: \"line\nbreak\") }")]
     [InlineData("""{ echo(text: "\uD800") }""")]
     [InlineData("""{ echo(text: "\uDC00") }""")]
-    public void UnsupportedDocumentsDoNotExecuteResolvers(string document)
+    public void InvalidDocumentsDoNotExecuteResolvers(string document)
     {
         var calls = 0;
         var schema = new VelaGraphqlSchema();
-        schema.Query("echo", () => { calls++; return "null"; });
-        schema.Mutation("echo", () => { calls++; return "null"; });
+        schema.Query("echo", _ => { calls++; return "null"; });
+        schema.Mutation("echo", _ => { calls++; return "null"; });
 
         using var result = JsonDocument.Parse(schema.Execute(document));
 
@@ -129,14 +125,25 @@ public sealed class GraphqlSchemaTests
     }
 
     [Fact]
-    public void ResolverErrorsAreValidJsonEvenWithControlCharacters()
+    public void ExceptionMessagesDoNotReachTheClient()
     {
-        const string message = "failed\u0001\b\f\n\"quoted\"";
+        var reported = "";
         var schema = new VelaGraphqlSchema();
-        schema.Query("fail", static () => throw new InvalidOperationException(message));
+        schema.Query("fail", static () => throw new InvalidOperationException("Host=db;Password=1"));
+        schema.OnError((field, message) => reported = $"{field}: {message}");
 
-        using var result = JsonDocument.Parse(schema.Execute("{ fail }"));
+        Assert.Equal("""{"data":{"fail":null},"errors":[{"message":"The field could not be resolved.","locations":[{"line":1,"column":3}],"path":["fail"]}]}""",
+            schema.Execute("{ fail }"));
+        Assert.Equal("fail: Host=db;Password=1", reported);
+    }
 
-        Assert.Equal(message, result.RootElement.GetProperty("errors")[0].GetProperty("message").GetString());
+    [Fact]
+    public void ArgumentsAcceptListsObjectsAndVariables()
+    {
+        var schema = new VelaGraphqlSchema();
+        schema.Query("echo", static arguments => arguments);
+
+        Assert.Equal("""{"data":{"a":{"ids":[1,2],"where":{"name":"x","size":[2.5,null]}}}}""", schema.Execute(
+            "query Q($where: JSON) { a: echo(ids: [1, 2], where: $where) }", """{"where":{"name":"x","size":[2.5,null]}}"""));
     }
 }

@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.invoices",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "b20f7f2c84852335efec93a6ff0040a4f767905a3a76f2da0ecbb8732f2f66de"
+    }
+  ]
+}

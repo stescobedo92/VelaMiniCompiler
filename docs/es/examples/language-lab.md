@@ -5,7 +5,7 @@ description: "Ejecuta programas completos y observa lo que ocurre al compilar, a
 
 # Funciones, tipos y errores
 
-Usa los [ejemplos de 0.7.0](./#setup) desde la raíz del repositorio. Cada pestaña contiene un archivo distinto. Ejecuta los comandos de uno en uno y compara la salida que aparece después de los mensajes del compilador.
+Usa los [ejemplos de 0.8.0](./#setup) desde la raíz del repositorio. Cada pestaña contiene un archivo distinto. Ejecuta los comandos de uno en uno y compara la salida que aparece después de los mensajes del compilador.
 
 ## Interpretar el valor devuelto {#control}
 

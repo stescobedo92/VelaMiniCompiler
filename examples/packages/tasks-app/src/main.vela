@@ -1,0 +1,6 @@
+include tasks.ui as ui;
+include vela.core.app as app;
+
+fn main() -> Int {
+    return app.run(ui.initial(), ui.update, ui.view, start: ui.Action.Sync);
+}

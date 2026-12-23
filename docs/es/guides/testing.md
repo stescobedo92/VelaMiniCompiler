@@ -62,4 +62,4 @@ Fuera de un paquete utiliza archivos `*_test.vela` y pasa el directorio a `vela 
 vela test .\checks
 ```
 
-Este descubrimiento solo se aplica a directorios sin `vela.toml`. Los paquetes usan `@test`. En Vela 0.7.0 se incluyen también los archivos de `tests/` del paquete raíz.
+Este descubrimiento solo se aplica a directorios sin `vela.toml`. Los paquetes usan `@test`. También se incluyen los archivos de `tests/` del paquete raíz.

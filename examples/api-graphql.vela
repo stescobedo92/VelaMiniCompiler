@@ -2,15 +2,47 @@ include vela.core.http as http;
 include vela.core.graphql as gql;
 include vela.core.console as console;
 
+enum Status {
+    Open,
+    Paid
+}
+
+record Order {
+    id: Int;
+    status: Status;
+    note: Text?;
+}
+
+record Search {
+    status: Status?;
+}
+
+fn orders(search: Search) -> List<Order> {
+    let found = Vector<Order>();
+    for order in [
+        Order(1, Status.Open, some<Text>("Call first")),
+        Order(2, Status.Paid, none<Text>())
+    ] {
+        let matches = match search.status { case Some(status) => order.status == status, case None => true };
+        if matches {
+            found.append(order);
+        }
+    }
+    return found;
+}
+
 fn main() -> Int {
     let schema = gql.create_schema();
-    gql.query(schema, "hello", fn() -> Text {
-        return "\"world\"";
-    });
+    gql.query<Search, List<Order>>(schema, "orders", orders);
     let server = http.create_server("127.0.0.1", 0);
     gql.mount(server, "/graphql", schema);
     let port = http.start(server);
-    let body = http.client_post("127.0.0.1", port, "/graphql", "{\"query\":\"{ hello }\"}");
+    let body = http.client_post(
+        "127.0.0.1",
+        port,
+        "/graphql",
+        "{\"query\":\"{ orders(status: Open) { id note } }\"}"
+    );
     http.stop(server);
     console.write_line(body);
     return 0;

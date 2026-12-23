@@ -56,7 +56,7 @@ public static partial class VelaProjectTemplate
         var sourceFileName = normalizedTemplate is "library" or "package" ? "lib.vela" : "main.vela";
         var source = normalizedTemplate switch
         {
-            "app" => PlatformSource("stock.vela"),
+            "app" => PlatformSource("notes.vela"),
             "kernel" => PlatformSource("serial.vela"),
             "realtime" => PlatformSource("filter.vela"),
             "api" => ApiSource(),
@@ -72,9 +72,9 @@ public static partial class VelaProjectTemplate
         if (normalizedTemplate == "app")
         {
             var id = "org.vela." + packageName.Replace('.', '_').Replace('-', '_');
-            WriteFile(projectRoot, Path.Combine("src", "main.app.json"), PlatformSource("stock.app.json")
-                .Replace("org.vela.stock", id, StringComparison.Ordinal)
-                .Replace("Stockroom", name, StringComparison.Ordinal));
+            WriteFile(projectRoot, Path.Combine("src", "main.app.json"), PlatformSource("notes.app.json")
+                .Replace("org.vela.notes", id, StringComparison.Ordinal)
+                .Replace("\"Notes\"", $"\"{name}\"", StringComparison.Ordinal));
         }
 
         WriteFile(projectRoot, ".gitignore", "bin/\nobj/\n.vela/\nartifacts/\ncoverage/\n");
@@ -111,6 +111,12 @@ public static partial class VelaProjectTemplate
         if (targets.Count != 0)
         {
             var commands = string.Join("\n", targets.Select(t => $"vela build . --target {t}"));
+            if (template == "app")
+            {
+                return $"# {name}\n\nEdit `src/main.vela`. The title, the version and the color are in `src/main.app.json`.\n\n"
+                    + $"```powershell\nvela test .\n{commands}\n```\n";
+            }
+
             return $"# {name}\n\nEdit `src/main.vela` and build each target with the development CLI.\n\n```powershell\n{commands}\n```\n";
         }
 

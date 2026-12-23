@@ -7,6 +7,63 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.8.0 {#v0-8-0}
+
+**Actualiza si usas paquetes de otras personas.** Una dependencia podía sustituir un módulo del compilador usando su nombre, por ejemplo `vela.core.crypto`. Ahora el compilador usa siempre su propio módulo.
+
+Los tipos y las constantes pertenecen a su módulo. [Dos módulos pueden declarar el mismo nombre](../overview/modulos#type-namespaces) y `alias.Tipo` elige uno. Un nombre ambiguo produce `VEL3050`.
+
+El compilador [reutiliza el código generado de las funciones sin cambios](../overview/development#body-cache) entre comandos en paquetes grandes.
+
+En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`, donde otras cuentas no pueden escribir. Borra la carpeta anterior después de actualizar. En un contenedor sin carpeta personal escribible, define `VELA_BUILD_DIR`.
+
+[GraphQL](../guides/graphql) crea ahora un esquema tipado a partir de registros y enumeraciones, con lotes, suscripciones y límites. La ruta solo acepta `POST` como `application/json` y oculta al cliente el mensaje de una excepción.
+
+[gRPC](../guides/grpc) usa ahora mensajes tipados a partir de registros y enumeraciones, con flujos en ambas direcciones, un cliente, autenticación, TLS y comprobación de estado. Vela imprime el contrato `.proto` para otros lenguajes. Una excepción en una función de `grpc.map` llega al cliente sin su mensaje. Los mensajes grandes esperan de uno en uno en un flujo, y el servidor [cierra las conexiones de los clientes que desaparecen](../guides/grpc#security).
+
+En REST, `request.path` tiene ahora la escritura de la ruta registrada. Hasta ahora, un [filtro](../examples/http-pipeline) que la comparaba con `/admin` no detectaba `/ADMIN` ni `/admin/`, y la ruta respondía. Actualiza los servidores que protegen rutas de esta forma.
+
+`registro with { campo: valor }` [copia un registro](../language/tour#copy-a-record) con otros valores. Una variante con datos es una función que puedes pasar por su nombre, y las [listas](../language/collections#list) tienen `copy`, `insert` y `remove_at`.
+
+El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
+
+[`vela.core.app`](../guides/apps) crea una sola aplicación para la web, Android y el escritorio. El sitio web se puede instalar y funciona sin conexión, Android usa controles nativos y las pruebas se ejecutan sin pantalla. `vela new app` crea ahora este tipo de proyecto. La [aplicación portable](../overview/platforms#portable-app) de 0.7.0 se sigue compilando.
+
+[Protege cada ruta de una API](../guides/protect-api) con `@policy` y `@anonymous`, además de `@role`. `http.use_jwt_keys` cambia las claves de firma sin reiniciar, `http.issue_token` entrega tokens y `req.cancellation` detiene el trabajo de un cliente que se fue.
+
+Las compilaciones de prueba de Android conservan su clave de firma, así que una compilación nueva actualiza la aplicación instalada.
+
+`yaml.deserialize_all<T>` lee [textos YAML con varios documentos](../examples/data-formats#yaml-documents). El lector acepta alias, la clave `<<` y las etiquetas estándar, con un límite para lo que añaden los alias. Algunos textos que no son YAML cerraban el programa y ahora no devuelven nada.
+
+Las bibliotecas portables para C y C++ [intercambian registros con los callbacks](../examples/native-targets#callback-records), y varios hilos pueden usar un mismo enlace.
+
+Los programas de escritorio se compilan cuando la caché está detrás de un enlace, como `/tmp` en macOS. `vela run` y `vela build` ya no esperan 15 minutos cuando los inicia `dotnet test`.
+
+Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET. `NO_COLOR` y `--color never` funcionan también en un servidor de compilación como GitHub Actions.
+
+La [gramática](../language/grammar) está completa y las pruebas la comparan con el compilador. Una [expresión puede seguir en la línea siguiente](../language/grammar#lines) sin paréntesis, y una llamada acepta cualquier argumento de tipo, como `Vector<(Int, Text)>()`. Una lista vacía de parámetros genéricos, `<>`, es ahora un error.
+
+Un error de sintaxis da un solo mensaje, en el lugar donde falta algo. Un programa con más de 500 niveles anidados informa de `P019`. Antes detenía el compilador.
+
+El [modelo de memoria](../language/specification#memory) define cómo pueden compartir datos las tareas. La [guía de concurrencia](../guides/concurrency#share-data) tiene un ejemplo completo.
+
+Las listas son más rápidas. Una vacía ocupa 32 bytes en lugar de 56.
+
+### Registro de paquetes {#package-registry}
+
+- `vela-registry` es ahora un servidor de galería completo, con cuentas, verificación en dos pasos, claves de API con permisos y caducidad, propietarios, prefijos reservados, búsqueda, descargas, versiones ocultas y obsoletas. Firma los destinos TUF en la misma transacción que publica y los renueva antes de que caduquen. La clave raíz permanece sin conexión.
+- `vela-registry export-static` escribe una fuente firmada de solo lectura para alojamientos estáticos. También hay una imagen de contenedor sin privilegios y con sistema de archivos de solo lectura.
+- `vela package trust` fija un registro por la huella de su raíz, `vela package source` establece tu registro predeterminado y `vela package restore` restaura un proyecto completo con las versiones de `vela.lock`.
+- `add` y `restore` incluyen las dependencias de los paquetes, eligen una versión de cada uno y explican los conflictos. Si `add` o `update` fallan, `vela.toml` no cambia.
+- `pack` incluye el readme, el icono y los datos de la galería y comprueba el archivo con las reglas del registro.
+- `vela.lock` anota el SHA-256 de cada archivo del registro, y las restauraciones y compilaciones rechazan otro distinto para una versión bloqueada. Los bloqueos anteriores siguen siendo válidos. `vela package restore --locked` falla en lugar de modificar el bloqueo, que es lo que conviene [en CI](/es/guides/publish-packages#ci).
+- El servidor tiene [límites por cuenta](/es/registry-security#quotas) y para todo el registro, y comandos para [quitar un paquete malicioso](/es/registry-security#removal) o cerrar una cuenta. Publicar en un registro grande ya no retrasa las demás escrituras.
+- Cambiar o restablecer una contraseña borra las claves de API de la cuenta. Las contraseñas incorrectas se cuentan por cuenta y red. Al quitar a un propietario se retiran las invitaciones que envió. Una cuenta no puede ocupar todos los puestos de carga y se rechazan los archivos con un directorio ZIP ambiguo.
+
+Al actualizar, ten en cuenta que ya no hay un registro predeterminado. Usa `--source`, `VELA_REGISTRY_SOURCE` o `vela package source`. El servidor tiene otra configuración y otras rutas, y `vela-registry import` publica los archivos existentes. Los nombres publicados usan minúsculas. Necesitar dos versiones incompatibles de un paquete es ahora un error.
+
+Consulta [Publicar y consumir paquetes](/es/guides/publish-packages) y [Ejecutar un registro propio](/es/guides/run-registry).
+
 ## 0.7.0
 
 Crea aplicaciones de escritorio, WebAssembly y Android con `vela new app`. Las plantillas experimentales `kernel` y `realtime` generan proyectos para Multiboot y controladores de tiempo acotado. Consulta los [destinos, herramientas y límites](../overview/platforms).

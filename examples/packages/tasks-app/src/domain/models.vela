@@ -1,0 +1,50 @@
+module tasks.models;
+
+/// `server_id` is zero until the server knows the task.
+public record Task {
+    id: Int;
+    title: Text;
+    done: Bool;
+    server_id: Int;
+    changed: Bool;
+}
+
+/// Everything that stays on the device.
+public record Saved {
+    tasks: List<Task>;
+    deleted: List<Int>;
+    next_id: Int;
+    server: Text;
+}
+
+/// The names of these fields come from the API in `examples/packages/tasks-api`.
+public record RemoteTask {
+    id: Int;
+    titulo: Text;
+    estado: Text;
+}
+
+public record NewRemoteTask { titulo: Text; }
+public record RemoteChange { estado: Text; }
+
+/// A task of the device and the number that the server gave it.
+public record Created {
+    id: Int;
+    server_id: Int;
+}
+
+/// What the server answered to one synchronization.
+public record Synced {
+    sent: List<Task>;
+    deleted: List<Int>;
+    created: List<Created>;
+    tasks: List<RemoteTask>;
+}
+
+public enum Filter { All, Pending, Done }
+
+public enum Page {
+    Tasks,
+    Detail(id: Int),
+    Settings,
+}

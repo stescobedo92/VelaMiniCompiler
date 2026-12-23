@@ -1,0 +1,18 @@
+# Each document starts with "---". The first one describes the shop.
+defaults: &defaults
+  image: shop:2.4
+  replicas: 1
+  ports: [8080]
+servers:
+  test: *defaults
+  live:
+    <<: *defaults
+    replicas: 3
+    ports: [8080, 8443]
+---
+# Without the tag, 17 is a number and the text "image" rejects it.
+defaults:
+  image: !!str 17
+  replicas: 1
+  ports: [5432]
+servers: {}

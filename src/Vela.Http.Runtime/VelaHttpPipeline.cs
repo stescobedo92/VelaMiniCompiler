@@ -1,6 +1,8 @@
+using System.Buffers;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -10,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Vela.Runtime;
 
@@ -17,7 +20,7 @@ namespace Vela.Http;
 
 public sealed partial class HttpServer
 {
-    private sealed record BearerSettings(string Issuer, string Audience, SymmetricSecurityKey Key);
+    private sealed record BearerSettings(string Issuer, string Audience, JwtKeys Keys);
     private BearerSettings? _bearer;
     private string? _origin;
     private (string Certificate, string Password)? _tls;
@@ -50,14 +53,87 @@ public sealed partial class HttpServer
         BeforeStart();
         ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
         ArgumentException.ThrowIfNullOrWhiteSpace(audience);
-        ArgumentException.ThrowIfNullOrWhiteSpace(secret);
-        var key = Encoding.UTF8.GetBytes(secret);
-        if (key.Length < 32)
+        _bearer = new(issuer, audience, new JwtKeys(secret));
+    }
+
+    /// <summary>
+    /// Requires a token like <see cref="UseJwt"/>, with keys that can change while the server runs. The first key signs the
+    /// tokens of <see cref="IssueToken"/>, and all of them check the tokens that arrive.
+    /// </summary>
+    /// <param name="issuer">Who gives the tokens.</param>
+    /// <param name="audience">Who they are for.</param>
+    /// <param name="read">Returns one <c>id:secret</c> on each line. The server calls it now, and then at most every ten seconds.</param>
+    public void UseJwtKeys(string issuer, string audience, Func<string> read)
+    {
+        BeforeStart();
+        ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
+        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
+        ArgumentNullException.ThrowIfNull(read);
+        _bearer = new(issuer, audience, new JwtKeys(read, ReportProblem, Clock));
+    }
+
+    /// <summary>Gets the clock of the keys. Tests replace it.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>Writes a token that this server accepts.</summary>
+    /// <param name="subject">The user, which a request returns as its subject.</param>
+    /// <param name="roles">The roles of the user.</param>
+    /// <param name="minutes">How long the token is valid. Nothing can end it earlier except the removal of its key.</param>
+    /// <param name="claims">Other data for the policies, such as the company of the user. Everybody who has the token can read it.</param>
+    public string IssueToken(string subject, VelaVector<string> roles, int minutes, VelaHashMap<string, string>? claims = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        ArgumentNullException.ThrowIfNull(roles);
+        ArgumentOutOfRangeException.ThrowIfLessThan(minutes, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(minutes, 60 * 24 * 30);
+        var (issuer, audience, keys) = _bearer ?? throw new InvalidOperationException("Configure the JWT keys of the server before it gives tokens.");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var json = new Utf8JsonWriter(buffer))
         {
-            throw new ArgumentException("Use a random signing secret of at least 32 bytes.", nameof(secret));
+            json.WriteStartObject();
+            foreach (var (name, value) in claims ?? [])
+            {
+                if (name is "iss" or "aud" or "sub" or "iat" or "nbf" or "exp" or "jti" or "role")
+                {
+                    throw new ArgumentException($"The server writes the claim '{name}', so it cannot be replaced.", nameof(claims));
+                }
+
+                json.WriteString(name, value);
+            }
+
+            json.WriteString("iss", issuer);
+            json.WriteString("aud", audience);
+            json.WriteString("sub", subject);
+            json.WriteNumber("iat", now);
+            json.WriteNumber("nbf", now);
+            json.WriteNumber("exp", now + (minutes * 60L));
+            json.WriteStartArray("role");
+            foreach (var role in roles)
+            {
+                json.WriteStringValue(role);
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
         }
 
-        _bearer = new(issuer, audience, new SymmetricSecurityKey(key));
+        return Tokens.CreateToken(Encoding.UTF8.GetString(buffer.WrittenSpan), new SigningCredentials(keys.Signing, SecurityAlgorithms.HmacSha256));
+    }
+
+    private static readonly JsonWebTokenHandler Tokens = new() { SetDefaultTimesOnTokenCreation = false };
+
+    /// <summary>Records a problem that no request can report.</summary>
+    private void ReportProblem(string message)
+    {
+        if (_logging && _app is { } app)
+        {
+            LogProblem(app.Logger, message, null);
+        }
+        else
+        {
+            Console.Error.WriteLine(message);
+        }
     }
 
     /// <summary>Allow one exact browser origin for CORS and WebSocket upgrades.</summary>
@@ -172,7 +248,8 @@ public sealed partial class HttpServer
                 options.SaveToken = false;
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
-                    RequireSignedTokens = true, ValidateIssuerSigningKey = true, IssuerSigningKey = jwt.Key,
+                    RequireSignedTokens = true, ValidateIssuerSigningKey = true,
+                    IssuerSigningKeyResolver = (_, _, id, _) => jwt.Keys.Find(id),
                     ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
                     ValidateIssuer = true, ValidIssuer = jwt.Issuer,
                     ValidateAudience = true, ValidAudience = jwt.Audience, IgnoreTrailingSlashWhenValidatingAudience = false,
@@ -187,6 +264,9 @@ public sealed partial class HttpServer
 
     private static readonly Action<ILogger, string, int, Exception?> LogResponse =
         LoggerMessage.Define<string, int>(LogLevel.Information, new EventId(1, "Request"), "{Method} returned {StatusCode}");
+
+    private static readonly Action<ILogger, string, Exception?> LogProblem =
+        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(2, "Problem"), "{Problem}");
 
     private void ConfigurePipeline(WebApplication app)
     {

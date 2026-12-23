@@ -1,0 +1,68 @@
+module tasks.server;
+include tasks.changes as changes;
+include tasks.models;
+include vela.core.app as app;
+include vela.core.json as json;
+
+/// Sends the changes of the device and then reads the tasks of the server.
+public async fn sync_async(saved: Saved) -> Result<Synced, Text> {
+    let created = Vector<Created>();
+    for id in saved.deleted {
+        let answer = await send_async(saved.server, "DELETE", $"/tareas/{id}", "");
+        // A task that is already gone is not a problem.
+        if answer.status != 204 && answer.status != 404 { return failed(answer); }
+    }
+
+    for task in saved.tasks {
+        if task.changed {
+            var number = task.server_id;
+            if number == 0 {
+                let answer = await send_async(
+                    saved.server,
+                    "POST",
+                    "/tareas",
+                    json.serialize(NewRemoteTask(task.title))
+                );
+                let remote = json.deserialize<RemoteTask>(answer.body);
+                if answer.status != 201 || !remote.has_value { return failed(answer); }
+                number = remote.value.id;
+                created.append(Created(task.id, number));
+            }
+            let state = if task.done { "completada" } else { "pendiente" };
+            let answer = await send_async(
+                saved.server,
+                "PUT",
+                $"/tareas/{number}",
+                json.serialize(RemoteChange(state))
+            );
+            if answer.status != 200 && answer.status != 404 { return failed(answer); }
+        }
+    }
+
+    let answer = await send_async(
+        saved.server,
+        "GET",
+        $"/tareas?limite={changes.SERVER_LIMIT}",
+        ""
+    );
+    let tasks = json.deserialize<List<RemoteTask>>(answer.body);
+    if answer.status != 200 || !tasks.has_value { return failed(answer); }
+    return ok<Synced, Text>(Synced(saved.tasks, saved.deleted, created, tasks.value));
+}
+
+/// An answer with the status zero says why there was none.
+private record Answer { status: Int; body: Text; }
+
+private async fn send_async(server: Text, method: Text, path: Text, body: Text) -> Answer {
+    let headers = HashMap<Text, Text>();
+    if body != "" { headers.set("Content-Type", "application/json"); }
+    let result = await app.request_async(method, server + path, body, headers, timeout_ms: 8000);
+    match result {
+        case Ok(response) { return Answer(response.status, response.body); }
+        case Err(message) { return Answer(0, message); }
+    }
+}
+
+private fn failed(answer: Answer) -> Result<Synced, Text> {
+    return err<Synced, Text>(if answer.status == 0 { answer.body } else { $"The server answered {answer.status}." });
+}

@@ -31,6 +31,12 @@ public sealed record BuildOptions(
 
     /// <summary>Use a windowed entry point for a desktop build on Windows.</summary>
     public bool Windowed { get; init; }
+
+    /// <summary>Describes an application of <c>vela.core.app</c>. Without it, the name of the program is its title.</summary>
+    public VelaAppInfo? App { get; init; }
+
+    /// <summary>The folder with the tools of the Android NDK. It is required by the targets <c>linux-bionic-arm64</c> and <c>linux-bionic-x64</c>.</summary>
+    public string? AndroidTools { get; init; }
 }
 
 /// <summary>Describes the files and command output produced by a Vela build.</summary>

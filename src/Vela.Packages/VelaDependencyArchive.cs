@@ -6,10 +6,10 @@ namespace Vela.Packages;
 /// <summary>Thrown when packing or unpacking a <c>.vlpkg</c> archive fails.</summary>
 public sealed class VelaDependencyArchiveException(string message) : Exception(message);
 
-/// <summary>Packs and unpacks Vela package directories as <c>.vlpkg</c> zip archives.</summary>
+/// <summary>Packs Vela package directories as <c>.vlpkg</c> archives and unpacks both <c>.vlpkg</c> and <c>.vpkg</c>.</summary>
 public static class VelaDependencyArchive
 {
-    /// <summary>The file extension used by Vela package archives.</summary>
+    /// <summary>The archive extension in registry paths; the bytes may come from <c>vela package pack</c> (<c>.vpkg</c>).</summary>
     public const string Extension = ".vlpkg";
 
     /// <summary>The maximum total number of uncompressed bytes in a package archive.</summary>
@@ -64,7 +64,7 @@ public static class VelaDependencyArchive
         return destination;
     }
 
-    /// <summary>Extracts a <c>.vlpkg</c> archive into <paramref name="destinationDirectory"/>.</summary>
+    /// <summary>Extracts a <c>.vlpkg</c> or <c>.vpkg</c> archive into <paramref name="destinationDirectory"/>.</summary>
     public static string Unpack(string archivePath, string destinationDirectory) =>
         Unpack(archivePath, destinationDirectory, MaximumUncompressedBytes, MaximumEntryCount);
 
@@ -85,7 +85,20 @@ public static class VelaDependencyArchive
         var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
         EnsureNoLinks(destination, destination);
         using var archive = ZipFile.OpenRead(archivePath);
-        var entries = ValidateEntries(archive, destination, maxUncompressedBytes, maxEntries);
+        var destinationPrefix = Path.EndsInDirectorySeparator(destination) ? destination : destination + Path.DirectorySeparatorChar;
+        var entries = new List<(ZipArchiveEntry Entry, string Target, bool IsDirectory)>(archive.Entries.Count);
+        foreach (var (entry, relative, isDirectory) in ValidateEntries(archive, maxUncompressedBytes, maxEntries))
+        {
+            var target = Path.GetFullPath(Path.Combine(destination, relative));
+            if (!target.StartsWith(destinationPrefix, StringComparison.Ordinal))
+            {
+                throw new VelaDependencyArchiveException($"Archive entry '{relative}' escapes the destination directory.");
+            }
+
+            EnsureNoLinks(target, destination);
+            entries.Add((entry, target, isDirectory));
+        }
+
         Directory.CreateDirectory(destination);
         var buffer = new byte[64 * 1024];
         long totalBytes = 0;
@@ -138,8 +151,9 @@ public static class VelaDependencyArchive
         return destination;
     }
 
-    private static List<(ZipArchiveEntry Entry, string Target, bool IsDirectory)> ValidateEntries(
-        ZipArchive archive, string destination, long maxUncompressedBytes, int maxEntries)
+    /// <summary>Checks entry types, paths, counts and declared sizes without touching the file system.</summary>
+    internal static List<(ZipArchiveEntry Entry, string RelativePath, bool IsDirectory)> ValidateEntries(
+        ZipArchive archive, long maxUncompressedBytes, int maxEntries)
     {
         if (archive.Entries.Count > maxEntries)
         {
@@ -149,7 +163,6 @@ public static class VelaDependencyArchive
         var entries = new List<(ZipArchiveEntry, string, bool)>(archive.Entries.Count);
         var explicitPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        var destinationPrefix = Path.EndsInDirectorySeparator(destination) ? destination : destination + Path.DirectorySeparatorChar;
         long declaredBytes = 0;
         var hasManifest = false;
         foreach (var entry in archive.Entries)
@@ -194,14 +207,7 @@ public static class VelaDependencyArchive
             }
 
             declaredBytes += entry.Length;
-            var target = Path.GetFullPath(Path.Combine(destination, relative));
-            if (!target.StartsWith(destinationPrefix, StringComparison.Ordinal))
-            {
-                throw new VelaDependencyArchiveException($"Archive entry '{relative}' escapes the destination directory.");
-            }
-
-            EnsureNoLinks(target, destination);
-            entries.Add((entry, target, isDirectory));
+            entries.Add((entry, relative, isDirectory));
             hasManifest |= !isDirectory && relative == "vela.toml";
         }
 
@@ -213,7 +219,7 @@ public static class VelaDependencyArchive
         return entries;
     }
 
-    private static void ValidateRelativePath(string relative)
+    internal static void ValidateRelativePath(string relative)
     {
         // Bound both filesystem work and the memory used to track parent paths.
         if (Encoding.UTF8.GetByteCount(relative) > 1024)

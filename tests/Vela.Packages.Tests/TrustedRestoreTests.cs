@@ -55,6 +55,38 @@ public sealed class TrustedRestoreTests
         Assert.Equal("1.0.0", (await fixture.Restore(explicitClient)).Version);
     }
 
+    [Fact]
+    public async Task AnUnsignedRegistryCannotReplaceALockedArchiveEither()
+    {
+        var root = TestRegistry.CreateTempDirectory();
+        try
+        {
+            var registry = Path.Combine(root, "registry");
+            TestRegistry.Publish(registry, "acme.demo", "1.0.0", TestRegistry.PackPackage(root, "acme.demo", "1.0.0"));
+            var source = new Uri(registry).AbsoluteUri;
+            using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root));
+            var restored = await client.RestoreAsync("acme.demo", "^1.0.0", source);
+            var locked = new VelaLockedArchive("1.0.0", restored.ArchiveSha256!);
+            Assert.Equal(restored.ArchiveSha256, (await client.RestoreAsync("acme.demo", "^1.0.0", source, locked, CancellationToken.None)).ArchiveSha256);
+
+            var other = TestRegistry.PackPackage(root, "acme.demo", "1.0.0", "pub fn ok() -> bool { false }");
+            TestRegistry.Publish(registry, "acme.demo", "1.0.0", other);
+            using var elsewhere = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "other-cache")), TestRegistry.Options(root));
+            var refusal = await Assert.ThrowsAsync<VelaLockedArchiveException>(
+                () => elsewhere.RestoreAsync("acme.demo", "^1.0.0", source, locked, CancellationToken.None));
+            Assert.Contains(TufVerifier.ComputeSha256Hex(other), refusal.Message, StringComparison.Ordinal);
+            Assert.False(elsewhere.Cache.ForRegistry(new Uri(source)).HasExtracted("acme.demo", "1.0.0"));
+
+            // Another version is not the locked one, so the recorded hash says nothing about it.
+            TestRegistry.Publish(registry, "acme.demo", "1.1.0", TestRegistry.PackPackage(root, "acme.demo", "1.1.0"));
+            Assert.Equal("1.1.0", (await elsewhere.RestoreAsync("acme.demo", "^1.0.0", source, locked, CancellationToken.None)).Version);
+        }
+        finally
+        {
+            TestRegistry.DeleteDirectory(root);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

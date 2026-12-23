@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.yaml"
+version = "0.8.0"
+kind = "source-library"
+summary = "Read YAML into records, lists and maps."
+authors = "Vela"
+tags = "core, yaml, configuration"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

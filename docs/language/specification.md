@@ -17,70 +17,17 @@ Conformance suite — `Vela.Core.Tests`, lexer and parser cases.
 
 ## 2. Source grammar {#grammar}
 
-This EBNF describes the core forms. Brackets indicate an optional element. Braces repeat zero or more elements. Quoted punctuation denotes a token. `list(X)` is a nonempty comma-separated list. The production `literal` covers numeric, Boolean, string and null literals. `interpolation` is a string introduced by `$"` with expression holes in braces. The scope rules below restrict which declarations are valid in a given location.
+The [grammar](./grammar) lists every token, production and precedence level, the contextual words, and how the parser continues after an error. A program must match it. The rules of the next sections restrict which declarations are valid in each place.
 
-~~~text
-unit       = { import | declaration | statement } ;
-import     = ( "include" | "module" ) path [ "as" id ] ";" ;
-path       = id { "." id } ;
-visibility = "public" | "internal" | "private" ;
-attribute  = "@" id [ "(" [ list(expr) ] ")" ] ;
-declaration = { attribute } [ visibility ]
-              ( function | record | object | interface | enum | constant ) ;
-params     = "(" [ list(parameter) ] ")" ;
-parameter  = id ":" type [ "=" expr ] ;
-generics   = "<" list(id [ ":" type ]) ">" ;
-types      = "<" list(type) ">" ;
-type       = id [ types ] [ "?" ] | "(" type "," list(type) ")"
-           | "Fn" "<" "(" [ list(type) ] ")" "," type ">" ;
-function   = [ "ffi" ] [ "async" ] "fn" id [ generics ] params [ "->" type ] block ;
-record     = "record" id [ generics ] "{" { field | method } "}" ;
-field      = { attribute } [ visibility ] id ":" type ";" ;
-method     = { attribute } [ visibility ] function ;
-object     = ( "class" id [ generics ] params | "struct" id [ generics ] )
-             [ "implements" list(type) ] "{" { objectField | method } "}" ;
-objectField = { attribute } [ visibility ] [ "var" ] id ":" type [ "=" expr ] ";" ;
-interface  = "interface" id [ generics ] "{"
-             { { attribute } [ "async" ] "fn" id [ generics ] params [ "->" type ] ";" } "}" ;
-enum       = "enum" id "{" variant { separator variant } [ separator ] "}" ;
-separator  = "," | ";" | newline ;
-variant    = { attribute } id [ "(" list(id ":" type) ")" ] ;
-constant   = "const" id [ ":" type ] "=" expr ";" ;
-block      = "{" { statement } "}" ;
-statement  = constant | binding ";" | expr ";" | "return" [ expr ] ";"
-           | "assert" expr [ "," expr ] ";" | "defer" call ";"
-           | "break" ";" | "continue" ";" | conditional | loop | handler | dispatch ;
-binding    = ( "let" | "var" ) id [ ":" type ] "=" expr
-           | "let" ( "(" list(id) ")" | id "{" list(id) "}" ) "=" expr ;
-conditional = "if" expr block [ "else" ( block | conditional ) ] ;
-loop       = "while" expr block | "for" ( id | "(" list(id) ")" ) "in"
-             expr [ ( ".." | "..=" ) expr [ "step" expr ] ] block ;
-handler    = "try" block ( catch { catch } [ "finally" block ] | "finally" block ) ;
-catch      = "catch" type id block ;
-dispatch   = ( "switch" | "match" ) expr "{" { "case" pattern block } [ "default" block ] "}" ;
-pattern    = literal | path [ "(" list(id) ")" ] ;
-expr       = binary [ assign expr ] ;
-binary     = prefix { operator prefix } ;
-prefix     = { "-" | "!" | "~" | "await" } primary { postfix } ;
-postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")" ;
-argument   = [ id ":" ] expr ;
-call       = primary { postfix } [ types ] "(" [ list(argument) ] ")" ;
-primary    = literal | id | interpolation | "(" expr ")" | "(" expr "," list(expr) ")"
-           | "[" [ list(expr) ] "]" | "fn" params "->" type block
-           | ifValue
-           | "match" expr "{" list(arm) [ "," ] "}" ;
-ifValue    = "if" expr "{" expr "}" "else" ( "{" expr "}" | ifValue ) ;
-arm        = ( "case" pattern | "default" ) "=>" expr ;
-assign     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-~~~
+`try` requires a handler or a finalizer. `switch` cases use values, while `match` can bind the data of a variant.
 
-The compiler also recognizes chained conditional expressions. `try` requires a handler or finalizer. `switch` cases use values, while `match` can bind payloads. The tests in `VelaParserTests` cover accepted programs and rejected forms.
+Conformance suite — `GrammarConformanceTests` compares the published productions with the compiler. `ParserRecoveryTests` checks the messages and their places.
 
 ## 3. Types, binding and calls {#types}
 
 - A `let` binding cannot be reassigned. A `var` binding permits assignments of a compatible type. The compiler must evaluate constants at compile time, including unused declarations. A binding must be visible at its use. A private member is accessible only in its declaring type. Internal declarations are package-local. An externally visible declaration must be public.
 - `Int` and `UInt` are signed and unsigned 32-bit integers. `Long` is signed 64-bit. `Float` and `Double` use binary32 and binary64. `Decimal` uses the managed decimal type. `Text` denotes a string. `String` is an alias. `Void` is a return type. `Unit` is the legacy spelling. `T?` denotes `Option<T>`. Accessing an empty optional as a value fails.
-- A record constructor follows field declaration order. A class has a constructor parameter list and initializes each field. A struct is constructed from fields. Methods refer to the receiver as `self`. A concrete implementation must satisfy its declared interfaces. Tuples have two to eight elements. Variant payloads bind by position and `_` discards a value. Enums must not recursively contain themselves by value.
+- A record constructor follows field declaration order. A class has a constructor parameter list and initializes each field. A struct is constructed from fields. Methods refer to the receiver as `self`. A concrete implementation must satisfy its declared interfaces. Tuples have two to eight elements. `record with { field: value }` evaluates the record, then each value in source order, and returns a copy with those fields changed. `with` is a keyword only when a brace, a name and a colon follow it. Variant payloads bind by position and `_` discards a value. A variant with a payload, used without arguments, is the function that constructs it. Enums must not recursively contain themselves by value.
 - Required parameters precede optional ones. Positional arguments precede named arguments. Each argument is evaluated once. A default is evaluated at the call site and may use earlier parameters. Each type argument must satisfy its declared constraint, including `Numeric`, `Equatable`, `Comparable` or a user interface. Generic code may only use operations admitted by its constraints.
 
 Conformance examples — `examples/generics.vela`, `examples/language-foundations.vela` and `ProjectTests`.
@@ -120,6 +67,8 @@ A loan may be passed positionally to a non-generic, synchronous Vela function wi
 
 Explicit module imports are resolved before function bodies. The default alias is the final segment. A program entry `main` takes no parameters or generic arguments. Use `Int` for an exit status or `Void` for success. Test mode invokes `@test` functions. A test function takes no parameters or type arguments, returns `Void` and may be async. Compiler errors prevent artifact generation.
 
+An unqualified type or constant name denotes the declaration in its own module. If there is none, it denotes an accessible declaration in an imported module, and then one in a file without a module. Two accessible imports of the same name are an error (`VEL3050`). In `alias.Name`, the alias selects the module. Built-in type names keep their meaning except in a module that declares a type with that name. An enum pattern refers to the type of the matched value. Conformance examples — `TypeNamespaceTests` and `examples/packages/orders`.
+
 The generated C header defines each exported signature. The shared-library calling convention is Cdecl. Text input is a borrowed UTF-8 pointer with a byte count. ABI v2 and v3 buffer results contain a pointer, length, capacity and allocator identifier. Length must not exceed capacity. The client must release a successful owned result through the same library exactly once. Use `vela_buffer_drop` to clear a descriptor. ABI v3 includes supported scalar arrays and options. A replacement must preserve package identity, library name, target, protocol, existing symbols, parameter order and result types. See [the executable compatibility check](../overview/next#ffi).
 
 ## 7. Numeric promotion and typed operations {#conversions}
@@ -148,10 +97,48 @@ Clients must compile against the target header. On the verified 64-bit profiles,
 
 In ABI v3 composite buffers, numbers are little-endian. An array starts with a signed 32-bit count. An option starts with byte 0 or 1, with a payload only for 1. A text element has a 32-bit byte count followed by UTF-8. A reader supports up to 1,000,000 elements and 16 MiB per text element. It must reject invalid lengths, truncation and trailing bytes. The signature determines the element type.
 
-In the portable LLVM profile, records expand depth-first in declaration order. The external function takes one valid, aligned, distinct output pointer per result leaf. A client must keep callback context alive and serialize invocations until release. Binding helpers return false for invalid operations and clear the binding before calling its optional destructor. Unwinding through C and retaining a copy of a live descriptor are forbidden.
+In the portable LLVM profile, records expand depth-first in declaration order. The external function takes one valid, aligned, distinct output pointer per result leaf. A callback that uses records receives their leaves in the same order, and writes each leaf of a record result through an output pointer. A leaf that it does not write is zero. The generated header converts them to and from C structures.
 
-## 10. Conformance and limits {#conformance}
+A client must keep callback context alive until release. Invocations of one binding may overlap or nest. Release fails while an invocation runs. Everything written before a binding is visible to its invocations, and everything that they write is visible after a successful release. Binding helpers return false for invalid operations and clear the binding before calling its optional destructor. Unwinding through C and retaining a copy of a live descriptor are forbidden.
+
+## 10. Threads and memory {#memory}
+
+Vela has no global variables, and every thread can read constants. Two tasks share memory only when both can reach the same captured variable, field, element or collection. A lambda captures the variable, not its value.
+
+These operations order the work of two tasks. Everything that the first column did is visible to the second one.
+
+| Before | After |
+| --- | --- |
+| Statements before `task_group_spawn` | The work |
+| The work of a group | Statements after `await task_group_join_async`, also when it reports a failure of the work |
+| Statements before a call to an async function | The function |
+| An async function | Statements after its `await` |
+| Statements before a value is sent to a channel | Statements after that value is received |
+| Statements before `close` | Statements after a receiver learns that the channel is closed |
+| Statements before `mutex_unlock` | Statements after the next `mutex_lock`, or a `mutex_try_lock` that returns true |
+| Statements before `rwlock_write_unlock` | Statements after the next read or write lock |
+| Statements before `rwlock_read_unlock` | Statements after the next write lock |
+| Statements before `cancel` | Statements after `is_cancelled` returns true, or after an operation reports the cancellation |
+| The creation of a singleton service | Every use of the service |
+
+The statements of one task stay in order, also when it continues on another thread after an `await`. A join that ends because its own `Cancellation` was cancelled orders nothing, because the work can still be running.
+
+Two accesses to the same place are a **data race** when at least one of them writes and none of these operations orders them. A program must not have data races. Without them, its result is that of some order of its statements. With one:
+
+- A program that waits for a variable to change may wait forever.
+- A read of a `Bool`, `Int`, `UInt`, `Float` or `Text`, or of a record, class, function or collection, returns a value that some task wrote. The fields of the record are complete.
+- A read of a `Long`, `Double`, `Decimal`, tuple, struct, optional value, `Result` or enum variant may mix two writes.
+- A collection that one task changes while another uses it may lose elements or raise an exception. The same applies to a file, a connection or a form.
+- A mixed value can cause an exception later. The program keeps all its checks, such as the one of an index, and never reads memory of other objects.
+
+`Channel`, `Mutex`, `RwLock`, `TaskGroup` and `Cancellation` accept calls from several threads. The thread that takes a read or write lock must release it, so do not `await` while you hold one. Any task can release a mutex.
+
+Functions of the portable profile have no shared variables. Several threads may call an exported function at the same time when each one passes different output pointers. Section 9 gives the rules for callbacks.
+
+Conformance examples — `examples/integration/memory-model.vela` repeats these rules many times. CI runs it on Windows and Linux with x64 processors, and on Linux and macOS with ARM64 processors.
+
+## 11. Conformance and limits {#conformance}
 
 `CompilerContractTests` covers loans and conversions. `eng/tests/portable-control.mjs` checks traps, return values and arithmetic. `eng/tests/native-abi.ps1` checks sizes, offsets, client hashes and execution before and after an additive upgrade. Compatibility is specific to the library, ABI version, operating system and architecture. Local evidence covers Windows x64 and Linux x64. macOS needs a CI result. Binaries are specific to each target.
 
-Complete contextual and recovery grammar, general cross-thread memory rules and guarantees for other platform and version combinations remain open. See the [roadmap](../overview/evolucion).
+Guarantees for other combinations of platforms and versions remain open. See the [roadmap](../overview/evolucion).

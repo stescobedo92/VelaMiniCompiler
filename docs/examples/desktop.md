@@ -5,7 +5,7 @@ description: "Build an Avalonia form, wire up events and inspect a workspace wit
 
 # Desktop controls and windows
 
-Run one command at a time from the [repository root](./#setup). Interactive examples need a graphical session. Close the window to return to the terminal. For a shared desktop, browser and Android UI, use [the Stockroom app](../overview/platforms#app).
+Run one command at a time from the [repository root](./#setup). Interactive examples need a graphical session. Close the window to return to the terminal. For a shared desktop, browser and Android UI, use [`vela.core.app`](../guides/apps).
 
 ## Open a window and handle a click {#form}
 

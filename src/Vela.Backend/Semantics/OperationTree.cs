@@ -48,6 +48,7 @@ internal static class OperationTree
         CallExpressionSyntax n => [n.Callee, .. n.TypeArguments, .. n.Arguments],
         CallArgumentSyntax n => [n.Expression],
         ListExpressionSyntax n => [.. n.Elements],
+        WithExpressionSyntax n => [n.Receiver, .. n.Fields],
         RangeExpressionSyntax n => [n.Start, n.End, n.Step],
         InterpolatedStringExpressionSyntax n => [.. n.Holes],
         MatchExpressionSyntax n => [n.Subject, .. n.Arms],

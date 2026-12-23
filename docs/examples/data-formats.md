@@ -5,7 +5,7 @@ description: "Validate nested JSON, read service configuration from YAML and tes
 
 # Typed documents and binary streams
 
-Open the [0.7.0 sources](./#setup). Run this page from `examples/integration`. The first program reads the `migrations` folder relative to that directory.
+Open the [0.8.0 sources](./#setup). Run this page from `examples/integration`. The first program reads the `migrations` folder relative to that directory.
 
 ~~~sh
 cd examples/integration
@@ -50,6 +50,34 @@ vela run config.vela
 | `data: 9` | `Envelope<Int>` accepts the missing optional note. |
 
 See [document limits and rejected constructs](../overview/next#yaml) before accepting YAML from others.
+
+## Read several documents with shared values {#yaml-documents}
+
+::: info Since Vela 0.8.0
+`deserialize_all`, aliases, `<<` and tags are not in version 0.7.0, which rejects these documents.
+:::
+
+This file has two documents. The first one writes the common settings once: `&defaults` gives them a name, `*defaults` repeats them and `<<` adds them to another mapping.
+
+<<< @/../examples/integration/deployments.yaml
+
+~~~sh
+vela test deployments.vela
+vela run deployments.vela
+~~~
+
+The program prints `shop:2.4: 2 server(s)` and `17: 0 server(s)`.
+
+<<< @/../examples/integration/deployments.vela
+
+| Part of the file | Result |
+| --- | --- |
+| `test: *defaults` | The server `test` has the same values as `defaults`. |
+| `<<: *defaults` with `replicas: 3` | The server `live` has 3 replicas and takes its image from `defaults`. The keys of the mapping win, wherever `<<` is. |
+| `image: !!str 17` | The image is the text `17`. Without the tag it is a number, and `Text` rejects it. |
+| `---` | A new document starts. `deserialize_all<Settings>` returns a list with one value for each one. |
+
+`deserialize<T>` still reads exactly one document. When one document is not valid, `deserialize_all<T>` returns nothing, so the program never works with half of the file.
 
 ## Exercise binary streams and parsers {#streams}
 

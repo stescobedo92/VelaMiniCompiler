@@ -46,6 +46,18 @@ otherwise. `try_send`/`try_receive` never block (receive returns an option),
 `send_async`/`receive_async` await capacity under cancellation, and `close`
 ends the stream so receivers finish deterministically.
 
+::: info Since Vela 0.8.0
+`next_async` is the simplest way to read a whole channel. It waits for a value and returns nothing when the channel is closed and empty, so the loop ends without an exception.
+:::
+
+```vela
+var next = await channel.next_async(cancellation);
+while next.has_value {
+    print(next.value);
+    next = await channel.next_async(cancellation);
+}
+```
+
 ## Task groups
 
 A task group is created from a parent cancellation token. The first failure
@@ -59,6 +71,23 @@ scope that created it.
 `mutex_unlock`, reader/writer locks, and `sleep_async(ms, cancellation)`.
 Locks are explicit values: pass them to the closures that share state instead
 of relying on ambient synchronization.
+
+## Share data between tasks {#share-data}
+
+Two tasks may use the same variable, field or collection only when something orders them. Choose one of these ways:
+
+- **Give each task its own data.** Variables declared inside the lambda belong to one task.
+- **Send the data.** After `try_send` or `send_async`, only the receiver uses the value.
+- **Protect it with a mutex.** Take the lock for every read and every write.
+- **Wait for the tasks.** After `task_group_join_async`, everything that they wrote is visible.
+
+This program uses all four. The workers add up their own orders, and take the lock once to add the result:
+
+<<< @/../examples/shared-state.vela{vela}
+
+Output: `1000 orders, total 1001000`.
+
+Without the mutex, two workers could read the same total and one result would be lost. The compiler does not detect this error. The [language contracts](/language/specification#memory) list every operation that orders two tasks.
 
 See the [concurrent pipeline example](/examples/concurrent-pipeline) for a
 producer/consumer shape built from these pieces.

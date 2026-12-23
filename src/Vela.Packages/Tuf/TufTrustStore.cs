@@ -51,7 +51,12 @@ internal sealed class TufTrustStore
 
         // Scheme, host, non-default port and path only: user info, query and fragment never select a trust root.
         var port = registryUri.IsDefaultPort ? string.Empty : ":" + registryUri.Port.ToString(CultureInfo.InvariantCulture);
-        var absolutePath = registryUri.AbsolutePath.EndsWith('/') ? registryUri.AbsolutePath : registryUri.AbsolutePath + "/";
+        // A registry's base URL and the URL of its service index name the same registry, so they share one trust record.
+        const string Index = "/index.json";
+        var absolutePath = registryUri.AbsolutePath;
+        absolutePath = absolutePath.EndsWith(Index, StringComparison.Ordinal) ? absolutePath[..^(Index.Length - 1)]
+            : absolutePath.EndsWith('/') ? absolutePath
+            : absolutePath + "/";
         return $"{registryUri.Scheme}://{registryUri.IdnHost.ToLowerInvariant()}{port}{absolutePath}";
     }
 

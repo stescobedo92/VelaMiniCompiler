@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.duckdb"
+version = "0.8.0"
+kind = "source-library"
+summary = "Analyze data with DuckDB, in memory or in a file."
+authors = "Vela"
+tags = "core, database, sql, analytics"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/sql-engines.html#duckdb"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

@@ -5,7 +5,7 @@ description: "Consulta los módulos integrados y sus adaptadores."
 
 # Módulos principales
 
-Elige una importación y sigue el enlace a un programa completo. Los comandos parten de [Vela 0.7.0](../examples/#setup).
+Elige una importación y sigue el enlace a un programa completo. La [galería de paquetes](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) muestra las funciones de cada módulo. Los comandos parten de [Vela 0.8.0](../examples/#setup).
 
 | Importación | Ejemplo ejecutable |
 | --- | --- |
@@ -21,15 +21,16 @@ Elige una importación y sigue el enlace a un programa completo. Los comandos pa
 | `vela.core.nuget` | [Llamar a un método estático .NET con una dependencia fijada](../examples/native-targets#managed) |
 | `vela.core.tcp` | [Enviar y recibir un eco local](../examples/network-services#tcp) |
 | `vela.core.http` | [Probar rutas REST, Swagger, controladores y middleware](../examples/http-pipeline) |
-| `vela.core.graphql`, `vela.core.grpc` | [Ejecutar una consulta y llamar a un RPC unario](../examples/network-services#rpc) |
+| `vela.core.graphql`, `vela.core.grpc` | [Ejecutar una consulta y llamar a un método tipado](../examples/network-services#rpc) |
 | `vela.core.di` | [Comparar servicios singleton, de ámbito, transitorios y con clave](../examples/network-services#di) |
 | `vela.core.sqlite` | [Detectar cambios de esquema antes de escribir](../examples/sql-engines#sqlite) |
 | `vela.core.duckdb` | [Analizar un lote en memoria](../examples/sql-engines#duckdb) |
 | `vela.core.postgres` | [Confirmar, revertir y reintentar una migración](../examples/sql-engines#postgres) |
+| `vela.core.app` | [Escribir una aplicación para la web, Android y el escritorio](../guides/apps) |
 | `vela.core.gui` | [Componer ventanas, pestañas y eventos de escritorio](../examples/desktop) |
 | `vela.concurrent` | [Coordinar tareas con un canal, cancelación y un mutex](../examples/concurrent-pipeline) |
 
-El instalador incluye siete proyectos adaptadores junto al runtime base. GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
+El instalador incluye ocho proyectos adaptadores junto al runtime base. Las aplicaciones, GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
 
 ## HTTP y Swagger {#http-and-swagger-essentials}
 

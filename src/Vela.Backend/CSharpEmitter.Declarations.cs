@@ -10,19 +10,21 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
+    // Every type is public in C#, because Vela checks access itself (VEL3043) and C# rejects a public record that has a
+    // field of an internal type.
     private void EmitEnum(EnumDeclarationSyntax declaration)
     {
+        BeginDeclaration();
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
-        var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
-        var symbol = _enums[declaration.Identifier.Text];
+        var symbol = _enums[_modules.TypeKey(declaration.Identifier)];
         if (symbol.IsAlgebraic)
         {
-            EmitAlgebraicEnum(declaration, symbol, accessibility);
+            EmitAlgebraicEnum(declaration, symbol);
             return;
         }
 
         WriteLineDirective(declaration);
-        _writer.WriteLine($"{accessibility} enum {EscapeIdentifier(declaration.Identifier.Text)}");
+        _writer.WriteLine($"public enum {EscapeIdentifier(symbol.Key)}");
         _writer.WriteLine("{");
         _writer.Indent();
         for (var index = 0; index < declaration.Members.Count; index++)
@@ -41,13 +43,13 @@ internal sealed partial class CSharpEmitter
     /// Emits an enum with data as a readonly struct: a one-byte tag and shared field slots, static factories per
     /// variant, value equality, hashing, and a readable ToString. Values never allocate.
     /// </summary>
-    private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol, string accessibility)
+    private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol)
     {
         var layout = GetAlgebraicLayout(symbol);
-        var name = EscapeIdentifier(declaration.Identifier.Text);
+        var name = EscapeIdentifier(symbol.Key);
         var tagType = declaration.Members.Count <= 256 ? "byte" : "int";
         WriteLineDirective(declaration);
-        _writer.WriteLine($"{accessibility} readonly struct {name} : IEquatable<{name}>");
+        _writer.WriteLine($"public readonly struct {name} : IEquatable<{name}>");
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine($"internal enum __VelaCase : {tagType}");
@@ -55,7 +57,7 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         foreach (var member in declaration.Members)
         {
-            ValidateAttributes(member.Attributes ?? [], AttributeTarget.EnumMember);
+            ValidateAttributes(member.Attributes ?? [], AttributeTarget.Variant);
             _writer.WriteLine(EscapeIdentifier(member.Identifier.Text) + ",");
         }
 
@@ -177,8 +179,9 @@ internal sealed partial class CSharpEmitter
 
     private void EmitRecord(RecordDeclarationSyntax record)
     {
+        BeginDeclaration();
         ValidateAttributes(record.Attributes ?? [], AttributeTarget.Type);
-        var symbol = _records[record.Identifier.Text];
+        var symbol = _records[_modules.TypeKey(record.Identifier)];
         var genericNames = symbol.GenericNames;
         var fields = record.Members.OfType<RecordFieldSyntax>().ToArray();
         if (fields.DistinctBy(f => f.Identifier.Text).Count() != fields.Length)
@@ -188,7 +191,7 @@ internal sealed partial class CSharpEmitter
         foreach (var field in fields)
         {
             ValidateAttributes(field.Attributes ?? [], AttributeTarget.Field);
-            if (field.Type is not NamedTypeSyntax { Identifier.Text: "Text" }
+            if (field.Type is not NamedTypeSyntax { Qualifier: null, Identifier.Text: "Text" }
                 && (field.Attributes ?? []).Any(static a => a.Name.Text is "required" or "max_length"))
             {
                 Report("VEL3026", field.Span, "@required and @max_length require a Text field.");
@@ -202,11 +205,12 @@ internal sealed partial class CSharpEmitter
         var parameters = string.Join(", ", fields.Select(field =>
         {
             var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
-            SetMemberType(record.Identifier.Text, field.Identifier.Text, fieldType);
+            SetMemberType(symbol.Key, field.Identifier.Text, fieldType);
             return $"{CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)}";
         }));
-        var header = $"public sealed record {EscapeIdentifier(record.Identifier.Text)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)}";
-        if (methods.Length == 0)
+        var header = $"public sealed record {EscapeIdentifier(symbol.Key)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)}";
+        var isRenamed = symbol.Key != record.Identifier.Text;
+        if (methods.Length == 0 && !isRenamed)
         {
             _writer.WriteLine(header + ";");
             return;
@@ -215,11 +219,17 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine(header);
         _writer.WriteLine("{");
         _writer.Indent();
+        if (isRenamed)
+        {
+            // The generated C# name differs from the declared one, which is the name that printing a record shows.
+            _writer.WriteLine($"public override string ToString() {{ var text = new StringBuilder({QuoteString(record.Identifier.Text + " { ")}); if (PrintMembers(text)) {{ text.Append(' '); }} return text.Append('}}').ToString(); }}");
+        }
+
         var names = fields.Select(f => f.Identifier.Text).ToHashSet(StringComparer.Ordinal);
         var instance = new Scope(null);
-        var type = new VelaType(record.Identifier.Text, genericNames.Select(n => new VelaType(n)).ToArray());
+        var type = symbol.ToType(genericNames.Select(n => new VelaType(n)).ToArray());
         instance.TryAdd("self", new VariableSymbol(type, false, "this"));
-        _currentRecord = record.Identifier.Text;
+        _currentRecord = symbol.Key;
         try
         {
             foreach (var method in methods)
@@ -230,7 +240,7 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
-                EmitObjectMethod(method.Function, record.Identifier.Text, genericNames, instance);
+                EmitObjectMethod(method.Function, record.Identifier.Text, symbol, genericNames, instance);
             }
         }
         finally
@@ -244,7 +254,8 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObject(ObjectDeclarationSyntax declaration)
     {
-        var symbol = _objects[declaration.Identifier.Text];
+        BeginDeclaration();
+        var symbol = _objects[_modules.TypeKey(declaration.Identifier)];
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
         var outerGenericContext = EnterGenericContext(declaration.GenericParameters);
         try
@@ -261,7 +272,6 @@ internal sealed partial class CSharpEmitter
     {
         var genericNames = symbol.GenericNames;
         var whereClauses = FormatWhereClauses(declaration.GenericParameters);
-        var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
         var genericSuffix = FormatGenericParameterNames(genericNames);
         var implementedTypes = declaration.ImplementedInterfaces
             .Select(type => ResolveType(type, genericNames, type.Span))
@@ -275,7 +285,7 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3006", declaration.ImplementsKeyword.Span, "An interface cannot implement another interface.", "List inherited interfaces after the interface name in a future language version.");
             }
 
-            _writer.WriteLine($"{accessibility} interface {EscapeIdentifier(declaration.Identifier.Text)}{genericSuffix}{whereClauses}");
+            _writer.WriteLine($"public interface {EscapeIdentifier(symbol.Key)}{genericSuffix}{whereClauses}");
             _writer.WriteLine("{");
             _writer.Indent();
             foreach (var method in declaration.Members.OfType<InterfaceMethodSyntax>())
@@ -285,7 +295,7 @@ internal sealed partial class CSharpEmitter
                 var parameters = string.Join(", ", method.Parameters.Select(parameter =>
                     $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {EscapeIdentifier(parameter.Identifier.Text)}"));
                 var returnType = ResolveType(method.ReturnType, genericNames, method.Identifier.Span, VelaType.Unit, allowVoid: true);
-                SetMemberType(declaration.Identifier.Text, method.Identifier.Text, returnType);
+                SetMemberType(symbol.Key, method.Identifier.Text, returnType);
                 var emittedReturnType = method.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
                 _writer.WriteLine($"{emittedReturnType} {EscapeIdentifier(method.Identifier.Text)}({parameters});");
             }
@@ -298,7 +308,7 @@ internal sealed partial class CSharpEmitter
         ValidateImplementedInterfaces(symbol);
         var kind = declaration.Kind == ObjectDeclarationKind.Struct ? "struct" : "class";
         var suffix = implementedTypes.Length == 0 ? string.Empty : " : " + string.Join(", ", implementedTypes);
-        _writer.WriteLine($"{accessibility} {kind} {EscapeIdentifier(declaration.Identifier.Text)}{genericSuffix}{suffix}{whereClauses}");
+        _writer.WriteLine($"public {kind} {EscapeIdentifier(symbol.Key)}{genericSuffix}{suffix}{whereClauses}");
         _writer.WriteLine("{");
         _writer.Indent();
 
@@ -333,7 +343,7 @@ internal sealed partial class CSharpEmitter
             ValidateAttributes(field.Attributes ?? [], AttributeTarget.Field);
             var modifier = field.IsMutable ? "public" : "public readonly";
             var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
-            SetMemberType(declaration.Identifier.Text, field.Identifier.Text, fieldType);
+            SetMemberType(symbol.Key, field.Identifier.Text, fieldType);
             _writer.WriteLine($"{modifier} {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)};");
         }
 
@@ -346,7 +356,7 @@ internal sealed partial class CSharpEmitter
 
             var parameters = string.Join(", ", constructorParameters.Select(parameter =>
                 $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {EscapeIdentifier(parameter.Identifier.Text)}"));
-            _writer.WriteLine($"public {EscapeIdentifier(declaration.Identifier.Text)}({parameters})");
+            _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
             foreach (var parameter in constructorParameters)
@@ -382,7 +392,7 @@ internal sealed partial class CSharpEmitter
 
             var parameters = string.Join(", ", fields.Select(field =>
                 $"{CSharpType(ResolveType(field.Type, genericNames, field.Type.Span))} {EscapeIdentifier(field.Identifier.Text)}"));
-            _writer.WriteLine($"public {EscapeIdentifier(declaration.Identifier.Text)}({parameters})");
+            _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
             foreach (var field in fields)
@@ -401,7 +411,7 @@ internal sealed partial class CSharpEmitter
             foreach (var method in declaration.Members.OfType<ObjectMethodSyntax>())
             {
                 _writer.WriteLine();
-                EmitObjectMethod(method.Function, declaration.Identifier.Text, genericNames, methodConstructorScope);
+                EmitObjectMethod(method.Function, declaration.Identifier.Text, symbol, genericNames, methodConstructorScope);
             }
         }
         finally
@@ -415,31 +425,45 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObjectMethod(
         FunctionDeclarationSyntax function,
-        string containerName,
+        string owner,
+        TypeSymbol container,
         IReadOnlyCollection<string> objectGenericNames,
         Scope constructorScope)
     {
+        if (TryReuse(function, owner, out var mark))
+        {
+            return;
+        }
+
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Method);
+        foreach (var policy in (function.Attributes ?? []).Where(static item => item.Name.Text == "policy").SelectMany(static item => item.Arguments).OfType<NameExpressionSyntax>())
+        {
+            // The editor finds and renames the method together with the policies that name it.
+            ReferenceMember(policy.Identifier, container.Key);
+        }
+
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
         {
-            EmitObjectMethodCore(function, containerName, objectGenericNames, constructorScope);
+            EmitObjectMethodCore(function, container, objectGenericNames, constructorScope);
         }
         finally
         {
             _genericContext = outerGenericContext;
         }
+
+        Remember(mark);
     }
 
     private void EmitObjectMethodCore(
         FunctionDeclarationSyntax function,
-        string containerName,
+        TypeSymbol container,
         IReadOnlyCollection<string> objectGenericNames,
         Scope constructorScope)
     {
         var genericNames = function.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
         var returnType = ResolveType(function.ReturnType, genericNames.Concat(objectGenericNames).ToArray(), function.Identifier.Span, VelaType.Unit, allowVoid: true);
-        SetMemberType(containerName, function.Identifier.Text, returnType);
+        SetMemberType(container.Key, function.Identifier.Text, returnType);
         var parameters = new List<string>();
         var scope = new Scope(constructorScope);
         _bindingScope = function.Span;
@@ -465,7 +489,7 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         if (_options.Profile)
         {
-            _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(containerName + "." + function.Identifier.Text)});");
+            _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(container.DisplayName + "." + function.Identifier.Text)});");
         }
 
         var previousAsyncContext = _isEmittingAsyncFunction;
@@ -505,8 +529,7 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            if (typeSyntax is not NamedTypeSyntax named
-                || !_objects.TryGetValue(named.Identifier.Text, out var interfaceSymbol)
+            if (!_objects.TryGetValue(implementedType.Name, out var interfaceSymbol)
                 || interfaceSymbol.Syntax.Kind != ObjectDeclarationKind.Interface)
             {
                 Report("VEL3022", typeSyntax.Span, $"Unknown interface '{implementedType}'.", "Declare the interface before implementing it and verify the generic arguments.");
@@ -563,54 +586,13 @@ internal sealed partial class CSharpEmitter
 
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
-        // Binding for tooling, instrumentation and generated contracts must always visit every node.
-        var cache = _options.SyntaxCache;
-        if (cache is null || _semantic is not null || _options.Coverage || _options.DebugHooks ||
-            _imports.Count != 0 || _options.Profile || _libraryMode ||
-            function is not { AsyncKeyword: null, FfiKeyword: null, GenericParameters.Count: 0 }
-            || function.Attributes is { Count: > 0 } || !function.Body.Statements.All(CanCache))
+        if (TryReuse(function, null, out var mark))
         {
-            EmitFunctionBody(function);
             return;
         }
 
-        if (cache.TryReuse(function, out var code))
-        {
-            _writer.AppendGenerated(code!);
-            return;
-        }
-
-        var start = _writer.Length;
-        var count = _diagnostics.Items.Count;
         EmitFunctionBody(function);
-        if (_diagnostics.Items.Count == count)
-        {
-            cache.Save(function, _writer.Since(start));
-        }
-
-        static bool CanCache(StatementSyntax statement) => statement switch
-        {
-            ReturnStatementSyntax { Expression: { } result } => IsReusable(result),
-            LetStatementSyntax local => IsReusable(local.Initializer),
-            VarStatementSyntax local => IsReusable(local.Initializer),
-            ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assign } =>
-                IsReusable(assign.Value),
-            WhileStatementSyntax loop => IsReusable(loop.Condition) && loop.Body.Statements.All(CanCache),
-            IfStatementSyntax branch => IsReusable(branch.Condition) && branch.ThenBlock.Statements.All(CanCache) &&
-                (branch.ElseClause is null || (branch.ElseClause.ElseIf is null && branch.ElseClause.Block.Statements.All(CanCache))),
-            _ => false
-        };
-
-        static bool IsReusable(ExpressionSyntax value) => value switch
-        {
-            NameExpressionSyntax or LiteralExpressionSyntax => true,
-            UnaryExpressionSyntax unary => IsReusable(unary.Operand),
-            BinaryExpressionSyntax binary => IsReusable(binary.Left) && IsReusable(binary.Right),
-            ParenthesizedExpressionSyntax grouped => IsReusable(grouped.Expression),
-            CallExpressionSyntax { Callee: NameExpressionSyntax, TypeArguments.Count: 0 } call =>
-                call.Arguments.All(a => !a.IsNamed && IsReusable(a.Expression)),
-            _ => false
-        };
+        Remember(mark);
     }
 
     private void EmitFunctionBody(FunctionDeclarationSyntax function)

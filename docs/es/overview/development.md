@@ -27,15 +27,53 @@ Abre `examples/packages/stock` con `vela-lsp --stdio`. Desde la llamada a `stock
 
 La vigilancia incluye carpetas de dependencias externas e invalida la cadena de llamadas. [Mide la reutilización y el tiempo por función](./release-06#build).
 
+## Reutilizar cuerpos de función sin cambios {#body-cache}
+
+::: info Desde Vela 0.8.0
+Esta sección necesita Vela 0.8.0 o posterior. La versión 0.7.0 solo reutiliza cuerpos mientras `vela watch` está en marcha.
+:::
+
+El compilador conserva el código generado de cada función y método. Un cuerpo se vuelve a generar cuando cambia su texto, su posición, las importaciones de su archivo o la interfaz de algo que nombra. La interfaz es una firma, un tipo con sus campos, un enum o una constante. Por eso, cambiar el cuerpo de una función no afecta a quienes la llaman, y cambiar un registro solo afecta al código que puede llegar a él.
+
+| Cambio | Se genera de nuevo |
+| --- | --- |
+| El cuerpo de `price` | `price`, y lo que esté debajo en el archivo si cambia el número de líneas |
+| La firma de `price` | `price` y las funciones que la nombran |
+| Un campo de `Item` | Las funciones y métodos que nombran `Item`, directamente o a través de otra firma o tipo |
+| Un `include` de un archivo | Todos los cuerpos de ese archivo |
+
+Los paquetes con al menos 128 K caracteres de código, dependencias incluidas, guardan además este resultado en la [caché de compilación](../reference/cli). El siguiente `check`, `run`, `build` o `test` parte de ahí. El siguiente script crea un paquete con 6000 funciones y lo comprueba dos veces. La segunda debería tardar menos, y `bench` indica 6001 cuerpos reutilizados.
+
+~~~powershell
+$app = New-Item -ItemType Directory large/src -Force
+@"
+[package]
+name = "demo.large"
+version = "0.1.0"
+kind = "application"
+"@ | Set-Content large/vela.toml
+$text = foreach ($i in 1..6000) { "fn item$i(n: Int) -> Int { let m = n + $i; return m * 2; }" }
+$text | Set-Content $app/items.vela
+"fn main() -> Int { print(item6000(1)); return 0; }" | Set-Content $app/main.vela
+
+(Measure-Command { dotnet $vela check large }).TotalMilliseconds
+(Measure-Command { dotnet $vela check large }).TotalMilliseconds
+dotnet $vela bench large
+~~~
+
+En un paquete con 10 001 funciones y 1,3 MB de código, `vela check` tardaba 729 ms antes de este cambio. Ahora tarda 481 ms con la caché vacía y 255 ms con la caché guardada. Son medianas del compilador Native AOT en un equipo Windows x64. Por debajo del límite, leer el archivo cuesta tanto como lo que ahorra.
+
+`vela clean` borra el código guardado. Un archivo dañado o escrito por otra compilación de Vela se ignora. Los cuerpos que serializan JSON o YAML o comprueban SQL con un esquema se generan siempre, porque también modifican otras partes del programa. La cobertura, el perfil, el depurador, `vela ir` y los programas que importan `vela.core.stream` o `vela.core.ownership` recorren todos los cuerpos.
+
 ## Controladores y políticas HTTP {#web}
 
 La prueba escucha en un puerto aleatorio de la interfaz local. El filtro síncrono devuelve 403 para el elemento cero y el asíncrono rechaza el elemento uno. Las demás solicitudes llegan al controlador. La comprobación de disponibilidad devuelve 204. El punto de entrada `main` es independiente. Configura `VELA_JWT_SECRET` con un secreto aleatorio de al menos 32 bytes en UTF-8. Sin el secreto se detiene el inicio.
 
 <<< @/../examples/integration/web-pipeline.vela
 
-Para `GET /private/profile` en el puerto 8093, un token ausente o inválido produce 401. Un usuario autenticado sin el rol `admin` recibe 403. Un token HS256 válido con emisor `vela-demo`, audiencia `admin-api`, caducidad y `role` igual a `admin` recibe 200. Usa un emisor de confianza. JWT protege todo el servidor configurado, incluidas las rutas de salud y documentación. Separa los servidores si necesitan políticas distintas.
+Para `GET /private/profile` en el puerto 8093, un token ausente o inválido produce 401. Un usuario autenticado sin el rol `admin` recibe 403. Un token HS256 válido con emisor `vela-demo`, audiencia `admin-api`, caducidad y `role` igual a `admin` recibe 200. Usa un emisor de confianza. JWT protege todo el servidor configurado, incluidas las rutas de salud y documentación. Separa los servidores si necesitan políticas distintas. Desde la versión 0.8.0, [cada ruta puede tener su propia política](../guides/protect-api) o responder sin token.
 
-Configura `http.use_tls(server, pfxPath, password)` antes de iniciar. Usa HTTPS fuera de las pruebas locales. CORS admite un origen exacto. Los límites usan ventanas fijas por IP remota y devuelven 429. `http.middleware` y `http.middleware_async` se ejecutan en orden de registro en las rutas tipadas. La primera respuesta detiene la cadena. WebSockets procesa mensajes de texto UTF-8 con tamaño limitado. Las [pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren TLS, autorización, orígenes, límites y tramas fragmentadas.
+Configura `http.use_tls(server, pfxPath, password)` antes de iniciar. Usa HTTPS fuera de las pruebas locales. CORS admite un origen exacto. Los límites usan ventanas fijas por IP remota y devuelven 429. `http.middleware` y `http.middleware_async` se ejecutan en orden de registro en las rutas tipadas y antes de cada petición GraphQL. La primera respuesta detiene la cadena. WebSockets procesa mensajes de texto UTF-8 con tamaño limitado. Las [pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren TLS, autorización, orígenes, límites y tramas fragmentadas.
 
 ## JSON anidado y SQL tipado {#data}
 
@@ -51,7 +89,7 @@ Asocia cada migración a su inversa. `migrate` omite `*.down.sql`. En SQLite, Po
 
 <<< @/../examples/integration/migrations/001_catalog.down.sql
 
-DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza alias, etiquetas, claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres.
+DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres. Mira [qué alias y etiquetas acepta](./next#yaml).
 
 <<< @/../examples/integration/analytics.vela
 

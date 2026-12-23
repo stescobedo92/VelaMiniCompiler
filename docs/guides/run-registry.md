@@ -1,0 +1,204 @@
+---
+title: Run your own registry
+description: Create the signing keys, start the server or export a static feed, and keep it backed up and signed.
+---
+
+# Run your own registry
+
+There are two ways to host packages:
+
+- **The server** (`vela-registry`) has accounts, API keys, search, downloads and
+  publishing. It is one process with one data directory.
+- **A static feed** is a folder of files for any web host, such as GitHub Pages.
+  It is read-only: you add packages by exporting it again.
+
+Clients use both in the same way and check the same signatures. The
+[registry security](/registry-security) page explains what the server
+guarantees and what it leaves to you.
+
+## 1. Create the keys {#keys}
+
+Do this on your own computer, not on the server:
+
+```sh
+dotnet run --project src/Vela.Registry.Server -- init-trust --out trust
+```
+
+| Directory | Content | Where it belongs |
+| --- | --- | --- |
+| `trust/offline` | The root key | On your computer or an encrypted drive, with a backup. Never on the server |
+| `trust/keys` | The targets key and `1.root.json` | On the server, in its keys directory |
+
+The command prints the fingerprint of the root. Publish it where your users can
+check it without asking the registry, for example in your project's
+documentation.
+
+The server signs every publication with the targets key. If that key is stolen,
+the root key replaces it, and clients accept the change. If the root key is lost
+or stolen, every client has to trust a new root by hand.
+
+## 2. Try it on your computer {#local}
+
+```sh
+export Registry__PublicUrl=http://localhost:5080
+export Registry__DataPath=$PWD/registry-data
+export Registry__KeysPath=$PWD/trust/keys
+export Registry__Registration=open
+export ASPNETCORE_URLS=http://localhost:5080
+dotnet run --project src/Vela.Registry.Server
+```
+
+`http://localhost:5080/v3/index.json` is the address for `--source`. Plain HTTP
+is accepted only for this computer.
+
+The server provides the API, and the gallery web site is a separate application
+that uses it. Without the web site, an account and a key come from two requests:
+
+```sh
+base=http://localhost:5080
+request() { curl -sS -b jar -c jar -H "Origin: $base" -H "X-Vela-Request: 1" -H "Content-Type: application/json" "$base/api/v1/$1" -d "$2"; }
+request auth/register '{"handle":"ana","email":"ana@example.com","password":"a long password"}'
+request account/api-keys '{"name":"laptop","scopes":["push-new","push-version"],"pattern":"*","expiresInDays":30}'
+```
+
+The second answer contains the key in `secret`. The file `jar` holds the
+session: delete it afterwards.
+
+## 3. Run it on a server {#server}
+
+Build the image from the root of the repository:
+
+```sh
+docker build -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
+```
+
+The container listens on port 8080 as user 1654, without a shell. Copy
+`trust/keys` to the server, and let that user read it:
+
+```sh
+sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
+docker network create --subnet 172.30.0.0/24 registry
+docker run -d --name registry --network registry --restart unless-stopped \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v registry-data:/data -v "$PWD/keys:/keys:ro" \
+  -e Registry__PublicUrl=https://packages.example \
+  -e Registry__TrustedProxies=172.30.0.0/24 \
+  vela-registry
+```
+
+Put a reverse proxy with HTTPS in the same network, and do not publish port 8080:
+the server believes the address and the protocol that `TrustedProxies` report.
+The proxy must send `X-Forwarded-For` and `X-Forwarded-Proto`. With Caddy, this
+is enough:
+
+```text
+packages.example {
+    reverse_proxy registry:8080
+}
+```
+
+An upload may take ten minutes. If you set a limit for the body in the proxy, such
+as `read_body` in the `servers` options of Caddy, make it longer than that. Limit
+the memory of the container too: 640 MB are enough for the default settings.
+
+Create the first administrator. The command reads the password from its input,
+so it does not stay in the shell history:
+
+```sh
+read -rs password && printf '%s\n' "$password" | docker exec -i registry /app/vela-registry create-admin ana ana@example.com
+```
+
+New accounts are closed by default. `Registry__Registration=open` lets anyone
+register. The [settings](/registry-security#configuration) are environment
+variables.
+
+## 4. Or export a static feed {#static}
+
+Put the `.vpkg` files in a folder and export them:
+
+```sh
+vela-registry export-static --packages packages --out site/v3 \
+  --public-url https://example.github.io/packages/v3/ --keys trust/keys
+```
+
+`--public-url` is the address of the folder that will contain `index.json`. It
+can be below another path. The command checks each package like the server does,
+and one invalid file stops it. It replaces a previous export completely, and
+refuses any other folder that is not empty.
+
+`add`, `restore` and `search` work against the result. `push` answers that the
+registry is read-only.
+
+The signature lasts 90 days, or what `--expires-days` says. Export again before
+that, for example with a scheduled CI job. Such a job needs the targets key as a
+secret, so create separate keys for the feed: a stolen CI secret must not be able
+to sign for your server. Without `--keys` the feed is unsigned, and every user has
+to accept that with `VELA_ALLOW_UNSIGNED=1`.
+
+## 5. Look after it {#operations}
+
+### Back up {#backup}
+
+```sh
+docker run --rm --volumes-from registry -v "$PWD/backup:/backup" vela-registry backup /backup
+```
+
+The copy is consistent while the server works, and the next one adds only new
+files. User 1654 must be able to write in the target folder. Move the copy to
+another machine. It contains password hashes and email addresses, and not the
+signing keys: keep those separately.
+
+To restore, stop the server, put the copy in an empty data directory and start it
+again. It signs the restored state when it starts, and clients accept it.
+
+### Upgrade the server {#upgrade}
+
+::: warning Back up before each upgrade
+A new version can change the database when it starts. An older version then
+refuses to open it, with the message `The registry database was written by a newer
+version of vela-registry.` The backup is the only way back.
+:::
+
+1. Make a backup and check that the command ends without an error.
+2. Stop the server and start the new version with the same data directory.
+3. Run `healthcheck` and restore a package from a project.
+
+To go back, stop the server and restore the backup with the old version. Everything
+published after the backup is lost, so check the upgrade soon.
+
+### Renew the root {#renew}
+
+A root lasts one year. The server warns in its log 60 days before it expires.
+On the computer that has the offline key:
+
+```sh
+vela-registry renew-trust --dir trust
+```
+
+Copy the files that the command names to the server and restart it. Clients follow
+the rotation without doing anything, and the fingerprint you published before
+still works, because the old key signs the new root. `--new-targets-key` also
+replaces the targets key: use it when the server may have been compromised.
+
+### Other commands {#commands}
+
+| Command | Use |
+| --- | --- |
+| `import DIR [--owner HANDLE]` | Publishes a folder of `.vpkg` and older `.vlpkg` files |
+| `reset-password HANDLE [--disable-two-factor]` | Sets a password read from the input, closes the sessions and deletes the API keys |
+| `set-limits HANDLE [--versions-per-day N] [--new-packages-per-day N] [--bytes-per-day N] [--total-bytes N] [--defaults]` | Shows the [limits of an account](/registry-security#quotas), or changes the ones you name |
+| `remove-version NAME VERSION [--reason TEXT] [--yes]` | [Removes](/registry-security#removal) one version. Without `--yes` it only says what it would do |
+| `remove-package NAME [--reason TEXT] [--yes]` | Removes a package and blocks its name |
+| `disable-account HANDLE [--reason TEXT] [--yes]` | Closes an account and removes what it published |
+| `audit` | Lists the removals and the changes of limits, with their reasons |
+| `healthcheck` | Exits with 0 when the server answers. The image uses it |
+
+### Size and speed {#capacity}
+
+With 5,000 packages and 10,000 versions, limited to 4 CPUs in a Linux container
+and with 16 clients, the server answers about 2,100 text searches, 27,000 package
+pages and 18,000 small downloads per second, with 143 MB of memory. A publication
+takes about 30 ms. It signs the list of all versions, so it takes longer when the
+registry grows, but other writes do not wait for that. The list is
+1.4 MB, or 0.5 MB compressed, and each restore downloads it. `benchmarks/Vela.Registry.Benchmarks`
+repeats the measurements of the reads on your machine.

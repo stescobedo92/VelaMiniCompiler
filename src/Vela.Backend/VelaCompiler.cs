@@ -1,6 +1,7 @@
 using Vela.Core.Diagnostics;
 using Vela.Core.Parsing;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 
 namespace Vela.Backend;
 
@@ -60,7 +61,7 @@ public static class VelaCompiler
         {
             TestScopeStart = sourceBundle?.ApplicationStart ?? 0
         };
-        var generatedSource = emitter.Emit(parseResult.Root);
+        var generatedSource = DeepSyntax.Run(parseResult.Root, () => emitter.Emit(parseResult.Root));
         return new VelaCompilation(
             source,
             parseResult,
@@ -77,7 +78,10 @@ public static class VelaCompiler
             NuGet = options.NuGet,
             RequiresDuckDb = emitter.RequiresDuckDb,
             RequiresYaml = emitter.RequiresYaml,
-            Intermediate = emitter.Intermediate
+            RequiresApp = emitter.RequiresApp,
+
+            // The portable back ends bind the program again when this is null.
+            Intermediate = emitter.Intermediate is { IsRecording: true } intermediate ? intermediate : null
         };
     }
 
@@ -107,7 +111,7 @@ public static class VelaCompiler
         }
 
         var emitter = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, getPackage: bundle is null ? null : bundle.GetPackage);
-        var emission = emitter.EmitLibrary(parseResult.Root, packageName);
+        var emission = DeepSyntax.Run(parseResult.Root, () => emitter.EmitLibrary(parseResult.Root, packageName));
         var result = new VelaCompilation(
             source,
             parseResult,

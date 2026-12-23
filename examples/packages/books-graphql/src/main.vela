@@ -1,0 +1,27 @@
+include books.api as api;
+include books.data;
+include books.news;
+include vela.concurrent as concurrent;
+include vela.core.env as env;
+include vela.core.graphql as gql;
+include vela.core.http as http;
+include vela.core.sqlite as db;
+
+fn main() -> Int {
+    let connection = db.open("books.db");
+    defer db.close(connection);
+    db.migrate(connection, "migrations");
+    let catalog = Catalog(connection, concurrent.mutex_create());
+    let schema = api.schema(
+        catalog,
+        News(concurrent.mutex_create()),
+        env.get_or("BOOKS_API_KEY", "")
+    );
+    if env.argument_count() == 1 && env.argument(0).value == "--sdl" {
+        print(gql.sdl(schema));
+        return 0;
+    }
+    let server = api.server(8082, schema);
+    print("GraphQL at http://127.0.0.1:8082/graphql");
+    return http.run(server);
+}

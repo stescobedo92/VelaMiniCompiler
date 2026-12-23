@@ -18,7 +18,7 @@ function Invoke-DevelopmentCompiler {
 
 Push-Location (Join-Path $PSScriptRoot '../../examples/integration')
 try {
-    foreach ($sample in 'typed-data.vela', 'record-methods.vela', 'standard-data.vela', 'checked-sql.vela', 'web-pipeline.vela', 'analytics.vela', 'managed') {
+    foreach ($sample in 'typed-data.vela', 'deployments.vela', 'record-methods.vela', 'standard-data.vela', 'checked-sql.vela', 'web-pipeline.vela', 'analytics.vela', 'memory-model.vela', 'managed') {
         Invoke-DevelopmentCompiler test $sample
     }
     Invoke-DevelopmentCompiler bench arithmetic.vela
@@ -28,6 +28,7 @@ try {
     $ir = Invoke-DevelopmentCompiler ir loans.vela --target mir | Out-String
     if ($ir -notmatch 'cleanup=True' -or $ir -notmatch 'Branch r') { throw 'Missing cleanup or branch in shared MIR.' }
     Invoke-DevelopmentCompiler run portable-control.vela
+    Invoke-DevelopmentCompiler run callbacks.vela
     Invoke-DevelopmentCompiler profile arithmetic.vela
     Invoke-DevelopmentCompiler vet resources.vela --deny-warnings
     Invoke-DevelopmentCompiler portable arithmetic.vela --target llvm

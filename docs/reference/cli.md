@@ -12,7 +12,7 @@ vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-See [changes in 0.7.0](/overview/next#build) to test the local compiler. Use the examples from tag `v0.7.0`.
+See [what is new in 0.8.0](/release/changelog#v0-8-0). Use the examples from tag `v0.8.0`.
 
 For practical measurements, see the [development examples and their limits](/overview/development#metrics).
 
@@ -38,7 +38,7 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.7.0
+::: info Vela 0.8.0
 Use `vela doctor` to verify the runtime. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 
@@ -56,9 +56,10 @@ vela clean
 vela new <console|api|library|gui|package> <name> [--output dir]
 vela watch [file|package] [--test]
 vela package pack [package-directory] [--version semver] [--output dir]
-vela package login [--source url] [--api-key key]
-vela package push <archive.vpkg> [--source url] [--api-key key]
+vela package login [--source url]
+vela package push <archive.vpkg> [--source url]
 vela package logout [--source url]
+vela package restore [package-directory] [--locked]
 vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
@@ -70,16 +71,22 @@ vela package outdated [package-directory] [--source url]
 Common flags: `--color auto|always|never`, verbosity / `--quiet`.
 
 `run` and `build` are incremental. Each program/output pair keeps a workspace in
-the system temp directory's `vela` folder; unchanged files are not rewritten, and
+the system temp directory's `vela` folder. Since version 0.8.0, Linux and macOS use
+`~/.vela/build`, which only the current user can open. The administrator account
+uses `/var/cache/vela/build` on Linux. With `VELA_BUILD_DIR`,
+Vela uses the `vela-build` folder inside the directory you choose. Vela creates
+that directory if needed and rejects one that every account can write to. Choose one whose owner and group you
+trust, because Vela runs the programs stored there. Unchanged files are not rewritten, and
 when the generated code, project, `global.json`, linked runtime sources, and
 published outputs are all unchanged the .NET SDK is not invoked at all.
-`vela clean` deletes that cache. `run` streams output live, forwards standard
+`vela clean` deletes that cache. Since version 0.8.0, large packages also keep the
+[generated code of unchanged functions](../overview/development#body-cache) there. `run` streams output live, forwards standard
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
-Vela 0.7.0 supports Native AOT for SQLite. HTTP applications
+Vela supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
-pass `--mode native-aot`. In 0.7.0 explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
+pass `--mode native-aot`. Explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
 aliases `windows`, `linux`, `macos`, `wasm`, `wasm32`, and `wasi`; `vela targets`
 lists the known targets and whether Native AOT can publish each from the current
 host. Native AOT does not cross operating systems, so cross-OS requests fail
@@ -88,7 +95,8 @@ early and should use a matching host or a portable publish mode. See [the browse
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and
 `--trusted-root`/`--allow-unsigned` only by `package restore` (and never
-together); any other use is rejected while parsing the command line.
+together), and `--locked` only by `package restore` of a project; any other use is
+rejected while parsing the command line.
 
 ## Scaffolding and watch
 
@@ -194,66 +202,73 @@ the command with exit code 1.
 
 ## Package publishing
 
-`vela package` implements the gallery publish workflow:
-
-- **pack** reads `vela.toml`, validates the version as SemVer 2.0 (prerelease
-  suffixes supported), and writes `<name>.<version>.vpkg` under `artifacts/`
-  (or `--output`). The archive embeds a `vpkg.json` manifest with the package
-  name, version, kind, and a SHA-256 hash per file, and uses fixed timestamps
-  so repeated packs are byte-identical.
+- **pack** reads `vela.toml`, validates the version as SemVer 2.0 and writes
+  `<name>.<version>.vpkg` under `artifacts/` (or `--output`). `--version`
+  publishes another version than the manifest's. The archive has the sources,
+  the license, the readme and icon that the manifest names, and a `vpkg.json`
+  with a SHA-256 hash per file. The finished archive is checked with the rules
+  of the registry. Fixed timestamps make repeated packs byte-identical.
 - **login** stores an API key for a registry source in
-  `~/.vela/credentials.json`. The key comes from `--api-key`, the
-  `VELA_API_KEY` environment variable, or a hidden interactive prompt. On
-  Linux/macOS the file is restricted to owner read/write.
-- **push** uploads a `.vpkg` archive. A source ending in `.json` is treated as
-  a NuGet-style service index: its `resources` array must advertise a
-  `PackagePublish` entry whose `@id` becomes the upload endpoint. Any other
-  source URL is used directly. The key is sent in the `X-Vela-ApiKey` header;
-  HTTP 401/403, 409 (duplicate version), and 413 (too large) map to
-  actionable errors.
+  `~/.vela/credentials.json`. The key comes from the `VELA_API_KEY` environment
+  variable, standard input, or a hidden interactive prompt. The file is encrypted
+  for the current user on Windows, and only the owner can read it on Linux and
+  macOS. The older option `--api-key` still works, but other users of the computer
+  can read the arguments of a program.
+- **push** uploads a `.vpkg` archive. A source ending in `.json` is a service
+  index whose `PackagePublish` resource, on the same origin, receives the
+  upload. Any other URL is used directly. A registry without that resource is
+  read-only. Uploads need HTTPS outside loopback.
 - **logout** removes the stored credential for a source.
 
-The default source is `https://packages.vela.dev/v3/index.json`.
+`vela package source <url>` sets your default registry, `none` removes it, and
+without an argument the command prints it. A command uses `--source`, then
+`VELA_REGISTRY_SOURCE`, then that default. There is no built-in registry.
+`VELA_HOME` moves the whole `~/.vela` directory.
 
 ## Source-library registries
 
-Separate from the `.vpkg` gallery flow, `.vlpkg` source-library registries
-(file directories or the self-hosted registry server) support discovery and
-manifest management:
-
-- **search** queries the registry's `/search` endpoint (or scans a file
-  registry) and lists each package with its newest version and every
-  published version. Results are discovery metadata only.
-- **add** restores the newest version satisfying the range into the local
-  cache (verified when the registry serves TUF metadata), writes a
-  `name = { version = "...", source = "..." }` entry into `vela.toml`, and
-  rewrites `vela.lock` (schema v2 records registry entries portably).
-  `VELA_CACHE_DIR` overrides the cache root.
+- **trust** pins the root of a signed registry when it matches `--fingerprint`.
+  Without a fingerprint it prints the one that the registry serves, pins nothing
+  and exits with code 2.
+- **search** lists the matching packages with their newest version and every
+  published version. On a static feed the filter runs on your computer.
+- **add** downloads the newest version in the range with its dependencies,
+  writes `name = { version = "...", source = "..." }` into `vela.toml`, and
+  records the exact versions in `vela.lock`. If a step fails, both files stay
+  unchanged. `VELA_CACHE_DIR` overrides the cache root.
+- **restore**, in a project or with its directory, downloads everything in
+  `vela.lock`. Run it after cloning. It refuses an archive whose SHA-256 is not the
+  one in the lock. With `--locked` it fails instead of changing the lock, also when
+  the lock is missing or has no hash for an archive. With a package name it
+  downloads only that package, and `--version` takes a range.
 - **remove** deletes the declaration and rewrites the lock; the cache copy
   stays for other projects.
-- **update** restores the newest version allowed by each declared range (or
-  one dependency with `--version` to move it to a new range).
-- **outdated** compares declared ranges, the cached copy, the newest allowed
-  version, and the newest published version.
+- **update** moves every dependency to the newest version in its range. With a
+  name and `--version`, it moves one dependency to a new range. It also refuses
+  another archive for the locked version.
+- **outdated** compares the locked version, the newest one in the range and the
+  newest published one.
 
-Publishing to the self-hosted registry requires its `Registry:ApiKey`
-configuration and published versions are immutable; credentials are
-DPAPI-encrypted on Windows and pushes require HTTPS outside loopback.
+A project uses one version of each package. The application chooses first, and
+an incompatible request from a dependency is an error that names both.
+[Publish and consume packages](/guides/publish-packages) shows the commands in
+order.
 
 ### Restore and trust
 
-`restore` uses the file/HTTP `.vlpkg` registry protocol, separate from the
-gallery `.vpkg` publishing flow above. The default restore source is the
-local `registry` directory. A signed registry is trusted only through an
-explicit root, obtained through an independently authenticated channel:
+A signed registry is trusted only through an explicit root, whose fingerprint or
+file you obtained through an independently authenticated channel:
 
 ```sh
-vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+vela package trust --source https://packages.example/v3/index.json --fingerprint 3f1c...e09a
+vela package restore acme.math --version '^1.0.0' --source https://packages.example/v3/index.json --trusted-root ./trusted-root.json
 ```
 
-The root used for a successful restore is pinned per source under
-`~/.vela/trust` (`VELA_TRUST_DIR` relocates it, `VELA_TUF_ROOT` supplies the
-root without the flag), so later restores can omit `--trusted-root`. Signed
+Either command pins the root per source under `~/.vela/trust`
+(`VELA_TRUST_DIR` relocates it, `VELA_TUF_ROOT` supplies the root without the
+flag), so later commands need neither option. `add`, `restore` and `update`
+accept `--trusted-root` and `--allow-unsigned`. Without any source, `add`,
+`restore` and `search` use a `registry` directory when there is one. Signed
 root rotations are verified step by step, metadata rollback is rejected, and
 cached archives are re-verified before reuse. Deleting the trust records
 means provisioning a current trusted root again. Trust on first use exists

@@ -71,7 +71,7 @@ internal sealed partial class CSharpEmitter
             ("vela.core.xml", "attribute") => EmitCoreFunction(call, operation, arguments,
                 new VelaType("Option", [VelaType.Text]), [VelaType.Text, VelaType.Text, VelaType.Text],
                 static v => $"VelaData.XmlText({v[0]}, {v[1]}, {v[2]})"),
-            ("vela.core.yaml", "deserialize") => EmitYaml(call, operation, arguments),
+            ("vela.core.yaml", "deserialize" or "deserialize_all") => EmitYaml(call, operation, arguments),
             ("vela.core.yaml", "get_path") => EmitCoreFunction(call, operation, arguments,
                 new VelaType("Option", [VelaType.Text]), [VelaType.Text, VelaType.Text], static v => $"global::Vela.Yaml.VelaYaml.GetPath({v[0]}, {v[1]})"),
             ("vela.core.yaml", "get") => EmitCoreFunction(call, operation, arguments,

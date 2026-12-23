@@ -24,7 +24,7 @@ public sealed class Release06Tests
         inputs[0] = new(new SourceText("module pricing; public fn amount() -> Int { return 128; }", "rate.vela"), "pricing");
         var edited = VelaCompiler.Compile(inputs, options: options);
         Assert.False(edited.HasErrors);
-        Assert.Equal(1, cache.ReusedFunctions);
+        Assert.Equal(3, cache.ReusedFunctions);
         Assert.Equal(VelaCompiler.Compile(inputs).GeneratedSource, edited.GeneratedSource);
         inputs[0] = new(new SourceText("module pricing; public fn amount() -> Bool { return true; }", "rate.vela"), "pricing");
         var invalid = VelaCompiler.Compile(inputs, options: options);

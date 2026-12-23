@@ -36,7 +36,7 @@ trap 'rm -rf "$root" "$scripts"' EXIT
 install -d "$root/usr/local/lib/vela" "$root/usr/local/bin"
 install -m 0755 "$compiler_path" "$root/usr/local/lib/vela/vela"
 install -m 0755 "$language_server_path" "$root/usr/local/lib/vela/vela-lsp"
-for component in runtime ui-runtime http-runtime grpc-runtime sqlite-runtime postgres-runtime duckdb-runtime yaml-runtime; do
+for component in runtime ui-runtime http-runtime grpc-runtime sqlite-runtime postgres-runtime duckdb-runtime yaml-runtime app-runtime; do
   cp -R "$publish_directory/$component" "$root/usr/local/lib/vela/$component"
 done
 install -d "$root/usr/local/lib/vela/eng/capabilities"

@@ -30,6 +30,14 @@ fn main() -> Void {
 
 Output: `api`, `8`, `localhost`, `8080`.
 
+## Copies with other values {#copies}
+
+The `examples/record-updates.vela` program applies events to a record. `with` returns a copy, and the first record does not change.
+
+<<< @/../examples/record-updates.vela
+
+Output: `Ada 1 London`, `Ada 6 Paris`, `pack`, `2 pay send`. This program needs Vela 0.8.0 or later.
+
 ## Enums with data
 
 ```vela

@@ -123,6 +123,17 @@ public sealed record CallArgumentSyntax(
     public override TextSpan Span => TextSpan.FromBounds((Name?.Span.Start ?? Expression.Span.Start), Expression.Span.End);
 }
 
+/// <summary>Represents <c>record with { field: value }</c>, a copy of a record in which some fields change.</summary>
+public sealed record WithExpressionSyntax(
+    ExpressionSyntax Receiver,
+    SyntaxToken WithKeyword,
+    SyntaxToken LeftBrace,
+    IReadOnlyList<CallArgumentSyntax> Fields,
+    SyntaxToken RightBrace) : ExpressionSyntax
+{
+    public override TextSpan Span => TextSpan.FromBounds(Receiver.Span.Start, RightBrace.Span.End);
+}
+
 public sealed record ListExpressionSyntax(
     SyntaxToken LeftBracket,
     IReadOnlyList<ExpressionSyntax> Elements,

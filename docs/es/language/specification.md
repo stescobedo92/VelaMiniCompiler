@@ -18,70 +18,17 @@ Pruebas de conformidad — casos del analizador léxico y sintáctico en `Vela.C
 
 ## 2. Gramática del código fuente {#grammar}
 
-Esta EBNF describe las formas principales. Los corchetes indican un elemento opcional. Las llaves repiten cero o más elementos. Los signos entre comillas representan tokens. `list(X)` indica una lista no vacía separada por comas. `literal` abarca números, booleanos, cadenas y nulos. `interpolation` es una cadena introducida por `$"` con expresiones entre llaves. Las reglas de ámbito siguientes restringen las declaraciones permitidas en cada posición.
+La [gramática](./grammar) contiene todos los tokens, las producciones, la precedencia, las palabras contextuales y cómo continúa el parser después de un error. Un programa debe cumplirla. Las reglas de las secciones siguientes restringen las declaraciones permitidas en cada posición.
 
-~~~text
-unit       = { import | declaration | statement } ;
-import     = ( "include" | "module" ) path [ "as" id ] ";" ;
-path       = id { "." id } ;
-visibility = "public" | "internal" | "private" ;
-attribute  = "@" id [ "(" [ list(expr) ] ")" ] ;
-declaration = { attribute } [ visibility ]
-              ( function | record | object | interface | enum | constant ) ;
-params     = "(" [ list(parameter) ] ")" ;
-parameter  = id ":" type [ "=" expr ] ;
-generics   = "<" list(id [ ":" type ]) ">" ;
-types      = "<" list(type) ">" ;
-type       = id [ types ] [ "?" ] | "(" type "," list(type) ")"
-           | "Fn" "<" "(" [ list(type) ] ")" "," type ">" ;
-function   = [ "ffi" ] [ "async" ] "fn" id [ generics ] params [ "->" type ] block ;
-record     = "record" id [ generics ] "{" { field | method } "}" ;
-field      = { attribute } [ visibility ] id ":" type ";" ;
-method     = { attribute } [ visibility ] function ;
-object     = ( "class" id [ generics ] params | "struct" id [ generics ] )
-             [ "implements" list(type) ] "{" { objectField | method } "}" ;
-objectField = { attribute } [ visibility ] [ "var" ] id ":" type [ "=" expr ] ";" ;
-interface  = "interface" id [ generics ] "{"
-             { { attribute } [ "async" ] "fn" id [ generics ] params [ "->" type ] ";" } "}" ;
-enum       = "enum" id "{" variant { separator variant } [ separator ] "}" ;
-separator  = "," | ";" | newline ;
-variant    = { attribute } id [ "(" list(id ":" type) ")" ] ;
-constant   = "const" id [ ":" type ] "=" expr ";" ;
-block      = "{" { statement } "}" ;
-statement  = constant | binding ";" | expr ";" | "return" [ expr ] ";"
-           | "assert" expr [ "," expr ] ";" | "defer" call ";"
-           | "break" ";" | "continue" ";" | conditional | loop | handler | dispatch ;
-binding    = ( "let" | "var" ) id [ ":" type ] "=" expr
-           | "let" ( "(" list(id) ")" | id "{" list(id) "}" ) "=" expr ;
-conditional = "if" expr block [ "else" ( block | conditional ) ] ;
-loop       = "while" expr block | "for" ( id | "(" list(id) ")" ) "in"
-             expr [ ( ".." | "..=" ) expr [ "step" expr ] ] block ;
-handler    = "try" block ( catch { catch } [ "finally" block ] | "finally" block ) ;
-catch      = "catch" type id block ;
-dispatch   = ( "switch" | "match" ) expr "{" { "case" pattern block } [ "default" block ] "}" ;
-pattern    = literal | path [ "(" list(id) ")" ] ;
-expr       = binary [ assign expr ] ;
-binary     = prefix { operator prefix } ;
-prefix     = { "-" | "!" | "~" | "await" } primary { postfix } ;
-postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")" ;
-argument   = [ id ":" ] expr ;
-call       = primary { postfix } [ types ] "(" [ list(argument) ] ")" ;
-primary    = literal | id | interpolation | "(" expr ")" | "(" expr "," list(expr) ")"
-           | "[" [ list(expr) ] "]" | "fn" params "->" type block
-           | ifValue
-           | "match" expr "{" list(arm) [ "," ] "}" ;
-ifValue    = "if" expr "{" expr "}" "else" ( "{" expr "}" | ifValue ) ;
-arm        = ( "case" pattern | "default" ) "=>" expr ;
-assign     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-~~~
+`try` requiere un `catch` o un `finally`. Los casos de `switch` usan valores y `match` puede enlazar los datos de una variante.
 
-El compilador también admite expresiones condicionales encadenadas. `try` exige un manejador o finalizador. Los casos de `switch` usan valores y los de `match` pueden enlazar datos. `VelaParserTests` cubre programas válidos y formas rechazadas.
+Pruebas de conformidad — `GrammarConformanceTests` compara las producciones publicadas con el compilador. `ParserRecoveryTests` comprueba los mensajes y su lugar.
 
 ## 3. Tipos, enlaces y llamadas {#types}
 
 - No se puede reasignar un enlace `let`. Un enlace `var` permite asignaciones de tipo compatible. El compilador debe evaluar las constantes, incluidas las que no se usan. Todo enlace debe estar visible en su punto de uso. Un miembro privado solo es accesible dentro del tipo que lo declara. Las declaraciones internas pertenecen al paquete y una declaración externa debe ser pública.
 - `Int` y `UInt` son enteros de 32 bits con y sin signo. `Long` tiene 64 bits con signo. `Float` y `Double` usan binary32 y binary64. `Decimal` usa el tipo decimal administrado. `Text` representa una cadena y `String` es un alias. `Void` es un tipo de retorno y `Unit` su forma antigua. `T?` representa `Option<T>`. Acceder al valor de un opcional vacío provoca un error.
-- El constructor de un registro sigue el orden de los campos declarados. Una clase declara los parámetros de construcción e inicializa cada campo. Una estructura se construye a partir de sus campos. Los métodos usan `self` para el receptor. Una implementación debe satisfacer sus interfaces. Las tuplas tienen de dos a ocho elementos. Los datos de variantes se asignan por posición y `_` descarta un valor. Un enum no debe contenerse recursivamente por valor.
+- El constructor de un registro sigue el orden de los campos declarados. Una clase declara los parámetros de construcción e inicializa cada campo. Una estructura se construye a partir de sus campos. Los métodos usan `self` para el receptor. Una implementación debe satisfacer sus interfaces. Las tuplas tienen de dos a ocho elementos. `registro with { campo: valor }` evalúa el registro y luego cada valor en el orden del código, y devuelve una copia con esos campos cambiados. `with` solo es una palabra clave cuando le siguen una llave, un nombre y dos puntos. Los datos de variantes se asignan por posición y `_` descarta un valor. Una variante con datos, usada sin argumentos, es la función que la construye. Un enum no debe contenerse recursivamente por valor.
 - Los parámetros obligatorios preceden a los opcionales y los argumentos posicionales preceden a los nombrados. Cada argumento se evalúa una vez. El valor predeterminado se evalúa en la llamada y puede usar parámetros anteriores. Los tipos concretos deben satisfacer sus restricciones, como `Numeric`, `Equatable`, `Comparable` o una interfaz del usuario. El código genérico solo admite operaciones permitidas por esas restricciones.
 
 Ejemplos de conformidad — `examples/generics.vela`, `examples/language-foundations.vela` y `ProjectTests`.
@@ -121,6 +68,8 @@ Un préstamo puede pasar como argumento posicional a una función síncrona de V
 
 Las importaciones explícitas se resuelven antes de los cuerpos de las funciones. El alias predeterminado es el segmento final. El punto de entrada `main` no recibe parámetros ni tipos genéricos. Usa `Int` para devolver un estado o `Void` para terminar con éxito. El modo de pruebas invoca funciones `@test` sin parámetros ni argumentos genéricos y con retorno `Void`. Pueden ser asíncronas. Los errores del compilador impiden generar artefactos.
 
+Un nombre de tipo o constante sin calificar designa la declaración de su propio módulo. Si no existe, designa una declaración accesible de un módulo importado y, después, una de un archivo sin módulo. Dos importaciones accesibles con el mismo nombre son un error (`VEL3050`). En `alias.Nombre`, el alias selecciona el módulo. Los nombres de los tipos integrados conservan su significado salvo en un módulo que declare un tipo con ese nombre. Un patrón de enum se refiere al tipo del valor comparado. Ejemplos de conformidad — `TypeNamespaceTests` y `examples/packages/orders`.
+
 La cabecera C generada define cada firma exportada. La biblioteca compartida usa Cdecl. El texto de entrada se presta como puntero UTF-8 y número de bytes. Los resultados en búfer de las ABI v2 y v3 contienen puntero, longitud, capacidad e identificador de asignador. La longitud no debe superar la capacidad. El cliente debe liberar cada resultado propio mediante la misma biblioteca exactamente una vez. Usa `vela_buffer_drop` para limpiar el descriptor. La ABI v3 incluye arreglos y opciones de escalares admitidos. Una sustitución debe conservar identidad del paquete, nombre de biblioteca, destino, protocolo, símbolos existentes, orden de parámetros y tipos de retorno. Consulta la [prueba ejecutable de compatibilidad](../overview/next#ffi).
 
 ## 7. Promoción numérica y operaciones tipadas {#conversions}
@@ -149,10 +98,48 @@ Los clientes deben compilarse con el encabezado del destino. En los perfiles de 
 
 En los búferes compuestos de ABI v3, los números se escriben en orden little-endian. Un arreglo comienza con un recuento de 32 bits con signo. Una opción comienza con un byte 0 o 1 y solo contiene valor si el byte es 1. Un texto lleva su longitud en bytes de 32 bits y el contenido UTF-8. El lector acepta hasta 1.000.000 de elementos y 16 MiB por texto. Debe rechazar longitudes inválidas, valores truncados y bytes sobrantes. El tipo del elemento viene de la firma.
 
-Para el perfil LLVM portable se expanden los registros en profundidad y en orden de declaración. La función externa recibe un puntero de salida válido, alineado y distinto por cada hoja del resultado. El cliente debe conservar el contexto del callback y serializar las invocaciones hasta liberar el enlace. Las funciones de enlace devuelven falso para operaciones inválidas y limpian el enlace antes de llamar al destructor opcional. No se permite desenrollar la pila a través de C ni conservar una copia activa del descriptor.
+Para el perfil LLVM portable se expanden los registros en profundidad y en orden de declaración. La función externa recibe un puntero de salida válido, alineado y distinto por cada hoja del resultado. Un callback que usa registros recibe sus hojas en el mismo orden y escribe cada hoja de un registro de resultado en un puntero de salida. Una hoja que no escribe vale cero. El encabezado generado las convierte en estructuras de C y al revés.
 
-## 10. Conformidad y límites {#conformance}
+El cliente debe conservar el contexto del callback hasta liberar el enlace. Las invocaciones de un enlace pueden solaparse o anidarse. La liberación falla mientras hay una invocación en curso. Las invocaciones ven todo lo que se escribió antes de enlazar, y tras una liberación correcta se ve todo lo que ellas escribieron. Las funciones de enlace devuelven falso para operaciones inválidas y limpian el enlace antes de llamar al destructor opcional. No se permite desenrollar la pila a través de C ni conservar una copia activa del descriptor.
+
+## 10. Hilos y memoria {#memory}
+
+Vela no tiene variables globales, y todos los hilos pueden leer las constantes. Dos tareas solo comparten memoria cuando ambas llegan a la misma variable capturada, campo, elemento o colección. Una lambda captura la variable, no su valor.
+
+Estas operaciones ordenan el trabajo de dos tareas. Todo lo que hizo la primera columna es visible para la segunda.
+
+| Antes | Después |
+| --- | --- |
+| Instrucciones antes de `task_group_spawn` | El trabajo |
+| El trabajo de un grupo | Instrucciones después de `await task_group_join_async`, también cuando informa de un fallo del trabajo |
+| Instrucciones antes de llamar a una función async | La función |
+| Una función async | Instrucciones después de su `await` |
+| Instrucciones antes de enviar un valor a un canal | Instrucciones después de recibir ese valor |
+| Instrucciones antes de `close` | Instrucciones después de que un receptor sabe que el canal está cerrado |
+| Instrucciones antes de `mutex_unlock` | Instrucciones después del siguiente `mutex_lock`, o de un `mutex_try_lock` que devuelve verdadero |
+| Instrucciones antes de `rwlock_write_unlock` | Instrucciones después del siguiente bloqueo de lectura o escritura |
+| Instrucciones antes de `rwlock_read_unlock` | Instrucciones después del siguiente bloqueo de escritura |
+| Instrucciones antes de `cancel` | Instrucciones después de que `is_cancelled` devuelve verdadero, o de que una operación informa de la cancelación |
+| La creación de un servicio singleton | Todos los usos del servicio |
+
+Las instrucciones de una tarea conservan su orden, también cuando continúa en otro hilo después de un `await`. Una espera que termina porque se canceló su propia `Cancellation` no ordena nada, porque el trabajo puede seguir en marcha.
+
+Dos accesos al mismo lugar son una **carrera de datos** cuando al menos uno escribe y ninguna de estas operaciones los ordena. Un programa no debe tener carreras de datos. Sin ellas, su resultado es el de algún orden de sus instrucciones. Con una:
+
+- Un programa que espera a que cambie una variable puede esperar para siempre.
+- La lectura de un `Bool`, `Int`, `UInt`, `Float` o `Text`, o de un registro, clase, función o colección, devuelve un valor que alguna tarea escribió. Los campos del registro están completos.
+- La lectura de un `Long`, `Double`, `Decimal`, tupla, struct, valor opcional, `Result` o variante de enum puede mezclar dos escrituras.
+- Una colección que una tarea cambia mientras otra la usa puede perder elementos o producir una excepción. Lo mismo ocurre con un archivo, una conexión o un formulario.
+- Un valor mezclado puede causar una excepción más tarde. El programa conserva todas sus comprobaciones, como la de un índice, y nunca lee memoria de otros objetos.
+
+`Channel`, `Mutex`, `RwLock`, `TaskGroup` y `Cancellation` aceptan llamadas de varios hilos. El hilo que toma un bloqueo de lectura o escritura debe liberarlo, así que no uses `await` mientras lo tienes. Cualquier tarea puede liberar un mutex.
+
+Las funciones del perfil portable no tienen variables compartidas. Varios hilos pueden llamar a la vez a una función exportada cuando cada uno pasa punteros de salida distintos. La sección 9 contiene las reglas de los callbacks.
+
+Ejemplos de conformidad — `examples/integration/memory-model.vela` repite estas reglas muchas veces. La CI lo ejecuta en Windows y Linux con procesadores x64, y en Linux y macOS con procesadores ARM64.
+
+## 11. Conformidad y límites {#conformance}
 
 `CompilerContractTests` comprueba préstamos y conversiones. `eng/tests/portable-control.mjs` verifica trampas, resultados y aritmética. `eng/tests/native-abi.ps1` comprueba tamaños, posiciones, huellas de clientes y ejecución antes y después de una actualización aditiva. La compatibilidad se evalúa por biblioteca, versión de ABI, sistema operativo y arquitectura. Hay evidencia local para Windows x64 y Linux x64. macOS requiere un resultado de CI. La matriz no autoriza intercambiar binarios entre plataformas.
 
-Siguen abiertos la gramática completa de construcciones contextuales y recuperación, un modelo general de memoria entre hilos y las garantías para otras combinaciones de plataformas y versiones. Consulta el [plan de trabajo](../overview/evolucion).
+Siguen abiertas las garantías para otras combinaciones de plataformas y versiones. Consulta el [plan de trabajo](../overview/evolucion).

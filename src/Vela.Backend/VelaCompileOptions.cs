@@ -19,7 +19,7 @@ public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool 
 
     public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
 
-    /// <summary>Optional per-session syntax cache for repeated package builds in watch mode.</summary>
+    /// <summary>Optional cache of parsed files and generated bodies for repeated builds of a package.</summary>
     public VelaSyntaxCache? SyntaxCache { get; init; }
 
     /// <summary>Gets the options used when none are supplied.</summary>

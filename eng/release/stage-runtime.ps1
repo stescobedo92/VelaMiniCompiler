@@ -55,6 +55,7 @@ function Copy-AdapterProject {
 
     $projectText = Get-Content -LiteralPath $projectPath -Raw
     $projectText = $projectText -replace '\.\.\\Vela\.Runtime\\Vela\.Runtime\.csproj', '..\runtime\Vela.Runtime.csproj'
+    $projectText = $projectText -replace '\.\.\\Vela\.App\.Runtime\\Vela\.App\.Runtime\.csproj', '..\app-runtime\Vela.App.Runtime.csproj'
     Set-Content -LiteralPath $projectPath -Value $projectText -NoNewline
 }
 
@@ -97,5 +98,6 @@ Copy-AdapterProject -Source $postgresRuntimeSource -Destination $postgresRuntime
 
 Copy-AdapterProject -Source (Join-Path $repositoryRoot 'src\Vela.DuckDb.Runtime') -Destination (Join-Path $publishPath 'duckdb-runtime') -ProjectFileName 'Vela.DuckDb.Runtime.csproj'
 Copy-AdapterProject -Source (Join-Path $repositoryRoot 'src\Vela.Yaml.Runtime') -Destination (Join-Path $publishPath 'yaml-runtime') -ProjectFileName 'Vela.Yaml.Runtime.csproj'
+Copy-AdapterProject -Source (Join-Path $repositoryRoot 'src\Vela.App.Runtime') -Destination (Join-Path $publishPath 'app-runtime') -ProjectFileName 'Vela.App.Runtime.csproj'
 
 Write-Output $runtimeDestination

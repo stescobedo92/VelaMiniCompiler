@@ -5,7 +5,7 @@ description: "Pasa argumentos, carga configuración, registra eventos, consume u
 
 # De una CLI a un paquete probado
 
-Conserva la [estructura del repositorio 0.7.0](./#setup). Los manifiestos usan rutas relativas a `packages/`. Si copias solo `main.vela` faltarán las dependencias.
+Conserva la [estructura del repositorio 0.8.0](./#setup). Los manifiestos usan rutas relativas a `packages/`. Si copias solo `main.vela` faltarán las dependencias.
 
 ## Leer argumentos y registrar una petición {#cli}
 
@@ -104,6 +104,6 @@ vela bench examples/integration/arithmetic.vela
 vela profile examples/integration/arithmetic.vela
 ~~~
 
-Debes ver dos miembros del workspace, dos pruebas de inventario y tres de la API. La cobertura del inventario mide las sentencias ejecutadas. El rendimiento y el perfil varían según el equipo. Ejecuta `vela test examples/packages/stock --watch` en una terminal dedicada y detenlo con Ctrl+C.
+Todos los miembros del workspace deben terminar sin fallos, con dos pruebas de inventario y tres de la API. La cobertura del inventario mide las sentencias ejecutadas. El rendimiento y el perfil varían según el equipo. Ejecuta `vela test examples/packages/stock --watch` en una terminal dedicada y detenlo con Ctrl+C.
 
 Para probar el editor, abre el inventario en un cliente LSP configurado con `vela-lsp --stdio`. Navega desde `stock.reserve` hasta su definición y previsualiza un cambio de nombre entre archivos. Continúa con [puntos de interrupción e inspección](./debug-session), [filtros de pruebas](../guides/testing) y la [referencia de la CLI](../reference/cli).

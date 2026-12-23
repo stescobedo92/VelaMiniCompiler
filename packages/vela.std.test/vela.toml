@@ -2,3 +2,8 @@
 name = "vela.std.test"
 version = "0.1.0"
 kind = "source-library"
+summary = "Comparisons and generated values for tests."
+authors = "Vela"
+tags = "testing, property-based"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

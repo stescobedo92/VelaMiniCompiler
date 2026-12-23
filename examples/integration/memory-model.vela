@@ -1,0 +1,154 @@
+// Each test repeats one rule of "Threads and memory" in the language contracts, so that a broken rule has time to show.
+include vela.concurrent as concurrent;
+
+record Point { x: Int; y: Int; }
+
+class Pair() {
+    var x: Int = 0;
+    var y: Int = 0;
+}
+
+async fn join(group: TaskGroup) -> Void {
+    await concurrent.task_group_join_async(group, concurrent.create());
+}
+
+// What a task wrote before it started another one is visible there, and the join makes the answer visible.
+@test
+async fn a_join_shows_what_the_work_wrote() -> Void {
+    let rounds = 5000;
+    var wrong = 0;
+    for round in 1..=rounds {
+        let pair = Pair();
+        pair.x = round;
+        let group = concurrent.task_group_create(concurrent.create());
+        concurrent.task_group_spawn(group, fn() -> Void { pair.y = pair.x + 1; });
+        await join(group);
+        if pair.y != round + 1 { wrong += 1; }
+    }
+    assert wrong == 0;
+}
+
+// The receiver of an object sees what the sender wrote in it.
+@test
+async fn a_receiver_sees_what_the_sender_wrote() -> Void {
+    let rounds = 100000;
+    let values = Channel<Pair>(4);
+    let cancellation = concurrent.create();
+    let group = concurrent.task_group_create(cancellation);
+    concurrent.task_group_spawn(group, fn() -> Void {
+        var round = 1;
+        while round <= rounds {
+            let pair = Pair();
+            pair.x = round;
+            pair.y = round;
+            while !values.try_send(pair) {}
+            round += 1;
+        }
+        values.close();
+    });
+    var wrong = 0;
+    var expected = 1;
+    var next = await values.next_async(cancellation);
+    while next.has_value {
+        if next.value.x != expected || next.value.y != expected { wrong += 1; }
+        expected += 1;
+        next = await values.next_async(cancellation);
+    }
+    await join(group);
+    assert wrong == 0;
+    assert expected == rounds + 1;
+}
+
+@test
+async fn a_mutex_orders_the_writes() -> Void {
+    let rounds = 50000;
+    let pair = Pair();
+    let lock = concurrent.mutex_create();
+    let group = concurrent.task_group_create(concurrent.create());
+    for _worker in 0..4 {
+        concurrent.task_group_spawn(group, fn() -> Void {
+            for _round in 0..rounds {
+                concurrent.mutex_lock(lock);
+                pair.x += 1;
+                concurrent.mutex_unlock(lock);
+            }
+        });
+    }
+    await join(group);
+    assert pair.x == 4 * rounds;
+}
+
+// A reader never sees half of what a writer did.
+@test
+async fn a_reader_never_sees_half_of_a_write() -> Void {
+    let rounds = 50000;
+    let pair = Pair();
+    let wrong = Pair();
+    let lock = concurrent.rwlock_create();
+    let count = concurrent.mutex_create();
+    let group = concurrent.task_group_create(concurrent.create());
+    concurrent.task_group_spawn(group, fn() -> Void {
+        for round in 0..rounds {
+            concurrent.rwlock_write_lock(lock);
+            pair.x = round;
+            pair.y = round;
+            concurrent.rwlock_write_unlock(lock);
+        }
+    });
+    for _reader in 0..2 {
+        concurrent.task_group_spawn(group, fn() -> Void {
+            for _round in 0..rounds {
+                concurrent.rwlock_read_lock(lock);
+                let same = pair.x == pair.y;
+                concurrent.rwlock_read_unlock(lock);
+                if !same {
+                    concurrent.mutex_lock(count);
+                    wrong.x += 1;
+                    concurrent.mutex_unlock(count);
+                }
+            }
+        });
+    }
+    await join(group);
+    assert wrong.x == 0;
+}
+
+@test
+async fn a_cancellation_shows_earlier_writes() -> Void {
+    let rounds = 5000;
+    var wrong = 0;
+    for round in 1..=rounds {
+        let pair = Pair();
+        let signal = concurrent.create();
+        let group = concurrent.task_group_create(concurrent.create());
+        concurrent.task_group_spawn(group, fn() -> Void {
+            while !concurrent.is_cancelled(signal) {}
+            pair.y = pair.x;
+        });
+        pair.x = round;
+        concurrent.cancel(signal);
+        await join(group);
+        if pair.y != round { wrong += 1; }
+    }
+    assert wrong == 0;
+}
+
+// This function has a data race on purpose: a record that another task publishes is always complete.
+@test
+async fn a_racing_record_is_complete() -> Void {
+    let rounds = 1000000;
+    var latest = Point(0, 0);
+    let wrong = Pair();
+    let group = concurrent.task_group_create(concurrent.create());
+    concurrent.task_group_spawn(group, fn() -> Void {
+        for round in 1..=rounds { latest = Point(round, round); }
+    });
+    concurrent.task_group_spawn(group, fn() -> Void {
+        for _round in 0..rounds {
+            let point = latest;
+            if point.x != point.y || point.x < 0 || point.x > rounds { wrong.x += 1; }
+        }
+    });
+    await join(group);
+    assert wrong.x == 0;
+}

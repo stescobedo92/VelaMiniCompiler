@@ -10,6 +10,12 @@ internal sealed partial class CSharpEmitter
 {
     private readonly SortedSet<string> _jsonRecords = new(StringComparer.Ordinal);
 
+    private void AddJsonContract(string type)
+    {
+        _jsonRecords.Add(type);
+        _sharedUses++;
+    }
+
     private ExpressionResult EmitRecordJson(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
     {
         var read = operation.Text == "deserialize";
@@ -21,7 +27,7 @@ internal sealed partial class CSharpEmitter
 
         var type = read ? ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span) : arguments[0].Type;
         var contract = JsonContract(type, call.Span);
-        _jsonRecords.Add(CSharpType(type));
+        AddJsonContract(CSharpType(type));
         if (!read)
         {
             return EmitCoreFunction(call, operation, arguments, VelaType.Text, [type],
@@ -129,7 +135,7 @@ internal sealed partial class CSharpEmitter
             {
                 if (field.Visibility?.Text is "private" or "internal")
                 {
-                    Report("VEL3045", span, $"A public data contract cannot expose '{current.Name}.{field.Identifier.Text}'.");
+                    Report("VEL3045", span, $"A public data contract cannot expose '{current.DisplayName}.{field.Identifier.Text}'.");
                 }
 
                 var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span);
@@ -158,7 +164,7 @@ internal sealed partial class CSharpEmitter
             visiting.Remove(current.Name);
             var result = new JsonObject
             {
-                ["title"] = current.Name, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false
+                ["title"] = current.DisplayName, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false
             };
             if (required.Count != 0)
             {

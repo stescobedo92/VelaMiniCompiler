@@ -180,17 +180,38 @@ internal sealed class LlvmWriter(StringBuilder ir, bool bound = false)
             case "range-valid":
                 Line($"{id} = xor i1 {Name(items[0])}.overflow, true");
                 return;
-            case "invoke":
+            case "invoke" or "invoke-record":
                 var pointer = Name(items[0]);
-                var parameters = string.Join(", ", items.Skip(1).Select(a => $"{Input(a.Type)} {Name(a)}"));
+                var parameters = items.Skip(1).Select(a => $"{Input(a.Type)} {Name(a)}");
                 if (bound)
                 {
-                    parameters = parameters.Length == 0 ? "ptr %context" : "ptr %context, " + parameters;
+                    parameters = parameters.Prepend("ptr %context");
                 }
 
                 Line($"{id}.null = icmp eq ptr {pointer}, null");
                 Guard(id + ".null");
-                Line($"{id} = call {Output(op.Result.Type)} {pointer}({parameters})");
+                if (op.Operation == "invoke")
+                {
+                    Line($"{id} = call {Output(op.Result.Type)} {pointer}({string.Join(", ", parameters)})");
+                    return;
+                }
+
+                // A field that the callback does not write is zero, never what the stack had.
+                var outputs = op.Layout!.Fields.Select((field, i) => (Type: field.Type == Scalar.Bool ? "i8" : Type(field.Type), Slot: op.Slot + i)).ToArray();
+                foreach (var slot in outputs)
+                {
+                    Line($"store {slot.Type} zeroinitializer, ptr %slot{slot.Slot}");
+                }
+
+                Line($"call void {pointer}({string.Join(", ", parameters.Concat(outputs.Select(slot => $"ptr %slot{slot.Slot}")))})");
+                return;
+            case "output" when op.Result.Type == Scalar.Bool:
+                // C keeps a bool in a byte.
+                Line($"{id}.byte = load i8, ptr %slot{op.Slot}");
+                Line($"{id} = icmp ne i8 {id}.byte, 0");
+                return;
+            case "output":
+                Line($"{id} = load {output}, ptr %slot{op.Slot}");
                 return;
             case "record-call":
                 var inputs = string.Join(", ", items.Select(a => $"{Input(a.Type)} {Name(a)}"));

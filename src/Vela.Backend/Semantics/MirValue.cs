@@ -8,7 +8,7 @@ internal enum MirTransfer { Own, Move, Borrow, BorrowMut }
 internal enum MirOpcode
 {
     Literal, Read, Member, Index, Unary, Await, Binary, AndThen, OrElse, Store,
-    Group, Tuple, Call, List, Closure, Range, Interpolate, Match, Select
+    Group, Tuple, Call, List, Closure, Range, Interpolate, Match, Select, With
 }
 
 /// <summary>
@@ -61,6 +61,7 @@ internal sealed class MirValue
             n.IsInclusive ? "..=" : ".."),
         InterpolatedStringExpressionSyntax n => new(n, MirOpcode.Interpolate, [.. n.Holes]),
         MatchExpressionSyntax n => new(n, MirOpcode.Match, [n.Subject, .. n.Arms.Select(a => a.Value)]),
+        WithExpressionSyntax n => new(n, MirOpcode.With, [n.Receiver, .. n.Fields.Select(static field => field.Expression)]),
         IfExpressionSyntax n => new(n, MirOpcode.Select, [n.Condition, n.WhenTrue, n.WhenFalse]),
         _ => throw new InvalidOperationException($"No MIR instruction for {expression.GetType().Name}.")
     };

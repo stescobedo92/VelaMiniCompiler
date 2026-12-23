@@ -1,6 +1,73 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-23
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-8-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-8-0) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)
+
+Use an installer or a portable archive for the compiler, language server and runtime projects. After installing, run `vela --version` and `vela doctor`. Entries marked **Breaking** or **Changed**, and **Upgrading** at the end, explain what an existing project may need.
+
+- **Security, packages:** a dependency can no longer replace a module of the compiler. A package named, for example, `vela.core.crypto` took the place of the module with that name, also when it came through another package.
+- `vela run`, `vela build` and `vela test` find every runtime project when the build cache is behind a link, such as `/tmp` or `/var` on macOS. Desktop programs failed there with `MSB3202`.
+- `vela run` and `vela build` finish when `dotnet test` starts them. On Linux they could wait for 15 minutes after the program ended.
+- Types and constants belong to their module, so two modules can declare the same name. Write `alias.Type`, `alias.CONSTANT` or `alias.Enum.Variant` to choose one. An unqualified name exported by two imports reports `VEL3050`. Go to definition and rename in the language server tell them apart. See the [orders example](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/orders).
+- A type can reuse the name of a built-in type, such as `Date`, inside its own module. It previously failed while building the generated C#.
+- The compiler reuses the generated code of functions and methods whose own text and dependencies did not change. Editing a type, a constant or an import no longer discards everything else. Packages with at least 128 K characters of source store this code between commands, and `vela clean` removes it. `vela check` on 10,001 functions went from 729 ms to 255 ms, or 481 ms without a stored cache.
+- Generated C# names the source file once per declaration. The same 10,001 functions produce 10.5 million characters instead of 16.9 million.
+- **Security:** on Linux and macOS the build cache moved from the shared `/tmp/vela` to `~/.vela/build`, with access for the current user only. Another account on the same computer could previously prepare files that `vela run` or `vela build` would reuse. Windows already used a directory of the user. Generated projects also ignore `Directory.Build.props` and similar files in parent directories. Set `VELA_BUILD_DIR` in a container without a writable home. You can delete `/tmp/vela`.
+- **GraphQL:** `vela.core.graphql` builds the schema from Vela records, enums and optional types. Add `gql.query<Args, R>`, `gql.mutation`, `gql.field`, `gql.batch` and `gql.subscription`. Clients can use variables, fragments, aliases, `@include`, `@skip` and introspection. Subscriptions use server-sent events. Problems in a schema report `VEL3051`. See the [books example](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/books-graphql) and the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/graphql.html).
+- **Breaking, GraphQL over HTTP:** the endpoint accepts `POST` only with the type `application/json`. Another type returns 415, and a body that is not JSON returns 400. The message of an exception in a resolver no longer reaches the client, so record it with `gql.on_error`. A schema needs at least one query.
+- **gRPC:** `vela.core.grpc` derives Protobuf messages from Vela records and enums. Add methods with `grpc.unary<Req, Res>`, `grpc.server_stream`, `grpc.client_stream` and `grpc.duplex`, and call them with `grpc.connect`, `grpc.call_async`, `grpc.read` and `grpc.open`. `grpc.before` authenticates calls, `grpc.use_tls` encrypts them, `grpc.health` adds the standard health service, and `grpc.proto` prints the contract for other languages. `@number(n)` fixes the number of a field. Problems in a message report `VEL3052`. In a local test the server answered as many calls per second as one that uses the classes of the official C# generator. See the [inventory example](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/inventory-grpc) and the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/grpc.html).
+- **gRPC, changed:** the message of an exception in a `grpc.map` handler no longer reaches the client, so record it with `grpc.on_error`.
+- **gRPC, limits:** a stream holds fewer messages when they are large, and the server closes the connection of a client that does not answer for 50 seconds. A header, a trailer or a reply that is not valid ends only its own call. The numeric keys of a map in a message are hashed with a secret, so a client cannot choose keys that make it slow.
+- **Core functions:** the arguments of a core function can start with `await`, as in `grpc.start(await create())`. It failed to compile when the value was the first argument.
+- **Recursive generic types:** the compiler reports a gRPC message (`VEL3052`) or a GraphQL type (`VEL3051`) that contains itself with a larger type each time. It stopped with a stack overflow.
+- **Security, HTTP:** `request.path` has the spelling of the registered route. A filter that compared it with `/admin` previously missed `/ADMIN` and `/admin/`, and the route answered.
+- **HTTP:** `@policy(can_read)` runs methods of the controller that decide with the request, and `@anonymous` answers without a token. `http.use_jwt_keys` reads several signing keys again while the server runs, and `http.issue_token` gives tokens with roles and claims. Read them with `http.claim` and `http.has_role`. `req.cancellation` stops when the client leaves. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html) and the [example](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/invoices-api).
+- **HTTP, faster:** a server with JWT reserves about 2.5 KB for each request instead of 22 KB, because it reads the body into shared buffers.
+- `channel.next_async(cancellation)` waits for the next value of a channel, and returns nothing when the channel is closed and empty.
+- **C and C++:** a callback of a portable library can receive and return records. Several threads can call one binding, a callback can call it again, and a release waits for its turn by returning false. The generated header uses atomic operations of Clang, GCC and MSVC. See the [example](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/examples/integration/callbacks.vela).
+- `record with { field: value }` copies a record and changes the named fields. A variant with data, such as `Event.Moved`, is the function that creates it. Lists have `copy()`, `insert(index, value)` and `remove_at(index)`. See the [example](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/examples/record-updates.vela).
+- The name of a function is a typed value, so `gql.query<Order>(schema, "order", find)` and `let f: Fn<(Int), Int> = double;` compile. A name of another type reports `VEL3002`.
+- Fixed programs that passed `vela check` and then failed to build: a function that returns a tuple, a class parameter named like a C# keyword such as `lock`, a public record with a field of a type that is not public, `await` inside an interpolated text, and a type such as `HttpServer` without its `include`, which now reports `VEL3001`.
+- **Applications:** `vela.core.app` builds one application for the web, Android and the desktop from a state, actions and a screen written in Vela. It includes storage on the device, requests to servers, an installable website that works offline, native Android controls and tests without a screen. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/apps.html), the [notes example](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/examples/apps/notes.vela) and the [tasks example](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/tasks-app).
+- **Changed:** `vela new app` creates a project with `vela.core.app`. The portable application of 0.7.0 still builds, and its example is in `examples/platforms/stock.vela`.
+- Android test builds keep their signing key in the build cache, so `adb install -r` updates an installed application. The key was previously discarded after each build.
+- A type can have the name of a .NET type that the generated code uses, such as `Task` or `Action`. A name declared in a block can be declared again after it. Both previously failed while building the generated C#.
+- **YAML:** `yaml.deserialize_all<T>` reads a text with several documents. The reader accepts aliases, the merge key `<<` and the standard tags, with a limit for what aliases can add. Texts with aliases or tags were previously rejected. See the [example](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/examples/integration/deployments.vela).
+- Some texts that are not YAML, such as `a: {b: - z}`, ended the program. They now return nothing, like the others.
+- **Security, applications:** a link on the desktop opens only `https`, `http`, `mailto` and `tel`, the desktop does not read images with too many pixels, and the logs show addresses without users or queries.
+- A failed publish shows the error of the .NET SDK. The message was previously empty in some cases.
+- `NO_COLOR` and `--color never` also remove the formatting on a build server such as GitHub Actions. Redirected output there is now plain text.
+- `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
+- **Grammar:** the [grammar page](https://stescobedo92.github.io/VelaMiniCompiler/language/grammar.html) lists every token, production and contextual word, and how the parser continues after an error. Tests compare it with the compiler.
+- **Line breaks:** an expression can continue on the next line without parentheses, and a call accepts any type argument, such as `Vector<(Int, Text)>()`. A trailing comma is valid in every list between brackets. See the [example](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/examples/line-breaks.vela).
+- **Changed:** an empty list of generic parameters, `<>`, is an error.
+- **Errors:** one syntax error gives one message, at the place where something is missing. A missing `}` names the line of its `{`. A message shows at most 160 characters of a long line.
+- The compiler stopped with a stack overflow when a program had many nested levels. The limit is now 500, and more levels report `P019`.
+- A local function value hides a function with the same name when you call it, as it already did when you read it.
+- **Memory model:** the [language contracts](https://stescobedo92.github.io/VelaMiniCompiler/language/specification.html) define which operations order two tasks and what a data race can do. See the [example](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/examples/shared-state.vela).
+- **Lists, faster:** an empty list takes 32 bytes instead of 56, and reading or writing an element takes about 20% less time.
+
+### Package registry
+
+- `vela-registry` is now a complete gallery server: accounts with two-factor authentication, API keys with scopes, patterns and expiry, package owners, reserved prefixes, search, download counts, unlisting and deprecation. It signs the TUF targets in the same transaction that publishes a version and renews them before they expire. The root key stays offline.
+- `vela-registry export-static` writes a signed read-only feed for a static host such as GitHub Pages. `src/Vela.Registry.Server/Dockerfile` builds a non-root image that runs with a read-only file system.
+- `vela package trust` pins a registry by the fingerprint of its root, and `vela package source` sets your default registry. `vela package restore` in a project restores every dependency at the versions in `vela.lock`.
+- `vela package add` and `restore` include the dependencies of packages, select one version of each and explain conflicts. `add` and `update` leave `vela.toml` unchanged when they fail. `restore` and `outdated` honour prereleases and unlisted versions.
+- `vela package pack` includes the readme, the icon and gallery metadata, and checks the archive with the rules of the registry.
+- `vela.lock` records the SHA-256 of each registry archive. Restores and builds refuse another archive for a locked version, also when the registry signed it. Older locks stay valid and gain the hashes the next time they are written. `vela package restore --locked` fails instead of changing the lock.
+- Each account has limits for versions, new packages and bytes per day and for its total size, and the registry has limits for its total size and for the signed list. `vela-registry set-limits` changes those of one account.
+- `vela-registry remove-version`, `remove-package` and `disable-account` remove malicious packages. They show what they would do until you add `--yes`, and `audit` lists what was done. A removed version number cannot be published again.
+- Publishing signs the list of versions outside the database lock, so it no longer delays other writes when the registry is large.
+- `reset-password` and password changes delete the API keys of the account, and creating a key needs the password again ten minutes after signing in. Wrong passwords count per account and network, so somebody who guesses does not lock the owner out. Removing an owner withdraws the invitations that they sent.
+- One account or address can no longer hold every upload place, slow uploads are closed, and archives with an ambiguous ZIP directory are refused.
+- See [publish and consume packages](https://stescobedo92.github.io/VelaMiniCompiler/guides/publish-packages.html) and [run your own registry](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html).
+
+**Upgrading**
+
+- There is no default registry. Pass `--source`, set `VELA_REGISTRY_SOURCE` or run `vela package source` once. Earlier versions used `packages.vela.dev`, which does not exist.
+- The registry server has a new configuration and new routes below `/v3` and `/api`. `RegistryRoot`, `Registry:ApiKey` and `POST /packages/{name}/{version}` are gone. `vela-registry import` publishes existing `.vpkg` and `.vlpkg` archives.
+- Published names are lower case. A dependency graph that needs two incompatible versions of a package is now an error.
 
 ## 0.7.0 — 2026-12-22
 

@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Vela
   text: Native-first language and compiler.
-  tagline: Build a CLI, a REST API, a desktop tool or a browser app. Try the complete projects with Vela 0.7.0.
+  tagline: Build a CLI, a REST API, a desktop tool or a browser app. Try the complete projects with Vela 0.8.0.
   actions:
     - theme: brand
       text: Explore examples
@@ -31,7 +31,7 @@ features:
     details: GUI, HTTP with Swagger/OpenAPI, dependency injection, GraphQL, gRPC, SQLite, PostgreSQL, DuckDB, YAML, JSON, processes and more load only when you include them, keeping small programs small.
   - icon: 📦
     title: Packages with signed registries
-    details: Local path packages, .vlpkg source registries with TUF verification, search/add/update from the CLI, and a deterministic vela.lock.
+    details: Publish libraries to your own registry, restore them with TUF verification, and lock exact versions in vela.lock.
   - icon: 🐞
     title: Language server and debugger
     details: vela-lsp for navigation, completion, rename and hints; vela-dap for breakpoints, stepping, variable inspection and read-only evaluation.
@@ -90,5 +90,5 @@ publishing a package, composed GUI workspaces, calling Vela from C, and a full
 debug session.
 
 ::: info
-Explore [Vela 0.7.0 in practice](/overview/next) and try the [application and firmware targets](/overview/platforms).
+See [what is new in Vela 0.8.0](/release/changelog#v0-8-0) and try the [application and firmware targets](/overview/platforms).
 :::

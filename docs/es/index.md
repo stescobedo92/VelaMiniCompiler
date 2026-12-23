@@ -3,7 +3,7 @@ layout: home
 hero:
   name: Vela
   text: Lenguaje y compilador nativo
-  tagline: Crea una CLI, una API REST, una herramienta de escritorio o una aplicación web. Prueba los proyectos completos con Vela 0.7.0.
+  tagline: Crea una CLI, una API REST, una herramienta de escritorio o una aplicación web. Prueba los proyectos completos con Vela 0.8.0.
   actions:
     - theme: brand
       text: Explorar ejemplos
@@ -29,7 +29,7 @@ features:
     details: Importa los adaptadores que necesitas para interfaces gráficas, HTTP, Swagger, inyección de dependencias, GraphQL, gRPC, SQLite, PostgreSQL, DuckDB, YAML y JSON.
   - icon: 📦
     title: Paquetes y registros firmados
-    details: Admite rutas locales, registros de código fuente .vlpkg con verificación TUF, gestión desde la CLI y un archivo vela.lock determinista.
+    details: Publica bibliotecas en tu propio registro, restáuralas con verificación TUF y fija las versiones exactas en vela.lock.
   - icon: 🐞
     title: Servidor de lenguaje y depurador
     details: Navega y renombra símbolos con vela-lsp. Usa vela-dap para puntos de interrupción, ejecución paso a paso, inspección de variables y evaluación de solo lectura.
@@ -78,5 +78,5 @@ vela run .
 Los [tutoriales](/es/examples/) van desde un saludo hasta colecciones avanzadas, SQLite, rutas REST con Swagger, inyección de dependencias, procesos concurrentes, publicación de paquetes, ventanas, llamadas desde C y depuración.
 
 ::: info Estado del proyecto
-Explora [Vela 0.7.0 en la práctica](/es/overview/next) y prueba los [destinos de aplicaciones y firmware](/es/overview/platforms).
+Consulta las [novedades de Vela 0.8.0](/es/release/changelog#v0-8-0) y prueba los [destinos de aplicaciones y firmware](/es/overview/platforms).
 :::

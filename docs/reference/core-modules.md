@@ -5,7 +5,7 @@ description: Opt-in vela.core.* surfaces and the runtime adapter each import pul
 
 # Core modules
 
-Choose an import and follow its link to a complete program. The command examples assume [Vela 0.7.0](../examples/#setup).
+Choose an import and follow its link to a complete program. The [package gallery](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) lists the functions of each module. The command examples assume [Vela 0.8.0](../examples/#setup).
 
 | Import | Runnable example |
 | --- | --- |
@@ -21,15 +21,16 @@ Choose an import and follow its link to a complete program. The command examples
 | `vela.core.nuget` | [Call a static .NET method with a pinned dependency](../examples/native-targets#managed) |
 | `vela.core.tcp` | [Send and receive a local echo](../examples/network-services#tcp) |
 | `vela.core.http` | [Test REST routes, Swagger, controllers and middleware](../examples/http-pipeline) |
-| `vela.core.graphql`, `vela.core.grpc` | [Execute a query and call a unary RPC](../examples/network-services#rpc) |
+| `vela.core.graphql`, `vela.core.grpc` | [Execute a query and call a typed method](../examples/network-services#rpc) |
 | `vela.core.di` | [Compare singleton, scoped, transient and keyed services](../examples/network-services#di) |
 | `vela.core.sqlite` | [Detect schema drift before writing](../examples/sql-engines#sqlite) |
 | `vela.core.duckdb` | [Analyze a batch in memory](../examples/sql-engines#duckdb) |
 | `vela.core.postgres` | [Commit, roll back and replay a migration](../examples/sql-engines#postgres) |
+| `vela.core.app` | [Write one application for the web, Android and the desktop](../guides/apps) |
 | `vela.core.gui` | [Compose desktop windows, tabs and event handlers](../examples/desktop) |
 | `vela.concurrent` | [Coordinate tasks with a channel, cancellation and a mutex](../examples/concurrent-pipeline) |
 
-The installer includes seven adapter projects beside the base runtime. GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.
+The installer includes eight adapter projects beside the base runtime. Applications, GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.
 
 ## HTTP and Swagger essentials
 

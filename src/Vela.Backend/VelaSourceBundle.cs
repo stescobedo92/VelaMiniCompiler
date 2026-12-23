@@ -39,6 +39,9 @@ public sealed class VelaSourceBundle
     /// <summary>Gets the internal concatenated source consumed by the parser and emitter.</summary>
     public SourceText CombinedSource { get; }
 
+    /// <summary>Gets the path of each document as the emitter sees it.</summary>
+    internal IEnumerable<string> FilePaths => _segments.Select(static segment => segment.Source.FilePath).Distinct(StringComparer.Ordinal);
+
     /// <summary>Gets the package names that are linked directly as Vela source.</summary>
     public IReadOnlySet<string> SourcePackages { get; }
 
@@ -78,29 +81,45 @@ public sealed class VelaSourceBundle
 
     internal ParseResult Parse(VelaSyntaxCache? cache)
     {
-        var members = new List<StatementSyntax>();
-        var diagnostics = new List<Diagnostic>();
-        var tokens = new List<SyntaxToken>();
-        var lexDiagnostics = new List<Diagnostic>();
-        var trivia = new List<SyntaxTrivia>();
+        var results = new ParseResult[_segments.Count];
         var next = cache is null ? null : new VelaSyntaxCache();
-        foreach (var segment in _segments)
+        var (memberCount, tokenCount, triviaCount) = (0, 1, 0);
+        for (var index = 0; index < results.Length; index++)
         {
+            var segment = _segments[index];
             var result = cache?.Find(segment.Source, segment.Start, segment.PackageName)
                 ?? VelaParser.ParseDocument(CombinedSource, segment.Source, segment.Start);
             next?.Remember(segment.Source, segment.Start, segment.PackageName, result);
+            results[index] = result;
+            memberCount += result.Root.Members.Count;
+            tokenCount += result.Lex!.Tokens.Count - 1;
+            triviaCount += result.Lex.Trivia.Count;
+        }
+
+        // Large programs have millions of tokens, so these lists are created at their final size.
+        var members = new List<StatementSyntax>(memberCount);
+        var diagnostics = new List<Diagnostic>();
+        var tokens = new List<SyntaxToken>(tokenCount);
+        var lexDiagnostics = new List<Diagnostic>();
+        var trivia = new List<SyntaxTrivia>(triviaCount);
+        foreach (var result in results)
+        {
+            var lex = result.Lex!;
             members.AddRange(result.Root.Members);
             diagnostics.AddRange(result.Diagnostics);
-            var lex = result.Lex!;
-            tokens.AddRange(lex.Tokens.Take(lex.Tokens.Count - 1));
+            for (var index = 0; index < lex.Tokens.Count - 1; index++)
+            {
+                tokens.Add(lex.Tokens[index]);
+            }
+
             lexDiagnostics.AddRange(lex.Diagnostics);
             trivia.AddRange(lex.Trivia);
         }
 
-        cache?.Replace(next!);
+        cache?.ReplaceSyntax(next!);
         var end = new SyntaxToken(TokenKind.EndOfFile, new TextSpan(CombinedSource.Length, 0), string.Empty);
         tokens.Add(end);
-        return new ParseResult(new CompilationUnitSyntax(members, end), diagnostics, new LexResult(tokens, lexDiagnostics, trivia));
+        return new ParseResult(new CompilationUnitSyntax(members, end) { Depth = results.Max(static result => result.Root.Depth) }, diagnostics, new LexResult(tokens, lexDiagnostics, trivia));
     }
 
     /// <summary>Gets the offset where the first document owned by the root package starts.</summary>

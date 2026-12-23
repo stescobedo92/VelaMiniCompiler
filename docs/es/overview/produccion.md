@@ -16,7 +16,7 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 | --- | --- | --- |
 | Suite de la solución | 1 231 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
 | Ejemplos | Diez pruebas de integración y cinco del workspace. PostgreSQL se prueba aparte. | [Reproducir los ejemplos](./development) con el compilador de la misma revisión. |
-| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y siete adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
+| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y ocho adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
 | Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
 | Inventario | Dos pruebas, incluida la reserva del último artículo y el rechazo de cantidades inválidas. Publicación Native AOT en Windows x64 y ejecución con salida `7`. | Un ejecutable de consola de este ejemplo. |
 | API de tareas | Tres pruebas con JSON, transacciones SQLite, servidor HTTP, lectura de OpenAPI y ciclo CRUD. Ejecución del binario publicado y comprobación de la respuesta real con sangría en Swagger UI desde el navegador | Loopback y datos de prueba. Sin prueba de carga sostenida, alta disponibilidad ni acceso público. |
@@ -25,6 +25,7 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 | Editor | Definiciones, referencias y renombrado entre archivos con cambios sin guardar | Los símbolos homónimos de otros módulos conservan su nombre en la prueba. |
 | Autorización | Controlador compilado en Vela con JWT. Sin token devolvió 401, con rol de lectura 403 y con rol de administración 200. | Emisor y claves temporales en la máquina de prueba. |
 | PostgreSQL | [Prueba de integración en PostgreSQL 17.12](./support#transactions) con tablas temporales, parámetros tipados, varias filas, reversión, confirmación y migraciones inversas | Una conexión local. Quedan por comprobar el pool, la conmutación por error y las cargas concurrentes. |
+| [Vela 0.8.0](../release/changelog#v0-8-0) | [Una aplicación para la web, Android y el escritorio](../guides/apps), [GraphQL](../guides/graphql) y [gRPC](../guides/grpc) con tipos, [políticas de acceso](../guides/protect-api) y un [registro de paquetes firmado](../guides/publish-packages) | Quedan sin comprobar el escritorio de macOS con una ventana real, un teléfono físico e iOS. |
 | [Vela 0.7.0](./next) | [Aplicaciones y firmware](./platforms), comprobación de ABI, YAML tipado y detección de cambios de esquema | La ejecución en ARM64 de Android y la temporización de hardware siguen pendientes. |
 | [Vela 0.6.0](./release-06) | YAML nativo, SQL verificado, C17, C++17, Chrome, Node y WASI Preview 1 | Seis tipos escalares y entradas de registros planos en la ruta portable. |
 
@@ -72,7 +73,7 @@ El proyecto genera `coverage/coverage.json`. Para verificar los paquetes de inst
 | `framework-dependent` | Carpeta publicada y runtime compatible en el destino | API del ejemplo, GUI y otros proyectos con adaptadores |
 | `single-file` | Ejecutable autocontenido y archivos externos de la aplicación | Si necesitas agrupar el runtime en un archivo. Conserva aparte migraciones, configuración y datos. |
 
-En Vela 0.6.0 algunos adaptadores usan el runtime compartido aunque solicites AOT. En Vela 0.7.0, `--mode native-aot` debe producir un binario nativo o fallar. Para desplegarlo, prueba el binario en el sistema de destino, incluye todas las dependencias nativas y valida la interfaz con una ventana real. Consulta [las pruebas por adaptador](./next#adapters) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+En Vela 0.6.0 algunos adaptadores usan el runtime compartido aunque solicites AOT. Desde Vela 0.7.0, `--mode native-aot` debe producir un binario nativo o fallar. Para desplegarlo, prueba el binario en el sistema de destino, incluye todas las dependencias nativas y valida la interfaz con una ventana real. Consulta [las pruebas por adaptador](./next#adapters) y las [limitaciones de Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Antes de exponer una API
 

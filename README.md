@@ -6,9 +6,9 @@ uses a compact, source-aware runtime. Its syntax deliberately follows the
 familiar C#/Java model: braces delimit blocks and semicolons terminate simple
 statements.
 
-## Vela 0.7.0
+## Vela 0.8.0
 
-[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.7.0) and run `vela --version` and `vela doctor`. The [English guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) and [guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/next.html) cover typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
+[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.0) and run `vela --version` and `vela doctor`. See [what is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-8-0) or the [novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-8-0). The [0.7.0 guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) covers typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
 
 ## Why Vela
 
@@ -113,7 +113,7 @@ src/
   Vela.Runtime/    Checked numeric operations, safe values, collections, ABI types
   Vela.Ui.Runtime/ Avalonia GUI helpers for vela.core.gui
   Vela.Http.Runtime/ Kestrel REST + GraphQL helpers
-  Vela.Grpc.Runtime/ gRPC unary helpers
+  Vela.Grpc.Runtime/ gRPC server, client and Protobuf
   Vela.Backend/    C# emission, packages, ABI manifests, and Native AOT publishing
   Vela.Cli/        Color-aware command-line compiler
 tests/
@@ -235,53 +235,44 @@ The example uses `vela.std.cli`, `vela.std.config`, `vela.std.log`, and
 `vela.std.test`. `vela.std.config` and `vela.std.log` route all JSON work through
 the one `vela.core.json` implementation; they do not contain another parser.
 
-## Publish a package to the Vela gallery
+## Publish and consume packages
 
-`vela package` covers the NuGet-style publish workflow used by the Vela
-packages site: pack a `.vpkg` archive from a `vela.toml` package, authenticate
-once per registry source, and push.
-
-```powershell
-# 1. Pack your module (SemVer 2.0; --version overrides the manifest version)
-vela package pack .\src\MyLib --version 1.0.0
-
-# 2. Authenticate with an API key from your publisher profile
-vela package login --source https://packages.vela.dev/v3/index.json
-
-# 3. Push the .vpkg artifact to the gallery
-vela package push .\src\MyLib\artifacts\MyLib.1.0.0.vpkg
-```
-
-The API key can also come from `--api-key` or the `VELA_API_KEY` environment
-variable; interactive logins prompt with hidden input. Credentials are stored
-per source in `~/.vela/credentials.json` (DPAPI-encrypted for the current user
-on Windows; owner read/write only on Linux/macOS). Pushes require HTTPS
-except for loopback development registries. A source ending in `.json` is
-treated as a NuGet-style service index and its `PackagePublish` resource is
-used as the upload endpoint; any other URL is used directly.
-`vela package logout` removes a stored credential.
-
-The self-hosted registry server only accepts publishes when a publish key is
-configured (`Registry__ApiKey`), and published versions are immutable: set
-the same key with `vela package login` before pushing, and bump the version
-to publish a fix instead of overwriting an existing one.
-
-For source-library (`.vlpkg`) registries, discovery and dependency management
-are separate from the `.vpkg` gallery flow above:
+A registry is a gallery web site and a signed feed. Choose yours once, with the
+address and the fingerprint that its operator publishes:
 
 ```powershell
-vela package search math --source https://registry.example/
-vela package add acme.math@^1.0.0 . --source https://registry.example/
-vela package outdated .
-vela package update .
-vela package remove acme.math .
+vela package source https://packages.example/v3/index.json
+vela package trust --fingerprint 3f1c...e09a
 ```
 
-`add` restores the package into the local cache, writes a
-`name = { version = "...", source = "..." }` dependency, and rewrites
-`vela.lock`; builds then resolve that dependency from the verified cache. Run
-`vela package update <name> --version ^2.0.0` to move one dependency to a new
-range.
+Publish a library with an API key from your account page:
+
+```powershell
+vela package pack .\examples\packages\receipt-text
+vela package login
+vela package push .\examples\packages\receipt-text\artifacts\examples.receipt.1.0.0.vpkg
+```
+
+Use it from another project:
+
+```powershell
+vela package search receipt
+vela package add examples.receipt@^1.0.0
+vela package restore      # on another computer: the versions in vela.lock
+vela package outdated
+vela package update
+```
+
+Vela has no built-in registry, so a key is never sent to an address you did not
+choose. Published versions are immutable, and every restore checks TUF
+signatures. Credentials are stored per source in `~/.vela/credentials.json`
+(DPAPI-encrypted for the current user on Windows; owner read/write only on
+Linux/macOS), and pushes require HTTPS except for loopback registries.
+
+Read [publish and consume packages](docs/guides/publish-packages.md) for the
+whole process, [run your own registry](docs/guides/run-registry.md) for the
+server, its container image and the static feed, and
+[registry security](docs/registry-security.md) for what the server guarantees.
 
 Pass arguments to a Vela program after `--`:
 

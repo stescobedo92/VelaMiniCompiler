@@ -13,6 +13,7 @@
     <Project Path="src/Vela.Ui.Runtime/Vela.Ui.Runtime.csproj" />
     <Project Path="src/Vela.Http.Runtime/Vela.Http.Runtime.csproj" />
     <Project Path="src/Vela.Grpc.Runtime/Vela.Grpc.Runtime.csproj" />
+    <Project Path="src/Vela.App.Runtime/Vela.App.Runtime.csproj" />
     <Project Path="src/Vela.LanguageServer/Vela.LanguageServer.csproj" />
     <Project Path="src/Vela.DebugAdapter/Vela.DebugAdapter.csproj" />
   </Folder>
@@ -28,10 +29,13 @@
     <Project Path="tests/Vela.Ui.Runtime.Tests/Vela.Ui.Runtime.Tests.csproj" />
     <Project Path="tests/Vela.Http.Runtime.Tests/Vela.Http.Runtime.Tests.csproj" />
     <Project Path="tests/Vela.Grpc.Runtime.Tests/Vela.Grpc.Runtime.Tests.csproj" />
+    <Project Path="tests/Vela.App.Runtime.Tests/Vela.App.Runtime.Tests.csproj" />
+    <Project Path="tests/Vela.Yaml.Runtime.Tests/Vela.Yaml.Runtime.Tests.csproj" />
     <Project Path="tests/Vela.LanguageServer.Tests/Vela.LanguageServer.Tests.csproj" />
     <Project Path="tests/Vela.DebugAdapter.Tests/Vela.DebugAdapter.Tests.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Vela.Registry.Benchmarks/Vela.Registry.Benchmarks.csproj" />
     <Project Path="benchmarks/Vela.Runtime.Benchmarks/Vela.Runtime.Benchmarks.csproj" />
   </Folder>
 </Solution>

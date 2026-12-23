@@ -31,6 +31,7 @@ name that starts with `_` is never reported. Recent additions:
 | `L011` | Single `}` inside an interpolated string; write `}}` |
 | `P017` | An `if` expression needs an `else` branch |
 | `P018` | An enum variant field declares a default value |
+| `P019` | More than 500 [nested levels](./grammar#rules); use a list or a loop |
 | `VEL3031` | Compound assignment used as a value, or through a struct copy |
 | `VEL3032` | Range outside a `for` header, non-integer bound, or zero step |
 | `VEL3033` | A `Void` value inside an interpolated string |
@@ -39,6 +40,8 @@ name that starts with `_` is never reported. Recent additions:
 | `VEL3036` | An enum variant contains its own enum by value; store it in a `List` or a class |
 | `VEL3037` | A type argument does not satisfy the constraint of a type parameter |
 | `VEL3038` | A `@test` function declares parameters or generic parameters, does not return `Void`, or is `main` |
+| `VEL3051` | A type, name or field that a [GraphQL schema](../guides/graphql#types) cannot represent |
+| `VEL3052` | A type, name, number or error code that [gRPC](../guides/grpc#types) cannot represent |
 | `VELW004` | Warning: a constant `Int` expression always overflows or divides by zero |
 | `VELW005` | Warning: a local variable or constant is never used; prefix it with `_` to keep it |
 | `VELW006` | Warning: a `var` binding is never reassigned; declare it with `let` |

@@ -68,6 +68,21 @@ fn main() -> Void {
 - `$"…{expression}…"` formats with the invariant culture.
 - `const` values are computed at compile time and substituted at each use.
 
+## Copy a record {#copy-a-record}
+
+`with` copies a record and changes the fields that you name. The original keeps its values, so a function can return a new state without repeating every field.
+
+```vela
+let home = Point(3, 4);
+let moved = home with { x: 10 };   // Point(10, 4)
+```
+
+The new values are evaluated in the order in which you write them. For a nested record, use another `with` inside. A name that is not a field reports `VEL3009`, and a class or a struct reports `VEL3002`. The word `with` remains valid as a name in other places.
+
+::: info Since Vela 0.8.0
+`with`, and the use of a variant as a function, need Vela 0.8.0 or later. Run `vela run examples/record-updates.vela` to try both.
+:::
+
 ## Enums with data
 
 Enum variants can carry fields. Build a variant with positional or named
@@ -105,6 +120,9 @@ fn main() -> Void {
 - An enum cannot contain itself by value (`VEL3036`); recurse through a `List`
   or a class. Variant fields take no default values, and `switch` rejects enums
   with data: use `match`.
+- Without its arguments, a variant with data is the function that creates it.
+  `Shape.Circle` is a value of type `Fn<(Double), Shape>`, so you can pass it to
+  a function that expects one.
 
 ## Generics, interfaces, and lambdas
 

@@ -1,0 +1,16 @@
+[package]
+name = "examples.receipt"
+version = "1.0.0"
+kind = "source-library"
+title = "Receipt text"
+summary = "Prices in cents as text, and lines aligned in columns."
+description = "Small, pure functions for a receipt in a terminal: no dependencies and no global state."
+authors = "Vela examples"
+license = "MIT"
+tags = "text, money, console"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"
+icon = "assets/icon.png"
+release_notes = "First version: receipt.price and receipt.line."
+
+[dependencies]

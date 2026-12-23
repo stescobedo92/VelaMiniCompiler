@@ -62,16 +62,19 @@ try {
         if ($LASTEXITCODE) { throw "$language host failed after upgrade." }
     }
     $portable = Join-Path $root portable
-    $sample = Join-Path $PSScriptRoot '../../examples/integration/portable-control.c'
-    Invoke-AbiCompiler portable ([IO.Path]::ChangeExtension($sample, '.vela')) --target shared --output $portable
     $extension = if ($IsWindows) { 'lib' } elseif ($IsMacOS) { 'dylib' } else { 'so' }
-    $link = @("$portable/portable-control.$extension")
-    if (!$IsWindows) { $link += "-Wl,-rpath,$portable" }
-    foreach ($language in 'c','c++') {
-        & clang "-std=$($language)17" -Wall -Wextra -Werror "-I$portable" -x $language $sample -x none @link -o "$portable/$language.exe"
-        if ($LASTEXITCODE) { throw "$language shared callback client build failed." }
-        & "$portable/$language.exe"
-        if ($LASTEXITCODE) { throw "$language shared callback client failed." }
+    foreach ($name in 'portable-control','callbacks') {
+        $sample = Join-Path $PSScriptRoot "../../examples/integration/$name.c"
+        Invoke-AbiCompiler portable ([IO.Path]::ChangeExtension($sample, '.vela')) --target shared --output $portable
+        $link = @("$portable/$name.$extension")
+        if (!$IsWindows) { $link += "-Wl,-rpath,$portable", '-pthread' }
+        foreach ($language in 'c','c++') {
+            $client = "$portable/$name-$language.exe"
+            & clang "-std=$($language)17" -Wall -Wextra -Werror "-I$portable" -x $language $sample -x none @link -o $client
+            if ($LASTEXITCODE) { throw "$language client of $name failed to build." }
+            & $client
+            if ($LASTEXITCODE) { throw "$language client of $name failed with code $LASTEXITCODE." }
+        }
     }
     Write-Output 'C and C++ binaries passed before and after the additive upgrade.'
 } finally {

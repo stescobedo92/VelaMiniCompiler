@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.bytes"
+version = "0.8.0"
+kind = "source-library"
+summary = "Binary data: text, hexadecimal and slices."
+authors = "Vela"
+tags = "core, binary, hex"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html#streams"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

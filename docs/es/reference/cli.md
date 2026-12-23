@@ -12,7 +12,7 @@ vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-Consulta las [novedades de 0.7.0](/es/overview/next#build) para probar el compilador local. Usa los ejemplos de la etiqueta `v0.7.0`.
+Consulta las [novedades de 0.8.0](/es/release/changelog#v0-8-0). Usa los ejemplos de la etiqueta `v0.8.0`.
 
 Para medir los resultados, consulta los [ejemplos de desarrollo y sus límites](/es/overview/development#metrics).
 
@@ -38,7 +38,7 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.7.0
+::: info Vela 0.8.0
 Usa `vela doctor` para verificar el runtime. Ejecuta `vela workspace check examples/packages` y `vela workspace test examples/packages` desde la [copia de los ejemplos](../examples/#setup). Consulta la [secuencia de comandos probada](../examples/project-tools#checks).
 :::
 
@@ -56,9 +56,10 @@ vela clean
 vela new <console|api|library|gui|package> <name> [--output dir]
 vela watch [file|package] [--test]
 vela package pack [package-directory] [--version semver] [--output dir]
-vela package login [--source url] [--api-key key]
-vela package push <archive.vpkg> [--source url] [--api-key key]
+vela package login [--source url]
+vela package push <archive.vpkg> [--source url]
 vela package logout [--source url]
+vela package restore [package-directory] [--locked]
 vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
@@ -69,11 +70,11 @@ vela package outdated [package-directory] [--source url]
 
 Las opciones comunes permiten configurar el color con `--color auto|always|never`, aumentar el detalle o reducir la salida con `--quiet`.
 
-`run` y `build` guardan un espacio de trabajo por programa y destino en la carpeta temporal `vela`. Si el código generado, el proyecto, `global.json`, el runtime vinculado y los artefactos permanecen iguales, se omite el SDK. `vela clean` borra la caché. `run` transmite la salida en directo, reenvía la entrada estándar y utiliza el directorio actual. Ctrl+C cancela el comando y sus procesos dependientes y devuelve 130.
+`run` y `build` guardan un espacio de trabajo por programa y destino en la carpeta temporal `vela`. Desde la versión 0.8.0, Linux y macOS usan `~/.vela/build`, que solo puede abrir el usuario actual. La cuenta de administrador usa `/var/cache/vela/build` en Linux. Con `VELA_BUILD_DIR`, Vela usa la carpeta `vela-build` dentro del directorio que elijas. Vela crea ese directorio si hace falta y rechaza uno en el que cualquier cuenta pueda escribir. Elige uno cuyo propietario y grupo sean de confianza, porque Vela ejecuta los programas guardados ahí. Si el código generado, el proyecto, `global.json`, el runtime vinculado y los artefactos permanecen iguales, se omite el SDK. `vela clean` borra la caché. Desde la versión 0.8.0, los paquetes grandes guardan también ahí el [código generado de las funciones sin cambios](../overview/development#body-cache). `run` transmite la salida en directo, reenvía la entrada estándar y utiliza el directorio actual. Ctrl+C cancela el comando y sus procesos dependientes y devuelve 130.
 
-Vela 0.7.0 admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. En 0.7.0 el modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
+Vela admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. El modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
-`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. La CLI rechaza usos incompatibles al analizar los argumentos.
+`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto. La CLI rechaza usos incompatibles al analizar los argumentos.
 
 ## Plantillas y vigilancia {#scaffolding-and-watch}
 `vela new <plantilla> <nombre>` crea un proyecto sin dependencias con `vela.toml`, un archivo en `src/`, README y `.gitignore`. Admite `console`, `api`, `library`, `gui`, `package`, `app`, `kernel` y `realtime`. `--output` selecciona la carpeta superior. Se rechazan destinos con contenido.
@@ -124,33 +125,36 @@ vela fmt src --check
 ## Documentación {#documentation}
 `vela doc` convierte comentarios validados `///` y `/** */` en Markdown. Acepta un archivo o un directorio recursivo. Por defecto escribe una página por archivo e `index.md` en `docs/api`. `--output` permite otro destino o un archivo combinado si termina en `.md`. Convierte `@param`, `@returns` y `@throws` en secciones, copia las firmas y omite `@doc(hidden)`. Los errores de análisis producen salida 1.
 
-## Publicación en galería {#package-publishing}
+## Publicación de paquetes {#package-publishing}
 
-- **pack** lee `vela.toml`, comprueba SemVer 2.0 con versiones preliminares y escribe `<nombre>.<versión>.vpkg` en `artifacts/` o `--output`. El archivo contiene `vpkg.json` con nombre, versión, clase y SHA-256 por archivo. Las marcas temporales fijas permiten reproducir el contenido.
-- **login** guarda la clave del origen en `~/.vela/credentials.json`. La obtiene de `--api-key`, `VELA_API_KEY` o un diálogo oculto. Linux y macOS restringen el archivo al propietario.
-- **push** envía un archivo `.vpkg`. Un origen terminado en `.json` se trata como índice de servicios tipo NuGet. El arreglo `resources` debe contener `PackagePublish` y su `@id` indica el destino. Las demás URL se usan directamente. La clave viaja en `X-Vela-ApiKey`. Se distinguen los errores 401 y 403, 409 por duplicado y 413 por tamaño.
+- **pack** lee `vela.toml`, comprueba SemVer 2.0 y escribe `<nombre>.<versión>.vpkg` en `artifacts/` o `--output`. `--version` publica otra versión distinta de la del manifiesto. El archivo contiene las fuentes, la licencia, el readme y el icono que nombra el manifiesto y un `vpkg.json` con SHA-256 por archivo. El resultado se comprueba con las reglas del registro. Las marcas temporales fijas permiten reproducir el contenido.
+- **login** guarda la clave del origen en `~/.vela/credentials.json`. La obtiene de `VELA_API_KEY`, de la entrada estándar o de un diálogo oculto. Windows cifra el archivo para el usuario actual. En Linux y macOS solo puede leerlo su propietario. La opción anterior `--api-key` sigue funcionando, pero otros usuarios del equipo pueden leer los argumentos de un programa.
+- **push** envía un archivo `.vpkg`. Un origen terminado en `.json` es un índice de servicios cuyo recurso `PackagePublish`, en el mismo origen, recibe la carga. Las demás URL se usan directamente. Un registro sin ese recurso es de solo lectura. Las cargas exigen HTTPS fuera de la interfaz local.
 - **logout** elimina la credencial del origen.
 
-El origen predeterminado es `https://packages.vela.dev/v3/index.json`.
+`vela package source <url>` establece tu registro predeterminado, `none` lo quita y sin argumento el comando lo muestra. Cada comando usa `--source`, después `VELA_REGISTRY_SOURCE` y después ese valor. No hay un registro incorporado. `VELA_HOME` cambia de lugar todo el directorio `~/.vela`.
 
 ## Registros de bibliotecas de código fuente {#source-library-registries}
-Los registros `.vlpkg` locales o alojados en un servidor propio tienen un protocolo separado de la galería `.vpkg`.
 
-- **search** consulta `/search` o recorre un registro local y muestra la última versión y todas las publicadas. Sus resultados sirven para descubrir paquetes.
-- **add** restaura la versión más reciente del intervalo en caché, comprueba los metadatos TUF cuando corresponda y escribe `name = { version = "...", source = "..." }` en `vela.toml`. Actualiza `vela.lock` con el esquema portátil v2. `VELA_CACHE_DIR` cambia el destino de caché.
+- **trust** fija la raíz de un registro firmado cuando coincide con `--fingerprint`. Sin una huella muestra la que sirve el registro, no fija nada y termina con el código 2.
+- **search** muestra los paquetes que coinciden con su última versión y todas las publicadas. En una fuente estática el filtro se aplica en tu equipo.
+- **add** descarga la versión más reciente del intervalo con sus dependencias, escribe `name = { version = "...", source = "..." }` en `vela.toml` y anota las versiones exactas en `vela.lock`. Si un paso falla, ambos archivos quedan igual. `VELA_CACHE_DIR` cambia el destino de caché.
+- **restore**, en un proyecto o con su directorio, descarga todo lo que indica `vela.lock`. Ejecútalo después de clonar. Rechaza un archivo cuyo SHA-256 no sea el del bloqueo. Con `--locked` falla en lugar de modificar el bloqueo, también cuando falta o no tiene el resumen de un archivo. Con el nombre de un paquete descarga solo ese y `--version` admite un intervalo.
 - **remove** quita la declaración y actualiza el bloqueo, manteniendo la copia de caché para otros proyectos.
-- **update** elige la versión más reciente permitida por cada intervalo. Puedes cambiar el intervalo de una dependencia con `--version`.
-- **outdated** compara los intervalos declarados, la versión en caché, la última permitida y la última publicada.
+- **update** pasa cada dependencia a la versión más reciente de su intervalo. Con un nombre y `--version` cambia una dependencia a otro intervalo. También rechaza otro archivo para la versión bloqueada.
+- **outdated** compara la versión bloqueada, la más reciente del intervalo y la última publicada.
 
-El registro propio requiere `Registry:ApiKey` para publicar. Las versiones son inmutables. Windows protege las credenciales con DPAPI. Fuera de la interfaz local se exige HTTPS.
+Un proyecto usa una sola versión de cada paquete. La aplicación elige primero y una petición incompatible de una dependencia es un error que nombra ambas. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
+
 ### Restauración y confianza {#restore-and-trust}
-`restore` utiliza el protocolo de archivos o HTTP de `.vlpkg`. Por defecto usa el directorio local `registry`. Para un registro firmado, obtén la raíz de confianza por un canal autenticado independiente.
+Para confiar en un registro firmado, obtén la huella o el archivo de su raíz por un canal autenticado independiente.
 
 ```sh
-vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+vela package trust --source https://packages.example/v3/index.json --fingerprint 3f1c...e09a
+vela package restore acme.math --version '^1.0.0' --source https://packages.example/v3/index.json --trusted-root ./trusted-root.json
 ```
 
-La raíz aceptada se fija por origen en `~/.vela/trust`. Puedes cambiar la ubicación con `VELA_TRUST_DIR` o suministrar la raíz con `VELA_TUF_ROOT`. Después puedes omitir `--trusted-root`. Las rotaciones se comprueban paso a paso, se rechazan retrocesos y se verifican de nuevo los archivos en caché. Si borras los registros de confianza, debes proporcionar otra vez la raíz actual.
+Cualquiera de los dos comandos fija la raíz por origen en `~/.vela/trust`. Puedes cambiar la ubicación con `VELA_TRUST_DIR` o suministrar la raíz con `VELA_TUF_ROOT`. Los comandos posteriores no necesitan ninguna de las opciones. `add`, `restore` y `update` admiten `--trusted-root` y `--allow-unsigned`. Sin ningún origen, `add`, `restore` y `search` usan un directorio `registry` si existe. Las rotaciones se comprueban paso a paso, se rechazan retrocesos y se verifican de nuevo los archivos en caché. Si borras los registros de confianza, debes proporcionar otra vez la raíz actual.
 
 La confianza en el primer uso requiere `VELA_TRUST_ON_FIRST_USE=1` y, si es HTTP sin cifrar fuera del equipo, también `VELA_ALLOW_INSECURE_TOFU=1`. En un registro de desarrollo sin firma puedes usar `--allow-unsigned` o `VELA_ALLOW_UNSIGNED=1`. Es incompatible con `--trusted-root` y no permite rebajar la confianza de un origen conocido ni aceptar metadatos TUF parciales o mal formados.
 

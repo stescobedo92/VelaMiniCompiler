@@ -1,0 +1,18 @@
+module tasks.store;
+include tasks.changes as changes;
+include tasks.models;
+include vela.core.app as app;
+include vela.core.json as json;
+
+const NAME: Text = "tasks";
+
+public fn load() -> Saved {
+    let text = app.load(NAME);
+    if !text.has_value { return changes.empty(); }
+    let saved = json.deserialize<Saved>(text.value);
+    return if saved.has_value { saved.value } else { changes.empty() };
+}
+
+public fn save(saved: Saved) -> Bool {
+    return app.save(NAME, json.serialize(saved));
+}

@@ -18,7 +18,7 @@ public sealed class PipelineTests
     public async Task RoleRequiresAuthenticationBeforeOpeningAListener()
     {
         await using var server = HttpServer.Create("127.0.0.1", 0);
-        server.Route("GET", "/admin", _ => VelaHttpResults.Response(200, "{}"), "admin");
+        server.Route("GET", "/admin", _ => VelaHttpResults.Response(200, "{}"), VelaRouteAccess.For("admin"));
         Assert.Throws<InvalidOperationException>(() => server.Start());
     }
 
@@ -32,7 +32,7 @@ public sealed class PipelineTests
         {
             await Task.Yield();
             return VelaHttpResults.Response(200, request.Subject);
-        }, "admin");
+        }, VelaRouteAccess.For("admin"));
         using var client = Start(server);
         using var anonymous = await client.GetAsync("/restricted");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);

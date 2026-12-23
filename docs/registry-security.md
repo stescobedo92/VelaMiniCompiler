@@ -1,109 +1,203 @@
 # Securing the self-hosted registry
 
-`Vela.Registry.Server` serves `.vlpkg` dependency archives. Its publication API
-is distinct from the `.vpkg` gallery protocol used by `vela package push`.
-Reads remain public; publication requires a configured publisher credential.
+`vela-registry` is the server behind a package gallery. This page says what it
+checks, what it stores and what remains your responsibility. To install it, read
+[Run your own registry](/guides/run-registry).
 
-## Configure publication
+## Two independent protections {#trust-model}
 
-Set `RegistryRoot` to a directory writable only by the registry service and its
-administrator. Supply `Registry:ApiKey` from a secret configuration provider, or
-`Registry__ApiKey` in the service environment. Use a random secret containing at
-least 32 characters (maximum 512, with no whitespace). Do not commit that secret.
+- **Accounts and API keys** decide who can publish a name.
+- **Signatures** let a client detect files that were changed after publication,
+  by a proxy, a mirror or someone with access to the storage.
 
-Without a key the server runs read-only. The one configured publisher has
-administrative permission to publish any package; this is not a multi-tenant
-publisher/namespace ownership model. Rotate the key by updating the secret and
-restarting the service.
+The signing key is on the server, because the server signs each publication. A
+person who controls the running server can therefore publish and sign. The
+offline root key limits the damage: it replaces the stolen targets key, and
+clients follow the rotation. The registry does not review packages. Trusting it
+means trusting its accounts, so review what you install.
 
-Publication requires HTTPS by default. Configure a Kestrel HTTPS endpoint and
-certificate through standard ASP.NET Core configuration. For isolated local
-development only, `Registry__AllowInsecureHttp=true` permits HTTP. Keep that
-setting false on an untrusted network; a reverse proxy must not be allowed to
-forge the authenticated transport decision through untrusted forwarded headers.
+## Configuration {#configuration}
 
-Accepted credentials are exactly one of:
+Settings are environment variables. The first three are required, and the server
+refuses to start with a value that it does not understand.
 
-- `Authorization: Bearer <key>`
-- `X-Api-Key: <key>`
-- `X-Vela-ApiKey: <key>`
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `Registry__PublicUrl` | | The public `https` address. Every URL in the feed starts with it |
+| `Registry__DataPath` | | Database, packages and public metadata. Only the service may write here |
+| `Registry__KeysPath` | | The targets key and the signed roots. The service only reads them |
+| `Registry__Name` | `Vela Packages` | The name that the site shows |
+| `Registry__Registration` | `closed` | `open` lets anyone create an account |
+| `Registry__TrustedProxies` | none | Addresses or CIDR ranges whose `X-Forwarded-*` headers are believed |
+| `Registry__AllowedOrigins` | none | More origins that may use a session cookie, for development |
+| `Registry__AllowInsecureHttp` | `false` | Accepts an `http` address that is not this computer. Only for an isolated network |
+| `Registry__MaxPackageBytes` | 32 MiB | Size of an archive, up to 256 MiB |
+| `Registry__MaxExpandedBytes` | 256 MiB | Size of its content |
+| `Registry__MaxArchiveEntries` | 10,000 | Files in an archive |
+| `Registry__MaxConcurrentUploads` | 4 | Uploads at the same time, up to 64 |
+| `Registry__MaxUploadsPerClient` | 2 | Of those, how many one account and one address may have |
+| `Registry__MinUploadBytesPerSecond` | 8,192 | A slower request is closed, after 5 seconds of grace |
+| `Registry__UploadTimeoutSeconds` | 600 | How long one upload may take. Give your proxy a little more |
+| `Registry__MaxVersionsPerDay` | 200 | Versions that one account may publish in a day |
+| `Registry__MaxNewPackagesPerDay` | 50 | New names that one account may publish in a day |
+| `Registry__MaxBytesPerDay` | 256 MiB | Size of what one account may publish in a day |
+| `Registry__MaxAccountBytes` | 1 GiB | Size of everything that one account published |
+| `Registry__MaxTotalBytes` | 20 GiB | Size of all the packages. Choose less than half of your disk if the backups are on it |
+| `Registry__MaxSignedListBytes` | 16 MiB | Size of the signed list, up to 30 MiB. Clients refuse a list above 32 MiB |
+| `Registry__ReadRequestsPerMinute` | 1,200 | Reads for each address or user |
+| `Registry__WriteRequestsPerMinute` | 60 | Writes for each address or user |
+| `Registry__AuthRequestsPerMinute` | 10 | Sign-in, registration and similar requests |
+| `Registry__TargetsLifetimeDays` | 14 | Validity of a signature. The server renews it at half of this time |
 
-Missing, incorrect, duplicate or ambiguous credentials produce HTTP 401.
-Keys are compared using fixed-time SHA-256 digest comparisons and are not
-included in application error messages.
+Sizes are in bytes. List only your own proxy in `TrustedProxies`. Everyone in that
+range can choose the address that the rate limits count.
 
-## Publish an immutable version
+### Limits of an account {#quotas}
 
-Send the archive bytes as the body of:
+The limits are checked in the transaction that publishes, so simultaneous uploads
+cannot exceed them. Days start at 00:00 UTC. `vela-registry set-limits` shows the
+limits of one account and gives it others.
 
-```http
-POST /packages/acme.demo/1.0.0
-Authorization: Bearer <publisher-key>
-Content-Type: application/zip
-```
+The limits of an account do not stop someone who can create many accounts. When
+registration is open, only `MaxTotalBytes` and `MaxSignedListBytes` protect the
+disk and the clients. An entry of the signed list takes 140 to 310 bytes, depending
+on the length of the name, so 16 MiB hold at least 50,000 versions. When one of
+these two is reached, nobody can publish until you raise it or remove something.
+Imports ignore the limits of the account, but not these two.
 
-Package IDs start with a lowercase ASCII letter and contain lowercase letters,
-digits, dots, underscores and hyphens (at most 128 characters). Consecutive dots,
-trailing dots and Windows device names are rejected. Versions must be canonical
-`major.minor.patch` numbers, matching the current restore client's version model.
-The archive's `vela.toml` name and version must match the URL exactly.
+## Configure publication {#configure-publication}
 
-The server stages the upload, performs bounded extraction and validates the
-manifest, then publishes the archive and its metadata with a single directory
-rename. Requests cannot observe a partially uploaded version. A version is
-immutable: attempts to replace it, including concurrent publishers losing the
-race, return HTTP 409. Publish a new version instead. The service account's
-filesystem permissions must prevent other users from bypassing this policy.
+Any account can publish a name that nobody uses, and becomes its owner. Only
+owners can publish more versions, unlist them, mark them as deprecated or invite
+other owners. An administrator can reserve a prefix, such as `acme`, for one
+account. Then only that account can create names that start with `acme.`, and they
+show as verified.
 
-Responses:
+An API key has a name, an expiry date of at most one year, a pattern of package
+names and one or more scopes:
+
+| Scope | Allows |
+| --- | --- |
+| `push-new` | Publishing a name for the first time |
+| `push-version` | Publishing versions of a package you own |
+| `unlist` | Hiding and showing versions |
+
+`vela package push` sends the key in the `X-Vela-ApiKey` header, and only to the
+origin of the source you chose. It does not follow redirects. Keys need HTTPS,
+except for a server on the same computer.
+
+## Publish an immutable version {#publish-an-immutable-version}
+
+The archive is written to a private directory while its size is counted, and it
+is checked before anything is visible:
+
+- It must be a ZIP file within the limits. The expanded size is measured while
+  reading, not taken from the archive.
+- Paths that leave the package, links, duplicated names and names that Windows
+  reserves are refused.
+- `vela.toml` and `vpkg.json` must agree, and every file must match its hash.
+- The icon must be a real PNG image, and the readme is served as plain text.
+- Dependencies must come from the same registry.
+
+The version, its place in the search and the new signed list become visible in
+one transaction. When two people publish the same version, one of them receives
+409. Nobody can replace or delete a published version, not even its owner. Only
+the operator of the server can [remove one](#removal).
 
 | Status | Meaning |
 | --- | --- |
-| 201 | Archive and manifest published successfully. |
-| 400 | Invalid route identity, archive, manifest, expansion limit or incomplete body. A disconnected client may receive no response. |
-| 401 | Missing/incorrect credentials or insecure publication transport. |
-| 409 | The package version already exists. |
-| 413 | Compressed upload exceeds its byte limit. |
-| 429 | All upload validation slots are in use. |
+| 201 | Published and signed |
+| 400 | The archive or its manifest is not valid. `detail` explains why |
+| 401 | The key or session is missing, unknown or expired |
+| 403 | You do not own the package, the prefix is reserved or the key has no such scope. `storage_quota_exceeded`: the account has no space left |
+| 408 | The upload took too long |
+| 409 | The version exists, or the operator removed it |
+| 413 | The archive is too large |
+| 429 | Too many requests, or all upload places are in use. `daily_quota_exceeded`: the account published enough today. `Retry-After` says when to try again |
+| 507 | `registry_full`: the registry accepts no more packages |
 
-Limits are configured through the `Registry` configuration section (use `__`
-instead of `:` in environment variables):
+## Accounts and secrets {#accounts}
 
-| Setting | Default | Accepted range |
-| --- | --- | --- |
-| `Registry:MaxPackageBytes` | 32 MiB | 1 byte–256 MiB |
-| `Registry:MaxExpandedBytes` | 256 MiB | 1 byte–256 MiB |
-| `Registry:MaxArchiveEntries` | 10,000 | 1–10,000 |
-| `Registry:MaxConcurrentUploads` | 4 | 1–64 |
+- Passwords use the ASP.NET Core password hasher. After ten wrong passwords in 15
+  minutes, the name that was typed is blocked for the network that sent them, and
+  after a hundred for every network. The owner of the account can therefore sign in
+  from elsewhere while somebody guesses. The user name and the email address count
+  separately, so the answers do not tell that they belong together.
+- Ten wrong two-factor codes block the account for every network, because whoever
+  sends them knows the password.
+- Two-factor authentication uses time-based codes, with ten recovery codes that
+  work once. A code cannot be used twice.
+- Sessions last 14 days, in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie.
+  A request that uses the cookie to change something must come from the site's
+  own origin.
+- API keys and sessions are random, and the database has only their hashes. The
+  log never contains them.
+- Creating an API key needs the password again when more than ten minutes passed
+  since the sign-in. Changing the password closes the other sessions and deletes the
+  API keys, unless the person keeps the keys. `reset-password` always deletes them.
+- An invitation to own a package is withdrawn when the owner who sent it is removed.
+  Owners can see and withdraw the pending ones.
 
-Archive validation rejects traversal, duplicate paths, symbolic links and other
-special files. Expansion is limited while reading, not only by ZIP metadata.
-The server also refuses reads and writes through filesystem links below its
-configured storage root. Size limits bound each upload, not total registry
-storage; administrators should monitor disk capacity.
+Two points need your attention:
 
-## Signed metadata
+- The keys that encrypt two-factor secrets are in the `protection` directory of
+  the data, without encryption of their own. Protect the data directory and its
+  backups as you would protect a password database.
+- The registration form cannot send a confirmation email. When an address is
+  already in use, the answer is neutral, but it is not the answer of a new
+  account. Keep registration closed if that matters to you.
 
-The administrator publishes signed metadata under `RegistryRoot/tuf`:
+## Remove a malicious package {#removal}
 
-- `root.json`: current root metadata.
-- `1.root.json`, `2.root.json`, etc.: consecutive root versions needed by clients
-  to verify key rotation against both the previous and the new root.
-- `targets.json`: signed archive lengths and digests.
+Unlisting hides a version from new projects, but projects that locked it can still
+download it. The operator removes it with these commands, also while the server
+works:
 
-These files are publicly served at `/tuf/root.json`, `/tuf/{version}.root.json`
-and `/tuf/targets.json`. Versioned root names accept only positive canonical
-integers. They are not writable through the package upload endpoint.
+| Command | Removes |
+| --- | --- |
+| `remove-version NAME VERSION` | One version |
+| `remove-package NAME` | Every version, and blocks the name |
+| `disable-account HANDLE` | Every version that the account published, its sessions and its API keys. The account cannot sign in |
 
-Package publication does not sign metadata or distribute signing keys. Update
-targets using the administrator's signing process before clients can restore the
-new package under a trusted-root policy. Provision the initial trusted root to
-clients over an independent trusted channel; downloading `root.json` from this
-same registry alone does not establish its identity.
+Without `--yes` they only say what they would remove. `--reason TEXT` goes to the
+history that `audit` shows. The files and the entries of the signed list disappear
+together, and a removed version number is never accepted again. The exception is
+`import` with exactly the same archive, which brings the version back: use it to
+correct a mistake.
 
-## Verification
+Three things remain outside the reach of the server:
 
-`tests/Vela.Registry.Server.Tests` uses local Kestrel instances to check
-authentication, transport policy, public reads, path validation, archive identity,
-upload/expansion limits, truncated bodies, immutable concurrent publication and
-versioned roots. It does not contact a deployed registry.
+- A project that restored the version keeps its copy in the cache.
+- Backups made before still contain the version. Run the command again after you
+  restore one.
+- `disable-account` leaves the packages where other people also published. If nobody
+  else owns one, `import --owner` gives it an owner.
+
+## Signed metadata {#signed-metadata}
+
+The feed serves these files below `/v3/tuf`:
+
+- `root.json`, the current root, and `1.root.json`, `2.root.json` and so on, which
+  let a client verify a rotation step by step.
+- `targets.json`, the signed list of every archive with its size and hash, and the
+  unlisted versions.
+
+The server signs `targets.json` again when it starts, at half of its lifetime and
+with every publication, always with a higher version. Clients refuse an expired
+list and one older than they have seen, so a copy that someone keeps serving
+stops working.
+
+`vela.lock` records the SHA-256 of each archive. A restore refuses another archive
+for a locked version even when the signature is valid, so a stolen server cannot
+change what an existing project uses. A project that has not locked the version has
+only the signature.
+
+The root expires one year after `init-trust` or `renew-trust`. If you miss that
+date, restores fail for everyone until you renew it.
+
+## Verification {#verification}
+
+`tests/Vela.Registry.Server.Tests` starts the real server on this computer. It
+covers accounts, keys, ownership, limits, concurrent publications, expiry, key
+rotation and restored backups. It also runs the complete path with the real
+command: publish, trust, add, restore and run.

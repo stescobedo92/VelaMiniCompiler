@@ -793,6 +793,21 @@ public sealed class VelaBackendTests
         }
     }
 
+    [Theory]
+    [InlineData("fn json_quote(value: Text) -> Text {\n    return \"replaced\";\n}\n")]
+    [InlineData("// The compiler contains this module.\n")]
+    public void APackageCannotReplaceACoreModule(string library)
+    {
+        var compilation = VelaCompiler.Compile(
+        [
+            new VelaSourceDocument(new SourceText(library, "vela.core.json/src/lib.vela"), "vela.core.json"),
+            new VelaSourceDocument(new SourceText("include vela.core.json as json;\nfn main() -> Void { print(json.quote(\"a\")); }\n", "app/src/main.vela"))
+        ]);
+
+        Assert.False(compilation.HasErrors, string.Join('\n', compilation.Diagnostics));
+        Assert.Contains("VelaJson.Quote(", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void CompileSourceLibraryMapsDiagnosticsToOwningDocument()
     {
@@ -1376,12 +1391,80 @@ public sealed class VelaBackendTests
             Assert.Contains("Vela.Ui.Runtime.csproj", projectFile, StringComparison.Ordinal);
 
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);
-            Assert.Equal(0, result.ExitCode);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
             Assert.Contains("[gui] Greeting: Hello World", result.StandardOutput, StringComparison.Ordinal);
         }
         finally
         {
             Environment.SetEnvironmentVariable("VELA_UI_HEADLESS", previousHeadless);
+            DeleteTemporaryDirectory(outputDirectory);
+        }
+    }
+
+    [Fact]
+    public async Task ADesktopProgramRunsFromAFolderBehindALink()
+    {
+        // Windows removes ".." from a path before it follows links, so only the other systems can fail.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = CreateTemporaryDirectory();
+        var previousHeadless = Environment.GetEnvironmentVariable("VELA_UI_HEADLESS");
+        try
+        {
+            Environment.SetEnvironmentVariable("VELA_UI_HEADLESS", "1");
+            var target = Directory.CreateDirectory(Path.Combine(root, "one", "two", "three")).FullName;
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, target);
+            var compilation = Compile("""
+                include vela.core.gui as gui;
+                fn main() -> Int {
+                    return gui.run_hello_form("Hello Form", "Greeting", "Message", "Hello World", "Show");
+                }
+                """, "ui-hello-form.vela");
+            var project = new VelaBuildService(GetRuntimeProjectPath(), GetUiRuntimeProjectPath()).WriteSourceProject(
+                compilation, new BuildOptions("Linked", Path.Combine(link, "output"), Mode: ExecutableMode.FrameworkDependent));
+
+            var result = await VelaBuildService.RunGeneratedProjectAsync(project);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELA_UI_HEADLESS", previousHeadless);
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
+    /// <summary>
+    /// "dotnet test" sets this variable. MSBuild then lets the processes that it keeps for later builds hold the
+    /// output of the build open, and Vela waited for them for 15 minutes.
+    /// </summary>
+    [Fact]
+    public async Task ABuildDoesNotInheritTheOutputVariableOfDotnetTest()
+    {
+        const string variable = "MSBUILDENSURESTDOUTFORTASKPROCESSES";
+        var outputDirectory = CreateTemporaryDirectory();
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, "1");
+            var compilation = Compile("""
+                include vela.core.env as env;
+                fn main() -> Void { print(env.get_or("MSBUILDENSURESTDOUTFORTASKPROCESSES", "absent")); }
+                """, "variable.vela");
+            var project = new VelaBuildService(GetRuntimeProjectPath()).WriteSourceProject(
+                compilation, new BuildOptions("Variable", outputDirectory, Mode: ExecutableMode.FrameworkDependent));
+
+            var result = await VelaBuildService.RunGeneratedProjectAsync(project);
+
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+            Assert.Equal("absent", result.StandardOutput.Trim());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
             DeleteTemporaryDirectory(outputDirectory);
         }
     }
@@ -1416,7 +1499,7 @@ public sealed class VelaBackendTests
                 compilation,
                 new BuildOptions("UiOnClick", outputDirectory, Mode: ExecutableMode.FrameworkDependent));
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);
-            Assert.Equal(0, result.ExitCode);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
             Assert.Contains("[gui] run form 'Demo'", result.StandardOutput, StringComparison.Ordinal);
         }
         finally
@@ -1620,7 +1703,7 @@ public sealed class VelaBackendTests
         }
     }
 
-    private static string FindRepositoryRoot()
+    internal static string FindRepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {

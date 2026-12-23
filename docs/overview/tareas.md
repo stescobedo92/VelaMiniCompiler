@@ -5,10 +5,10 @@ description: "Build and test an HTTP API with typed JSON, dependency injection, 
 
 # A complete Tasks REST API
 
-This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
+This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
 
-::: info Vela 0.7.0
-Start in the [0.7.0 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
+::: info Vela 0.8.0
+Start in the [0.8.0 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
 :::
 
 ## Run locally {#ejecutar-en-local}
@@ -23,6 +23,8 @@ dotnet $vela run .
 Open [Swagger UI](http://127.0.0.1:8081/swagger) or the [OpenAPI document](http://127.0.0.1:8081/swagger/v1/swagger.json) on the computer running the server. The process listens on loopback. Press `Ctrl+C` to stop it.
 
 The application runs the migrations in `migrations/` on startup and stores data in `ejemplo-tareas.db` in the working directory. Tests use `:memory:` and a temporary port. The application limits request bodies to 8192 bytes and lists to 100 items.
+
+The [tasks application](../guides/apps#offline) for the web, Android and the desktop uses this API. A browser needs permission to call it from another address. Set `TAREAS_ORIGEN` to the address of the site, such as `http://localhost:8096`, before you start the server.
 
 ## Exercise a task's lifecycle {#probar-el-ciclo-de-una-tarea}
 In Swagger, open `POST /tareas`, click **Try it out**, then **Execute**. Copy the `id` from the response into the path field for the remaining operations. To list tasks, use the optional `limite` field.

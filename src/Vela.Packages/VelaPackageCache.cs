@@ -11,6 +11,10 @@ public sealed class VelaPackageCache
     internal const string VerifiedMarkerFileName = ".vela-verified";
     internal const string UnsignedMarkerPrefix = "unsigned:";
 
+    // The SHA-256 of the archive that the tree was extracted from; empty when it came from a directory. It has its own
+    // file because older versions of vela compare the whole text of the other marker.
+    internal const string ArchiveMarkerFileName = ".vela-archive";
+
     private const int MaxMarkerBytes = 4096;
 
     /// <summary>Environment variable that overrides the default cache root.</summary>
@@ -20,7 +24,7 @@ public sealed class VelaPackageCache
     public VelaPackageCache()
         : this(Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } overrideRoot
             ? overrideRoot
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela", "cache"))
+            : Path.Combine(VelaUserDirectory.Location, "cache"))
     {
     }
 
@@ -182,8 +186,13 @@ public sealed class VelaPackageCache
         return value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Stores a tree and records the registry source whose signed metadata verified it, if any.</summary>
-    internal string StoreExtracted(string name, string version, string sourceDirectory, string? verifiedSource)
+    /// <summary>Stores a tree and records where it came from.</summary>
+    /// <param name="name">The package name.</param>
+    /// <param name="version">The package version.</param>
+    /// <param name="sourceDirectory">The tree to copy.</param>
+    /// <param name="verifiedSource">The registry whose signed metadata verified it, if any.</param>
+    /// <param name="archiveSha256">The SHA-256 of the archive that it was extracted from, if any.</param>
+    internal string StoreExtracted(string name, string version, string sourceDirectory, string? verifiedSource, string? archiveSha256 = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         var destination = GetPackagePath(name, version);
@@ -198,6 +207,7 @@ public sealed class VelaPackageCache
             CopyDirectory(sourceDirectory, staging);
             var marker = Path.Combine(staging, VerifiedMarkerFileName);
             File.Delete(marker);
+            File.WriteAllText(Path.Combine(staging, ArchiveMarkerFileName), archiveSha256);
             if (verifiedSource is not null)
             {
                 File.WriteAllText(marker, verifiedSource);
@@ -231,9 +241,26 @@ public sealed class VelaPackageCache
     }
 
     /// <summary>Returns the registry source recorded when the cached copy was verified, or <see langword="null"/>.</summary>
-    internal string? ReadVerifiedSource(string name, string version)
+    internal string? ReadVerifiedSource(string name, string version) => ReadMarker(name, version, VerifiedMarkerFileName);
+
+    /// <summary>
+    /// Returns the SHA-256 of the archive that the cached copy was extracted from, or <see langword="null"/> when it was
+    /// not extracted from one. Copies made by older versions of vela have only the archive itself.
+    /// </summary>
+    public string? FindArchiveSha256(string name, string version)
     {
-        var marker = new FileInfo(Path.Combine(GetPackagePath(name, version), VerifiedMarkerFileName));
+        if (ReadMarker(name, version, ArchiveMarkerFileName) is { } recorded)
+        {
+            return recorded.Length == 0 ? null : recorded;
+        }
+
+        var archive = GetArchivePath(name, version);
+        return File.Exists(archive) ? Tuf.TufVerifier.ComputeSha256Hex(archive) : null;
+    }
+
+    private string? ReadMarker(string name, string version, string fileName)
+    {
+        var marker = new FileInfo(Path.Combine(GetPackagePath(name, version), fileName));
         return marker.Exists && marker.Length <= MaxMarkerBytes ? File.ReadAllText(marker.FullName) : null;
     }
 

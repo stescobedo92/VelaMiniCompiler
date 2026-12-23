@@ -5,13 +5,13 @@ description: Reproduce the supported Vela workflows with the stock CLI, the Task
 
 # End-to-end checks
 
-Start at the [repository root](../examples/#setup) with Vela 0.7.0. Use `vela` for the installed CLI or [build the CLI](./modulos#preparar-la-cli) to define `$vela` and use `dotnet $vela`. Each check covers the stated case and environment.
+Start at the [repository root](../examples/#setup) with Vela 0.8.0. Use `vela` for the installed CLI or [build the CLI](./modulos#preparar-la-cli) to define `$vela` and use `dotnet $vela`. Each check covers the stated case and environment.
 
 | Verified feature | What to reproduce |
 | --- | --- |
 | ✅ Multi-file packages and modules | [Import inventory rules](./modulos) and reserve five units out of twelve. |
 | ✅ `public`, `private` and `internal` | [Check allowed calls and rejected access](#modules) at file and package boundaries. |
-| ✅ Workspaces | [Check and test two members](#cli) using a shared workspace manifest. |
+| ✅ Workspaces | [Check and test every member](#cli) using a shared workspace manifest. |
 | ✅ HTTP parameters and status codes | [Create, list, update and delete tasks](./tareas). Check `Location`, `201`, `204`, `400` and `404`. |
 | ✅ Typed JSON | [Read and validate records](./tareas#contratos-de-entrada-y-salida). Reject missing, duplicated or unknown fields. |
 | ✅ Swagger schemas and parameters | [Execute a request](#swagger) with a path or query parameter and inspect the indented response. |
@@ -26,7 +26,7 @@ Start at the [repository root](../examples/#setup) with Vela 0.7.0. Use `vela` f
 | ✅ Data validation | [Round-trip nested data](../examples/data-formats) and [detect schema drift](../examples/sql-engines#drift) before a write. |
 | ✅ HTTP transport | [Test authentication, CORS, rate limiting, TLS and WebSockets](../examples/http-pipeline#transport). |
 | ✅ Libraries and portable targets | [Run the C/C++ callers, Wasm and WASI](../examples/native-targets). |
-| ✅ Applications | [Observe the same state transition](./platforms#app) on Windows, in a browser and on an Android emulator. |
+| ✅ Applications | [Run the same application](../guides/apps) on Windows, in a browser and on an Android emulator. |
 | 🧪 Experimental targets | [Boot the guest and verify the filter](./platforms#verify) on simulators. |
 
 ## Verify the global installation {#global}
@@ -61,7 +61,7 @@ dotnet $vela workspace test examples/packages
 dotnet $vela test examples/packages/stock --watch
 ~~~
 
-Expect two members with zero failures. Inventory runs two tests and the API runs three. Save a change to `stock/tests/reservations.vela` under `examples/packages` to trigger another test run. Press `Ctrl+C` to exit watch mode. On a Windows x64 build host with [Native AOT prerequisites](/guides/targets), publish and run the CLI.
+Expect every member to finish with zero failures. Inventory runs two tests and the API runs three. Save a change to `stock/tests/reservations.vela` under `examples/packages` to trigger another test run. Press `Ctrl+C` to exit watch mode. On a Windows x64 build host with [Native AOT prerequisites](/guides/targets), publish and run the CLI.
 
 ~~~powershell
 dotnet $vela publish examples/packages/stock --target win-x64

@@ -62,6 +62,7 @@ Bearer metadata, reserved paths, and the generated API template that enables
 Swagger by default.
 
 ::: warning
-Middleware chains are not part of the current surface. The Kestrel host
-terminates plain HTTP; put TLS in front of it for production.
+The server uses HTTP without encryption. Call `http.use_tls` or put TLS in front
+of it before you publish it. Then [protect the routes](./protect-api) with roles,
+policies and tokens, and add [filters and limits](../examples/http-pipeline).
 :::

@@ -1,0 +1,10 @@
+include examples.receipt as receipt;
+
+fn main() -> Int {
+    let coffee = 250;
+    let book = 1905;
+    print(receipt.line("Coffee", coffee, 24));
+    print(receipt.line("Vela book", book, 24));
+    print(receipt.line("Total", coffee + book, 24));
+    return 0;
+}

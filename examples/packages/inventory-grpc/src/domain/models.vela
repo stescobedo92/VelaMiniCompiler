@@ -1,0 +1,40 @@
+module inventory.models;
+
+// Each field keeps its number when the record changes, so old clients still understand the messages.
+
+public record Product {
+    @number(1)
+    @required
+    @max_length(40)
+    code: Text;
+    @number(2)
+    @required
+    @max_length(120)
+    name: Text;
+    /// Units that nobody has reserved.
+    @number(3)
+    units: Int;
+}
+
+public record ProductCode {
+    @number(1)
+    @required
+    @max_length(40)
+    code: Text;
+}
+
+public record Reservation {
+    @number(1)
+    @required
+    @max_length(40)
+    code: Text;
+    @number(2)
+    units: Int;
+}
+
+public record ImportResult {
+    @number(1)
+    products: Int;
+    @number(2)
+    units: Int;
+}

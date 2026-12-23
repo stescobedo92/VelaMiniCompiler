@@ -2,3 +2,8 @@
 name = "vela.std.cli"
 version = "0.1.0"
 kind = "source-library"
+summary = "Commands, options and help for a command-line program."
+authors = "Vela"
+tags = "cli, console"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

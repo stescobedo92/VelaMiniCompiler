@@ -5,15 +5,15 @@ description: "Build a multi-file inventory CLI, enforce visibility, run tests on
 
 # Projects, modules and tests
 
-::: info Vela 0.7.0
-Use the [tagged examples](../examples/#setup) to keep the packages and compiler in sync. With an installed 0.7.0 CLI, replace `dotnet $vela` with `vela`. The steps below also work from a local build.
+::: info Vela 0.8.0
+Use the [tagged examples](../examples/#setup) to keep the packages and compiler in sync. With an installed 0.8.0 CLI, replace `dotnet $vela` with `vela`. The steps below also work from a local build.
 :::
 
 ## Set up the CLI {#preparar-la-cli}
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) that matches the repository's `global.json`. Run the following in PowerShell. If you already have a checkout, start in the repository root and skip the first two commands.
 
 ~~~powershell
-git clone --branch v0.7.0 https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.8.0 https://github.com/stescobedo92/VelaMiniCompiler.git
 Set-Location VelaMiniCompiler
 dotnet build Vela.slnx -c Release
 $vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
@@ -23,7 +23,7 @@ dotnet $vela doctor
 In Bash, set `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/vela.dll"` and use `dotnet "$vela"`. The diagnostic command locates the SDK, signed catalog and runtime projects. For [Native AOT](/guides/targets), also verify the linker and native tools on the build host.
 
 ## Reserve inventory {#construir-una-reserva-de-inventario}
-The [stock package](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/stock) accepts a reservation up to the current quantity. Reserving every available unit returns `Some(0)`. An invalid reservation returns `None`. Callers can distinguish an empty warehouse from a rejected request.
+The [stock package](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/stock) accepts a reservation up to the current quantity. Reserving every available unit returns `Some(0)`. An invalid reservation returns `None`. Callers can distinguish an empty warehouse from a rejected request.
 
 ### 1. Declare the package {#_1-declarar-el-paquete}
 The `examples/packages/stock/vela.toml` manifest specifies the entry point.
@@ -78,12 +78,55 @@ Move drafts and duplicate functions out of `src/` before building. Pass the pack
 | `public` | Files and source packages that import the module. |
 | No modifier | Package scope in an explicit module. Files without a module retain earlier conventions. |
 
-A file declares at most one `module`. Multiple files can contribute to the same module. Functions in different modules can share names. Use `include name as alias` and `alias.function_name()` to call across modules. Types and constants still require unique names across a compilation. Standard library and external package aliases keep their shared compilation scope. A `public` function needs a separate [native ABI](/guides/native-interop) export to be callable from C.
+A file declares at most one `module`. Multiple files can contribute to the same module. Functions in different modules can share names. Use `include name as alias` and `alias.function_name()` to call across modules. [Types and constants](#type-namespaces) follow the same rule since version 0.8.0. Standard library and external package aliases keep their shared compilation scope. A `public` function needs a separate [native ABI](/guides/native-interop) export to be callable from C.
 
 In a copy, replace `stock.reserve(12, 5)` with `stock.valid(5)`. Expect `VEL3043` in the caller. Cycles produce `VEL3042` and an unknown operation in an imported module produces `VEL3044`.
 
+## Reuse a type name in several modules {#type-namespaces}
+::: info Since Vela 0.8.0
+This section needs Vela 0.8.0 or later. Version 0.7.0 requires type and constant names to be unique across a compilation, and its tag does not contain this example.
+:::
+
+The `examples/packages/orders` package has two records called `Item`. One is a line of a sales order and the other counts units on a warehouse shelf. Each module also declares its own `Status` and `LIMIT`.
+
+<<< @/../examples/packages/orders/src/sales/orders.vela
+
+<<< @/../examples/packages/orders/src/warehouse/stock.vela
+
+The `checkout` module imports both and names each type through its alias.
+
+<<< @/../examples/packages/orders/src/checkout.vela
+
+<<< @/../examples/packages/orders/src/main.vela
+
+<<< @/../examples/packages/orders/tests/checkout.vela
+
+~~~powershell
+dotnet $vela run examples/packages/orders
+dotnet $vela test examples/packages/orders
+~~~
+
+The program prints the total in cents, the shelf and the sum of both limits. Three tests pass.
+
+~~~text
+9980
+Item { product = Keyboard, units = 7 }
+110
+~~~
+
+| You write | The compiler uses |
+| --- | --- |
+| `Item` in a module that declares it | That declaration, even if an import exports another `Item`. |
+| `Item` when one import exports it | The imported declaration. |
+| `Item` when two imports export it | None. `VEL3050` suggests `orders.Item` and `stock.Item`. |
+| `stock.Item`, `stock.LIMIT`, `stock.Status.SoldOut` | The declaration in the module behind the alias. |
+| `case Accepted` or `case Status.Accepted` | The enum of the value in the `match`. The module is optional. |
+| `calendar.Date` | The `Date` declared by `calendar`. Outside that module, `Date` alone is still the built-in type. |
+
+In a copy, replace `stock.Item("Keyboard", 7)` with `Item("Keyboard", 7)` in `main.vela`. The first error is `VEL3050`. A `private` type does not cause ambiguity in other files. Two types with the same name in one module produce `VEL3000`. OpenAPI schemas use `module.Name` as the title only for names that several modules share.
+
 ## Check multiple projects {#verificar-varios-proyectos}
-The `examples/packages/vela.workspace.json` file groups inventory and the [Tasks API](./tareas).
+The `examples/packages/vela.workspace.json` file groups inventory, [orders](#type-namespaces) and the [Tasks API](./tareas).
 
 <<< @/../examples/packages/vela.workspace.json
 

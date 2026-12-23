@@ -14,7 +14,7 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | --- | --- | --- |
 | Solution | 1,231 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
 | Examples | Ten integration tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
-| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and seven adapters | Discovery alone leaves connections and per-platform distribution untested. |
+| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and eight adapters | Discovery alone leaves connections and per-platform distribution untested. |
 | Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Type names must still be unique within a compilation. |
 | Inventory | Two tests covering the last item and invalid quantities. Windows x64 Native AOT executable printed `7`. | One console application. |
 | Tasks API | Three tests covering JSON, SQLite transactions, HTTP, OpenAPI and CRUD. The published executable ran and the browser displayed indented live Swagger responses. | Loopback and test data. Sustained load, high availability and public access remain untested. |
@@ -23,6 +23,7 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
 | Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
 | PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
+| [Vela 0.8.0](../release/changelog#v0-8-0) | [One application for the web, Android and the desktop](../guides/apps), typed [GraphQL](../guides/graphql) and [gRPC](../guides/grpc), [access policies](../guides/protect-api) and a [signed package registry](../guides/publish-packages) | The macOS desktop with a real window, a physical phone and iOS remain unverified. |
 | [Vela 0.7.0](./next) | [Apps and firmware](./platforms), ABI checks, typed YAML and live schema comparisons | Android ARM64 execution and hardware timing remain unverified. |
 | [Vela 0.6.0](./release-06) | Native YAML, checked SQL, C17, C++17, Chrome, Node and WASI Preview 1 | Six scalar types and flat record inputs on the portable path. |
 
@@ -67,7 +68,7 @@ The project generates `coverage/coverage.json`. Inspect the [installer tests](ht
 | `framework-dependent` | Published directory and a compatible runtime on the target | Example API, GUI and other projects with adapters |
 | `single-file` | Self-contained executable and external application files | Bundle the runtime in one file. Keep migrations, configuration and data separate. |
 
-Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. In Vela 0.7.0, `--mode native-aot` must produce a native binary or fail. Before deployment, run that binary on the target OS, ship all native dependencies and validate desktop behavior with a real window. See [adapter tests](./next#adapters) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. Since Vela 0.7.0, `--mode native-aot` must produce a native binary or fail. Before deployment, run that binary on the target OS, ship all native dependencies and validate desktop behavior with a real window. See [adapter tests](./next#adapters) and [Native AOT limitations](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 
 ## Before exposing an API {#antes-de-exponer-una-api}
 | Area | Suggested acceptance criteria |

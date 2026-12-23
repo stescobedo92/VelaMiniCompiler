@@ -1,258 +1,367 @@
-using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+using Vela.Http.Graphql;
 
 namespace Vela.Http;
 
-/// <summary>Minimal GraphQL schema: named query fields returning JSON text fragments.</summary>
+/// <summary>A GraphQL schema: its queries, mutations, subscriptions, and the fields added to record types.</summary>
 public sealed class VelaGraphqlSchema
 {
-    private readonly ConcurrentDictionary<string, Func<string, string>> _queries = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, Func<string, string>> _mutations = new(StringComparer.Ordinal);
+    private readonly Lock _lock = new();
+    private readonly List<GraphqlField<GraphqlRoot>> _queries = [];
+    private readonly List<GraphqlField<GraphqlRoot>> _mutations = [];
+    private readonly List<GraphqlField<GraphqlRoot>> _subscriptions = [];
+    private readonly Dictionary<GraphqlType, List<GraphqlField>> _fields = [];
+    private GraphqlLimits _limits = new();
+    private bool _hasIntrospection = true;
+    private Action<string, string>? _onError;
 
-    /// <summary>Registers a query field. Handler receives a JSON object of arguments (may be "{}").</summary>
-    public void Query(string name, Func<string, string> handler)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(handler);
-        _queries[name] = handler;
-    }
+    // Built on first use, and again after a change.
+    private volatile GraphqlModel? _model;
 
-    /// <summary>Registers a query field with no arguments.</summary>
+    /// <summary>Adds a query that receives its arguments as a JSON object and returns JSON text.</summary>
+    public void Query(string name, Func<string, string> handler) => AddJson(_queries, name, true, handler);
+
+    /// <summary>Adds a query without arguments that returns JSON text.</summary>
     public void Query(string name, Func<string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        Query(name, _ => handler());
+        AddJson(_queries, name, false, _ => handler());
     }
 
-    /// <summary>Registers a mutation field.</summary>
-    public void Mutation(string name, Func<string, string> handler)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(handler);
-        _mutations[name] = handler;
-    }
+    /// <summary>Adds a mutation that receives its arguments as a JSON object and returns JSON text.</summary>
+    public void Mutation(string name, Func<string, string> handler) => AddJson(_mutations, name, true, handler);
 
-    /// <summary>Registers a mutation field with no arguments.</summary>
+    /// <summary>Adds a mutation without arguments that returns JSON text.</summary>
     public void Mutation(string name, Func<string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        Mutation(name, _ => handler());
+        AddJson(_mutations, name, false, _ => handler());
     }
 
-    /// <summary>Executes a tiny subset of GraphQL queries/mutations and returns a JSON envelope.</summary>
-    public string Execute(string document)
+    /// <summary>Adds a typed query.</summary>
+    public void AddQuery(GraphqlField<GraphqlRoot> field) => Add(_queries, field);
+
+    /// <summary>Adds a typed mutation.</summary>
+    public void AddMutation(GraphqlField<GraphqlRoot> field) => Add(_mutations, field);
+
+    /// <summary>Adds a typed subscription.</summary>
+    public void AddSubscription(GraphqlSubscriptionField field) => Add(_subscriptions, field);
+
+    /// <summary>Adds a computed field to a type that a query returns.</summary>
+    public void AddField<TParent>(GraphqlObject<TParent> type, GraphqlField<TParent> field)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        ArgumentNullException.ThrowIfNull(field);
+        Change(() =>
+        {
+            if (!_fields.TryGetValue(type.Type.Nullable, out var fields))
+            {
+                _fields[type.Type.Nullable] = fields = [];
+            }
+
+            fields.Add(field);
+        });
+    }
+
+    /// <summary>Changes how deep a query can be, how many fields it can select, and how many list items it can return.</summary>
+    public void Limit(int depth, int fields, int items)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(depth);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(fields);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fields, 1_000_000);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(items);
+        Change(() => _limits = new GraphqlLimits(depth, fields, items));
+    }
+
+    /// <summary>Allows or forbids the queries that describe the schema.</summary>
+    public void Introspection(bool isEnabled) => Change(() => _hasIntrospection = isEnabled);
+
+    /// <summary>Calls <paramref name="handler"/> with the field and the message of an error that clients do not see.</summary>
+    public void OnError(Action<string, string> handler) => _onError = handler;
+
+    /// <summary>Returns the schema in the schema definition language.</summary>
+    public string Sdl() => GraphqlSdl.Write(Model);
+
+    /// <summary>Runs a query or mutation without a server and returns the JSON response.</summary>
+    public string Execute(string document) => Execute(document, "");
+
+    /// <summary>Runs a query or mutation with a JSON object of variables, without a server.</summary>
+    public string Execute(string document, string variables)
     {
         ArgumentNullException.ThrowIfNull(document);
-        document = document.Trim();
-        if (document.Length == 0)
-        {
-            return Error("empty query");
-        }
-
-        var parser = new DocumentParser(document);
-        if (!parser.TryParse(out var isMutation, out var field, out var arguments))
-        {
-            return Error("unsupported GraphQL document");
-        }
-
-        var map = isMutation ? _mutations : _queries;
-        if (!map.TryGetValue(field, out var handler))
-        {
-            return Error($"unknown field '{field}'");
-        }
-
-        string value;
+        using var response = new GraphqlResponse(document);
+        JsonDocument? json = null;
         try
         {
-            value = handler(arguments.ToJsonString());
+            json = string.IsNullOrWhiteSpace(variables) ? null : JsonDocument.Parse(variables);
+            ExecuteAsync(new GraphqlRequest(document, null, json?.RootElement), response, null, default).AsTask().GetAwaiter().GetResult();
         }
-        catch (Exception ex)
+        catch (JsonException)
         {
-            return Error(ex.Message);
+            WriteFailure(response, "The variables are not valid JSON.", null);
+        }
+        finally
+        {
+            json?.Dispose();
         }
 
-        return new JsonObject
-        {
-            ["data"] = new JsonObject { [field] = EnsureJsonValue(value) },
-        }.ToJsonString();
+        return Encoding.UTF8.GetString(response.Content.Span);
     }
 
-    private static string Error(string message)
-        => new JsonObject
-        {
-            ["errors"] = new JsonArray(new JsonObject { ["message"] = message }),
-        }.ToJsonString();
-
-    private static JsonNode? EnsureJsonValue(string? value)
+    internal GraphqlModel Model
     {
-        if (string.IsNullOrWhiteSpace(value))
+        get
+        {
+            if (_model is { } current)
+            {
+                return current;
+            }
+
+            lock (_lock)
+            {
+                return _model ??= new GraphqlModel([.. _queries], [.. _mutations], [.. _subscriptions], _fields, _limits, _hasIntrospection);
+            }
+        }
+    }
+
+    internal void Report(string field, Exception exception)
+    {
+        try
+        {
+            _onError?.Invoke(field, exception.Message);
+        }
+        catch (Exception)
+        {
+            // A failing error handler must not replace the response.
+        }
+    }
+
+    /// <summary>
+    /// Parses, checks, and runs a request, and writes the response. A subscription is returned for the caller to run.
+    /// </summary>
+    internal async ValueTask<GraphqlOutcome> ExecuteAsync(
+        GraphqlRequest request, GraphqlResponse response, HttpContext? http, CancellationToken cancellation)
+    {
+        GraphqlOperation operation;
+        GraphqlContext context;
+        GraphqlPlan plan;
+        try
+        {
+            var model = Model;
+            var document = model.Load(request.Query, out var problems);
+            if (problems.Count == 0)
+            {
+                operation = Select(document, request.Operation);
+                if (request.IsReadOnly && operation.Kind == GraphqlOperationKind.Mutation)
+                {
+                    WriteFailure(response, "Send this operation with POST.", operation.Location);
+                    return new GraphqlOutcome(GraphqlStatus.WrongMethod);
+                }
+
+                var variables = ReadVariables(model, operation, request.Variables, problems);
+                context = new GraphqlContext(this, model, variables, http, cancellation);
+                plan = problems.Count == 0 ? operation.Plan ?? GraphqlPlanner.Plan(model, document, operation, context, new GraphqlBudget(model.Limits)) : null!;
+            }
+            else
+            {
+                (operation, context, plan) = (null!, null!, null!);
+            }
+
+            if (problems.Count != 0)
+            {
+                WriteProblems(response, problems);
+                return new GraphqlOutcome(GraphqlStatus.Invalid);
+            }
+        }
+        catch (GraphqlRequestException problem)
+        {
+            WriteFailure(response, problem.Message, problem.Location);
+            return new GraphqlOutcome(GraphqlStatus.Invalid);
+        }
+
+        if (operation.Kind == GraphqlOperationKind.Subscription)
+        {
+            return new GraphqlOutcome(GraphqlStatus.Subscription, context, plan.Fields[0]);
+        }
+
+        await WriteDataAsync(response, context, () =>
+            GraphqlObject<GraphqlRoot>.ExecuteAsync(context, plan, [default], operation.Kind == GraphqlOperationKind.Mutation));
+        return new GraphqlOutcome(GraphqlStatus.Completed);
+    }
+
+    /// <summary>Writes <c>{"data":...}</c> and the errors found on the way.</summary>
+    internal async ValueTask WriteDataAsync(GraphqlResponse response, GraphqlContext context, Func<ValueTask<GraphqlColumn>> resolve)
+    {
+        response.Raw("{\"data\":"u8);
+        var start = response.Length;
+        response.Context = context;
+        try
+        {
+            if (!(await resolve()).Write(response))
+            {
+                response.Truncate(start);
+                response.Raw("null"u8);
+            }
+        }
+        catch (GraphqlLimitException exception)
+        {
+            response.Truncate(start);
+            response.Raw("null"u8);
+            response.AddError(exception.Message, null);
+        }
+        catch (Exception exception) when (!context.Cancellation.IsCancellationRequested)
+        {
+            Report("", exception);
+            response.Truncate(start);
+            response.Raw("null"u8);
+            response.AddError("The request could not be completed.", null);
+        }
+
+        if (response.HasErrors)
+        {
+            response.Byte((byte)',');
+            response.WriteErrors();
+        }
+
+        response.Byte((byte)'}');
+        context.Cancellation.ThrowIfCancellationRequested();
+    }
+
+    internal static void WriteFailure(GraphqlResponse response, string message, GraphqlLocation? location) =>
+        WriteProblems(response, [new GraphqlRequestException(message, location)]);
+
+    private static void WriteProblems(GraphqlResponse response, List<GraphqlRequestException> problems)
+    {
+        response.Truncate(0);
+        foreach (var problem in problems)
+        {
+            response.AddError(problem.Message, problem.Location);
+        }
+
+        response.Byte((byte)'{');
+        response.WriteErrors();
+        response.Byte((byte)'}');
+    }
+
+    private static GraphqlOperation Select(GraphqlDocument document, string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return document.Operations.Count switch
+            {
+                0 => throw new GraphqlRequestException("The document contains no operation."),
+                1 => document.Operations[0],
+                _ => throw new GraphqlRequestException("The document has several operations. Send 'operationName' to choose one.")
+            };
+        }
+
+        return document.Operations.Find(operation => operation.Name == name)
+            ?? throw new GraphqlRequestException($"The document has no operation '{GraphqlInputChecker.Shorten(name)}'.");
+    }
+
+    private static Dictionary<string, GraphqlValue>? ReadVariables(
+        GraphqlModel model, GraphqlOperation operation, JsonElement? json, List<GraphqlRequestException> problems)
+    {
+        if (json is { ValueKind: not (JsonValueKind.Object or JsonValueKind.Null) })
+        {
+            throw new GraphqlRequestException("The variables must be a JSON object.");
+        }
+
+        if (operation.Variables.Count == 0)
         {
             return null;
         }
 
-        var trimmed = value.Trim();
-        try
+        var values = new Dictionary<string, GraphqlValue>(StringComparer.Ordinal);
+        var given = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (json is { ValueKind: JsonValueKind.Object } members)
         {
-            return JsonNode.Parse(trimmed);
+            // Reads the object once, because each search in a JsonElement starts from the beginning.
+            var names = operation.Variables.Select(static variable => variable.Name).ToHashSet(StringComparer.Ordinal);
+            foreach (var member in members.EnumerateObject())
+            {
+                if (names.Contains(member.Name))
+                {
+                    given[member.Name] = member.Value;
+                }
+            }
         }
-        catch (JsonException)
+
+        foreach (var variable in operation.Variables)
         {
-            return JsonValue.Create(trimmed);
+            if (problems.Count >= GraphqlValidator.MaximumProblems)
+            {
+                break;
+            }
+
+            var type = model.FindType(variable.Type)!;
+            if (given.TryGetValue(variable.Name, out var element))
+            {
+                GraphqlValue value;
+                try
+                {
+                    value = GraphqlJson.Read(element);
+                }
+                catch (InvalidOperationException)
+                {
+                    throw new GraphqlRequestException($"The variable '${variable.Name}' has an incomplete Unicode character.", variable.Location);
+                }
+
+                GraphqlInputChecker.Check(type, value, isJson: true, (message, _) =>
+                {
+                    problems.Add(new GraphqlRequestException($"The variable '${variable.Name}' is not valid. {message}", variable.Location));
+                    return problems.Count < GraphqlValidator.MaximumProblems;
+                });
+                values[variable.Name] = value;
+            }
+            else if (variable.Default is not null)
+            {
+                values[variable.Name] = variable.Default;
+            }
+            else if (type.Kind == GraphqlKind.NonNull)
+            {
+                problems.Add(new GraphqlRequestException($"The variable '${variable.Name}' of type {type} needs a value.", variable.Location));
+            }
         }
+
+        return values;
     }
 
-    // One anonymous query/mutation, one field, and named scalar arguments. Consume
-    // the entire document before invoking a resolver so unsupported syntax cannot
-    // accidentally execute a valid-looking substring (especially a mutation).
-    private sealed class DocumentParser(string document)
+    private void AddJson(List<GraphqlField<GraphqlRoot>> fields, string name, bool hasArguments, Func<string, string> handler)
     {
-        private int _position;
-
-        public bool TryParse(out bool isMutation, out string field, out JsonObject arguments)
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(handler);
+        Change(() =>
         {
-            isMutation = false;
-            field = string.Empty;
-            arguments = new JsonObject();
-            SkipIgnored();
-            if (!Consume('{'))
-            {
-                var operation = ReadName();
-                if (operation is not ("query" or "mutation"))
-                {
-                    return false;
-                }
+            // Untyped fields have always replaced an earlier one with the same name.
+            fields.RemoveAll(field => field.Name == name);
+            fields.Add(new GraphqlJsonField(name, hasArguments, handler));
+        });
+    }
 
-                isMutation = operation == "mutation";
-                if (!Consume('{'))
-                {
-                    return false;
-                }
-            }
+    private void Add(List<GraphqlField<GraphqlRoot>> fields, GraphqlField<GraphqlRoot> field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        Change(() => fields.Add(field));
+    }
 
-            field = ReadName();
-            if (field.Length == 0)
-            {
-                return false;
-            }
-
-            if (Consume('('))
-            {
-                do
-                {
-                    var name = ReadName();
-                    if (name.Length == 0 || arguments.ContainsKey(name) || !Consume(':')
-                        || !TryReadScalar(out var value))
-                    {
-                        return false;
-                    }
-
-                    arguments.Add(name, value);
-                }
-                while (!Consume(')'));
-            }
-
-            return Consume('}') && _position == document.Length;
-        }
-
-        private bool TryReadScalar(out JsonNode? value)
+    private void Change(Action change)
+    {
+        lock (_lock)
         {
-            value = null;
-            SkipIgnored();
-            var start = _position;
-            if (_position < document.Length && document[_position] == '"')
-            {
-                _position++;
-                var closed = false;
-                while (_position < document.Length)
-                {
-                    var current = document[_position++];
-                    if (current == '\\' && _position < document.Length)
-                    {
-                        _position++;
-                    }
-                    else if (current == '"')
-                    {
-                        closed = true;
-                        break;
-                    }
-                }
-
-                if (!closed)
-                {
-                    return false;
-                }
-            }
-            else
-            {
-                while (_position < document.Length
-                    && !IsIgnored(document[_position]) && document[_position] != ')')
-                {
-                    _position++;
-                }
-            }
-
-            try
-            {
-                value = JsonNode.Parse(document[start.._position]);
-                if (value is JsonValue scalar && scalar.GetValueKind() == JsonValueKind.String)
-                {
-                    // Decode now: JsonNode otherwise defers invalid Unicode
-                    // escapes until the resolver tries to read its arguments.
-                    value = JsonValue.Create(scalar.GetValue<string>());
-                }
-
-                return value is null or JsonValue;
-            }
-            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
-            {
-                return false;
-            }
+            change();
+            _model = null;
         }
-
-        private string ReadName()
-        {
-            SkipIgnored();
-            var start = _position;
-            if (_position < document.Length && IsNameStart(document[_position]))
-            {
-                _position++;
-                while (_position < document.Length
-                    && (IsNameStart(document[_position]) || char.IsAsciiDigit(document[_position])))
-                {
-                    _position++;
-                }
-            }
-
-            return document[start.._position];
-        }
-
-        private bool Consume(char expected)
-        {
-            SkipIgnored();
-            if (_position >= document.Length || document[_position] != expected)
-            {
-                return false;
-            }
-
-            _position++;
-            SkipIgnored();
-            return true;
-        }
-
-        private void SkipIgnored()
-        {
-            while (_position < document.Length && IsIgnored(document[_position]))
-            {
-                _position++;
-            }
-        }
-
-        private static bool IsNameStart(char value) => char.IsAsciiLetter(value) || value == '_';
-
-        private static bool IsIgnored(char value) => value is ' ' or '\t' or '\r' or '\n' or ',';
     }
 }
+
+internal readonly record struct GraphqlRequest(string Query, string? Operation, JsonElement? Variables, bool IsReadOnly = false);
+
+internal enum GraphqlStatus : byte { Completed, Invalid, WrongMethod, Subscription }
+
+internal readonly record struct GraphqlOutcome(GraphqlStatus Status, GraphqlContext? Context = null, GraphqlPlanField? Subscription = null);
 
 /// <summary>Static helpers emitted by the Vela GraphQL core module.</summary>
 public static class VelaGraphql

@@ -1,0 +1,51 @@
+include vela.core.io as io;
+include vela.core.yaml as yaml;
+
+record Server {
+    @required
+    image: Text;
+    replicas: Int;
+    ports: List<Int>;
+}
+
+record Settings {
+    defaults: Server;
+    servers: HashMap<Text, Server>;
+}
+
+fn load() -> List<Settings> {
+    return match yaml.deserialize_all<Settings>(io.read_text("deployments.yaml")) {
+        case Some(documents) => documents,
+        default => Vector<Settings>()
+    };
+}
+
+@test
+fn shared_values_are_read_once_and_replaced() -> Void {
+    let shop = load()[0];
+    assert shop.servers["test"].replicas == 1;
+    assert shop.servers["live"].replicas == 3;
+    assert shop.servers["live"].image == "shop:2.4";
+    assert shop.servers["live"].ports.count == 2;
+}
+
+@test
+fn a_tag_keeps_a_number_as_text() -> Void {
+    assert load()[1].defaults.image == "17";
+}
+
+@test
+fn one_wrong_document_rejects_the_text() -> Void {
+    assert !yaml.deserialize_all<Int>("1\n---\nmany").has_value;
+    assert !yaml.deserialize_all<Settings>("defaults: *missing").has_value;
+    // "deserialize" accepts only one document.
+    assert !yaml.deserialize<Int>("1\n---\n2").has_value;
+}
+
+fn main() -> Int {
+    for document in load() {
+        print($"{document.defaults.image}: {document.servers.count} server(s)");
+    }
+
+    return 0;
+}

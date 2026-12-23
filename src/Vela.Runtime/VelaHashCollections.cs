@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
@@ -11,7 +12,13 @@ public sealed class VelaHashMap<TKey, TValue>
     : IEnumerable<(TKey Key, TValue Value)>
     where TKey : notnull
 {
-    private readonly Dictionary<TKey, TValue> _items;
+    // The maps of a request share this one until their first key, because most of them stay empty. Nobody may write to it.
+    private static readonly Dictionary<TKey, TValue> NoInput = [];
+
+    private Dictionary<TKey, TValue> _items;
+
+    // A flag costs less in each insertion than a comparison with NoInput.
+    private bool _isShared;
 
     /// <summary>Initializes an empty hash map with the runtime default capacity.</summary>
     public VelaHashMap()
@@ -27,6 +34,13 @@ public sealed class VelaHashMap<TKey, TValue>
         _items = new Dictionary<TKey, TValue>(capacity, EqualityComparer<TKey>.Default);
     }
 
+    /// <summary>Initializes the map of <see cref="VelaHashMap.ForInput"/>.</summary>
+    internal VelaHashMap(bool isShared)
+    {
+        _items = NoInput;
+        _isShared = isShared;
+    }
+
     /// <summary>Gets the number of key-value pairs stored in the map.</summary>
     public int Count => _items.Count;
 
@@ -37,7 +51,7 @@ public sealed class VelaHashMap<TKey, TValue>
     public TValue this[TKey key]
     {
         get => _items[key];
-        set => _items[key] = value;
+        set => Writable()[key] = value;
     }
 
     /// <summary>Reads the value for <paramref name="key"/>, raising a catchable Vela failure when it is absent.</summary>
@@ -57,7 +71,7 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <summary>Adds or replaces the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to add or update.</param>
     /// <param name="value">The value to associate with the key.</param>
-    public void Set(TKey key, TValue value) => _items[key] = value;
+    public void Set(TKey key, TValue value) => Writable()[key] = value;
 
     /// <summary>Looks up a value without throwing when <paramref name="key"/> is absent.</summary>
     /// <param name="key">The key to look up.</param>
@@ -81,11 +95,17 @@ public sealed class VelaHashMap<TKey, TValue>
     public void Reserve(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _ = _items.EnsureCapacity(capacity);
+        _ = Writable().EnsureCapacity(capacity);
     }
 
     /// <summary>Removes all entries from the map.</summary>
-    public void Clear() => _items.Clear();
+    public void Clear()
+    {
+        if (!_isShared)
+        {
+            _items.Clear();
+        }
+    }
 
     /// <summary>Returns an enumerator over the entries as key/value tuples; generated <c>for</c> loops bind to it.</summary>
     /// <returns>A value-type enumerator over the map entries.</returns>
@@ -94,6 +114,16 @@ public sealed class VelaHashMap<TKey, TValue>
     IEnumerator<(TKey Key, TValue Value)> IEnumerable<(TKey Key, TValue Value)>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    private Dictionary<TKey, TValue> Writable() => _isShared ? First() : _items;
+
+    // Out of line, so that the insertions stay small enough for the compiler to put them in the loops that call them.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Dictionary<TKey, TValue> First()
+    {
+        _isShared = false;
+        return _items = new Dictionary<TKey, TValue>(VelaInputKeyComparer<TKey>.Instance);
+    }
 
     /// <summary>Enumerates hash-map entries as key/value tuples without allocating an enumerator object.</summary>
     public struct Enumerator : IEnumerator<(TKey Key, TValue Value)>
@@ -116,6 +146,16 @@ public sealed class VelaHashMap<TKey, TValue>
         /// <summary>Releases the wrapped enumerator.</summary>
         public void Dispose() => _inner.Dispose();
     }
+}
+
+/// <summary>Creates the maps that need more than their constructor.</summary>
+public static class VelaHashMap
+{
+    /// <summary>
+    /// Creates an empty map for the keys of a request, a file or another source that the program does not control. Such keys
+    /// can have been chosen to make a map slow, so this one hashes numbers with a secret.
+    /// </summary>
+    public static VelaHashMap<TKey, TValue> ForInput<TKey, TValue>() where TKey : notnull => new(isShared: true);
 }
 
 /// <summary>

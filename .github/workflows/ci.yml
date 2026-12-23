@@ -93,6 +93,9 @@ jobs:
       - name: Test offline Swagger response formatting
         run: node --test eng/tests/swagger-response.test.mjs
 
+      - name: Check the reference packages of the core modules
+        run: node eng/packages/core-packages.mjs --check
+
       - name: Test projects included in Overview
         shell: pwsh
         run: |
@@ -138,6 +141,17 @@ jobs:
           echo '{"type":"module"}' > "$out/package.json"
           node "$out/vela-main.js" | grep -Fx Vela
 
+      - name: Use a web application in Chromium, Firefox and WebKit
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          dotnet src/Vela.Cli/bin/Release/net10.0/vela.dll build examples/packages/tasks-app --target web --output "$out/site"
+          npm install --prefix "$out/tools" --no-save --ignore-scripts playwright@1.66.1
+          "$out/tools/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
+          PLAYWRIGHT_ROOT="$out/tools" node eng/tests/app-browsers.mjs "$out/site"
+
       - name: Publish a native Tasks API and exercise Swagger and SQLite
         if: runner.os == 'Linux'
         shell: pwsh
@@ -182,6 +196,11 @@ jobs:
           "$out/test-c"
           clang++ -std=c++17 -x c++ -I"$out/object" examples/integration/portable-control.c -x none "$out/object/portable-control.o" -o "$out/test-cpp"
           "$out/test-cpp"
+          dotnet "$compiler" portable examples/integration/callbacks.vela --target object --output "$out/object"
+          for client in examples/integration/callbacks.c eng/tests/callback-release.c; do
+            gcc -std=c17 -O1 -g -fsanitize=thread -Wall -Wextra -Werror -I"$out/object" "$client" "$out/object/callbacks.o" -pthread -o "$out/test-threads"
+            setarch "$(uname -m)" -R "$out/test-threads"
+          done
           dotnet "$compiler" build examples/integration/portable-control.vela --target wasm32 --output "$out/build"
           node eng/tests/portable-control.mjs "$out/build/portable-control.wasm" "$out/wasi/portable-control.wasm"
           dotnet "$compiler" publish examples/integration/config.vela --mode native-aot --output "$out/config-app"
@@ -210,6 +229,8 @@ jobs:
             'examples/dependency-injection.vela',
             'examples/api-swagger.vela',
             'examples/lambda-capture.vela',
+            'examples/line-breaks.vela',
+            'examples/shared-state.vela',
             'examples/db-sqlite.vela',
             'examples/packages/vela-cli-app',
             'examples/packages/vela-logging-app',
@@ -227,3 +248,41 @@ jobs:
           name: test-results-${{ matrix.os }}
           if-no-files-found: ignore
           path: '**/TestResults/*.trx'
+
+  # ARM processors reorder memory accesses that x64 keeps in order.
+  arm64:
+    name: Test the language (Linux ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up pinned .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Vela.slnx
+
+      - name: Build with warnings as errors
+        run: dotnet build Vela.slnx --configuration Release --no-restore
+
+      - name: Test the language and its runtime
+        shell: pwsh
+        run: |
+          foreach ($project in 'Core', 'Backend', 'Runtime') {
+            dotnet test "tests/Vela.$project.Tests/Vela.$project.Tests.csproj" --configuration Release --no-build --no-restore
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Test development examples and the memory model
+        shell: pwsh
+        run: ./eng/tests/development.ps1
+
+      - name: Verify native upgrades
+        shell: pwsh
+        run: ./eng/tests/native-abi.ps1

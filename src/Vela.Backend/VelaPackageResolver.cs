@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Vela.Packages;
 
 namespace Vela.Backend;
 
@@ -46,6 +47,10 @@ public sealed record VelaPackageGraph(VelaPackageManifest Root, IReadOnlyList<Ve
 {
     /// <summary>Gets dependencies in build order, followed by the root package.</summary>
     public IEnumerable<VelaPackageManifest> BuildOrder => Packages;
+
+    /// <summary>Gets the packages that came from a registry, by manifest path.</summary>
+    internal IReadOnlyDictionary<string, VelaPackageGraphBuilder.Selection> Registry { get; init; } =
+        new Dictionary<string, VelaPackageGraphBuilder.Selection>();
 }
 
 /// <summary>Thrown when a Vela project manifest or dependency graph is invalid.</summary>
@@ -58,23 +63,17 @@ public sealed partial class VelaPackageResolver
 {
     private const string ManifestFileName = "vela.toml";
     private static readonly Regex PackageNamePattern = PackageNameRegex();
-    private static readonly Regex KeyValuePattern = KeyValueRegex();
-    private static readonly Regex DependencyPattern = DependencyRegex();
     private static readonly Regex RegistryDependencyPattern = RegistryDependencyRegex();
-    private static readonly Regex RegistryDependencySourceFirstPattern = RegistryDependencySourceFirstRegex();
 
-    /// <summary>Resolves a package directory or an explicit manifest path.</summary>
+    /// <summary>Resolves a package directory or an explicit manifest path from local paths and the package cache.</summary>
     public static VelaPackageGraph Resolve(string packagePath, bool writeLockFile = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
         var rootManifestPath = ResolveManifestPath(packagePath);
-        var states = new Dictionary<string, VisitState>(StringComparer.OrdinalIgnoreCase);
-        var ordered = new List<VelaPackageManifest>();
-        var manifestsByPath = new Dictionary<string, VelaPackageManifest>(StringComparer.OrdinalIgnoreCase);
 
-        Visit(rootManifestPath, states, ordered, manifestsByPath);
-        var root = manifestsByPath[rootManifestPath];
-        var graph = new VelaPackageGraph(root, ordered, Path.Combine(root.RootDirectory, "vela.lock"));
+        // Looking into the cache never waits, so the builder has always finished when it returns.
+        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), static request => ValueTask.FromResult(FindInCache(request)))
+            .BuildAsync(rootManifestPath).AsTask().GetAwaiter().GetResult();
         if (writeLockFile)
         {
             WriteLockFile(graph);
@@ -82,6 +81,11 @@ public sealed partial class VelaPackageResolver
 
         return graph;
     }
+
+    /// <summary>Reads the registry versions recorded in the <c>vela.lock</c> of a project.</summary>
+    /// <returns>Versions by package name; empty without a lock file.</returns>
+    public static IReadOnlyDictionary<string, string> ReadLockedVersions(string packagePath) =>
+        ReadLock(ResolveManifestPath(packagePath)).ToDictionary(static entry => entry.Key, static entry => entry.Value.Version, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Loads and validates one Vela manifest without resolving its dependencies.</summary>
     public static VelaPackageManifest LoadManifest(string packagePath)
@@ -98,7 +102,7 @@ public sealed partial class VelaPackageResolver
         foreach (var rawLine in File.ReadLines(manifestPath))
         {
             lineNumber++;
-            var line = StripComment(rawLine).Trim();
+            var line = VelaManifestText.StripComment(rawLine).Trim();
             if (line.Length == 0)
             {
                 continue;
@@ -117,14 +121,14 @@ public sealed partial class VelaPackageResolver
 
             if (section == "package")
             {
-                var match = KeyValuePattern.Match(line);
-                if (!match.Success)
+                var separator = line.IndexOf('=');
+                if (separator <= 0 || !VelaManifestText.TryReadString(line.AsSpan(separator + 1).Trim(), out var value))
                 {
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: expected 'key = \"value\"' in [package].");
                 }
 
-                var key = match.Groups["key"].Value;
-                if (!values.TryAdd(key, match.Groups["value"].Value))
+                var key = line[..separator].Trim();
+                if (!values.TryAdd(key, value))
                 {
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: duplicate package key '{key}'.");
                 }
@@ -150,51 +154,35 @@ public sealed partial class VelaPackageResolver
 
             if (section == "dependencies")
             {
-                var match = DependencyPattern.Match(line);
-                string dependencyName;
-                if (match.Success)
+                var separator = line.IndexOf('=');
+                if (separator <= 0 || !VelaPackageDependencySpec.TryParse(line[(separator + 1)..], out var spec))
                 {
-                    dependencyName = match.Groups["name"].Value;
-                    ValidatePackageName(dependencyName, manifestPath, lineNumber);
-                    if (!dependencyNames.Add(dependencyName))
-                    {
-                        throw new VelaPackageException($"{manifestPath}:{lineNumber}: duplicate dependency '{dependencyName}'.");
-                    }
-
-                    var relativePath = match.Groups["path"].Value;
-                    if (Path.IsPathRooted(relativePath))
-                    {
-                        throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' must use a relative path.");
-                    }
-
-                    dependencies.Add(new VelaPackageDependency(dependencyName, Path.GetFullPath(Path.Combine(rootDirectory, relativePath))));
-                    continue;
+                    var registryMatch = RegistryDependencyPattern.Match(line);
+                    throw new VelaPackageException(registryMatch.Success
+                        ? $"{manifestPath}:{lineNumber}: dependency '{registryMatch.Groups["name"].Value}' has an invalid version range '{registryMatch.Groups["version"].Value}'."
+                        : $"{manifestPath}:{lineNumber}: dependencies must use 'name = {{ path = \"relative/path\" }}', "
+                          + "'name = \"^1.0.0\"' or 'name = { version = \"^1.0.0\"[, source = \"registry-url\"] }'.");
                 }
 
-                var registryMatch = RegistryDependencyPattern.Match(line);
-                if (!registryMatch.Success)
-                {
-                    registryMatch = RegistryDependencySourceFirstPattern.Match(line);
-                }
-
-                if (!registryMatch.Success)
-                {
-                    throw new VelaPackageException(
-                        $"{manifestPath}:{lineNumber}: dependencies must use 'name = {{ path = \"relative/path\" }}' "
-                        + "or 'name = { version = \"^1.0.0\"[, source = \"registry-url\"] }'.");
-                }
-
-                dependencyName = registryMatch.Groups["name"].Value;
+                var dependencyName = line[..separator].Trim();
                 ValidatePackageName(dependencyName, manifestPath, lineNumber);
                 if (!dependencyNames.Add(dependencyName))
                 {
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: duplicate dependency '{dependencyName}'.");
                 }
 
-                var versionRange = registryMatch.Groups["version"].Value;
-                ValidateVersionRange(versionRange, manifestPath, lineNumber, dependencyName);
-                var source = registryMatch.Groups["source"].Success ? registryMatch.Groups["source"].Value : null;
-                dependencies.Add(new VelaPackageDependency(dependencyName, string.Empty, versionRange, source));
+                if (spec.Path is null)
+                {
+                    dependencies.Add(new VelaPackageDependency(dependencyName, string.Empty, spec.VersionRange, spec.Source));
+                    continue;
+                }
+
+                if (Path.IsPathRooted(spec.Path))
+                {
+                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' must use a relative path.");
+                }
+
+                dependencies.Add(new VelaPackageDependency(dependencyName, Path.GetFullPath(Path.Combine(rootDirectory, spec.Path))));
                 continue;
             }
 
@@ -235,95 +223,55 @@ public sealed partial class VelaPackageResolver
         };
     }
 
-    private static void Visit(
-        string manifestPath,
-        IDictionary<string, VisitState> states,
-        ICollection<VelaPackageManifest> ordered,
-        IDictionary<string, VelaPackageManifest> manifestsByPath)
+    /// <summary>Finds a restored copy that was verified against the dependency's registry.</summary>
+    private static VelaLocatedPackage FindInCache(VelaPackageRequest request)
     {
-        if (states.TryGetValue(manifestPath, out var state))
-        {
-            if (state == VisitState.Visiting)
-            {
-                throw new VelaPackageException($"Dependency cycle detected at '{manifestPath}'.");
-            }
-
-            return;
-        }
-
-        states[manifestPath] = VisitState.Visiting;
-        var manifest = LoadManifest(manifestPath);
-        manifestsByPath.Add(manifestPath, manifest);
-        foreach (var dependency in manifest.Dependencies)
-        {
-            var dependencyRoot = dependency.VersionRange is null
-                ? dependency.Path
-                : ResolveRegistryDependencyPath(manifest, dependency);
-            var dependencyManifestPath = ResolveManifestPath(dependencyRoot);
-            var dependencyManifest = LoadManifest(dependencyManifestPath);
-            if (!string.Equals(dependency.Name, dependencyManifest.Name, StringComparison.Ordinal))
-            {
-                throw new VelaPackageException($"Dependency '{dependency.Name}' in '{manifest.ManifestPath}' points to package '{dependencyManifest.Name}'.");
-            }
-
-            Visit(dependencyManifestPath, states, ordered, manifestsByPath);
-        }
-
-        states[manifestPath] = VisitState.Visited;
-        ordered.Add(manifest);
-    }
-
-    private static string ResolveRegistryDependencyPath(VelaPackageManifest manifest, VelaPackageDependency dependency)
-    {
-        var sourceUri = dependency.Source is not null && Uri.TryCreate(dependency.Source, UriKind.Absolute, out var parsed)
-            ? parsed
-            : null;
-        var cache = new Vela.Packages.VelaPackageCache();
+        var sourceUri = Uri.TryCreate(request.Source, UriKind.Absolute, out var parsed) ? parsed : null;
+        var cache = new VelaPackageCache();
         var scopedCache = sourceUri is null ? cache : cache.ForRegistry(sourceUri);
-        string? cached = null;
-        string? unverified = null;
-        try
+        var wanted = request.LockedVersion ?? request.VersionRange;
+        if (scopedCache.FindExtracted(request.Name, wanted, sourceUri) is { } cached)
         {
-            cached = scopedCache.FindExtracted(dependency.Name, dependency.VersionRange!, sourceUri);
-            unverified = cached is null ? scopedCache.FindExtracted(dependency.Name, dependency.VersionRange!) : null;
-        }
-        catch (FormatException)
-        {
-            // The range was validated while loading the manifest; an invalid range simply cannot resolve here.
-        }
-
-        if (cached is not null)
-        {
-            return cached;
+            var version = Path.GetFileName(cached);
+            var archive = scopedCache.FindArchiveSha256(request.Name, version);
+            return request.LockedArchive is not { } locked || locked.Version != version || string.Equals(locked.Sha256, archive, StringComparison.OrdinalIgnoreCase)
+                ? new VelaLocatedPackage(cached, archive)
+                : throw new VelaPackageException(
+                    $"The copy of '{request.Name}' {version} in the package cache does not come from the archive that vela.lock records: "
+                    + $"its SHA-256 is {archive ?? "unknown"}, and the lock has {locked.Sha256}. Run 'vela package restore' in the project, which checks what the registry has.");
         }
 
-        if (unverified is not null)
-        {
-            throw new VelaPackageException(
-                $"Dependency '{dependency.Name}' version '{dependency.VersionRange}' in '{manifest.ManifestPath}' is cached, "
-                + $"but that copy was not verified against '{dependency.Source}'. Restore it from that source first"
-                + " (for an explicitly unsigned HTTP registry, set VELA_ALLOW_UNSIGNED=1).");
-        }
-
-        throw new VelaPackageException(
-            $"Dependency '{dependency.Name}' version '{dependency.VersionRange}' in '{manifest.ManifestPath}' is not in the local package cache. "
-            + $"Run 'vela package add {dependency.Name}@{dependency.VersionRange}'"
-            + (dependency.Source is null ? " or 'vela package restore' first." : $" with --source {dependency.Source}."));
+        var origin = $"Dependency '{request.Name}' version '{wanted}' in '{request.ManifestPath}'";
+        throw new VelaPackageException(scopedCache.FindExtracted(request.Name, wanted) is not null
+            ? $"{origin} is cached, but that copy was not verified against '{request.Source}'. Run 'vela package restore' in the project"
+              + $" (for an explicitly unsigned registry, set {VelaRestoreOptions.AllowUnsignedVariable}=1)."
+            : $"{origin} is not in the local package cache. Run 'vela package restore' in the project.");
     }
 
-    private static void ValidateVersionRange(string versionRange, string manifestPath, int lineNumber, string dependencyName)
+    internal static Dictionary<string, VelaPackageLockPackage> ReadLock(string manifestPath)
     {
+        var path = Path.Combine(Path.GetDirectoryName(manifestPath)!, "vela.lock");
+        if (!File.Exists(path))
+        {
+            return new Dictionary<string, VelaPackageLockPackage>(StringComparer.OrdinalIgnoreCase);
+        }
+
         try
         {
-            _ = Vela.Packages.SemVer.Satisfies(new Vela.Packages.SemVer(0, 0, 0), versionRange);
+            using var stream = File.OpenRead(path);
+            var document = JsonSerializer.Deserialize(stream, VelaJsonSerializerContext.Default.VelaPackageLockDocument);
+            return (document?.Packages ?? [])
+                .Where(static package => package?.VersionRange is not null && package.Name is not null && package.Version is not null)
+                .DistinctBy(static package => package.Name, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(static package => package.Name, StringComparer.OrdinalIgnoreCase);
         }
-        catch (Exception exception) when (exception is FormatException or ArgumentException)
+        catch (JsonException)
         {
-            throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has an invalid version range '{versionRange}'.");
+            throw new VelaPackageException($"'{path}' is not a valid lock file. Restore it from version control, or delete it and run 'vela package restore'.");
         }
     }
 
-    private static string ResolveManifestPath(string packagePath)
+    internal static string ResolveManifestPath(string packagePath)
     {
         var fullPath = Path.GetFullPath(packagePath);
         var manifestPath = Directory.Exists(fullPath)
@@ -337,25 +285,52 @@ public sealed partial class VelaPackageResolver
         return manifestPath;
     }
 
-    private static void WriteLockFile(VelaPackageGraph graph)
+    /// <summary>Requires a lock file that already records exactly this graph, for a build that must not choose anything.</summary>
+    internal static void EnsureLockIsCurrent(VelaPackageGraph graph, IReadOnlyDictionary<string, VelaPackageLockPackage> locked)
     {
-        var registrySpecs = graph.Packages
-            .SelectMany(static package => package.Dependencies)
-            .Where(static dependency => dependency.VersionRange is not null)
-            .GroupBy(static dependency => dependency.Name, StringComparer.Ordinal)
-            .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
+        if (LockHasContent(graph, FormatLock(graph)))
+        {
+            return;
+        }
+
+        var unhashed = graph.Packages.FirstOrDefault(package => graph.Registry.TryGetValue(package.ManifestPath, out var origin)
+            && origin.ArchiveSha256 is not null && locked.TryGetValue(package.Name, out var entry) && entry.Version == origin.Version && entry.ArchiveHash is null);
+        throw new VelaPackageException(
+            (unhashed is null
+                ? $"'{graph.LockFilePath}' does not match the project and its dependencies, and --locked does not change it. "
+                : $"'{graph.LockFilePath}' has no archive hash for '{unhashed.Name}', so --locked cannot tell whether the registry still has the same archive. ")
+            + "Run 'vela package restore' without --locked and commit the file.");
+    }
+
+    internal static void WriteLockFile(VelaPackageGraph graph)
+    {
+        // Rewriting an unchanged lock churns version control and fails in read-only checkouts.
+        var content = FormatLock(graph);
+        if (!LockHasContent(graph, content))
+        {
+            File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+    }
+
+    private static bool LockHasContent(VelaPackageGraph graph, string content) =>
+        File.Exists(graph.LockFilePath)
+        && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal);
+
+    private static string FormatLock(VelaPackageGraph graph)
+    {
         var entries = graph.Packages
             .OrderBy(static package => package.Name, StringComparer.Ordinal)
             .ThenBy(static package => package.RootDirectory, StringComparer.Ordinal)
-            .Select(package => registrySpecs.TryGetValue(package.Name, out var spec) && !ReferenceEquals(package, graph.Root)
+            .Select(package => graph.Registry.TryGetValue(package.ManifestPath, out var origin)
                 ? new VelaPackageLockPackage(
                     package.Name,
-                    package.Version,
+                    origin.Version!,
                     FormatKind(package.Kind),
                     "registry",
                     HashManifest(package.ManifestPath),
-                    spec.Source,
-                    spec.VersionRange)
+                    origin.Source,
+                    origin.VersionRange,
+                    origin.ArchiveSha256)
                 : new VelaPackageLockPackage(
                     package.Name,
                     package.Version,
@@ -364,18 +339,9 @@ public sealed partial class VelaPackageResolver
                     HashManifest(package.ManifestPath)))
             .ToArray();
         // LF everywhere, so the lock is byte-identical on every OS and git checkout setting.
-        var content = JsonSerializer.Serialize(
-            new VelaPackageLockDocument(registrySpecs.Count > 0 ? 2 : 1, entries),
+        return JsonSerializer.Serialize(
+            new VelaPackageLockDocument(graph.Registry.Count > 0 ? 2 : 1, entries),
             VelaJsonSerializerContext.Default.VelaPackageLockDocument).ReplaceLineEndings("\n") + "\n";
-
-        // Rewriting an unchanged lock churns version control and fails in read-only checkouts.
-        if (File.Exists(graph.LockFilePath)
-            && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
     /// <summary>
@@ -407,24 +373,6 @@ public sealed partial class VelaPackageResolver
         }
 
         return Convert.ToHexStringLower(SHA256.HashData(bytes.AsSpan(0, written)));
-    }
-
-    private static string StripComment(string value)
-    {
-        var inQuote = false;
-        for (var index = 0; index < value.Length; index++)
-        {
-            if (value[index] == '"' && (index == 0 || value[index - 1] != '\\'))
-            {
-                inQuote = !inQuote;
-            }
-            else if (value[index] == '#' && !inQuote)
-            {
-                return value[..index];
-            }
-        }
-
-        return value;
     }
 
     private static bool TryParseKind(string value, out VelaPackageKind kind)
@@ -459,30 +407,17 @@ public sealed partial class VelaPackageResolver
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant)]
     private static partial Regex PackageNameRegex();
 
-    [GeneratedRegex("^(?<key>[A-Za-z][A-Za-z0-9_-]*)\\s*=\\s*\\\"(?<value>[^\\\"]+)\\\"$", RegexOptions.CultureInvariant)]
-    private static partial Regex KeyValueRegex();
-
-    [GeneratedRegex("^(?<name>[A-Za-z][A-Za-z0-9._-]*)\\s*=\\s*\\{\\s*path\\s*=\\s*\\\"(?<path>[^\\\"]+)\\\"\\s*\\}$", RegexOptions.CultureInvariant)]
-    private static partial Regex DependencyRegex();
-
     [GeneratedRegex("^(?<name>[A-Za-z][A-Za-z0-9._-]*)\\s*=\\s*\\{\\s*version\\s*=\\s*\\\"(?<version>[^\\\"]+)\\\"(?:\\s*,\\s*source\\s*=\\s*\\\"(?<source>[^\\\"]+)\\\")?\\s*\\}$", RegexOptions.CultureInvariant)]
     private static partial Regex RegistryDependencyRegex();
-
-    [GeneratedRegex("^(?<name>[A-Za-z][A-Za-z0-9._-]*)\\s*=\\s*\\{\\s*source\\s*=\\s*\\\"(?<source>[^\\\"]+)\\\"\\s*,\\s*version\\s*=\\s*\\\"(?<version>[^\\\"]+)\\\"\\s*\\}$", RegexOptions.CultureInvariant)]
-    private static partial Regex RegistryDependencySourceFirstRegex();
-
-    private enum VisitState
-    {
-        Visiting,
-        Visited
-    }
-
 }
 
 /// <summary>Represents the stable JSON shape written to a package lock file.</summary>
 internal sealed record VelaPackageLockDocument(int LockVersion, IReadOnlyList<VelaPackageLockPackage> Packages);
 
 /// <summary>Represents one package entry in a package lock file.</summary>
+/// <remarks>
+/// <c>ArchiveHash</c> is missing in locks written before it existed. They stay valid and gain it when the lock is written.
+/// </remarks>
 internal sealed record VelaPackageLockPackage(
     string Name,
     string Version,
@@ -490,4 +425,5 @@ internal sealed record VelaPackageLockPackage(
     string Path,
     string ManifestHash,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VersionRange = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VersionRange = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArchiveHash = null);

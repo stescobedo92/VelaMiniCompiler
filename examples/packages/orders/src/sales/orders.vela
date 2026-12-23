@@ -1,0 +1,24 @@
+module sales.orders;
+
+/// Units of one product that a single order accepts.
+public const LIMIT = 10;
+
+public enum Status {
+    Accepted,
+    Rejected
+}
+
+/// One line of an order. The price is in cents.
+public record Item {
+    product: Text;
+    units: Int;
+    price: Int;
+}
+
+public fn total(items: List<Item>) -> Int {
+    var cents = 0;
+    for item in items {
+        cents += item.units * item.price;
+    }
+    return cents;
+}

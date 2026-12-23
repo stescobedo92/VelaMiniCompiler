@@ -1,0 +1,93 @@
+module books.data;
+include books.models;
+include vela.concurrent as concurrent;
+include vela.core.json as json;
+include vela.core.sqlite as db;
+
+private record PageOf {
+    after: Int;
+    minimum: Int;
+    maximum: Int;
+    size: Int;
+}
+
+private record Ids {
+    ids: Text;
+}
+
+private record Pattern {
+    text: Text;
+}
+
+/// Reads and writes books. A SQLite connection serves one request at a time, so every call takes the lock.
+public class Catalog(connection: SqliteDatabase, lock: Mutex) {
+    /// Reads one book more than the page has, to know whether another page follows.
+    public fn page(availability: Availability?, size: Int, after: Int) -> Page<Book> {
+        let (minimum, maximum) = match availability {
+            case Some(value) => stock_limits(value),
+            case None => (0, 2147483647)
+        };
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let sql = "SELECT id, author_id, title, stock FROM books WHERE id > $1 AND stock BETWEEN $2 AND $3 ORDER BY id LIMIT $4";
+        let rows = db.query_many<Book>(connection, sql, PageOf(after, minimum, maximum, size + 1));
+        if rows.count <= size {
+            return Page<Book>(rows, none<Int>());
+        }
+        let items = Vector<Book>(size);
+        for index in 0..size {
+            items.append(rows[index]);
+        }
+        return Page<Book>(items, some<Int>(items[size - 1].id));
+    }
+
+    /// Reads the author of every book with one statement, and returns them in the order of the books.
+    public fn authors_of(books: List<Book>) -> List<Author> {
+        let ids = Vector<Int>(books.count);
+        for book in books {
+            ids.append(book.author_id);
+        }
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let sql = "SELECT id, name FROM authors WHERE id IN (SELECT value FROM json_each($1))";
+        let by_id = HashMap<Int, Author>();
+        for author in db.query_many<Author>(connection, sql, Ids(json.serialize(ids))) {
+            by_id.set(author.id, author);
+        }
+        let authors = Vector<Author>(books.count);
+        for id in ids {
+            authors.append(by_id[id]);
+        }
+        return authors;
+    }
+
+    public fn search(text: Text) -> List<Match> {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let found = Vector<Match>();
+        let authors = "SELECT id, name FROM authors WHERE instr(lower(name), lower($1)) > 0 ORDER BY id LIMIT 20";
+        for author in db.query_many<Author>(connection, authors, Pattern(text)) {
+            found.append(Match.Writer(author));
+        }
+        let books = "SELECT id, author_id, title, stock FROM books WHERE instr(lower(title), lower($1)) > 0 ORDER BY id LIMIT 20";
+        for book in db.query_many<Book>(connection, books, Pattern(text)) {
+            found.append(Match.Title(book));
+        }
+        return found;
+    }
+
+    /// Returns nothing when the author does not exist.
+    public fn add(book: NewBook) -> Book? {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let sql = "INSERT INTO books(author_id, title, stock) SELECT id, $2, $3 FROM authors WHERE id = $1 RETURNING id, author_id, title, stock";
+        return db.query_one<Book>(connection, sql, book);
+    }
+}
+
+private fn stock_limits(availability: Availability) -> (Int, Int) {
+    return match availability {
+        case Availability.Available => (1, 2147483647),
+        case Availability.SoldOut => (0, 0)
+    };
+}

@@ -1,66 +1,143 @@
 ---
 title: "Seguridad del registro propio"
-description: "Configura el servidor de archivos .vlpkg, los límites de publicación y las raíces de confianza."
+description: "Qué comprueba el servidor de paquetes, qué guarda y qué queda en manos de quien lo administra."
 ---
 
 # Seguridad del registro propio
 
-`Vela.Registry.Server` distribuye dependencias `.vlpkg`. La galería `.vpkg` de `vela package push` usa otro protocolo. Las lecturas son públicas y las publicaciones requieren una credencial configurada.
+`vela-registry` es el servidor de una galería de paquetes. Esta página explica qué comprueba, qué guarda y qué queda bajo tu responsabilidad. Para instalarlo, lee [Ejecutar un registro propio](/es/guides/run-registry).
+
+## Dos protecciones independientes {#trust-model}
+
+- **Las cuentas y las claves de API** deciden quién puede publicar un nombre.
+- **Las firmas** permiten que un cliente detecte archivos modificados después de publicarse, ya sea por un proxy, una réplica o alguien con acceso al almacenamiento.
+
+La clave de firma está en el servidor porque este firma cada publicación. Por eso, quien controle el servidor en marcha puede publicar y firmar. La clave raíz sin conexión limita el daño, porque reemplaza la clave de destinos robada y los clientes siguen la rotación. El registro no revisa los paquetes. Confiar en él significa confiar en sus cuentas, así que revisa lo que instalas.
+
+## Configuración {#configuration}
+
+Los ajustes son variables de entorno. Las tres primeras son obligatorias y el servidor no arranca con un valor que no entiende.
+
+| Variable | Predeterminado | Significado |
+| --- | --- | --- |
+| `Registry__PublicUrl` | | La dirección pública `https`. Todas las URL de la fuente empiezan por ella |
+| `Registry__DataPath` | | Base de datos, paquetes y metadatos públicos. Solo el servicio debe escribir aquí |
+| `Registry__KeysPath` | | La clave de destinos y las raíces firmadas. El servicio solo las lee |
+| `Registry__Name` | `Vela Packages` | El nombre que muestra el sitio |
+| `Registry__Registration` | `closed` | `open` permite que cualquiera cree una cuenta |
+| `Registry__TrustedProxies` | ninguno | Direcciones o intervalos CIDR cuyas cabeceras `X-Forwarded-*` se aceptan |
+| `Registry__AllowedOrigins` | ninguno | Otros orígenes que pueden usar la cookie de sesión, para desarrollo |
+| `Registry__AllowInsecureHttp` | `false` | Acepta una dirección `http` que no sea este equipo. Solo para una red aislada |
+| `Registry__MaxPackageBytes` | 32 MiB | Tamaño de un archivo, hasta 256 MiB |
+| `Registry__MaxExpandedBytes` | 256 MiB | Tamaño de su contenido |
+| `Registry__MaxArchiveEntries` | 10 000 | Archivos dentro del paquete |
+| `Registry__MaxConcurrentUploads` | 4 | Cargas simultáneas, hasta 64 |
+| `Registry__MaxUploadsPerClient` | 2 | De ellas, cuántas admite cada cuenta y cada dirección |
+| `Registry__MinUploadBytesPerSecond` | 8192 | Una solicitud más lenta se cierra, tras 5 segundos de gracia |
+| `Registry__UploadTimeoutSeconds` | 600 | Cuánto puede durar una carga. Deja un poco más a tu proxy |
+| `Registry__MaxVersionsPerDay` | 200 | Versiones que una cuenta puede publicar al día |
+| `Registry__MaxNewPackagesPerDay` | 50 | Nombres nuevos que una cuenta puede publicar al día |
+| `Registry__MaxBytesPerDay` | 256 MiB | Tamaño de lo que una cuenta puede publicar al día |
+| `Registry__MaxAccountBytes` | 1 GiB | Tamaño de todo lo que publicó una cuenta |
+| `Registry__MaxTotalBytes` | 20 GiB | Tamaño de todos los paquetes. Elige menos de la mitad de tu disco si también guarda las copias |
+| `Registry__MaxSignedListBytes` | 16 MiB | Tamaño de la lista firmada, hasta 30 MiB. Los clientes rechazan una de más de 32 MiB |
+| `Registry__ReadRequestsPerMinute` | 1200 | Lecturas por dirección o usuario |
+| `Registry__WriteRequestsPerMinute` | 60 | Escrituras por dirección o usuario |
+| `Registry__AuthRequestsPerMinute` | 10 | Inicios de sesión, altas y solicitudes parecidas |
+| `Registry__TargetsLifetimeDays` | 14 | Validez de una firma. El servidor la renueva a la mitad de este plazo |
+
+Los tamaños se indican en bytes. Incluye solo tu propio proxy en `TrustedProxies`. Cualquiera dentro de ese intervalo puede elegir la dirección que cuentan los límites.
+
+### Límites de una cuenta {#quotas}
+
+Los límites se comprueban en la transacción que publica, por lo que varias cargas simultáneas no pueden superarlos. Los días empiezan a las 00:00 UTC. `vela-registry set-limits` muestra los límites de una cuenta y permite darle otros.
+
+Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` protegen el disco y a los clientes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
 
 ## Configurar la publicación {#configure-publication}
-Configura `RegistryRoot` en un directorio donde solo puedan escribir el servicio y su administrador. Proporciona `Registry:ApiKey` mediante un proveedor de secretos o `Registry__ApiKey` en el entorno. Utiliza una clave aleatoria de 32 a 512 caracteres sin espacios. Mantenla fuera del repositorio.
 
-Sin clave, el servidor funciona en modo de solo lectura. La única credencial permite publicar cualquier paquete, sin separación de propietarios. Para rotarla actualiza el secreto y reinicia el servicio.
+Cualquier cuenta puede publicar un nombre que nadie use y pasa a ser su propietaria. Solo quienes son propietarios pueden publicar más versiones, ocultarlas, marcarlas como obsoletas o invitar a otras personas. La administración puede reservar un prefijo, como `acme`, para una cuenta. Desde entonces solo esa cuenta puede crear nombres que empiecen por `acme.`, que aparecen como verificados.
 
-La publicación exige HTTPS de forma predeterminada. Configura un punto de conexión Kestrel y su certificado con ASP.NET Core. Reserva `Registry__AllowInsecureHttp=true` para desarrollo local aislado. Evita que cabeceras reenviadas desde orígenes sin confianza decidan si se ha autenticado el transporte.
+Una clave de API tiene un nombre, una fecha de caducidad de un año como máximo, un patrón de nombres de paquete y uno o varios permisos.
 
-Presenta una única credencial mediante una de estas cabeceras.
+| Permiso | Autoriza |
+| --- | --- |
+| `push-new` | Publicar un nombre por primera vez |
+| `push-version` | Publicar versiones de un paquete propio |
+| `unlist` | Ocultar y mostrar versiones |
 
-- `Authorization: Bearer <clave>`
-- `X-Api-Key: <clave>`
-- `X-Vela-ApiKey: <clave>`
-
-La ausencia de credenciales o los valores incorrectos, duplicados o ambiguos producen 401. El servidor compara los resúmenes SHA-256 en tiempo constante y excluye las claves de sus errores.
+`vela package push` envía la clave en la cabecera `X-Vela-ApiKey` y solo al origen que elegiste. No sigue redirecciones. Las claves exigen HTTPS, salvo para un servidor en el mismo equipo.
 
 ## Publicar una versión inmutable {#publish-an-immutable-version}
-Envía los bytes del paquete como cuerpo de la siguiente solicitud.
 
-```http
-POST /packages/acme.demo/1.0.0
-Authorization: Bearer <publisher-key>
-Content-Type: application/zip
-```
+El archivo se escribe en un directorio privado mientras se cuenta su tamaño y se comprueba antes de que nada sea visible.
 
-El identificador empieza por una letra ASCII minúscula. Admite minúsculas, dígitos, puntos, guiones bajos y guiones, con un máximo de 128 caracteres. Se rechazan puntos consecutivos o finales y nombres de dispositivos de Windows. La versión debe tener la forma canónica `major.minor.patch`. El nombre y la versión de `vela.toml` deben coincidir exactamente con la URL.
+- Debe ser un archivo ZIP dentro de los límites. El tamaño del contenido se mide al leerlo, sin fiarse de lo que declara.
+- Se rechazan las rutas que salen del paquete, los enlaces, los nombres repetidos y los que reserva Windows.
+- `vela.toml` y `vpkg.json` deben coincidir y cada archivo debe corresponder a su resumen.
+- El icono debe ser una imagen PNG real y el archivo readme se sirve como texto.
+- Las dependencias deben proceder del mismo registro.
 
-El servidor prepara la carga, limita la extracción, valida el manifiesto y publica el archivo y sus metadatos mediante un cambio de nombre de directorio. Las solicitudes ven versiones completas. Reemplazar una versión, incluso en publicaciones simultáneas, devuelve 409. Publica una nueva versión y controla los permisos del directorio en el sistema operativo.
+La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles en una sola transacción. Cuando dos personas publican la misma versión, una recibe 409. Nadie puede reemplazar ni borrar una versión publicada, ni siquiera su propietario. Solo quien administra el servidor puede [quitarla](#removal).
 
 | Estado | Significado |
 | --- | --- |
-| 201 | Archivo y manifiesto publicados |
-| 400 | Ruta, archivo, manifiesto, expansión o cuerpo inválidos. Un cliente desconectado puede quedarse sin respuesta. |
-| 401 | Credenciales ausentes o inválidas o transporte inseguro |
-| 409 | Versión existente |
-| 413 | Carga comprimida demasiado grande |
-| 429 | Todos los puestos de validación ocupados |
+| 201 | Publicada y firmada |
+| 400 | El archivo o su manifiesto no son válidos. `detail` explica el motivo |
+| 401 | Falta la clave o la sesión, o es desconocida o ha caducado |
+| 403 | El paquete no es tuyo, el prefijo está reservado o la clave no tiene ese permiso. Con `storage_quota_exceeded`, a la cuenta no le queda espacio |
+| 408 | La carga tardó demasiado |
+| 409 | La versión existe o la quitó la administración |
+| 413 | El archivo es demasiado grande |
+| 429 | Demasiadas solicitudes o todos los puestos de carga ocupados. Con `daily_quota_exceeded`, la cuenta ya publicó bastante hoy. `Retry-After` indica cuándo repetir |
+| 507 | `registry_full`. El registro no admite más paquetes |
 
-La sección `Registry` controla los límites. En variables de entorno sustituye `:` por `__`.
+## Cuentas y secretos {#accounts}
 
-| Opción | Predeterminado | Intervalo |
-| --- | --- | --- |
-| `Registry:MaxPackageBytes` | 32 MiB | 1 byte a 256 MiB |
-| `Registry:MaxExpandedBytes` | 256 MiB | 1 byte a 256 MiB |
-| `Registry:MaxArchiveEntries` | 10 000 | 1 a 10 000 |
-| `Registry:MaxConcurrentUploads` | 4 | 1 a 64 |
+- Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas incorrectas en 15 minutos, el nombre escrito queda bloqueado para la red que las envió, y tras cien, para todas. Así, quien es dueño de la cuenta puede entrar desde otro lugar mientras alguien prueba contraseñas. El nombre de usuario y el correo se cuentan por separado, para que las respuestas no revelen que pertenecen a la misma cuenta.
+- Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
+- La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.
+- Las sesiones duran 14 días en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
+- Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
+- Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
+- Una invitación para ser propietario se retira cuando deja de serlo quien la envió. Los propietarios pueden ver y retirar las pendientes.
 
-La validación rechaza escapes de ruta, duplicados, enlaces simbólicos y archivos especiales. La expansión se mide durante la lectura. También se rechazan lecturas y escrituras a través de enlaces bajo la raíz de almacenamiento. Los límites se aplican por carga. Supervisa el espacio de disco disponible.
+Hay dos puntos que requieren tu atención.
+
+- Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
+- El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
+
+## Quitar un paquete malicioso {#removal}
+
+Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la tienen bloqueada aún pueden descargarla. Quien administra el servidor la quita con estos comandos, también mientras está en marcha.
+
+| Comando | Quita |
+| --- | --- |
+| `remove-version NAME VERSION` | Una versión |
+| `remove-package NAME` | Todas las versiones, y bloquea el nombre |
+| `disable-account HANDLE` | Todas las versiones que publicó la cuenta, sus sesiones y sus claves de API. La cuenta no puede iniciar sesión |
+
+Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error.
+
+El servidor no puede resolver tres cosas.
+
+- Un proyecto que restauró la versión conserva su copia en la caché.
+- Las copias de seguridad anteriores todavía contienen la versión. Ejecuta el comando otra vez después de restaurar una.
+- `disable-account` deja los paquetes en los que también publicaron otras personas. Si nadie más es propietario de uno, `import --owner` le asigna uno.
 
 ## Metadatos firmados {#signed-metadata}
-El administrador publica bajo `RegistryRoot/tuf` los archivos `root.json` con la raíz actual, `1.root.json`, `2.root.json` y versiones consecutivas para verificar rotaciones, y `targets.json` con tamaños y resúmenes firmados.
 
-Las rutas públicas son `/tuf/root.json`, `/tuf/{version}.root.json` y `/tuf/targets.json`. Las versiones deben ser enteros positivos canónicos. El punto de carga de paquetes no escribe estos archivos.
+La fuente sirve estos archivos en `/v3/tuf`.
 
-La publicación del paquete no firma los metadatos ni distribuye claves. Actualiza los destinos mediante el proceso de firma administrativo antes de restaurar con una raíz de confianza. Distribuye la raíz inicial mediante un canal autenticado independiente.
+- `root.json`, la raíz actual, y `1.root.json`, `2.root.json` y los siguientes, con los que un cliente comprueba una rotación paso a paso.
+- `targets.json`, la lista firmada de todos los archivos con su tamaño y su resumen, además de las versiones ocultas.
+
+El servidor vuelve a firmar `targets.json` al arrancar, a la mitad de su validez y con cada publicación, siempre con una versión mayor. Los clientes rechazan una lista caducada o más antigua que la que ya vieron, por lo que una copia que alguien siga sirviendo deja de funcionar.
+
+`vela.lock` anota el SHA-256 de cada archivo. Una restauración rechaza otro archivo para una versión bloqueada aunque la firma sea válida, así que un servidor comprometido no puede cambiar lo que usa un proyecto existente. Un proyecto que aún no bloqueó la versión solo cuenta con la firma.
+
+La raíz caduca un año después de `init-trust` o `renew-trust`. Si se pasa esa fecha, las restauraciones fallan para todos hasta que la renueves.
 
 ## Verificación {#verification}
-`tests/Vela.Registry.Server.Tests` usa Kestrel local para comprobar autenticación, transporte, lectura pública, rutas, identidad de archivos, límites de carga y expansión, cuerpos truncados, concurrencia inmutable y raíces versionadas. No requiere un registro desplegado.
+
+`tests/Vela.Registry.Server.Tests` inicia el servidor real en este equipo. Comprueba cuentas, claves, propiedad, límites, publicaciones simultáneas, caducidad, rotación de claves y copias restauradas. También recorre el proceso completo con el comando real, que incluye publicar, confiar, agregar, restaurar y ejecutar.

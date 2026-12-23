@@ -19,6 +19,7 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `L011` | Llave `}` aislada en una cadena interpolada. Escribe `}}`. |
 | `P017` | Expresión `if` sin `else` |
 | `P018` | Campo de variante con valor predeterminado |
+| `P019` | Más de 500 [niveles anidados](./grammar#rules). Usa una lista o un bucle. |
 | `VEL3031` | Asignación compuesta usada como valor o mediante una copia de estructura |
 | `VEL3032` | Rango fuera del encabezado `for`, límite no entero o paso cero |
 | `VEL3033` | Interpolación de `Void` |
@@ -27,6 +28,8 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `VEL3036` | Una enumeración se contiene por valor. Usa una lista o clase. |
 | `VEL3037` | El argumento de tipo incumple una restricción |
 | `VEL3038` | Firma de `@test` inválida o prueba sobre `main` |
+| `VEL3051` | Tipo, nombre o campo que un [esquema GraphQL](../guides/graphql#types) no puede representar |
+| `VEL3052` | Tipo, nombre, número o código de error que [gRPC](../guides/grpc#types) no puede representar |
 | `VELW004` | Expresión constante `Int` que siempre desborda o divide por cero |
 | `VELW005` | Variable local o constante sin usar. Para conservarla, antepón `_`. |
 | `VELW006` | Variable `var` que nunca se reasigna. Usa `let`. |

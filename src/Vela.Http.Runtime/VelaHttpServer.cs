@@ -1,9 +1,11 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -31,6 +33,9 @@ public sealed partial class HttpServer : IAsyncDisposable
 
     /// <summary>Creates a server bound to <paramref name="host"/>:<paramref name="port"/> (0 = ephemeral).</summary>
     public static HttpServer Create(string host, int port) => new(host, port);
+
+    /// <summary>Creates a server with another clock for its keys.</summary>
+    internal static HttpServer Create(string host, int port, TimeProvider clock) => new(host, port) { Clock = clock };
 
     /// <summary>Sets the maximum request body size in bytes.</summary>
     public void SetMaxBodyBytes(int maxBodyBytes) =>
@@ -106,7 +111,7 @@ public sealed partial class HttpServer : IAsyncDisposable
     /// <summary>Maps DELETE <paramref name="path"/> to a handler receiving the body and request headers.</summary>
     public void Delete(string path, Func<string, string, string> handler) => Map("DELETE", path, handler);
 
-    /// <summary>Mounts a GraphQL schema at <paramref name="path"/> (POST JSON {"query":"..."}).</summary>
+    /// <summary>Mounts a GraphQL schema at <paramref name="path"/>.</summary>
     public void MountGraphql(string path, VelaGraphqlSchema schema)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -127,9 +132,15 @@ public sealed partial class HttpServer : IAsyncDisposable
             return _port;
         }
 
-        if (_bearer is null && _endpoints.Values.Any(handler => handler.Role is not null))
+        if (_bearer is null && _endpoints.Values.Any(static handler => handler.Access is { NeedsUser: true }))
         {
-            throw new InvalidOperationException("A role-protected route requires JWT authentication.");
+            throw new InvalidOperationException("A route with a role or a policy requires JWT authentication.");
+        }
+
+        foreach (var (_, schema) in _graphqlMounts)
+        {
+            // Reports a mistake in the schema when the program starts instead of in the first request.
+            _ = schema.Model;
         }
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -152,14 +163,10 @@ public sealed partial class HttpServer : IAsyncDisposable
         ConfigurePipeline(app);
         foreach (var (path, schema) in _graphqlMounts)
         {
-            var mountPath = path;
             var mountSchema = schema;
-            app.MapPost(mountPath, async (HttpContext context) =>
-            {
-                var body = await ReadBodyAsync(context.Request, _maxBodyBytes, context.RequestAborted);
-                var result = mountSchema.Execute(ExtractGraphqlQuery(body));
-                await Results.Content(result, "application/json", Encoding.UTF8).ExecuteAsync(context);
-            });
+            RequestDelegate handler = _filters.Count == 0 ? context => Graphql.GraphqlEndpoint.HandleAsync(context, mountSchema)
+                : context => FilterGraphqlAsync(context, mountSchema);
+            app.MapMethods(path, ["GET", "POST"], handler);
         }
 
         MapSwaggerEndpoints(app);
@@ -187,7 +194,7 @@ public sealed partial class HttpServer : IAsyncDisposable
             {
                 body = await ReadBodyAsync(request, _maxBodyBytes, context.RequestAborted);
             }
-            catch (InvalidOperationException)
+            catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
             {
                 return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: StatusCodes.Status413PayloadTooLarge);
             }
@@ -288,83 +295,42 @@ public sealed partial class HttpServer : IAsyncDisposable
 
     private static async Task<string> ReadBodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
     {
-        if (request.ContentLength is 0 or null && !request.Body.CanRead)
+        if (request.ContentLength == 0 || request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>() is { CanHaveBody: false })
         {
             return string.Empty;
         }
 
-        using var reader = new StreamReader(request.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
-        var buffer = new char[Math.Min(maxBytes, 8192)];
-        var builder = new StringBuilder();
-        int read;
-        while ((read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken)) > 0)
+        // The first buffer has the size that the client says, up to a page, so it cannot reserve memory that it does not send.
+        var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(request.ContentLength ?? 4096, 4096) + 1);
+        try
         {
-            builder.Append(buffer, 0, read);
-            if (builder.Length > maxBytes)
+            var length = 0;
+            int read;
+            while ((read = await request.Body.ReadAsync(buffer.AsMemory(length), cancellationToken)) > 0)
             {
-                throw new InvalidOperationException($"Request body exceeded {maxBytes} bytes.");
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    private static string ExtractGraphqlQuery(string body)
-    {
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            return string.Empty;
-        }
-
-        // Minimal JSON extraction: {"query":"..."} without a full JSON parser dependency for nested escapes.
-        const string marker = "\"query\"";
-        var index = body.IndexOf(marker, StringComparison.Ordinal);
-        if (index < 0)
-        {
-            return body.Trim();
-        }
-
-        var colon = body.IndexOf(':', index + marker.Length);
-        if (colon < 0)
-        {
-            return body.Trim();
-        }
-
-        var startQuote = body.IndexOf('"', colon + 1);
-        if (startQuote < 0)
-        {
-            return body.Trim();
-        }
-
-        var sb = new StringBuilder();
-        for (var i = startQuote + 1; i < body.Length; i++)
-        {
-            var ch = body[i];
-            if (ch == '\\' && i + 1 < body.Length)
-            {
-                var next = body[i + 1];
-                sb.Append(next switch
+                length += read;
+                if (length > maxBytes)
                 {
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    '"' => '"',
-                    '\\' => '\\',
-                    _ => next
-                });
-                i++;
-                continue;
+                    throw new InvalidOperationException($"Request body exceeded {maxBytes} bytes.");
+                }
+
+                if (length == buffer.Length)
+                {
+                    var larger = ArrayPool<byte>.Shared.Rent(length * 2);
+                    buffer.CopyTo(larger, 0);
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                    buffer = larger;
+                }
             }
 
-            if (ch == '"')
-            {
-                break;
-            }
-
-            sb.Append(ch);
+            var text = buffer.AsSpan(0, length);
+            return Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text);
         }
-
-        return sb.ToString();
+        finally
+        {
+            // A body can have a password, and the pool gives the buffer to other code.
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
     }
 }
 

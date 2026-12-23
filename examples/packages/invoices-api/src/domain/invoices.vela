@@ -1,0 +1,41 @@
+module invoices.domain;
+include vela.concurrent as concurrent;
+
+public record Invoice {
+    id: Int;
+    /// The user that the invoice is for.
+    customer: Text;
+    cents: Int;
+    is_paid: Bool;
+}
+
+/// Keeps the invoices in memory. Requests arrive at the same time, so each operation takes the lock.
+public class Invoices(lock: Mutex) {
+    private var items: HashMap<Int, Invoice> = HashMap<Int, Invoice>();
+
+    public fn add(customer: Text, cents: Int) -> Invoice {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let invoice = Invoice(self.items.count + 1, customer, cents, false);
+        self.items.set(invoice.id, invoice);
+        return invoice;
+    }
+
+    public fn find(id: Int) -> Option<Invoice> {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        return self.items.try_get(id);
+    }
+
+    public fn pay(id: Int) -> Option<Invoice> {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let invoice = self.items.try_get(id);
+        if !invoice.has_value {
+            return none<Invoice>();
+        }
+        let paid = invoice.value with { is_paid: true };
+        self.items.set(id, paid);
+        return some<Invoice>(paid);
+    }
+}

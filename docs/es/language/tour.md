@@ -58,7 +58,23 @@ fn main() -> Void {
 - `$"…{expression}…"` usa formato independiente de la configuración regional.
 - `const` se evalúa en compilación y se sustituye en cada uso.
 
+## Copiar un registro {#copy-a-record}
+
+`with` copia un registro y cambia los campos que indiques. El original conserva sus valores, así que una función puede devolver un estado nuevo sin repetir todos los campos.
+
+```vela
+let home = Point(3, 4);
+let moved = home with { x: 10 };   // Point(10, 4)
+```
+
+Los valores nuevos se evalúan en el orden en que los escribes. Para un registro anidado, usa otro `with` dentro. Un nombre que no es un campo produce `VEL3009`, y una clase o una estructura producen `VEL3002`. La palabra `with` sigue siendo válida como nombre en otros lugares.
+
+::: info Desde Vela 0.8.0
+`with` y el uso de una variante como función necesitan Vela 0.8.0 o posterior. Ejecuta `vela run examples/record-updates.vela` para probar ambos.
+:::
+
 ## Enumeraciones con datos {#enums-with-data}
+
 Las variantes admiten campos y argumentos posicionales o con nombre. `match` vincula campos por posición y comprueba que se manejen todas las variantes.
 
 ```vela
@@ -86,6 +102,7 @@ fn main() -> Void {
 - `_` omite un campo como en `case Shape.Rect(w, _)`. Se puede omitir el nombre de la enumeración en `case Empty` o `case Red`. Un miembro tiene prioridad sobre una constante homónima.
 - La representación usa una estructura de solo lectura con una etiqueta de un byte y campos compartidos por tipo. La igualdad y el hash se calculan por valor. Se admiten `==`, `!=` y claves de `HashMap`.
 - Una enumeración no puede incluirse a sí misma por valor (`VEL3036`). Usa una lista o clase. Los campos de variante carecen de valores predeterminados. Para variantes con datos utiliza `match`.
+- Sin sus argumentos, una variante con datos es la función que la crea. `Shape.Circle` es un valor de tipo `Fn<(Double), Shape>` y puedes pasarlo a una función que espere uno.
 
 ## Genéricos, interfaces y lambdas {#generics-interfaces-and-lambdas}
 Cada parámetro admite una restricción. `Comparable` habilita comparaciones, `Equatable` igualdad, `Numeric` aritmética y comparaciones, y una interfaz habilita sus métodos. `==` y `!=` también se permiten sin restricción.

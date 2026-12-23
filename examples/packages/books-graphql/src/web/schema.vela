@@ -1,0 +1,75 @@
+module books.api;
+include books.data;
+include books.models;
+include books.news;
+include vela.core.crypto as crypto;
+include vela.core.graphql as gql;
+include vela.core.http as http;
+
+const MaxPage: Int = 50;
+
+private fn find(catalog: Catalog, query: BookQuery) -> Result<Page<Book>, Text> {
+    let size = match query.first { case Some(value) => value, case None => 20 };
+    if size < 1 || size > MaxPage {
+        return err<Page<Book>, Text>($"'first' must be between 1 and {MaxPage}.");
+    }
+    let after = match query.after { case Some(value) => value, case None => 0 };
+    return ok<Page<Book>, Text>(catalog.page(query.availability, size, after));
+}
+
+private fn add(catalog: Catalog, news: News, book: NewBook) -> Result<Book, Text> {
+    if book.stock < 0 {
+        return err<Book, Text>("'stock' cannot be negative.");
+    }
+    return match catalog.add(book) {
+        case Some(added) => announce(news, added),
+        case None => err<Book, Text>("The author does not exist.")
+    };
+}
+
+private fn announce(news: News, book: Book) -> Result<Book, Text> {
+    news.publish(book);
+    return ok<Book, Text>(book);
+}
+
+private fn availability(book: Book) -> Availability {
+    return if book.stock > 0 { Availability.Available } else { Availability.SoldOut };
+}
+
+/// Builds the schema. Only a request with the key in `X-Api-Key` can add books.
+public fn schema(catalog: Catalog, news: News, key: Text) -> GraphqlSchema {
+    let schema = gql.create_schema();
+    gql.query<BookQuery, Page<Book>>(schema, "books", fn(query: BookQuery) -> Result<Page<Book>, Text> {
+        return find(catalog, query);
+    }, "Books in the order in which they were added.");
+    gql.query<SearchQuery, List<Match>>(schema, "search", fn(query: SearchQuery) -> List<Match> {
+        return catalog.search(query.text);
+    });
+
+    gql.field<Book, Availability>(schema, "availability", availability);
+    gql.batch<Book, Author>(schema, "author", fn(books: List<Book>) -> List<Author> {
+        return catalog.authors_of(books);
+    });
+
+    gql.mutation<NewBook, Book>(schema, "add_book", fn(
+        book: NewBook,
+        request: HttpRequest
+    ) -> Result<Book, Text> {
+        if key == "" || !crypto.constant_time_equals(http.header(request, "X-Api-Key"), key) {
+            return err<Book, Text>("Send a valid key in 'X-Api-Key'.");
+        }
+        return add(catalog, news, book);
+    });
+    gql.subscription<Book>(schema, "book_added", fn() -> Channel<Book> { return news.listen(); });
+
+    gql.limits(schema, 8, 200, 5000);
+    gql.on_error(schema, fn(field: Text, message: Text) -> Void { print($"{field}: {message}"); });
+    return schema;
+}
+
+public fn server(port: Int, schema: GraphqlSchema) -> HttpServer {
+    let server = http.create_server("127.0.0.1", port);
+    http.set_max_body(server, 16384);
+    gql.mount(server, "/graphql", schema);
+    return server;
+}

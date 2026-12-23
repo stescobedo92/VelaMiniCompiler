@@ -10,6 +10,17 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
+    /// <summary>
+    /// Emits the arguments of a call to a core function. The code of many functions continues with a member of its first
+    /// argument, and <c>await x.Start()</c> would await the result of the member instead of the argument.
+    /// </summary>
+    private ExpressionResult[] EmitCoreArguments(CallExpressionSyntax call, Scope scope) =>
+        [.. call.Arguments.Select(argument =>
+        {
+            var value = EmitExpression(argument.Expression, scope);
+            return argument.Expression is AwaitExpressionSyntax ? value with { Code = $"({value.Code})" } : value;
+        })];
+
     private ExpressionResult EmitCoreModuleCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, string module, Scope scope)
     {
         if (module == "vela.core.nuget")
@@ -24,13 +35,15 @@ internal sealed partial class CSharpEmitter
 
         if (call.TypeArguments.Count != 0 &&
             !(module is "vela.core.json" or "vela.core.yaml" && member.Member.Text == "deserialize") &&
+            !(module == "vela.core.yaml" && member.Member.Text == "deserialize_all") &&
             !(module == "vela.core.http" && member.Member.Text == "contract") &&
+            module is not ("vela.core.graphql" or "vela.core.grpc") &&
             !(module is "vela.core.sqlite" or "vela.core.postgres" or "vela.core.duckdb" && member.Member.Text is "query_one" or "query_many" or "select_where" or "create_table" or "matches_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async"))
         {
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
         }
 
-        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+        var arguments = EmitCoreArguments(call, scope);
         return module switch
         {
             "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership" or "vela.core.simd"
@@ -52,6 +65,7 @@ internal sealed partial class CSharpEmitter
             "vela.core.http" => EmitHttpCall(call, member.Member, arguments),
             "vela.core.graphql" => EmitGraphqlCall(call, member.Member, arguments),
             "vela.core.grpc" => EmitGrpcCall(call, member.Member, arguments),
+            "vela.core.app" => EmitAppCall(call, member.Member, arguments),
             "vela.core.sqlite" => EmitSqliteCall(call, member.Member, arguments),
             "vela.core.postgres" => EmitPostgresCall(call, member.Member, arguments),
             "vela.concurrent" => EmitConcurrentCall(call, member.Member, arguments),
@@ -387,6 +401,15 @@ internal sealed partial class CSharpEmitter
     {
         "controller" => EmitController(call, operation, arguments),
         "use_jwt" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text], v => $"{v[0]}.UseJwt({v[1]}, {v[2]}, {v[3]})"),
+        "use_jwt_keys" => EmitCoreFunction(call, operation, arguments, VelaType.Unit,
+            [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([], VelaType.Text)], v => $"{v[0]}.UseJwtKeys({v[1]}, {v[2]}, {v[3]})"),
+        "issue_token" => EmitCoreFunction(call, operation, arguments, VelaType.Text,
+            arguments.Length == 5
+                ? [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int, new VelaType("HashMap", [VelaType.Text, VelaType.Text])]
+                : [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int],
+            v => $"{v[0]}.IssueToken({string.Join(", ", v.Skip(1))})"),
+        "claim" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], v => $"{v[0]}.Claim({v[1]})"),
+        "has_role" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.HttpRequest, VelaType.Text], v => $"{v[0]}.HasRole({v[1]})"),
         "allow_origin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text], v => $"{v[0]}.AllowOrigin({v[1]})"),
         "rate_limit" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Int, VelaType.Int], v => $"{v[0]}.LimitRequests({v[1]}, {v[2]})"),
         "use_tls" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text], v => $"{v[0]}.UseTls({v[1]}, {v[2]})"),
@@ -434,27 +457,6 @@ internal sealed partial class CSharpEmitter
         "stream_read" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpStream, VelaType.Int], values => $"{values[0]}.ReadText({values[1]})"),
         "stream_close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpStream], values => $"{values[0]}.Dispose()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.http")
-    };
-
-    private ExpressionResult EmitGraphqlCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
-    {
-        "create_schema" => EmitCoreFunction(call, operation, arguments, VelaType.GraphqlSchema, [], _ => "VelaGraphql.CreateSchema()"),
-        "query" => EmitGraphqlFieldCallback(call, arguments, "query", CreateFunctionType([], VelaType.Text), "Query"),
-        "query_args" => EmitGraphqlFieldCallback(call, arguments, "query_args", CreateFunctionType([VelaType.Text], VelaType.Text), "QueryArgs"),
-        "mutation" => EmitGraphqlFieldCallback(call, arguments, "mutation", CreateFunctionType([VelaType.Text], VelaType.Text), "Mutation"),
-        "mount" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.GraphqlSchema], values => $"VelaGraphql.Mount({values[0]}, {values[1]}, {values[2]})"),
-        _ => ReportUnknownCoreOperation(operation, "vela.core.graphql")
-    };
-
-    private ExpressionResult EmitGrpcCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
-    {
-        "create_server" => EmitCoreFunction(call, operation, arguments, VelaType.GrpcServer, [VelaType.Text, VelaType.Int], values => $"VelaGrpc.CreateServer({values[0]}, {values[1]})"),
-        "map" => EmitGrpcMapCallback(call, arguments),
-        "start" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.GrpcServer], values => $"VelaGrpc.Start({values[0]})"),
-        "run" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.GrpcServer], values => $"VelaGrpc.Run({values[0]})"),
-        "stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcServer], values => $"VelaGrpc.Stop({values[0]})"),
-        "client_call" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaGrpc.ClientCall({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
-        _ => ReportUnknownCoreOperation(operation, "vela.core.grpc")
     };
 
     private ExpressionResult EmitHttpRouteCallback(

@@ -1,0 +1,177 @@
+module tasks.ui;
+include tasks.changes as changes;
+include tasks.models;
+include tasks.server as server;
+include tasks.store as store;
+include vela.core.app as app;
+include vela.core.text as text;
+
+public record State {
+    saved: Saved;
+    page: Page;
+    filter: Filter;
+    draft: Text;
+    address: Text;
+    is_syncing: Bool;
+    message: Text;
+}
+
+public enum Action {
+    Draft(text: Text),
+    Add,
+    Finish(id: Int, done: Bool),
+    Delete(id: Int),
+    Show(index: Int),
+    Open(page: Page),
+    Address(text: Text),
+    UseAddress,
+    Sync,
+    Retry(pending: Int),
+    Synchronized(result: Result<Synced, Text>),
+}
+
+public fn initial() -> State {
+    let saved = store.load();
+    return State(saved, Page.Tasks, Filter.All, "", saved.server, false, "");
+}
+
+public fn update(state: State, action: Action, context: AppContext<Action>) -> State {
+    match action {
+        case Draft(value) { return state with { draft: value }; }
+        case Add {
+            let title = text.trim(state.draft);
+            if title == "" { return state; }
+            return keep(state with { draft: "" }, changes.add(state.saved, title), context);
+        }
+        case Finish(id, done) { return keep(state, changes.finish(state.saved, id, done), context); }
+        case Delete(id) { return keep(state with { page: Page.Tasks }, changes.delete(state.saved, id), context); }
+        case Show(index) { return state with { filter: filters()[index] }; }
+        case Open(page) { return state with { page: page, address: state.saved.server }; }
+        case Address(value) { return state with { address: value }; }
+        case UseAddress {
+            let address = text.trim(state.address);
+            let server = if text.ends_with(
+                address,
+                "/"
+            ) { text.slice(address, 0, text.length(address) - 1) } else { address };
+            return sync(
+                keep(state with { page: Page.Tasks }, state.saved with { server: server }, context),
+                context
+            );
+        }
+        case Sync { return sync(state, context); }
+        case Retry(pending) {
+            // A newer change has its own timer.
+            return if pending == changes.pending(state.saved) { sync(state, context) } else { state };
+        }
+        case Synchronized(result) { return synchronized(state with { is_syncing: false }, result, context); }
+    }
+}
+
+/// Stores the tasks before the next screen appears, so closing the application loses nothing.
+private fn keep(state: State, saved: Saved, context: AppContext<Action>) -> State {
+    let is_stored = store.save(saved);
+    if saved.server != "" { context.after(1500, Action.Retry(changes.pending(saved))); }
+    return state with { saved: saved, message: if is_stored { "" } else { "There is no space to store the tasks." } };
+}
+
+private fn sync(state: State, context: AppContext<Action>) -> State {
+    if state.is_syncing || state.saved.server == "" { return state; }
+    context.perform(server.sync_async(state.saved), Action.Synchronized);
+    return state with { is_syncing: true, message: "" };
+}
+
+private fn synchronized(
+    state: State,
+    result: Result<Synced, Text>,
+    context: AppContext<Action>
+) -> State {
+    match result {
+        case Ok(answer) {
+            let saved = changes.merge(state.saved, answer);
+            store.save(saved);
+            let left = changes.pending(saved);
+            if left > 0 { context.after(1500, Action.Retry(left)); }
+            return state with { saved: saved, message: "Everything is on the server." };
+        }
+        case Err(message) {
+            let left = changes.pending(state.saved);
+            context.after(30000, Action.Retry(left));
+            return state with { message: if left == 0 { message } else { $"{left} change(s) wait on this device. {message}" } };
+        }
+    }
+}
+
+private fn filters() -> List<Filter> { return [Filter.All, Filter.Pending, Filter.Done]; }
+
+private fn is_visible(task: Task, filter: Filter) -> Bool {
+    return filter == Filter.All || task.done == (filter == Filter.Done);
+}
+
+public fn view(state: State) -> View<Action> {
+    match state.page {
+        case Tasks { return tasks_page(state); }
+        case Detail(id) {
+            let task = changes.find(state.saved.tasks, id);
+            return if task.has_value { detail_page(task.value) } else { tasks_page(state) };
+        }
+        case Settings { return settings_page(state); }
+    }
+}
+
+private fn tasks_page(state: State) -> View<Action> {
+    let rows = Vector<View<Action>>();
+    for task in state.saved.tasks {
+        if is_visible(task, state.filter) { rows.append(task_row(task)); }
+    }
+    return app.screen("Tasks", [
+        app.row([
+            app.input("New task", state.draft, Action.Draft).on(Action.Add).grow(),
+            app.button("Add", Action.Add).primary().enabled(text.trim(state.draft) != "")
+        ]),
+        app.select("Show", ["All", "Pending", "Done"], index_of(state.filter), Action.Show),
+        if rows.count == 0 { app.text("Nothing here.").muted() } else { app.card(rows) },
+        if state.is_syncing { app.progress(-1) } else { app.empty() },
+        if state.message == "" { app.empty() } else { app.text(state.message).muted() },
+        app.row([
+            app.button(
+                "Synchronize",
+                Action.Sync
+            ).enabled(!state.is_syncing && state.saved.server != ""),
+            app.button("Settings", Action.Open(Page.Settings)).muted()
+        ])
+    ]);
+}
+
+private fn index_of(filter: Filter) -> Int {
+    return match filter { case All => 0, case Pending => 1, case Done => 2 };
+}
+
+private fn task_row(task: Task) -> View<Action> {
+    let id = task.id;
+    return app.row([
+        app.check(
+            task.title,
+            task.done,
+            fn(done: Bool) -> Action { return Action.Finish(id, done); }
+        ).grow(),
+        app.button("Details", Action.Open(Page.Detail(id))).muted()
+    ]).key(text.from_int(id));
+}
+
+private fn detail_page(task: Task) -> View<Action> {
+    let id = task.id;
+    return app.screen(task.title, [
+        app.check("Done", task.done, fn(done: Bool) -> Action { return Action.Finish(id, done); }),
+        app.text(if task.changed { "This change is only on this device." } else { "The server has this task." }).muted(),
+        app.button("Delete", Action.Delete(id)).danger()
+    ], back: Action.Open(Page.Tasks));
+}
+
+private fn settings_page(state: State) -> View<Action> {
+    return app.screen("Settings", [
+        app.text("The application works without a server. With one, it sends your changes when there is a connection."),
+        app.input("Address of the server", state.address, Action.Address).on(Action.UseAddress),
+        app.button("Save", Action.UseAddress).primary()
+    ], back: Action.Open(Page.Tasks));
+}

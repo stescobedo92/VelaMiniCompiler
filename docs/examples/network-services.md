@@ -34,7 +34,7 @@ The first program prints two responses in order. Change the value in the POST bo
 
 The Swagger program fetches the OpenAPI document and the offline UI and prints their nonzero lengths. The annotation on `/orders` describes a bearer requirement. The handler only echoes the body. To enforce authorization use [request policies](./http-pipeline). To keep Swagger open, start [the Tasks API](../overview/tareas) and execute `GET /tareas` after creating a task.
 
-## Compare GraphQL and unary gRPC {#rpc}
+## Compare GraphQL and gRPC {#rpc}
 
 ~~~sh
 vela run examples/api-graphql.vela
@@ -51,12 +51,10 @@ vela run examples/api-grpc.vela
 
 | Transport | Request | Response |
 | --- | --- | --- |
-| GraphQL | `POST /graphql` ∙ `{"query":"{ hello }"}` | `{"data":{"hello":"world"}}` |
-| gRPC | `hello.Greeter/SayHello` ∙ `Ada` | `{"message":"Hello Ada"}` |
+| GraphQL | `POST /graphql` ∙ `{"query":"{ orders(status: Open) { id note } }"}` | `{"data":{"orders":[{"id":1,"note":"Call first"}]}}` |
+| gRPC | `hello.Greeter/SayHello` ∙ `HelloRequest("Ada")` | `HelloReply("Hello Ada")` |
 
-The [GraphQL resolver](../guides/graphql) returns a JSON literal. This executor supports a limited query syntax. The [gRPC adapter](../guides/grpc) routes the text values `method` and `body` through one shared unary RPC. To call it from another language generate a client from the following protocol. For arbitrary input, serialize the response instead of concatenating untrusted text into JSON.
-
-<<< @/../src/Vela.Grpc.Runtime/Protos/vela_rpc.proto{text}
+Both programs need Vela 0.8.0 or later. The compiler derives the GraphQL schema and the Protobuf format from the same kind of declarations, records and enums. GraphQL lets the client choose the fields and works from a browser. gRPC sends compact binary messages between services and supports streams in both directions. Continue with [a complete GraphQL API](../guides/graphql#books) or [a complete gRPC service](../guides/grpc#inventory).
 
 ## Resolve services within one scope {#di}
 

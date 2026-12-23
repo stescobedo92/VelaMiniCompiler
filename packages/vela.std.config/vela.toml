@@ -2,3 +2,8 @@
 name = "vela.std.config"
 version = "0.1.0"
 kind = "source-library"
+summary = "Settings from environment variables and JSON files."
+authors = "Vela"
+tags = "config, json"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

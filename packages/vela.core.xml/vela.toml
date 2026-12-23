@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.xml"
+version = "0.8.0"
+kind = "source-library"
+summary = "Read elements and attributes of XML."
+authors = "Vela"
+tags = "core, xml"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html#streams"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

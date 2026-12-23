@@ -1,0 +1,10 @@
+[package]
+name = "vela.core.di"
+version = "0.8.0"
+kind = "source-library"
+summary = "Dependency injection with singleton, scoped, transient and keyed services."
+authors = "Vela"
+tags = "core, di, architecture"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/dependency-injection.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

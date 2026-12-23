@@ -5,6 +5,126 @@ namespace Vela.Runtime.Tests;
 public sealed class CollectionTests
 {
     [Fact]
+    public void Vector_BehavesLikeAListInAnyOrderOfOperations()
+    {
+        var random = new Random(20261222);
+        for (var round = 0; round < 200; round++)
+        {
+            var (vector, list) = (new VelaVector<string?>(random.Next(3)), new List<string?>());
+            for (var step = 0; step < 200; step++)
+            {
+                var (index, value) = (random.Next(list.Count + 1), random.Next(9) == 0 ? null : random.Next(50).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                switch (random.Next(10))
+                {
+                    case 0:
+                        vector.Insert(index, value, "test");
+                        list.Insert(index, value);
+                        break;
+                    case 1 when index < list.Count:
+                        Assert.Equal(list[index], vector.RemoveAt(index, "test"));
+                        list.RemoveAt(index);
+                        break;
+                    case 2 when list.Count > 0:
+                        Assert.Equal(list[^1], vector.Pop().Value);
+                        list.RemoveAt(list.Count - 1);
+                        break;
+                    case 3 when index < list.Count:
+                        vector[index] = value;
+                        list[index] = value;
+                        break;
+                    case 4:
+                        Assert.Equal(list.Remove(value), ((ICollection<string?>)vector).Remove(value));
+                        break;
+                    case 5 when random.Next(20) == 0:
+                        vector.Clear();
+                        list.Clear();
+                        break;
+                    case 6:
+                        vector = random.Next(2) == 0 ? vector.Copy() : new VelaVector<string?>(vector);
+                        break;
+                    default:
+                        vector.Append(value);
+                        list.Add(value);
+                        break;
+                }
+
+                Assert.Equal(list.Count, vector.Count);
+                Assert.True(vector.Capacity >= vector.Count);
+                Assert.Equal(list.Contains(value), ((ICollection<string?>)vector).Contains(value));
+            }
+
+            Assert.Equal(list, vector);
+            Assert.False(vector.Pop().HasValue && list.Count == 0);
+        }
+    }
+
+    [Fact]
+    public void Vector_ChecksItsCountAndNotItsCapacity()
+    {
+        var vector = new VelaVector<int>(8);
+        vector.Append(1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vector[1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vector[-1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vector[1] = 2);
+        Assert.Equal(8, vector.Capacity);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void Vector_ALoopNoticesEveryChange(int change)
+    {
+        var vector = new VelaVector<int>([1, 2, 3]);
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            foreach (var value in vector)
+            {
+                switch (change)
+                {
+                    case 0: vector.Append(value); break;
+                    case 1: vector[0] = 9; break;
+                    case 2: vector.Pop(); break;
+                    case 3: vector.Clear(); break;
+                    case 4: vector.Insert(0, 9, "test"); break;
+                    default: vector.RemoveAt(0, "test"); break;
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void Vector_DoesNotKeepWhatItRemoved()
+    {
+        // Out of line, so that no local variable keeps the objects.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference[] Fill(VelaVector<object> vector)
+        {
+            var added = Enumerable.Range(0, 4).Select(static _ => new object()).ToArray();
+            foreach (var item in added)
+            {
+                vector.Append(item);
+            }
+
+            vector.Pop();
+            vector.RemoveAt(0, "test");
+            vector.Clear();
+            return [.. added.Select(static item => new WeakReference(item))];
+        }
+
+        var vector = new VelaVector<object>();
+        var references = Fill(vector);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.All(references, static reference => Assert.False(reference.IsAlive));
+        GC.KeepAlive(vector);
+    }
+
+    [Fact]
     public void Vector_ProvidesIndexedStorageAndSafePop()
     {
         var values = new VelaVector<int>(1);
@@ -19,6 +139,89 @@ public sealed class CollectionTests
         Assert.Equal(11, values.Pop().Value);
         Assert.Equal(9, values.Pop().Value);
         Assert.True(values.Pop().IsNone);
+    }
+
+    [Fact]
+    public void InputMap_IsFastWithKeysThatShareTheirHash()
+    {
+        // In .NET all of these keys have the hash 0, and each insertion would compare the previous ones: 5 seconds in total.
+        var map = VelaHashMap.ForInput<long, int>();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var index = 0; index < 80_000; index++)
+        {
+            map.Set(((long)index << 32) | (uint)index, index);
+        }
+
+        for (var index = 0; index < 80_000; index++)
+        {
+            Assert.Equal(index, map.TryGet(((long)index << 32) | (uint)index).Value);
+        }
+
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1500);
+        Assert.Equal(Enumerable.Range(0, 80_000), map.Select(static entry => entry.Value));
+    }
+
+    [Fact]
+    public void InputMap_IsLikeAnyOtherMap()
+    {
+        Check(static value => value);
+        Check(static value => (uint)value);
+        Check(static value => (long)value - int.MaxValue);
+        Check(static value => value % 2 == 0);
+        Check(static value => value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        static void Check<TKey>(Func<int, TKey> key) where TKey : notnull
+        {
+            var random = new Random(3);
+            var other = VelaHashMap.ForInput<TKey, int>();
+            for (var round = 0; round < 50; round++)
+            {
+                var expected = new Dictionary<TKey, int>();
+                var map = VelaHashMap.ForInput<TKey, int>();
+                for (var step = 0; step < 100; step++)
+                {
+                    var item = key(random.Next(-20, 20));
+                    switch (random.Next(8))
+                    {
+                        case < 4:
+                            map.Set(item, step);
+                            expected[item] = step;
+                            break;
+                        case 4:
+                            Assert.Equal(expected.Remove(item), map.Remove(item));
+                            break;
+                        case 5 when random.Next(10) == 0:
+                            map.Clear();
+                            expected.Clear();
+                            break;
+                        case 6:
+                            map.Reserve(random.Next(5));
+                            break;
+                        default:
+                            Assert.Equal(expected.TryGetValue(item, out var value), map.TryGet(item).TryGetValue(out var found));
+                            Assert.Equal(value, found);
+                            Assert.Equal(expected.ContainsKey(item), map.Contains(item));
+                            break;
+                    }
+
+                    Assert.Equal(expected.Count, map.Count);
+                    Assert.Equal(expected.Select(static entry => (entry.Key, entry.Value)), map);
+                }
+            }
+
+            // All the empty maps share their storage.
+            Assert.Empty(other);
+        }
+    }
+
+    [Fact]
+    public void AnEmptyInputMap_IsOneSmallObject()
+    {
+        _ = VelaHashMap.ForInput<string, int>();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var map = VelaHashMap.ForInput<string, int>();
+        Assert.Equal(32, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Empty(map);
     }
 
     [Fact]

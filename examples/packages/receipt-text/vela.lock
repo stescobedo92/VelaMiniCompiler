@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.receipt",
+      "Version": "1.0.0",
+      "Kind": "source-library",
+      "Path": ".",
+      "ManifestHash": "720f68f193990ea64bebf1d903760f3ad62212420a6ed5bfbe7c0ee0634538ee"
+    }
+  ]
+}

@@ -5,7 +5,7 @@ description: "Valida JSON anidado, lee la configuración YAML de un servicio y p
 
 # Documentos tipados y flujos binarios
 
-Abre el [código de 0.7.0](./#setup). Ejecuta esta página desde `examples/integration`. El primer programa busca la carpeta `migrations` en ese directorio.
+Abre el [código de 0.8.0](./#setup). Ejecuta esta página desde `examples/integration`. El primer programa busca la carpeta `migrations` en ese directorio.
 
 ~~~sh
 cd examples/integration
@@ -50,6 +50,34 @@ vela run config.vela
 | `data: 9` | `Envelope<Int>` admite que falte la nota opcional. |
 
 Revisa los [límites del documento y las construcciones rechazadas](../overview/next#yaml) antes de aceptar YAML de terceros.
+
+## Leer varios documentos con valores compartidos {#yaml-documents}
+
+::: info Desde Vela 0.8.0
+La versión 0.7.0 no tiene `deserialize_all`, alias, `<<` ni etiquetas, y rechaza estos documentos.
+:::
+
+Este archivo tiene dos documentos. El primero escribe una sola vez los ajustes comunes: `&defaults` les da un nombre, `*defaults` los repite y `<<` los añade a otro mapa.
+
+<<< @/../examples/integration/deployments.yaml
+
+~~~sh
+vela test deployments.vela
+vela run deployments.vela
+~~~
+
+El programa imprime `shop:2.4: 2 server(s)` y `17: 0 server(s)`.
+
+<<< @/../examples/integration/deployments.vela
+
+| Parte del archivo | Resultado |
+| --- | --- |
+| `test: *defaults` | El servidor `test` tiene los mismos valores que `defaults`. |
+| `<<: *defaults` con `replicas: 3` | El servidor `live` tiene 3 réplicas y toma la imagen de `defaults`. Ganan las claves del propio mapa, esté donde esté `<<`. |
+| `image: !!str 17` | La imagen es el texto `17`. Sin la etiqueta es un número, y `Text` lo rechaza. |
+| `---` | Empieza otro documento. `deserialize_all<Settings>` devuelve una lista con un valor por cada uno. |
+
+`deserialize<T>` sigue leyendo exactamente un documento. Si un documento no es válido, `deserialize_all<T>` no devuelve nada, así que el programa nunca trabaja con medio archivo.
 
 ## Probar flujos binarios y analizadores {#streams}
 

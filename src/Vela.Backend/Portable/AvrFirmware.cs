@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Vela.Core.Syntax;
 
 namespace Vela.Backend.Portable;
 
@@ -23,7 +24,12 @@ public static partial class VelaPortable
         }
 
         var root = compilation.ParseResult.Root;
-        var functions = new PortableSemantics(compilation.Intermediate ?? new Semantics.VelaIntermediate(root)).Bind(root);
+        return DeepSyntax.Run(root, () => EmitAvr(root, compilation.Intermediate, cancellationToken));
+    }
+
+    private static AvrFirmware EmitAvr(CompilationUnitSyntax root, Semantics.VelaIntermediate? model, CancellationToken cancellationToken)
+    {
+        var functions = new PortableSemantics(model ?? new Semantics.VelaIntermediate(root)).Bind(root);
         var analysis = PlatformContract.CheckRealtime(functions);
         var table = new AvrTable(functions).Evaluate(cancellationToken);
         return new AvrFirmware(AvrTable.Hex(table), analysis);

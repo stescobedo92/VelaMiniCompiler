@@ -1,3 +1,6 @@
+using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
+
 namespace Vela.Backend;
 
 /// <summary>Represents a Vela type after names have been resolved.</summary>
@@ -25,6 +28,11 @@ public sealed class VelaType
     public static readonly VelaType HttpServer = new("HttpServer");
     public static readonly VelaType GraphqlSchema = new("GraphqlSchema");
     public static readonly VelaType GrpcServer = new("GrpcServer");
+    public static readonly VelaType GrpcClient = new("GrpcClient");
+    public static readonly VelaType GrpcCall = new("GrpcCall");
+    public static readonly VelaType GrpcError = new("GrpcError");
+    public static readonly VelaType View = new("View");
+    public static readonly VelaType AppResponse = new("AppResponse");
     public static readonly VelaType SqliteDatabase = new("SqliteDatabase");
     public static readonly VelaType PostgresDatabase = new("PostgresDatabase");
     public static readonly VelaType Cancellation = new("Cancellation");
@@ -48,16 +56,74 @@ public sealed class VelaType
     /// <summary>Compatibility alias for Vela's default floating-point literal type.</summary>
     public static VelaType FloatingPoint => Double;
 
-    public VelaType(string name, IReadOnlyList<VelaType>? typeArguments = null)
+    // Declared after the instances it holds: static fields are initialized in textual order.
+    private static readonly FrozenDictionary<string, VelaType> BuiltIns = new Dictionary<string, VelaType>(StringComparer.Ordinal)
+    {
+        ["Int"] = Int,
+        ["UInt"] = UInt,
+        ["Long"] = Long,
+        ["Float"] = Float,
+        ["Double"] = Double,
+        ["Decimal"] = Decimal,
+        ["Bool"] = Bool,
+        ["Text"] = Text,
+        ["String"] = Text,
+        ["Date"] = Date,
+        ["Uuid"] = Uuid,
+        ["Bytes"] = Bytes,
+        ["ByteStream"] = ByteStream,
+        ["DuckDatabase"] = DuckDatabase,
+        ["Any"] = Any,
+        ["TcpConnection"] = TcpConnection,
+        ["GuiForm"] = GuiForm,
+        ["GuiControl"] = GuiControl,
+        ["HttpServer"] = HttpServer,
+        ["GraphqlSchema"] = GraphqlSchema,
+        ["GrpcServer"] = GrpcServer,
+        ["GrpcClient"] = GrpcClient,
+        ["GrpcCall"] = GrpcCall,
+        ["GrpcError"] = GrpcError,
+        ["AppResponse"] = AppResponse,
+        ["SqliteDatabase"] = SqliteDatabase,
+        ["PostgresDatabase"] = PostgresDatabase,
+        ["Cancellation"] = Cancellation,
+        ["Mutex"] = Mutex,
+        ["RwLock"] = RwLock,
+        ["TaskGroup"] = TaskGroup,
+        ["HttpRequest"] = HttpRequest,
+        ["HttpResponse"] = HttpResponse,
+        ["HttpStream"] = HttpStream,
+        ["ProcessResult"] = ProcessResult,
+        ["ServiceCollection"] = ServiceCollection,
+        ["ServiceProvider"] = ServiceProvider,
+        ["ServiceScope"] = ServiceScope,
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+    public VelaType(string name, IReadOnlyList<VelaType>? typeArguments = null, string? displayName = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Name = name;
+        DisplayName = displayName ?? name;
         TypeArguments = typeArguments ?? [];
     }
 
+    /// <summary>Gets the identity of the type: unique in a compilation, even when several modules reuse a name.</summary>
     public string Name { get; }
 
+    /// <summary>Gets the name shown to users: <c>module.Name</c> when several modules declare it, otherwise <see cref="Name"/>.</summary>
+    public string DisplayName { get; }
+
     public IReadOnlyList<VelaType> TypeArguments { get; }
+
+    /// <summary>Returns the built-in type without type arguments that source code calls <paramref name="name"/>.</summary>
+    internal static bool TryGetBuiltIn(string name, [NotNullWhen(true)] out VelaType? type) => BuiltIns.TryGetValue(name, out type);
+
+    /// <summary>Returns whether <paramref name="name"/> is a built-in type that keeps its name and may take type arguments.</summary>
+    internal static bool IsBuiltInGeneric(string name) => name is "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind" or "GrpcStream" or "View" or "AppContext" or "AppTest";
+
+    /// <summary>Returns whether the compiler gives <paramref name="name"/> a meaning of its own as a type.</summary>
+    internal static bool IsBuiltIn(string name) =>
+        BuiltIns.ContainsKey(name) || IsBuiltInGeneric(name) || name is "List" or "Vector" or "Tuple" or "Fn" or "Nil" or "Void" or "Unit";
 
     public bool IsUnknown => Name == Unknown.Name;
 
@@ -97,10 +163,10 @@ public sealed class VelaType
             return this;
         }
 
-        return new VelaType(Name, TypeArguments.Select(type => type.Substitute(substitutions)).ToArray());
+        return new VelaType(Name, TypeArguments.Select(type => type.Substitute(substitutions)).ToArray(), DisplayName);
     }
 
     public override string ToString() => TypeArguments.Count == 0
-        ? Name
-        : $"{Name}<{string.Join(", ", TypeArguments.Select(static type => type.ToString()))}>";
+        ? DisplayName
+        : $"{DisplayName}<{string.Join(", ", TypeArguments.Select(static type => type.ToString()))}>";
 }

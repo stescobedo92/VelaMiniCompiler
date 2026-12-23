@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.orders",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "c6d3308b0717eab8824bc6565b31c2c918e7381ce3d64cd585c756fe9209f706"
+    }
+  ]
+}

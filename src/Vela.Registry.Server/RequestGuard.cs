@@ -1,0 +1,215 @@
+using System.IO.Enumeration;
+
+namespace Vela.Registry.Server;
+
+/// <summary>What an API key may do.</summary>
+internal sealed record ApiKeyGrant(IReadOnlyList<string> Scopes, string Pattern)
+{
+    public const string PushNew = "push-new";
+    public const string PushVersion = "push-version";
+    public const string Unlist = "unlist";
+
+    public static readonly IReadOnlyList<string> AllScopes = [PushNew, PushVersion, Unlist];
+
+    public bool Allows(string scope, string package) =>
+        Scopes.Contains(scope, StringComparer.Ordinal) && FileSystemName.MatchesSimpleExpression(Pattern, package);
+}
+
+/// <summary>The authenticated user of one request.</summary>
+/// <param name="UserId">The user.</param>
+/// <param name="Handle">The user's handle.</param>
+/// <param name="IsAdmin">Whether the user administers the registry.</param>
+/// <param name="Key">The limits of the API key used, or <see langword="null"/> for a browser session.</param>
+internal sealed record Caller(long UserId, string Handle, bool IsAdmin, ApiKeyGrant? Key)
+{
+    /// <summary>Gets the stored hash of the current session.</summary>
+    public byte[]? Session { get; init; }
+
+    /// <summary>Gets the stored hash of the API key used.</summary>
+    public byte[]? KeyHash { get; init; }
+
+    /// <summary>Gets when the current session last proved that it knows the password.</summary>
+    public DateTimeOffset ConfirmedAt { get; init; }
+
+    /// <summary>
+    /// Refuses a session or key that ended after the request began. An upload can take minutes, and what an operator does
+    /// against a break-in must also stop the one in progress.
+    /// </summary>
+    public void EnsureStillValid(RegistrySession session)
+    {
+        if ((KeyHash is not null && !session.Exists("SELECT 1 FROM api_keys WHERE hash = $hash", ("$hash", KeyHash)))
+            || (Session is not null && !session.Exists("SELECT 1 FROM sessions WHERE hash = $hash", ("$hash", Session))))
+        {
+            throw RegistryProblem.Unauthenticated("The session or API key ended while the request was in progress.");
+        }
+    }
+
+    public void EnsureScope(string scope, string package)
+    {
+        if (Key is not null && !Key.Allows(scope, package))
+        {
+            throw RegistryProblem.Forbidden("scope", $"This API key does not allow '{scope}' for '{package}'.");
+        }
+    }
+}
+
+/// <summary>Authenticates requests and applies the cross-site request rules to every cookie-authenticated write.</summary>
+internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings settings, TimeProvider clock)
+{
+    public const string ApiKeyHeader = "X-Vela-ApiKey";
+    public const string BrowserHeader = "X-Vela-Request";
+
+    private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(14);
+
+    /// <summary>Gets the cookie name. The <c>__Host-</c> prefix makes browsers require Secure, Path=/ and no Domain.</summary>
+    private string CookieName { get; } = settings.RequireHttps ? "__Host-vela-session" : "vela-session";
+
+    /// <summary>Requires a browser session and, for unsafe methods, proof that the site itself sent the request.</summary>
+    public async Task<Caller> RequireSessionAsync(HttpContext context)
+    {
+        if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+        {
+            EnsureBrowserWrite(context);
+        }
+
+        EnsureSecure(context);
+        if (!context.Request.Cookies.TryGetValue(CookieName, out var token) || !Secrets.IsToken(token))
+        {
+            throw RegistryProblem.Unauthenticated();
+        }
+
+        var now = clock.GetUtcNow();
+        var hash = Secrets.Hash(token);
+        var found = database.Read(session => session.First(
+            """
+            SELECT u.id, u.handle, u.is_admin, s.expires_at, s.confirmed_at FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.hash = $hash AND s.expires_at > $now AND u.disabled_at IS NULL
+            """,
+            static row => (Id: row.GetInt64(0), Handle: row.GetString(1), Admin: row.GetBoolean(2), Expires: row.Time(3), Confirmed: row.Time(4)),
+            ("$hash", hash), ("$now", now)));
+        if (found.Handle is null)
+        {
+            throw RegistryProblem.Unauthenticated();
+        }
+
+        // The session slides forward, with at most one write a day.
+        if (found.Expires - now < SessionLifetime - TimeSpan.FromDays(1))
+        {
+            await database.WriteAsync(
+                session => session.Execute("UPDATE sessions SET expires_at = $expires WHERE hash = $hash", ("$expires", now + SessionLifetime), ("$hash", hash)),
+                context.RequestAborted).ConfigureAwait(false);
+            WriteCookie(context, token);
+        }
+
+        return new Caller(found.Id, found.Handle, found.Admin, null) { Session = hash, ConfirmedAt = found.Confirmed };
+    }
+
+    public async Task<Caller> RequireAdminAsync(HttpContext context)
+    {
+        var caller = await RequireSessionAsync(context).ConfigureAwait(false);
+        return caller.IsAdmin ? caller : throw RegistryProblem.Forbidden("forbidden", "Only registry administrators can do this.");
+    }
+
+    /// <summary>
+    /// Requires an API key or a browser session. A request with the key header needs no cross-site proof: another site
+    /// cannot send that header, because this API allows no cross-origin requests.
+    /// </summary>
+    public async Task<Caller> RequireKeyOrSessionAsync(HttpContext context)
+    {
+        if (!context.Request.Headers.TryGetValue(ApiKeyHeader, out var values))
+        {
+            return await RequireSessionAsync(context).ConfigureAwait(false);
+        }
+
+        EnsureSecure(context);
+        if (values.Count != 1 || values[0] is not { } key
+            || !key.StartsWith(Secrets.ApiKeyPrefix, StringComparison.Ordinal) || !Secrets.IsToken(key[Secrets.ApiKeyPrefix.Length..]))
+        {
+            throw InvalidKey();
+        }
+
+        var now = clock.GetUtcNow();
+        var hash = Secrets.Hash(key);
+        var found = database.Read(session => session.First(
+            """
+            SELECT u.id, u.handle, u.is_admin, k.scopes, k.pattern, k.last_used_at FROM api_keys k JOIN users u ON u.id = k.user_id
+            WHERE k.hash = $hash AND k.expires_at > $now AND u.disabled_at IS NULL
+            """,
+            static row => (Caller: new Caller(row.GetInt64(0), row.GetString(1), row.GetBoolean(2), new ApiKeyGrant(row.Items(3), row.GetString(4))),
+                LastUsed: row.OptionalTime(5)),
+            ("$hash", hash), ("$now", now)));
+        if (found.Caller is null)
+        {
+            throw InvalidKey();
+        }
+
+        if (found.LastUsed is not { } lastUsed || now - lastUsed > TimeSpan.FromMinutes(5))
+        {
+            await database.WriteAsync(
+                session => session.Execute("UPDATE api_keys SET last_used_at = $now WHERE hash = $hash", ("$now", now), ("$hash", hash)),
+                context.RequestAborted).ConfigureAwait(false);
+        }
+
+        return found.Caller with { KeyHash = hash };
+    }
+
+    /// <summary>Requires the site's own origin and the header that only its code sends (sign-in has no session to check yet).</summary>
+    public void EnsureBrowserWrite(HttpContext context)
+    {
+        var headers = context.Request.Headers;
+        if (headers.Origin.Count != 1 || headers.Origin[0] is not { } origin || !settings.AllowedOrigins.Contains(origin)
+            || headers[BrowserHeader] is not ["1"])
+        {
+            throw RegistryProblem.Forbidden("csrf_rejected", $"Send this request from the registry site, with the header '{BrowserHeader}: 1'.");
+        }
+
+        EnsureSecure(context);
+    }
+
+    /// <summary>Creates a session row and its cookie.</summary>
+    public async Task SignInAsync(HttpContext context, long userId)
+    {
+        var token = Secrets.CreateToken();
+        var now = clock.GetUtcNow();
+        await database.WriteAsync(
+            session => session.Execute(
+                "INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at) VALUES($hash, $user, $now, $now, $expires)",
+                ("$hash", Secrets.Hash(token)), ("$user", userId), ("$now", now), ("$expires", now + SessionLifetime)),
+            context.RequestAborted).ConfigureAwait(false);
+        WriteCookie(context, token);
+    }
+
+    public async Task SignOutAsync(HttpContext context)
+    {
+        EnsureBrowserWrite(context);
+        if (context.Request.Cookies.TryGetValue(CookieName, out var token) && Secrets.IsToken(token))
+        {
+            await database.WriteAsync(
+                session => session.Execute("DELETE FROM sessions WHERE hash = $hash", ("$hash", Secrets.Hash(token))),
+                context.RequestAborted).ConfigureAwait(false);
+        }
+
+        context.Response.Cookies.Delete(CookieName, CookieOptions());
+    }
+
+    private void EnsureSecure(HttpContext context)
+    {
+        if (settings.RequireHttps && !context.Request.IsHttps)
+        {
+            throw RegistryProblem.Forbidden(
+                "https_required", "Credentials are accepted only over HTTPS. Behind a proxy, check Registry__TrustedProxies and X-Forwarded-Proto.");
+        }
+    }
+
+    private void WriteCookie(HttpContext context, string token)
+    {
+        var options = CookieOptions();
+        options.MaxAge = SessionLifetime;
+        context.Response.Cookies.Append(CookieName, token, options);
+    }
+
+    private CookieOptions CookieOptions() =>
+        new() { HttpOnly = true, Secure = settings.RequireHttps, SameSite = SameSiteMode.Strict, Path = "/", IsEssential = true };
+
+    private static RegistryProblem InvalidKey() => RegistryProblem.Unauthenticated("The API key is not valid or has expired.");
+}

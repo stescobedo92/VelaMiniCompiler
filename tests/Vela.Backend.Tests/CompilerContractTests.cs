@@ -264,6 +264,17 @@ public sealed class CompilerContractTests
         Assert.Contains(result.Diagnostics, d => d.Code == "VEL3045");
     }
 
+    [Theory]
+    [InlineData("let all: List<Int> = y.deserialize_all<Int>(\"1\").value;", null)]
+    [InlineData("let one: Int = y.deserialize_all<Int>(\"1\").value;", "VEL3002")]
+    [InlineData("let all = y.deserialize_all(\"1\");", "VEL3006")]
+    [InlineData("let text = y.get<Int>(\"a: 1\", \"a\");", "VEL3006")]
+    public void EveryYamlDocumentIsAValueOfAList(string statement, string? expected)
+    {
+        var result = VelaCompiler.Compile(new SourceText($"include vela.core.yaml as y; fn main() -> Void {{ {statement} }}"));
+        Assert.Equal(expected, result.Diagnostics.Select(static item => item.Code).FirstOrDefault(static code => !code.StartsWith("VELW", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void NoInputExportAndItsImporterAgreeOnBufferOwnership()
     {

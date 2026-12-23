@@ -31,21 +31,31 @@ public sealed class VelaLexer
 
     // One entry per interpolated string whose hole is being lexed: the brace depth inside that hole.
     private readonly Stack<int> _interpolationHoles = new();
+    private readonly int _start;
+    private readonly int _end;
     private int _position;
 
     public VelaLexer(SourceText source)
+        : this(source, 0, source?.Length ?? 0)
+    {
+    }
+
+    /// <summary>Lexes one segment of a larger buffer. Spans use the coordinates of that buffer.</summary>
+    internal VelaLexer(SourceText source, int start, int length)
     {
         _source = source ?? throw new ArgumentNullException(nameof(source));
+        _start = _position = start;
+        _end = start + length;
         _nameLookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
 
         // Source averages well over four characters per token; sizing up front avoids repeated list growth.
-        _tokens = new List<SyntaxToken>(Math.Max(16, source.Length / 4));
+        _tokens = new List<SyntaxToken>(Math.Max(16, length / 4));
     }
 
     public LexResult Lex()
     {
         var text = _source.Text;
-        while (_position < text.Length)
+        while (_position < _end)
         {
             var start = _position;
             var current = text[_position];
@@ -107,7 +117,7 @@ public sealed class VelaLexer
 
     private char Current => _source[_position];
 
-    private char Peek(int offset) => _position + offset < _source.Length ? _source[_position + offset] : '\0';
+    private char Peek(int offset) => _position + offset < _end ? _source[_position + offset] : '\0';
 
     private void ScanNewLine(int start)
     {
@@ -151,7 +161,7 @@ public sealed class VelaLexer
         var documentationBlock = Peek(2) == '*';
         _position += 2;
         var depth = 1;
-        while (_position < _source.Length && depth > 0)
+        while (_position < _end && depth > 0)
         {
             if (Current == '/' && Peek(1) == '*')
             {
@@ -184,15 +194,15 @@ public sealed class VelaLexer
 
     private void SkipToLineEnd()
     {
-        var remaining = _source.Text.AsSpan(_position);
+        var remaining = _source.Text.AsSpan(_position, _end - _position);
         var lineBreak = remaining.IndexOfAny('\r', '\n');
-        _position = lineBreak < 0 ? _source.Length : _position + lineBreak;
+        _position = lineBreak < 0 ? _end : _position + lineBreak;
     }
 
     private void ScanIdentifierOrKeyword(int start)
     {
         _position++;
-        while (_position < _source.Length && (char.IsLetterOrDigit(Current) || Current == '_'))
+        while (_position < _end && (char.IsLetterOrDigit(Current) || Current == '_'))
         {
             _position++;
         }
@@ -278,14 +288,14 @@ public sealed class VelaLexer
 
         var validSeparators = ScanDigits(Radix.Decimal);
         var isReal = false;
-        if (_position < _source.Length && Current == '.' && char.IsAsciiDigit(Peek(1)))
+        if (_position < _end && Current == '.' && char.IsAsciiDigit(Peek(1)))
         {
             isReal = true;
             _position++;
             validSeparators &= ScanDigits(Radix.Decimal);
         }
 
-        if (_position < _source.Length && Current is 'e' or 'E'
+        if (_position < _end && Current is 'e' or 'E'
             && (char.IsAsciiDigit(Peek(1)) || (Peek(1) is '+' or '-' && char.IsAsciiDigit(Peek(2)))))
         {
             isReal = true;
@@ -403,8 +413,8 @@ public sealed class VelaLexer
     private bool ScanDigits(Radix radix)
     {
         var valid = true;
-        var previousWasDigit = _position > 0 && IsDigit(_source[_position - 1], radix);
-        while (_position < _source.Length)
+        var previousWasDigit = _position > _start && IsDigit(_source[_position - 1], radix);
+        while (_position < _end)
         {
             var character = Current;
             if (IsDigit(character, radix))
@@ -413,7 +423,7 @@ public sealed class VelaLexer
             }
             else if (character == '_')
             {
-                valid &= previousWasDigit && _position + 1 < _source.Length && (IsDigit(Peek(1), radix) || Peek(1) == '_');
+                valid &= previousWasDigit && _position + 1 < _end && (IsDigit(Peek(1), radix) || Peek(1) == '_');
                 previousWasDigit = false;
             }
             else
@@ -424,13 +434,13 @@ public sealed class VelaLexer
             _position++;
         }
 
-        return valid && (_position == 0 || _source[_position - 1] != '_');
+        return valid && (_position == _start || _source[_position - 1] != '_');
     }
 
     /// <summary>Consumes a literal suffix only when it is not the start of a longer word.</summary>
     private char ScanSuffix(bool integerOnly = false)
     {
-        if (_position >= _source.Length)
+        if (_position >= _end)
         {
             return '\0';
         }
@@ -488,7 +498,7 @@ public sealed class VelaLexer
         var contentStart = _position;
 
         // Fast path: most literals have no escapes, so the value is one slice of the source.
-        var terminator = _source.Text.AsSpan(contentStart).IndexOfAny(StringTerminators);
+        var terminator = _source.Text.AsSpan(contentStart, _end - contentStart).IndexOfAny(StringTerminators);
         if (terminator >= 0 && _source[contentStart + terminator] == '"')
         {
             var value = _source.Text.Substring(contentStart, terminator);
@@ -501,7 +511,7 @@ public sealed class VelaLexer
         builder.Clear();
         var terminated = false;
 
-        while (_position < _source.Length && !IsLineBreakStart(Current))
+        while (_position < _end && !IsLineBreakStart(Current))
         {
             if (Current == '"')
             {
@@ -544,7 +554,7 @@ public sealed class VelaLexer
     {
         var escapeStart = _position;
         _position++;
-        if (_position >= _source.Length || IsLineBreakStart(Current))
+        if (_position >= _end || IsLineBreakStart(Current))
         {
             return false;
         }
@@ -596,7 +606,7 @@ public sealed class VelaLexer
     {
         var builder = _escapeBuilder ??= new StringBuilder();
         builder.Clear();
-        while (_position < _source.Length && !IsLineBreakStart(Current))
+        while (_position < _end && !IsLineBreakStart(Current))
         {
             var character = Current;
             if (character == '"')

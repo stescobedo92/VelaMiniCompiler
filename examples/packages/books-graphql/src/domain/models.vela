@@ -1,0 +1,52 @@
+module books.models;
+
+/// A person who writes books.
+public record Author {
+    id: Int;
+    name: Text;
+}
+
+public record Book {
+    id: Int;
+    /// Use `author` to read the name in the same request.
+    author_id: Int;
+    title: Text;
+    stock: Int;
+}
+
+public enum Availability {
+    Available,
+    SoldOut
+}
+
+/// The result of a search: either an author or a book.
+public enum Match {
+    Writer(author: Author),
+    Title(book: Book)
+}
+
+public record Page<T> {
+    items: List<T>;
+    /// Pass it as `after` to read the next page. It is null on the last page.
+    next: Int?;
+}
+
+public record BookQuery {
+    availability: Availability?;
+    first: Int?;
+    after: Int?;
+}
+
+public record SearchQuery {
+    @required
+    @max_length(60)
+    text: Text;
+}
+
+public record NewBook {
+    author_id: Int;
+    @required
+    @max_length(120)
+    title: Text;
+    stock: Int;
+}

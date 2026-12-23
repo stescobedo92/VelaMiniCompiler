@@ -5,6 +5,63 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.8.0 {#v0-8-0}
+
+**Update if you use packages of other people.** A dependency could replace a module of the compiler by using its name, such as `vela.core.crypto`. The compiler now always uses its own module.
+
+Types and constants belong to their module. [Two modules can declare the same name](../overview/modulos#type-namespaces), and `alias.Type` chooses one. An ambiguous name reports `VEL3050`.
+
+The compiler [reuses the generated code of unchanged functions](../overview/development#body-cache) between commands in large packages.
+
+On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, which other accounts cannot write to. Delete the old folder after upgrading. In a container without a writable home, set `VELA_BUILD_DIR`.
+
+[GraphQL](../guides/graphql) now builds a typed schema from records and enums, with batches, subscriptions and limits. The endpoint accepts `POST` only as `application/json`, and hides the message of an exception from the client.
+
+[gRPC](../guides/grpc) now uses typed messages from records and enums, with streams in both directions, a client, authentication, TLS and a health check. Vela prints the `.proto` contract for other languages. An exception in a `grpc.map` handler reaches the client without its message. Large messages wait one at a time in a stream, and the server [closes the connections of clients that disappear](../guides/grpc#security).
+
+In REST, `request.path` now has the spelling of the registered route. Until now a [filter](../examples/http-pipeline) that compared it with `/admin` missed `/ADMIN` and `/admin/`, and the route answered. Update servers that protect routes this way.
+
+`record with { field: value }` [copies a record](../language/tour#copy-a-record) with other values. A variant with data is a function that you can pass by name, and [lists](../language/collections#list) have `copy`, `insert` and `remove_at`.
+
+The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
+
+[`vela.core.app`](../guides/apps) builds one application for the web, Android and the desktop. The website can be installed and works offline, Android uses native controls, and tests run without a screen. `vela new app` now creates this kind of project. The [portable application](../overview/platforms#portable-app) of 0.7.0 still builds.
+
+[Protect each route of an API](../guides/protect-api) with `@policy` and `@anonymous`, besides `@role`. `http.use_jwt_keys` replaces the signing keys without a restart, `http.issue_token` gives tokens, and `req.cancellation` stops the work of a client that left.
+
+Android test builds keep their signing key, so a new build updates the installed application.
+
+`yaml.deserialize_all<T>` reads [YAML texts with several documents](../examples/data-formats#yaml-documents). The reader accepts aliases, the merge key `<<` and the standard tags, with a limit for what aliases can add. Some texts that are not YAML ended the program, and they now return nothing.
+
+Portable libraries for C and C++ [exchange records with callbacks](../examples/native-targets#callback-records), and several threads can call one binding.
+
+Desktop programs build when the build cache is behind a link, such as `/tmp` on macOS. `vela run` and `vela build` no longer wait for 15 minutes when `dotnet test` starts them.
+
+A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK. `NO_COLOR` and `--color never` also work on a build server such as GitHub Actions.
+
+The [grammar](../language/grammar) is now complete, and tests compare it with the compiler. An [expression can continue on the next line](../language/grammar#lines) without parentheses, and a call accepts any type argument, such as `Vector<(Int, Text)>()`. An empty list of generic parameters, `<>`, is now an error.
+
+One syntax error gives one message, at the place where something is missing. A program with more than 500 nested levels reports `P019`. It previously stopped the compiler.
+
+The [memory model](../language/specification#memory) defines how tasks can share data. The [concurrency guide](../guides/concurrency#share-data) has a complete example.
+
+Lists are faster. An empty one takes 32 bytes instead of 56.
+
+### Package registry {#package-registry}
+
+- `vela-registry` is now a complete gallery server, with accounts, two-factor authentication, API keys with scopes and expiry, owners, reserved prefixes, search, downloads, and unlisted and deprecated versions. It signs the TUF targets in the same transaction that publishes and renews them before they expire. The root key stays offline.
+- `vela-registry export-static` writes a signed read-only feed for static hosts. There is also a container image without privileges and with a read-only file system.
+- `vela package trust` pins a registry by the fingerprint of its root, `vela package source` sets your default registry, and `vela package restore` restores a whole project at the versions in `vela.lock`.
+- `add` and `restore` include the dependencies of packages, select one version of each and explain conflicts. When `add` or `update` fail, `vela.toml` does not change.
+- `pack` includes the readme, the icon and the gallery data, and checks the archive with the rules of the registry.
+- `vela.lock` records the SHA-256 of each registry archive, and restores and builds refuse another one for a locked version. Older locks stay valid. `vela package restore --locked` fails instead of changing the lock, which is what you want [in CI](/guides/publish-packages#ci).
+- The server has [limits for each account](/registry-security#quotas) and for the whole registry, and commands to [remove a malicious package](/registry-security#removal) or close an account. Publishing in a large registry no longer delays other writes.
+- Changing or resetting a password deletes the API keys of the account. Wrong passwords count per account and network. Removing an owner withdraws the invitations that they sent. One account cannot hold every upload place, and archives with an ambiguous ZIP directory are refused.
+
+When you upgrade, note that there is no default registry any more. Use `--source`, `VELA_REGISTRY_SOURCE` or `vela package source`. The server has a new configuration and new routes, and `vela-registry import` publishes existing archives. Published names are lower case. Needing two incompatible versions of a package is now an error.
+
+Read [Publish and consume packages](/guides/publish-packages) and [Run your own registry](/guides/run-registry).
+
 ## 0.7.0
 
 Use `vela new app` for desktop, WebAssembly and Android applications. The experimental `kernel` and `realtime` templates create Multiboot guests and bounded controllers. Review [target requirements and limits](../overview/platforms).

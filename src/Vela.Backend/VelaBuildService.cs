@@ -20,6 +20,7 @@ public sealed class VelaBuildService
     private readonly string? _postgresRuntimeProjectPath;
     private readonly string? _duckDbRuntimeProjectPath;
     private readonly string? _yamlRuntimeProjectPath;
+    private readonly string? _appRuntimeProjectPath;
     private readonly string? _globalJsonPath;
     private VelaCapabilityCatalog? _capabilityCatalog;
 
@@ -31,7 +32,8 @@ public sealed class VelaBuildService
         string? sqliteRuntimeProjectPath = null,
         string? postgresRuntimeProjectPath = null,
         string? duckDbRuntimeProjectPath = null,
-        string? yamlRuntimeProjectPath = null)
+        string? yamlRuntimeProjectPath = null,
+        string? appRuntimeProjectPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(runtimeProjectPath);
         _runtimeProjectPath = Path.GetFullPath(runtimeProjectPath);
@@ -87,6 +89,7 @@ public sealed class VelaBuildService
 
         _duckDbRuntimeProjectPath = duckDbRuntimeProjectPath is null ? null : Path.GetFullPath(duckDbRuntimeProjectPath);
         _yamlRuntimeProjectPath = yamlRuntimeProjectPath is null ? null : Path.GetFullPath(yamlRuntimeProjectPath);
+        _appRuntimeProjectPath = appRuntimeProjectPath is null ? null : Path.GetFullPath(appRuntimeProjectPath);
         _globalJsonPath = FindFileInAncestors(Path.GetDirectoryName(_runtimeProjectPath)!, "global.json");
     }
 
@@ -99,6 +102,7 @@ public sealed class VelaBuildService
             throw new InvalidOperationException("Cannot build source that contains compiler errors.");
         }
 
+        compilation = compilation.WithoutLocalPaths();
         var target = BuildTargetResolver.Resolve(options.RuntimeIdentifier);
         var publishMode = compilation.ResolvePublishMode(options.Mode);
         var browser = target.RuntimeIdentifier == "browser-wasm";
@@ -120,13 +124,19 @@ public sealed class VelaBuildService
             return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty, "browser-wasm publishes a web directory. Omit --mode single-file.");
         }
 
-        if (!browser && publishMode == ExecutableMode.NativeAot
+        if (!browser && publishMode == ExecutableMode.NativeAot && options.AndroidTools is null
             && BuildTargetResolver.NativeAotSupport(target) is (false, var unsupportedReason))
         {
             // Fail in milliseconds with the actionable reason instead of after minutes of raw SDK errors.
             return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty, unsupportedReason);
         }
         var outputDirectory = Path.GetFullPath(options.OutputDirectory);
+        if (compilation.RequiresApp)
+        {
+            options = options with { App = options.App ?? VelaAppInfo.Default(options.ApplicationName) };
+        }
+
+        var app = browser ? options.App : null;
 
         // The staging workspace is stable per output/target/mode, so NuGet restore, the C# compiler and ILC
         // reuse their intermediates, and an unchanged program skips the SDK entirely.
@@ -139,12 +149,19 @@ public sealed class VelaBuildService
             options.ApplicationName);
         var layout = WriteSourceProject(compilation, options with { OutputDirectory = workspace.Root, RuntimeIdentifier = target.RuntimeIdentifier });
         var arguments = CreatePublishArguments(layout, target.RuntimeIdentifier, publishMode, options.ArtifactKind);
+        if (options.AndroidTools is not null)
+        {
+            // The SDK does not install a workload for this: it links the runtime for Android with the compiler of the NDK.
+            arguments.AddRange(["-p:DisableUnsupportedError=true", "-p:PublishAotUsingRuntimePack=true", "-p:CppCompilerAndLinker=clang" + (OperatingSystem.IsWindows() ? ".exe" : ""),
+                "-p:SysRoot=" + Path.Combine(Path.GetDirectoryName(options.AndroidTools)!, "sysroot"), "-p:OptimizationPreference=Size", "-p:ConcurrentGarbageCollection=false"]);
+        }
+
         if (compilation.RequiresDuckDb && publishMode == ExecutableMode.NativeAot)
         {
             arguments.Add("-p:VelaNativeDuckDb=true");
         }
 
-        var fingerprint = VelaBuildCache.Key(layout.InputFingerprint, string.Join('\n', arguments), browser ? BrowserLauncher + CompressedLoader + BrowserPage + "assets-v2" : string.Empty);
+        var fingerprint = VelaBuildCache.Key(layout.InputFingerprint, string.Join('\n', arguments), browser ? BrowserLauncher + CompressedLoader + BrowserPage + "assets-v2" + (app is null ? "" : VelaAppSite.Fingerprint(app)) : options.App?.FilesFingerprint() ?? string.Empty);
         var stampPath = Path.Combine(workspace.Root, OutputStampFileName);
         if (TryGetCurrentArtifacts(stampPath, fingerprint) is { } cachedArtifact)
         {
@@ -168,7 +185,7 @@ public sealed class VelaBuildService
             File.Delete(Path.Combine(layout.SourceDirectory, "vela-application.bc"));
         }
 
-        var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken);
+        var process = await RunDotnetAsync(arguments, layout.SourceDirectory, cancellationToken, options.AndroidTools);
         if (process.ExitCode != 0)
         {
             return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, process.StandardError);
@@ -207,9 +224,22 @@ public sealed class VelaBuildService
                 return new BuildResult(false, target.RuntimeIdentifier, null, process.StandardOutput, "Missing .NET WebAssembly browser assets.");
             }
 
-            var launcher = PackBrowserModules(artifacts) + BrowserLauncher;
-            File.WriteAllText(Path.Combine(artifacts, "vela-main.js"), launcher);
-            File.WriteAllText(Path.Combine(artifacts, "index.html"), BrowserPage);
+            if (app is null)
+            {
+                var launcher = PackBrowserModules(artifacts) + BrowserLauncher;
+                File.WriteAllText(Path.Combine(artifacts, "vela-main.js"), launcher);
+                File.WriteAllText(Path.Combine(artifacts, "index.html"), BrowserPage);
+            }
+            else
+            {
+                VelaAppSite.RemoveUnusedFiles(artifacts);
+                VelaAppSite.Write(artifacts, app, PackBrowserModules(artifacts));
+            }
+        }
+
+        else if (compilation.RequiresApp && options.AndroidTools is null)
+        {
+            options.App!.CopyFiles(artifacts);
         }
 
         var primaryArtifact = browser ? Path.Combine(artifacts, "index.html")
@@ -261,11 +291,20 @@ public sealed class VelaBuildService
     /// <param name="identity">A stable identity for the program, such as the full path of its entry file.</param>
     /// <param name="cancellationToken">Cancels the build and kills the SDK process tree.</param>
     /// <returns>The prepared program; dispose it after the program exits to release the workspace.</returns>
+    public Task<VelaRunPreparation> PrepareRunAsync(
+        VelaCompilation compilation,
+        string applicationName,
+        string identity,
+        CancellationToken cancellationToken = default) =>
+        PrepareRunAsync(compilation, applicationName, identity, null, cancellationToken);
+
+    /// <summary>Builds a program for <c>vela run</c>. With <paramref name="app"/>, a program of <c>vela.core.app</c> opens a window.</summary>
     public async Task<VelaRunPreparation> PrepareRunAsync(
         VelaCompilation compilation,
         string applicationName,
         string identity,
-        CancellationToken cancellationToken = default)
+        VelaAppInfo? app,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(compilation);
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);
@@ -274,7 +313,7 @@ public sealed class VelaBuildService
         var workspace = AcquireWorkspace("run", identity, applicationName);
         try
         {
-            var layout = WriteSourceProject(compilation, new BuildOptions(applicationName, workspace.Root, Mode: ExecutableMode.FrameworkDependent));
+            var layout = WriteSourceProject(compilation, new BuildOptions(applicationName, workspace.Root, Mode: ExecutableMode.FrameworkDependent) { App = app });
             var outputDirectory = Path.Combine(workspace.Root, "app");
             var entryAssembly = Path.Combine(outputDirectory, layout.AssemblyName + ".dll");
             var stampPath = Path.Combine(workspace.Root, OutputStampFileName);
@@ -391,8 +430,73 @@ public sealed class VelaBuildService
         return process.ExitCode;
     }
 
-    /// <summary>Returns the directory that holds Vela's reusable build workspaces.</summary>
-    public static string CacheDirectory => Path.Combine(Path.GetTempPath(), "vela");
+    /// <summary>Environment variable that chooses the directory in which Vela creates its build cache.</summary>
+    public const string CacheDirectoryVariable = "VELA_BUILD_DIR";
+
+    private static readonly Lazy<string?> UserCacheDirectory = new(FindCacheDirectory);
+
+    /// <summary>
+    /// Returns the directory that holds Vela's reusable build workspaces. Its content is compiled and executed, so
+    /// other accounts must not be able to write there.
+    /// </summary>
+    /// <exception cref="VelaPackageException">No such directory exists and none was chosen.</exception>
+    public static string CacheDirectory => UserCacheDirectory.Value ?? throw new VelaPackageException(
+        $"Vela found no build directory that only the current user can write to. Set HOME to a writable directory, or set {CacheDirectoryVariable} to one that other accounts cannot change. Vela creates it if it does not exist.");
+
+    private static string? FindCacheDirectory()
+    {
+        var chosen = Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } value ? Path.GetFullPath(value) : null;
+        if (OperatingSystem.IsWindows())
+        {
+            // The temporary directory of Windows belongs to the user.
+            return chosen is null ? Path.Combine(Path.GetTempPath(), "vela") : Path.Combine(chosen, "vela-build");
+        }
+
+        // The administrator can change the files of any account, and HOME may still name the account that ran sudo.
+        // These parents can only be written by the administrator.
+        var parent = chosen ?? (!Environment.IsPrivilegedProcess
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela")
+            : OperatingSystem.IsMacOS() ? "/var/root/.vela" : "/var/cache/vela");
+        if (!Path.IsPathRooted(parent))
+        {
+            return null;
+        }
+
+        const UnixFileMode onlyUser = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        // vela clean deletes the whole cache, so it never shares a directory with other files.
+        var directory = Path.Combine(parent, chosen is null ? "build" : "vela-build");
+        try
+        {
+            // Only the owner may change a mode, so these calls fail on a directory of somebody else.
+            Directory.CreateDirectory(parent, onlyUser);
+            var mode = File.GetUnixFileMode(parent);
+            if (chosen is null)
+            {
+                File.SetUnixFileMode(parent, mode & ~(UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+            }
+            else if ((mode & UnixFileMode.OtherWrite) != 0)
+            {
+                // Another account could have prepared the cache. The mode of this directory is not Vela's to change.
+                return null;
+            }
+
+            Directory.CreateDirectory(directory, onlyUser);
+            File.SetUnixFileMode(directory, onlyUser);
+            return directory;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Returns the file that keeps the generated bodies of a package, or null without a build directory. Test builds
+    /// contain more files and use their own.
+    /// </summary>
+    public static string? GetDeclarationCachePath(string manifestPath, bool testMode) => UserCacheDirectory.Value is not { } cache
+        ? null
+        : Path.Combine(cache, "declarations", VelaBuildCache.Key(Path.GetFullPath(manifestPath), testMode ? "test" : "build") + ".bin");
 
     /// <summary>Publishes a Vela library and writes its ABI manifest beside the native artifact.</summary>
     public async Task<VelaLibraryBuildResult> BuildLibraryAsync(
@@ -445,7 +549,7 @@ public sealed class VelaBuildService
         string? runtimeIdentifier, bool native, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(compilation);
-        var folder = Directory.CreateTempSubdirectory("vela-restore-");
+        var folder = Directory.CreateDirectory(Path.Combine(CacheDirectory, "restore", Guid.NewGuid().ToString("N")));
         try
         {
             var project = WriteSourceProject(compilation with { GenerateNuGetLock = true, NuGetLock = null },
@@ -507,11 +611,18 @@ public sealed class VelaBuildService
         var publishDirectory = Path.Combine(outputDirectory, "publish");
         Directory.CreateDirectory(sourceDirectory);
         Directory.CreateDirectory(publishDirectory);
+        IsolateFromParentDirectories(sourceDirectory);
 
         var sourcePath = Path.Combine(sourceDirectory, "Program.g.cs");
-        var projectPath = Path.Combine(sourceDirectory, "Vela.Generated.csproj");
+        var projectPath = Path.Combine(ResolveLinks(sourceDirectory), "Vela.Generated.csproj");
+        var platform = !compilation.RequiresApp || options.App is null ? VelaAppPlatform.None
+            : options.RuntimeIdentifier == "browser-wasm" ? VelaAppPlatform.Web
+            : options.RuntimeIdentifier.StartsWith("linux-bionic-", StringComparison.Ordinal) ? VelaAppPlatform.Android : VelaAppPlatform.Desktop;
+        // A program that runs from its workspace reads its images where they are.
+        var appFiles = platform == VelaAppPlatform.None ? string.Empty
+            : VelaAppProject.Write(sourceDirectory, options.App!, platform, options.RuntimeIdentifier == BuildTargetResolver.Auto ? options.App!.Folder : null);
         var projectFile = CreateProjectFile(applicationName, options.ArtifactKind, compilation, options.RuntimeIdentifier == "browser-wasm",
-            options.Windowed && options.RuntimeIdentifier.StartsWith("win-", StringComparison.OrdinalIgnoreCase));
+            options.Windowed && options.RuntimeIdentifier.StartsWith("win-", StringComparison.OrdinalIgnoreCase), platform, options.App);
         var globalJson = _globalJsonPath is null ? string.Empty : File.ReadAllText(_globalJsonPath);
 
         // Unchanged files keep their timestamps so MSBuild and NuGet restore stay incremental in reused workspaces.
@@ -534,9 +645,53 @@ public sealed class VelaBuildService
             inputs["project"],
             inputs["nuget"],
             "isolated-sdk-artifacts-v1",
+            appFiles,
             inputs["global"],
-            VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation)));
+            VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation, platform == VelaAppPlatform.Desktop)));
         return new GeneratedProject(sourceDirectory, sourcePath, projectPath, publishDirectory, applicationName, fingerprint);
+    }
+
+    /// <summary>
+    /// Follows every link in a path. NuGet writes the path to an indirect project with "..", and Linux and macOS follow links
+    /// before "..", so that path would end in the wrong place from a directory such as /var on macOS.
+    /// </summary>
+    private static string ResolveLinks(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return directory;
+        }
+
+        var resolved = "/";
+        foreach (var name in directory.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(resolved, name);
+            var target = Directory.ResolveLinkTarget(next, returnFinalTarget: false);
+            resolved = target is null ? next : ResolveLinks(Path.GetFullPath(target.FullName));
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// The SDK searches every parent directory for these files and stops at the first one, so an unrelated file above
+    /// the workspace could change the build or add code to it.
+    /// </summary>
+    private static void IsolateFromParentDirectories(string directory)
+    {
+        ReadOnlySpan<(string Name, string Content)> files =
+        [
+            ("Directory.Build.props", "<Project />"), ("Directory.Build.targets", "<Project />"),
+            ("Directory.Packages.props", "<Project />"), ("Directory.Build.rsp", ""), (".editorconfig", "root = true\n")
+        ];
+        foreach (var (name, content) in files)
+        {
+            var path = Path.Combine(directory, name);
+            if (!File.Exists(path))
+            {
+                File.WriteAllText(path, content);
+            }
+        }
     }
 
     private static string WriteIfChanged(string path, string content, string? previousHash)
@@ -550,10 +705,10 @@ public sealed class VelaBuildService
         return hash;
     }
 
-    private IEnumerable<string> GetReferencedRuntimeProjects(VelaCompilation compilation)
+    private IEnumerable<string> GetReferencedRuntimeProjects(VelaCompilation compilation, bool hasWindow)
     {
         yield return _runtimeProjectPath;
-        if (compilation.RequiresGui && _uiRuntimeProjectPath is not null)
+        if ((compilation.RequiresGui || hasWindow) && _uiRuntimeProjectPath is not null)
         {
             yield return _uiRuntimeProjectPath;
         }
@@ -586,6 +741,11 @@ public sealed class VelaBuildService
         if (compilation.RequiresPostgres && _postgresRuntimeProjectPath is not null)
         {
             yield return _postgresRuntimeProjectPath;
+        }
+
+        if (compilation.RequiresApp && _appRuntimeProjectPath is not null)
+        {
+            yield return _appRuntimeProjectPath;
         }
     }
 
@@ -672,7 +832,8 @@ public sealed class VelaBuildService
         return null;
     }
 
-    private string CreateProjectFile(string applicationName, VelaArtifactKind artifactKind, VelaCompilation compilation, bool browser, bool windowed)
+    private string CreateProjectFile(string applicationName, VelaArtifactKind artifactKind, VelaCompilation compilation, bool browser, bool windowed,
+        VelaAppPlatform platform, VelaAppInfo? app)
     {
         var escapedRuntimePath = SecurityElement.Escape(_runtimeProjectPath) ?? throw new InvalidOperationException("Unable to escape the runtime project path.");
         var escapedApplicationName = SecurityElement.Escape(applicationName) ?? throw new InvalidOperationException("Unable to escape the application name.");
@@ -688,11 +849,16 @@ public sealed class VelaBuildService
 
         var references = new List<string> { escapedRuntimePath };
         var extraProperties = new List<string>();
-        if (compilation.RequiresGui)
+        if (platform != VelaAppPlatform.None)
+        {
+            extraProperties.Add(VelaAppProject.Properties(app!, platform));
+        }
+
+        if (compilation.RequiresGui || platform == VelaAppPlatform.Desktop)
         {
             if (_uiRuntimeProjectPath is null)
             {
-                throw new InvalidOperationException("This program imports vela.core.gui, but the Vela UI runtime project was not located.");
+                throw new InvalidOperationException("This program opens a window, but the Vela UI runtime project was not located.");
             }
 
             references.Add(SecurityElement.Escape(_uiRuntimeProjectPath)
@@ -747,7 +913,8 @@ public sealed class VelaBuildService
         foreach (var (required, path, name) in new[]
         {
             (compilation.RequiresDuckDb, _duckDbRuntimeProjectPath, "DuckDB"),
-            (compilation.RequiresYaml, _yamlRuntimeProjectPath, "YAML")
+            (compilation.RequiresYaml, _yamlRuntimeProjectPath, "YAML"),
+            (compilation.RequiresApp, _appRuntimeProjectPath, "application")
         })
         {
             if (required)
@@ -842,6 +1009,7 @@ public sealed class VelaBuildService
                {packageRefs}
                {managedReferences}
                  </ItemGroup>
+                 {VelaAppProject.Items(platform)}
                  {(browser ? BrowserAotVerification : "")}
                </Project>
                """;
@@ -859,6 +1027,8 @@ public sealed class VelaBuildService
             "--configuration", "Release",
             "--runtime", runtimeIdentifier,
             "--output", layout.PublishDirectory,
+            // Symbols are not published, and their path would show the folders of this computer in every assembly.
+            "-p:DebugType=none",
             "--nologo"
         };
 
@@ -1233,7 +1403,7 @@ public sealed class VelaBuildService
         }
     }
 
-    private static async Task<ProcessResult> RunDotnetAsync(List<string> arguments, string workingDirectory, CancellationToken cancellationToken)
+    private static async Task<ProcessResult> RunDotnetAsync(List<string> arguments, string workingDirectory, CancellationToken cancellationToken, string? tools = null)
     {
         using var process = new Process
         {
@@ -1253,6 +1423,21 @@ public sealed class VelaBuildService
         if (arguments.Contains("-p:RunAOTCompilation=true"))
         {
             process.StartInfo.Environment["MSBuildEnableWorkloadResolver"] = "true";
+        }
+        else if (arguments.Contains("-p:WasmBuildNative=false"))
+        {
+            // A managed web application uses the stock runtime pack. With the resolver on, the SDK would still
+            // demand the wasm-tools workload, because the runtime libraries of Vela are not web projects.
+            process.StartInfo.Environment["MSBuildEnableWorkloadResolver"] = "false";
+        }
+
+        // "dotnet test" sets this variable. The MSBuild processes that wait for the next build would then keep the
+        // output below open, and reading it would take 15 minutes.
+        process.StartInfo.Environment.Remove("MSBUILDENSURESTDOUTFORTASKPROCESSES");
+
+        if (tools is not null)
+        {
+            process.StartInfo.Environment["PATH"] = tools + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
         }
 
         process.StartInfo.ArgumentList.Add(arguments[0]);

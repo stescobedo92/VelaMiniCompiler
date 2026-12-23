@@ -16,5 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
+    <InternalsVisibleTo Include="Vela.Http.Runtime.Tests" />
   </ItemGroup>
 </Project>

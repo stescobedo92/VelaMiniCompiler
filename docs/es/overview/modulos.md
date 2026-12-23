@@ -6,8 +6,8 @@ lang: es-MX
 
 # Proyectos, módulos y pruebas
 
-::: info Vela 0.7.0
-Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.7.0 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
+::: info Vela 0.8.0
+Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.8.0 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
 :::
 
 ## Preparar la CLI
@@ -15,7 +15,7 @@ Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes
 Instala el [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) compatible con el `global.json` del repositorio. En una consola de PowerShell, ejecuta lo siguiente. Si ya tienes el repositorio, empieza en su raíz y omite la clonación.
 
 ~~~powershell
-git clone --branch v0.7.0 https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.8.0 https://github.com/stescobedo92/VelaMiniCompiler.git
 Set-Location VelaMiniCompiler
 dotnet build Vela.slnx -c Release
 $vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
@@ -26,7 +26,7 @@ En Bash puedes guardar la ruta con `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/
 
 ## Construir una reserva de inventario
 
-El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
+El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
 
 ### 1. Declarar el paquete
 
@@ -87,13 +87,57 @@ Revisa si guardabas borradores o copias de funciones en `src/`. Ahora se compila
 | `public` | Desde otros archivos o paquetes de código fuente que importen el módulo. |
 | Sin modificador | En un módulo explícito se limita al paquete. Los archivos sin módulo mantienen las convenciones anteriores. |
 
-Un archivo admite un único `module` y varios archivos pueden contribuir al mismo módulo. Las funciones de módulos distintos pueden tener el mismo nombre. Para llamarlas desde otro módulo usa `include nombre as alias` y `alias.funcion()`. Los nombres de tipos y constantes siguen siendo únicos en la compilación. Los alias de módulos de la biblioteca estándar y paquetes externos conservan el ámbito compartido de la compilación. `public` por sí solo no crea una exportación de [ABI nativa](/es/guides/native-interop).
+Un archivo admite un único `module` y varios archivos pueden contribuir al mismo módulo. Las funciones de módulos distintos pueden tener el mismo nombre. Para llamarlas desde otro módulo usa `include nombre as alias` y `alias.funcion()`. Los [tipos y constantes](#type-namespaces) siguen la misma regla desde la versión 0.8.0. Los alias de módulos de la biblioteca estándar y paquetes externos conservan el ámbito compartido de la compilación. `public` por sí solo no crea una exportación de [ABI nativa](/es/guides/native-interop).
 
 Prueba reemplazar `stock.reserve(12, 5)` por `stock.valid(5)` en una copia del programa. El compilador debe señalar el archivo del llamador con `VEL3043`. Los ciclos entre módulos producen `VEL3042`. Una operación inexistente en un módulo importado produce `VEL3044`.
 
+## Repetir un nombre de tipo en varios módulos {#type-namespaces}
+
+::: info Desde Vela 0.8.0
+Esta sección necesita Vela 0.8.0 o posterior. La versión 0.7.0 exige que los nombres de tipos y constantes sean únicos en la compilación, y su etiqueta no incluye este ejemplo.
+:::
+
+El paquete `examples/packages/orders` tiene dos registros llamados `Item`. Uno es una línea de un pedido y el otro cuenta las unidades de un estante del almacén. Cada módulo declara además su propio `Status` y su propio `LIMIT`.
+
+<<< @/../examples/packages/orders/src/sales/orders.vela
+
+<<< @/../examples/packages/orders/src/warehouse/stock.vela
+
+El módulo `checkout` importa los dos y nombra cada tipo con su alias.
+
+<<< @/../examples/packages/orders/src/checkout.vela
+
+<<< @/../examples/packages/orders/src/main.vela
+
+<<< @/../examples/packages/orders/tests/checkout.vela
+
+~~~powershell
+dotnet $vela run examples/packages/orders
+dotnet $vela test examples/packages/orders
+~~~
+
+El programa imprime el total en centavos, el estante y la suma de los dos límites. Las tres pruebas terminan correctamente.
+
+~~~text
+9980
+Item { product = Keyboard, units = 7 }
+110
+~~~
+
+| Escribes | El compilador usa |
+| --- | --- |
+| `Item` en un módulo que lo declara | Esa declaración, aunque una importación exporte otro `Item`. |
+| `Item` si lo exporta una sola importación | La declaración importada. |
+| `Item` si lo exportan dos importaciones | Ninguna. `VEL3050` sugiere `orders.Item` y `stock.Item`. |
+| `stock.Item`, `stock.LIMIT`, `stock.Status.SoldOut` | La declaración del módulo al que apunta el alias. |
+| `case Accepted` o `case Status.Accepted` | El enum del valor del `match`. El módulo es opcional. |
+| `calendar.Date` | El `Date` que declara `calendar`. Fuera de ese módulo, `Date` a secas sigue siendo el tipo integrado. |
+
+En una copia, sustituye `stock.Item("Keyboard", 7)` por `Item("Keyboard", 7)` en `main.vela`. El primer error es `VEL3050`. Un tipo `private` no provoca ambigüedad en otros archivos. Dos tipos con el mismo nombre en un módulo producen `VEL3000`. Los esquemas OpenAPI usan `modulo.Nombre` como título solo para los nombres que comparten varios módulos.
+
 ## Verificar varios proyectos
 
-El archivo `examples/packages/vela.workspace.json` agrupa el inventario y la [API de tareas](./tareas).
+El archivo `examples/packages/vela.workspace.json` agrupa el inventario, los [pedidos](#type-namespaces) y la [API de tareas](./tareas).
 
 <<< @/../examples/packages/vela.workspace.json
 

@@ -47,6 +47,37 @@ clang -std=c17 "-I$out" examples/integration/portable-control.c "$out/portable-c
 
 Read `invoice` alongside `VelaInvoke_invoice`. The C client supplies the callback and its context. It checks 10,000 calls, one release and rejection of a later invocation. Expect the success line beginning `C ABI passed`. Use the generated header for the exact type layout.
 
+## Exchange records with a callback from several threads {#callback-records}
+
+::: info Since Vela 0.8.0
+In version 0.7.0 a callback uses only numbers and `Bool`, and one thread at a time can call a binding.
+:::
+
+A shop knows its prices and its stock. Vela decides the discount and the total. The callback receives a `Line` and returns an `Offer`, both as complete C structures.
+
+~~~powershell
+$shop = 'examples/integration/callbacks.vela'
+vela portable $shop --target object --output $out
+clang -std=c17 "-I$out" examples/integration/callbacks.c "$out/callbacks.obj" -o "$out/shop.exe"
+& "./$out/shop.exe"
+~~~
+
+::: code-group
+
+<<< @/../examples/integration/callbacks.vela [callbacks.vela]
+
+<<< @/../examples/integration/callbacks.c [callbacks.c]
+
+:::
+
+Expect `800000 calls from 8 threads used records in both directions.` On Linux use `.o` and add `-pthread`. The program also releases a binding from its own callback, which returns `false`, and releases it once when no call is running.
+
+Keep these rules in your client:
+
+- Bind the record that a callback returns with `let` before you read a field, as `let offer = ask(line, discount);` does.
+- The threads share the context. Protect it if a callback changes it.
+- Give each thread its own binding when calls are short. Eight threads made 40 million calls per second through one binding and about 580 million through eight. The computer had 24 logical processors and ran Linux.
+
 For `public ffi fn` libraries, compare [building and consuming a shared library](./native-library) with [buffer release and binary upgrades](../overview/next#ffi). `vela abi-check` compares two manifests. A compatible signature does not guarantee the same behavior.
 
 ## Run a Wasm module and a WASI command {#portable}
@@ -58,7 +89,7 @@ vela portable $control --target wasi --output artifacts/wasi
 node eng/tests/portable-control.mjs artifacts/wasm/portable-control.wasm artifacts/wasi/portable-control.wasm
 ~~~
 
-The [Node test](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.7.0/eng/tests/portable-control.mjs) calls the reactor exports, inspects memory and runs the WASI command. It checks invalid output pointers and arithmetic boundaries too. For a visible app with controls, build [Stockroom with `--target web`](../overview/platforms#web).
+The [Node test](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/eng/tests/portable-control.mjs) calls the reactor exports, inspects memory and runs the WASI command. It checks invalid output pointers and arithmetic boundaries too. For a visible app with controls, build [Stockroom with `--target web`](../overview/platforms#web).
 
 ## Use NuGet and the managed browser runtime {#managed}
 

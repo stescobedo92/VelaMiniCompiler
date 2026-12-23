@@ -1,15 +1,15 @@
 ---
 title: Una API REST de tareas completa
-description: CRUD con inyección por constructor, DI, SQLite, OpenAPI, Swagger UI y pruebas HTTP en Vela 0.7.0.
+description: CRUD con inyección por constructor, DI, SQLite, OpenAPI, Swagger UI y pruebas HTTP en Vela.
 lang: es-MX
 ---
 
 # Una API REST de tareas completa
 
-Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.7.0/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
+Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
 
-::: info Vela 0.7.0
-Empieza en la [copia de 0.7.0](../examples/#setup). Usa `vela` en lugar de `dotnet $vela` con la distribución instalada o [compila la CLI](./modulos#preparar-la-cli) primero. Ejecuta las pruebas **dentro del directorio del paquete** para que SQLite encuentre `migrations/`.
+::: info Vela 0.8.0
+Empieza en la [copia de 0.8.0](../examples/#setup). Usa `vela` en lugar de `dotnet $vela` con la distribución instalada o [compila la CLI](./modulos#preparar-la-cli) primero. Ejecuta las pruebas **dentro del directorio del paquete** para que SQLite encuentre `migrations/`.
 :::
 
 ## Ejecutar en local
@@ -24,6 +24,8 @@ dotnet $vela run .
 Abre [Swagger UI](http://127.0.0.1:8081/swagger) o el [contrato OpenAPI](http://127.0.0.1:8081/swagger/v1/swagger.json). Estas direcciones requieren el servidor en tu PC. El proceso escucha en la interfaz de loopback. Para detenerlo usa `Ctrl+C`.
 
 La aplicación aplica las migraciones de `migrations/` en el arranque y guarda los datos en `ejemplo-tareas.db` dentro del directorio de trabajo. Las pruebas usan `:memory:` y un puerto temporal. La validación limita el cuerpo a 8192 bytes y el listado a 100 elementos.
+
+La [aplicación de tareas](../guides/apps#offline) para la web, Android y el escritorio usa esta API. Un navegador necesita permiso para llamarla desde otra dirección. Define `TAREAS_ORIGEN` con la dirección del sitio, como `http://localhost:8096`, antes de arrancar el servidor.
 
 ## Probar el ciclo de una tarea
 

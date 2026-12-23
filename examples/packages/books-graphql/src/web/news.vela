@@ -1,0 +1,32 @@
+module books.news;
+include books.models;
+include vela.concurrent as concurrent;
+
+/// Sends every new book to the clients that are listening.
+public class News(lock: Mutex) {
+    private var listeners: List<Channel<Book>> = Vector<Channel<Book>>();
+
+    /// The server closes the channel when the client leaves.
+    public fn listen() -> Channel<Book> {
+        let channel = Channel<Book>(16);
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        self.listeners.append(channel);
+        return channel;
+    }
+
+    /// Never waits. A client that left, or that has 16 books pending, stops receiving them.
+    public fn publish(book: Book) -> Void {
+        concurrent.mutex_lock(lock);
+        defer concurrent.mutex_unlock(lock);
+        let active = Vector<Channel<Book>>();
+        for channel in self.listeners {
+            if channel.try_send(book) {
+                active.append(channel);
+            } else {
+                channel.close();
+            }
+        }
+        self.listeners = active;
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "examples.shop"
+version = "0.1.0"
+kind = "application"
+
+# In this repository the library is a sibling directory. To use the published one:
+#   vela package remove examples.receipt
+#   vela package add examples.receipt@^1.0.0 --source https://HOST/v3/index.json
+[dependencies]
+examples.receipt = { path = "../receipt-text" }

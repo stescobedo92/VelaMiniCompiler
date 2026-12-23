@@ -1,0 +1,24 @@
+include checkout;
+include sales.orders as orders;
+include warehouse.stock as stock;
+
+@test
+fn accepts_a_line_that_empties_the_shelf() -> Void {
+    let review = checkout.review(orders.Item("Mouse", 3, 1500), stock.Item("Mouse", 3));
+    assert review == orders.Status.Accepted;
+}
+
+@test
+fn rejects_more_units_than_the_shelf_has() -> Void {
+    let review = checkout.review(orders.Item("Mouse", 4, 1500), stock.Item("Mouse", 3));
+    assert review == orders.Status.Rejected;
+}
+
+@test
+fn rejects_more_units_than_an_order_accepts() -> Void {
+    let review = checkout.review(
+        orders.Item("Mouse", orders.LIMIT + 1, 1500),
+        stock.Item("Mouse", stock.LIMIT)
+    );
+    assert review == orders.Status.Rejected;
+}

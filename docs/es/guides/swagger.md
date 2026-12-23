@@ -54,7 +54,7 @@ http.post_with_headers(server, "/orders", fn(body: Text, headers: Text) -> Text 
 
 Tras la ruta se pasan resumen, descripción, etiqueta, ejemplo de solicitud, ejemplo de respuesta y un booleano que indica si se requiere Bearer.
 
-Para manejadores de texto el contrato usa cadenas `application/json` con ejemplos opcionales. En Vela 0.7.0, `http.contract` declara esquemas tipados, el estado de éxito y, en un alta con 201, la cabecera `Location`. `http.describe_query_int` documenta parámetros enteros.
+Para manejadores de texto el contrato usa cadenas `application/json` con ejemplos opcionales. `http.contract` declara esquemas tipados, el estado de éxito y, en un alta con 201, la cabecera `Location`. `http.describe_query_int` documenta parámetros enteros.
 
 ## Qué ofrece la interfaz {#what-the-ui-provides}
 La interfaz está integrada en `Vela.Http.Runtime`. Funciona sin CDN, paquetes npm ni conexión a Internet durante la ejecución.
@@ -64,7 +64,7 @@ La interfaz está integrada en `Vela.Http.Runtime`. Funciona sin CDN, paquetes n
 - Usa **Try it out** y **Execute** para enviar peticiones al mismo origen.
 - Copia comandos `curl` con el token oculto.
 - **Authorize** conserva el token solo en la memoria de la página.
-- Comprueba el estado y el cuerpo real en **Response**. Vela 0.7.0 indenta objetos y arreglos JSON con dos espacios, incluso en los errores HTTP. Conserva los números y las cadenas originales. El texto sin formato permanece intacto y un 204 indica que no hay cuerpo.
+- Comprueba el estado y el cuerpo real en **Response**. Vela indenta objetos y arreglos JSON con dos espacios, incluso en los errores HTTP. Conserva los números y las cadenas originales. El texto sin formato permanece intacto y un 204 indica que no hay cuerpo.
 
 El documento se construye a partir de las rutas actuales en orden determinista y devuelve `Cache-Control: no-store`. La interfaz usa una política de seguridad de contenido y `X-Content-Type-Options: nosniff`.
 

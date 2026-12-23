@@ -118,6 +118,45 @@ public sealed class IncrementalBuildTests
         Assert.True(File.Exists(repaired.ExecutablePath));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SdkFilesInParentDirectoriesDoNotAffectAWorkspace(bool isolated)
+    {
+        var parent = Directory.CreateTempSubdirectory("vela-parent-").FullName;
+        try
+        {
+            const string injected = "<Project><Target Name=\"Injected\" BeforeTargets=\"Restore;Build\"><Error Text=\"injected\" /></Target></Project>";
+            string[] names = ["Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"];
+            foreach (var name in names)
+            {
+                File.WriteAllText(Path.Combine(parent, name), injected);
+            }
+
+            var project = new VelaBuildService(RuntimeProjectPath()).WriteSourceProject(Compile("fn main() -> Void { print(\"ok\"); }"),
+                new BuildOptions("Isolated", Path.Combine(parent, "work"), Mode: ExecutableMode.FrameworkDependent));
+            if (!isolated)
+            {
+                // Without the files of the workspace the same build must fail, or this test proves nothing.
+                Array.ForEach(names, name => File.Delete(Path.Combine(project.SourceDirectory, name)));
+            }
+
+            using var process = Process.Start(new ProcessStartInfo("dotnet",
+                ["build", project.ProjectPath, "--verbosity", "quiet", "--artifacts-path", Path.Combine(parent, "artifacts")])
+            {
+                WorkingDirectory = project.SourceDirectory, RedirectStandardOutput = true
+            })!;
+            var output = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(isolated == (process.ExitCode == 0), output);
+            Assert.Equal(!isolated, output.Contains("injected", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
     private static VelaCompilation Compile(string code)
     {
         var compilation = VelaCompiler.Compile(new SourceText(code, "incremental.vela"));

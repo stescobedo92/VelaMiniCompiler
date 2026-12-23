@@ -93,6 +93,10 @@ internal sealed partial class CSharpEmitter
             "PriorityQueue" when receiver.Type.TypeArguments.Count == 1 => EmitPriorityQueueMethod(call, receiver, member.Member, arguments),
             "LinkedList" when receiver.Type.TypeArguments.Count == 1 => EmitLinkedListMethod(call, receiver, member.Member, arguments),
             "Channel" when receiver.Type.TypeArguments.Count == 1 => EmitChannelMethod(call, receiver, member.Member, arguments),
+            "GrpcStream" when receiver.Type.TypeArguments.Count == 2 => EmitGrpcStreamMethod(call, receiver, member.Member, arguments),
+            "View" => EmitViewMethod(call, receiver, member.Member, arguments),
+            "AppContext" when receiver.Type.TypeArguments.Count == 1 => EmitAppContextMethod(call, receiver, member.Member, arguments),
+            "AppTest" when receiver.Type.TypeArguments.Count == 2 => EmitAppTestMethod(call, receiver, member.Member, arguments),
             "OrderedMap" when receiver.Type.TypeArguments.Count == 2 => EmitOrderedMapMethod(call, receiver, member.Member, arguments),
             "MultiMap" when receiver.Type.TypeArguments.Count == 2 => EmitMultiMapMethod(call, receiver, member.Member, arguments),
             "LruCache" when receiver.Type.TypeArguments.Count == 2 => EmitLruCacheMethod(call, receiver, member.Member, arguments),
@@ -109,11 +113,22 @@ internal sealed partial class CSharpEmitter
         return member.Text switch
         {
             "append" => EmitCollectionOperation(call, receiver, member, "Append", VelaType.Unit, arguments, [element]),
+            "copy" => EmitCollectionOperation(call, receiver, member, "Copy", receiver.Type, arguments, []),
+            "insert" => EmitVectorPosition(call, receiver, member, "Insert", VelaType.Unit, arguments, [VelaType.Int, element]),
+            "remove_at" => EmitVectorPosition(call, receiver, member, "RemoveAt", element, arguments, [VelaType.Int]),
             "pop" => EmitCollectionOperation(call, receiver, member, "Pop", new VelaType("Option", [element]), arguments, []),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
         };
+    }
+
+    /// <summary>Emits an operation on a position, which reports the source location when the position does not exist.</summary>
+    private ExpressionResult EmitVectorPosition(
+        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType[] parameters)
+    {
+        var operation = EmitCollectionOperation(call, receiver, member, name, result, arguments, parameters);
+        return operation with { Code = $"{operation.Code[..^1]}, {SourceLocationCode(call)})" };
     }
 
     private ExpressionResult EmitHashMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
@@ -282,6 +297,7 @@ internal sealed partial class CSharpEmitter
             "close" => EmitCollectionOperation(call, receiver, member, "Close", VelaType.Unit, arguments, []),
             "send_async" => EmitChannelAsyncOperation(call, receiver, member, "SendAsync", new VelaType("Future", [VelaType.Unit]), arguments, [element, VelaType.Cancellation]),
             "receive_async" => EmitChannelAsyncOperation(call, receiver, member, "ReceiveAsync", new VelaType("Future", [element]), arguments, [VelaType.Cancellation]),
+            "next_async" => EmitChannelAsyncOperation(call, receiver, member, "NextAsync", new VelaType("Future", [new VelaType("Option", [element])]), arguments, [VelaType.Cancellation]),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
         };
     }
@@ -447,19 +463,19 @@ internal sealed partial class CSharpEmitter
         string runtimeMember,
         VelaType returnType,
         ExpressionResult[] arguments,
-        IReadOnlyList<VelaType> parameterTypes)
+        VelaType[] parameterTypes)
     {
-        if (arguments.Length != parameterTypes.Count)
+        if (arguments.Length != parameterTypes.Length)
         {
-            Report("VEL3006", call.Span, $"Method '{member.Text}' expects {parameterTypes.Count} argument(s), but received {arguments.Length}.");
+            Report("VEL3006", call.Span, $"Method '{member.Text}' expects {parameterTypes.Length} argument(s), but received {arguments.Length}.");
         }
 
-        for (var index = 0; index < Math.Min(arguments.Length, parameterTypes.Count); index++)
+        for (var index = 0; index < Math.Min(arguments.Length, parameterTypes.Length); index++)
         {
             EnsureAssignable(parameterTypes[index], arguments[index].Type, call.Arguments[index].Span);
         }
 
-        var argumentsCode = arguments.Select((argument, index) => index < parameterTypes.Count
+        var argumentsCode = arguments.Select((argument, index) => index < parameterTypes.Length
             ? CoerceCode(parameterTypes[index], argument, call.Arguments[index])
             : argument.Code);
         return new ExpressionResult(returnType, $"{receiver.Code}.{runtimeMember}({string.Join(", ", argumentsCode)})");
@@ -609,6 +625,7 @@ internal sealed partial class CSharpEmitter
         var elementType = elements.Length == 0 ? VelaType.Unknown : elements[0].Type;
         foreach (var element in elements.Skip(1))
         {
+            elementType = UnifyViews(elementType, element.Type);
             EnsureAssignable(elementType, element.Type, list.Span);
         }
 

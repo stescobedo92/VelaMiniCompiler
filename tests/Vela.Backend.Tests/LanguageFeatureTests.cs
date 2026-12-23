@@ -38,6 +38,61 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task ALocalFunctionValueHidesTheFunctionWithItsName()
+    {
+        var lines = await RunAsync("""
+            fn apply(x: Int) -> Void {
+                print("global");
+            }
+
+            fn call(apply: Fn<(Int), Int>) -> Int {
+                return apply(1);
+            }
+
+            fn main() -> Void {
+                apply(0);
+                print(call(fn(x: Int) -> Int { return x + 1; }));
+                let apply = fn(x: Int) -> Text { return "local"; };
+                let print_it = fn(text: Text) -> Text { return text + "!"; };
+                print(print_it(apply(2)));
+            }
+            """);
+
+        Assert.Equal(["global", "2", "local!"], lines);
+    }
+
+    [Fact]
+    public async Task AnExpressionContinuesOnTheNextLineAndCallsAcceptAnyTypeArgument()
+    {
+        var lines = await RunAsync("""
+            fn main() -> Void
+            {
+                let pairs = Vector<(Int, Text)>();
+                pairs.append((1, "one"));
+                let actions = Vector<Fn<(Int), Int>>();
+                actions.append(fn(x: Int) -> Int { return x * 10; });
+
+                let action = actions[0];
+                let (number, name) = pairs[0];
+                let total = action(number)
+                    + action(
+                        2
+                    )
+                    - 5;
+                if total > 20
+                    && name == "one"
+                {
+                    print(name
+                        + " "
+                        + $"{total}");
+                }
+            }
+            """);
+
+        Assert.Equal(["one 25"], lines);
+    }
+
+    [Fact]
     public async Task RemainderAndCompoundAssignmentEvaluateTargetsOnce()
     {
         var lines = await RunAsync("""
@@ -467,6 +522,123 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task RecordsCanContainTypesThatAreNotPublic()
+    {
+        var lines = await RunAsync("""
+            enum Status { Open, Closed }
+            enum Shape { Circle(radius: Int), Empty }
+            interface Named { fn name() -> Text; }
+            class Box(label: Text) implements Named { public fn name() -> Text { return "box " + label; } }
+            struct Point { x: Int; }
+            record Drawing { status: Status; shape: Shape; box: Box; point: Point; named: Named; }
+            fn main() -> Void {
+                let box = Box("4");
+                let drawing = Drawing(Status.Open, Shape.Circle(3), box, Point(5), box);
+                print(drawing.status == Status.Open);
+                print(drawing.shape);
+                print(drawing.box.name());
+                print(drawing.point.x);
+                print(drawing.named.name());
+            }
+            """);
+
+        Assert.Equal(["True", "Circle(radius: 3)", "box 4", "5", "box 4"], lines);
+    }
+
+    [Fact]
+    public async Task TuplesAreDeclaredTypes()
+    {
+        var lines = await RunAsync("""
+            record Range { limits: (Int, Int); }
+            enum Size { Small, Large }
+            fn limits(size: Size) -> (Int, Int) {
+                return match size { case Size.Small => (0, 9), case Size.Large => (10, 99) };
+            }
+            fn width(range: (Int, Int)) -> Int { let (low, high) = range; return high - low; }
+            fn named<T>(value: T) -> (Text, T) { return ("value", value); }
+            fn main() -> Void {
+                print(width(limits(Size.Large)));
+                let pairs: List<(Text, Int)> = [("a", 1), ("b", 2)];
+                for pair in pairs { let (name, value) = pair; print($"{name}{value}"); }
+                let (label, content) = named<Bool>(true);
+                print($"{label}={content}");
+                let (first, last) = Range((3, 4)).limits;
+                print(first + last);
+                let (low, _high) = match some<Size>(Size.Small) { case Some(size) => limits(size), case None => (5, 5) };
+                print(low);
+            }
+            """);
+
+        Assert.Equal(["89", "a1", "b2", "value=True", "7", "0"], lines);
+    }
+
+    [Fact]
+    public async Task ReservedWordsOfCSharpAreOrdinaryNames()
+    {
+        var lines = await RunAsync("""
+            record params { object: Int; string: Text; }
+            enum event { checked, virtual(out: Int) }
+            class Base(lock: Int, params: params) {
+                private var ref: Int = lock;
+                public fn sealed(int: Int) -> Int { self.ref += int; return self.ref + lock + params.object; }
+            }
+            fn using(short: Int, byte: Int = 2) -> Int { let long = short * byte; return long; }
+            fn main() -> Void {
+                let base = Base(1, params(3, "text"));
+                print(base.sealed(4));
+                print(using(short: 5));
+                let add = fn(namespace: Int) -> Int { return namespace + base.sealed(0); };
+                print(add(1));
+                let volatile = event.virtual(7);
+                match volatile { case event.virtual(out) { print(out); } case event.checked { print("no"); } }
+            }
+            """);
+
+        Assert.Equal(["9", "10", "10", "7"], lines);
+    }
+
+    [Fact]
+    public async Task FunctionNamesAreTypedValues()
+    {
+        var lines = await RunAsync("""
+            record Item { id: Int; }
+            fn double(value: Int) -> Int { return value * 2; }
+            fn show(value: Int) -> Void { print(value); }
+            fn make(id: Int, _name: Text) -> Item { return Item(id); }
+            async fn later(value: Int) -> Int { return value + 1; }
+            fn apply(action: Fn<(Int), Int>, value: Int) -> Int { return action(value); }
+            class Runner() { public fn run() -> Int { return apply(double, 5); } }
+            async fn main() -> Void {
+                let twice = double;
+                let report: Fn<(Int), Void> = show;
+                let create = make;
+                let wait = later;
+                print(twice(4));
+                report(apply(double, 3));
+                print(create(7, "x").id);
+                print(await wait(1));
+                print(Runner().run());
+            }
+            """);
+
+        Assert.Equal(["8", "6", "7", "2", "10"], lines);
+    }
+
+    [Fact]
+    public void AFunctionNameOfAnotherTypeIsAMismatch()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            fn shout(value: Text) -> Text { return value; }
+            fn apply(action: Fn<(Int), Int>) -> Int { return action(1); }
+            fn main() -> Void { print(apply(shout)); }
+            """, "mismatch.vela"));
+
+        var error = Assert.Single(compilation.Diagnostics);
+        Assert.Equal("VEL3002", error.Code);
+        Assert.Equal("Type mismatch: expected Fn<Int, Int>, found Fn<Text, Text>.", error.Message);
+    }
+
+    [Fact]
     public void EnumVariantsShareFieldSlotsByType()
     {
         var compilation = VelaCompiler.Compile(new SourceText("""
@@ -475,7 +647,7 @@ public sealed class LanguageFeatureTests
             """, "slots.vela"));
 
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
-        Assert.Contains("internal readonly struct Shape : IEquatable<Shape>", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("public readonly struct Shape : IEquatable<Shape>", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("internal readonly double __velaSlot0;", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("internal readonly double __velaSlot1;", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("internal readonly string __velaSlot2;", compilation.GeneratedSource, StringComparison.Ordinal);
@@ -487,7 +659,7 @@ public sealed class LanguageFeatureTests
     [InlineData("enum Tree { Leaf, Node(child: Tree?) } fn main() -> Void { }", "VEL3036", "by value")]
     [InlineData("enum S { A(x: Int, y: Int) } fn f(s: S) -> Int { match s { case A(x) { return x; } } } fn main() -> Void { }", "VEL3024", "has 2 field(s), but the pattern binds 1")]
     [InlineData("enum S { A(x: Int), B } fn f(s: S) -> Int { match s { case A(x) { return x; } } } fn main() -> Void { }", "VEL3024", "not exhaustive; missing: B")]
-    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.A; }", "VEL3009", "carries data")]
+    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s: S = S.A; }", "VEL3002", "expected S, found Fn<Int, S>")]
     [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.B(); }", "VEL3006", "carries no data")]
     [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.C(1); }", "VEL3009", "has no variant 'C'")]
     [InlineData("enum S { A(x: Int), B } fn f(s: S) -> Void { switch s { default { } } } fn main() -> Void { }", "VEL3024", "Use match")]
@@ -665,15 +837,18 @@ public sealed class LanguageFeatureTests
         Assert.Contains("(true & false)", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
-    internal static async Task<string[]> RunAsync(string code)
+    internal static Task<string[]> RunAsync(string code) =>
+        RunAsync(VelaCompiler.Compile(new SourceText(code, "feature.vela")));
+
+    internal static async Task<string[]> RunAsync(VelaCompilation compilation)
     {
-        var compilation = VelaCompiler.Compile(new SourceText(code, "feature.vela"));
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
 
         var directory = Path.Combine(Path.GetTempPath(), "vela-backend-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var project = new VelaBuildService(RuntimeProjectPath()).WriteSourceProject(
+            var project = new VelaBuildService(RuntimeProjectPath("Vela.Runtime"), httpRuntimeProjectPath: RuntimeProjectPath("Vela.Http.Runtime"),
+                grpcRuntimeProjectPath: RuntimeProjectPath("Vela.Grpc.Runtime"), appRuntimeProjectPath: RuntimeProjectPath("Vela.App.Runtime")).WriteSourceProject(
                 compilation,
                 new BuildOptions("FeatureProgram", directory, Mode: ExecutableMode.FrameworkDependent));
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);
@@ -689,11 +864,11 @@ public sealed class LanguageFeatureTests
         }
     }
 
-    private static string RuntimeProjectPath()
+    private static string RuntimeProjectPath(string project)
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            var candidate = Path.Combine(directory.FullName, "src", "Vela.Runtime", "Vela.Runtime.csproj");
+            var candidate = Path.Combine(directory.FullName, "src", project, project + ".csproj");
             if (File.Exists(candidate))
             {
                 return candidate;

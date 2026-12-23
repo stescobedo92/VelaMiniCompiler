@@ -1,3 +1,4 @@
+using System.Globalization;
 using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -6,18 +7,41 @@ using Vela.Core.Syntax;
 namespace Vela.Core.Parsing;
 
 /// <summary>Builds a syntax tree from Vela tokens while recovering from independent errors.</summary>
+/// <remarks>
+/// Every statement ends with ';', so a line break is a separator like a space. It only counts between two members of
+/// an enum, and when the parser looks for the place to continue after an error. The grammar is in docs/language/grammar.md,
+/// and GrammarConformanceTests compares it with this class.
+/// </remarks>
 public sealed class VelaParser
 {
+    /// <summary>The number of levels that a syntax tree can have. The compiler walks the tree with recursion.</summary>
+    public const int MaxDepth = 500;
+
     private readonly SourceText _source;
-    private readonly IReadOnlyList<SyntaxToken> _tokens;
+    private readonly List<SyntaxToken> _tokens;
     private readonly SyntaxTrivia[] _documentation;
     private readonly LexResult _lexResult;
     private readonly DiagnosticBag _diagnostics = new();
     private readonly HashSet<int> _usedDocumentation = [];
-    private int _position;
+
+    // The token at _position. A line break is never the current token: _startsLine remembers that one was skipped.
+    private SyntaxToken _token = null!;
+    private int _position = -1;
+    private int _previousEnd;
+    private bool _startsLine;
 
     // The second half of a token split by MatchGenericClose, consumed before the next lexer token.
     private SyntaxToken? _splitRemainder;
+
+    // Where the last syntax error was reported. Until a token is consumed, other errors have the same cause.
+    private int _errorPosition = -1;
+
+    // The level being parsed, and the deepest level of the tree built so far in the expression being parsed.
+    private int _depth;
+    private int _deepest;
+
+    // The number of diagnostics when the tree passed the limit of levels. What comes after is a consequence.
+    private int? _diagnosticLimit;
 
     public VelaParser(SourceText source)
         : this(source, new VelaLexer(source ?? throw new ArgumentNullException(nameof(source))).Lex())
@@ -28,10 +52,11 @@ public sealed class VelaParser
     {
         _source = source;
         _lexResult = lexResult;
-        _tokens = lexResult.Tokens;
+        _tokens = lexResult.Tokens as List<SyntaxToken> ?? [.. lexResult.Tokens];
         // The lexer records trivia in source order, so this array is sorted by span and can be binary searched.
         _documentation = lexResult.Trivia.Where(static trivia => trivia.IsDocumentation).ToArray();
         _diagnostics.AddRange(lexResult.Diagnostics);
+        MoveNext();
     }
 
     public static ParseResult Parse(SourceText source) => new VelaParser(source).ParseCompilationUnit();
@@ -47,13 +72,7 @@ public sealed class VelaParser
             throw new ArgumentException("The source segment does not match the document.", nameof(document));
         }
 
-        var local = new VelaLexer(document).Lex();
-        TextSpan Shift(TextSpan span) => new(start + span.Start, span.Length);
-        var shifted = new LexResult(
-            local.Tokens.Select(token => token with { Span = Shift(token.Span) }).ToArray(),
-            local.Diagnostics.Select(error => error with { Span = Shift(error.Span) }).ToArray(),
-            local.Trivia.Select(trivia => trivia with { Span = Shift(trivia.Span) }).ToArray());
-        return new VelaParser(combined, shifted).ParseCompilationUnit();
+        return new VelaParser(combined, new VelaLexer(combined, start, document.Length).Lex()).ParseCompilationUnit();
     }
 
     public ParseResult ParseCompilationUnit()
@@ -62,19 +81,13 @@ public sealed class VelaParser
 
         while (Current.Kind != TokenKind.EndOfFile)
         {
-            SkipNewLines();
-            if (Current.Kind == TokenKind.EndOfFile)
-            {
-                break;
-            }
-
-            var documentation = FindDocumentation(Current.Span.Start);
-            members.Add(ParseStatement(documentation));
+            members.Add(ParseStatement(FindDocumentation(Current.Span.Start)));
         }
 
         var endOfFile = Match(TokenKind.EndOfFile);
         ReportOrphanDocumentation();
-        return new ParseResult(new CompilationUnitSyntax(members, endOfFile), _diagnostics.Items.ToArray(), _lexResult);
+        var diagnostics = _diagnostics.Items.Take(_diagnosticLimit ?? _diagnostics.Items.Count).ToArray();
+        return new ParseResult(new CompilationUnitSyntax(members, endOfFile) { Depth = _deepest }, diagnostics, _lexResult);
     }
 
     private List<AttributeSyntax> ParseAttributes()
@@ -90,7 +103,6 @@ public sealed class VelaParser
             if (Current.Kind == TokenKind.LeftParen)
             {
                 left = NextToken();
-                SkipNewLines();
                 if (Current.Kind != TokenKind.RightParen)
                 {
                     do
@@ -102,17 +114,14 @@ public sealed class VelaParser
                         }
 
                         _ = NextToken();
-                        SkipNewLines();
                     }
                     while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile);
                 }
 
-                SkipNewLines();
                 right = Match(TokenKind.RightParen);
             }
 
             attributes.Add(new AttributeSyntax(at, name, left, arguments, right));
-            SkipNewLines();
         }
 
         return attributes;
@@ -123,10 +132,12 @@ public sealed class VelaParser
         IReadOnlyList<AttributeSyntax>? attributes = null)
     {
         attributes ??= Current.Kind == TokenKind.At ? ParseAttributes() : [];
+        Enter();
         var statement = Current.Kind switch
         {
             TokenKind.IncludeKeyword => ParseIncludeDirective(),
-            TokenKind.Identifier when Current.Text == "module" && PeekToken(1).Kind == TokenKind.Identifier => ParseIncludeDirective(),
+            TokenKind.Identifier when Current.Text == "module" && PeekToken(1).Kind == TokenKind.Identifier &&
+                (PeekToken(1).Text != "with" || PeekToken(2).Kind != TokenKind.LeftBrace) => ParseIncludeDirective(),
             TokenKind.Identifier when Current.Text is "private" or "internal" &&
                 PeekToken(1).Kind is TokenKind.FfiKeyword or TokenKind.AsyncKeyword or TokenKind.FnKeyword or
                     TokenKind.ClassKeyword or TokenKind.StructKeyword or TokenKind.InterfaceKeyword or
@@ -151,8 +162,10 @@ public sealed class VelaParser
             TokenKind.ContinueKeyword => ParseContinueStatement(),
             TokenKind.SwitchKeyword => ParseSwitchStatement(),
             TokenKind.MatchKeyword => ParseMatchStatement(),
-            _ => ParseExpressionStatement()
+            _ when StartsExpression(Current.Kind) => ParseExpressionStatement(),
+            _ => SkipUnexpectedStatement()
         };
+        Leave();
 
         if (attributes.Count > 0 && statement is not FunctionDeclarationSyntax and not RecordDeclarationSyntax and not ObjectDeclarationSyntax and not EnumDeclarationSyntax)
         {
@@ -160,6 +173,32 @@ public sealed class VelaParser
         }
 
         return statement;
+    }
+
+    /// <summary>Reports a token that cannot start a statement and skips it, together with the rest of its statement.</summary>
+    private ExpressionStatementSyntax SkipUnexpectedStatement()
+    {
+        var unexpected = Current;
+        if (unexpected.Kind == TokenKind.EndOfFile)
+        {
+            ReportMissing("P004", "Expected a declaration, found the end of the file.", "Add a declaration after the attribute.");
+        }
+        else if (unexpected.Kind != TokenKind.BadToken)
+        {
+            ReportSyntaxError(
+                "P004",
+                unexpected.Span,
+                $"Expected a statement, found {GetDisplayText(unexpected.Kind)}.",
+                unexpected.Kind == TokenKind.RightBrace ? "Remove this '}', or add the '{' that it closes." : $"Remove {GetDisplayText(unexpected.Kind)}, or write a statement before it.");
+        }
+
+        _ = NextToken();
+        if (unexpected.Kind is not TokenKind.RightBrace and not TokenKind.Semicolon)
+        {
+            SkipToStatementEnd();
+        }
+
+        return new ExpressionStatementSyntax(MissingExpression());
     }
 
     private StatementSyntax ParseVisibleDeclaration(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax> attributes)
@@ -199,13 +238,13 @@ public sealed class VelaParser
             return ParseEnumDeclaration(publicKeyword, documentation, attributes);
         }
 
-        _diagnostics.ReportError(
+        ReportSyntaxError(
             "P007",
             Current.Span,
             $"The '{modifier.Text}' modifier must declare a function, constant, class, struct, interface, record or enum.",
             "Use 'public fn', 'public async fn', 'public ffi fn', 'public class', 'public struct', 'public interface', or 'public enum'.");
-        SynchronizeToStatementBoundary();
-        return new ExpressionStatementSyntax(new LiteralExpressionSyntax(SyntaxToken.Missing(TokenKind.Identifier, modifier.Span.End)));
+        SkipToStatementEnd();
+        return new ExpressionStatementSyntax(MissingExpression());
     }
 
     private IncludeDirectiveSyntax ParseIncludeDirective()
@@ -371,7 +410,7 @@ public sealed class VelaParser
         var asyncKeyword = Match(TokenKind.AsyncKeyword);
         if (Current.Kind != TokenKind.FnKeyword)
         {
-            _diagnostics.ReportError("P011", Current.Span, "The 'async' modifier must precede a function declaration.", "Use syntax such as 'async fn fetch() -> Text { ... }'.");
+            ReportSyntaxError("P011", Current.Span, "The 'async' modifier must precede a function declaration.", "Use syntax such as 'async fn fetch() -> Text { ... }'.");
         }
 
         return ParseFunctionDeclaration(publicKeyword, ffiKeyword, asyncKeyword, documentation, attributes);
@@ -423,38 +462,28 @@ public sealed class VelaParser
         if (Current.Kind == TokenKind.ImplementsKeyword)
         {
             implementsKeyword = NextToken();
-            do
+            implementedInterfaces.Add(ParseType());
+            while (Current.Kind == TokenKind.Comma)
             {
+                _ = NextToken();
                 implementedInterfaces.Add(ParseType());
-                if (Current.Kind != TokenKind.Comma)
-                {
-                    break;
-                }
-
-                NextToken();
             }
-            while (Current.Kind is not TokenKind.LeftBrace and not TokenKind.EndOfFile);
         }
 
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var members = new List<ObjectMemberSyntax>();
-        while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        while (!AtEndOfBraces && !AtTypeDeclaration)
         {
-            SkipNewLines();
-            if (Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile)
-            {
-                break;
-            }
-
+            var start = _position;
             var memberDocumentation = FindDocumentation(Current.Span.Start);
             var memberAttributes = Current.Kind == TokenKind.At ? ParseAttributes() : [];
             members.Add(kind == ObjectDeclarationKind.Interface
                 ? ParseInterfaceMember(memberDocumentation, memberAttributes)
                 : ParseObjectMember(memberDocumentation, memberAttributes));
+            EnsureProgress(start);
         }
 
-        var rightBrace = Match(TokenKind.RightBrace);
+        var rightBrace = MatchClosingBrace(leftBrace);
         var declaration = new ObjectDeclarationSyntax(
             publicKeyword,
             keyword,
@@ -492,6 +521,11 @@ public sealed class VelaParser
         }
 
         var varKeyword = Current.Kind == TokenKind.VarKeyword ? NextToken() : null;
+        if (varKeyword is null)
+        {
+            RequireMember("Declare a field as 'name: Type' or 'var name: Type', or begin a method with 'fn'.");
+        }
+
         var identifier = Match(TokenKind.Identifier);
         var colon = Match(TokenKind.Colon);
         var type = ParseType();
@@ -508,8 +542,29 @@ public sealed class VelaParser
         return new ObjectFieldSyntax(varKeyword, identifier, colon, type, equals, initializer, documentation, attributes ?? []) { Visibility = visibility };
     }
 
+    /// <summary>Reports a token that cannot start a member of a type. The errors that follow at the same token are its consequence.</summary>
+    private void RequireMember(string help)
+    {
+        if (Current.Kind != TokenKind.Identifier)
+        {
+            ReportSyntaxError("P005", Current.Span, $"Expected a field or method declaration, found {GetDisplayText(Current.Kind)}.", help);
+        }
+    }
+
     private InterfaceMethodSyntax ParseInterfaceMember(DocumentationCommentSyntax? documentation, IReadOnlyList<AttributeSyntax>? attributes = null)
     {
+        if (Current.Kind is not TokenKind.AsyncKeyword and not TokenKind.FnKeyword)
+        {
+            ReportSyntaxError(
+                "P005",
+                Current.Span,
+                $"Expected a method declaration, found {GetDisplayText(Current.Kind)}.",
+                "Declare a method as 'fn name() -> Type;'.");
+            SkipToStatementEnd();
+            var missing = SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start);
+            return new InterfaceMethodSyntax(null, missing, missing, [], missing, [], missing, null, null, documentation, attributes ?? []);
+        }
+
         var asyncKeyword = Current.Kind == TokenKind.AsyncKeyword ? NextToken() : null;
         var fn = Match(TokenKind.FnKeyword);
         var identifier = Match(TokenKind.Identifier);
@@ -538,23 +593,18 @@ public sealed class VelaParser
         var identifier = Match(TokenKind.Identifier);
         var genericParameters = ParseOptionalGenericParameters();
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var members = new List<RecordMemberSyntax>();
 
-        while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        while (!AtEndOfBraces && !AtTypeDeclaration)
         {
-            SkipNewLines();
-            if (Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile)
-            {
-                break;
-            }
-
+            var start = _position;
             var memberDocumentation = FindDocumentation(Current.Span.Start);
             var memberAttributes = Current.Kind == TokenKind.At ? ParseAttributes() : [];
             members.Add(ParseRecordMember(memberDocumentation, memberAttributes));
+            EnsureProgress(start);
         }
 
-        var rightBrace = Match(TokenKind.RightBrace);
+        var rightBrace = MatchClosingBrace(leftBrace);
         UseDocumentation(documentation);
         return new RecordDeclarationSyntax(keyword, identifier, genericParameters, leftBrace, members, rightBrace, documentation, attributes ?? []);
     }
@@ -570,18 +620,7 @@ public sealed class VelaParser
             return new RecordMethodSyntax(method with { Visibility = visibility }) { Visibility = visibility };
         }
 
-        if (Current.Kind != TokenKind.Identifier)
-        {
-            _diagnostics.ReportError(
-                "P005",
-                Current.Span,
-                "Expected a record field or method declaration.",
-                "Declare a field as 'name: Type' or begin a method with 'fn'.");
-            SynchronizeToStatementBoundary();
-            var missing = SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start);
-            return new RecordFieldSyntax(missing, SyntaxToken.Missing(TokenKind.Colon, Current.Span.Start), new NamedTypeSyntax(missing, null, [], null, null), documentation, attributes ?? []);
-        }
-
+        RequireMember("Declare a field as 'name: Type' or begin a method with 'fn'.");
         var identifier = Match(TokenKind.Identifier);
         var colon = Match(TokenKind.Colon);
         var type = ParseType();
@@ -595,21 +634,15 @@ public sealed class VelaParser
         var enumKeyword = Match(TokenKind.EnumKeyword);
         var identifier = Match(TokenKind.Identifier);
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var members = new List<EnumMemberSyntax>();
         var names = new HashSet<string>(StringComparer.Ordinal);
-        while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        while (!AtEndOfBraces && !AtDeclaration)
         {
-            SkipNewLines();
-            if (Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile)
-            {
-                break;
-            }
-
+            var start = _position;
             var memberDocumentation = FindDocumentation(Current.Span.Start);
             var memberAttributes = Current.Kind == TokenKind.At ? ParseAttributes() : [];
             var member = Match(TokenKind.Identifier);
-            if (!names.Add(member.Text))
+            if (member.Text.Length > 0 && !names.Add(member.Text))
             {
                 _diagnostics.ReportError("P009", member.Span, $"Duplicate enum member '{member.Text}'.", "Use a unique name for each enum member.");
             }
@@ -635,20 +668,20 @@ public sealed class VelaParser
             if (Current.Kind is TokenKind.Comma or TokenKind.Semicolon)
             {
                 separator = NextToken();
-                SkipNewLines();
             }
-            else if (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile and not TokenKind.NewLine)
+            else if (!AtEndOfBraces && !StartsLine)
             {
-                _diagnostics.ReportError("P009", Current.Span, "Expected ',' or ';' after an enum member.", "Separate enum members with ',' or ';'.");
-                SynchronizeToStatementBoundary();
+                ReportSyntaxError("P009", Current.Span, "Expected ',' or ';' after an enum member.", "Separate enum members with ',' or ';'.");
+                SkipToStatementEnd();
             }
 
             UseDocumentation(memberDocumentation);
             members.Add(new EnumMemberSyntax(member, separator, memberDocumentation, memberAttributes, fieldsLeft, fields, fieldsRight));
+            EnsureProgress(start);
         }
 
-        var rightBrace = Match(TokenKind.RightBrace);
-        if (members.Count == 0)
+        var rightBrace = MatchClosingBrace(leftBrace);
+        if (members.Count == 0 && _errorPosition != _position)
         {
             _diagnostics.ReportError("P009", identifier.Span, "An enum must declare at least one member.", "Add one or more named enum members.");
         }
@@ -661,7 +694,7 @@ public sealed class VelaParser
     {
         var keyword = Match(TokenKind.ReturnKeyword);
         ExpressionSyntax? expression = null;
-        if (Current.Kind is not TokenKind.NewLine and not TokenKind.Semicolon and not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        if (StartsExpression(Current.Kind) || (!StartsLine && !AtEndOfBraces && Current.Kind != TokenKind.Semicolon))
         {
             expression = ParseExpression();
         }
@@ -703,7 +736,6 @@ public sealed class VelaParser
     {
         var tryKeyword = Match(TokenKind.TryKeyword);
         var tryBlock = ParseBlock();
-        SkipNewLines();
         var catches = new List<CatchClauseSyntax>();
         while (Current.Kind == TokenKind.CatchKeyword)
         {
@@ -712,7 +744,6 @@ public sealed class VelaParser
             var identifier = Match(TokenKind.Identifier);
             var block = ParseBlock();
             catches.Add(new CatchClauseSyntax(catchKeyword, exceptionType, identifier, block));
-            SkipNewLines();
         }
 
         FinallyClauseSyntax? finallyClause = null;
@@ -737,14 +768,15 @@ public sealed class VelaParser
         var thenBlock = ParseBlock();
         ElseClauseSyntax? elseClause = null;
 
-        SkipNewLines();
         if (Current.Kind == TokenKind.ElseKeyword)
         {
             var elseKeyword = NextToken();
             if (Current.Kind == TokenKind.IfKeyword)
             {
                 // `else if` chains a conditional; the block form keeps consumers that only read Block working.
+                Enter();
                 var elseIf = ParseIfStatement();
+                Leave();
                 var chained = new BlockSyntax(
                     SyntaxToken.Missing(TokenKind.LeftBrace, elseIf.Span.Start),
                     [elseIf],
@@ -814,17 +846,10 @@ public sealed class VelaParser
         var keyword = Match(TokenKind.SwitchKeyword);
         var expression = ParseExpression();
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var cases = new List<SwitchCaseSyntax>();
         SwitchDefaultClauseSyntax? defaultClause = null;
         while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
         {
-            SkipNewLines();
-            if (Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile)
-            {
-                break;
-            }
-
             if (Current.Kind == TokenKind.CaseKeyword)
             {
                 var caseKeyword = NextToken();
@@ -847,11 +872,17 @@ public sealed class VelaParser
                 continue;
             }
 
-            _diagnostics.ReportError("P008", Current.Span, "Expected 'case', 'default', or '}' in switch statement.", "Add a case block or close the switch statement.");
-            SynchronizeToStatementBoundary();
+            if (AtDeclaration)
+            {
+                break;
+            }
+
+            ReportSyntaxError("P008", Current.Span, "Expected 'case', 'default', or '}' in switch statement.", "Add a case block or close the switch statement.");
+            _ = NextToken();
+            SkipToStatementEnd();
         }
 
-        var rightBrace = Match(TokenKind.RightBrace);
+        var rightBrace = MatchClosingBrace(leftBrace);
         return new SwitchStatementSyntax(keyword, expression, leftBrace, cases, defaultClause, rightBrace);
     }
 
@@ -860,18 +891,11 @@ public sealed class VelaParser
         var keyword = Match(TokenKind.MatchKeyword);
         var expression = ParseExpression();
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var cases = new List<MatchCaseSyntax>();
         SwitchDefaultClauseSyntax? defaultClause = null;
         var sawDefault = false;
         while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
         {
-            SkipNewLines();
-            if (Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile)
-            {
-                break;
-            }
-
             if (Current.Kind == TokenKind.CaseKeyword)
             {
                 var caseKeyword = NextToken();
@@ -899,25 +923,45 @@ public sealed class VelaParser
                 continue;
             }
 
-            _diagnostics.ReportError("P015", Current.Span, "Expected 'case', 'default', or '}' in match statement.", "Add a pattern case or close the match statement.");
-            SynchronizeToStatementBoundary();
+            if (AtDeclaration)
+            {
+                break;
+            }
+
+            ReportSyntaxError("P015", Current.Span, "Expected 'case', 'default', or '}' in match statement.", "Add a pattern case or close the match statement.");
+            _ = NextToken();
+            SkipToStatementEnd();
         }
 
-        return new MatchStatementSyntax(keyword, expression, leftBrace, cases, defaultClause, Match(TokenKind.RightBrace));
+        return new MatchStatementSyntax(keyword, expression, leftBrace, cases, defaultClause, MatchClosingBrace(leftBrace));
     }
 
     private MatchPatternSyntax ParseMatchPattern()
     {
         // Enum.Variant(bindings) is a qualified variant pattern; Enum.Member without parentheses stays a value.
-        var qualified = Current.Kind == TokenKind.Identifier
+        // An enum of another module may add its alias: alias.Enum.Variant(bindings).
+        var moduleQualified = Current.Kind == TokenKind.Identifier
             && PeekToken(1).Kind == TokenKind.Dot
             && PeekToken(2).Kind == TokenKind.Identifier
-            && PeekToken(3).Kind == TokenKind.LeftParen;
+            && PeekToken(3).Kind == TokenKind.Dot
+            && PeekToken(4).Kind == TokenKind.Identifier
+            && PeekToken(5).Kind == TokenKind.LeftParen;
+        var qualified = moduleQualified || (Current.Kind == TokenKind.Identifier
+            && PeekToken(1).Kind == TokenKind.Dot
+            && PeekToken(2).Kind == TokenKind.Identifier
+            && PeekToken(3).Kind == TokenKind.LeftParen);
         if (!qualified
             && !(Current.Kind == TokenKind.Identifier
                 && (PeekToken(1).Kind == TokenKind.LeftParen || Current.Text is "Some" or "None" or "Ok" or "Err")))
         {
             return new ValueMatchPatternSyntax(ParseExpression());
+        }
+
+        SyntaxToken? moduleQualifier = null;
+        if (moduleQualified)
+        {
+            moduleQualifier = NextToken();
+            _ = NextToken();
         }
 
         SyntaxToken? qualifier = null;
@@ -948,7 +992,7 @@ public sealed class VelaParser
             right = Match(TokenKind.RightParen);
         }
 
-        return new VariantMatchPatternSyntax(variant, left, bindings, right, qualifier);
+        return new VariantMatchPatternSyntax(variant, left, bindings, right, qualifier, moduleQualifier);
     }
 
     private ExpressionStatementSyntax ParseExpressionStatement()
@@ -961,21 +1005,14 @@ public sealed class VelaParser
     private BlockSyntax ParseBlock()
     {
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var statements = new List<StatementSyntax>();
 
         while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
         {
-            SkipNewLines();
-            if (Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile)
-            {
-                break;
-            }
-
             statements.Add(ParseStatement(FindDocumentation(Current.Span.Start)));
         }
 
-        var rightBrace = Match(TokenKind.RightBrace);
+        var rightBrace = MatchClosingBrace(leftBrace);
         return new BlockSyntax(leftBrace, statements, rightBrace);
     }
 
@@ -987,32 +1024,27 @@ public sealed class VelaParser
         }
 
         _ = Match(TokenKind.Less);
-        SkipNewLines();
         var parameters = new List<GenericParameterSyntax>();
-        if (!AtGenericClose)
+        do
         {
-            do
+            var identifier = Match(TokenKind.Identifier);
+            SyntaxToken? colon = null;
+            TypeSyntax? constraint = null;
+            if (Current.Kind == TokenKind.Colon)
             {
-                var identifier = Match(TokenKind.Identifier);
-                SyntaxToken? colon = null;
-                TypeSyntax? constraint = null;
-                if (Current.Kind == TokenKind.Colon)
-                {
-                    colon = NextToken();
-                    constraint = ParseType();
-                }
-
-                parameters.Add(new GenericParameterSyntax(identifier, colon, constraint));
-                if (Current.Kind != TokenKind.Comma)
-                {
-                    break;
-                }
-
-                NextToken();
-                SkipNewLines();
+                colon = NextToken();
+                constraint = ParseType();
             }
-            while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
+
+            parameters.Add(new GenericParameterSyntax(identifier, colon, constraint));
+            if (Current.Kind != TokenKind.Comma)
+            {
+                break;
+            }
+
+            NextToken();
         }
+        while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
 
         _ = MatchGenericClose();
         return parameters;
@@ -1023,7 +1055,6 @@ public sealed class VelaParser
         var parameters = new List<ParameterSyntax>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         var sawOptional = false;
-        SkipNewLines();
         if (Current.Kind == TokenKind.RightParen)
         {
             return parameters;
@@ -1059,11 +1090,9 @@ public sealed class VelaParser
             }
 
             NextToken();
-            SkipNewLines();
         }
         while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile);
 
-        SkipNewLines();
         return parameters;
     }
 
@@ -1080,11 +1109,18 @@ public sealed class VelaParser
 
     private TypeSyntax ParseType()
     {
+        Enter();
+        var type = ParseTypeCore();
+        Leave();
+        return type;
+    }
+
+    private TypeSyntax ParseTypeCore()
+    {
         if (Current.Kind == TokenKind.LeftParen)
         {
             var left = NextToken();
             var elements = new List<TypeSyntax>();
-            SkipNewLines();
             do
             {
                 elements.Add(ParseType());
@@ -1094,11 +1130,9 @@ public sealed class VelaParser
                 }
 
                 _ = NextToken();
-                SkipNewLines();
             }
             while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile);
 
-            SkipNewLines();
             var right = Match(TokenKind.RightParen);
             if (elements.Count is < 2 or > 8)
             {
@@ -1114,7 +1148,15 @@ public sealed class VelaParser
         }
 
         var identifier = Match(TokenKind.Identifier);
-        if (string.Equals(identifier.Text, "Unit", StringComparison.Ordinal))
+        SyntaxToken? qualifier = null;
+        if (Current.Kind == TokenKind.Dot)
+        {
+            qualifier = identifier;
+            _ = NextToken();
+            identifier = Match(TokenKind.Identifier);
+        }
+
+        if (qualifier is null && string.Equals(identifier.Text, "Unit", StringComparison.Ordinal))
         {
             _diagnostics.ReportWarning("VELW001", identifier.Span, "Type 'Unit' is deprecated in user source.", "Use 'Void' for a function or method that returns no value.");
         }
@@ -1127,39 +1169,32 @@ public sealed class VelaParser
         {
             less = NextToken();
             var arguments = new List<TypeSyntax>();
-            SkipNewLines();
-            if (!AtGenericClose)
+            do
             {
-                do
+                arguments.Add(ParseType());
+                if (Current.Kind != TokenKind.Comma)
                 {
-                    arguments.Add(ParseType());
-                    if (Current.Kind != TokenKind.Comma)
-                    {
-                        break;
-                    }
-
-                    NextToken();
-                    SkipNewLines();
+                    break;
                 }
-                while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
+
+                NextToken();
             }
+            while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
 
             greater = MatchGenericClose();
             typeArguments = arguments;
         }
 
         SyntaxToken? question = Current.Kind == TokenKind.Question ? NextToken() : null;
-        return new NamedTypeSyntax(identifier, less, typeArguments, greater, question);
+        return new NamedTypeSyntax(identifier, less, typeArguments, greater, question, qualifier);
     }
 
     private FunctionTypeSyntax ParseFunctionType()
     {
         var fn = Match(TokenKind.Identifier);
         var less = Match(TokenKind.Less);
-        SkipNewLines();
         var leftParen = Match(TokenKind.LeftParen);
         var parameterTypes = new List<TypeSyntax>();
-        SkipNewLines();
         if (Current.Kind != TokenKind.RightParen)
         {
             do
@@ -1171,18 +1206,13 @@ public sealed class VelaParser
                 }
 
                 _ = NextToken();
-                SkipNewLines();
             }
             while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile);
         }
 
-        SkipNewLines();
         var rightParen = Match(TokenKind.RightParen);
-        SkipNewLines();
         var comma = Match(TokenKind.Comma);
-        SkipNewLines();
         var returnType = ParseType();
-        SkipNewLines();
         var greater = MatchGenericClose();
         return new FunctionTypeSyntax(fn, less, leftParen, parameterTypes, rightParen, comma, returnType, greater);
     }
@@ -1205,12 +1235,19 @@ public sealed class VelaParser
     /// </summary>
     private ExpressionSyntax ParseExpression()
     {
+        Enter();
         var expression = ParseAssignmentExpression();
-        if (Current.Kind is not (TokenKind.DotDot or TokenKind.DotDotEquals))
+        if (Current.Kind is TokenKind.DotDot or TokenKind.DotDotEquals)
         {
-            return expression;
+            expression = ParseRange(expression);
         }
 
+        Leave();
+        return expression;
+    }
+
+    private RangeExpressionSyntax ParseRange(ExpressionSyntax start)
+    {
         var rangeOperator = NextToken();
         var end = ParseAssignmentExpression();
         SyntaxToken? stepKeyword = null;
@@ -1223,7 +1260,7 @@ public sealed class VelaParser
             step = ParseAssignmentExpression();
         }
 
-        return new RangeExpressionSyntax(expression, rangeOperator, end, stepKeyword, step);
+        return new RangeExpressionSyntax(start, rangeOperator, end, stepKeyword, step);
     }
 
     private ExpressionSyntax ParseAssignmentExpression()
@@ -1238,7 +1275,9 @@ public sealed class VelaParser
         }
 
         var equals = NextToken();
+        Enter();
         var value = ParseAssignmentExpression();
+        Leave();
         if (target is not NameExpressionSyntax and not IndexExpressionSyntax and not MemberAccessExpressionSyntax)
         {
             _diagnostics.ReportError(
@@ -1253,17 +1292,24 @@ public sealed class VelaParser
 
     private ExpressionSyntax ParseBinaryExpression(int parentPrecedence = 0)
     {
+        // A chain such as 'a + b + c' grows upwards: each operator puts one more level over what is already built.
+        var outer = _deepest;
+        _deepest = _depth;
         ExpressionSyntax left;
         var unaryPrecedence = GetUnaryPrecedence(Current.Kind);
         if (Current.Kind == TokenKind.AwaitKeyword)
         {
             var awaitKeyword = NextToken();
+            Enter();
             left = new AwaitExpressionSyntax(awaitKeyword, ParseBinaryExpression(UnaryPrecedence));
+            Leave();
         }
         else if (unaryPrecedence != 0)
         {
             var operatorToken = NextToken();
+            Enter();
             var operand = ParseBinaryExpression(unaryPrecedence);
+            Leave();
             left = new UnaryExpressionSyntax(operatorToken, operand);
         }
         else
@@ -1280,23 +1326,37 @@ public sealed class VelaParser
             }
 
             var operatorToken = NextToken();
+            var height = StartLink();
+            Enter();
             var right = ParseBinaryExpression(precedence);
+            Leave();
+            EndLink(height);
             left = new BinaryExpressionSyntax(left, operatorToken, right);
         }
 
+        _deepest = Math.Max(_deepest, outer);
         return left;
     }
 
     private ExpressionSyntax ParsePostfixExpression()
     {
         var expression = ParsePrimaryExpression();
-        while (Current.Kind == TokenKind.LeftParen || Current.Kind == TokenKind.LeftBracket || Current.Kind == TokenKind.Dot || CanParseGenericCall())
+        while (Current.Kind == TokenKind.LeftParen || Current.Kind == TokenKind.LeftBracket || Current.Kind == TokenKind.Dot || CanParseGenericCall() || CanParseWith())
         {
+            var height = StartLink();
+            if (Current.Kind == TokenKind.Identifier)
+            {
+                expression = ParseWithExpression(expression);
+                EndLink(height);
+                continue;
+            }
+
             if (Current.Kind == TokenKind.Dot)
             {
                 var dot = NextToken();
                 var member = Match(TokenKind.Identifier);
                 expression = new MemberAccessExpressionSyntax(expression, dot, member);
+                EndLink(height);
                 continue;
             }
 
@@ -1306,6 +1366,7 @@ public sealed class VelaParser
                 var index = ParseExpression();
                 var rightBracket = Match(TokenKind.RightBracket);
                 expression = new IndexExpressionSyntax(expression, leftBracket, index, rightBracket);
+                EndLink(height);
                 continue;
             }
 
@@ -1321,7 +1382,6 @@ public sealed class VelaParser
             var arguments = new List<CallArgumentSyntax>();
             var namedArguments = new HashSet<string>(StringComparer.Ordinal);
             var sawNamedArgument = false;
-            SkipNewLines();
             if (Current.Kind != TokenKind.RightParen)
             {
                 do
@@ -1350,41 +1410,78 @@ public sealed class VelaParser
                     }
 
                     NextToken();
-                    SkipNewLines();
                 }
                 while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile);
             }
 
-            SkipNewLines();
             var rightParenthesis = Match(TokenKind.RightParen);
             expression = new CallExpressionSyntax(expression, less, typeArguments, greater, leftParenthesis, arguments, rightParenthesis);
+            EndLink(height);
         }
 
         return expression;
+    }
+
+    /// <summary>
+    /// <c>with</c> is contextual, so existing programs can keep using it as a name. The first field tells the copy of a
+    /// record from a block that follows an expression.
+    /// </summary>
+    private bool CanParseWith()
+    {
+        if (Current is not { Kind: TokenKind.Identifier, Text: "with" } || PeekToken(1).Kind != TokenKind.LeftBrace)
+        {
+            return false;
+        }
+
+        return PeekToken(2).Kind == TokenKind.Identifier && PeekToken(3).Kind is TokenKind.Colon or TokenKind.Equals;
+    }
+
+    private WithExpressionSyntax ParseWithExpression(ExpressionSyntax receiver)
+    {
+        var keyword = NextToken();
+        var leftBrace = Match(TokenKind.LeftBrace);
+        var fields = new List<CallArgumentSyntax>();
+        while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        {
+            var name = Match(TokenKind.Identifier);
+            if (Current.Kind == TokenKind.Equals)
+            {
+                _diagnostics.ReportError("P001", Current.Span, "Expected ':', found '='.", $"Write '{name.Text}: value'.");
+                var equals = NextToken();
+                fields.Add(new CallArgumentSyntax(name, new SyntaxToken(TokenKind.Colon, equals.Span, ":"), ParseExpression()));
+            }
+            else
+            {
+                fields.Add(new CallArgumentSyntax(name, Match(TokenKind.Colon), ParseExpression()));
+            }
+
+            if (Current.Kind != TokenKind.Comma)
+            {
+                break;
+            }
+
+            NextToken();
+        }
+
+        return new WithExpressionSyntax(receiver, keyword, leftBrace, fields, Match(TokenKind.RightBrace));
     }
 
     private (SyntaxToken Less, IReadOnlyList<TypeSyntax> Arguments, SyntaxToken Greater) ParseTypeArguments()
     {
         var less = Match(TokenKind.Less);
         var arguments = new List<TypeSyntax>();
-        SkipNewLines();
-        if (!AtGenericClose)
+        do
         {
-            do
+            arguments.Add(ParseType());
+            if (Current.Kind != TokenKind.Comma)
             {
-                arguments.Add(ParseType());
-                if (Current.Kind != TokenKind.Comma)
-                {
-                    break;
-                }
-
-                NextToken();
-                SkipNewLines();
+                break;
             }
-            while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
-        }
 
-        SkipNewLines();
+            NextToken();
+        }
+        while (!AtGenericClose && Current.Kind != TokenKind.EndOfFile);
+
         var greater = MatchGenericClose();
         return (less, arguments, greater);
     }
@@ -1425,11 +1522,9 @@ public sealed class VelaParser
         if (Current.Kind == TokenKind.LeftParen)
         {
             var left = NextToken();
-            SkipNewLines();
             var first = ParseExpression();
             if (Current.Kind != TokenKind.Comma)
             {
-                SkipNewLines();
                 var right = Match(TokenKind.RightParen);
                 return new ParenthesizedExpressionSyntax(left, first, right);
             }
@@ -1438,11 +1533,14 @@ public sealed class VelaParser
             while (Current.Kind == TokenKind.Comma)
             {
                 _ = NextToken();
-                SkipNewLines();
+                if (Current.Kind == TokenKind.RightParen && elements.Count > 1)
+                {
+                    break;
+                }
+
                 elements.Add(ParseExpression());
             }
 
-            SkipNewLines();
             var tupleRight = Match(TokenKind.RightParen);
             if (elements.Count > 8)
             {
@@ -1456,7 +1554,6 @@ public sealed class VelaParser
         {
             var left = NextToken();
             var elements = new List<ExpressionSyntax>();
-            SkipNewLines();
             if (Current.Kind != TokenKind.RightBracket)
             {
                 do
@@ -1468,23 +1565,56 @@ public sealed class VelaParser
                     }
 
                     NextToken();
-                    SkipNewLines();
                 }
                 while (Current.Kind is not TokenKind.RightBracket and not TokenKind.EndOfFile);
             }
 
-            SkipNewLines();
             var right = Match(TokenKind.RightBracket);
             return new ListExpressionSyntax(left, elements, right);
         }
 
-        _diagnostics.ReportError(
-            "P004",
-            Current.Span,
-            $"Expected an expression, found {GetDisplayText(Current.Kind)}.",
-            "Use a literal, variable name, list, call, or parenthesized expression.");
-        var unexpected = Current.Kind == TokenKind.EndOfFile ? SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start) : NextToken();
-        return new LiteralExpressionSyntax(unexpected);
+        return RecoverExpression();
+    }
+
+    /// <summary>
+    /// Reports a missing expression. A token that can follow an expression stays for the caller; any other one is
+    /// skipped, and the expression after it is used: <c>1 + * 2</c> is one error.
+    /// </summary>
+    private ExpressionSyntax RecoverExpression()
+    {
+        while (true)
+        {
+            if (Current.Kind == TokenKind.BadToken)
+            {
+                // The lexer already reported this character.
+                _ = NextToken();
+                _errorPosition = _position;
+            }
+            else
+            {
+                ReportMissing(
+                    "P004",
+                    $"Expected an expression, found {GetDisplayText(Current.Kind)}.",
+                    "Use a literal, variable name, list, call, or parenthesized expression.");
+                if (StartsLine || EndsExpression(Current.Kind))
+                {
+                    return MissingExpression();
+                }
+
+                _ = NextToken();
+                _errorPosition = _position;
+            }
+
+            if (StartsExpression(Current.Kind) && !StartsLine)
+            {
+                return ParseBinaryExpression(UnaryPrecedence);
+            }
+
+            if (StartsLine || EndsExpression(Current.Kind))
+            {
+                return MissingExpression();
+            }
+        }
     }
 
     private MatchExpressionSyntax ParseMatchExpression()
@@ -1492,7 +1622,6 @@ public sealed class VelaParser
         var keyword = Match(TokenKind.MatchKeyword);
         var subject = ParseExpression();
         var leftBrace = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var arms = new List<MatchArmSyntax>();
         while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
         {
@@ -1509,28 +1638,24 @@ public sealed class VelaParser
             }
             else
             {
-                _diagnostics.ReportError("P015", Current.Span, "Expected 'case', 'default', or '}' in match expression.", "Write arms as 'case pattern => value,' or 'default => value'.");
-                _ = NextToken();
-                SkipNewLines();
-                continue;
+                ReportSyntaxError("P015", Current.Span, "Expected 'case', 'default', or '}' in match expression.", "Write arms as 'case pattern => value,' or 'default => value'.");
+                break;
             }
 
             var arrow = Match(TokenKind.FatArrow);
             var value = ParseExpression();
             arms.Add(new MatchArmSyntax(armKeyword, pattern, arrow, value));
-            SkipNewLines();
             if (Current.Kind == TokenKind.Comma)
             {
                 _ = NextToken();
-                SkipNewLines();
             }
-            else if (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+            else if (Current.Kind is TokenKind.CaseKeyword or TokenKind.DefaultKeyword)
             {
-                _diagnostics.ReportError("P015", Current.Span, "Expected ',' between match arms.", "Separate match arms with ','.");
+                ReportMissing("P015", "Expected ',' between match arms.", "Separate match arms with ','.");
             }
         }
 
-        return new MatchExpressionSyntax(keyword, subject, leftBrace, arms, Match(TokenKind.RightBrace));
+        return new MatchExpressionSyntax(keyword, subject, leftBrace, arms, MatchClosingBrace(leftBrace));
     }
 
     private IfExpressionSyntax ParseIfExpression()
@@ -1538,16 +1663,17 @@ public sealed class VelaParser
         var ifKeyword = Match(TokenKind.IfKeyword);
         var condition = ParseExpression();
         var whenTrue = ParseBracedValue(out _);
-        SkipNewLines();
         if (Current.Kind != TokenKind.ElseKeyword)
         {
-            _diagnostics.ReportError("P017", Current.Span, "An if expression requires an else branch.", "Add 'else { value }' so the expression has a value on every path.");
+            ReportSyntaxError("P017", Current.Span, "An if expression requires an else branch.", "Add 'else { value }' so the expression has a value on every path.");
         }
 
         var elseKeyword = Match(TokenKind.ElseKeyword);
         if (Current.Kind == TokenKind.IfKeyword)
         {
+            Enter();
             var chained = ParseIfExpression();
+            Leave();
             return new IfExpressionSyntax(ifKeyword, condition, whenTrue, elseKeyword, chained, chained.EndToken);
         }
 
@@ -1558,9 +1684,7 @@ public sealed class VelaParser
     private ExpressionSyntax ParseBracedValue(out SyntaxToken rightBrace)
     {
         _ = Match(TokenKind.LeftBrace);
-        SkipNewLines();
         var value = ParseExpression();
-        SkipNewLines();
         rightBrace = Match(TokenKind.RightBrace);
         return value;
     }
@@ -1583,6 +1707,10 @@ public sealed class VelaParser
         }
     }
 
+    /// <summary>
+    /// Decides whether the '&lt;' after an expression opens the types of a call. It does when a list of types, its '&gt;' and
+    /// a '(' follow; anything else is a comparison.
+    /// </summary>
     private bool CanParseGenericCall()
     {
         if (Current.Kind != TokenKind.Less)
@@ -1590,84 +1718,239 @@ public sealed class VelaParser
             return false;
         }
 
-        var depth = 0;
-        for (var index = _position; index < _tokens.Count; index++)
+        var index = _position;
+        var closed = 0;
+        return SkipTypeList(ref index, ref closed, 0) && closed == 0 && _tokens[index].Kind == TokenKind.LeftParen;
+    }
+
+    /// <summary>
+    /// Moves <paramref name="index"/> from a '&lt;' to the token after its '&gt;'. A '&gt;&gt;' closes two lists, and
+    /// <paramref name="closed"/> tells the outer one that it is already closed.
+    /// </summary>
+    private bool SkipTypeList(ref int index, ref int closed, int depth)
+    {
+        index = IndexAfter(index);
+        while (true)
         {
-            var kind = _tokens[index].Kind;
-            switch (kind)
+            if (!SkipType(ref index, ref closed, depth))
             {
-                case TokenKind.Less:
-                    depth++;
-                    break;
-                case TokenKind.Greater:
-                case TokenKind.GreaterOrEqual:
-                    depth--;
-                    if (depth == 0)
-                    {
-                        return index + 1 < _tokens.Count && _tokens[index + 1].Kind == TokenKind.LeftParen;
-                    }
+                return false;
+            }
 
-                    break;
-                case TokenKind.GreaterGreater:
-                case TokenKind.GreaterGreaterEquals:
-                    // '>>' closes two nested generic lists ('HashMap<Text, List<Int>>(...)' calls included).
-                    depth -= 2;
-                    if (depth == 0)
-                    {
-                        return kind == TokenKind.GreaterGreater
-                            && index + 1 < _tokens.Count
-                            && _tokens[index + 1].Kind == TokenKind.LeftParen;
-                    }
+            if (closed > 0 || _tokens[index].Kind != TokenKind.Comma)
+            {
+                break;
+            }
 
-                    if (depth < 0)
-                    {
-                        return false;
-                    }
-
-                    break;
-                case TokenKind.Identifier:
-                case TokenKind.Comma:
-                case TokenKind.Question:
-                    break;
-                default:
-                    return false;
+            index = IndexAfter(index);
+            if (_tokens[index].Kind is TokenKind.Greater or TokenKind.GreaterGreater)
+            {
+                break;
             }
         }
 
-        return false;
+        return SkipTypeListEnd(ref index, ref closed);
+    }
+
+    private bool SkipTypeListEnd(ref int index, ref int closed)
+    {
+        if (closed > 0)
+        {
+            closed--;
+            return true;
+        }
+
+        var kind = _tokens[index].Kind;
+        if (kind is not TokenKind.Greater and not TokenKind.GreaterGreater)
+        {
+            return false;
+        }
+
+        closed = kind == TokenKind.GreaterGreater ? 1 : 0;
+        index = IndexAfter(index);
+        return true;
+    }
+
+    /// <summary>Moves <paramref name="index"/> after the type that starts there. Returns false when there is none.</summary>
+    private bool SkipType(ref int index, ref int closed, int depth)
+    {
+        if (depth > MaxDepth)
+        {
+            return false;
+        }
+
+        if (_tokens[index].Kind == TokenKind.LeftParen)
+        {
+            return SkipTypesInParentheses(ref index, ref closed, depth, minimum: 2);
+        }
+
+        if (_tokens[index].Kind != TokenKind.Identifier)
+        {
+            return false;
+        }
+
+        var isFunction = string.Equals(_tokens[index].Text, "Fn", StringComparison.Ordinal);
+        index = IndexAfter(index);
+        if (isFunction)
+        {
+            if (_tokens[index].Kind != TokenKind.Less)
+            {
+                return false;
+            }
+
+            index = IndexAfter(index);
+            if (_tokens[index].Kind != TokenKind.LeftParen
+                || !SkipTypesInParentheses(ref index, ref closed, depth, minimum: 0)
+                || _tokens[index].Kind != TokenKind.Comma)
+            {
+                return false;
+            }
+
+            index = IndexAfter(index);
+            return SkipType(ref index, ref closed, depth + 1) && SkipTypeListEnd(ref index, ref closed);
+        }
+
+        if (_tokens[index].Kind == TokenKind.Dot)
+        {
+            index = IndexAfter(index);
+            if (_tokens[index].Kind != TokenKind.Identifier)
+            {
+                return false;
+            }
+
+            index = IndexAfter(index);
+        }
+
+        if (_tokens[index].Kind == TokenKind.Less && !SkipTypeList(ref index, ref closed, depth + 1))
+        {
+            return false;
+        }
+
+        if (closed == 0 && _tokens[index].Kind == TokenKind.Question)
+        {
+            index = IndexAfter(index);
+        }
+
+        return true;
+    }
+
+    private bool SkipTypesInParentheses(ref int index, ref int closed, int depth, int minimum)
+    {
+        var count = 0;
+        index = IndexAfter(index);
+        while (_tokens[index].Kind != TokenKind.RightParen)
+        {
+            if (!SkipType(ref index, ref closed, depth + 1) || closed > 0)
+            {
+                return false;
+            }
+
+            count++;
+            if (_tokens[index].Kind != TokenKind.Comma)
+            {
+                break;
+            }
+
+            index = IndexAfter(index);
+        }
+
+        if (count < minimum || _tokens[index].Kind != TokenKind.RightParen)
+        {
+            return false;
+        }
+
+        index = IndexAfter(index);
+        return true;
+    }
+
+    /// <summary>The position of the token that follows <paramref name="index"/>, without the line breaks.</summary>
+    private int IndexAfter(int index)
+    {
+        while (index < _tokens.Count - 1 && _tokens[++index].Kind == TokenKind.NewLine)
+        {
+        }
+
+        return index;
     }
 
     private void ConsumeStatementTerminator()
     {
         if (Current.Kind == TokenKind.Semicolon)
         {
-            NextToken();
-            SkipNewLines();
+            _ = NextToken();
             return;
         }
 
-        _diagnostics.ReportError(
-            "P002",
-            Current.Span,
-            "Expected the end of the statement.",
-            "Terminate this statement with ';'.");
-        SynchronizeToStatementBoundary();
+        ReportMissing("P002", "Expected the end of the statement.", "Terminate this statement with ';'.");
+        SkipToStatementEnd();
     }
 
-    private void SynchronizeToStatementBoundary()
+    /// <summary>
+    /// Skips to the place where the next statement starts after an error: after a ';' or a block, or before a '}' or the
+    /// first token of a line. Brackets are skipped whole, so the content of one is not read as statements.
+    /// </summary>
+    private void SkipToStatementEnd()
     {
-        while (Current.Kind is not TokenKind.NewLine and not TokenKind.Semicolon and not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        var depth = 0;
+        while (Current.Kind != TokenKind.EndOfFile)
         {
-            NextToken();
-        }
+            if (StartsLine && (depth == 0 || AtDeclaration))
+            {
+                return;
+            }
 
-        if (Current.Kind == TokenKind.Semicolon)
-        {
-            NextToken();
-        }
+            switch (Current.Kind)
+            {
+                case TokenKind.LeftBrace or TokenKind.LeftParen or TokenKind.LeftBracket:
+                    depth++;
+                    break;
+                case TokenKind.RightBrace when depth == 0:
+                    return;
+                case TokenKind.RightBrace when depth == 1:
+                case TokenKind.Semicolon when depth == 0:
+                    _ = NextToken();
+                    return;
+                case TokenKind.RightBrace or TokenKind.RightParen or TokenKind.RightBracket when depth > 0:
+                    depth--;
+                    break;
+            }
 
-        SkipNewLines();
+            _ = NextToken();
+        }
     }
+
+    /// <summary>Skips the current token when a list of members did not read any since <paramref name="start"/>.</summary>
+    private void EnsureProgress(int start)
+    {
+        if (_position == start && Current.Kind != TokenKind.EndOfFile)
+        {
+            _ = NextToken();
+            SkipToStatementEnd();
+        }
+    }
+
+    /// <summary>Whether the current token only starts the declaration of a type, or an import.</summary>
+    private bool AtTypeDeclaration => Current.Kind is TokenKind.IncludeKeyword or TokenKind.RecordKeyword or TokenKind.EnumKeyword
+        or TokenKind.ClassKeyword or TokenKind.StructKeyword or TokenKind.InterfaceKeyword;
+
+    /// <summary>Whether a declaration starts here. 'fn' without a name is a lambda.</summary>
+    private bool AtDeclaration => AtTypeDeclaration || (Current.Kind == TokenKind.FnKeyword && PeekToken(1).Kind == TokenKind.Identifier);
+
+    private bool AtEndOfBraces => Current.Kind is TokenKind.RightBrace or TokenKind.EndOfFile;
+
+    private static bool StartsExpression(TokenKind kind) => kind is TokenKind.Identifier
+        or TokenKind.IntegerLiteral or TokenKind.FloatLiteral or TokenKind.StringLiteral or TokenKind.InterpolatedStringStart
+        or TokenKind.TrueKeyword or TokenKind.FalseKeyword or TokenKind.NilKeyword
+        or TokenKind.FnKeyword or TokenKind.MatchKeyword or TokenKind.IfKeyword or TokenKind.AwaitKeyword
+        or TokenKind.LeftParen or TokenKind.LeftBracket or TokenKind.Minus or TokenKind.Bang or TokenKind.Tilde;
+
+    /// <summary>Whether a token cannot be part of an expression, so a missing expression ends before it.</summary>
+    private static bool EndsExpression(TokenKind kind) => kind is TokenKind.EndOfFile or TokenKind.Semicolon or TokenKind.Comma
+        or TokenKind.RightParen or TokenKind.RightBracket or TokenKind.LeftBrace or TokenKind.RightBrace or TokenKind.FatArrow
+        or TokenKind.InterpolatedStringMiddle or TokenKind.InterpolatedStringEnd
+        or (>= TokenKind.LetKeyword and <= TokenKind.NilKeyword);
+
+    private LiteralExpressionSyntax MissingExpression() => new(SyntaxToken.Missing(TokenKind.Identifier, Current.Span.Start));
 
     /// <summary>
     /// Finds the contiguous documentation comments that end immediately before <paramref name="declarationStart"/>.
@@ -1771,14 +2054,6 @@ public sealed class VelaParser
         }
     }
 
-    private void SkipNewLines()
-    {
-        while (Current.Kind == TokenKind.NewLine)
-        {
-            NextToken();
-        }
-    }
-
     private SyntaxToken Match(TokenKind expectedKind)
     {
         if (Current.Kind == expectedKind)
@@ -1786,12 +2061,138 @@ public sealed class VelaParser
             return NextToken();
         }
 
-        _diagnostics.ReportError(
+        ReportMissing(
             "P001",
-            Current.Span,
             $"Expected {GetDisplayText(expectedKind)}, found {GetDisplayText(Current.Kind)}.",
             $"Insert {GetDisplayText(expectedKind)} here.");
         return SyntaxToken.Missing(expectedKind, Current.Span.Start);
+    }
+
+    /// <summary>Matches the '}' of <paramref name="opening"/>, or names the '{' that the author probably left open.</summary>
+    private SyntaxToken MatchClosingBrace(SyntaxToken opening)
+    {
+        if (Current.Kind == TokenKind.RightBrace)
+        {
+            return NextToken();
+        }
+
+        if (_errorPosition != _position)
+        {
+            var line = _source.GetLineIndex(FindUnclosedBrace(opening)) + 1;
+            ReportMissing(
+                "P001",
+                $"Expected '}}', found {GetDisplayText(Current.Kind)}.",
+                $"Close the '{{' of line {line.ToString(CultureInfo.InvariantCulture)}.");
+        }
+
+        return SyntaxToken.Missing(TokenKind.RightBrace, Current.Span.Start);
+    }
+
+    /// <summary>
+    /// Finds the '{' that has no '}'. The braces only say that one is missing, so the indentation says which one: a '}'
+    /// that starts a line to the left of the line of its '{' was written for an outer '{'.
+    /// </summary>
+    private int FindUnclosedBrace(SyntaxToken opening)
+    {
+        var open = new Stack<(int Position, int Indent)>();
+        var indent = 0;
+        var startsLine = true;
+        for (var index = 0; index <= _position; index++)
+        {
+            var token = _tokens[index];
+            if (token.Kind == TokenKind.NewLine)
+            {
+                startsLine = true;
+                continue;
+            }
+
+            var column = startsLine ? _source.GetLocation(token.Span.Start).Column : 0;
+            if (startsLine)
+            {
+                indent = column;
+            }
+
+            if (token.Kind == TokenKind.LeftBrace)
+            {
+                open.Push((token.Span.Start, indent));
+            }
+            else if (token.Kind == TokenKind.RightBrace && open.TryPop(out var brace) && startsLine && column < brace.Indent)
+            {
+                return brace.Position;
+            }
+
+            startsLine = false;
+        }
+
+        return opening.Span.Length > 0 ? opening.Span.Start : open.TryPeek(out var last) ? last.Position : _previousEnd;
+    }
+
+    /// <summary>Reports that something is missing after the previous token.</summary>
+    private void ReportMissing(string code, string message, string help) =>
+        ReportSyntaxError(code, StartsLine ? new TextSpan(_previousEnd, Math.Min(1, _source.Length - _previousEnd)) : Current.Span, message, help);
+
+    /// <summary>
+    /// Reports a syntax error, unless one was already reported for this token: what the parser misses afterwards at the
+    /// same place is a consequence of the first error.
+    /// </summary>
+    private void ReportSyntaxError(string code, TextSpan span, string message, string help)
+    {
+        if (_errorPosition != _position)
+        {
+            _errorPosition = _position;
+            _diagnostics.ReportError(code, span, message, help);
+        }
+    }
+
+    /// <summary>Starts a level of the syntax tree. Each call goes with one to <see cref="Leave"/>.</summary>
+    private void Enter()
+    {
+        _depth++;
+        if (_depth > _deepest)
+        {
+            RecordDepth(_depth);
+        }
+    }
+
+    private void Leave() => _depth--;
+
+    /// <summary>Starts a node that contains the expression just read. Returns the level that this expression reaches in it.</summary>
+    private int StartLink()
+    {
+        var height = _deepest + 1;
+        _deepest = _depth;
+        return height;
+    }
+
+    private void EndLink(int height)
+    {
+        if (height > _deepest)
+        {
+            RecordDepth(height);
+        }
+    }
+
+    /// <summary>
+    /// Records the deepest level of the tree. A tree over the limit ends the file at this token, so every method returns
+    /// without reading more.
+    /// </summary>
+    private void RecordDepth(int depth)
+    {
+        _deepest = depth;
+        if (depth <= MaxDepth || _diagnosticLimit is not null)
+        {
+            return;
+        }
+
+        _diagnostics.ReportError(
+            "P019",
+            Current.Span,
+            $"The code has more than {MaxDepth.ToString(CultureInfo.InvariantCulture)} nested levels.",
+            "Move part of it to a function, or build the value with a loop.");
+        _diagnosticLimit = _diagnostics.Items.Count;
+        _splitRemainder = null;
+        _errorPosition = _position = _tokens.Count - 1;
+        _token = _tokens[_position];
     }
 
     private SyntaxToken NextToken()
@@ -1799,19 +2200,35 @@ public sealed class VelaParser
         if (_splitRemainder is { } remainder)
         {
             _splitRemainder = null;
+            _previousEnd = remainder.Span.End;
             return remainder;
         }
 
-        var current = _tokens[_position];
-        if (_position < _tokens.Count - 1)
-        {
-            _position++;
-        }
-
+        var current = _token;
+        _previousEnd = current.Span.End;
+        MoveNext();
         return current;
     }
 
-    private SyntaxToken Current => _splitRemainder ?? _tokens[_position];
+    private void MoveNext()
+    {
+        _startsLine = false;
+        while (_position < _tokens.Count - 1)
+        {
+            _token = _tokens[++_position];
+            if (_token.Kind != TokenKind.NewLine)
+            {
+                return;
+            }
+
+            _startsLine = true;
+        }
+    }
+
+    private SyntaxToken Current => _splitRemainder ?? _token;
+
+    /// <summary>Whether a line break separates the current token from the previous one.</summary>
+    private bool StartsLine => _startsLine && _splitRemainder is null;
 
     private SyntaxToken PeekToken(int offset)
     {
@@ -1825,7 +2242,15 @@ public sealed class VelaParser
             offset--;
         }
 
-        var index = Math.Min(_position + offset, _tokens.Count - 1);
+        var index = _position;
+        while (offset > 0 && index < _tokens.Count - 1)
+        {
+            if (_tokens[++index].Kind != TokenKind.NewLine)
+            {
+                offset--;
+            }
+        }
+
         return _tokens[index];
     }
 

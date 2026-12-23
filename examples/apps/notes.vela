@@ -1,0 +1,78 @@
+include vela.core.app as app;
+include vela.core.json as json;
+include vela.core.text as text;
+
+/// Everything that the screen shows.
+record State {
+    notes: List<Text>;
+    draft: Text;
+}
+
+/// Everything that can happen.
+enum Action {
+    Write(text: Text),
+    Add,
+    Delete(index: Int),
+}
+
+/// Reads the notes that this device stored the last time.
+fn load() -> State {
+    let saved = app.load("notes");
+    let notes = if saved.has_value { json.deserialize<List<Text>>(saved.value) } else { none<List<Text>>() };
+    return State(if notes.has_value { notes.value } else { Vector<Text>() }, "");
+}
+
+fn store(state: State, notes: List<Text>) -> State {
+    app.save("notes", json.serialize(notes));
+    return state with { notes: notes };
+}
+
+fn update(state: State, action: Action) -> State {
+    match action {
+        case Write(value) { return state with { draft: value }; }
+        case Add {
+            let note = text.trim(state.draft);
+            if note == "" { return state; }
+            let notes = state.notes.copy();
+            notes.insert(0, note);
+            return store(state with { draft: "" }, notes);
+        }
+        case Delete(index) {
+            let notes = state.notes.copy();
+            notes.remove_at(index);
+            return store(state, notes);
+        }
+    }
+}
+
+fn view(state: State) -> View<Action> {
+    let rows = Vector<View<Action>>();
+    for index in 0..state.notes.count {
+        rows.append(app.row([
+            app.text(state.notes[index]).grow(),
+            app.button("Delete", Action.Delete(index)).danger()
+        ]));
+    }
+    return app.screen("Notes", [
+        app.row([
+            app.input("New note", state.draft, Action.Write).on(Action.Add).grow(),
+            app.button("Add", Action.Add).primary()
+        ]),
+        if rows.count == 0 { app.text("Your notes stay on this device.").muted() } else { app.card(rows) }
+    ]);
+}
+
+fn main() -> Int {
+    return app.run(load(), update, view);
+}
+
+@test
+fn adds_and_deletes_notes() -> Void {
+    let test = app.test(load(), update, view);
+    test.write("New note", " Buy bread ");
+    test.click("Add");
+    assert test.state.notes.count == 1 && test.state.notes[0] == "Buy bread";
+    assert load().notes.count == 1;
+    test.click("Delete");
+    assert text.contains(test.screen(), "Your notes stay on this device.");
+}

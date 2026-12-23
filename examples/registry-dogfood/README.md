@@ -37,18 +37,10 @@ vela package restore dogfood.lib --version ^0.1.0 --source file:///absolute/path
 
 ## HTTP registry
 
-Start the registry server with the dogfood data root:
-
-```powershell
-$env:RegistryRoot = (Resolve-Path examples/registry-dogfood/registry-data)
-dotnet run --project src/Vela.Registry.Server
-```
-
-TUF metadata is served from `/tuf/root.json` and `/tuf/targets.json`, and each
-published root version from `/tuf/{version}.root.json` (see
-[Root rotation](#root-rotation)). Public reads work without a publisher key.
-See [registry security](../../docs/registry-security.md) for authenticated,
-immutable publication and HTTPS configuration.
+The folder is a file registry. To serve packages over HTTP, run the registry
+server or export a static feed from `.vpkg` files: see
+[run your own registry](../../docs/guides/run-registry.md). `vela-registry
+import registry-data` publishes the archives of this folder to a server.
 
 ## Trust
 

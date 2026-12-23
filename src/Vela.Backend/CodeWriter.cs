@@ -22,7 +22,19 @@ internal sealed class CodeWriter
 
     public string Since(int start) => _builder.ToString(start, _builder.Length - start);
 
-    public void AppendGenerated(string text) => _builder.Append(text);
+    public void AppendGenerated(ReadOnlySpan<char> text) => _builder.Append(text);
+
+    /// <summary>Maps the next line to a source line, in the file of the previous directive when <paramref name="path"/> is null.</summary>
+    public void WriteLineDirective(int line, string? path)
+    {
+        _builder.Append(' ', _indentation * 4).Append("#line ").Append(line);
+        if (path is not null)
+        {
+            _builder.Append(" \"").Append(path).Append('"');
+        }
+
+        _builder.AppendLine();
+    }
 
     public void Indent() => _indentation++;
 

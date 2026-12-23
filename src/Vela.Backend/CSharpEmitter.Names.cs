@@ -1,0 +1,152 @@
+using Vela.Backend.Semantics;
+using Vela.Core.Lexing;
+using Vela.Core.Syntax;
+
+namespace Vela.Backend;
+
+/// <summary>Resolves the names of types and constants, which each module declares in its own namespace.</summary>
+internal sealed partial class CSharpEmitter
+{
+    /// <summary>
+    /// The C# types that generated code names without a namespace. A Vela type with one of these names gets its own
+    /// name in C#, because it would hide the type that the generated code needs.
+    /// </summary>
+    private static readonly HashSet<string> HostTypes = new(StringComparer.Ordinal)
+    {
+        "Action", "App", "AppContext", "AppResponse", "AppScope", "AppTest", "Array", "Attribute", "BitSet", "Boolean",
+        "Console", "Contract", "Convert", "DateOnly", "Decimal", "Double", "Enum", "Environment", "EqualityComparer",
+        "Exception", "FormattableString", "Func", "GraphqlEnum", "GraphqlEnumInput", "GraphqlInputObject",
+        "GraphqlNoArguments", "GraphqlObject", "GraphqlOutput", "GraphqlProperty", "GraphqlRoot", "GraphqlScalars",
+        "GraphqlSubscription", "GraphqlUnion", "GraphqlVariant", "GrpcCall", "GrpcClient", "GrpcCodec",
+        "GrpcDefinition", "GrpcEndpoint", "GrpcError", "GrpcKind", "GrpcServer", "GrpcStreamCall", "Guid", "GuiControl",
+        "GuiForm", "HashCode", "HashSet", "HttpServer", "IEquatable", "Index", "InvalidOperationException",
+        "LinkedList", "List", "Object", "Option", "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
+        "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
+        "Range", "ReadOnlyMemory", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
+        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void"
+    };
+
+    internal static bool IsHostType(string name) =>
+        HostTypes.Contains(name) || name.StartsWith("Vela", StringComparison.Ordinal);
+
+    private TypeSymbol? FindDeclaredType(string key) =>
+        _records.TryGetValue(key, out var record) ? record
+        : _objects.TryGetValue(key, out var declaration) ? declaration
+        : _enums.GetValueOrDefault(key);
+
+    private VelaType DeclaredType(SyntaxToken declaration) =>
+        new(_modules.TypeKey(declaration), displayName: _modules.DisplayName(declaration));
+
+    /// <summary>Returns the key named by <c>Type</c> or <c>alias.Type</c>, or its text when no module declares it.</summary>
+    private string DeclaredTypeKey(NamedTypeSyntax named) =>
+        named.Qualifier is null ? _modules.TypeKey(named.Identifier)
+        : _modules.ResolveAlias(named.Qualifier) is { } module ? _modules.TypeKey(module, named.Identifier) ?? string.Empty
+        : string.Empty;
+
+    private VelaType? ResolveDeclaredType(NamedTypeSyntax named, string key, VelaType[] arguments)
+    {
+        if (FindDeclaredType(key) is not { } symbol)
+        {
+            return null;
+        }
+
+        ReferenceType(named.Identifier, key);
+        return symbol.ToType(arguments);
+    }
+
+    private VelaType ResolveQualifiedType(NamedTypeSyntax named, VelaType[] arguments)
+    {
+        var alias = named.Qualifier!;
+        if (_modules.ResolveAlias(alias) is not { } module)
+        {
+            Report("VEL3044", alias.Span, $"Unknown module '{alias.Text}'.", "Include the module in this file and qualify the type with its alias.");
+            return VelaType.Unknown;
+        }
+
+        if (_modules.TypeKey(module, named.Identifier) is { } key && ResolveDeclaredType(named, key, arguments) is { } type)
+        {
+            return type;
+        }
+
+        Report("VEL3044", named.Identifier.Span, $"Module '{module}' has no type '{named.Identifier.Text}'.");
+        return VelaType.Unknown;
+    }
+
+    /// <summary>Returns the module that <paramref name="receiver"/> names through an alias of this file, or null.</summary>
+    private string? ResolveModule(ExpressionSyntax receiver, Scope scope) =>
+        receiver is NameExpressionSyntax alias && !scope.TryLookup(alias.Identifier.Text, out _)
+            ? _modules.ResolveAlias(alias.Identifier)
+            : null;
+
+    /// <summary>Returns the enum that <c>Enum</c> or <c>alias.Enum</c> names before a member, or null.</summary>
+    private EnumSymbol? ResolveEnum(ExpressionSyntax receiver, Scope scope, out SyntaxToken name)
+    {
+        string? key = null;
+        switch (receiver)
+        {
+            case NameExpressionSyntax simple:
+                name = simple.Identifier;
+
+                // A local with that name is what the program means when several imports also declare it.
+                key = scope.TryLookup(name.Text, out _) ? name.Text : _modules.TypeKey(name);
+                break;
+            case MemberAccessExpressionSyntax qualified when ResolveModule(qualified.Receiver, scope) is { } module:
+                name = qualified.Member;
+                key = _modules.TypeKey(module, name);
+                break;
+            default:
+                name = null!;
+                break;
+        }
+
+        return key is null ? null : _enums.GetValueOrDefault(key);
+    }
+
+    private ExpressionResult EmitModuleMember(SyntaxToken name, string module)
+    {
+        if (_modules.ConstantKey(module, name) is { } key && _constants.TryGetValue(key, out var constant))
+        {
+            ReferenceConstant(name, key);
+            return EvaluateConstant(constant);
+        }
+
+        var functionKey = VelaModuleIndex.Key(module, name.Text);
+        if (name.Text != "main" && _functions.TryGetValue(functionKey, out var function))
+        {
+            return EmitFunctionName(name, functionKey, function);
+        }
+
+        Report("VEL3044", name.Span, $"Module '{module}' has no constant or function '{name.Text}'.", "Construct its types with parentheses.");
+        return new ExpressionResult(VelaType.Unknown, "default");
+    }
+
+    /// <summary>Emits the construction of the record, class, or struct with <paramref name="key"/>, or returns null for any other name.</summary>
+    private ExpressionResult? EmitConstruction(CallExpressionSyntax call, SyntaxToken name, string key, ExpressionResult[] arguments, VelaType[] explicitTypes)
+    {
+        if (_records.TryGetValue(key, out var record))
+        {
+            ReferenceType(name, key);
+            return EmitRecordConstruction(call, record, arguments, explicitTypes);
+        }
+
+        if (_objects.TryGetValue(key, out var symbol) && symbol.Syntax.Kind != ObjectDeclarationKind.Interface)
+        {
+            ReferenceType(name, key);
+            return EmitObjectConstruction(call, symbol, arguments, explicitTypes);
+        }
+
+        return null;
+    }
+
+    private void ReferenceType(SyntaxToken name, string key)
+    {
+        _modules.CheckType(name, key);
+        ReferenceTopLevel(name, key);
+    }
+
+    private void ReferenceConstant(SyntaxToken name, string key)
+    {
+        _modules.CheckConstant(name, key);
+        ReferenceTopLevel(name, key);
+    }
+}
