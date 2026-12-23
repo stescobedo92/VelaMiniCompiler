@@ -1402,6 +1402,42 @@ public sealed class VelaBackendTests
     }
 
     [Fact]
+    public async Task ADesktopProgramRunsFromAFolderBehindALink()
+    {
+        // Windows removes ".." from a path before it follows links, so only the other systems can fail.
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var root = CreateTemporaryDirectory();
+        var previousHeadless = Environment.GetEnvironmentVariable("VELA_UI_HEADLESS");
+        try
+        {
+            Environment.SetEnvironmentVariable("VELA_UI_HEADLESS", "1");
+            var target = Directory.CreateDirectory(Path.Combine(root, "one", "two", "three")).FullName;
+            var link = Path.Combine(root, "link");
+            Directory.CreateSymbolicLink(link, target);
+            var compilation = Compile("""
+                include vela.core.gui as gui;
+                fn main() -> Int {
+                    return gui.run_hello_form("Hello Form", "Greeting", "Message", "Hello World", "Show");
+                }
+                """, "ui-hello-form.vela");
+            var project = new VelaBuildService(GetRuntimeProjectPath(), GetUiRuntimeProjectPath()).WriteSourceProject(
+                compilation, new BuildOptions("Linked", Path.Combine(link, "output"), Mode: ExecutableMode.FrameworkDependent));
+
+            var result = await VelaBuildService.RunGeneratedProjectAsync(project);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("VELA_UI_HEADLESS", previousHeadless);
+            DeleteTemporaryDirectory(root);
+        }
+    }
+
+    [Fact]
     public async Task CompileGuiOnClickLambdaGeneratesLocalCallbackAndRuns()
     {
         var compilation = Compile("""

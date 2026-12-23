@@ -614,7 +614,7 @@ public sealed class VelaBuildService
         IsolateFromParentDirectories(sourceDirectory);
 
         var sourcePath = Path.Combine(sourceDirectory, "Program.g.cs");
-        var projectPath = Path.Combine(sourceDirectory, "Vela.Generated.csproj");
+        var projectPath = Path.Combine(ResolveLinks(sourceDirectory), "Vela.Generated.csproj");
         var platform = !compilation.RequiresApp || options.App is null ? VelaAppPlatform.None
             : options.RuntimeIdentifier == "browser-wasm" ? VelaAppPlatform.Web
             : options.RuntimeIdentifier.StartsWith("linux-bionic-", StringComparison.Ordinal) ? VelaAppPlatform.Android : VelaAppPlatform.Desktop;
@@ -649,6 +649,28 @@ public sealed class VelaBuildService
             inputs["global"],
             VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation, platform == VelaAppPlatform.Desktop)));
         return new GeneratedProject(sourceDirectory, sourcePath, projectPath, publishDirectory, applicationName, fingerprint);
+    }
+
+    /// <summary>
+    /// Follows every link in a path. NuGet writes the path to an indirect project with "..", and Linux and macOS follow links
+    /// before "..", so that path would end in the wrong place from a directory such as /var on macOS.
+    /// </summary>
+    private static string ResolveLinks(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return directory;
+        }
+
+        var resolved = "/";
+        foreach (var name in directory.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(resolved, name);
+            var target = Directory.ResolveLinkTarget(next, returnFinalTarget: false);
+            resolved = target is null ? next : ResolveLinks(Path.GetFullPath(target.FullName));
+        }
+
+        return resolved;
     }
 
     /// <summary>
