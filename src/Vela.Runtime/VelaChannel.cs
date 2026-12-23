@@ -85,6 +85,11 @@ public sealed class VelaChannel<T>
         }
     }
 
+    /// <summary>Waits until a value can be received.</summary>
+    /// <param name="cancellation">Stops the wait.</param>
+    /// <returns><see langword="false"/> when the channel is closed and has no more values.</returns>
+    public ValueTask<bool> WaitToReceiveAsync(CancellationToken cancellation) => _channel.Reader.WaitToReadAsync(cancellation);
+
     /// <summary>Closes the channel to new sends; buffered values remain available to receivers.</summary>
     public void Close() => _channel.Writer.TryComplete();
 }

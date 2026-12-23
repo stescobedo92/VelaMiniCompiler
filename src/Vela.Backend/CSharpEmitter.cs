@@ -295,6 +295,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonContext();
+        EmitGraphqlTypes();
         // Resolve actual call targets before propagating loan requirements across functions and modules.
         new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
         new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);

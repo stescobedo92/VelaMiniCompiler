@@ -14,6 +14,15 @@ public sealed class VelaHttpRequest
     private readonly Dictionary<string, string> _query;
     private readonly Dictionary<string, string> _headers;
 
+    /// <summary>The request that handlers receive when no server is involved.</summary>
+    internal static readonly VelaHttpRequest Empty = new();
+
+    private VelaHttpRequest()
+    {
+        (Subject, Method, Path, Body) = ("", "", "", "");
+        _route = _query = _headers = [];
+    }
+
     internal VelaHttpRequest(HttpRequest request, string body)
     {
         Subject = request.HttpContext.User.Identity?.Name ?? "";

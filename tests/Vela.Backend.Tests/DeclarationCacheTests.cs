@@ -45,6 +45,25 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void GraphqlTypesAreSharedByTheFunctionsThatUseThem()
+    {
+        static VelaSourceDocument[] Program(string field, string body) =>
+        [
+            Unit("types.vela", $"record Book {{ id: Int; {field} }}\nrecord Author {{ name: Text; }}\nenum Match {{ Title(book: Book), Writer(author: Author) }}"),
+            Unit("books.vela", "include vela.core.graphql as gql;\nfn books(schema: GraphqlSchema) { gql.query<List<Book>>(schema, \"books\", fn() -> List<Book> { return Vector<Book>(); }); }"),
+            Unit("search.vela", "include vela.core.graphql as gql;\nfn search(schema: GraphqlSchema) { gql.query<Match>(schema, \"search\", fn() -> Match { return Match.Writer(Author(\"Ada\")); }); }"),
+            Unit("main.vela", $$"""fn one() -> Int { return {{body}}; } fn main() -> Int { return one(); }""")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("title: Text;", "1"), cache, 0);
+
+        // The functions that register shared descriptors are emitted again, so the table stays complete.
+        AssertSameAsClean(Program("title: Text;", "2"), cache, 1);
+        AssertSameAsClean(Program("title: Text; stock: Int?;", "2"), cache, 2);
+    }
+
+    [Fact]
     public void MethodsDependOnTheirOwnerButNotOnOtherBodies()
     {
         static VelaSourceDocument[] Program(string field, string body) =>

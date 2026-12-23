@@ -106,7 +106,7 @@ public sealed partial class HttpServer : IAsyncDisposable
     /// <summary>Maps DELETE <paramref name="path"/> to a handler receiving the body and request headers.</summary>
     public void Delete(string path, Func<string, string, string> handler) => Map("DELETE", path, handler);
 
-    /// <summary>Mounts a GraphQL schema at <paramref name="path"/> (POST JSON {"query":"..."}).</summary>
+    /// <summary>Mounts a GraphQL schema at <paramref name="path"/>.</summary>
     public void MountGraphql(string path, VelaGraphqlSchema schema)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -132,6 +132,12 @@ public sealed partial class HttpServer : IAsyncDisposable
             throw new InvalidOperationException("A role-protected route requires JWT authentication.");
         }
 
+        foreach (var (_, schema) in _graphqlMounts)
+        {
+            // Reports a mistake in the schema when the program starts instead of in the first request.
+            _ = schema.Model;
+        }
+
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         ConfigureServices(builder);
@@ -152,14 +158,9 @@ public sealed partial class HttpServer : IAsyncDisposable
         ConfigurePipeline(app);
         foreach (var (path, schema) in _graphqlMounts)
         {
-            var mountPath = path;
             var mountSchema = schema;
-            app.MapPost(mountPath, async (HttpContext context) =>
-            {
-                var body = await ReadBodyAsync(context.Request, _maxBodyBytes, context.RequestAborted);
-                var result = mountSchema.Execute(ExtractGraphqlQuery(body));
-                await Results.Content(result, "application/json", Encoding.UTF8).ExecuteAsync(context);
-            });
+            RequestDelegate handler = context => Graphql.GraphqlEndpoint.HandleAsync(context, mountSchema);
+            app.MapMethods(path, ["GET", "POST"], handler);
         }
 
         MapSwaggerEndpoints(app);
@@ -307,64 +308,6 @@ public sealed partial class HttpServer : IAsyncDisposable
         }
 
         return builder.ToString();
-    }
-
-    private static string ExtractGraphqlQuery(string body)
-    {
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            return string.Empty;
-        }
-
-        // Minimal JSON extraction: {"query":"..."} without a full JSON parser dependency for nested escapes.
-        const string marker = "\"query\"";
-        var index = body.IndexOf(marker, StringComparison.Ordinal);
-        if (index < 0)
-        {
-            return body.Trim();
-        }
-
-        var colon = body.IndexOf(':', index + marker.Length);
-        if (colon < 0)
-        {
-            return body.Trim();
-        }
-
-        var startQuote = body.IndexOf('"', colon + 1);
-        if (startQuote < 0)
-        {
-            return body.Trim();
-        }
-
-        var sb = new StringBuilder();
-        for (var i = startQuote + 1; i < body.Length; i++)
-        {
-            var ch = body[i];
-            if (ch == '\\' && i + 1 < body.Length)
-            {
-                var next = body[i + 1];
-                sb.Append(next switch
-                {
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    '"' => '"',
-                    '\\' => '\\',
-                    _ => next
-                });
-                i++;
-                continue;
-            }
-
-            if (ch == '"')
-            {
-                break;
-            }
-
-            sb.Append(ch);
-        }
-
-        return sb.ToString();
     }
 }
 
