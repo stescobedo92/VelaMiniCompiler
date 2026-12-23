@@ -46,6 +46,38 @@ Importar el módulo activa `RequiresHttp` y enlaza `Vela.Http.Runtime`. Las exce
 
 En desarrollo, `http.route` permite recibir `HttpRequest` y devolver `HttpResponse`. Prueba los [parámetros, estados y cabeceras](/es/overview/tareas) con el CRUD de tareas.
 
+## Controladores {#controllers}
+
+Un controlador es una clase cuyos métodos responden a peticiones. La ruta de cada método sigue a la del controlador, y una ruta vacía es la del propio controlador.
+
+```vela
+include vela.core.http as http;
+
+@controller("/items")
+class Items() {
+    @route("GET", "")
+    fn list(req: HttpRequest) -> HttpResponse {
+        return http.response(200, "[]");
+    }
+
+    @route("GET", "/{id}")
+    fn find(req: HttpRequest) -> HttpResponse {
+        return http.response(200, http.param(req, "id"));
+    }
+}
+
+fn main() -> Void {
+    let server = http.create_server("127.0.0.1", 0);
+    http.controller(server, Items());
+    let port = http.start(server);
+    print(http.client_get("127.0.0.1", port, "/items"));
+    print(http.client_get("127.0.0.1", port, "/items/7"));
+    http.stop(server);
+}
+```
+
+Imprime `[]` y `7`.
+
 ## Protección del cliente {#client-safety-defaults}
 El cliente elimina credenciales, cookies y claves de API cuando una redirección cambia de origen o baja de HTTPS a HTTP. Las respuestas en memoria tienen un límite de 32 MiB. Para datos mayores usa `request_stream`. El [ejemplo REST](/es/examples/rest-api) usa `post_with_headers` para autorizar una ruta.
 

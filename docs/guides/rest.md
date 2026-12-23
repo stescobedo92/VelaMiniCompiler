@@ -49,6 +49,38 @@ Importing this module sets `RequiresHttp` and references `Vela.Http.Runtime`.
 Handler failures answer a generic `{"error":"internal_error"}` instead of
 leaking exception messages.
 
+## Controllers {#controllers}
+
+A controller is a class whose methods answer requests. The path of a route follows the path of the controller, and an empty path is the path of the controller itself.
+
+```vela
+include vela.core.http as http;
+
+@controller("/items")
+class Items() {
+    @route("GET", "")
+    fn list(req: HttpRequest) -> HttpResponse {
+        return http.response(200, "[]");
+    }
+
+    @route("GET", "/{id}")
+    fn find(req: HttpRequest) -> HttpResponse {
+        return http.response(200, http.param(req, "id"));
+    }
+}
+
+fn main() -> Void {
+    let server = http.create_server("127.0.0.1", 0);
+    http.controller(server, Items());
+    let port = http.start(server);
+    print(http.client_get("127.0.0.1", port, "/items"));
+    print(http.client_get("127.0.0.1", port, "/items/7"));
+    http.stop(server);
+}
+```
+
+It prints `[]` and `7`.
+
 ## Client safety defaults
 
 Redirects are followed manually so credential headers (`Authorization`,
