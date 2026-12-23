@@ -121,13 +121,18 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail)
     {
+        // An expression can contain statements, whose variables are not the ones of the statement around it.
+        var namesAround = _namesUsed;
+        var returns = EmitOneStatement(operation, scope, returnType, isTail);
+        _namesUsed = namesAround;
+        return returns;
+    }
+
+    private bool EmitOneStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail)
+    {
         var statement = operation.Source;
-        _namesUsed = null;
-        if (_optimize && MayJoinGroup(operation, returnType, isTail))
-        {
-            _namesUsed = [];
-        }
-        else
+        _namesUsed = _optimize && operation is HirBinding or HirEvaluate { Expression: AssignmentExpressionSyntax } ? [] : null;
+        if (!_optimize || !MayJoinGroup(operation, returnType, isTail))
         {
             FlushGroup();
         }
@@ -231,6 +236,7 @@ internal sealed partial class CSharpEmitter
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
+            DeclareItems(symbol);
         }
     }
 
@@ -692,7 +698,7 @@ internal sealed partial class CSharpEmitter
             entryName = AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
         }
 
-        _writer.WriteLine($"foreach (var {entryName} in {collection.Code})");
+        _writer.WriteLine($"foreach (var {entryName} in {LoopSource(collection)})");
         _writer.WriteLine("{");
         _writer.Indent();
         if (loop.Syntax.DestructuringBindings is { } destructured)

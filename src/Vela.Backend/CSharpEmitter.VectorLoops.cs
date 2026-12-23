@@ -307,7 +307,7 @@ internal sealed partial class CSharpEmitter
         }
 
         // The loop could change an element of a collection with the type of the one that it writes.
-        if (PureOf(value) is not { } pure || !value.Type.IsSameAs(vector.Element) || pure.Reads.Any(static read => read.EndsWith("[]", StringComparison.Ordinal)))
+        if (PureOf(value) is not { Kept.Count: 0 } pure || !value.Type.IsSameAs(vector.Element) || pure.Reads.Any(static read => read.EndsWith("[]", StringComparison.Ordinal)))
         {
             return null;
         }

@@ -105,6 +105,138 @@ public sealed class OptimizerTests
         Assert.Equal("12 4", lines[5]);
     }
 
+    [Fact]
+    public void ACallInsideRealArithmeticRunsOnceAndInItsPlace()
+    {
+        const string source = """
+            class Counter(start: Double) {
+                var value: Double = start;
+                var calls: Int = 0;
+            }
+
+            fn step(counter: Counter, limit: Double) -> Double {
+                counter.calls += 1;
+                counter.value = counter.value + 1.0;
+                if counter.calls > 3 { return counter.value / (limit - limit); }
+                return counter.value;
+            }
+
+            fn total(counter: Counter, factor: Double) -> Double {
+                let first = factor * 2.0;
+                let second = first + step(counter, factor) * factor;
+                let third = counter.value * step(counter, factor) + second;
+                counter.value = third * step(counter, factor) - counter.value;
+                return counter.value + third * factor;
+            }
+
+            fn main() -> Void {
+                for factor in [0.5, 1.0e200, 1.7e308] {
+                    let counter = Counter(1.0);
+                    try { print(total(counter, factor)); } catch VelaRuntimeException error { print(error.message); }
+                    print($"{counter.value} {counter.calls}");
+                    try { print(total(counter, factor)); } catch VelaRuntimeException error { print(error.message); }
+                    print($"{counter.value} {counter.calls}");
+                }
+            }
+            """;
+
+        Assert.Contains("VelaElements.Keep(step(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        var lines = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n").Split('\n');
+        Assert.EndsWith(" 3", lines[1], StringComparison.Ordinal);
+        Assert.Contains("by zero", lines[2], StringComparison.Ordinal);
+        Assert.EndsWith(" 4", lines[3], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AVariableOfAnArrayFollowsItsAssignments()
+    {
+        const string source = """
+            fn swap(first: Array<Int>, second: Array<Int>, times: Int) -> Int {
+                var from = first;
+                var to = second;
+                for time in 0..times {
+                    for index in 0..from.length { to[index] = from[index] + time; }
+                    let old = from;
+                    from = to;
+                    to = old;
+                }
+                var sum = 0;
+                for value in from { sum += value; }
+                return sum;
+            }
+
+            fn replaced(values: Array<Int>) -> Int {
+                var current = values;
+                let shrink = fn() -> Void { current = Array<Int>(1); };
+                current[2] = 5;
+                shrink();
+                return current[2];
+            }
+
+            async fn later(values: Array<Double>) -> Double {
+                var current = values;
+                current[0] = 2.5;
+                await done();
+                return current[0] + values[1];
+            }
+
+            async fn done() -> Void { }
+
+            async fn main() -> Void {
+                let first = Array<Int>(3);
+                first[0] = 4; first[1] = 5; first[2] = 6;
+                print(swap(first, Array<Int>(3), 4));
+                try { print(swap(first, Array<Int>(2), 1)); } catch VelaRuntimeException error { print(error.message); }
+                try { print(replaced(first)); } catch VelaRuntimeException error { print(error.message); }
+                print(first[2]);
+                print(await later(Array<Double>(2)));
+            }
+            """;
+
+        Assert.Contains("VelaElements.Get(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        var lines = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n").Split('\n');
+        Assert.Equal("33", lines[0]);
+        Assert.Contains("program.vela:5:", lines[1], StringComparison.Ordinal);
+        Assert.Contains("program.vela:20:", lines[2], StringComparison.Ordinal);
+        Assert.Equal("5", lines[3]);
+        Assert.Equal("2.5", lines[4]);
+    }
+
+    [Theory]
+    [InlineData("a + b")]
+    [InlineData("a - b")]
+    [InlineData("b + a")]
+    [InlineData("a * b")]
+    [InlineData("a / b")]
+    [InlineData("a % b")]
+    public void OperationsWithAKnownSignStillFindEveryOverflow(string expression)
+    {
+        // The index of a loop is not negative, so its additions and subtractions use a shorter test.
+        foreach (var (type, start, values) in new[]
+        {
+            ("Int", "2147483640", "2147483647, 2147483640, 1, 0, -1, -2147483640, -2147483647"),
+            ("Long", "9223372036854775800L", "9223372036854775807L, 9223372036854775800L, 1L, 0L, -1L, -9223372036854775800L, -9223372036854775807L"),
+            ("Double", "0.0", "1.7e308, 0.0, -1.7e308, 1.0")
+        })
+        {
+            var source = $$"""
+                fn work(a: {{type}}, b: {{type}}) -> {{type}} { return {{expression}}; }
+
+                fn main() -> Void {
+                    for value in [{{values}}] {
+                        for index in 0..6 {
+                            let a = value;
+                            let b = {{type}}(index) + {{start}};
+                            try { print({{expression}}); } catch VelaRuntimeException error { print(error.message); }
+                            try { print(work({{type}}(index), value)); } catch VelaRuntimeException error { print(error.message); }
+                        }
+                    }
+                }
+                """;
+            _ = GeneratedProgram.RunBothWays(source);
+        }
+    }
+
     [Theory]
     [InlineData("a[j] += 2.0 * b[j]", true)]
     [InlineData("a[j] = a[j + 1] * 0.5", true)]
@@ -266,7 +398,7 @@ public sealed class OptimizerTests
             }
             """;
 
-        Assert.Equal(isVerifiedLater, GeneratedProgram.Generate(source, optimize: true).Contains("VelaElements.Read(a", StringComparison.Ordinal));
+        Assert.Equal(isVerifiedLater, GeneratedProgram.Generate(source, optimize: true).Contains("VelaElements.Read(", StringComparison.Ordinal));
         _ = GeneratedProgram.RunBothWays(source);
     }
 }

@@ -554,12 +554,18 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
+        WriteInliningHint(function);
         _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         if (_options.Profile)
         {
             _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(container.DisplayName + "." + function.Identifier.Text)});");
+        }
+
+        foreach (var parameter in scope.Declared)
+        {
+            DeclareItems(parameter);
         }
 
         var previousAsyncContext = _isEmittingAsyncFunction;
@@ -752,12 +758,18 @@ internal sealed partial class CSharpEmitter
         var levels = UnrolledLevels(function);
         var functionStart = _writer.Length;
         _unrolled = levels > 0 ? function : null;
+        WriteInliningHint(function);
         _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         if (_options.Profile)
         {
             _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(_modules.FunctionKey(function.Identifier))});");
+        }
+
+        foreach (var parameter in scope.Declared)
+        {
+            DeclareItems(parameter);
         }
 
         var previousAsyncContext = _isEmittingAsyncFunction;

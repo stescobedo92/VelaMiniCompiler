@@ -44,6 +44,7 @@ internal sealed partial class CSharpEmitter
         _valueIdentifier = 0;
         _hasClosures = true;
         _hasHandlers = true;
+        _body = default;
         _namesUsed = null;
         _group = null;
     }

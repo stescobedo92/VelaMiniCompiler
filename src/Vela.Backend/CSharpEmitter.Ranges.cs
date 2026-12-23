@@ -11,6 +11,9 @@ internal sealed partial class CSharpEmitter
     // A function value can change a variable at any time, so variables have no known values in a body that contains one.
     private bool _hasClosures;
 
+    // The text of the function being emitted.
+    private TextSpan _body;
+
     private static bool HasRange(VelaType type) => type.IsSameAs(VelaType.Int) || type.IsSameAs(VelaType.Long);
 
     private static ValueRange FullRange(VelaType type) => type.IsSameAs(VelaType.Int) ? ValueRange.Int : ValueRange.Long;
@@ -235,6 +238,7 @@ internal sealed partial class CSharpEmitter
     /// <summary>Finds what a body can do that limits the optimizer.</summary>
     private void InspectBody(TextSpan body)
     {
+        _body = body;
         _hasClosures = Mentions(body, "fn");
         _hasHandlers = Mentions(body, "try");
     }
@@ -247,7 +251,7 @@ internal sealed partial class CSharpEmitter
         {
             var index = start + offset;
             var end = index + word.Length;
-            if ((index == 0 || !IsNamePart(text[index - 1])) && (end == text.Length || !IsNamePart(text[end])))
+            if ((index == 0 || !IsNamePart(text[index - 1])) && (end == text.Length || !IsNamePart(word[^1]) || !IsNamePart(text[end])))
             {
                 return true;
             }

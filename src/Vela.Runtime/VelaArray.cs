@@ -82,8 +82,11 @@ public sealed class VelaArray<T> : IEnumerable<T>
         get => _items;
     }
 
-    // A field read costs less in a loop than creating a span.
-    internal T[] Storage
+    /// <summary>
+    /// Gets the elements for the generated code, which keeps them in a variable and checks every index. It only does so for
+    /// numbers and Bool, which need no initialization.
+    /// </summary>
+    public T[] Storage
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _items;
@@ -196,15 +199,14 @@ public static class VelaGuards
         }
     }
 
-    // Out of line, so that reading and writing an element stay small enough to be part of the loop that does it.
+    // None of the functions that only throw forbids inlining. .NET never inlines them, but it has to look at them to learn
+    // that they do not return. Otherwise each check keeps its failure, and what the failure uses, inside the loop.
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void ThrowIndexOutOfRange(int index, int length, string sourceLocation) =>
         throw new VelaIndexOutOfRangeException(index, length, sourceLocation);
 
     /// <summary>Raises a source-aware missing-key failure; formatting happens only on this cold path.</summary>
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void ThrowKeyNotFound<TKey>(TKey key, string sourceLocation)
     {
         const int MaximumKeyLength = 64;

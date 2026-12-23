@@ -13,6 +13,7 @@ internal sealed partial class CSharpEmitter
     private const string SelfNamePlaceholder = "__velaSelfName";
     private const string SelfCallPlaceholder = "__velaSelfCall";
     private const int MaximumUnrolledNodes = 90;
+    private const int MaximumShortNodes = 40;
 
     private FunctionDeclarationSyntax? _unrolled;
 
@@ -50,6 +51,50 @@ internal sealed partial class CSharpEmitter
             <= 2 => 2,
             _ => 1
         };
+    }
+
+    private void WriteInliningHint(FunctionDeclarationSyntax function)
+    {
+        if (IsShort(function))
+        {
+            _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+        }
+    }
+
+    /// <summary>
+    /// Whether a function only returns a short expression. Its checks make it look large to .NET, which would then call it
+    /// instead of computing the expression in the loop that needs it.
+    /// </summary>
+    private bool IsShort(FunctionDeclarationSyntax function)
+    {
+        if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
+            || function.Body.Statements is not [var statement])
+        {
+            return false;
+        }
+
+        ExpressionSyntax? result = statement switch
+        {
+            ReturnStatementSyntax { Expression: { } value } => value,
+            ExpressionStatementSyntax { Expression: not AssignmentExpressionSyntax and var value } => value,
+            _ => null
+        };
+        if (result is null)
+        {
+            return false;
+        }
+
+        var nodes = 0;
+        foreach (var node in OperationTree.Walk(result))
+        {
+            if (++nodes > MaximumShortNodes || node is LambdaExpressionSyntax or MatchExpressionSyntax
+                || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Replaces the function written since <paramref name="start"/> with its copies.</summary>

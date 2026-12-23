@@ -2,7 +2,8 @@ namespace Vela.Backend.Optimization;
 
 /// <summary>
 /// C# code that computes a value and does nothing else: it changes no state and cannot fail, so it can run earlier, twice
-/// or not at all. A wrong result, such as an infinite sum, is found afterwards.
+/// or not at all. A wrong result, such as an infinite sum, is found afterwards. If it has <see cref="Kept"/> operands, such
+/// as the result of a call, it has to run once and in its place.
 /// </summary>
 internal sealed class PureValue(string code)
 {
@@ -30,6 +31,12 @@ internal sealed class PureValue(string code)
     internal IReadOnlyList<string> Reads { get; init; } = [];
 
     /// <summary>
+    /// Gets the variables that keep the operands that something else computed, such as a call. The repetition that reports
+    /// a failure uses them instead of computing the operands again.
+    /// </summary>
+    internal IReadOnlyList<KeptOperand> Kept { get; init; } = [];
+
+    /// <summary>
     /// Gets the variables that make this value infinite or NaN when they are. A test of this value also tests them.
     /// </summary>
     internal IReadOnlyList<string> Carries { get; init; } = [];
@@ -42,8 +49,17 @@ internal sealed class PureValue(string code)
         MayBeMissing = mayBeMissing,
         Checks = left.Checks + right.Checks + checks,
         Steps = Join(left.Steps, right.Steps),
-        Reads = Join(left.Reads, right.Reads)
+        Reads = Join(left.Reads, right.Reads),
+        Kept = Join(left.Kept, right.Kept)
     };
+
+    /// <summary>
+    /// Tells whether two operands can run together. What an operand keeps can change memory and can fail, so nothing that
+    /// comes before it can wait for a test, and nothing around it can read that memory at another time.
+    /// </summary>
+    internal static bool CanRunTogether(PureValue left, PureValue right) =>
+        (right.Kept.Count == 0 || (left.Checks == 0 && left.Reads.Count == 0))
+        && (left.Kept.Count == 0 || right.Steps.Count == 0);
 
     /// <summary>Creates the value of an operation with one operand.</summary>
     internal static PureValue From(string code, PureValue operand, int checks = 0, bool isVerifiable = false, bool mayBeMissing = false) => new(code)
@@ -53,7 +69,8 @@ internal sealed class PureValue(string code)
         MayBeMissing = mayBeMissing,
         Checks = operand.Checks + checks,
         Steps = operand.Steps,
-        Reads = operand.Reads
+        Reads = operand.Reads,
+        Kept = operand.Kept
     };
 
     /// <summary>Gives the value a name, under which it is tested.</summary>
@@ -61,12 +78,16 @@ internal sealed class PureValue(string code)
     {
         Checks = Checks,
         Steps = [.. Steps, new PureStep(name, type, Code, Carries)],
-        Reads = Reads
+        Reads = Reads,
+        Kept = Kept
     };
 
     private static IReadOnlyList<T> Join<T>(IReadOnlyList<T> left, IReadOnlyList<T> right) =>
         right.Count == 0 ? left : left.Count == 0 ? right : [.. left, .. right];
 }
+
+/// <summary>A variable with the value of an operand.</summary>
+internal readonly record struct KeptOperand(string Type, string Name);
 
 /// <summary>A named intermediate result.</summary>
 internal readonly record struct PureStep(string Name, string Type, string Code, IReadOnlyList<string> Carries);

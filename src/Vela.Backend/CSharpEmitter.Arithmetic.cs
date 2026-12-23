@@ -24,7 +24,7 @@ internal sealed partial class CSharpEmitter
     private ArithmeticGroup? _group;
 
     // The variables that the statement being emitted reads, while it can still join a group.
-    private List<VariableSymbol>? _namesUsed;
+    private List<VariableSymbol?>? _namesUsed;
 
     // A handler in the same function can read the variables that an unfinished group has changed.
     private bool _hasHandlers;
@@ -44,6 +44,8 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the variables that the group reads.</summary>
         public HashSet<VariableSymbol> Names { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public List<KeptOperand> Kept { get; } = [];
 
         /// <summary>Gets the C# names of the variables that the group declares.</summary>
         public HashSet<string> Declared { get; } = new(StringComparer.Ordinal);
@@ -86,7 +88,9 @@ internal sealed partial class CSharpEmitter
     private string NextValueName() => "__velaValue" + _valueIdentifier++.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Emits an operation between two operands of the same type.</summary>
-    private ExpressionResult EmitArithmetic(BinaryExpressionSyntax binary, VelaType type, ExpressionResult left, ExpressionResult right)
+    /// <param name="leftNames">Which of the variables read by the statement belong to the left operand.</param>
+    /// <param name="rightNames">Which of them belong to the right operand.</param>
+    private ExpressionResult EmitArithmetic(BinaryExpressionSyntax binary, VelaType type, ExpressionResult left, ExpressionResult right, Range leftNames, Range rightNames)
     {
         var operation = binary.OperatorToken.Kind;
         var method = operation switch
@@ -104,9 +108,11 @@ internal sealed partial class CSharpEmitter
             return EmitWholeArithmetic(operation, binary.OperatorToken.Text, method, type, left, right, location);
         }
 
-        if (!_optimize || !IsReal(type) || PureOf(left) is not { } leftValue || PureOf(right) is not { } rightValue)
+        var (first, second) = (left, right);
+        string Single() => $"VelaNumeric.{method}({first.Code}, {second.Code}, {location})";
+        if (!_optimize || !IsReal(type) || OperandOf(ref left, leftNames) is not { } leftValue || OperandOf(ref right, rightNames) is not { } rightValue)
         {
-            return new ExpressionResult(type, $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})");
+            return new ExpressionResult(type, Single());
         }
 
         if (operation is TokenKind.Slash or TokenKind.Percent && rightValue.IsVerifiable)
@@ -115,13 +121,47 @@ internal sealed partial class CSharpEmitter
             rightValue = rightValue.AsStep(NextValueName(), CSharpType(type));
         }
 
+        if (!PureValue.CanRunTogether(leftValue, rightValue))
+        {
+            return new ExpressionResult(type, Single());
+        }
+
         var carries = operation is TokenKind.Slash or TokenKind.Percent ? leftValue.Carries : null;
         return Verified(
             type,
             PureValue.Combine($"({leftValue.Code} {binary.OperatorToken.Text} {rightValue.Code})", leftValue, rightValue, checks: 1, isVerifiable: true, carries: carries),
             $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})",
-            () => $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})",
+            Single,
             location);
+    }
+
+    /// <summary>
+    /// Returns an operand that can run without a test. An operand that is not arithmetic, such as a call, stays in its place
+    /// and keeps its value in a variable. Returns null if it cannot, because a function value can change the variables.
+    /// </summary>
+    /// <param name="names">Which of the variables read by the statement belong to the operand.</param>
+    private PureValue? OperandOf(ref ExpressionResult operand, Range names)
+    {
+        if (PureOf(operand) is { } pure)
+        {
+            return pure;
+        }
+
+        if (_hasClosures || operand.Code.Contains("await ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        // The repetition does not compute the operand, so it does not need these variables.
+        for (var index = names.Start.Value; _namesUsed is not null && index < names.End.Value; index++)
+        {
+            _namesUsed[index] = null;
+        }
+
+        var kept = new KeptOperand(CSharpType(operand.Type), NextValueName());
+        var code = $"VelaElements.Keep({operand.Code}, out {kept.Type} {kept.Name})";
+        operand = new ExpressionResult(operand.Type, operand.Code) { CheckedCode = kept.Name };
+        return new PureValue(code) { Kept = [kept] };
     }
 
     private static ExpressionResult EmitWholeArithmetic(TokenKind operation, string symbol, string method, VelaType type, ExpressionResult left, ExpressionResult right, string location)
@@ -130,10 +170,10 @@ internal sealed partial class CSharpEmitter
         var full = FullRange(type);
         if (range is { } exact && exact.IsInside(full))
         {
-            var code = $"({left.Code} {symbol} {right.Code})";
-            return new ExpressionResult(type, code)
+            var plain = $"({left.Code} {symbol} {right.Code})";
+            return new ExpressionResult(type, plain)
             {
-                CheckedCode = left.IsChecked || right.IsChecked ? $"({left.CheckedCode} {symbol} {right.CheckedCode})" : code,
+                CheckedCode = left.IsChecked || right.IsChecked ? $"({left.CheckedCode} {symbol} {right.CheckedCode})" : plain,
                 Range = exact,
                 Pure = PureOf(left) is { } leftValue && PureOf(right) is { } rightValue
                     ? PureValue.Combine($"({leftValue.Code} {symbol} {rightValue.Code})", leftValue, rightValue)
@@ -144,7 +184,17 @@ internal sealed partial class CSharpEmitter
             };
         }
 
-        return new ExpressionResult(type, $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})")
+        // A sum of a number that is not negative overflows when it is smaller than the other number.
+        var isOrdered = RangeOf(right).Min >= 0;
+        var canSwap = operation == TokenKind.Plus && RangeOf(left).Min >= 0 && PureOf(left) is not null && PureOf(right) is not null;
+        var code = operation switch
+        {
+            TokenKind.Plus when isOrdered => $"VelaNumeric.Increase({left.Code}, {right.Code}, {location})",
+            TokenKind.Plus when canSwap => $"VelaNumeric.Increase({right.Code}, {left.Code}, {location})",
+            TokenKind.Minus when isOrdered => $"VelaNumeric.Decrease({left.Code}, {right.Code}, {location})",
+            _ => $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})"
+        };
+        return new ExpressionResult(type, code)
         {
             CheckedCode = $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})",
             Range = range?.Intersect(full),
@@ -248,6 +298,11 @@ internal sealed partial class CSharpEmitter
                     () => $"VelaMath.Abs({arguments[0].Code})",
                     location);
             case "min" or "max":
+                if (first.Kept.Count > 0 || values[1]!.Kept.Count > 0)
+                {
+                    return null;
+                }
+
                 // The smaller of infinity and a number is the number, which hides the failure of the other operand.
                 var left = first.IsVerifiable ? first.AsStep(NextValueName(), CSharpType(type)) : first;
                 var right = values[1]!.IsVerifiable ? values[1]!.AsStep(NextValueName(), CSharpType(type)) : values[1]!;
@@ -341,7 +396,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var place = $"{target.Code}.{EscapeIdentifier(field)}";
-        if (!isMutable || !IsReal(type))
+        if (!isMutable)
         {
             return result with { Pure = PureValue.From(place, target) };
         }
@@ -359,7 +414,9 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
     {
         var location = SourceLocationCode(source);
-        var result = new ExpressionResult(type, $"{receiver.Code}.Get({index.Code}, {location})");
+        var result = new ExpressionResult(type, receiver.Items is { } items
+            ? $"VelaElements.Get({items}, {index.Code}, {location})"
+            : $"{receiver.Code}.Get({index.Code}, {location})");
         if (!_optimize || !IsReal(type) || receiver.Pure is not { } collection || ElementIndex(index) is not { } place)
         {
             return result;
@@ -375,7 +432,7 @@ internal sealed partial class CSharpEmitter
         return result with
         {
             CheckedCode = checkedCode,
-            Pure = new PureValue($"VelaElements.Read({collection.Code}, {place})")
+            Pure = new PureValue($"VelaElements.Read({receiver.Items ?? collection.Code}, {place})")
             {
                 MayBeMissing = true,
                 Checks = 1,
@@ -384,6 +441,33 @@ internal sealed partial class CSharpEmitter
         };
     }
 
+    private static string ElementWrite(ExpressionResult receiver, string index, string value, string location) => receiver.Items is { } items
+        ? $"VelaElements.Set({items}, {index}, {value}, {location})"
+        : $"{receiver.Code}.Set({index}, {value}, {location})";
+
+    /// <summary>
+    /// Declares a variable with the elements of an array, which never change place. Reading an element then does not look
+    /// for them first, and .NET can move their checks out of a loop.
+    /// </summary>
+    private void DeclareItems(VariableSymbol variable)
+    {
+        if (PlainElement(variable.Type) is not { } element || (variable.Mutable && _hasClosures) || !Mentions(_body, variable.Name + "["))
+        {
+            return;
+        }
+
+        variable.Items = "__velaItems" + _valueIdentifier++.ToString(CultureInfo.InvariantCulture);
+        _writer.WriteLine($"{CSharpType(element)}[] {variable.Items} = {variable.CSharpCode}.Storage;");
+    }
+
+    /// <summary>Returns the type of the elements of an array that always have a value, or null for any other type.</summary>
+    private VelaType? PlainElement(VelaType type) =>
+        _optimize && type is { Name: "Array", TypeArguments: [var element] } && (element.IsNumeric || element.IsSameAs(VelaType.Bool)) ? element : null;
+
+    /// <summary>Returns the code of what a loop reads, which is the elements themselves when nothing has to test them.</summary>
+    private string LoopSource(ExpressionResult collection) =>
+        collection.Items ?? (PlainElement(collection.Type) is null ? collection.Code : $"({collection.Code}).Storage");
+
     /// <summary>Returns the index of an element that is about to change, which is known to exist if it was read before.</summary>
     private static string VerifiedIndex(ExpressionResult index) => PureOf(index)?.Code
         ?? (index is { IsReadBefore: true, Wide: { } wide } ? $"(int){wide.Code}" : index.Code);
@@ -391,11 +475,13 @@ internal sealed partial class CSharpEmitter
     /// <summary>Adds what the optimizer needs to know about the number of elements of a collection.</summary>
     private ExpressionResult CountRead(ExpressionResult receiver, VelaType type, string property)
     {
-        var result = new ExpressionResult(type, $"{receiver.Code}.{property}");
+        var result = new ExpressionResult(type, $"{receiver.Items ?? receiver.Code}.{property}");
         return !_optimize || !IsBuiltInCollection(receiver.Type) ? result : result with
         {
             Range = HasRange(type) ? ValueRange.Count : null,
-            Pure = receiver.Pure is { } collection ? PureValue.From($"{collection.Code}.{property}", collection) : null
+            Pure = receiver.Pure is not { } collection ? null
+                : receiver.Items is { } items ? new PureValue($"{items}.{property}")
+                : new PureValue($"{collection.Code}.{property}") { Reads = [.. collection.Reads, receiver.Type + "." + property] }
         };
     }
 
@@ -493,14 +579,16 @@ internal sealed partial class CSharpEmitter
     /// <summary>Opens a group, or continues the current one if no assignment that waits can change what the value reads.</summary>
     private ArithmeticGroup JoinGroup(PureValue value, SyntaxNode source)
     {
-        if (_group is { } current && (current.Tests.Count + value.Steps.Count >= MaximumGroupTests || value.Reads.Any(current.Stores.ContainsKey)))
+        if (_group is { } current && (value.Kept.Count > 0 || current.Tests.Count + value.Steps.Count >= MaximumGroupTests || value.Reads.Any(current.Stores.ContainsKey)))
         {
-            // The names of the values that waited still exist, so the code of this value stays correct.
+            // The names of the values that waited still exist, so the code of this value stays correct. A call cannot run
+            // before the failures and the assignments that come before it.
             FlushGroup();
         }
 
         var group = _group ??= new ArithmeticGroup(SourceLocationCode(source));
-        group.Names.UnionWith(_namesUsed ?? []);
+        group.Names.UnionWith(_namesUsed?.OfType<VariableSymbol>() ?? []);
+        group.Kept.AddRange(value.Kept);
         foreach (var step in value.Steps)
         {
             _writer.WriteLine($"{step.Type} {step.Name} = {step.Code};");
@@ -582,9 +670,9 @@ internal sealed partial class CSharpEmitter
         var name = "__velaReplay" + _valueIdentifier++.ToString(CultureInfo.InvariantCulture);
         var parameters = names.Where(static variable => IsCSharpName(variable.CSharpCode) && variable.CSharpCode != "this")
             .DistinctBy(static variable => variable.CSharpCode).ToArray();
-        _writer.WriteLine($"throw {name}({string.Join(", ", parameters.Select(static variable => variable.CSharpCode))});");
+        _writer.WriteLine($"throw {name}({string.Join(", ", parameters.Select(static variable => variable.CSharpCode).Concat(group.Kept.Select(static kept => kept.Name)))});");
         _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
-        _writer.WriteLine($"Exception {name}({string.Join(", ", parameters.Select(static variable => $"{ReplayType(variable)} {variable.CSharpCode}"))})");
+        _writer.WriteLine($"Exception {name}({string.Join(", ", parameters.Select(static variable => $"{ReplayType(variable)} {variable.CSharpCode}").Concat(group.Kept.Select(static kept => $"{kept.Type} {kept.Name}")))})");
         _writer.WriteLine("{");
         _writer.Indent();
         foreach (var (type, code) in group.Checked)

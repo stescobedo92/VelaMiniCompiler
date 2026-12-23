@@ -81,6 +81,26 @@ internal sealed class RandomProgram(int seed)
                 }
             }
 
+            fn touch(p: Box, d: Array<Double>, amount: Double) -> Double {
+                p.x = p.x * 0.5 + amount;
+                d[1] = d[1] - 1.0;
+                p.k = (p.k + 1) % 5;
+                return p.y + amount;
+            }
+
+            fn next(p: Box) -> Int {
+                p.k += 1;
+                return p.k;
+            }
+
+            fn half(value: Double) -> Double {
+                return value * 0.5 + 1.0;
+            }
+
+            fn cell(a: Int, b: Int) -> Double {
+                return 1.0 / Double((a + b) * (a + b + 1) / 2 + a + 1);
+            }
+
             fn show_large(large: Large) -> Void {
                 for index in 0..40 {
                     print($"  {index}: {large.w[index]} {large.z[index]} {large.h[index]} {large.m[0][index]} {large.m[1][index]} {large.m[2][index]}");
@@ -118,6 +138,7 @@ internal sealed class RandomProgram(int seed)
         ]);
         Line($"fn f{index}(i: Int, j: Int, l: Long, x: Double, y: Double, f: Float, d: Array<Double>, v: List<Double>, q: List<Int>, g: Array<Float>, p: Box, r: Box, large: Large) -> Double {{");
         _indentation++;
+        Line("var e = d;");
         if (IsVectorFunction(index))
         {
             Line("let w = large.w;");
@@ -257,6 +278,12 @@ internal sealed class RandomProgram(int seed)
 
     private void WriteStatement(int depth)
     {
+        if (_random.Next(12) == 0)
+        {
+            Line($"e = {Pick(["d", "large.w", "large.m[i & 1]", "Array<Double>(3)"])};");
+            return;
+        }
+
         switch (_random.Next(depth < 3 ? 22 : 14))
         {
             case < 4:
@@ -272,7 +299,7 @@ internal sealed class RandomProgram(int seed)
                 Assign($"{Pick(["p", "r"])}.k", "Int");
                 break;
             case 12:
-                Assign($"{Pick(["d", "v"])}[{Index()}]", "Double");
+                Assign($"{Pick(["d", "v", "e"])}[{Index()}]", "Double");
                 break;
             case 13:
                 Assign(_random.Next(2) == 0 ? $"q[{Index()}]" : $"g[{Index()}]", null);
@@ -345,6 +372,15 @@ internal sealed class RandomProgram(int seed)
     private void WriteLoop(int depth)
     {
         var name = $"n{_identifier++}";
+        if (_random.Next(5) == 0)
+        {
+            // The body can assign another array to the variable, and the loop goes on with the first one.
+            var (collection, type) = _random.Next(4) switch { 0 => ("v", "Double"), 1 => ("g", "Float"), 2 => ("q", "Int"), _ => (Pick(["d", "e"]), "Double") };
+            Line($"for {name} in {collection} {{");
+            WriteLoopBody(name, type, depth);
+            return;
+        }
+
         var start = _random.Next(3) == 0 ? $"n{_identifier++}" : null;
         if (start is not null)
         {
@@ -364,10 +400,15 @@ internal sealed class RandomProgram(int seed)
             _ => "0..3"
         };
         Line($"for {name} in {range} {{");
+        WriteLoopBody(name, "Int", depth);
+    }
+
+    private void WriteLoopBody(string name, string type, int depth)
+    {
         _indentation++;
         _loops++;
         var visible = _names.Count;
-        _names.Add((name, "Int", false));
+        _names.Add((name, type, false));
         WriteStatements(1 + _random.Next(4), depth + 1);
         if (_random.Next(5) == 0)
         {
@@ -476,16 +517,32 @@ internal sealed class RandomProgram(int seed)
             return candidates[_random.Next(candidates.Length)];
         }
 
+        if (_random.Next(6) == 0 && Call(type) is { } call)
+        {
+            return call;
+        }
+
         return (type, _random.Next(3)) switch
         {
             ("Double", 0) => $"{Pick(["p", "r"])}.{Pick(["x", "y"])}",
-            ("Double", 1) => $"{Pick(["d", "v"])}[{SimpleIndex()}]",
+            ("Double", 1) => $"{Pick(["d", "v", "e"])}[{SimpleIndex()}]",
             ("Float", 0) => $"g[{SimpleIndex()}]",
-            ("Int", 0) => Pick(["p.k", "r.k", "d.length", "Int(v.count)", "q[1]"]),
+            ("Int", 0) => Pick(["p.k", "r.k", "d.length", "e.length", "Int(v.count)", "q[1]"]),
             ("Int", 1) => $"q[{SimpleIndex()}]",
             _ => Literal(type)
         };
     }
+
+    /// <summary>Calls a function that can fail, and that can change what the rest of the expression reads.</summary>
+    private string? Call(string type) => (type, _random.Next(4)) switch
+    {
+        ("Double", 0) => $"touch({Pick(["p", "r"])}, {Pick(["d", "e"])}, {Pick(["x", "y", "0.5", "r.x", "d[1]"])})",
+        ("Double", 1) => $"half({Pick(["x", "y", "p.x", "r.y", "d[0]", "1.0e308"])})",
+        ("Double", 2) => $"cell({SimpleIndex()}, {Pick(["0", "1", "i", "j", "p.k", "next(r)"])})",
+        ("Double", _) => $"Double(next({Pick(["p", "r"])}))",
+        ("Int", < 2) => $"next({Pick(["p", "r"])})",
+        _ => null
+    };
 
     private string SimpleIndex()
     {

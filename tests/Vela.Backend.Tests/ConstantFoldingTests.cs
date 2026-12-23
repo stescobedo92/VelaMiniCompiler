@@ -23,7 +23,7 @@ public sealed class ConstantFoldingTests
     }
 
     [Theory]
-    [InlineData("let value: Int = 2147483647 + 1;", "VelaNumeric.Add(2147483647, 1,")]
+    [InlineData("let value: Int = 2147483647 + 1;", "VelaNumeric.Increase(2147483647, 1,")]
     [InlineData("let value: Int = 1 / 0;", "VelaNumeric.Divide(1, 0,")]
     [InlineData("let value: Int = -2147483648 / -1;", "VelaNumeric.Divide((-2147483648), (-1),")]
     public void FailingOrInexactConstantsKeepTheirRuntimeCheck(string statement, string expectedCall)

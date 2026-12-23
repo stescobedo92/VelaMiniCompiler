@@ -950,7 +950,8 @@ internal sealed partial class CSharpEmitter
             return !_optimize || variable.Kind == BindingKind.Synthetic ? read : read with
             {
                 Range = HasRange(variable.Type) ? RangeOf(variable, scope) : null,
-                Pure = VariableRead(variable)
+                Pure = VariableRead(variable),
+                Items = variable.Items
             };
         }
 
@@ -1326,7 +1327,9 @@ internal sealed partial class CSharpEmitter
     {
         var binary = (BinaryExpressionSyntax)instruction.Source;
         var operation = binary.OperatorToken.Kind;
+        var firstName = _namesUsed?.Count ?? 0;
         var left = EmitExpression(instruction.Inputs[0], scope);
+        var middleName = _namesUsed?.Count ?? 0;
         var rightScope = scope;
         if (_optimize && operation is TokenKind.AmpersandAmpersand or TokenKind.PipePipe)
         {
@@ -1422,7 +1425,8 @@ internal sealed partial class CSharpEmitter
                 _diagnostics.ReportWarning("VELW004", binary.Span, $"This constant expression always {reason} at run time.", "Use a Long literal (for example 2147483648L) or fix the operands.");
             }
 
-            return EmitArithmetic(binary, type, ConvertNumeric(type, left, binary.Left), ConvertNumeric(type, right, binary.Right));
+            return EmitArithmetic(binary, type, ConvertNumeric(type, left, binary.Left), ConvertNumeric(type, right, binary.Right),
+                firstName..middleName, middleName..(_namesUsed?.Count ?? 0));
         }
 
         Report("VEL3002", binary.Span, $"Operator '{binary.OperatorToken.Text}' cannot be applied to {left.Type} and {right.Type}.");
@@ -1569,7 +1573,9 @@ internal sealed partial class CSharpEmitter
         var stored = Coerce(variable.Type, value, assignment.Value);
         return new ExpressionResult(variable.Type, null!)
         {
-            Build = () => $"{variable.CSharpCode} = {stored.Code}",
+            Build = () => variable.Items is { } items
+                ? $"VelaElements.Assign(out {variable.CSharpCode}, out {items}, {stored.Code})"
+                : $"{variable.CSharpCode} = {stored.Code}",
             Store = new PendingStore(stored)
             {
                 Local = variable,
@@ -1637,12 +1643,12 @@ internal sealed partial class CSharpEmitter
                 var location = SourceLocationCode(index);
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
-                    Build = () => $"{receiver.Code}.Set({indexValue.Code}, {element.Code}, {location})",
+                    Build = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
                     Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } place ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
                         Place = $"{target.Code}[{place}]",
-                        Assign = name => $"{receiver.Code}.Set({VerifiedIndex(indexValue)}, {name}, {location})",
+                        Assign = name => ElementWrite(receiver, VerifiedIndex(indexValue), name, location),
                         Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
                     }
                 };
@@ -3225,6 +3231,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the parts of an assignment that can wait for a test.</summary>
         public PendingStore? Store { get; init; }
+
+        /// <summary>Gets the C# variable that has the elements, when the value is an array.</summary>
+        public string? Items { get; init; }
     }
 
     private sealed record CoreParameter(string Name, VelaType Type, string? DefaultCode = null);
@@ -3248,6 +3257,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>The values of an immutable Int or Long.</summary>
         public ValueRange? Range { get; set; }
+
+        /// <summary>The C# variable that has the elements of an array.</summary>
+        public string? Items { get; set; }
 
         /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
         public ExpressionResult? Value { get; init; }

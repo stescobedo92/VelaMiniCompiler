@@ -33,7 +33,6 @@ public static class Contract
     /// <param name="location">The Vela source location of the assertion.</param>
     [DoesNotReturn]
     [StackTraceHidden]
-    [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Fail(string message, string location) => throw new VelaAssertionException(message, location);
 
     /// <summary>Checks the capacity that a program gives to a collection.</summary>

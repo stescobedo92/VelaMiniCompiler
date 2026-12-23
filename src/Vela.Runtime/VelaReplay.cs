@@ -15,6 +15,57 @@ public static class VelaElements
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Exact(long index) => (int)index == index ? index : 1L << 40;
 
+    /// <summary>Keeps the value of an operand, for the repetition that reports a failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Keep<T>(T value, out T kept) => kept = value;
+
+    /// <summary>Gets an element of an array whose elements are in a variable.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Get<T>(T[] items, int index, string location)
+        where T : struct
+    {
+        if ((uint)index >= (uint)items.Length)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, items.Length, location);
+        }
+
+        return items[index];
+    }
+
+    /// <summary>Sets an element of an array whose elements are in a variable.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Set<T>(T[] items, int index, T value, string location)
+        where T : struct
+    {
+        if ((uint)index >= (uint)items.Length)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, items.Length, location);
+        }
+
+        items[index] = value;
+    }
+
+    /// <summary>Changes the array of a variable together with the variable that has its elements.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static VelaArray<T> Assign<T>(out VelaArray<T> variable, out T[] items, VelaArray<T> value)
+        where T : struct
+    {
+        items = value.Storage;
+        return variable = value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Read(double[] items, int index) => (uint)index < (uint)items.Length ? items[index] : double.NaN;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Read(double[] items, long index) => (ulong)index < (ulong)items.Length ? items[(int)index] : double.NaN;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Read(float[] items, int index) => (uint)index < (uint)items.Length ? items[index] : float.NaN;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Read(float[] items, long index) => (ulong)index < (ulong)items.Length ? items[(int)index] : float.NaN;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Read(VelaArray<double> array, int index)
     {

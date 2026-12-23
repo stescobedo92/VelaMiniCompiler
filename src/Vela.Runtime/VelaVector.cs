@@ -296,7 +296,7 @@ public sealed class VelaVector<T> : ICollection<T>
         {
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
         private static void ThrowChanged() => throw new InvalidOperationException("The list changed while a loop was reading it.");
     }
 }

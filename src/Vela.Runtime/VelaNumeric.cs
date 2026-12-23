@@ -42,7 +42,7 @@ public static class VelaNumeric
     public static int Multiply(int left, int right, string location)
     {
         var result = (long)left * right;
-        if (result is < int.MinValue or > int.MaxValue)
+        if (result != (int)result)
         {
             ThrowOverflow("Int multiplication", location);
         }
@@ -371,23 +371,26 @@ public static class VelaNumeric
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Divide(float left, float right, string location)
     {
-        if (right == 0f)
+        // Dividing by zero is never finite, so one test finds both failures.
+        var result = left / right;
+        if (!IsFinite(result))
         {
-            ThrowDivideByZero("Float division", location);
+            ThrowDivision("Float division", right, location);
         }
 
-        return Finite(left / right, "Float division", location);
+        return result;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Remainder(float left, float right, string location)
     {
-        if (right == 0f)
+        var result = left % right;
+        if (!IsFinite(result))
         {
-            ThrowDivideByZero("Float remainder", location);
+            ThrowDivision("Float remainder", right, location);
         }
 
-        return Finite(left % right, "Float remainder", location);
+        return result;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -405,23 +408,26 @@ public static class VelaNumeric
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Divide(double left, double right, string location)
     {
-        if (right == 0d)
+        // Dividing by zero is never finite, so one test finds both failures.
+        var result = left / right;
+        if (!IsFinite(result))
         {
-            ThrowDivideByZero("Double division", location);
+            ThrowDivision("Double division", right, location);
         }
 
-        return Finite(left / right, "Double division", location);
+        return result;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Remainder(double left, double right, string location)
     {
-        if (right == 0d)
+        var result = left % right;
+        if (!IsFinite(result))
         {
-            ThrowDivideByZero("Double remainder", location);
+            ThrowDivision("Double remainder", right, location);
         }
 
-        return Finite(left % right, "Double remainder", location);
+        return result;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -770,6 +776,58 @@ public static class VelaNumeric
         }
     }
 
+    /// <summary>Adds a number that the compiler knows is not negative, which needs a shorter test.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Increase(int left, int right, string location)
+    {
+        var result = unchecked(left + right);
+        if (result < left)
+        {
+            ThrowOverflow("Int addition", location);
+        }
+
+        return result;
+    }
+
+    /// <summary>Subtracts a number that the compiler knows is not negative.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Decrease(int left, int right, string location)
+    {
+        var result = unchecked(left - right);
+        if (result > left)
+        {
+            ThrowOverflow("Int subtraction", location);
+        }
+
+        return result;
+    }
+
+    /// <summary>Adds a number that the compiler knows is not negative, which needs a shorter test.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Increase(long left, long right, string location)
+    {
+        var result = unchecked(left + right);
+        if (result < left)
+        {
+            ThrowOverflow("Long addition", location);
+        }
+
+        return result;
+    }
+
+    /// <summary>Subtracts a number that the compiler knows is not negative.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Decrease(long left, long right, string location)
+    {
+        var result = unchecked(left - right);
+        if (result > left)
+        {
+            ThrowOverflow("Long subtraction", location);
+        }
+
+        return result;
+    }
+
     /// <summary>Tells whether a value is neither infinite nor NaN, without moving it to an integer register.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsFinite(double value) => Math.Abs(value) <= double.MaxValue;
@@ -801,12 +859,15 @@ public static class VelaNumeric
     }
 
     [DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowOverflow(string operation, string location) =>
         throw new VelaOverflowException(operation, location);
 
     [DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowDivision(string operation, double divisor, string location) => throw (divisor == 0d
+        ? new VelaArithmeticException(operation + " by zero", location)
+        : new VelaOverflowException(operation, location));
+
+    [DoesNotReturn]
     private static void ThrowDivideByZero(string operation, string location) =>
         throw new VelaArithmeticException(operation + " by zero", location);
 }
