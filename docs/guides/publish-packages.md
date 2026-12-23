@@ -62,7 +62,8 @@ is useful in CI. The commands below assume a default.
 
 Create an account on the registry's web site, then an API key on your account
 page. Give the key only the scopes it needs, a name pattern such as
-`examples.*`, and an expiry date. The site shows it once.
+`examples.*`, and an expiry date. The site shows it once. If you signed in more
+than ten minutes ago, it asks for your password again.
 
 ```sh
 vela test examples/packages/receipt-text
@@ -73,11 +74,21 @@ vela package push examples/packages/receipt-text/artifacts/examples.receipt.1.0.
 
 `pack` checks the archive with the rules of the registry, so a missing icon or a
 wrong license is reported before the upload. `login` asks for the key without
-showing it. In CI, set `VELA_API_KEY` instead of running `login`.
+showing it, or reads it from standard input. In CI, set `VELA_API_KEY` instead of
+running `login`. Do not write a key in a command: other users of the computer can
+read the arguments of a program, and the shell keeps them in its history.
 
 The first push of a name makes you its owner. You can invite other owners on the
-package page. A version never changes once it is published: to correct a mistake,
+package page, where you also see the invitations that nobody has answered and can
+withdraw them. A version never changes once it is published: to correct a mistake,
 publish a new version and unlist or deprecate the wrong one.
+
+A registry limits how much one account publishes in a day and keeps in total. The
+error says which limit you reached and when it starts again. The operator can give
+your account other [limits](/registry-security#quotas).
+
+If your password leaks, change it on your account page. This also deletes your API
+keys, unless you clear the checkbox.
 
 ::: tip Dependencies of a library
 A published package can only depend on packages of the same registry. Replace
@@ -145,6 +156,16 @@ vela build
 when the author has unlisted one of them. Building never downloads anything: it
 uses the restored copies.
 
+`vela.lock` also has the SHA-256 of each archive. A published version never
+changes, so `restore`, `update` and `build` stop when the registry or the cache has
+another archive for a locked version, even with a valid signature. Ask the owner of
+the package or the operator of the registry what happened. To accept the new
+archive, delete the entry of that package from `vela.lock` and run
+`vela package restore`.
+
+A lock written by an earlier version of Vela has no hashes. It stays valid, and the
+next `restore` or `build` adds them. Commit the file again.
+
 ```sh
 vela package outdated
 vela package update
@@ -165,9 +186,13 @@ application with a version that both accept.
 ```sh
 export VELA_REGISTRY_SOURCE=https://packages.example/v3/index.json
 vela package trust --fingerprint "$REGISTRY_FINGERPRINT"
-vela package restore
+vela package restore --locked
 vela build
 ```
+
+`--locked` fails instead of changing `vela.lock`: when the file is missing, when it
+does not match `vela.toml`, and when an archive has no hash. Without the option,
+`restore` corrects the file, and in CI nobody would see that it was not committed.
 
 `VELA_HOME` moves the cache, the trust records, the default registry and the
 stored credentials to another directory. Cache its `cache` directory to avoid

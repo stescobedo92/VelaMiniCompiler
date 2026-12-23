@@ -30,6 +30,9 @@ El nombre de una función es un valor con tipo. Las funciones pueden devolver tu
 - `vela package trust` fija un registro por la huella de su raíz, `vela package source` establece tu registro predeterminado y `vela package restore` restaura un proyecto completo con las versiones de `vela.lock`.
 - `add` y `restore` incluyen las dependencias de los paquetes, eligen una versión de cada uno y explican los conflictos. Si `add` o `update` fallan, `vela.toml` no cambia.
 - `pack` incluye el readme, el icono y los datos de la galería y comprueba el archivo con las reglas del registro.
+- `vela.lock` anota el SHA-256 de cada archivo del registro, y las restauraciones y compilaciones rechazan otro distinto para una versión bloqueada. Los bloqueos anteriores siguen siendo válidos. `vela package restore --locked` falla en lugar de modificar el bloqueo, que es lo que conviene [en CI](/es/guides/publish-packages#ci).
+- El servidor tiene [límites por cuenta](/es/registry-security#quotas) y para todo el registro, y comandos para [quitar un paquete malicioso](/es/registry-security#removal) o cerrar una cuenta. Publicar en un registro grande ya no retrasa las demás escrituras.
+- Cambiar o restablecer una contraseña borra las claves de API de la cuenta. Las contraseñas incorrectas se cuentan por cuenta y red. Al quitar a un propietario se retiran las invitaciones que envió. Una cuenta no puede ocupar todos los puestos de carga y se rechazan los archivos con un directorio ZIP ambiguo.
 
 Al actualizar, ten en cuenta que ya no hay un registro predeterminado. Usa `--source`, `VELA_REGISTRY_SOURCE` o `vela package source`. El servidor tiene otra configuración y otras rutas, y `vela-registry import` publica los archivos existentes. Los nombres publicados usan minúsculas. Necesitar dos versiones incompatibles de un paquete es ahora un error.
 

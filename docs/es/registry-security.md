@@ -32,12 +32,27 @@ Los ajustes son variables de entorno. Las tres primeras son obligatorias y el se
 | `Registry__MaxExpandedBytes` | 256 MiB | Tamaño de su contenido |
 | `Registry__MaxArchiveEntries` | 10 000 | Archivos dentro del paquete |
 | `Registry__MaxConcurrentUploads` | 4 | Cargas simultáneas, hasta 64 |
+| `Registry__MaxUploadsPerClient` | 2 | De ellas, cuántas admite cada cuenta y cada dirección |
+| `Registry__MinUploadBytesPerSecond` | 8192 | Una solicitud más lenta se cierra, tras 5 segundos de gracia |
+| `Registry__UploadTimeoutSeconds` | 600 | Cuánto puede durar una carga. Deja un poco más a tu proxy |
+| `Registry__MaxVersionsPerDay` | 200 | Versiones que una cuenta puede publicar al día |
+| `Registry__MaxNewPackagesPerDay` | 50 | Nombres nuevos que una cuenta puede publicar al día |
+| `Registry__MaxBytesPerDay` | 256 MiB | Tamaño de lo que una cuenta puede publicar al día |
+| `Registry__MaxAccountBytes` | 1 GiB | Tamaño de todo lo que publicó una cuenta |
+| `Registry__MaxTotalBytes` | 20 GiB | Tamaño de todos los paquetes. Elige menos de la mitad de tu disco si también guarda las copias |
+| `Registry__MaxSignedListBytes` | 16 MiB | Tamaño de la lista firmada, hasta 30 MiB. Los clientes rechazan una de más de 32 MiB |
 | `Registry__ReadRequestsPerMinute` | 1200 | Lecturas por dirección o usuario |
 | `Registry__WriteRequestsPerMinute` | 60 | Escrituras por dirección o usuario |
 | `Registry__AuthRequestsPerMinute` | 10 | Inicios de sesión, altas y solicitudes parecidas |
 | `Registry__TargetsLifetimeDays` | 14 | Validez de una firma. El servidor la renueva a la mitad de este plazo |
 
-Incluye solo tu propio proxy en `TrustedProxies`. Cualquiera dentro de ese intervalo puede elegir la dirección que cuentan los límites.
+Los tamaños se indican en bytes. Incluye solo tu propio proxy en `TrustedProxies`. Cualquiera dentro de ese intervalo puede elegir la dirección que cuentan los límites.
+
+### Límites de una cuenta {#quotas}
+
+Los límites se comprueban en la transacción que publica, por lo que varias cargas simultáneas no pueden superarlos. Los días empiezan a las 00:00 UTC. `vela-registry set-limits` muestra los límites de una cuenta y permite darle otros.
+
+Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` protegen el disco y a los clientes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
 
 ## Configurar la publicación {#configure-publication}
 
@@ -63,30 +78,52 @@ El archivo se escribe en un directorio privado mientras se cuenta su tamaño y s
 - El icono debe ser una imagen PNG real y el archivo readme se sirve como texto.
 - Las dependencias deben proceder del mismo registro.
 
-La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles en una sola transacción. Cuando dos personas publican la misma versión, una recibe 409. Nadie puede reemplazar ni borrar una versión publicada, ni siquiera su propietario.
+La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles en una sola transacción. Cuando dos personas publican la misma versión, una recibe 409. Nadie puede reemplazar ni borrar una versión publicada, ni siquiera su propietario. Solo quien administra el servidor puede [quitarla](#removal).
 
 | Estado | Significado |
 | --- | --- |
 | 201 | Publicada y firmada |
 | 400 | El archivo o su manifiesto no son válidos. `detail` explica el motivo |
 | 401 | Falta la clave o la sesión, o es desconocida o ha caducado |
-| 403 | El paquete no es tuyo, el prefijo está reservado o la clave no tiene ese permiso |
-| 409 | La versión existe |
+| 403 | El paquete no es tuyo, el prefijo está reservado o la clave no tiene ese permiso. Con `storage_quota_exceeded`, a la cuenta no le queda espacio |
+| 408 | La carga tardó demasiado |
+| 409 | La versión existe o la quitó la administración |
 | 413 | El archivo es demasiado grande |
-| 429 | Demasiadas solicitudes o todos los puestos de carga ocupados |
+| 429 | Demasiadas solicitudes o todos los puestos de carga ocupados. Con `daily_quota_exceeded`, la cuenta ya publicó bastante hoy. `Retry-After` indica cuándo repetir |
+| 507 | `registry_full`. El registro no admite más paquetes |
 
 ## Cuentas y secretos {#accounts}
 
-- Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas o códigos incorrectos en 15 minutos, la cuenta no admite inicios de sesión durante el resto de ese plazo.
+- Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas incorrectas en 15 minutos, el nombre escrito queda bloqueado para la red que las envió, y tras cien, para todas. Así, quien es dueño de la cuenta puede entrar desde otro lugar mientras alguien prueba contraseñas. El nombre de usuario y el correo se cuentan por separado, para que las respuestas no revelen que pertenecen a la misma cuenta.
+- Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
 - La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.
 - Las sesiones duran 14 días en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
+- Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
+- Una invitación para ser propietario se retira cuando deja de serlo quien la envió. Los propietarios pueden ver y retirar las pendientes.
 
-Hay tres puntos que requieren tu atención.
+Hay dos puntos que requieren tu atención.
 
 - Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
 - El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
-- Ningún comando borra un paquete malicioso. La administración puede ocultarlo para que los proyectos nuevos no lo elijan, pero quienes lo tengan bloqueado aún pueden descargarlo.
+
+## Quitar un paquete malicioso {#removal}
+
+Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la tienen bloqueada aún pueden descargarla. Quien administra el servidor la quita con estos comandos, también mientras está en marcha.
+
+| Comando | Quita |
+| --- | --- |
+| `remove-version NAME VERSION` | Una versión |
+| `remove-package NAME` | Todas las versiones, y bloquea el nombre |
+| `disable-account HANDLE` | Todas las versiones que publicó la cuenta, sus sesiones y sus claves de API. La cuenta no puede iniciar sesión |
+
+Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error.
+
+El servidor no puede resolver tres cosas.
+
+- Un proyecto que restauró la versión conserva su copia en la caché.
+- Las copias de seguridad anteriores todavía contienen la versión. Ejecuta el comando otra vez después de restaurar una.
+- `disable-account` deja los paquetes en los que también publicaron otras personas. Si nadie más es propietario de uno, `import --owner` le asigna uno.
 
 ## Metadatos firmados {#signed-metadata}
 
@@ -96,6 +133,8 @@ La fuente sirve estos archivos en `/v3/tuf`.
 - `targets.json`, la lista firmada de todos los archivos con su tamaño y su resumen, además de las versiones ocultas.
 
 El servidor vuelve a firmar `targets.json` al arrancar, a la mitad de su validez y con cada publicación, siempre con una versión mayor. Los clientes rechazan una lista caducada o más antigua que la que ya vieron, por lo que una copia que alguien siga sirviendo deja de funcionar.
+
+`vela.lock` anota el SHA-256 de cada archivo. Una restauración rechaza otro archivo para una versión bloqueada aunque la firma sea válida, así que un servidor comprometido no puede cambiar lo que usa un proyecto existente. Un proyecto que aún no bloqueó la versión solo cuenta con la firma.
 
 La raíz caduca un año después de `init-trust` o `renew-trust`. Si se pasa esa fecha, las restauraciones fallan para todos hasta que la renueves.
 

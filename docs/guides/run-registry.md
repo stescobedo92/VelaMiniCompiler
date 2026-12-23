@@ -97,6 +97,10 @@ packages.example {
 }
 ```
 
+An upload may take ten minutes. If you set a limit for the body in the proxy, such
+as `read_body` in the `servers` options of Caddy, make it longer than that. Limit
+the memory of the container too: 640 MB are enough for the default settings.
+
 Create the first administrator. The command reads the password from its input,
 so it does not stay in the shell history:
 
@@ -166,7 +170,12 @@ replaces the targets key: use it when the server may have been compromised.
 | Command | Use |
 | --- | --- |
 | `import DIR [--owner HANDLE]` | Publishes a folder of `.vpkg` and older `.vlpkg` files |
-| `reset-password HANDLE [--disable-two-factor]` | Sets a password read from the input and closes the sessions |
+| `reset-password HANDLE [--disable-two-factor]` | Sets a password read from the input, closes the sessions and deletes the API keys |
+| `set-limits HANDLE [--versions-per-day N] [--new-packages-per-day N] [--bytes-per-day N] [--total-bytes N] [--defaults]` | Shows the [limits of an account](/registry-security#quotas), or changes the ones you name |
+| `remove-version NAME VERSION [--reason TEXT] [--yes]` | [Removes](/registry-security#removal) one version. Without `--yes` it only says what it would do |
+| `remove-package NAME [--reason TEXT] [--yes]` | Removes a package and blocks its name |
+| `disable-account HANDLE [--reason TEXT] [--yes]` | Closes an account and removes what it published |
+| `audit` | Lists the removals and the changes of limits, with their reasons |
 | `healthcheck` | Exits with 0 when the server answers. The image uses it |
 
 ### Size and speed {#capacity}

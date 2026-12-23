@@ -24,6 +24,12 @@
 - `vela package trust` pins a registry by the fingerprint of its root, and `vela package source` sets your default registry. `vela package restore` in a project restores every dependency at the versions in `vela.lock`.
 - `vela package add` and `restore` include the dependencies of packages, select one version of each and explain conflicts. `add` and `update` leave `vela.toml` unchanged when they fail. `restore` and `outdated` honour prereleases and unlisted versions.
 - `vela package pack` includes the readme, the icon and gallery metadata, and checks the archive with the rules of the registry.
+- `vela.lock` records the SHA-256 of each registry archive. Restores and builds refuse another archive for a locked version, also when the registry signed it. Older locks stay valid and gain the hashes the next time they are written. `vela package restore --locked` fails instead of changing the lock.
+- Each account has limits for versions, new packages and bytes per day and for its total size, and the registry has limits for its total size and for the signed list. `vela-registry set-limits` changes those of one account.
+- `vela-registry remove-version`, `remove-package` and `disable-account` remove malicious packages. They show what they would do until you add `--yes`, and `audit` lists what was done. A removed version number cannot be published again.
+- Publishing signs the list of versions outside the database lock, so it no longer delays other writes when the registry is large.
+- `reset-password` and password changes delete the API keys of the account, and creating a key needs the password again ten minutes after signing in. Wrong passwords count per account and network, so somebody who guesses does not lock the owner out. Removing an owner withdraws the invitations that they sent.
+- One account or address can no longer hold every upload place, slow uploads are closed, and archives with an ambiguous ZIP directory are refused.
 - See [publish and consume packages](docs/guides/publish-packages.md) and [run your own registry](docs/guides/run-registry.md).
 
 **Upgrading**

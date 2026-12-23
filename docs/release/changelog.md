@@ -28,6 +28,9 @@ The name of a function is a typed value. Functions can return tuples, and a clas
 - `vela package trust` pins a registry by the fingerprint of its root, `vela package source` sets your default registry, and `vela package restore` restores a whole project at the versions in `vela.lock`.
 - `add` and `restore` include the dependencies of packages, select one version of each and explain conflicts. When `add` or `update` fail, `vela.toml` does not change.
 - `pack` includes the readme, the icon and the gallery data, and checks the archive with the rules of the registry.
+- `vela.lock` records the SHA-256 of each registry archive, and restores and builds refuse another one for a locked version. Older locks stay valid. `vela package restore --locked` fails instead of changing the lock, which is what you want [in CI](/guides/publish-packages#ci).
+- The server has [limits for each account](/registry-security#quotas) and for the whole registry, and commands to [remove a malicious package](/registry-security#removal) or close an account. Publishing in a large registry no longer delays other writes.
+- Changing or resetting a password deletes the API keys of the account. Wrong passwords count per account and network. Removing an owner withdraws the invitations that they sent. One account cannot hold every upload place, and archives with an ambiguous ZIP directory are refused.
 
 When you upgrade, note that there is no default registry any more. Use `--source`, `VELA_REGISTRY_SOURCE` or `vela package source`. The server has a new configuration and new routes, and `vela-registry import` publishes existing archives. Published names are lower case. Needing two incompatible versions of a package is now an error.
 

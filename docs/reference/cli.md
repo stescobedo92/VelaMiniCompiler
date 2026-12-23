@@ -56,9 +56,10 @@ vela clean
 vela new <console|api|library|gui|package> <name> [--output dir]
 vela watch [file|package] [--test]
 vela package pack [package-directory] [--version semver] [--output dir]
-vela package login [--source url] [--api-key key]
-vela package push <archive.vpkg> [--source url] [--api-key key]
+vela package login [--source url]
+vela package push <archive.vpkg> [--source url]
 vela package logout [--source url]
+vela package restore [package-directory] [--locked]
 vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
@@ -94,7 +95,8 @@ early and should use a matching host or a portable publish mode. See [the browse
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and
 `--trusted-root`/`--allow-unsigned` only by `package restore` (and never
-together); any other use is rejected while parsing the command line.
+together), and `--locked` only by `package restore` of a project; any other use is
+rejected while parsing the command line.
 
 ## Scaffolding and watch
 
@@ -207,10 +209,11 @@ the command with exit code 1.
   with a SHA-256 hash per file. The finished archive is checked with the rules
   of the registry. Fixed timestamps make repeated packs byte-identical.
 - **login** stores an API key for a registry source in
-  `~/.vela/credentials.json`. The key comes from `--api-key`, the
-  `VELA_API_KEY` environment variable, or a hidden interactive prompt. The file
-  is encrypted for the current user on Windows, and only the owner can read it
-  on Linux and macOS.
+  `~/.vela/credentials.json`. The key comes from the `VELA_API_KEY` environment
+  variable, standard input, or a hidden interactive prompt. The file is encrypted
+  for the current user on Windows, and only the owner can read it on Linux and
+  macOS. The older option `--api-key` still works, but other users of the computer
+  can read the arguments of a program.
 - **push** uploads a `.vpkg` archive. A source ending in `.json` is a service
   index whose `PackagePublish` resource, on the same origin, receives the
   upload. Any other URL is used directly. A registry without that resource is
@@ -234,12 +237,15 @@ without an argument the command prints it. A command uses `--source`, then
   records the exact versions in `vela.lock`. If a step fails, both files stay
   unchanged. `VELA_CACHE_DIR` overrides the cache root.
 - **restore**, in a project or with its directory, downloads everything in
-  `vela.lock`. Run it after cloning. With a package name it downloads only that
-  package, and `--version` takes a range.
+  `vela.lock`. Run it after cloning. It refuses an archive whose SHA-256 is not the
+  one in the lock. With `--locked` it fails instead of changing the lock, also when
+  the lock is missing or has no hash for an archive. With a package name it
+  downloads only that package, and `--version` takes a range.
 - **remove** deletes the declaration and rewrites the lock; the cache copy
   stays for other projects.
 - **update** moves every dependency to the newest version in its range. With a
-  name and `--version`, it moves one dependency to a new range.
+  name and `--version`, it moves one dependency to a new range. It also refuses
+  another archive for the locked version.
 - **outdated** compares the locked version, the newest one in the range and the
   newest published one.
 
