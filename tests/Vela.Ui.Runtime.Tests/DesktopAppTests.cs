@@ -218,7 +218,9 @@ public sealed class DesktopAppTests : IDisposable
     [Theory]
     [InlineData("https://ada:secret@example.com/a.png?key=1#b", "https://example.com/a.png")]
     [InlineData("data:image/png;base64,AAAA", "data:")]
-    [InlineData("images/a.png?key=1", "images/a.png")]
+    [InlineData("images/a.png?key=1 2", "images/a.png")]
+    [InlineData("https://ada:sec?ret@example.com:bad/a.png", "https:")]
+    [InlineData("//ada:secret@example.com/a.png", "//")]
     public void TheLogDoesNotShowTheKeysOfAnAddress(string address, string expected) =>
         Assert.Equal(expected, DesktopScreen.AddressForLog(address));
 

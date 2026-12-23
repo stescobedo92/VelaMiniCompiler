@@ -421,17 +421,29 @@ internal sealed class DesktopScreen
         }
         catch (Exception exception)
         {
-            var name = AddressForLog(address);
-            AppHost.Current.Report($"The image '{name}' was not shown: {exception.Message.Replace(address, name, StringComparison.Ordinal)}");
+            // The message of the system can repeat the address, so only the ones of this class are shown.
+            var reason = exception switch
+            {
+                InvalidDataException => exception.Message,
+                HttpRequestException { StatusCode: { } status } => $"The server answered {(int)status}.",
+                _ => exception.GetType().Name
+            };
+            AppHost.Current.Report($"The image '{AddressForLog(address)}' was not shown: {reason}");
         }
     }
 
-    /// <summary>Returns an address without its query, fragment and user, which can carry a key. A <c>data:</c> address is the image itself.</summary>
-    internal static string AddressForLog(string address) =>
-        address.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "data:"
-            : Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
-                ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)
-                : address.Split('?', '#')[0];
+    /// <summary>Returns an address without its user, query and fragment, which can carry a key. A <c>data:</c> address is the image itself.</summary>
+    internal static string AddressForLog(string address)
+    {
+        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
+        {
+            return uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+        }
+
+        // Only the name of a file is left. Any other address stays out, because its parts are not known.
+        var scheme = address.IndexOf(':', StringComparison.Ordinal);
+        return address.StartsWith("//", StringComparison.Ordinal) ? "//" : scheme >= 0 ? address[..(scheme + 1)] : address.Split('?', '#')[0];
+    }
 
     private async Task<Bitmap?> LoadImageAsync(string address)
     {

@@ -642,7 +642,10 @@ public final class VelaActivity extends Activity {
             options.inDensity = 160;
             options.inTargetDensity = 160;
             Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
-            if (bitmap == null) throw new IOException("Its format is not supported.");
+            if (bitmap == null) {
+                Log.w(TAG, "The image '" + withoutData(address) + "' was not shown: its format is not supported.");
+                return;
+            }
             int width = Math.round(bitmap.getWidth() * (float) options.inSampleSize * density);
             MAIN.post(() -> {
                 if (!part.address.equals(address)) return;
@@ -652,20 +655,17 @@ public final class VelaActivity extends Activity {
                 part.label.setVisibility(View.GONE);
             });
         } catch (IOException | RuntimeException error) {
-            String name = withoutData(address);
-            Log.w(TAG, "The image '" + name + "' was not shown: " + withoutKeys(String.valueOf(error.getMessage()).replace(address, name)));
+            // The message of the system can repeat the address, or the one that a server redirected to.
+            Log.w(TAG, "The image '" + withoutData(address) + "' was not shown: " + error.getClass().getSimpleName());
         }
     }
 
-    /** An address for the log. The schemes other than HTTP contain an image, a person or a number. */
+    /** An address for the log. Its user and its query can carry a key, and the schemes other than HTTP contain an image, a person or a number. */
     private static String withoutData(String address) {
-        int end = address.indexOf(':') + 1;
-        return end > 0 && !address.regionMatches(true, 0, "http", 0, 4) ? address.substring(0, end) : withoutKeys(address);
-    }
-
-    /** Removes the query, the fragment and the user of each address. A message can have others, because a server can redirect. */
-    private static String withoutKeys(String text) {
-        return text.replaceAll("[?#]\\S*", "").replaceAll("//[^/\\s]*@", "//");
+        Uri uri = Uri.parse(address);
+        String scheme = uri.getScheme();
+        if (scheme == null) return String.valueOf(uri.getEncodedPath());
+        return scheme.regionMatches(true, 0, "http", 0, 4) ? scheme + "://" + uri.getHost() + uri.getEncodedPath() : scheme + ":";
     }
 
     private static byte[] read(InputStream input) throws IOException {
