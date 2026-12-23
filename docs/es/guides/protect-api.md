@@ -120,7 +120,7 @@ En el ejemplo, `vela run . --quiet -- rotate second` hace el primer paso. La sig
 
 El servidor vuelve a leer las claves cada minuto. También las lee cuando un token nombra una clave que no conoce, como máximo una vez cada diez segundos, así que varios servidores pueden compartir las claves. Una clave retirada puede funcionar un minuto más.
 
-Si las claves no se pueden leer o una línea no es válida, el servidor usa las anteriores durante una hora como máximo y escribe un aviso sin los secretos. Una clave que has quitado deja de funcionar igualmente, así que un texto vacío rechaza todos los tokens. Al iniciar, el mismo problema detiene el programa.
+Si las claves no se pueden leer o una línea no es válida, el servidor usa las anteriores durante una hora como máximo y escribe un aviso sin los secretos. Una clave que has quitado o cambiado deja de funcionar igualmente, así que un texto vacío rechaza todos los tokens. Al iniciar, el mismo problema detiene el programa.
 
 - Solo el usuario del servidor debería poder leer el archivo. No lo añadas al repositorio.
 - Sustituye el archivo en un solo paso, como hace el ejemplo. Un servidor que lea medio archivo podría tomar un secreto incompleto.

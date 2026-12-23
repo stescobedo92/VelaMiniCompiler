@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.IdentityModel.Tokens;
 
@@ -118,7 +119,7 @@ internal sealed class JwtKeys
 
     /// <summary>
     /// Chooses the previous keys that stay in use after a failed read, so a short failure does not sign out the users. A key
-    /// that somebody removed always stops working, also when another line of the text has a mistake.
+    /// that somebody removed or changed always stops working, also when another line of the text has a mistake.
     /// </summary>
     private void Keep(string? text, Exception exception)
     {
@@ -128,7 +129,7 @@ internal sealed class JwtKeys
         }
         else if (text is not null)
         {
-            _keys = Array.FindAll(_keys, key => Names(text, key.KeyId));
+            _keys = Array.FindAll(_keys, key => Contains(text, key));
         }
 
         if (_lastReport is { } last && _clock.GetElapsedTime(last) < Reminder)
@@ -140,12 +141,14 @@ internal sealed class JwtKeys
         _lastReport = _clock.GetTimestamp();
         _report($"The JWT keys were not read again. The server uses {_keys.Length} of the previous ones, for one hour at most: {(exception is KeyFormatException ? exception.Message : exception.GetType().Name)}");
 
-        static bool Names(string text, string id)
+        static bool Contains(string text, SymmetricSecurityKey key)
         {
             foreach (var line in text.AsSpan().EnumerateLines())
             {
                 var entry = line.Trim();
-                if (entry.Length > id.Length && entry[id.Length] == ':' && entry.StartsWith(id, StringComparison.Ordinal))
+                var end = entry.IndexOf(':');
+                if (end > 0 && entry[..end].SequenceEqual(key.KeyId)
+                    && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(entry[(end + 1)..].Trim().ToString()), key.Key))
                 {
                     return true;
                 }

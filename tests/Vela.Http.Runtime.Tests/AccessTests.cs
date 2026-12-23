@@ -133,7 +133,7 @@ public sealed class AccessTests
         Console.SetError(TextWriter.Synchronized(errors));
         try
         {
-            foreach (var broken in new Func<string>[] { () => throw new IOException("private path"), () => "k1:short-private" })
+            foreach (var broken in new Func<string>[] { () => throw new IOException("private path"), () => $"k1:{secret}\nk2:short-private" })
             {
                 read = broken;
                 clock.Advance(JwtKeys.Refresh);
@@ -169,6 +169,10 @@ public sealed class AccessTests
 
         // Somebody removes the first key and breaks another line.
         Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => second + "\nk3:short"));
+        Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
+
+        // Somebody keeps the name of the key and changes its secret.
+        Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => "k1:" + Secret() + "\nk3:short"));
         Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
         Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => ""));
         Assert.Throws<InvalidOperationException>(() => server.IssueToken("ada", Roles(), 5));
