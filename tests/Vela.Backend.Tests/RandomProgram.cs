@@ -652,6 +652,15 @@ internal sealed class RandomProgram(int seed)
             return $"{Condition(depth - 1)} {Pick(["&&", "||"])} {Condition(depth - 1)}";
         }
 
+        if (_random.Next(4) == 0)
+        {
+            // Values that are never negative, which a comparison can test after it.
+            string Square() => Pick(["x", "y", "p.x", "r.y", "d[0]"]) is var value ? $"{value} * {value}" : "";
+            var size = _random.Next(3) switch { 0 => Square(), 1 => $"({Square()} + {Square()})", _ => $"math.abs({Expression("Double", 1)})" };
+            var limit = Pick(["4.0", "1.0e308", "x", "p.y", "0.0", Expression("Double", 1)]);
+            return _random.Next(3) == 0 ? $"({limit} {Pick(["<", "<=", ">", ">="])} {size})" : $"({size} {Pick(["<", "<=", ">", ">="])} {limit})";
+        }
+
         var type = _random.Next(3) == 0 ? "Double" : RandomType();
         var comparison = $"{Expression(type, 1)} {Pick(["<", "<=", ">", ">=", "==", "!="])} {Expression(type, 1)}";
         return _random.Next(6) == 0 ? $"!({comparison})" : $"({comparison})";

@@ -141,7 +141,48 @@ internal sealed partial class CSharpEmitter
             PureValue.Combine($"({leftValue.Code} {binary.OperatorToken.Text} {rightValue.Code})", leftValue, rightValue, checks: 1, isVerifiable: true, carries: carries),
             $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})",
             Single,
-            location);
+            location) with
+        {
+            IsNotNegative = operation is TokenKind.Plus or TokenKind.Star or TokenKind.Slash && left.IsNotNegative && right.IsNotNegative
+                || (operation == TokenKind.Star && leftValue.Kept.Count == 0 && leftValue.Code == rightValue.Code)
+        };
+    }
+
+    /// <summary>
+    /// Compares a number that is never negative with another one before testing it. Infinity and NaN are not smaller than any
+    /// number, so a value that is smaller needs no test. Returns null when both have to be tested first.
+    /// </summary>
+    private ExpressionResult? EmitRealComparison(TokenKind operation, ExpressionResult left, ExpressionResult right, string location)
+    {
+        if (!_optimize || !IsReal(left.Type))
+        {
+            return null;
+        }
+
+        if (right.IsNotNegative && right.IsChecked)
+        {
+            (left, right) = (right, left);
+            operation = operation switch
+            {
+                TokenKind.Less => TokenKind.Greater,
+                TokenKind.LessOrEqual => TokenKind.GreaterOrEqual,
+                TokenKind.Greater => TokenKind.Less,
+                _ => TokenKind.LessOrEqual
+            };
+        }
+
+        if (!left.IsNotNegative
+            || PureOf(left) is not { Checks: > 0, Steps.Count: 0, Kept.Count: 0, MayBeMissing: false, IsVerifiable: true } value
+            || PureOf(right) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0, MayBeMissing: false })
+        {
+            return null;
+        }
+
+        var name = NextValueName();
+        var failure = $"throw VelaReplay.Failure({left.CheckedCode}, {location})";
+        return new ExpressionResult(VelaType.Bool, operation is TokenKind.Less or TokenKind.LessOrEqual
+            ? $"({value.Code} is var {name} && ({name} {(operation == TokenKind.Less ? "<" : "<=")} {right.Code} || (VelaNumeric.IsFinite({name}) ? false : {failure})))"
+            : $"({value.Code} is var {name} && !({name} {(operation == TokenKind.Greater ? "<=" : "<")} {right.Code}) && (VelaNumeric.IsFinite({name}) ? true : {failure}))");
     }
 
     /// <summary>
@@ -308,14 +349,20 @@ internal sealed partial class CSharpEmitter
                     PureValue.From($"global::System.Math.Sqrt({first.Code})", first, checks: 1, isVerifiable: true),
                     $"VelaReplay.Sqrt({arguments[0].CheckedCode}, {location})",
                     () => $"VelaMath.Sqrt({arguments[0].Code}, {location})",
-                    location);
+                    location) with
+                {
+                    IsNotNegative = true
+                };
             case "abs":
                 return Verified(
                     type,
                     PureValue.From($"global::System.Math.Abs({first.Code})", first, isVerifiable: first.IsVerifiable, mayBeMissing: first.MayBeMissing),
                     $"VelaMath.Abs({arguments[0].CheckedCode})",
                     () => $"VelaMath.Abs({arguments[0].Code})",
-                    location);
+                    location) with
+                {
+                    IsNotNegative = true
+                };
             case "round" or "round_even" or "floor" or "ceil" or "truncate":
                 // These functions keep infinity and NaN, so a later test still finds the failure of the operand.
                 var rounding = MathMethod(function);
@@ -382,7 +429,8 @@ internal sealed partial class CSharpEmitter
             {
                 CheckedCode = value.IsChecked ? $"(({type})({value.CheckedCode}))" : null!,
                 Range = HasRange(target) ? RangeOf(value) : null,
-                Pure = PureOf(value) is { } pure ? PureValue.From($"(({type})({pure.Code}))", pure) : null
+                Pure = PureOf(value) is { } pure ? PureValue.From($"(({type})({pure.Code}))", pure) : null,
+                IsNotNegative = IsReal(target) && RangeOf(value).Min >= 0
             };
         }
 

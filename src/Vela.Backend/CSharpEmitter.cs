@@ -863,10 +863,10 @@ internal sealed partial class CSharpEmitter
         var text = token.Text.Contains('_', StringComparison.Ordinal) ? token.Text.Replace("_", string.Empty, StringComparison.Ordinal) : token.Text;
         return text[^1] switch
         {
-            'f' or 'F' => new ExpressionResult(VelaType.Float, text, IsConstant: true),
+            'f' or 'F' => new ExpressionResult(VelaType.Float, text, IsConstant: true) { IsNotNegative = true },
             'm' or 'M' => new ExpressionResult(VelaType.Decimal, text, IsConstant: true),
-            'd' or 'D' => new ExpressionResult(VelaType.Double, text, IsConstant: true),
-            _ => new ExpressionResult(VelaType.Double, text + "d", IsConstant: true)
+            'd' or 'D' => new ExpressionResult(VelaType.Double, text, IsConstant: true) { IsNotNegative = true },
+            _ => new ExpressionResult(VelaType.Double, text + "d", IsConstant: true) { IsNotNegative = true }
         };
     }
 
@@ -1430,7 +1430,9 @@ internal sealed partial class CSharpEmitter
             }
 
             var comparisonType = instruction.Promote(GetNumericResultType(left.Type, right.Type, binary.Span));
-            return new ExpressionResult(VelaType.Bool, $"{CoerceNumeric(comparisonType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(comparisonType, right, binary.Right)}");
+            var (leftNumber, rightNumber) = (ConvertNumeric(comparisonType, left, binary.Left), ConvertNumeric(comparisonType, right, binary.Right));
+            return EmitRealComparison(operation, leftNumber, rightNumber, SourceLocationCode(binary.OperatorToken.Span))
+                ?? new ExpressionResult(VelaType.Bool, $"{leftNumber.Code} {binary.OperatorToken.Text} {rightNumber.Code}");
         }
 
         if (operation == TokenKind.Plus && left.Type.IsSameAs(VelaType.Text) && right.Type.IsSameAs(VelaType.Text))
@@ -1715,7 +1717,8 @@ internal sealed partial class CSharpEmitter
             Range = inner.Range,
             Pure = inner.Pure,
             Wide = inner.Wide,
-            Whole = inner.Whole
+            Whole = inner.Whole,
+            IsNotNegative = inner.IsNotNegative
         };
     }
 
@@ -3267,6 +3270,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the value of an Int with 64 bits, when one test can replace the ones of its operations.</summary>
         public WholeValue? Whole { get; init; }
+
+        /// <summary>Gets whether a real number is zero, positive, infinity or NaN.</summary>
+        public bool IsNotNegative { get; init; }
 
         /// <summary>Gets whether an earlier part of the same statement has read the element with this index.</summary>
         public bool IsReadBefore { get; init; }

@@ -529,6 +529,51 @@ public sealed class OptimizerTests
     }
 
     [Theory]
+    [InlineData("x * x + y * y <= limit", true)]
+    [InlineData("x * x < limit", true)]
+    [InlineData("limit > x * x * 2.0", true)]
+    [InlineData("limit <= x * x + 1.0", true)]
+    [InlineData("(x * x) / (y * y) > limit", false)]
+    [InlineData("math.sqrt(x) >= limit", true)]
+    [InlineData("math.abs(x - y) < limit", true)]
+    [InlineData("math.abs(x * y) * Double(turns & 3) > limit", true)]
+    [InlineData("x * y < limit", false)]
+    [InlineData("x * x - y * y < limit", false)]
+    [InlineData("x * x < y * y", false)]
+    [InlineData("-(x * x) < limit", false)]
+    [InlineData("x * x < limit * 2.0", false)]
+    [InlineData("x * x == limit", false)]
+    public void AComparisonFindsTheFailureOfItsOperands(string condition, bool comparesFirst)
+    {
+        var source = $$"""
+            include vela.core.math as math;
+
+            fn count(x: Double, y: Double, limit: Double) -> Int {
+                var turns = 0;
+                for i in 0..3 {
+                    if {{condition}} { turns += 1; }
+                }
+                while turns < 9 && {{condition}} { turns += 4; }
+                return turns;
+            }
+
+            fn main() -> Void {
+                let numbers = [0.0, -0.0, 1.0, -2.5, 1.0e154, -1.0e160, 1.7e308, -1.7e308, 1.0e-200];
+                for x in numbers {
+                    for y in numbers {
+                        for limit in [0.0, 4.0, -4.0, 1.7e308, -1.7e308] {
+                            try { print(count(x, y, limit)); } catch VelaRuntimeException error { print(error.message); }
+                        }
+                    }
+                }
+            }
+            """;
+
+        Assert.Equal(comparesFirst, System.Text.RegularExpressions.Regex.IsMatch(GeneratedProgram.Generate(source, optimize: true), @"IsFinite\(\w+\) \? (true|false) : throw"));
+        Assert.Contains("(program.vela:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("cell(i, j)", true)]
     [InlineData("cell(j, 3) + cell(i, i)", true)]
     [InlineData("cell(i + 1, j + 2)", true)]
