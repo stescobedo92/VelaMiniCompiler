@@ -62,7 +62,8 @@ pattern    = literal | path [ "(" list(id) ")" ] ;
 expr       = binary [ assign expr ] ;
 binary     = prefix { operator prefix } ;
 prefix     = { "-" | "!" | "~" | "await" } primary { postfix } ;
-postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")" ;
+postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")"
+           | "with" "{" id ":" expr { "," id ":" expr } [ "," ] "}" ;
 argument   = [ id ":" ] expr ;
 call       = primary { postfix } [ types ] "(" [ list(argument) ] ")" ;
 primary    = literal | id | interpolation | "(" expr ")" | "(" expr "," list(expr) ")"
@@ -80,7 +81,7 @@ The compiler also recognizes chained conditional expressions. `try` requires a h
 
 - A `let` binding cannot be reassigned. A `var` binding permits assignments of a compatible type. The compiler must evaluate constants at compile time, including unused declarations. A binding must be visible at its use. A private member is accessible only in its declaring type. Internal declarations are package-local. An externally visible declaration must be public.
 - `Int` and `UInt` are signed and unsigned 32-bit integers. `Long` is signed 64-bit. `Float` and `Double` use binary32 and binary64. `Decimal` uses the managed decimal type. `Text` denotes a string. `String` is an alias. `Void` is a return type. `Unit` is the legacy spelling. `T?` denotes `Option<T>`. Accessing an empty optional as a value fails.
-- A record constructor follows field declaration order. A class has a constructor parameter list and initializes each field. A struct is constructed from fields. Methods refer to the receiver as `self`. A concrete implementation must satisfy its declared interfaces. Tuples have two to eight elements. Variant payloads bind by position and `_` discards a value. Enums must not recursively contain themselves by value.
+- A record constructor follows field declaration order. A class has a constructor parameter list and initializes each field. A struct is constructed from fields. Methods refer to the receiver as `self`. A concrete implementation must satisfy its declared interfaces. Tuples have two to eight elements. `record with { field: value }` evaluates the record, then each value in source order, and returns a copy with those fields changed. `with` is a keyword only when a brace, a name and a colon follow it. Variant payloads bind by position and `_` discards a value. A variant with a payload, used without arguments, is the function that constructs it. Enums must not recursively contain themselves by value.
 - Required parameters precede optional ones. Positional arguments precede named arguments. Each argument is evaluated once. A default is evaluated at the call site and may use earlier parameters. Each type argument must satisfy its declared constraint, including `Numeric`, `Equatable`, `Comparable` or a user interface. Generic code may only use operations admitted by its constraints.
 
 Conformance examples — `examples/generics.vela`, `examples/language-foundations.vela` and `ProjectTests`.

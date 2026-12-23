@@ -29,6 +29,14 @@ fn main() -> Void {
 
 El resultado es `api`, `8`, `localhost` y `8080`.
 
+## Copias con otros valores {#copies}
+
+El programa `examples/record-updates.vela` aplica eventos a un registro. `with` devuelve una copia y el primer registro no cambia.
+
+<<< @/../examples/record-updates.vela
+
+Salida: `Ada 1 London`, `Ada 6 Paris`, `pack`, `2 pay send`. Este programa necesita una CLI posterior a la versión 0.7.0.
+
 ## Enumeraciones con datos {#enums-with-data}
 
 ```vela

@@ -74,6 +74,25 @@ public sealed class VelaVector<T> : ICollection<T>
     /// <param name="value">The value to append.</param>
     public void Append(T value) => _items.Add(value);
 
+    /// <summary>Returns another vector with the same elements.</summary>
+    public VelaVector<T> Copy() => new(_items);
+
+    /// <summary>Inserts <paramref name="value"/> before the element at <paramref name="index"/>, or at the end.</summary>
+    public void Insert(int index, T value, string sourceLocation)
+    {
+        VelaGuards.RequireIndex(index, _items.Count + 1, sourceLocation);
+        _items.Insert(index, value);
+    }
+
+    /// <summary>Removes and returns the element at <paramref name="index"/>. The elements after it move up.</summary>
+    public T RemoveAt(int index, string sourceLocation)
+    {
+        VelaGuards.RequireIndex(index, _items.Count, sourceLocation);
+        var value = _items[index];
+        _items.RemoveAt(index);
+        return value;
+    }
+
     /// <summary>Removes and returns the last element when the vector is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> Pop()

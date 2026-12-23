@@ -110,11 +110,22 @@ internal sealed partial class CSharpEmitter
         return member.Text switch
         {
             "append" => EmitCollectionOperation(call, receiver, member, "Append", VelaType.Unit, arguments, [element]),
+            "copy" => EmitCollectionOperation(call, receiver, member, "Copy", receiver.Type, arguments, []),
+            "insert" => EmitVectorPosition(call, receiver, member, "Insert", VelaType.Unit, arguments, [VelaType.Int, element]),
+            "remove_at" => EmitVectorPosition(call, receiver, member, "RemoveAt", element, arguments, [VelaType.Int]),
             "pop" => EmitCollectionOperation(call, receiver, member, "Pop", new VelaType("Option", [element]), arguments, []),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
         };
+    }
+
+    /// <summary>Emits an operation on a position, which reports the source location when the position does not exist.</summary>
+    private ExpressionResult EmitVectorPosition(
+        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType[] parameters)
+    {
+        var operation = EmitCollectionOperation(call, receiver, member, name, result, arguments, parameters);
+        return operation with { Code = $"{operation.Code[..^1]}, {SourceLocationCode(call)})" };
     }
 
     private ExpressionResult EmitHashMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
@@ -449,19 +460,19 @@ internal sealed partial class CSharpEmitter
         string runtimeMember,
         VelaType returnType,
         ExpressionResult[] arguments,
-        IReadOnlyList<VelaType> parameterTypes)
+        VelaType[] parameterTypes)
     {
-        if (arguments.Length != parameterTypes.Count)
+        if (arguments.Length != parameterTypes.Length)
         {
-            Report("VEL3006", call.Span, $"Method '{member.Text}' expects {parameterTypes.Count} argument(s), but received {arguments.Length}.");
+            Report("VEL3006", call.Span, $"Method '{member.Text}' expects {parameterTypes.Length} argument(s), but received {arguments.Length}.");
         }
 
-        for (var index = 0; index < Math.Min(arguments.Length, parameterTypes.Count); index++)
+        for (var index = 0; index < Math.Min(arguments.Length, parameterTypes.Length); index++)
         {
             EnsureAssignable(parameterTypes[index], arguments[index].Type, call.Arguments[index].Span);
         }
 
-        var argumentsCode = arguments.Select((argument, index) => index < parameterTypes.Count
+        var argumentsCode = arguments.Select((argument, index) => index < parameterTypes.Length
             ? CoerceCode(parameterTypes[index], argument, call.Arguments[index])
             : argument.Code);
         return new ExpressionResult(returnType, $"{receiver.Code}.{runtimeMember}({string.Join(", ", argumentsCode)})");

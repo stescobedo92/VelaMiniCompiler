@@ -265,6 +265,14 @@ public static class VelaLinter
                     }
 
                     break;
+                case WithExpressionSyntax copy:
+                    VisitExpression(copy.Receiver);
+                    foreach (var field in copy.Fields)
+                    {
+                        VisitExpression(field.Expression);
+                    }
+
+                    break;
                 case IndexExpressionSyntax index:
                     VisitExpression(index.Receiver);
                     VisitExpression(index.Index);

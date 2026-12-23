@@ -1306,8 +1306,14 @@ public sealed class VelaParser
     private ExpressionSyntax ParsePostfixExpression()
     {
         var expression = ParsePrimaryExpression();
-        while (Current.Kind == TokenKind.LeftParen || Current.Kind == TokenKind.LeftBracket || Current.Kind == TokenKind.Dot || CanParseGenericCall())
+        while (Current.Kind == TokenKind.LeftParen || Current.Kind == TokenKind.LeftBracket || Current.Kind == TokenKind.Dot || CanParseGenericCall() || CanParseWith())
         {
+            if (Current.Kind == TokenKind.Identifier)
+            {
+                expression = ParseWithExpression(expression);
+                continue;
+            }
+
             if (Current.Kind == TokenKind.Dot)
             {
                 var dot = NextToken();
@@ -1377,6 +1383,59 @@ public sealed class VelaParser
         }
 
         return expression;
+    }
+
+    /// <summary>
+    /// <c>with</c> is contextual, so existing programs can keep using it as a name. The first field tells the copy of a
+    /// record from a block that follows an expression.
+    /// </summary>
+    private bool CanParseWith()
+    {
+        if (Current is not { Kind: TokenKind.Identifier, Text: "with" } || PeekToken(1).Kind != TokenKind.LeftBrace)
+        {
+            return false;
+        }
+
+        var offset = 2;
+        while (PeekToken(offset).Kind == TokenKind.NewLine)
+        {
+            offset++;
+        }
+
+        return PeekToken(offset).Kind == TokenKind.Identifier && PeekToken(offset + 1).Kind is TokenKind.Colon or TokenKind.Equals;
+    }
+
+    private WithExpressionSyntax ParseWithExpression(ExpressionSyntax receiver)
+    {
+        var keyword = NextToken();
+        var leftBrace = Match(TokenKind.LeftBrace);
+        var fields = new List<CallArgumentSyntax>();
+        SkipNewLines();
+        while (Current.Kind is not TokenKind.RightBrace and not TokenKind.EndOfFile)
+        {
+            var name = Match(TokenKind.Identifier);
+            if (Current.Kind == TokenKind.Equals)
+            {
+                _diagnostics.ReportError("P001", Current.Span, "Expected ':', found '='.", $"Write '{name.Text}: value'.");
+                var equals = NextToken();
+                fields.Add(new CallArgumentSyntax(name, new SyntaxToken(TokenKind.Colon, equals.Span, ":"), ParseExpression()));
+            }
+            else
+            {
+                fields.Add(new CallArgumentSyntax(name, Match(TokenKind.Colon), ParseExpression()));
+            }
+
+            SkipNewLines();
+            if (Current.Kind != TokenKind.Comma)
+            {
+                break;
+            }
+
+            NextToken();
+            SkipNewLines();
+        }
+
+        return new WithExpressionSyntax(receiver, keyword, leftBrace, fields, Match(TokenKind.RightBrace));
     }
 
     private (SyntaxToken Less, IReadOnlyList<TypeSyntax> Arguments, SyntaxToken Greater) ParseTypeArguments()

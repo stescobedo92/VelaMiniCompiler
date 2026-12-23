@@ -7,7 +7,7 @@ namespace Vela.Core.Formatting;
 /// <summary>
 /// Collects the source positions of tokens whose formatting depends on grammar rather than on their kind alone:
 /// '&lt;' and '&gt;' used as comparison operators (every other '&lt;'/'&gt;' is a generic bracket), '-' used as a
-/// unary operator, the contextual <c>step</c> keyword of a range, and the '(' of name lists that the parser only
+/// unary operator, the contextual <c>step</c> keyword of a range, the contextual <c>with</c> of a copy, and the '(' of name lists that the parser only
 /// accepts on one line (<c>let (a, b) = ...</c> and variant patterns such as <c>case Some(x)</c>), which the
 /// formatter must never wrap.
 /// </summary>
@@ -320,6 +320,15 @@ internal sealed class OperatorMarkerCollector
                 break;
             case ListExpressionSyntax list:
                 VisitExpressions(list.Elements);
+                break;
+            case WithExpressionSyntax copy:
+                VisitExpression(copy.Receiver);
+                _positions.Add(copy.WithKeyword.Span.Start);
+                foreach (var field in copy.Fields)
+                {
+                    VisitExpression(field.Expression);
+                }
+
                 break;
             case RangeExpressionSyntax range:
                 VisitExpression(range.Start);

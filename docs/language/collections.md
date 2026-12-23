@@ -28,6 +28,22 @@ Vela collections are concrete runtime types. Their iteration order and failure b
 | Producer/consumer handoff | `Channel<T>` | Delivery order | Bounded or unbounded sends |
 | Dense integer membership | `BitSet` | Ascending set indexes | O(1) word operations |
 
+## List
+
+`list.copy()` returns a list with the same elements. `list.insert(index, value)` moves the elements from that position one place to the right, and an index equal to `count` adds the value at the end. `list.remove_at(index)` returns the element that it removes. Both cost O(n) because they move the elements that follow, and an invalid index fails with the location of the call.
+
+```vela
+let steps = ["pack", "send"];
+let changed = steps.copy();
+changed.insert(0, "pay");
+print(changed.remove_at(1)); // pack
+print(steps.count);          // 2
+```
+
+::: info After Vela 0.7.0
+These three operations need a CLI built from the current source.
+:::
+
 ## OrderedMap
 
 Updating an existing key does not move it. Removing and re-adding a key makes it the newest key.

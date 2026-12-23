@@ -1,0 +1,40 @@
+# Run with: vela run examples/record-updates.vela
+
+record Address { street: Text; city: Text; }
+record Customer { name: Text; visits: Int; address: Address; }
+
+enum Event {
+    Moved(city: Text),
+    Visited(times: Int),
+}
+
+fn apply(customer: Customer, event: Event) -> Customer {
+    return match event {
+        case Moved(city) => customer with { address: customer.address with { city: city } },
+        case Visited(times) => customer with { visits: customer.visits + times },
+    };
+}
+
+/// Without its data, the name of a variant is the function that creates it.
+fn events<T>(values: List<T>, create: Fn<(T), Event>) -> List<Event> {
+    let result = Vector<Event>();
+    for value in values { result.append(create(value)); }
+    return result;
+}
+
+fn main() -> Int {
+    let before = Customer("Ada", 1, Address("12 Main Street", "London"));
+    var after = before;
+    for event in events<Int>([2, 3], Event.Visited) { after = apply(after, event); }
+    for event in events<Text>(["Paris"], Event.Moved) { after = apply(after, event); }
+
+    print($"{before.name} {before.visits} {before.address.city}");
+    print($"{after.name} {after.visits} {after.address.city}");
+
+    let queue = ["pack", "send"];
+    let changed = queue.copy();
+    changed.insert(0, "pay");
+    print(changed.remove_at(1));
+    print($"{queue.count} {changed[0]} {changed[1]}");
+    return 0;
+}

@@ -63,7 +63,8 @@ pattern    = literal | path [ "(" list(id) ")" ] ;
 expr       = binary [ assign expr ] ;
 binary     = prefix { operator prefix } ;
 prefix     = { "-" | "!" | "~" | "await" } primary { postfix } ;
-postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")" ;
+postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")"
+           | "with" "{" id ":" expr { "," id ":" expr } [ "," ] "}" ;
 argument   = [ id ":" ] expr ;
 call       = primary { postfix } [ types ] "(" [ list(argument) ] ")" ;
 primary    = literal | id | interpolation | "(" expr ")" | "(" expr "," list(expr) ")"
@@ -81,7 +82,7 @@ El compilador también admite expresiones condicionales encadenadas. `try` exige
 
 - No se puede reasignar un enlace `let`. Un enlace `var` permite asignaciones de tipo compatible. El compilador debe evaluar las constantes, incluidas las que no se usan. Todo enlace debe estar visible en su punto de uso. Un miembro privado solo es accesible dentro del tipo que lo declara. Las declaraciones internas pertenecen al paquete y una declaración externa debe ser pública.
 - `Int` y `UInt` son enteros de 32 bits con y sin signo. `Long` tiene 64 bits con signo. `Float` y `Double` usan binary32 y binary64. `Decimal` usa el tipo decimal administrado. `Text` representa una cadena y `String` es un alias. `Void` es un tipo de retorno y `Unit` su forma antigua. `T?` representa `Option<T>`. Acceder al valor de un opcional vacío provoca un error.
-- El constructor de un registro sigue el orden de los campos declarados. Una clase declara los parámetros de construcción e inicializa cada campo. Una estructura se construye a partir de sus campos. Los métodos usan `self` para el receptor. Una implementación debe satisfacer sus interfaces. Las tuplas tienen de dos a ocho elementos. Los datos de variantes se asignan por posición y `_` descarta un valor. Un enum no debe contenerse recursivamente por valor.
+- El constructor de un registro sigue el orden de los campos declarados. Una clase declara los parámetros de construcción e inicializa cada campo. Una estructura se construye a partir de sus campos. Los métodos usan `self` para el receptor. Una implementación debe satisfacer sus interfaces. Las tuplas tienen de dos a ocho elementos. `registro with { campo: valor }` evalúa el registro y luego cada valor en el orden del código, y devuelve una copia con esos campos cambiados. `with` solo es una palabra clave cuando le siguen una llave, un nombre y dos puntos. Los datos de variantes se asignan por posición y `_` descarta un valor. Una variante con datos, usada sin argumentos, es la función que la construye. Un enum no debe contenerse recursivamente por valor.
 - Los parámetros obligatorios preceden a los opcionales y los argumentos posicionales preceden a los nombrados. Cada argumento se evalúa una vez. El valor predeterminado se evalúa en la llamada y puede usar parámetros anteriores. Los tipos concretos deben satisfacer sus restricciones, como `Numeric`, `Equatable`, `Comparable` o una interfaz del usuario. El código genérico solo admite operaciones permitidas por esas restricciones.
 
 Ejemplos de conformidad — `examples/generics.vela`, `examples/language-foundations.vela` y `ProjectTests`.

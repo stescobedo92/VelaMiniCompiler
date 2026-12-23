@@ -13,6 +13,7 @@
 - **gRPC, changed:** the message of an exception in a `grpc.map` handler no longer reaches the client, so record it with `grpc.on_error`.
 - **Security, HTTP:** `request.path` has the spelling of the registered route. A filter that compared it with `/admin` previously missed `/ADMIN` and `/admin/`, and the route answered.
 - `channel.next_async(cancellation)` waits for the next value of a channel, and returns nothing when the channel is closed and empty.
+- `record with { field: value }` copies a record and changes the named fields. A variant with data, such as `Event.Moved`, is the function that creates it. Lists have `copy()`, `insert(index, value)` and `remove_at(index)`. See the [example](examples/record-updates.vela).
 - The name of a function is a typed value, so `gql.query<Order>(schema, "order", find)` and `let f: Fn<(Int), Int> = double;` compile. A name of another type reports `VEL3002`.
 - Fixed programs that passed `vela check` and then failed to build: a function that returns a tuple, a class parameter named like a C# keyword such as `lock`, a public record with a field of a type that is not public, `await` inside an interpolated text, and a type such as `HttpServer` without its `include`, which now reports `VEL3001`.
 - `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.

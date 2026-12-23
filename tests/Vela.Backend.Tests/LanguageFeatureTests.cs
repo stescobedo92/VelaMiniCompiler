@@ -604,7 +604,7 @@ public sealed class LanguageFeatureTests
     [InlineData("enum Tree { Leaf, Node(child: Tree?) } fn main() -> Void { }", "VEL3036", "by value")]
     [InlineData("enum S { A(x: Int, y: Int) } fn f(s: S) -> Int { match s { case A(x) { return x; } } } fn main() -> Void { }", "VEL3024", "has 2 field(s), but the pattern binds 1")]
     [InlineData("enum S { A(x: Int), B } fn f(s: S) -> Int { match s { case A(x) { return x; } } } fn main() -> Void { }", "VEL3024", "not exhaustive; missing: B")]
-    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.A; }", "VEL3009", "carries data")]
+    [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s: S = S.A; }", "VEL3002", "expected S, found Fn<Int, S>")]
     [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.B(); }", "VEL3006", "carries no data")]
     [InlineData("enum S { A(x: Int), B } fn main() -> Void { let s = S.C(1); }", "VEL3009", "has no variant 'C'")]
     [InlineData("enum S { A(x: Int), B } fn f(s: S) -> Void { switch s { default { } } } fn main() -> Void { }", "VEL3024", "Use match")]

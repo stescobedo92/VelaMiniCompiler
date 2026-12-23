@@ -21,6 +21,8 @@ En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`
 
 En REST, `request.path` tiene ahora la escritura de la ruta registrada. Hasta ahora, un [filtro](../examples/http-pipeline) que la comparaba con `/admin` no detectaba `/ADMIN` ni `/admin/`, y la ruta respondía. Actualiza los servidores que protegen rutas de esta forma.
 
+`registro with { campo: valor }` [copia un registro](../language/tour#copy-a-record) con otros valores. Una variante con datos es una función que puedes pasar por su nombre, y las [listas](../language/collections#list) tienen `copy`, `insert` y `remove_at`.
+
 El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
 
 ### Registro de paquetes {#package-registry}

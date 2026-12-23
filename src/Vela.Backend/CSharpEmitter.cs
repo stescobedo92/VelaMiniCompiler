@@ -612,10 +612,55 @@ internal sealed partial class CSharpEmitter
             MirOpcode.Interpolate => EmitInterpolatedString((InterpolatedStringExpressionSyntax)op.Source, scope),
             MirOpcode.Match => EmitMatchExpression((MatchExpressionSyntax)op.Source, scope),
             MirOpcode.Select => EmitIfExpression(op, scope),
+            MirOpcode.With => EmitWith((WithExpressionSyntax)op.Source, scope),
             _ => UnsupportedExpression(expression)
         };
         op.Type = result.Type;
         return result;
+    }
+
+    /// <summary>Emits a copy of a record in which some fields change. The values are read in the order of the source.</summary>
+    private ExpressionResult EmitWith(WithExpressionSyntax copy, Scope scope)
+    {
+        var receiver = EmitExpression(copy.Receiver, scope);
+        var values = copy.Fields.Select(field => EmitExpression(field.Expression, scope)).ToArray();
+        if (!_records.TryGetValue(receiver.Type.Name, out var record))
+        {
+            if (!receiver.Type.IsUnknown)
+            {
+                Report("VEL3002", copy.WithKeyword.Span, $"'with' copies a record, but received '{receiver.Type}'.", "Change the fields of a class or a struct with an assignment.");
+            }
+
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var substitutions = CreateGenericSubstitutions(record.GenericNames, receiver.Type.TypeArguments.ToArray());
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var changes = new List<string>(values.Length);
+        foreach (var (index, change) in copy.Fields.Index())
+        {
+            var name = change.Name!;
+            if (record.Syntax.Members.OfType<RecordFieldSyntax>().FirstOrDefault(candidate => candidate.Identifier.Text == name.Text) is not { } field)
+            {
+                Report("VEL3009", name.Span, $"Record '{record.DisplayName}' has no field '{name.Text}'.", "Use the name of a declared field.");
+                continue;
+            }
+
+            if (!names.Add(name.Text))
+            {
+                Report("VEL3000", name.Span, $"The field '{name.Text}' changes more than once.", "Write each field only once.");
+                continue;
+            }
+
+            _modules.CheckMember(name, field.Visibility, receiver.Type, CurrentOwner);
+            ReferenceMember(name, record.Key);
+            ReportAttributeUse(field.Attributes ?? [], name.Span, $"field '{record.DisplayName}.{name.Text}'");
+            var type = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+            EnsureAssignable(type, values[index].Type, change.Expression.Span);
+            changes.Add($"{EscapeIdentifier(name.Text)} = {CoerceCode(type, values[index], change.Expression)}");
+        }
+
+        return new ExpressionResult(receiver.Type, $"({receiver.Code} with {{ {string.Join(", ", changes)} }})");
     }
 
     private ExpressionResult EmitLambda(LambdaExpressionSyntax lambda, Scope scope)
@@ -897,16 +942,25 @@ internal sealed partial class CSharpEmitter
             var enumMember = enumSymbol.Syntax.Members.FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
             ReferenceType(enumName, enumSymbol.Key);
             ReferenceMember(member.Member, enumSymbol.Key);
-            if (enumMember is not null && enumMember.Fields is { Count: > 0 })
-            {
-                Report("VEL3009", member.Member.Span, $"Variant '{enumText}.{member.Member.Text}' carries data.", $"Construct it with '{enumText}.{member.Member.Text}(...)'.");
-            }
-
             if (enumMember is not null)
             {
                 ReportAttributeUse(enumSymbol.Syntax.Attributes ?? [], enumName.Span, $"enum '{enumSymbol.DisplayName}'");
                 ReportAttributeUse(enumMember.Attributes ?? [], member.Member.Span, $"enum member '{enumSymbol.DisplayName}.{member.Member.Text}'");
-                return new ExpressionResult(enumSymbol.ToType(), $"{EscapeIdentifier(enumSymbol.Key)}.{EscapeIdentifier(member.Member.Text)}");
+                var code = $"{EscapeIdentifier(enumSymbol.Key)}.{EscapeIdentifier(member.Member.Text)}";
+                if (enumMember.Fields is not { Count: > 0 })
+                {
+                    return new ExpressionResult(enumSymbol.ToType(), code);
+                }
+
+                // Without its data, a variant is the function that creates it.
+                var constructor = CreateFunctionType(GetAlgebraicLayout(enumSymbol).Variants[member.Member.Text].FieldTypes, enumSymbol.ToType());
+                if (VelaCallbackEmitter.IsSupportedSignature(constructor))
+                {
+                    return new ExpressionResult(constructor, $"(({CSharpType(constructor)}){code})");
+                }
+
+                Report("VEL3009", member.Member.Span, $"Variant '{enumText}.{member.Member.Text}' carries data.", $"Construct it with '{enumText}.{member.Member.Text}(...)'.");
+                return new ExpressionResult(VelaType.Unknown, code);
             }
 
             Report("VEL3009", member.Member.Span, $"Enum '{enumText}' does not contain case '{member.Member.Text}'.", "Use a declared enum member.");

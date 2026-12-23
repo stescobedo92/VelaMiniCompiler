@@ -28,6 +28,22 @@ Las colecciones de Vela son tipos concretos del runtime. El orden de recorrido y
 | Productores y consumidores | `Channel<T>` | Entrega | Envíos con capacidad acotada o ilimitada |
 | Pertenencia para índices enteros | `BitSet` | Índices activos ascendentes | Operaciones de palabra O(1) |
 
+## List
+
+`list.copy()` devuelve una lista con los mismos elementos. `list.insert(index, value)` mueve los elementos desde esa posición un lugar a la derecha, y un índice igual a `count` añade el valor al final. `list.remove_at(index)` devuelve el elemento que quita. Ambas cuestan O(n) porque mueven los elementos siguientes, y un índice no válido falla con la ubicación de la llamada.
+
+```vela
+let steps = ["pack", "send"];
+let changed = steps.copy();
+changed.insert(0, "pay");
+print(changed.remove_at(1)); // pack
+print(steps.count);          // 2
+```
+
+::: info Después de Vela 0.7.0
+Estas tres operaciones necesitan una CLI compilada con el código actual.
+:::
+
 ## OrderedMap
 Actualizar una clave conserva su posición. Borrarla y volver a insertarla la coloca al final.
 

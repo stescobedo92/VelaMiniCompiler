@@ -19,6 +19,8 @@ On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, wh
 
 In REST, `request.path` now has the spelling of the registered route. Until now a [filter](../examples/http-pipeline) that compared it with `/admin` missed `/ADMIN` and `/admin/`, and the route answered. Update servers that protect routes this way.
 
+`record with { field: value }` [copies a record](../language/tour#copy-a-record) with other values. A variant with data is a function that you can pass by name, and [lists](../language/collections#list) have `copy`, `insert` and `remove_at`.
+
 The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
 
 ### Package registry {#package-registry}
