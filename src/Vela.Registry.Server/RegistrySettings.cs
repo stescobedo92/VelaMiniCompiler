@@ -47,6 +47,15 @@ internal sealed class RegistrySettings
 
     public required int MaxConcurrentUploads { get; init; }
 
+    /// <summary>Gets how many uploads one account, and one client network, may have in progress.</summary>
+    public required int MaxUploadsPerClient { get; init; }
+
+    /// <summary>Gets the average rate below which a request body is given up, after a few seconds of grace.</summary>
+    public required int MinUploadBytesPerSecond { get; init; }
+
+    /// <summary>Gets how long one upload may take in total. The proxy in front should allow a little more.</summary>
+    public required TimeSpan UploadTimeout { get; init; }
+
     public required int ReadRequestsPerMinute { get; init; }
 
     public required int WriteRequestsPerMinute { get; init; }
@@ -103,6 +112,9 @@ internal sealed class RegistrySettings
             MaxExpandedBytes = Number(configuration, "MaxExpandedBytes", DefaultMaxExpandedBytes, DefaultMaxExpandedBytes),
             MaxArchiveEntries = (int)Number(configuration, "MaxArchiveEntries", DefaultMaxArchiveEntries, DefaultMaxArchiveEntries),
             MaxConcurrentUploads = (int)Number(configuration, "MaxConcurrentUploads", 4, 64),
+            MaxUploadsPerClient = (int)Number(configuration, "MaxUploadsPerClient", 2, 64),
+            MinUploadBytesPerSecond = (int)Number(configuration, "MinUploadBytesPerSecond", 8 * 1024, 1024 * 1024),
+            UploadTimeout = TimeSpan.FromSeconds(Number(configuration, "UploadTimeoutSeconds", 600, 3600)),
             ReadRequestsPerMinute = (int)Number(configuration, "ReadRequestsPerMinute", 1200, 1_000_000),
             WriteRequestsPerMinute = (int)Number(configuration, "WriteRequestsPerMinute", 60, 1_000_000),
             AuthRequestsPerMinute = (int)Number(configuration, "AuthRequestsPerMinute", 10, 1_000_000),

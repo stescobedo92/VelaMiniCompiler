@@ -12,7 +12,7 @@ public sealed class SignedMetadataTests
     [Fact]
     public async Task ConcurrentPushesOfDifferentPackagesKeepTheMetadataValid()
     {
-        await using var registry = await RegistryFixture.CreateAsync(("MaxConcurrentUploads", "16"));
+        await using var registry = await RegistryFixture.CreateAsync(("MaxConcurrentUploads", "16"), ("MaxUploadsPerClient", "16"));
         using var ana = await registry.SignUpAsync("ana");
         var key = await ana.CreateKeyAsync();
         await registry.PublishAsync(key, "acme.first");

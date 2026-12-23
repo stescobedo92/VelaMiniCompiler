@@ -271,6 +271,60 @@ public sealed class PublicationTests
     }
 
     [Fact]
+    public async Task OneAccountOrNetworkCannotHoldEveryUploadSlot()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("MaxUploadsPerClient", "2"), ("TrustedProxies", "127.0.0.1"));
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var (anaKey, beaKey) = (await ana.CreateKeyAsync(), await bea.CreateKeyAsync());
+        using var first = await StartUploadAsync(registry, anaKey, "198.51.100.1");
+        using var second = await StartUploadAsync(registry, anaKey, "198.51.100.2", uploads: 2);
+
+        // Neither a third network nor the network of an open upload gives the account, or the network, another slot.
+        await RefusedAsync(anaKey, "198.51.100.3");
+        using var third = await StartUploadAsync(registry, beaKey, "198.51.100.1", uploads: 3);
+        await RefusedAsync(beaKey, "198.51.100.1");
+        using var accepted = await PushFromAsync(beaKey, "198.51.100.4");
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+
+        first.Client.Shutdown(SocketShutdown.Send);
+        await WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 2);
+        using var again = await PushFromAsync(anaKey, "198.51.100.3", "acme.other");
+        Assert.Equal(HttpStatusCode.Created, again.StatusCode);
+
+        async Task RefusedAsync(string key, string client)
+        {
+            using var refused = await PushFromAsync(key, client);
+            Assert.NotNull(refused.Headers.RetryAfter);
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", refused);
+        }
+
+        async Task<HttpResponseMessage> PushFromAsync(string key, string client, string name = "acme.demo")
+        {
+            using var content = new MultipartFormDataContent { { new ByteArrayContent(TestArchive.Create(name)), "package", "package.vpkg" } };
+            using var request = new HttpRequestMessage(HttpMethod.Put, "api/v2/package") { Content = content };
+            request.Headers.Add("X-Vela-ApiKey", key);
+            request.Headers.Add("X-Forwarded-For", client);
+            return await registry.Client.SendAsync(request);
+        }
+    }
+
+    [Theory]
+    [InlineData("UploadTimeoutSeconds", "1")]
+    [InlineData("MinUploadBytesPerSecond", "4000")]
+    public async Task AnUploadThatDoesNotFinishInTimeIsGivenUp(string setting, string value)
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("MaxConcurrentUploads", "1"), (setting, value));
+        using var ana = await registry.SignUpAsync("ana");
+        var key = await ana.CreateKeyAsync();
+        using var connection = await StartUploadAsync(registry, key);
+        await WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 0);
+        using var reader = new StreamReader(connection.GetStream());
+        Assert.Equal("HTTP/1.1 408 Request Timeout", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+        await registry.PublishAsync(key, "acme.demo");
+    }
+
+    [Fact]
     public async Task TwoPushesOfOneVersionHaveOneWinner()
     {
         await using var registry = await RegistryFixture.CreateAsync();
@@ -329,14 +383,14 @@ public sealed class PublicationTests
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await registry.Client.GetAsync(path));
     }
 
-    private static async Task<TcpClient> StartUploadAsync(RegistryFixture registry, string key)
+    private static async Task<TcpClient> StartUploadAsync(RegistryFixture registry, string key, string client = "127.0.0.1", int uploads = 1)
     {
         var connection = new TcpClient();
         await connection.ConnectAsync(IPAddress.Loopback, registry.Address.Port);
         var body = "--b\r\nContent-Disposition: form-data; name=\"package\"; filename=\"a.vpkg\"\r\n\r\n" + new string('x', 8000);
         await connection.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
-            $"PUT /api/v2/package HTTP/1.1\r\nHost: localhost\r\nX-Vela-ApiKey: {key}\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: 100000\r\n\r\n{body}"));
-        await WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 1);
+            $"PUT /api/v2/package HTTP/1.1\r\nHost: localhost\r\nX-Vela-ApiKey: {key}\r\nX-Forwarded-For: {client}\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: 100000\r\n\r\n{body}"));
+        await WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == uploads);
         return connection;
     }
 

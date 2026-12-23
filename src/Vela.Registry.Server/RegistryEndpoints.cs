@@ -10,7 +10,7 @@ namespace Vela.Registry.Server;
 internal static class RegistryEndpoints
 {
     public const string AuthPolicy = "auth";
-    public const string PublishPolicy = "publish";
+
     private const int EnvelopeBytes = 64 * 1024;
     private const string Immutable = "public, max-age=31536000, immutable";
     private static readonly string[] Reads = [HttpMethods.Get, HttpMethods.Head];
@@ -23,7 +23,7 @@ internal static class RegistryEndpoints
         MapManagement(app.MapGroup("/api/v1"));
         // The multipart envelope needs some room; every other route keeps the small global limit. As metadata it applies
         // before any refusal, and Kestrel then reads the rest of a refused upload instead of resetting the connection.
-        app.MapPut("/api/v2/package", PublishAsync).RequireRateLimiting(PublishPolicy)
+        app.MapPut("/api/v2/package", PublishAsync)
             .WithMetadata(new BodyLimit(app.Services.GetRequiredService<RegistrySettings>().MaxPackageBytes + EnvelopeBytes));
         app.MapGet("/health", static (RegistryDatabase database) =>
         {
@@ -242,9 +242,11 @@ internal static class RegistryEndpoints
     }
 
     /// <summary>Accepts one multipart upload. The caller is authenticated before the first body byte is read.</summary>
-    private static async Task<IResult> PublishAsync(HttpContext context, RequestGuard guard, PackagePublisher publisher, RegistrySettings settings)
+    private static async Task<IResult> PublishAsync(
+        HttpContext context, RequestGuard guard, UploadSlots slots, PackagePublisher publisher, RegistrySettings settings)
     {
         var caller = await guard.RequireKeyOrSessionAsync(context);
+        using var slot = slots.Take(caller.UserId, ClientNetwork.Of(context));
 
         if (context.Request.ContentLength > settings.MaxPackageBytes + EnvelopeBytes)
         {
@@ -265,10 +267,12 @@ internal static class RegistryEndpoints
             throw RegistryProblem.InvalidPackage("Send the archive as multipart/form-data in a field named 'package'.");
         }
 
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        limit.CancelAfter(settings.UploadTimeout);
         var reader = new MultipartReader(boundary.ToString(), context.Request.Body) { HeadersCountLimit = 8, HeadersLengthLimit = 8 * 1024 };
         try
         {
-            while (await reader.ReadNextSectionAsync(context.RequestAborted) is { } section)
+            while (await reader.ReadNextSectionAsync(limit.Token) is { } section)
             {
                 if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition)
                     || HeaderUtilities.RemoveQuotes(disposition.Name) != "package")
@@ -276,8 +280,8 @@ internal static class RegistryEndpoints
                     continue;
                 }
 
-                using var package = await publisher.StageAsync(section.Body, legacyArchive: false, context.RequestAborted);
-                await publisher.PublishAsync(caller, package, context.RequestAborted);
+                using var package = await publisher.StageAsync(section.Body, legacyArchive: false, limit.Token);
+                await publisher.PublishAsync(caller, package, limit.Token);
                 var url = $"{settings.PublicUrl}/packages/{package.Name}/{package.Version}";
                 context.Response.Headers.Location = url;
                 return Results.Json(
@@ -288,6 +292,12 @@ internal static class RegistryEndpoints
             && exception.Message.Contains("Unexpected end of Stream", StringComparison.Ordinal)))
         {
             throw RegistryProblem.InvalidPackage("The multipart body is malformed or incomplete.");
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            throw new RegistryProblem(
+                StatusCodes.Status408RequestTimeout, "upload_timeout",
+                string.Create(CultureInfo.InvariantCulture, $"The upload took more than {settings.UploadTimeout.TotalSeconds:0} seconds."));
         }
 
         throw RegistryProblem.InvalidPackage("The request has no field named 'package'.");

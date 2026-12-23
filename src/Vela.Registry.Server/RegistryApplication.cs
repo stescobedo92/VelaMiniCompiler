@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using MinDataRate = Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate;
 
 namespace Vela.Registry.Server;
 
@@ -28,6 +29,7 @@ public static class RegistryApplication
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = MaxJsonBodyBytes;
+            options.Limits.MinRequestBodyDataRate = new MinDataRate(settings.MinUploadBytesPerSecond, gracePeriod: TimeSpan.FromSeconds(5));
         });
         AddServices(builder.Services, settings);
         builder.Services.AddHostedService(static services => services.GetRequiredService<DownloadCounter>());
@@ -88,6 +90,7 @@ public static class RegistryApplication
         services.AddSingleton<PackageCatalog>();
         services.AddSingleton<PackageManager>();
         services.AddSingleton<PackagePublisher>();
+        services.AddSingleton<UploadSlots>();
         services.AddSingleton<FailureThrottle>();
         services.AddSingleton<AccountService>();
         services.AddSingleton<RequestGuard>();
@@ -102,11 +105,7 @@ public static class RegistryApplication
             return PerMinute(new ClientKey(write, ClientNetwork.Of(context)), write ? settings.WriteRequestsPerMinute : settings.ReadRequestsPerMinute);
         });
         options.AddPolicy(RegistryEndpoints.AuthPolicy, context => PerMinute(new ClientKey(Write: true, ClientNetwork.Of(context)), settings.AuthRequestsPerMinute));
-        options.AddConcurrencyLimiter(RegistryEndpoints.PublishPolicy, limiter =>
-        {
-            limiter.PermitLimit = settings.MaxConcurrentUploads;
-            limiter.QueueLimit = 0;
-        });
+
         options.OnRejected = static async (rejected, _) =>
         {
             var wait = rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var time) ? Math.Max(1, (int)Math.Ceiling(time.TotalSeconds)) : 1;
@@ -155,9 +154,12 @@ public static class RegistryApplication
         catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
         {
             // The exception text may quote the request, so it is not repeated.
-            await (exception.StatusCode == StatusCodes.Status413PayloadTooLarge
-                ? RegistryProblem.Create(exception.StatusCode, "package_too_large", "The request body is too large.")
-                : RegistryProblem.Create(exception.StatusCode, "invalid_request", "The request is malformed.")).ExecuteAsync(context);
+            await (exception.StatusCode switch
+            {
+                StatusCodes.Status413PayloadTooLarge => RegistryProblem.Create(exception.StatusCode, "package_too_large", "The request body is too large."),
+                StatusCodes.Status408RequestTimeout => RegistryProblem.Create(exception.StatusCode, "upload_timeout", "The request body arrived too slowly."),
+                _ => RegistryProblem.Create(exception.StatusCode, "invalid_request", "The request is malformed.")
+            }).ExecuteAsync(context);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {

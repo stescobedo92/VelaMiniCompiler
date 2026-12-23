@@ -70,7 +70,8 @@ internal sealed class RegistryFixture : IAsyncDisposable
             ["Registry:Registration"] = "open",
             ["Registry:AuthRequestsPerMinute"] = "10000",
             ["Registry:WriteRequestsPerMinute"] = "10000",
-            ["Registry:ReadRequestsPerMinute"] = "100000"
+            ["Registry:ReadRequestsPerMinute"] = "100000",
+            ["Registry:MaxUploadsPerClient"] = "4"
         };
         foreach (var (key, value) in settings)
         {
