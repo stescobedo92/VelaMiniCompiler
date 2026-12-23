@@ -607,7 +607,7 @@ public final class VelaActivity extends Activity {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE));
         } catch (android.content.ActivityNotFoundException error) {
-            Log.w(TAG, "No application opens " + address);
+            Log.w(TAG, "No application opens the address " + withoutData(address));
         }
     }
 
@@ -652,8 +652,15 @@ public final class VelaActivity extends Activity {
                 part.label.setVisibility(View.GONE);
             });
         } catch (IOException | RuntimeException error) {
-            Log.w(TAG, "The image '" + address + "' was not shown: " + error.getMessage());
+            String name = withoutData(address);
+            Log.w(TAG, "The image '" + name + "' was not shown: " + String.valueOf(error.getMessage()).replace(address, name));
         }
+    }
+
+    /** An address for the log. A query can carry a key, and the other schemes contain an image, a person or a number. */
+    private static String withoutData(String address) {
+        int end = address.indexOf(':') + 1;
+        return end > 0 && !address.regionMatches(true, 0, "http", 0, 4) ? address.substring(0, end) : address.split("[?#]", 2)[0];
     }
 
     private static byte[] read(InputStream input) throws IOException {

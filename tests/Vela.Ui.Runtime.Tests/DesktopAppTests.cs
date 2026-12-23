@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -198,6 +199,46 @@ public sealed class DesktopAppTests : IDisposable
         Assert.Null(Find<HyperlinkButton>(window, "Unsafe").NavigateUri);
         Assert.False(Find<HyperlinkButton>(window, "Unsafe").IsEnabled);
     });
+
+    // The system would open these as files or programs.
+    [Theory]
+    [InlineData("//server/share/program.exe")]
+    [InlineData(@"\\server\share\program.exe")]
+    [InlineData("/etc/passwd")]
+    [InlineData("C:/Windows/notepad.exe")]
+    public Task ALinkCannotOpenAFile(string address) => Session.Dispatch(() =>
+    {
+        AppHost.Current = new DesktopHost(Info, _directory.FullName);
+        var window = ((DesktopHost)AppHost.Current).CreateWindow(new AppSession<State, string>(new State(), Update, _ => VelaView.Link("File", address), default));
+        window.Show();
+        Assert.Null(Find<HyperlinkButton>(window, "File").NavigateUri);
+        window.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task AnImageWithTooManyPixelsIsNotRead() => Session.Dispatch(() =>
+    {
+        Assert.Contains("30000 × 30000", Assert.Throws<InvalidDataException>(() => DesktopScreen.Decode(Bmp(30_000, 30_000, hasPixels: false))).Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => DesktopScreen.Decode([1, 2, 3]));
+        using var small = DesktopScreen.Decode(Bmp(12, 5, hasPixels: true));
+        using var wide = DesktopScreen.Decode(Bmp(8192, 4, hasPixels: true));
+        using var high = DesktopScreen.Decode(Bmp(4, 8192, hasPixels: true));
+        Assert.Equal((new PixelSize(12, 5), new PixelSize(4096, 2), new PixelSize(2, 4096)), (small.PixelSize, wide.PixelSize, high.PixelSize));
+    }, CancellationToken.None);
+
+    private static byte[] Bmp(int width, int height, bool hasPixels)
+    {
+        const int Header = 54;
+        var row = ((width * 3) + 3) / 4 * 4;
+        var bytes = new byte[Header + (hasPixels ? row * height : 0)];
+        "BM"u8.CopyTo(bytes);
+        foreach (var (offset, value) in new[] { (2, Header + (row * height)), (10, Header), (14, 40), (18, width), (22, height), (26, 1 | (24 << 16)), (34, row * height) })
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), value);
+        }
+
+        return bytes;
+    }
 
     [Fact]
     public Task DelayedActionsUpdateTheWindow() => Run(static (window, session) =>

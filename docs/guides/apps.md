@@ -53,7 +53,7 @@ An optional fourth argument, `start`, is an action that runs after the first scr
 | `check(label, value, fn(Bool) -> Action)` | A check box |
 | `select(label, options, index, fn(Int) -> Action)` | A list with one selected option |
 | `image(address, description)` | A picture from the assets or from an `https` address |
-| `link(text, address)` | A link that opens outside the application |
+| `link(text, address)` | A link that opens outside the application. The address can start with `https`, `http`, `mailto` or `tel`. |
 | `progress(percent)` | A progress bar. Use `-1` when you do not know how much is left. |
 | `divider()`, `empty()` | A line, or nothing |
 

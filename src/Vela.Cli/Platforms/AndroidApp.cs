@@ -31,10 +31,7 @@ internal sealed partial class PlatformBuild
         await SaveAsync("res/mipmap-anydpi-v26/icon.xml", new XElement("adaptive-icon", new XAttribute(XNamespace.Xmlns + "android", Android),
             new XElement("background", new XAttribute(Android + "drawable", "@color/icon")),
             new XElement("foreground", new XElement("inset", new XAttribute(Android + "drawable", "@mipmap/icon_image"), new XAttribute(Android + "inset", "16.67%")))));
-        // Android refuses connections without encryption. A server on the computer of the developer is the exception.
-        await SaveAsync("res/xml/network.xml", new XElement("network-security-config",
-            new XElement("domain-config", new XAttribute("cleartextTrafficPermitted", "true"),
-                new XElement("domain", "localhost"), new XElement("domain", "127.0.0.1"), new XElement("domain", "10.0.2.2"))));
+        await SaveAsync("res/xml/network.xml", NetworkRules());
         File.Copy(PathTo("res/mipmap-xxxhdpi/icon_image.png"), PathTo("res/mipmap-xxxhdpi/icon.png"));
 
         await RunAsync(tools.Aapt, ["compile", "--dir", "res", "-o", "resources.zip"]);
@@ -61,6 +58,15 @@ internal sealed partial class PlatformBuild
 
         Task SaveAsync(string file, XElement content) => File.WriteAllTextAsync(PathTo(file), content.ToString(), cancellation);
     }
+
+    /// <summary>
+    /// Refuses connections without encryption. Android 9 and later do it by default, and Android 7 and 8 need the rule. A server
+    /// on the computer of the developer is the exception.
+    /// </summary>
+    internal static XElement NetworkRules() => new("network-security-config",
+        new XElement("base-config", new XAttribute("cleartextTrafficPermitted", "false")),
+        new XElement("domain-config", new XAttribute("cleartextTrafficPermitted", "true"),
+            new XElement("domain", "localhost"), new XElement("domain", "127.0.0.1"), new XElement("domain", "10.0.2.2")));
 
     internal static XElement Manifest(VelaAppInfo app, bool usesNetwork, bool readsConnection)
     {

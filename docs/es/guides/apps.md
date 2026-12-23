@@ -53,7 +53,7 @@ El cuarto argumento, `start`, es opcional. Es una acción que se ejecuta despué
 | `check(label, value, fn(Bool) -> Action)` | Una casilla |
 | `select(label, options, index, fn(Int) -> Action)` | Una lista con una opción elegida |
 | `image(address, description)` | Una imagen de los archivos incluidos o de una dirección `https` |
-| `link(text, address)` | Un enlace que se abre fuera de la aplicación |
+| `link(text, address)` | Un enlace que se abre fuera de la aplicación. La dirección puede empezar por `https`, `http`, `mailto` o `tel`. |
 | `progress(percent)` | Una barra de progreso. Usa `-1` si no sabes cuánto falta. |
 | `divider()`, `empty()` | Una línea, o nada |
 

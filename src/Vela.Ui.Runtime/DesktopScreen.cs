@@ -13,6 +13,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using SkiaSharp;
 using Vela.App;
 
 namespace Vela.Ui;
@@ -341,7 +342,9 @@ internal sealed class DesktopScreen
         }
         else if (part.Node is HyperlinkButton link)
         {
-            link.NavigateUri = Uri.TryCreate(value, UriKind.Absolute, out var address) ? address : null;
+            // The system opens a file or a program with the same call, so only these addresses are allowed. An address without
+            // a scheme, such as "//server/file", becomes a file here.
+            link.NavigateUri = Uri.TryCreate(value, UriKind.Absolute, out var address) && address.Scheme is "https" or "http" or "mailto" or "tel" ? address : null;
             link.IsEnabled = link.NavigateUri is not null;
         }
         else if (part.Image is { } image)
@@ -418,7 +421,9 @@ internal sealed class DesktopScreen
         }
         catch (Exception exception)
         {
-            AppHost.Current.Report($"The image '{address}' was not shown: {exception.Message}");
+            // An address can carry a key in its query, and an image can be the address itself. The message can repeat both.
+            var name = address.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "data:" : address.Split('?', '#')[0];
+            AppHost.Current.Report($"The image '{name}' was not shown: {exception.Message.Replace(address, name, StringComparison.Ordinal)}");
         }
     }
 
@@ -442,11 +447,27 @@ internal sealed class DesktopScreen
             ? Decode(await File.ReadAllBytesAsync(file).ConfigureAwait(false))
             : throw new InvalidDataException("It is outside the folder of the application.");
 
-        static Bitmap Decode(byte[] bytes)
+    }
+
+    /// <summary>Reads an image. A small file can describe one that needs more memory than the computer has, so its size is checked first.</summary>
+    /// <exception cref="InvalidDataException">The image is too large, or its format is not supported.</exception>
+    internal static Bitmap Decode(byte[] bytes)
+    {
+        const int Side = 4096;
+        const long Pixels = 64 * 1024 * 1024;
+        using var stream = new MemoryStream(bytes);
+        using var data = SKData.CreateCopy(bytes);
+        using var codec = SKCodec.Create(data) ?? throw new InvalidDataException("Its format is not supported.");
+        var (width, height) = (codec.Info.Width, codec.Info.Height);
+        var scale = Math.Min(1f, (float)Side / Math.Max(width, height));
+        // Some formats can be read at a smaller size. The others need the memory of the whole image.
+        var read = codec.GetScaledDimensions(scale);
+        if ((long)read.Width * read.Height > Pixels)
         {
-            using var stream = new MemoryStream(bytes);
-            return new Bitmap(stream);
+            throw new InvalidDataException($"It has {width} × {height} pixels, which is too many.");
         }
+
+        return scale == 1 ? new Bitmap(stream) : width >= height ? Bitmap.DecodeToWidth(stream, Side) : Bitmap.DecodeToHeight(stream, Side);
     }
 
     /// <summary>The controls of one view.</summary>

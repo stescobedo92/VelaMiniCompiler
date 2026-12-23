@@ -113,6 +113,8 @@ public sealed class ViewTreeTests
     [InlineData("java\nscript:alert(1)", false, false)]
     [InlineData("\u0001javascript:alert(1)", false, false)]
     [InlineData("file:///etc/passwd", false, false)]
+    [InlineData(@"\\server\share\program.exe", false, false)]
+    [InlineData(@"\\?\C:\program.exe", false, false)]
     public void OnlySafeAddressesReachTheScreen(string address, bool isLink, bool isImage)
     {
         Assert.Equal(isLink ? address : "", VelaView.Link("", address).Value);

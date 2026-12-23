@@ -235,7 +235,8 @@ public static class VelaView
         var end = trimmed.IndexOfAny(":/?#");
         if (end < 0 || trimmed[end] != ':')
         {
-            return trimmed.ToString();
+            // Windows reads "\\server\file" as a file of another computer.
+            return trimmed.Contains('\\') ? "" : trimmed.ToString();
         }
 
         var scheme = trimmed[..end];

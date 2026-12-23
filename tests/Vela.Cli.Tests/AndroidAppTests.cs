@@ -24,6 +24,16 @@ public sealed class AndroidAppTests
     }
 
     [Fact]
+    public void OnlyTheComputerOfTheDeveloperCanBeReachedWithoutEncryption()
+    {
+        var rules = PlatformBuild.NetworkRules();
+        Assert.Equal("false", rules.Element("base-config")!.Attribute("cleartextTrafficPermitted")!.Value);
+        var exception = Assert.Single(rules.Elements("domain-config"));
+        Assert.Equal(["localhost", "127.0.0.1", "10.0.2.2"], exception.Elements("domain").Select(static domain => domain.Value));
+        Assert.All(exception.Elements("domain"), static domain => Assert.Null(domain.Attribute("includeSubdomains")));
+    }
+
+    [Fact]
     public void TheTitleStaysLiteral()
     {
         var info = VelaAppInfo.Default("tasks") with { Title = "@It's \"A\" \\ <b>" };
