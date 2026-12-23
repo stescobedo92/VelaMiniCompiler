@@ -103,9 +103,15 @@ internal sealed class SearchFilter
         _ => "p.downloads DESC, p.name"
     };
 
+    /// <summary>Gets the text scores as a common table expression, or nothing when the order does not need them.</summary>
+    /// <remarks>It must be materialized: joined directly, SQLite searches the text again for every candidate package.</remarks>
+    public string With(PackageSort sort) => sort == PackageSort.Relevance && _ranking is not null
+        ? "WITH ranked AS MATERIALIZED (SELECT rowid AS id, bm25(package_search, 10, 6, 5, 2, 2, 3, 1) AS score FROM package_search "
+            + "WHERE package_search MATCH $ranking)"
+        : string.Empty;
+
     public string Joins(PackageSort sort) => sort == PackageSort.Relevance && _ranking is not null
-        ? "LEFT JOIN (SELECT rowid, bm25(package_search, 10, 6, 5, 2, 2, 3, 1) AS score FROM package_search "
-            + "WHERE package_search MATCH $ranking) ranked ON ranked.rowid = p.id"
+        ? "LEFT JOIN ranked ON ranked.id = p.id"
         : string.Empty;
 
     public (string Name, object? Value)[] OrderParameters(PackageSort sort) => sort == PackageSort.Relevance && _ranking is not null

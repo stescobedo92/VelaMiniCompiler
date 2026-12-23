@@ -47,7 +47,7 @@ internal sealed class PackageCatalog(RegistryDatabase database, RegistrySettings
         // The page is chosen from narrow rows first; the wide version rows are joined only for the packages on it.
         var page =
             $"""
-            SELECT {SummaryColumns} FROM (
+            {filter.With(sort)} SELECT {SummaryColumns} FROM (
                 SELECT p.id, row_number() OVER (ORDER BY {filter.OrderBy(sort)}) AS position
                 FROM packages p {filter.Joins(sort)} WHERE {filter.Where} ORDER BY {filter.OrderBy(sort)} LIMIT $take OFFSET $skip) hit
             JOIN packages p ON p.id = hit.id JOIN versions v ON v.id = {pointer} ORDER BY hit.position

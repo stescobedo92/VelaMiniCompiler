@@ -15,6 +15,15 @@ internal sealed class RegistryDatabase : IDisposable
     private readonly string _connectionString;
     private volatile bool _disposed;
 
+    // SQLite counts its allocations under one mutex of the process by default. Nothing here reads that count, and without
+    // it readers on different connections do not wait for each other. It is only accepted before the first connection.
+    static RegistryDatabase()
+    {
+        const int MemoryStatus = 9; // SQLITE_CONFIG_MEMSTATUS
+        SQLitePCL.Batteries_V2.Init();
+        _ = SQLitePCL.raw.sqlite3_config(MemoryStatus, 0);
+    }
+
     public RegistryDatabase(string path)
     {
         _connectionString = new SqliteConnectionStringBuilder
