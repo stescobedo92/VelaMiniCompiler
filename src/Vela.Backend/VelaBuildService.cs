@@ -402,39 +402,45 @@ public sealed class VelaBuildService
     /// </summary>
     /// <exception cref="VelaPackageException">No such directory exists and none was chosen.</exception>
     public static string CacheDirectory => UserCacheDirectory.Value ?? throw new VelaPackageException(
-        $"Vela found no build directory that only the current user can write to. Set HOME to a writable directory, or set {CacheDirectoryVariable} to one that other accounts cannot change.");
+        $"Vela found no build directory that only the current user can write to. Set HOME to a writable directory, or set {CacheDirectoryVariable} to one that other accounts cannot change. Vela creates it if it does not exist.");
 
     private static string? FindCacheDirectory()
     {
-        if (Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } chosen)
-        {
-            // vela clean deletes the whole cache, so it never shares a directory with other files.
-            return Path.Combine(Path.GetFullPath(chosen), "vela-build");
-        }
-
+        var chosen = Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } value ? Path.GetFullPath(value) : null;
         if (OperatingSystem.IsWindows())
         {
             // The temporary directory of Windows belongs to the user.
-            return Path.Combine(Path.GetTempPath(), "vela");
+            return chosen is null ? Path.Combine(Path.GetTempPath(), "vela") : Path.Combine(chosen, "vela-build");
         }
 
         // The administrator can change the files of any account, and HOME may still name the account that ran sudo.
         // These parents can only be written by the administrator.
-        var parent = !Environment.IsPrivilegedProcess
+        var parent = chosen ?? (!Environment.IsPrivilegedProcess
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela")
-            : OperatingSystem.IsMacOS() ? "/var/root/.vela" : "/var/cache/vela";
+            : OperatingSystem.IsMacOS() ? "/var/root/.vela" : "/var/cache/vela");
         if (!Path.IsPathRooted(parent))
         {
             return null;
         }
 
         const UnixFileMode onlyUser = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-        var directory = Path.Combine(parent, "build");
+        // vela clean deletes the whole cache, so it never shares a directory with other files.
+        var directory = Path.Combine(parent, chosen is null ? "build" : "vela-build");
         try
         {
             // Only the owner may change a mode, so these calls fail on a directory of somebody else.
             Directory.CreateDirectory(parent, onlyUser);
-            File.SetUnixFileMode(parent, File.GetUnixFileMode(parent) & ~(UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+            var mode = File.GetUnixFileMode(parent);
+            if (chosen is null)
+            {
+                File.SetUnixFileMode(parent, mode & ~(UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+            }
+            else if ((mode & UnixFileMode.OtherWrite) != 0)
+            {
+                // Another account could have prepared the cache. The mode of this directory is not Vela's to change.
+                return null;
+            }
+
             Directory.CreateDirectory(directory, onlyUser);
             File.SetUnixFileMode(directory, onlyUser);
             return directory;

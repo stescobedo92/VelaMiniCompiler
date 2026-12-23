@@ -73,8 +73,8 @@ Common flags: `--color auto|always|never`, verbosity / `--quiet`.
 the system temp directory's `vela` folder. After version 0.7.0 Linux and macOS use
 `~/.vela/build`, which only the current user can open. The administrator account
 uses `/var/cache/vela/build` on Linux. With `VELA_BUILD_DIR`,
-Vela uses the `vela-build` folder inside the directory you choose. Other accounts
-must not be able to change that directory. Unchanged files are not rewritten, and
+Vela uses the `vela-build` folder inside the directory you choose. Vela creates
+that directory if needed and rejects one that every account can write to. Unchanged files are not rewritten, and
 when the generated code, project, `global.json`, linked runtime sources, and
 published outputs are all unchanged the .NET SDK is not invoked at all.
 `vela clean` deletes that cache. After version 0.7.0, large packages also keep the
