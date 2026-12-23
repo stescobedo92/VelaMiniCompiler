@@ -92,7 +92,7 @@ internal static partial class VelaCommandLine
     private static int PackageLogin(CommandOptions options, VelaConsoleRenderer renderer)
     {
         var source = ResolveSource(options.Source);
-        var apiKey = options.ApiKey ?? Environment.GetEnvironmentVariable("VELA_API_KEY");
+        var apiKey = options.ApiKey ?? ReadApiKeyVariable();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             if (Console.IsInputRedirected)
@@ -151,7 +151,7 @@ internal static partial class VelaCommandLine
         using var client = new VelaRegistryClient();
         var endpoint = await client.ResolvePublishEndpointAsync(source, cancellationToken);
         var apiKey = options.ApiKey
-            ?? Environment.GetEnvironmentVariable("VELA_API_KEY")
+            ?? ReadApiKeyVariable()
             ?? new VelaRegistryCredentialStore().Find(source);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
@@ -385,6 +385,10 @@ internal static partial class VelaCommandLine
         renderer.Success("Finished", outdated == 0 ? "all registry dependencies are up to date" : $"{outdated} registry dependenc{(outdated == 1 ? "y has" : "ies have")} updates available");
         return 0;
     }
+
+    /// <summary>Reads <c>VELA_API_KEY</c>. Shells and CI systems set a missing secret to an empty text, which means no key.</summary>
+    private static string? ReadApiKeyVariable() =>
+        Environment.GetEnvironmentVariable("VELA_API_KEY") is { } key && !string.IsNullOrWhiteSpace(key) ? key : null;
 
     /// <summary>Edits a manifest and restores the project, or leaves the manifest and the lock file as they were.</summary>
     private static async Task EditAndRestoreAsync(

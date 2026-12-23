@@ -27,6 +27,7 @@ public sealed class EndToEndTests
         using var author = VelaCommand.Create();
         author.Environment["VELA_REGISTRY_SOURCE"] = source;
         await author.SucceedAsync("package", "login", "--api-key", key);
+        author.Environment["VELA_API_KEY"] = string.Empty;
         await PublishAsync(author, "acme.numbers", "1.0.0", "fn numbers_two() -> Int { return 2; }");
         await PublishAsync(author, "Acme.Greeting", "1.0.0", GreetingSource(0), "acme.numbers = \"^1.0.0\"");
         var again = await author.FailAsync("package", "push", Archive(author, "Acme.Greeting", "acme.greeting", "1.0.0"));
