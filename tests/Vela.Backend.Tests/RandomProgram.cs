@@ -45,9 +45,9 @@ internal sealed class RandomProgram(int seed)
                 next: Box? = nil;
             }
 
-            fn show(name: Text, d: Array<Double>, v: List<Double>, q: List<Int>, g: Array<Float>, p: Box, r: Box) -> Void {
+            fn show(name: Text, d: Array<Double>, v: List<Double>, q: List<Int>, g: Array<Float>, p: Box, r: Box, large: Large) -> Void {
                 print($"{name} {d[0]} {d[1]} {d[2]} {d[3]} | {v[0]} {v[1]} {v[2]} | {q[0]} {q[1]} {q[2]} | {g[0]} {g[1]}");
-                print($"  {p.x} {p.y} {p.k} | {r.x} {r.y} {r.k}");
+                print($"  {p.x} {p.y} {p.k} | {r.x} {r.y} {r.k} | {large.inner.x} {large.inner.y} {large.inner.k}");
             }
 
             class Large() {
@@ -55,6 +55,7 @@ internal sealed class RandomProgram(int seed)
                 z: List<Double> = List<Double>();
                 h: Array<Float> = Array<Float>(40);
                 m: Array<Array<Double>> = Array<Array<Double>>(3);
+                var inner: Box = Box(1.0, 2.0, 0);
             }
 
             fn fill(large: Large, seed: Int, limit: Double, place: Int) -> Void {
@@ -86,6 +87,12 @@ internal sealed class RandomProgram(int seed)
                 d[1] = d[1] - 1.0;
                 p.k = (p.k + 1) % 5;
                 return p.y + amount;
+            }
+
+            fn replace(large: Large, p: Box, amount: Double) -> Double {
+                large.inner = Box(amount, large.inner.x, large.inner.k + 1);
+                p.k = (p.k + 1) % 3;
+                return amount * 0.5;
             }
 
             fn next(p: Box) -> Int {
@@ -258,7 +265,7 @@ internal sealed class RandomProgram(int seed)
         Line("} catch VelaRuntimeException error {");
         Line("    print(error.message);");
         Line("}");
-        Line($"show(\"f{suffix}\", d{suffix}, v{suffix}, q{suffix}, g{suffix}, p{suffix}, r{suffix});");
+        Line($"show(\"f{suffix}\", d{suffix}, v{suffix}, q{suffix}, g{suffix}, p{suffix}, r{suffix}, large{suffix});");
         if (IsVectorFunction(index))
         {
             Line($"show_large(large{suffix});");
@@ -284,6 +291,12 @@ internal sealed class RandomProgram(int seed)
             return;
         }
 
+        if (_random.Next(8) == 0)
+        {
+            WriteCallAssignment();
+            return;
+        }
+
         switch (_random.Next(depth < 3 ? 22 : 14))
         {
             case < 4:
@@ -293,13 +306,13 @@ internal sealed class RandomProgram(int seed)
                 AssignVariable();
                 break;
             case < 11:
-                Assign($"{Pick(["p", "r"])}.{Pick(["x", "y"])}", "Double");
+                Assign($"{Pick(["p", "r", "p", "r", "large.inner"])}.{Pick(["x", "y"])}", "Double");
                 break;
             case 11:
                 Assign($"{Pick(["p", "r"])}.k", "Int");
                 break;
             case 12:
-                Assign($"{Pick(["d", "v", "e"])}[{Index()}]", "Double");
+                Assign($"{Pick(["d", "v", "e", "large.m[p.k & 1]"])}[{Index()}]", "Double");
                 break;
             case 13:
                 Assign(_random.Next(2) == 0 ? $"q[{Index()}]" : $"g[{Index()}]", null);
@@ -345,6 +358,25 @@ internal sealed class RandomProgram(int seed)
         type ??= target[0] == 'q' ? "Int" : "Float";
         var operation = _random.Next(3) == 0 ? "=" : Pick(["+=", "-=", "*=", "+=", "-=", "+=", "-=", "/="]);
         Line($"{target} {operation} {Expression(type, 2)};");
+    }
+
+    /// <summary>Assigns the result of a call that can change where the assignment goes.</summary>
+    private void WriteCallAssignment()
+    {
+        var target = Pick(["d[p.k & 1]", "v[r.k & 1]", "e[p.k]", "large.w[large.inner.k]", "large.m[p.k & 1][1]", "large.inner.x", "large.inner.y", "p.x", "d[i + 1]", "v[1]"]);
+        string? call = null;
+        while (call is null)
+        {
+            call = Call("Double");
+        }
+
+        var value = _random.Next(3) switch
+        {
+            0 => $"{call} * {Operand("Double")}",
+            1 => $"{Pick(["x", "y", "2.0", "p.x"])} + {call} * 0.5",
+            _ => $"({call} - {Operand("Double")}) * {Pick(["x", "0.5"])}"
+        };
+        Line($"{target} {Pick(["=", "=", "=", "+=", "*="])} {value};");
     }
 
     private void WriteIf(int depth)
@@ -471,6 +503,7 @@ internal sealed class RandomProgram(int seed)
     {
         0 => Expression("Int", 2),
         1 => "3",
+        2 => Pick(["p.k", "p.k & 1", "r.k & 1", "large.inner.k", "large.inner.k & 1", "i + 1"]),
         < 6 => $"math.abs({Expression("Int", 1)} % 2)",
         _ => Pick(["0", "1"])
     };
@@ -524,7 +557,7 @@ internal sealed class RandomProgram(int seed)
 
         return (type, _random.Next(3)) switch
         {
-            ("Double", 0) => $"{Pick(["p", "r"])}.{Pick(["x", "y"])}",
+            ("Double", 0) => $"{Pick(["p", "r", "p", "r", "large.inner"])}.{Pick(["x", "y"])}",
             ("Double", 1) => $"{Pick(["d", "v", "e"])}[{SimpleIndex()}]",
             ("Float", 0) => $"g[{SimpleIndex()}]",
             ("Int", 0) => Pick(["p.k", "r.k", "d.length", "e.length", "Int(v.count)", "q[1]"]),
@@ -534,8 +567,9 @@ internal sealed class RandomProgram(int seed)
     }
 
     /// <summary>Calls a function that can fail, and that can change what the rest of the expression reads.</summary>
-    private string? Call(string type) => (type, _random.Next(4)) switch
+    private string? Call(string type) => (type, _random.Next(5)) switch
     {
+        ("Double", 4) => $"replace(large, {Pick(["p", "r"])}, {Pick(["x", "y", "0.5", "r.x", "large.inner.x"])})",
         ("Double", 0) => $"touch({Pick(["p", "r"])}, {Pick(["d", "e"])}, {Pick(["x", "y", "0.5", "r.x", "d[1]"])})",
         ("Double", 1) => $"half({Pick(["x", "y", "p.x", "r.y", "d[0]", "1.0e308"])})",
         ("Double", 2) => $"cell({SimpleIndex()}, {Pick(["0", "1", "i", "j", "p.k", "next(r)"])})",

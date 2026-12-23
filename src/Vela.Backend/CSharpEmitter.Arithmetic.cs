@@ -70,6 +70,12 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the object and the index, as code that identifies the same place in the group.</summary>
         public string? Place { get; init; }
 
+        /// <summary>
+        /// Gets whether the place is the same, and exists or not, before and after a call that computes the value. The place
+        /// is chosen before the value, but a value that waits for its test runs first.
+        /// </summary>
+        public bool IsFixed { get; init; }
+
         /// <summary>Creates the assignment of a value that is already verified.</summary>
         public required Func<string, string> Assign { get; init; }
 
@@ -553,7 +559,8 @@ internal sealed partial class CSharpEmitter
 
     private bool TryJoinGroup(PendingStore store, SyntaxNode source)
     {
-        if (!_optimize || !IsReal(store.Value.Type) || PureOf(store.Value) is not { MayBeMissing: false } pure || (pure.Checks == 0 && _group is null))
+        if (!_optimize || !IsReal(store.Value.Type) || PureOf(store.Value) is not { MayBeMissing: false } pure || (pure.Checks == 0 && _group is null)
+            || (pure.Kept.Count > 0 && !store.IsFixed))
         {
             return false;
         }

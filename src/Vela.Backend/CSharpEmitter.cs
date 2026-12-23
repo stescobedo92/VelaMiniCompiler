@@ -1579,6 +1579,7 @@ internal sealed partial class CSharpEmitter
             Store = new PendingStore(stored)
             {
                 Local = variable,
+                IsFixed = true,
                 Assign = name => $"{variable.CSharpCode} = {name}",
                 Replay = code => $"{variable.CSharpCode} = {code}"
             }
@@ -1623,6 +1624,7 @@ internal sealed partial class CSharpEmitter
             {
                 Memory = objectSymbol.Key + "." + member.Member.Text,
                 Place = target.Code,
+                IsFixed = target.Reads.Count == 0,
                 Assign = name => $"{place} = {name}",
                 Replay = code => $"{place} = {code}"
             }
@@ -1648,6 +1650,7 @@ internal sealed partial class CSharpEmitter
                     {
                         Memory = receiver.Type + "[]",
                         Place = $"{target.Code}[{place}]",
+                        IsFixed = target.Reads.Count == 0 && PureOf(indexValue) is { Reads.Count: 0 },
                         Assign = name => ElementWrite(receiver, VerifiedIndex(indexValue), name, location),
                         Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
                     }

@@ -147,6 +147,61 @@ public sealed class OptimizerTests
         Assert.EndsWith(" 4", lines[3], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("values[box.place] = move(box, 1.5) * 2.0;")]
+    [InlineData("values[box.place] += move(box, 1.5) * 2.0;")]
+    [InlineData("items[box.place] = move(box, 1.5) * 2.0;")]
+    [InlineData("box.values[box.place] = move(box, 1.5) * 2.0;")]
+    [InlineData("box.child.value = move(box, 1.5) * 2.0;")]
+    [InlineData("box.child.value -= move(box, 1.5) * 2.0;")]
+    [InlineData("let first = box.child.value * 3.0; box.child.value = first + move(box, 1.5) * 2.0;")]
+    [InlineData("box.child.values[box.child.place] = move(box, 1.5) * 2.0;")]
+    [InlineData("values[limit + 1] = move(box, 1.5) * 2.0;")]
+    [InlineData("values[limit] = move(box, 1.5) * 2.0;")]
+    public void ACallCannotChangeThePlaceThatAnAssignmentAlreadyChose(string statement)
+    {
+        var source = $$"""
+            class Child(start: Double) {
+                var value: Double = start;
+                var place: Int = 0;
+                var values: Array<Double> = Array<Double>(3);
+            }
+
+            class Box(first: Child) {
+                var place: Int = 0;
+                var child: Child = first;
+                var values: Array<Double> = Array<Double>(3);
+            }
+
+            fn move(box: Box, amount: Double) -> Double {
+                box.place += 1;
+                box.child.place += 1;
+                box.child = Child(50.0);
+                box.values = Array<Double>(3);
+                return amount + 1.0;
+            }
+
+            fn work(box: Box, values: Array<Double>, items: List<Double>, limit: Int) -> Void {
+                {{statement}}
+            }
+
+            fn main() -> Void {
+                let child = Child(4.0);
+                let box = Box(child);
+                let old = box.values;
+                let values = Array<Double>(3);
+                let items = List<Double>();
+                items.append(1.0); items.append(2.0); items.append(3.0);
+                try { work(box, values, items, 2147483647); } catch VelaRuntimeException error { print(error.message); }
+                for index in 0..3 {
+                    print($"{values[index]} {items[index]} {old[index]} {box.values[index]} {child.values[index]} {box.child.values[index]}");
+                }
+                print($"{child.value} {box.child.value} {box.place}");
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Fact]
     public void AVariableOfAnArrayFollowsItsAssignments()
     {
