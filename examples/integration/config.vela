@@ -18,7 +18,8 @@ fn main() -> Int {
     assert yaml.get_path(config, "service.ports.1").value == "8081";
     assert yaml.get_path(config, "service.name").value == "Vela";
     assert !yaml.get_path("a: {b: 1, b: 2}", "a.b").has_value;
-    assert !yaml.get_path("a: 1\nb: &key 2\nc: *key", "a").has_value;
+    assert yaml.get_path("a: &key 2\nb: *key", "b").value == "2";
+    assert !yaml.get_path("a: 1\nb: *missing", "a").has_value;
     assert !yaml.get_path("a: 1\n---\na: 2", "a").has_value;
     let typed = yaml.deserialize<Config>(config).value;
     assert typed.service.ports[1] == 8081;
@@ -42,7 +43,7 @@ fn main() -> Int {
     assert !yaml.deserialize<Service>("name: ok\nports: []\nother: true").has_value;
     assert !yaml.deserialize<Service>("name: ok\nports: [1, '2']").has_value;
     assert !yaml.deserialize<Config>("service: {ports: [], name: x, name: y}").has_value;
-    assert !yaml.deserialize<List<Int>>("[&n 42, *n]").has_value;
+    assert yaml.deserialize<List<Int>>("[&n 42, *n]").value[1] == 42;
     assert !yaml.deserialize<Text>("!external hello").has_value;
     assert !yaml.deserialize<Int>("1\n---\n2").has_value;
     print(yaml.get_path(config, "service.name").value);

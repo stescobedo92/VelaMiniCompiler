@@ -89,7 +89,7 @@ Pair each forward migration with its inverse. `migrate` ignores `*.down.sql`. On
 
 <<< @/../examples/integration/migrations/001_catalog.down.sql
 
-DuckDB supports typed local queries and transactions. This example reads a flat YAML mapping, rolls back a sale and then commits another. The flat YAML reader rejects aliases, tags, duplicate keys and nested collections. It accepts one document of up to 1,048,576 characters.
+DuckDB supports typed local queries and transactions. This example reads a flat YAML mapping, rolls back a sale and then commits another. The flat YAML reader rejects duplicate keys and nested collections. It accepts one document of up to 1,048,576 characters. See [which aliases and tags it accepts](./next#yaml).
 
 <<< @/../examples/integration/analytics.vela
 

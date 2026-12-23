@@ -89,7 +89,7 @@ Asocia cada migración a su inversa. `migrate` omite `*.down.sql`. En SQLite, Po
 
 <<< @/../examples/integration/migrations/001_catalog.down.sql
 
-DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza alias, etiquetas, claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres.
+DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa YAML plano, revierte una venta y confirma otra. El lector de mapas planos rechaza claves duplicadas y colecciones anidadas. Acepta un único documento de hasta 1.048.576 caracteres. Mira [qué alias y etiquetas acepta](./next#yaml).
 
 <<< @/../examples/integration/analytics.vela
 

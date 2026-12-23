@@ -41,7 +41,7 @@ The tests cover specific cases listed in the [production report](./produccion). 
 | 0.9 · Architecture | ✅ [Shared expression opcodes, type conversions, call targets and control regions](./next#ir) | 🟡 Decouple the remaining type binding from C# emission. |
 | 1.0 · Stability | ✅ [Language contracts and compatible upgrades on Windows x64 and Linux x64](./next#ffi) | 🟡 Complete contextual grammar, the memory model and tests on other targets. |
 | 1.1 · Interoperability | ✅ [Reusable callbacks with context and nested record returns in the portable ABI](./next#ffi) | ℹ️ Bindings use serialized calls and scalar callback signatures. |
-| 1.2 · Language | ✅ [Typed YAML for generic records, maps, lists, arrays and options](./next#yaml) | 🟡 Single-document profile without aliases or explicit tags. |
+| 1.2 · Language | ✅ [Typed YAML for generic records, maps, lists, arrays and options](./next#yaml), with [several documents, aliases and standard tags](../examples/data-formats#yaml-documents) after 0.7.0 | ℹ️ Tags of other types and complex keys are rejected. |
 | 1.3 · Targets | ✅ [Compressed browser sites, native adapters and target-specific NuGet locks](./next#targets) | 🟡 Verify each OS, browser, UI and third-party package separately. |
 | 2.0 · Systems | ✅ [LLVM application bitcode, portable record transfers, stream and aggregate loans](./next#loans) | 🟡 Standalone LLVM remains a subset. Loan checking is opt-in. |
 

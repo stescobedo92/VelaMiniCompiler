@@ -18,7 +18,7 @@ function Invoke-DevelopmentCompiler {
 
 Push-Location (Join-Path $PSScriptRoot '../../examples/integration')
 try {
-    foreach ($sample in 'typed-data.vela', 'record-methods.vela', 'standard-data.vela', 'checked-sql.vela', 'web-pipeline.vela', 'analytics.vela', 'managed') {
+    foreach ($sample in 'typed-data.vela', 'deployments.vela', 'record-methods.vela', 'standard-data.vela', 'checked-sql.vela', 'web-pipeline.vela', 'analytics.vela', 'managed') {
         Invoke-DevelopmentCompiler test $sample
     }
     Invoke-DevelopmentCompiler bench arithmetic.vela

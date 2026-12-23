@@ -24,6 +24,7 @@ internal sealed partial class CSharpEmitter
 
         if (call.TypeArguments.Count != 0 &&
             !(module is "vela.core.json" or "vela.core.yaml" && member.Member.Text == "deserialize") &&
+            !(module == "vela.core.yaml" && member.Member.Text == "deserialize_all") &&
             !(module == "vela.core.http" && member.Member.Text == "contract") &&
             module is not ("vela.core.graphql" or "vela.core.grpc") &&
             !(module is "vela.core.sqlite" or "vela.core.postgres" or "vela.core.duckdb" && member.Member.Text is "query_one" or "query_many" or "select_where" or "create_table" or "matches_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async"))

@@ -20,6 +20,9 @@
 - **Changed:** `vela new app` creates a project with `vela.core.app`. The portable application of 0.7.0 still builds, and its example is in `examples/platforms/stock.vela`.
 - Android test builds keep their signing key in the build cache, so `adb install -r` updates an installed application. The key was previously discarded after each build.
 - A type can have the name of a .NET type that the generated code uses, such as `Task` or `Action`. A name declared in a block can be declared again after it. Both previously failed while building the generated C#.
+- **YAML:** `yaml.deserialize_all<T>` reads a text with several documents. The reader accepts aliases, the merge key `<<` and the standard tags, with a limit for what aliases can add. Texts with aliases or tags were previously rejected. See the [example](examples/integration/deployments.vela).
+- Some texts that are not YAML, such as `a: {b: - z}`, ended the program. They now return nothing, like the others.
+- **Security, applications:** a link on the desktop opens only `https`, `http`, `mailto` and `tel`, the desktop does not read images with too many pixels, and the logs show addresses without users or queries.
 - A failed publish shows the error of the .NET SDK. The message was previously empty in some cases.
 - `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
 

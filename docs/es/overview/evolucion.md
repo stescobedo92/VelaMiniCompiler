@@ -42,7 +42,7 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 | 0.9 · Arquitectura | ✅ [Operaciones de expresión, conversiones, llamadas y regiones de control compartidas](./next#ir) | 🟡 Separar la resolución de tipos restante de la generación de C#. |
 | 1.0 · Estabilidad | ✅ [Contratos y actualizaciones compatibles en Windows x64 y Linux x64](./next#ffi) | 🟡 Completar la gramática contextual, el modelo de memoria y las pruebas en otros destinos. |
 | 1.1 · Interoperabilidad | ✅ [Callbacks reutilizables con contexto y retorno de registros anidados en la ABI portable](./next#ffi) | ℹ️ Los enlaces usan llamadas serializadas y firmas escalares de callback. |
-| 1.2 · Lenguaje | ✅ [YAML tipado con registros genéricos, mapas, listas, arreglos y opcionales](./next#yaml) | 🟡 Perfil acotado a un documento sin alias ni etiquetas explícitas. |
+| 1.2 · Lenguaje | ✅ [YAML tipado con registros genéricos, mapas, listas, arreglos y opcionales](./next#yaml), con [varios documentos, alias y etiquetas estándar](../examples/data-formats#yaml-documents) después de 0.7.0 | ℹ️ Se rechazan las etiquetas de otros tipos y las claves complejas. |
 | 1.3 · Destinos | ✅ [Sitios de navegador comprimidos, adaptadores nativos y bloqueos NuGet por destino](./next#targets) | 🟡 Verificar por separado sistemas, navegadores, interfaz gráfica y paquetes externos. |
 | 2.0 · Sistemas | ✅ [Bitcode LLVM de aplicación, movimientos de registros portables, préstamos de flujos y agregados](./next#loans) | 🟡 LLVM autónomo aún cubre un subconjunto. La verificación de préstamos es explícita. |
 

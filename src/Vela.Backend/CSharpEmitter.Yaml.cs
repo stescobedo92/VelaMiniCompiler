@@ -10,7 +10,7 @@ internal sealed partial class CSharpEmitter
     {
         if (call.TypeArguments.Count != 1 || arguments.Length != 1)
         {
-            Report("VEL3006", call.Span, "Expected yaml.deserialize<T>(text).");
+            Report("VEL3006", call.Span, $"Expected yaml.{operation.Text}<T>(text).");
             return new(VelaType.Unknown, "default");
         }
 
@@ -19,8 +19,10 @@ internal sealed partial class CSharpEmitter
         var nodes = 0;
         var active = new HashSet<string>(StringComparer.Ordinal);
         var read = Reader(type, "__root", 0);
-        return EmitCoreFunction(call, operation, arguments, new VelaType("Option", [type]), [VelaType.Text],
-            v => $"{api}.Deserialize<{CSharpType(type)}>({v[0]}, static __root => {read})");
+        // A text can have several documents, and each one is a value of the type.
+        var (method, result) = operation.Text == "deserialize_all" ? ("DeserializeAll", new VelaType("List", [type])) : ("Deserialize", type);
+        return EmitCoreFunction(call, operation, arguments, new VelaType("Option", [result]), [VelaType.Text],
+            v => $"{api}.{method}<{CSharpType(type)}>({v[0]}, static __root => {read})");
 
         static bool Bounded(VelaType value)
         {
