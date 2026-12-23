@@ -28,7 +28,7 @@ Vela collections are concrete runtime types. Their iteration order and failure b
 | Producer/consumer handoff | `Channel<T>` | Delivery order | Bounded or unbounded sends |
 | Dense integer membership | `BitSet` | Ascending set indexes | O(1) word operations |
 
-The key of a map and the element of a set need equality: a number, `Text`, `Bool`, `Date`, `Uuid`, a record, an enum, a struct, an optional value, a `Result`, or a tuple of them. In generic code, declare the type parameter as `K: Equatable`. Without it the compiler reports `VEL3006`.
+The key of a map and the element of a set need equality: a number, `Text`, `Bool`, `Date`, `Instant`, `Uuid`, a record, an enum, a struct, an optional value, a `Result`, or a tuple of them. In generic code, declare the type parameter as `K: Equatable`. Without it the compiler reports `VEL3006`.
 
 ```vela
 class Cache<K: Equatable, V>(load: Fn<(K), V>) {

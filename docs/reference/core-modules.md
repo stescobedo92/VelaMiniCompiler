@@ -9,12 +9,13 @@ Choose an import and follow its link to a complete program. The [package gallery
 
 | Import | Runnable example |
 | --- | --- |
-| `vela.core`, `vela.core.console` | [Read output and exit codes](../examples/language-lab#control) |
-| `vela.core.text`, `vela.core.math`, `vela.core.encoding`, `vela.core.env`, `vela.core.time`, `vela.core.random` | [Transform text, read environment settings and time work](../examples/files-and-processes#message) |
-| `vela.core.crypto` | [Verify a message with HMAC](../examples/files-and-processes#message) |
+| `vela.core`, `vela.core.console` | [Read output and exit codes](../examples/language-lab#control), and [read what a person writes](#console) |
+| `vela.core.text`, `vela.core.math`, `vela.core.encoding`, `vela.core.env`, `vela.core.random` | [Transform text, read environment settings and measure time](../examples/files-and-processes#message) |
+| `vela.core.crypto`, `vela.core.secret` | [Store passwords, encrypt values and hide secrets](../guides/secrets-and-encryption) |
+| `vela.core.time`, `vela.core.date` | [Work with moments, time zones and dates](../guides/date-and-time) |
 | `vela.core.io`, `vela.core.system` | [Write a report and capture a child process](../examples/files-and-processes#process) |
 | `vela.core.json`, `vela.core.yaml` | [Deserialize nested records and collections](../examples/data-formats) |
-| `vela.core.date`, `vela.core.uuid` | [Check leap years and round-trip identifiers](../examples/data-formats#streams) |
+| `vela.core.uuid` | [Round-trip identifiers](../examples/data-formats#streams) |
 | `vela.core.bytes`, `vela.core.stream`, `vela.core.simd` | [Read binary data and compute a dot product](../examples/data-formats#streams) |
 | `vela.core.xml`, `vela.core.regex` | [Extract fields and handle a failed pattern](../examples/data-formats#streams) |
 | `vela.core.ownership` | [Transfer a resource and borrow it for a limited scope](../examples/native-targets#ownership) |
@@ -41,6 +42,58 @@ Every module reports an expected failure as an exception that `catch VelaRuntime
 - `io.write_text`, `io.append_text` and `io.write_lines` write UTF-8 without a byte order mark. `io.read_text` accepts a file with or without the mark.
 - `json.serialize`, `json.quote`, `json.compact` and `json.pretty` keep the letters of every language. They escape `<`, `>`, `&`, `'` and `"`, so the text is safe inside an HTML page. Emoji are escaped too.
 - `print` writes UTF-8 when the output goes to a file or to another program, also on Windows.
+- `io.read_bytes` and `io.write_bytes` read and write a binary file.
+- `io.write_text_atomic` and `io.write_bytes_atomic` replace a file in one step. Another program sees the old content or the new one, never a part, also when the computer stops in the middle. After a failure the old file is still there. The new file takes the permissions of the folder on Windows, and keeps those of the old file on Linux and macOS.
+- `io.list_all_files(folder)` gives the files of a folder and of the folders inside it, in order. It does not enter a linked folder.
+- `io.modified_at(path)` gives the [instant](../guides/date-and-time#instants) of the last change.
+- On Linux and macOS only the current user can open the results of `io.temporary_file` and `io.temporary_directory`.
+
+### A name from another person {#child}
+
+Never join a folder with a name that comes from a request. `io.child(folder, name)` gives the path only when it stays in the folder:
+
+```vela
+fn read_upload(folder: Text, name: Text) -> Bytes? {
+    let path = io.child(folder, name);
+    if !path.has_value || !io.exists(path.value) {
+        return none<Bytes>();
+    }
+    return some<Bytes>(io.read_bytes(path.value));
+}
+```
+
+It gives nothing for `..`, an absolute path, a drive, and a link that leaves the folder. On Windows it also rejects the names that Windows reads in another way, such as `CON`, `a.txt:hidden` and a name with a dot at its end. The file does not need to exist.
+
+The answer is right when you call it. If another person can create links inside the folder, that person can still change it before the program opens the file.
+
+## Read from the console {#console}
+
+```vela
+let user = console.read_line("User: ");
+let password = console.read_password("Password: ");
+if user.has_value && password.has_value {
+    print($"{user.value} wrote {text.length(password.value)} characters");
+}
+```
+
+- `console.read_line(prompt)` reads one line, without the line break. At the end of the input it gives nothing.
+- `console.read_password(prompt)` does not show what the person writes. When the input comes from a file or from another program, it reads a normal line.
+- `console.read_all()` reads the rest of the input.
+- The prompt goes to standard error, so it does not mix with the results when the output goes to a file.
+- The input is UTF-8 when it comes from a file or from another program, also on Windows.
+
+## Encodings {#encoding}
+
+| Function | Result |
+| --- | --- |
+| `encoding.url_encode(text)`, `encoding.url_decode(text)` | One part of a URL. `caf%C3%A9%20%26` is `café &`. A `+` stays a `+` |
+| `encoding.html_encode(text)` | Text that is safe between the tags of a page and inside an attribute with quotation marks. The letters of every language stay |
+| `bytes.to_base64(data)`, `bytes.from_base64(text)` | Standard Base64 |
+| `bytes.to_base64_url(data)`, `bytes.from_base64_url(text)` | Base64 for a URL, without padding |
+| `bytes.encode(text)`, `bytes.decode(data)` | The UTF-8 bytes of a text, and the text of the bytes |
+| `bytes.concat(left, right)` | Both, one after the other |
+
+The functions that read bytes give nothing when the input is not valid. `encoding.url_decode` raises `VelaFormatException`.
 
 ## HTTP and Swagger essentials
 

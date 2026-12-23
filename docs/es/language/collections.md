@@ -28,7 +28,7 @@ Las colecciones de Vela son tipos concretos del runtime. El orden de recorrido y
 | Productores y consumidores | `Channel<T>` | Entrega | Envíos con capacidad acotada o ilimitada |
 | Pertenencia para índices enteros | `BitSet` | Índices activos ascendentes | Operaciones de palabra O(1) |
 
-La clave de un mapa y el elemento de un conjunto necesitan igualdad: un número, `Text`, `Bool`, `Date`, `Uuid`, un registro, una enumeración, una estructura, un valor opcional, un `Result` o una tupla de ellos. En código genérico, declara el parámetro de tipo como `K: Equatable`. Sin esa restricción, el compilador produce `VEL3006`.
+La clave de un mapa y el elemento de un conjunto necesitan igualdad: un número, `Text`, `Bool`, `Date`, `Instant`, `Uuid`, un registro, una enumeración, una estructura, un valor opcional, un `Result` o una tupla de ellos. En código genérico, declara el parámetro de tipo como `K: Equatable`. Sin esa restricción, el compilador produce `VEL3006`.
 
 ```vela
 class Cache<K: Equatable, V>(load: Fn<(K), V>) {

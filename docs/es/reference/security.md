@@ -21,5 +21,15 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 - **Procesos.** `system.exec` inicia el programa que `system.which` encuentra en `PATH`, nunca uno de la carpeta actual, y no usa un intérprete de órdenes. Windows ejecuta los archivos `.cmd` y `.bat` con `cmd.exe`, por lo que sus argumentos no pueden contener comillas dobles, signos de porcentaje ni saltos de línea.
 - **Depuración.** Las tramas DAP se limitan a 16 MiB. El canal local requiere un token de sesión y limita la duración de la negociación.
 
+## Funciones para tu programa {#functions}
+
+- **Contraseñas.** `crypto.hash_password` usa PBKDF2 con HMAC-SHA-256 y 600 000 iteraciones. El texto guardado nombra el algoritmo y su coste. Argon2id no está incluido.
+- **Cifrado.** `crypto.encrypt` usa AES-256-GCM y elige el nonce. El contexto une un valor a su lugar. Un programa no puede seleccionar un modo ni un nonce, y el [formato](/es/guides/secrets-and-encryption#format) no cambiará.
+- **Secretos.** Un `Secret` y un `CryptoKey` escriben `***` en la salida, en los logs y en JSON. El mensaje de un fallo nunca contiene una contraseña, una clave ni un secreto. La memoria del programa no se borra.
+- **Firmas.** `crypto.verify_hmac_sha256` compara en tiempo constante.
+- **Archivos.** `io.child` rechaza un nombre que sale de su carpeta, y los archivos temporales son privados del usuario actual en Linux y macOS.
+
+Consulta los límites de cada una en [Secretos y cifrado](/es/guides/secrets-and-encryption).
+
 ## Cadena de suministro {#supply-chain}
 La restauración y compilación convierten las advertencias NU190x en errores con `NuGetAuditMode=all`. La integración continua ejecuta pruebas en varias plataformas, revisa paquetes vulnerables y utiliza CodeQL. Dependabot revisa NuGet y GitHub Actions. `global.json` fija el SDK y permite `latestFeature` dentro de la versión seleccionada.

@@ -44,18 +44,18 @@ Write the specific handler before the general one. The compiler rejects the oppo
 | --- | --- |
 | `VelaDatabaseException` | `vela.core.sqlite`, `vela.core.postgres` and `vela.core.duckdb`, for every error of the engine |
 | `VelaNetworkException` | `vela.core.http`, `vela.core.graphql`, `vela.core.grpc` and `vela.core.tcp`: a busy port, a refused connection, a timeout, or a mistake in the configuration of a server |
-| `VelaIoException` | `vela.core.io` and `vela.core.stream`. Also a typed query whose columns do not match the record, a NuGet method and a native library |
-| `VelaFormatException` | Text that cannot be read or written as JSON, hexadecimal, Base64 or UTF-8, and an argument outside its range |
+| `VelaIoException` | `vela.core.io` and `vela.core.stream`, a missing `Secret`, and encryption on a system that does not have it. Also a typed query whose columns do not match the record, a NuGet method and a native library |
+| `VelaFormatException` | Text that cannot be read or written as JSON, hexadecimal, Base64 or UTF-8, a key that is not valid, a time zone or a day that does not exist, and an argument outside its range |
 | `VelaAssertionException` | A failed `assert` |
 | `VelaProcessException` | `vela.core.system` |
 | `VelaConcurrencyException` | `vela.concurrent` and channels: a lock released twice, or a value sent to a closed channel |
 | `VelaCancellationException` | Any operation that stops because the program cancelled it |
 | `VelaDependencyInjectionException` | `vela.core.di`: a service that is not registered, a cycle, or a closed provider |
 | `VelaIndexOutOfRangeException`, `VelaKeyNotFoundException`, `VelaNullReferenceException` | An index, a key or an optional value that is not there |
-| `VelaOverflowException`, `VelaArithmeticException`, `VelaInvalidCastException` | Checked arithmetic and conversions |
+| `VelaOverflowException`, `VelaArithmeticException`, `VelaInvalidCastException` | Checked arithmetic and conversions, also with dates and instants |
 | `VelaCleanupException` | Several failures, when a `defer` fails while another failure is on its way |
 
-Some functions return the failure as a value, and do not raise it. A call of a typed gRPC client returns `Result<T, GrpcError>`. `json.deserialize`, `yaml.deserialize` and the `try_` functions return an `Option`.
+Some functions return the failure as a value, and do not raise it. A call of a typed gRPC client returns `Result<T, GrpcError>`. `json.deserialize`, `yaml.deserialize`, `time.parse`, `crypto.decrypt`, `io.child` and the `try_` functions return an `Option`.
 
 The constructor of a service can fail too. `di.get_required` then raises the failure of the constructor, so a handler for `VelaDatabaseException` still works.
 
