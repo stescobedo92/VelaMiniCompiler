@@ -23,11 +23,48 @@ internal sealed partial class CSharpEmitter
         "LinkedList", "List", "Object", "Option", "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
         "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
         "Range", "ReadOnlyMemory", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
-        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void"
+        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void",
+
+        // The generated code discards values with it.
+        "_"
+    };
+
+    /// <summary>The members that every C# type inherits, so a member of a Vela type cannot have the same name and form.</summary>
+    private static readonly HashSet<string> InheritedMembers = new(StringComparer.Ordinal)
+    {
+        "Equals", "Finalize", "GetHashCode", "GetType", "MemberwiseClone", "ReferenceEquals", "ToString"
+    };
+
+    /// <summary>The members that C# adds to a record.</summary>
+    private static readonly HashSet<string> RecordMembers = new(StringComparer.Ordinal)
+    {
+        "Clone", "Deconstruct", "EqualityContract", "PrintMembers"
     };
 
     internal static bool IsHostType(string name) =>
         HostTypes.Contains(name) || name.StartsWith("Vela", StringComparison.Ordinal);
+
+    /// <summary>Reports the members of a type that repeat a name, or that hide a member that C# gives to every type.</summary>
+    private void ValidateMemberNames(StatementSyntax declaration, SyntaxToken type)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (name, parameterCount) in DeclaredMembers.Of(declaration))
+        {
+            if (!names.Add(name.Text))
+            {
+                Report("VEL3000", name.Span, $"Duplicate member '{name.Text}' in '{type.Text}'.", "Give each field and method of a type a different name.");
+            }
+            else if ((InheritedMembers.Contains(name.Text) && parameterCount is null or 0)
+                || (declaration is RecordDeclarationSyntax && RecordMembers.Contains(name.Text)))
+            {
+                Report("VEL3000", name.Span, $"'{name.Text}' cannot be the name of a member of '{type.Text}'.", "Every type already has a member with this name. Choose another one.");
+            }
+        }
+    }
+
+    /// <summary>The C# name of a parameter. Calls with named arguments use it, so it cannot depend on the scope.</summary>
+    private static string ParameterName(ParameterSyntax parameter) =>
+        IsHostType(parameter.Identifier.Text) ? $"{parameter.Identifier.Text}__2" : EscapeIdentifier(parameter.Identifier.Text);
 
     private TypeSymbol? FindDeclaredType(string key) =>
         _records.TryGetValue(key, out var record) ? record
@@ -110,7 +147,7 @@ internal sealed partial class CSharpEmitter
             return EvaluateConstant(constant);
         }
 
-        var functionKey = VelaModuleIndex.Key(module, name.Text);
+        var functionKey = _modules.Key(module, name.Text);
         if (name.Text != "main" && _functions.TryGetValue(functionKey, out var function))
         {
             return EmitFunctionName(name, functionKey, function, expected);

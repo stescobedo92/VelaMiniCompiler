@@ -1697,7 +1697,7 @@ internal sealed partial class CSharpEmitter
     {
         if (ResolveModule(member.Receiver, scope) is { } module)
         {
-            var key = VelaModuleIndex.Key(module, member.Member.Text);
+            var key = _modules.Key(module, member.Member.Text);
             if (member.Member.Text != "main" && _functions.TryGetValue(key, out var function))
             {
                 _modules.CheckFunction(member.Member, key);
@@ -2741,7 +2741,7 @@ internal sealed partial class CSharpEmitter
     private string AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
     {
         symbol.Name = name;
-        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, kind == BindingKind.Local && _functions.ContainsKey(name)));
+        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, IsHostType(name) || (kind == BindingKind.Local && _functions.ContainsKey(name))));
         symbol.Kind = kind;
         symbol.Declaration = span;
         if (_semantic is not null && kind != BindingKind.Synthetic)
@@ -3252,12 +3252,13 @@ internal sealed partial class CSharpEmitter
         /// Chooses the C# name of a new variable. Vela lets a scope reuse a name of the scopes around it, or one that a
         /// block before it has declared. C# rejects both, so the second variable gets a suffix. Separate blocks can
         /// share a name in both languages. A variable with the name of a function gets one too, because C# hides the
-        /// function in the whole block, and Vela only after the declaration.
+        /// function in the whole block, and Vela only after the declaration. So does one with the name of a type that
+        /// the generated code uses.
         /// </summary>
-        public string ReserveCSharpName(string name, bool isFunction)
+        public string ReserveCSharpName(string name, bool isUsed)
         {
             var candidate = name;
-            for (var suffix = 2; IsTaken(candidate) || (isFunction && suffix == 2); suffix++)
+            for (var suffix = 2; IsTaken(candidate) || (isUsed && suffix == 2); suffix++)
             {
                 candidate = $"{name}__{suffix.ToString(CultureInfo.InvariantCulture)}";
             }

@@ -371,7 +371,7 @@ internal sealed partial class CSharpEmitter
         // C# evaluates named arguments in the order of the source too.
         return order.Index().All(static item => item.Index == item.Item)
             ? string.Join(", ", codes)
-            : string.Join(", ", order.Select(index => $"{EscapeIdentifier(parameters[index].Identifier.Text)}: {codes[index]}"));
+            : string.Join(", ", order.Select(index => $"{ParameterName(parameters[index])}: {codes[index]}"));
     }
 
     /// <summary>Returns the position of the parameter that receives <paramref name="argument"/>, or -1 after reporting it.</summary>

@@ -7,7 +7,7 @@ namespace Vela.Backend.Semantics;
 
 /// <summary>Resolves file-local imports and checks declaration access before generating C#.</summary>
 /// <param name="reservedType">Whether Vela itself gives a meaning to the name of a type.</param>
-/// <param name="hostType">Whether the generated C# uses the name for another type, so a declaration needs its own key.</param>
+/// <param name="hostType">Whether the generated C# uses the name for something else, so a declaration needs its own key.</param>
 internal sealed class VelaModuleIndex(
     Func<TextSpan, TextLocation> location, Func<TextSpan, string?>? package, DiagnosticBag diagnostics,
     Func<string, bool> reservedType, Func<string, bool> hostType)
@@ -54,6 +54,7 @@ internal sealed class VelaModuleIndex(
 
         BindImports(directives);
 
+        HashSet<string>? namedLikeAMember = null;
         foreach (var member in root.Members)
         {
             var identifier = member switch
@@ -80,11 +81,15 @@ internal sealed class VelaModuleIndex(
             else
             {
                 AddNamed(member is ConstStatementSyntax ? _constants : _types, identifier.Text, declaration);
+                if (DeclaredMembers.HasNameOfType(member, identifier.Text))
+                {
+                    _ = (namedLikeAMember ??= new(StringComparer.Ordinal)).Add(identifier.Text);
+                }
             }
         }
 
         _reusesReservedType = _types.Keys.Any(reservedType);
-        QualifyKeys(_types, 't', name => reservedType(name) || hostType(name));
+        QualifyKeys(_types, 't', name => reservedType(name) || hostType(name) || namedLikeAMember?.Contains(name) == true);
         QualifyKeys(_constants, 'c', static _ => false);
     }
 
@@ -197,8 +202,11 @@ internal sealed class VelaModuleIndex(
     public string FunctionKey(SyntaxToken identifier) =>
         Key(_modules.GetValueOrDefault(location(identifier.Span).FilePath), identifier.Text);
 
-    public static string Key(string? module, string name) =>
-        module is null || name == "main" ? name : Mangle('m', module, name);
+    public string Key(string? module, string name) =>
+        name == "main" ? name
+        : module is not null ? Mangle('m', module, name)
+        : name == "Main" || hostType(name) ? Mangle('m', string.Empty, name)
+        : name;
 
     private static string Mangle(char kind, string module, string name) =>
         $"__{kind}{module.Length}_{module.Replace("_", "_u", StringComparison.Ordinal).Replace(".", "_d", StringComparison.Ordinal)}_{name}";
