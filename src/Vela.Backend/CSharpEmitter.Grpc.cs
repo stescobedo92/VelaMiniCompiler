@@ -18,6 +18,9 @@ internal sealed partial class CSharpEmitter
     private const string ProtoEmpty = $"{ProtoNamespace}ProtoMessage<{ProtoNamespace}ProtoEmpty, bool>, bool";
     private const int MaximumFieldNumber = 536_870_911;
 
+    // Nobody writes a type with so many, but one that contains itself with a larger type has more in each step.
+    private const int MaximumTypeLevels = 8;
+
     private static readonly string[] GrpcCodes =
     [
         "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "NOT_FOUND", "ALREADY_EXISTS", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED",
@@ -31,7 +34,9 @@ internal sealed partial class CSharpEmitter
     private readonly List<string> _grpcEndpoints = [];
     private readonly Dictionary<string, GrpcType> _grpcReferences = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _grpcMembers = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, VelaType> _grpcNames = new(StringComparer.Ordinal);
+
+    // Messages, enums, and the values of the enums share one scope in Protobuf.
+    private readonly HashSet<string> _grpcNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextSpan> _grpcServices = new(StringComparer.Ordinal);
 
     private ExpressionResult EmitGrpcCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
@@ -297,6 +302,12 @@ internal sealed partial class CSharpEmitter
     /// <summary>Returns the structure of a record or an enum. It exists before its fields, which can contain it again.</summary>
     private GrpcType GrpcMessage(VelaType type, TextSpan span)
     {
+        if (HasMoreLevels(type, MaximumTypeLevels))
+        {
+            Report("VEL3052", span, $"The generic type '{type.Name}' contains itself with a larger type each time, so its messages never end.", "Use the same type arguments in the recursive field.");
+            return GrpcType.Invalid;
+        }
+
         var code = CSharpType(type);
         if (_grpcReferences.TryGetValue(code, out var known))
         {
@@ -312,9 +323,9 @@ internal sealed partial class CSharpEmitter
         _grpcTypes.Add("");
         _grpcDefinitions.Add("");
         CheckProtoName(name, span);
-        if (!_grpcNames.TryAdd(name, type))
+        if (!_grpcNames.Add(name))
         {
-            Report("VEL3052", span, $"The gRPC messages already have a type named '{name}'.", "Rename one of them.");
+            Report("VEL3052", span, $"The gRPC messages already have a type or a value named '{name}'.", "Rename one of them.");
         }
 
         var (members, definition, used) = symbol is null ? GrpcRecord(type, code, span)
@@ -330,6 +341,7 @@ internal sealed partial class CSharpEmitter
     {
         var record = _records[type.Name];
         var fields = ContractFields(type, record, span);
+        var jsonNames = new HashSet<string>(StringComparer.Ordinal);
         if (RequiresItself(type, type, []))
         {
             Report("VEL3052", span, $"No value of '{type}' can be written, because it always contains another one.", "Make the recursive field optional or a list.");
@@ -346,6 +358,7 @@ internal sealed partial class CSharpEmitter
             var fieldSpan = syntax.Type.Span;
             var name = syntax.Identifier.Text;
             CheckProtoName(name, syntax.Identifier.Span);
+            CheckProtoDuplicate(jsonNames, ProtoJsonName(name), syntax.Identifier.Span);
             var number = numbers[index].ToString(CultureInfo.InvariantCulture);
             var local = "__" + index.ToString(CultureInfo.InvariantCulture);
             var member = $"__v.{EscapeIdentifier(name)}";
@@ -421,16 +434,21 @@ internal sealed partial class CSharpEmitter
 
     private (string Members, string Definition, List<GrpcType> Used) GrpcEnum(EnumSymbol symbol, string code, TextSpan span)
     {
-        // The names of the values share one scope with the ones of the other enums.
+        // The values share one scope with the ones of the other enums, so each one starts with the name of its enum.
         var name = symbol.Syntax.Identifier.Text;
         var prefix = ProtoSnakeCase(name) + "_";
         var definition = new StringBuilder(ProtoComment(symbol.Syntax.Documentation, "")).Append("enum ").Append(name).Append(" {\n");
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (index, member) in symbol.Syntax.Members.Index())
         {
-            var value = (prefix + ProtoSnakeCase(member.Identifier.Text)).ToUpperInvariant();
+            var word = ProtoSnakeCase(member.Identifier.Text);
+            var value = (prefix + word).ToUpperInvariant();
             CheckProtoName(value, span);
-            CheckProtoDuplicate(names, value, span);
+            if (CheckProtoDuplicate(_grpcNames, value, span))
+            {
+                CheckProtoDuplicate(names, ProtoJsonName(word), span);
+            }
+
             definition.Append(ProtoComment(member.Documentation, "  ")).Append(CultureInfo.InvariantCulture, $"  {value} = {index}{ProtoDeprecation(member.Attributes)};\n");
         }
 
@@ -448,6 +466,7 @@ internal sealed partial class CSharpEmitter
         var numbers = GrpcNumbers([.. symbol.Syntax.Members.Select(static member => (member.Identifier, member.Attributes))], $"'{symbol.DisplayName}'");
         var used = new List<GrpcType>();
         var names = new HashSet<string>(StringComparer.Ordinal);
+        var jsonNames = new HashSet<string>(StringComparer.Ordinal);
         var (writes, cases, fields) = (new StringBuilder(), new StringBuilder(), new StringBuilder());
         foreach (var (index, member) in symbol.Syntax.Members.Index())
         {
@@ -456,14 +475,15 @@ internal sealed partial class CSharpEmitter
             var number = numbers[index].ToString(CultureInfo.InvariantCulture);
             var target = EscapeIdentifier(member.Identifier.Text);
             CheckProtoName(field, member.Identifier.Span);
-            CheckProtoDuplicate(names, field, member.Identifier.Span);
+            CheckProtoDuplicate(jsonNames, ProtoJsonName(field), member.Identifier.Span);
+            names.Add(field);
             if (variant.FieldTypes.Length > 1)
             {
                 Report("VEL3052", span, $"The variant '{symbol.DisplayName}.{member.Identifier.Text}' has more than one value.", "Put its values in a record.");
                 continue;
             }
 
-            var proto = "google.protobuf.Empty";
+            var proto = ".google.protobuf.Empty";
             if (variant.FieldTypes is [var type])
             {
                 var item = GrpcValue(type, variant.Fields[0].Type.Span);
@@ -484,7 +504,13 @@ internal sealed partial class CSharpEmitter
         var members = $"public static void Write(ref {ProtoNamespace}ProtoWriter __w, {code} __v) {{ switch (__v.__velaCase) {{ {writes}}} }} " +
             $"public static {code} Read(ref {ProtoNamespace}ProtoReader __r) {{ var __x = default(Option<{code}>); while (__r.Next(out var __n)) {{ switch (__n) {{ {cases}default: __r.Skip(); break; }} }} " +
             $"return __x.HasValue ? __x.Value : throw new {ProtoNamespace}ProtoException({QuoteString($"A '{name}' needs one of: {string.Join(", ", names)}.")}); }}";
-        var definition = $"{ProtoComment(symbol.Syntax.Documentation, "")}message {name} {{\n  oneof {(names.Contains("value") ? "value_case" : "value")} {{\n{fields}  }}\n}}\n";
+        var group = "value";
+        while (names.Contains(group))
+        {
+            group += "_case";
+        }
+
+        var definition = $"{ProtoComment(symbol.Syntax.Documentation, "")}message {name} {{\n  oneof {group} {{\n{fields}  }}\n}}\n";
         return (members, definition, used);
     }
 
@@ -527,12 +553,15 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void CheckProtoDuplicate(HashSet<string> names, string name, TextSpan span)
+    private bool CheckProtoDuplicate(HashSet<string> names, string name, TextSpan span)
     {
-        if (!names.Add(name))
+        var isNew = names.Add(name);
+        if (!isNew)
         {
             Report("VEL3052", span, $"Two names become '{name}' in Protobuf.", "Rename one of them.");
         }
+
+        return isNew;
     }
 
     private static string ProtoComment(DocumentationCommentSyntax? documentation, string indentation) =>
@@ -577,6 +606,24 @@ internal sealed partial class CSharpEmitter
         return text.ToString();
     }
 
+    /// <summary>
+    /// Changes <c>in_progress</c> to <c>inProgress</c>, the name in the JSON format. Protobuf compilers reject two names that
+    /// become the same one.
+    /// </summary>
+    private static string ProtoJsonName(string name)
+    {
+        var text = new StringBuilder(name.Length);
+        foreach (var (index, character) in name.Index())
+        {
+            if (character != '_')
+            {
+                text.Append(index > 0 && name[index - 1] == '_' ? char.ToUpperInvariant(character) : character);
+            }
+        }
+
+        return text.ToString();
+    }
+
     private void EmitGrpcTypes()
     {
         if (_grpcEndpoints.Count == 0)
@@ -586,7 +633,7 @@ internal sealed partial class CSharpEmitter
 
         foreach (var (service, span) in _grpcServices)
         {
-            if (_grpcNames.ContainsKey(service))
+            if (_grpcNames.Contains(service))
             {
                 Report("VEL3052", span, $"The service '{service}' has the same name as a message.", "Rename one of them, because a .proto file cannot contain both.");
             }
