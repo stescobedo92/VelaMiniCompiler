@@ -57,7 +57,7 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         foreach (var member in declaration.Members)
         {
-            ValidateAttributes(member.Attributes ?? [], AttributeTarget.EnumMember);
+            ValidateAttributes(member.Attributes ?? [], AttributeTarget.Variant);
             _writer.WriteLine(EscapeIdentifier(member.Identifier.Text) + ",");
         }
 

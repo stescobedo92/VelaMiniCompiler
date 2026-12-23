@@ -25,7 +25,7 @@ internal sealed partial class CSharpEmitter
         if (call.TypeArguments.Count != 0 &&
             !(module is "vela.core.json" or "vela.core.yaml" && member.Member.Text == "deserialize") &&
             !(module == "vela.core.http" && member.Member.Text == "contract") &&
-            module != "vela.core.graphql" &&
+            module is not ("vela.core.graphql" or "vela.core.grpc") &&
             !(module is "vela.core.sqlite" or "vela.core.postgres" or "vela.core.duckdb" && member.Member.Text is "query_one" or "query_many" or "select_where" or "create_table" or "matches_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async"))
         {
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
@@ -435,17 +435,6 @@ internal sealed partial class CSharpEmitter
         "stream_read" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpStream, VelaType.Int], values => $"{values[0]}.ReadText({values[1]})"),
         "stream_close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpStream], values => $"{values[0]}.Dispose()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.http")
-    };
-
-    private ExpressionResult EmitGrpcCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
-    {
-        "create_server" => EmitCoreFunction(call, operation, arguments, VelaType.GrpcServer, [VelaType.Text, VelaType.Int], values => $"VelaGrpc.CreateServer({values[0]}, {values[1]})"),
-        "map" => EmitGrpcMapCallback(call, arguments),
-        "start" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.GrpcServer], values => $"VelaGrpc.Start({values[0]})"),
-        "run" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.GrpcServer], values => $"VelaGrpc.Run({values[0]})"),
-        "stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcServer], values => $"VelaGrpc.Stop({values[0]})"),
-        "client_call" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaGrpc.ClientCall({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
-        _ => ReportUnknownCoreOperation(operation, "vela.core.grpc")
     };
 
     private ExpressionResult EmitHttpRouteCallback(

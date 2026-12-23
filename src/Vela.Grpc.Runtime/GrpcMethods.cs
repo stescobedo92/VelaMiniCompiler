@@ -1,0 +1,302 @@
+using System.Runtime.ExceptionServices;
+using System.Threading.Channels;
+using Grpc.AspNetCore.Server.Model;
+using Grpc.Core;
+using Vela.Runtime;
+
+namespace Vela.Grpc;
+
+/// <summary>Answers a call with one request and one response.</summary>
+public delegate ValueTask<Result<TResponse, GrpcError>> GrpcUnaryHandler<in THandler, in TRequest, TResponse>(
+    THandler handler, TRequest request, GrpcCall call);
+
+/// <summary>Answers a call with one request and many responses. The call ends when the handler returns.</summary>
+public delegate Task<Option<GrpcError>> GrpcServerStreamHandler<in THandler, in TRequest, TResponse>(
+    THandler handler, TRequest request, VelaChannel<TResponse> replies, GrpcCall call);
+
+/// <summary>Answers a call with many requests and one response.</summary>
+public delegate Task<Result<TResponse, GrpcError>> GrpcClientStreamHandler<in THandler, TRequest, TResponse>(
+    THandler handler, VelaChannel<TRequest> requests, GrpcCall call);
+
+/// <summary>Answers a call in which both sides send many messages.</summary>
+public delegate Task<Option<GrpcError>> GrpcDuplexHandler<in THandler, TRequest, TResponse>(
+    THandler handler, VelaChannel<TRequest> requests, VelaChannel<TResponse> replies, GrpcCall call);
+
+/// <summary>The service that ASP.NET Core sees. Its methods are the ones registered in a <see cref="GrpcServer"/>.</summary>
+internal sealed class VelaGrpcService;
+
+internal sealed class GrpcMethodProvider(IReadOnlyCollection<GrpcMethod> methods) : IServiceMethodProvider<VelaGrpcService>
+{
+    public void OnServiceMethodDiscovery(ServiceMethodProviderContext<VelaGrpcService> context)
+    {
+        foreach (var method in methods)
+        {
+            method.Bind(context);
+        }
+    }
+}
+
+internal abstract class GrpcMethod(GrpcServer server, string name, GrpcKind kind)
+{
+    // Enough to keep both sides busy without holding many messages for a slow one.
+    protected const int Buffer = 16;
+
+    protected GrpcServer Server { get; } = server;
+    public string FullName { get; } = name;
+    public string Package => FullName[..Math.Max(FullName.LastIndexOf('.', FullName.IndexOf('/')), 0)];
+    public string Service => FullName[(FullName.LastIndexOf('.', FullName.IndexOf('/')) + 1)..FullName.IndexOf('/')];
+    public string Method => FullName[(FullName.IndexOf('/') + 1)..];
+    public GrpcKind Kind { get; } = kind;
+    public abstract (string Name, GrpcDefinition Definition) Request { get; }
+    public abstract (string Name, GrpcDefinition Definition) Response { get; }
+
+    public abstract void Bind(ServiceMethodProviderContext<VelaGrpcService> context);
+
+    /// <summary>Hides the exceptions of a handler from the client, since their text can contain paths or SQL.</summary>
+    protected RpcException Translate(Exception exception, GrpcCall call, ServerCallContext context)
+    {
+        if (exception is RpcException known)
+        {
+            return known;
+        }
+
+        if (call.Token.IsCancellationRequested && exception is OperationCanceledException or VelaCancellationException or IOException or InvalidOperationException)
+        {
+            return new RpcException(context.CancellationToken.IsCancellationRequested
+                ? new Status(StatusCode.Cancelled, "The call was cancelled.")
+                : new Status(StatusCode.Unavailable, "The server is stopping."));
+        }
+
+        Server.Report(FullName, exception);
+        return new RpcException(new Status(StatusCode.Internal, "The call could not be completed."));
+    }
+
+    /// <summary>Sends every reply of the handler. It ends only after the handler, which uses the call until then.</summary>
+    protected static async Task SendAsync<TResponse>(
+        VelaChannel<TResponse> replies, IServerStreamWriter<TResponse> stream, GrpcCall call, Func<Task<Option<GrpcError>>> handle)
+    {
+        var handling = HandleAsync();
+        try
+        {
+            while (await replies.WaitToReceiveAsync(call.Token))
+            {
+                if (replies.TryReceive().TryGetValue(out var reply))
+                {
+                    await stream.WriteAsync(reply, call.Token);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            call.Cancel();
+            replies.Close();
+            await ((Task)handling).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
+        }
+
+        if ((await handling).TryGetValue(out var error))
+        {
+            throw error.ToException();
+        }
+
+        async Task<Option<GrpcError>> HandleAsync()
+        {
+            try
+            {
+                return await handle();
+            }
+            finally
+            {
+                replies.Close();
+            }
+        }
+    }
+}
+
+/// <summary>Moves the messages of a client to a channel while the handler runs.</summary>
+internal sealed class GrpcRequests<T> : IAsyncDisposable
+{
+    private readonly CancellationTokenSource _source;
+    private readonly Task _reading;
+    private RpcException? _invalid;
+
+    public GrpcRequests(IAsyncStreamReader<T> stream, GrpcCall call, int buffer)
+    {
+        _source = CancellationTokenSource.CreateLinkedTokenSource(call.Token);
+        Channel = new VelaChannel<T>(buffer);
+        _reading = ReadAsync(stream);
+    }
+
+    public VelaChannel<T> Channel { get; }
+
+    /// <summary>Stops reading, and reports a message that was not valid even if the handler ignored it.</summary>
+    public async Task FinishAsync()
+    {
+        await DisposeAsync();
+        if (_invalid is not null)
+        {
+            ExceptionDispatchInfo.Throw(_invalid);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!_reading.IsCompleted)
+        {
+            await _source.CancelAsync();
+            await _reading;
+        }
+
+        _source.Dispose();
+    }
+
+    private async Task ReadAsync(IAsyncStreamReader<T> stream)
+    {
+        try
+        {
+            while (await stream.MoveNext(_source.Token))
+            {
+                await Channel.WriteAsync(stream.Current, _source.Token);
+            }
+
+            Channel.Close();
+        }
+        catch (ChannelClosedException)
+        {
+            // The handler does not want more messages.
+        }
+        catch (Exception exception)
+        {
+            _invalid = exception is RpcException { StatusCode: not StatusCode.Cancelled } invalid ? invalid : null;
+            Channel.Fail(exception);
+        }
+    }
+}
+
+internal abstract class GrpcMethod<TRequest, TResponse>(GrpcServer server, GrpcEndpoint<TRequest, TResponse> endpoint)
+    : GrpcMethod(server, endpoint.Name, endpoint.Kind) where TRequest : class where TResponse : class
+{
+    public override (string Name, GrpcDefinition Definition) Request => (Endpoint.Request.Name, Endpoint.Request.Definition);
+    public override (string Name, GrpcDefinition Definition) Response => (Endpoint.Response.Name, Endpoint.Response.Definition);
+
+    protected GrpcEndpoint<TRequest, TResponse> Endpoint { get; } = endpoint;
+}
+
+internal sealed class GrpcUnaryMethod<THandler, TRequest, TResponse>(
+    GrpcServer server, GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler,
+    GrpcUnaryHandler<THandler, TRequest, TResponse> handle, bool isOpen = false)
+    : GrpcMethod<TRequest, TResponse>(server, endpoint)
+    where TRequest : class where TResponse : class
+{
+    public override void Bind(ServiceMethodProviderContext<VelaGrpcService> context) => context.AddUnaryMethod(Endpoint.Method, [], AnswerAsync);
+
+    private async Task<TResponse> AnswerAsync(VelaGrpcService service, TRequest message, ServerCallContext context)
+    {
+        using var call = new GrpcCall(context, default);
+        try
+        {
+            if (!isOpen)
+            {
+                await Server.CheckAsync(call);
+            }
+
+            var result = await handle(handler, message, call);
+            return result.TryGetValue(out var reply) ? reply : throw result.Error.ToException();
+        }
+        catch (Exception exception)
+        {
+            throw Translate(exception, call, context);
+        }
+    }
+}
+
+internal sealed class GrpcServerStreamMethod<THandler, TRequest, TResponse>(
+    GrpcServer server, GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler,
+    GrpcServerStreamHandler<THandler, TRequest, TResponse> handle)
+    : GrpcMethod<TRequest, TResponse>(server, endpoint)
+    where TRequest : class where TResponse : class
+{
+    public override void Bind(ServiceMethodProviderContext<VelaGrpcService> context) => context.AddServerStreamingMethod(Endpoint.Method, [], AnswerAsync);
+
+    private async Task AnswerAsync(VelaGrpcService service, TRequest message, IServerStreamWriter<TResponse> stream, ServerCallContext context)
+    {
+        using var call = new GrpcCall(context, Server.Stopping);
+        try
+        {
+            await Server.CheckAsync(call);
+            var replies = new VelaChannel<TResponse>(Buffer);
+            await SendAsync(replies, stream, call, () => handle(handler, message, replies, call));
+        }
+        catch (Exception exception)
+        {
+            throw Translate(exception, call, context);
+        }
+    }
+}
+
+internal sealed class GrpcClientStreamMethod<THandler, TRequest, TResponse>(
+    GrpcServer server, GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler,
+    GrpcClientStreamHandler<THandler, TRequest, TResponse> handle)
+    : GrpcMethod<TRequest, TResponse>(server, endpoint)
+    where TRequest : class where TResponse : class
+{
+    public override void Bind(ServiceMethodProviderContext<VelaGrpcService> context) => context.AddClientStreamingMethod(Endpoint.Method, [], AnswerAsync);
+
+    private async Task<TResponse> AnswerAsync(VelaGrpcService service, IAsyncStreamReader<TRequest> stream, ServerCallContext context)
+    {
+        using var call = new GrpcCall(context, Server.Stopping);
+        try
+        {
+            await Server.CheckAsync(call);
+            await using var requests = new GrpcRequests<TRequest>(stream, call, Buffer);
+            Result<TResponse, GrpcError> result;
+            try
+            {
+                result = await handle(handler, requests.Channel, call);
+            }
+            finally
+            {
+                await requests.FinishAsync();
+            }
+
+            return result.TryGetValue(out var reply) ? reply : throw result.Error.ToException();
+        }
+        catch (Exception exception)
+        {
+            throw Translate(exception, call, context);
+        }
+    }
+}
+
+internal sealed class GrpcDuplexMethod<THandler, TRequest, TResponse>(
+    GrpcServer server, GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler,
+    GrpcDuplexHandler<THandler, TRequest, TResponse> handle)
+    : GrpcMethod<TRequest, TResponse>(server, endpoint)
+    where TRequest : class where TResponse : class
+{
+    public override void Bind(ServiceMethodProviderContext<VelaGrpcService> context) => context.AddDuplexStreamingMethod(Endpoint.Method, [], AnswerAsync);
+
+    private async Task AnswerAsync(
+        VelaGrpcService service, IAsyncStreamReader<TRequest> stream, IServerStreamWriter<TResponse> output, ServerCallContext context)
+    {
+        using var call = new GrpcCall(context, Server.Stopping);
+        try
+        {
+            await Server.CheckAsync(call);
+            await using var requests = new GrpcRequests<TRequest>(stream, call, Buffer);
+            var replies = new VelaChannel<TResponse>(Buffer);
+            try
+            {
+                await SendAsync(replies, output, call, () => handle(handler, requests.Channel, replies, call));
+            }
+            finally
+            {
+                await requests.FinishAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            throw Translate(exception, call, context);
+        }
+    }
+}

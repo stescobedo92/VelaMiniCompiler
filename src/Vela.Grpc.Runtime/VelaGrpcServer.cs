@@ -1,7 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text;
+using Grpc.AspNetCore.Server.Model;
 using Grpc.Core;
-using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
@@ -9,15 +10,22 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Vela.Grpc.Protocol;
+using Vela.Runtime;
 
 namespace Vela.Grpc;
 
-/// <summary>gRPC server that dispatches unary calls by method name to Vela handlers.</summary>
+/// <summary>A gRPC server. Its methods, checks and options are fixed when it starts.</summary>
 public sealed class GrpcServer : IAsyncDisposable
 {
     private readonly ConcurrentDictionary<string, Func<string, string>> _handlers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, GrpcMethod> _methods = new(StringComparer.Ordinal);
+    private readonly List<Func<GrpcCall, ValueTask<Option<GrpcError>>>> _checks = [];
     private readonly string _host;
     private readonly int _requestedPort;
+    private (string Certificate, string Password)? _tls;
+    private int _maximumMessageBytes = 4 * 1024 * 1024;
+    private Action<string, string>? _onError;
+    private GrpcHealth? _health;
     private WebApplication? _app;
     private int _port;
 
@@ -28,6 +36,9 @@ public sealed class GrpcServer : IAsyncDisposable
         _requestedPort = port;
     }
 
+    /// <summary>Gets a token that is cancelled when the server begins to stop.</summary>
+    internal CancellationToken Stopping { get; private set; }
+
     /// <summary>Creates a gRPC server.</summary>
     public static GrpcServer Create(string host, int port) => new(host, port);
 
@@ -37,6 +48,149 @@ public sealed class GrpcServer : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ArgumentNullException.ThrowIfNull(handler);
         _handlers[method] = handler;
+    }
+
+    /// <summary>Answers a method that has one request and one response.</summary>
+    public void Unary<THandler, TRequest, TResponse>(
+        GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler, GrpcUnaryHandler<THandler, TRequest, TResponse> handle)
+        where TRequest : class where TResponse : class =>
+        Add(new GrpcUnaryMethod<THandler, TRequest, TResponse>(this, endpoint, handler, handle));
+
+    /// <summary>Answers a method that has one request and many responses.</summary>
+    public void ServerStream<THandler, TRequest, TResponse>(
+        GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler, GrpcServerStreamHandler<THandler, TRequest, TResponse> handle)
+        where TRequest : class where TResponse : class =>
+        Add(new GrpcServerStreamMethod<THandler, TRequest, TResponse>(this, endpoint, handler, handle));
+
+    /// <summary>Answers a method that has many requests and one response.</summary>
+    public void ClientStream<THandler, TRequest, TResponse>(
+        GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler, GrpcClientStreamHandler<THandler, TRequest, TResponse> handle)
+        where TRequest : class where TResponse : class =>
+        Add(new GrpcClientStreamMethod<THandler, TRequest, TResponse>(this, endpoint, handler, handle));
+
+    /// <summary>Answers a method in which both sides send many messages.</summary>
+    public void Duplex<THandler, TRequest, TResponse>(
+        GrpcEndpoint<TRequest, TResponse> endpoint, THandler handler, GrpcDuplexHandler<THandler, TRequest, TResponse> handle)
+        where TRequest : class where TResponse : class =>
+        Add(new GrpcDuplexMethod<THandler, TRequest, TResponse>(this, endpoint, handler, handle));
+
+    /// <summary>Runs before every call, except the health service. An error rejects the call.</summary>
+    public void Before(Func<GrpcCall, Option<GrpcError>> check)
+    {
+        BeforeStart();
+        ArgumentNullException.ThrowIfNull(check);
+        _checks.Add(call => new ValueTask<Option<GrpcError>>(check(call)));
+    }
+
+    /// <summary>Runs before every call, except the health service. An error rejects the call.</summary>
+    public void BeforeAsync(Func<GrpcCall, Task<Option<GrpcError>>> check)
+    {
+        BeforeStart();
+        ArgumentNullException.ThrowIfNull(check);
+        _checks.Add(call => new ValueTask<Option<GrpcError>>(check(call)));
+    }
+
+    /// <summary>Accepts only TLS connections, with a PKCS#12 certificate.</summary>
+    public void UseTls(string certificate, string password)
+    {
+        BeforeStart();
+        ArgumentException.ThrowIfNullOrWhiteSpace(certificate);
+        _tls = (Path.GetFullPath(certificate), password);
+    }
+
+    /// <summary>Sets the largest message that the server receives or sends.</summary>
+    public void SetMaxMessageBytes(int bytes)
+    {
+        BeforeStart();
+        ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1024);
+        _maximumMessageBytes = bytes;
+    }
+
+    /// <summary>Receives the method and the message of each exception that a client only sees as INTERNAL.</summary>
+    public void OnError(Action<string, string> handler)
+    {
+        BeforeStart();
+        ArgumentNullException.ThrowIfNull(handler);
+        _onError = handler;
+    }
+
+    /// <summary>Adds the standard health service, which answers without the checks of <see cref="Before"/>.</summary>
+    public void Health()
+    {
+        BeforeStart();
+        if (_health is not null)
+        {
+            return;
+        }
+
+        var health = new GrpcHealth();
+        var endpoint = new GrpcEndpoint<GrpcHealthRequest, GrpcHealthResponse>(
+            "grpc.health.v1.Health/Check", GrpcKind.Unary, GrpcHealth.Request, GrpcHealth.Response);
+        Add(new GrpcUnaryMethod<GrpcHealth, GrpcHealthRequest, GrpcHealthResponse>(
+            this, endpoint, health, static (health, request, _) => health.CheckAsync(request.Service), isOpen: true));
+        _health = health;
+    }
+
+    /// <summary>Changes the answer of the health service. An empty name means the whole server.</summary>
+    public void SetHealth(string service, bool isServing)
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        (_health ?? throw new InvalidOperationException("Call grpc.health before grpc.set_health.")).Set(service, isServing);
+    }
+
+    /// <summary>Returns the <c>.proto</c> file of a package, for the clients written in other languages.</summary>
+    public string Proto(string package)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        var methods = _methods.Values.Where(method => method.Package == package).ToArray();
+        if (methods.Length == 0)
+        {
+            throw new ArgumentException($"The server has no methods in the package '{package}'.", nameof(package));
+        }
+
+        var file = new StringBuilder();
+        foreach (var service in methods.GroupBy(static method => method.Service))
+        {
+            file.Append("\nservice ").Append(service.Key).Append(" {\n");
+            foreach (var method in service)
+            {
+                file.Append("  rpc ").Append(method.Method)
+                    .Append(method.Kind is GrpcKind.ClientStream or GrpcKind.Duplex ? "(stream " : "(").Append(method.Request.Name)
+                    .Append(method.Kind is GrpcKind.ServerStream or GrpcKind.Duplex ? ") returns (stream " : ") returns (").Append(method.Response.Name)
+                    .Append(");\n");
+            }
+
+            file.Append("}\n");
+        }
+
+        var written = new HashSet<GrpcDefinition>();
+        var pending = new Queue<GrpcDefinition>(methods.SelectMany(static method => new[] { method.Request.Definition, method.Response.Definition }));
+        while (pending.TryDequeue(out var definition))
+        {
+            if (!written.Add(definition))
+            {
+                continue;
+            }
+
+            file.Append('\n').Append(definition.Text);
+            foreach (var used in definition.Uses)
+            {
+                pending.Enqueue(used);
+            }
+        }
+
+        var header = new StringBuilder("syntax = \"proto3\";\n");
+        if (package.Length > 0)
+        {
+            header.Append("\npackage ").Append(package).Append(";\n");
+        }
+
+        if (written.Any(static definition => definition.Text.Contains(" google.protobuf.Empty ", StringComparison.Ordinal)))
+        {
+            header.Append("\nimport \"google/protobuf/empty.proto\";\n");
+        }
+
+        return header.Append(file).ToString();
     }
 
     /// <summary>Starts the server and returns the bound port.</summary>
@@ -51,17 +205,48 @@ public sealed class GrpcServer : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
         {
+            // The limit of gRPC applies to each message. A stream has no total size.
+            options.Limits.MaxRequestBodySize = null;
             options.Listen(IPAddress.Parse(NormalizeHost(_host)), _requestedPort, listen =>
             {
                 listen.Protocols = HttpProtocols.Http2;
+                if (_tls is { } tls)
+                {
+                    listen.UseHttps(tls.Certificate, tls.Password);
+                }
             });
         });
-        builder.Services.AddGrpc();
+        builder.Services.AddGrpc(options =>
+        {
+            options.MaxReceiveMessageSize = _maximumMessageBytes;
+            options.MaxSendMessageSize = _maximumMessageBytes;
+        });
         builder.Services.AddSingleton(this);
+        builder.Services.AddSingleton<VelaGrpcService>();
+        builder.Services.AddSingleton<IServiceMethodProvider<VelaGrpcService>>(new GrpcMethodProvider(_methods.Values));
 
         var app = builder.Build();
-        app.MapGrpcService<VelaRpcDispatcher>();
-        app.Start();
+        Stopping = app.Lifetime.ApplicationStopping;
+        if (_methods.Count > 0)
+        {
+            app.MapGrpcService<VelaGrpcService>();
+        }
+
+        if (!_handlers.IsEmpty || _methods.Count == 0)
+        {
+            app.MapGrpcService<VelaRpcDispatcher>();
+        }
+
+        try
+        {
+            app.Start();
+        }
+        catch
+        {
+            app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            throw;
+        }
+
         _app = app;
         _port = app.Urls.Select(static url => new Uri(url).Port).FirstOrDefault();
         if (_port == 0 && _requestedPort > 0)
@@ -103,6 +288,30 @@ public sealed class GrpcServer : IAsyncDisposable
         return handler(body ?? string.Empty) ?? string.Empty;
     }
 
+    /// <summary>Runs the checks in order. The first error ends the call.</summary>
+    internal async ValueTask CheckAsync(GrpcCall call)
+    {
+        foreach (var check in _checks)
+        {
+            if ((await check(call)).TryGetValue(out var error))
+            {
+                throw error.ToException();
+            }
+        }
+    }
+
+    internal void Report(string method, Exception exception)
+    {
+        try
+        {
+            _onError?.Invoke(method, exception.Message);
+        }
+        catch (Exception)
+        {
+            // A mistake while reporting an error must not change the response.
+        }
+    }
+
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
@@ -111,6 +320,23 @@ public sealed class GrpcServer : IAsyncDisposable
             await _app.StopAsync();
             await _app.DisposeAsync();
             _app = null;
+        }
+    }
+
+    private void Add(GrpcMethod method)
+    {
+        BeforeStart();
+        if (!_methods.TryAdd(method.FullName, method))
+        {
+            throw new ArgumentException($"The method '{method.FullName}' already has a handler.");
+        }
+    }
+
+    private void BeforeStart()
+    {
+        if (_app is not null)
+        {
+            throw new InvalidOperationException("Configure the gRPC server before starting it.");
         }
     }
 
@@ -127,67 +353,20 @@ public sealed class VelaRpcDispatcher : VelaRpc.VelaRpcBase
     public VelaRpcDispatcher(GrpcServer server) => _server = server;
 
     /// <inheritdoc />
-    public override Task<RpcResponse> Call(RpcRequest request, ServerCallContext context)
+    public override async Task<RpcResponse> Call(RpcRequest request, ServerCallContext context)
     {
         ArgumentNullException.ThrowIfNull(request);
+        using var call = new GrpcCall(context, default);
         try
         {
-            var body = _server.Dispatch(request.Method, request.Body);
-            return Task.FromResult(new RpcResponse { Body = body, Status = 0 });
+            await _server.CheckAsync(call);
+            return new RpcResponse { Body = _server.Dispatch(request.Method, request.Body), Status = 0 };
         }
-        catch (RpcException)
+        catch (Exception exception) when (exception is not RpcException)
         {
-            throw;
+            // Exception messages can expose file paths, SQL, and other internals; clients get a generic error.
+            _server.Report(request.Method, exception);
+            throw new RpcException(new Status(StatusCode.Internal, "The call could not be completed."));
         }
-        catch (Exception ex)
-        {
-            throw new RpcException(new Status(StatusCode.Internal, ex.Message));
-        }
-    }
-}
-
-/// <summary>Static helpers emitted by the Vela gRPC core module.</summary>
-public static class VelaGrpc
-{
-    /// <summary>Creates a gRPC server.</summary>
-    public static GrpcServer CreateServer(string host, int port) => GrpcServer.Create(host, port);
-
-    /// <summary>Maps a unary method handler.</summary>
-    public static void Map(GrpcServer server, string method, Func<string, string> handler)
-    {
-        ArgumentNullException.ThrowIfNull(server);
-        server.Map(method, handler);
-    }
-
-    /// <summary>Starts the server and returns the bound port.</summary>
-    public static int Start(GrpcServer server)
-    {
-        ArgumentNullException.ThrowIfNull(server);
-        return server.Start();
-    }
-
-    /// <summary>Runs until shutdown.</summary>
-    public static int Run(GrpcServer server)
-    {
-        ArgumentNullException.ThrowIfNull(server);
-        return server.Run();
-    }
-
-    /// <summary>Stops the server.</summary>
-    public static void Stop(GrpcServer server)
-    {
-        ArgumentNullException.ThrowIfNull(server);
-        server.Stop();
-    }
-
-    /// <summary>Calls a unary method on a running Vela gRPC server (test/client helper).</summary>
-    public static string ClientCall(string host, int port, string method, string body)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(host);
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        using var channel = GrpcChannel.ForAddress($"http://{host}:{port}");
-        var client = new VelaRpc.VelaRpcClient(channel);
-        var response = client.Call(new RpcRequest { Method = method, Body = body ?? string.Empty });
-        return response.Body;
     }
 }

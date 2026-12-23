@@ -309,9 +309,7 @@ internal sealed partial class CSharpEmitter
 
     private (RecordFieldSyntax Syntax, VelaType Type)[] GraphqlFields(VelaType type, RecordSymbol record, TextSpan span)
     {
-        var substitutions = CreateGenericSubstitutions(record.GenericNames, [.. type.TypeArguments]);
-        var fields = record.Syntax.Members.OfType<RecordFieldSyntax>()
-            .Select(field => (field, ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions))).ToArray();
+        var fields = ContractFields(type, record, span);
         if (fields.Length == 0)
         {
             Report("VEL3051", span, $"The record '{type}' has no fields, and a GraphQL type needs at least one.");
@@ -320,6 +318,19 @@ internal sealed partial class CSharpEmitter
         foreach (var (field, _) in fields)
         {
             CheckGraphqlName(field.Identifier.Text, span);
+        }
+
+        return fields;
+    }
+
+    /// <summary>Returns the fields of a record that a client sees, with the type arguments of <paramref name="type"/>.</summary>
+    private (RecordFieldSyntax Syntax, VelaType Type)[] ContractFields(VelaType type, RecordSymbol record, TextSpan span)
+    {
+        var substitutions = CreateGenericSubstitutions(record.GenericNames, [.. type.TypeArguments]);
+        var fields = record.Syntax.Members.OfType<RecordFieldSyntax>()
+            .Select(field => (field, ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions))).ToArray();
+        foreach (var (field, _) in fields)
+        {
             if (field.Visibility?.Text is "private" or "internal")
             {
                 Report("VEL3045", span, $"A public data contract cannot expose '{type}.{field.Identifier.Text}'.");
@@ -364,10 +375,10 @@ internal sealed partial class CSharpEmitter
         return $"{GraphqlHolder}.{name}";
     }
 
-    /// <summary>Names a type as in Vela, without its module. <c>Page&lt;Order&gt;</c> becomes <c>PageOfOrder</c>.</summary>
+    /// <summary>Returns the name of a type in the schema, and reports a name that another type has.</summary>
     private string GraphqlName(VelaType type, SyntaxToken identifier, string suffix, TextSpan span)
     {
-        var name = Simple(type) + suffix;
+        var name = SimpleTypeName(type) + suffix;
         CheckGraphqlName(name, span);
         if (!_graphqlNames.TryAdd(name, type) && !_graphqlNames[name].IsSameAs(type) ||
             name is "Query" or "Mutation" or "Subscription" or "Int" or "Float" or "String" or "Boolean" or "ID" or "Long" or "UInt" or "Decimal" or "Date" or "Bytes" or "JSON")
@@ -376,13 +387,14 @@ internal sealed partial class CSharpEmitter
         }
 
         return QuoteString(name);
+    }
 
-        string Simple(VelaType current)
-        {
-            var simple = _records.TryGetValue(current.Name, out var record) ? record.Syntax.Identifier.Text
-                : _enums.TryGetValue(current.Name, out var symbol) ? symbol.Syntax.Identifier.Text : current.Name;
-            return current.TypeArguments.Count == 0 ? simple : $"{simple}Of{string.Join("And", current.TypeArguments.Select(Simple))}";
-        }
+    /// <summary>Names a type without its module. <c>Page&lt;Order&gt;</c> becomes <c>PageOfOrder</c>.</summary>
+    private string SimpleTypeName(VelaType type)
+    {
+        var simple = _records.TryGetValue(type.Name, out var record) ? record.Syntax.Identifier.Text
+            : _enums.TryGetValue(type.Name, out var symbol) ? symbol.Syntax.Identifier.Text : type.Name;
+        return type.TypeArguments.Count == 0 ? simple : $"{simple}Of{string.Join("And", type.TypeArguments.Select(SimpleTypeName))}";
     }
 
     private void CheckGraphqlName(string name, TextSpan span)

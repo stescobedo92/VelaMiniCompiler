@@ -112,6 +112,9 @@ internal sealed partial class CSharpEmitter
     // or searching all records for a table. Bodies that change it are emitted every time.
     private int _sharedUses;
 
+    // Lets an expression know whether something inside it waits.
+    private int _awaits;
+
     /// <summary>Gets the collected declarations and references, when requested through the compile options.</summary>
     internal VelaIntermediate Intermediate { get; private set; } = null!;
 
@@ -296,6 +299,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("#line default");
         EmitJsonContext();
         EmitGraphqlTypes();
+        EmitGrpcTypes();
         // Resolve actual call targets before propagating loan requirements across functions and modules.
         new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
         new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
@@ -695,6 +699,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitAwait(AwaitExpressionSyntax awaited, Scope scope)
     {
+        _awaits++;
         var future = EmitExpression(awaited.Expression, scope);
         if (!_isEmittingAsyncFunction)
         {
@@ -946,6 +951,27 @@ internal sealed partial class CSharpEmitter
                 "path" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Path"),
                 "method" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Method"),
                 "subject" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Subject"),
+                _ => ReportUnsupportedMember(member, receiver)
+            };
+        }
+
+        if (receiver.Type.IsSameAs(VelaType.GrpcCall))
+        {
+            return member.Member.Text switch
+            {
+                "method" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Method"),
+                "peer" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Peer"),
+                "cancellation" => new ExpressionResult(VelaType.Cancellation, $"{receiver.Code}.Cancellation"),
+                _ => ReportUnsupportedMember(member, receiver)
+            };
+        }
+
+        if (receiver.Type.IsSameAs(VelaType.GrpcError))
+        {
+            return member.Member.Text switch
+            {
+                "code" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Code"),
+                "message" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Message"),
                 _ => ReportUnsupportedMember(member, receiver)
             };
         }
@@ -2257,7 +2283,8 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private ExpressionResult EmitInterpolatedString(InterpolatedStringExpressionSyntax interpolated, Scope scope)
     {
-        var builder = new StringBuilder("string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\"");
+        var awaits = _awaits;
+        var builder = new StringBuilder();
         for (var index = 0; index < interpolated.TextTokens.Count; index++)
         {
             AppendInterpolatedText(builder, interpolated.TextTokens[index].Value as string ?? string.Empty);
@@ -2276,8 +2303,11 @@ internal sealed partial class CSharpEmitter
             builder.Append("{(").Append(hole.Code).Append(")}");
         }
 
-        builder.Append("\")");
-        return new ExpressionResult(VelaType.Text, builder.ToString());
+        // The handler that avoids boxing lives on the stack, and C# cannot keep it while it waits.
+        var format = _awaits == awaits
+            ? "string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\""
+            : "global::System.FormattableString.Invariant($\"";
+        return new ExpressionResult(VelaType.Text, $"{format}{builder}\")");
     }
 
     private static void AppendInterpolatedText(StringBuilder builder, string text)
@@ -2413,8 +2443,8 @@ internal sealed partial class CSharpEmitter
             "Void" or "Unit" when allowVoid => VelaType.Unit,
             "Void" or "Unit" => ReportVoidValueType(named),
             "List" or "Vector" => new VelaType("List", arguments),
-            var name when VelaType.IsBuiltInGeneric(name) => new VelaType(name, arguments),
-            var name when VelaType.TryGetBuiltIn(name, out var builtIn) => builtIn,
+            var name when VelaType.IsBuiltInGeneric(name) => WithModule(named, new VelaType(name, arguments)),
+            var name when VelaType.TryGetBuiltIn(name, out var builtIn) => WithModule(named, builtIn),
             _ when RuntimeExceptionRanks.ContainsKey(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ when genericNames.Contains(named.Identifier.Text) && arguments.Length == 0 => new VelaType(named.Identifier.Text),
             _ => ResolveDeclaredType(named, _modules.TypeKey(named.Identifier), arguments) ?? ReportUnknownType(named)
@@ -2424,6 +2454,28 @@ internal sealed partial class CSharpEmitter
         if (named.QuestionToken is not null)
         {
             type = new VelaType("Option", [type]);
+        }
+
+        return type;
+    }
+
+    /// <summary>Reports a type whose runtime is part of the program only when some file includes its module.</summary>
+    private VelaType WithModule(NamedTypeSyntax named, VelaType type)
+    {
+        var (module, isIncluded) = type.Name switch
+        {
+            "HttpServer" or "HttpRequest" or "HttpResponse" or "HttpStream" => ("vela.core.http", RequiresHttp),
+            "GraphqlSchema" => ("vela.core.graphql", RequiresHttp),
+            "GrpcServer" or "GrpcClient" or "GrpcCall" or "GrpcError" or "GrpcStream" => ("vela.core.grpc", RequiresGrpc),
+            "SqliteDatabase" => ("vela.core.sqlite", RequiresSqlite),
+            "PostgresDatabase" => ("vela.core.postgres", RequiresPostgres),
+            "DuckDatabase" => ("vela.core.duckdb", RequiresDuckDb),
+            "GuiForm" or "GuiControl" => ("vela.core.gui", RequiresGui),
+            _ => ("", true)
+        };
+        if (!isIncluded)
+        {
+            Report("VEL3001", named.Span, $"The type '{type.Name}' belongs to '{module}', which the program does not include.", $"Add 'include {module};'.");
         }
 
         return type;
@@ -2446,7 +2498,7 @@ internal sealed partial class CSharpEmitter
         int expected = type.Name switch
         {
             "List" or "Array" or "Option" or "Future" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "Trie" or "UnionFind" => 1,
-            "Result" or "HashMap" or "SortedMap" or "OrderedMap" or "MultiMap" or "LruCache" => 2,
+            "Result" or "HashMap" or "SortedMap" or "OrderedMap" or "MultiMap" or "LruCache" or "GrpcStream" => 2,
             "BitSet" => 0,
             _ when _records.TryGetValue(type.Name, out var record) => record.GenericNames.Length,
             _ when _objects.TryGetValue(type.Name, out var objectDeclaration) => objectDeclaration.GenericNames.Length,
@@ -2761,6 +2813,13 @@ internal sealed partial class CSharpEmitter
                     if (MaxLength(attribute) is null)
                     {
                         Report("VEL3026", attribute.Span, "@max_length requires one positive integer literal.");
+                    }
+
+                    break;
+                case "number" when target is AttributeTarget.Field or AttributeTarget.Variant:
+                    if (FieldNumber(attribute) is null)
+                    {
+                        Report("VEL3026", attribute.Span, "@number requires an integer literal from 1 to 536870911, except from 19000 to 19999.");
                     }
 
                     break;
@@ -3254,6 +3313,10 @@ internal sealed partial class CSharpEmitter
         "HttpServer" => "HttpServer",
         "GraphqlSchema" => "VelaGraphqlSchema",
         "GrpcServer" => "GrpcServer",
+        "GrpcClient" => "GrpcClient",
+        "GrpcCall" => "GrpcCall",
+        "GrpcError" => "GrpcError",
+        "GrpcStream" when type.TypeArguments.Count == 2 => $"GrpcStreamCall<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
         "SqliteDatabase" => "VelaSqliteDatabase",
         "PostgresDatabase" => "VelaPostgresDatabase",
         "Cancellation" => "VelaCancellation",
@@ -3463,6 +3526,7 @@ internal sealed partial class CSharpEmitter
         Method,
         Field,
         EnumMember,
+        Variant,
         Local
     }
 

@@ -792,7 +792,8 @@ public sealed class LanguageFeatureTests
         var directory = Path.Combine(Path.GetTempPath(), "vela-backend-tests", Guid.NewGuid().ToString("N"));
         try
         {
-            var project = new VelaBuildService(RuntimeProjectPath("Vela.Runtime"), httpRuntimeProjectPath: RuntimeProjectPath("Vela.Http.Runtime")).WriteSourceProject(
+            var project = new VelaBuildService(RuntimeProjectPath("Vela.Runtime"), httpRuntimeProjectPath: RuntimeProjectPath("Vela.Http.Runtime"),
+                grpcRuntimeProjectPath: RuntimeProjectPath("Vela.Grpc.Runtime")).WriteSourceProject(
                 compilation,
                 new BuildOptions("FeatureProgram", directory, Mode: ExecutableMode.FrameworkDependent));
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);

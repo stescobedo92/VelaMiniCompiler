@@ -64,6 +64,25 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void GrpcMessagesAreSharedByTheFunctionsThatUseThem()
+    {
+        static VelaSourceDocument[] Program(string field, string body) =>
+        [
+            Unit("types.vela", $"record Book {{ id: Int; {field} }}\nrecord BookId {{ id: Int; }}\nenum State {{ New, Used }}"),
+            Unit("server.vela", "include vela.core.grpc as grpc;\nfn serve(server: GrpcServer) { grpc.unary<BookId, Book>(server, \"shop.Books/Get\", get); }"),
+            Unit("client.vela", "include vela.core.grpc as grpc;\nfn ask(client: GrpcClient) -> Future<Result<Book, GrpcError>> { return grpc.call_async<BookId, Book>(client, \"shop.Books/Get\", BookId(1)); }"),
+            Unit("get.vela", "fn get(id: BookId) -> Result<Book, GrpcError> { return err<Book, GrpcError>(missing()); }"),
+            Unit("error.vela", "include vela.core.grpc as grpc;\nfn missing() -> GrpcError { return grpc.error(\"NOT_FOUND\", \"\"); }"),
+            Unit("main.vela", $$"""fn one() -> Int { return {{body}}; } fn main() -> Int { return one(); }""")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("title: Text;", "1"), cache, 0);
+        AssertSameAsClean(Program("title: Text;", "2"), cache, 3);
+        AssertSameAsClean(Program("title: Text; state: State;", "2"), cache, 3);
+    }
+
+    [Fact]
     public void MethodsDependOnTheirOwnerButNotOnOtherBodies()
     {
         static VelaSourceDocument[] Program(string field, string body) =>

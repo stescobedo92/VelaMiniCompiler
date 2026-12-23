@@ -28,6 +28,9 @@ public sealed class VelaType
     public static readonly VelaType HttpServer = new("HttpServer");
     public static readonly VelaType GraphqlSchema = new("GraphqlSchema");
     public static readonly VelaType GrpcServer = new("GrpcServer");
+    public static readonly VelaType GrpcClient = new("GrpcClient");
+    public static readonly VelaType GrpcCall = new("GrpcCall");
+    public static readonly VelaType GrpcError = new("GrpcError");
     public static readonly VelaType SqliteDatabase = new("SqliteDatabase");
     public static readonly VelaType PostgresDatabase = new("PostgresDatabase");
     public static readonly VelaType Cancellation = new("Cancellation");
@@ -75,6 +78,9 @@ public sealed class VelaType
         ["HttpServer"] = HttpServer,
         ["GraphqlSchema"] = GraphqlSchema,
         ["GrpcServer"] = GrpcServer,
+        ["GrpcClient"] = GrpcClient,
+        ["GrpcCall"] = GrpcCall,
+        ["GrpcError"] = GrpcError,
         ["SqliteDatabase"] = SqliteDatabase,
         ["PostgresDatabase"] = PostgresDatabase,
         ["Cancellation"] = Cancellation,
@@ -110,7 +116,7 @@ public sealed class VelaType
     internal static bool TryGetBuiltIn(string name, [NotNullWhen(true)] out VelaType? type) => BuiltIns.TryGetValue(name, out type);
 
     /// <summary>Returns whether <paramref name="name"/> is a built-in type that keeps its name and may take type arguments.</summary>
-    internal static bool IsBuiltInGeneric(string name) => name is "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind";
+    internal static bool IsBuiltInGeneric(string name) => name is "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind" or "GrpcStream";
 
     /// <summary>Returns whether the compiler gives <paramref name="name"/> a meaning of its own as a type.</summary>
     internal static bool IsBuiltIn(string name) =>

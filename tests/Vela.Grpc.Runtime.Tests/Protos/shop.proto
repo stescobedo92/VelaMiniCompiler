@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+option csharp_namespace = "Vela.Grpc.Runtime.Tests.Reference";
+
+package shop;
+
+// The same service that ShopMessages.cs describes for Vela.
+service Orders {
+  rpc Get (Item) returns (Item);
+  rpc List (Item) returns (stream Item);
+  rpc Add (stream Item) returns (Item);
+  rpc Chat (stream Item) returns (stream Item);
+}
+
+message Item {
+  int32 id = 1;
+  uint32 count = 2;
+  int64 total = 3;
+  bool active = 4;
+  float ratio = 5;
+  double price = 6;
+  string name = 7;
+  bytes data = 8;
+  repeated int32 numbers = 9;
+  repeated string tags = 10;
+  map<string, int32> stock = 11;
+  optional int32 rating = 12;
+  Item parent = 13;
+  repeated Item children = 14;
+  repeated double weights = 15;
+  map<int32, Item> related = 16;
+}

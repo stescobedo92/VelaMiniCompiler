@@ -113,7 +113,7 @@ src/
   Vela.Runtime/    Checked numeric operations, safe values, collections, ABI types
   Vela.Ui.Runtime/ Avalonia GUI helpers for vela.core.gui
   Vela.Http.Runtime/ Kestrel REST + GraphQL helpers
-  Vela.Grpc.Runtime/ gRPC unary helpers
+  Vela.Grpc.Runtime/ gRPC server, client and Protobuf
   Vela.Backend/    C# emission, packages, ABI manifests, and Native AOT publishing
   Vela.Cli/        Color-aware command-line compiler
 tests/

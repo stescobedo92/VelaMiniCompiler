@@ -85,6 +85,38 @@ public sealed class VelaChannel<T>
         }
     }
 
+    /// <summary>Receives the oldest value, or nothing when the channel is closed and has no more values.</summary>
+    /// <param name="cancellation">The cooperative cancellation handle.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    public async Task<Option<T>> NextAsync(VelaCancellation cancellation, string sourceLocation)
+    {
+        ArgumentNullException.ThrowIfNull(cancellation);
+        try
+        {
+            while (await _channel.Reader.WaitToReadAsync(cancellation.Token).ConfigureAwait(false))
+            {
+                if (_channel.Reader.TryRead(out var value))
+                {
+                    return Option.Some(value);
+                }
+            }
+
+            return Option.None<T>();
+        }
+        catch (OperationCanceledException exception)
+        {
+            throw new VelaCancellationException(sourceLocation, exception);
+        }
+    }
+
+    /// <summary>Sends a value, waiting for buffer space.</summary>
+    /// <param name="value">The value to send.</param>
+    /// <param name="cancellation">Stops the wait.</param>
+    public ValueTask WriteAsync(T value, CancellationToken cancellation) => _channel.Writer.WriteAsync(value, cancellation);
+
+    /// <summary>Closes the channel because its values stopped arriving. Receivers get the error after the buffered values.</summary>
+    public void Fail(Exception error) => _channel.Writer.TryComplete(error);
+
     /// <summary>Waits until a value can be received.</summary>
     /// <param name="cancellation">Stops the wait.</param>
     /// <returns><see langword="false"/> when the channel is closed and has no more values.</returns>
