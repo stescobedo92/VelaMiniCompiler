@@ -54,6 +54,35 @@ public sealed partial class CoreFailureTests : IDisposable
         Assert.True(VelaJson.Deserialize<Note>("\"\ud800\"", NoteContext.Default, static _ => true).IsNone);
     }
 
+    [Fact]
+    public void AServiceGivesTheFailureOfItsConstructor()
+    {
+        var services = new VelaServiceCollection();
+        services.AddSingleton<Note>(static _ => throw new VelaDatabaseException("No database.", VelaDatabaseException.Unavailable, "14", "note.vela:1:1"));
+        services.AddSingleton<Year>(static _ => throw new InvalidOperationException("odd"));
+        var provider = services.BuildServiceProvider();
+
+        Assert.Throws<VelaDatabaseException>(() => provider.GetRequiredService<Note>(Line));
+        VelaRuntimeException failure = Assert.Throws<VelaDependencyInjectionException>(() => provider.GetRequiredService<Year>(Line));
+        Assert.EndsWith($"({Line})", failure.Message, StringComparison.Ordinal);
+        Assert.IsType<InvalidOperationException>(failure.InnerException);
+        failure = Assert.Throws<VelaDependencyInjectionException>(() => provider.GetRequiredService<string>(Line));
+        Assert.Equal(Line, failure.SourceLocation);
+        provider.Dispose();
+        Assert.Equal($"The service provider is closed. ({Line})", Assert.Throws<VelaDependencyInjectionException>(() => provider.CreateScope(Line)).Message);
+    }
+
+    [Fact]
+    public void TheFailuresOfSeveralResourcesAreAllVisible()
+    {
+        IDisposable[] resources = [new Broken("first"), new Broken("second")];
+
+        var failure = Assert.Throws<VelaCleanupException>(() => Disposal.DisposeAll(resources));
+
+        Assert.Equal("second", failure.PrimaryException.Message);
+        Assert.Equal("first", Assert.Single(failure.CleanupExceptions).Message);
+    }
+
     internal sealed record Note(string text, double size);
 
     internal sealed record Year(int año);

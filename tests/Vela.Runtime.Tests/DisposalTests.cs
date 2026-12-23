@@ -15,11 +15,11 @@ public sealed class DisposalTests
             new RecordingDisposable("third", disposalOrder, shouldThrow: true),
         ];
 
-        AggregateException exception = Assert.Throws<AggregateException>(() => Disposal.DisposeAll(resources));
+        VelaCleanupException exception = Assert.Throws<VelaCleanupException>(() => Disposal.DisposeAll(resources));
 
         Assert.Equal(["third", "second", "first"], disposalOrder);
         Assert.Collection(
-            exception.InnerExceptions,
+            exception.CleanupExceptions.Prepend(exception.PrimaryException),
             first => Assert.Equal("third failed during disposal.", first.Message),
             second => Assert.Equal("first failed during disposal.", second.Message));
     }

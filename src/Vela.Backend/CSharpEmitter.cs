@@ -56,7 +56,8 @@ internal sealed partial class CSharpEmitter
         ["VelaProcessException"] = 1,
         ["VelaConcurrencyException"] = 1,
         ["VelaAssertionException"] = 1,
-        ["VelaDatabaseException"] = 1
+        ["VelaDatabaseException"] = 1,
+        ["VelaDependencyInjectionException"] = 1
     };
 
     private readonly DiagnosticBag _diagnostics;

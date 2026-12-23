@@ -14,7 +14,7 @@ internal sealed partial class CSharpEmitter
         {
             "create_collection" => EmitDiCreateCollection(call, operation),
             "build_provider" or "build_provider_with_options" => EmitDiBuildProvider(call, operation, scope),
-            "create_scope" => EmitDiSimple(call, operation, scope, VelaType.ServiceScope, [VelaType.ServiceProvider], values => $"{values[0]}.CreateScope()"),
+            "create_scope" => EmitDiSimple(call, operation, scope, VelaType.ServiceScope, [VelaType.ServiceProvider], values => $"{values[0]}.CreateScope({SourceLocationCode(call)})"),
             "scope_provider" => EmitDiSimple(call, operation, scope, VelaType.ServiceProvider, [VelaType.ServiceScope], values => $"{values[0]}.ServiceProvider"),
             "dispose" => EmitDiSimple(call, operation, scope, VelaType.Unit, [VelaType.ServiceProvider], values => $"{values[0]}.Dispose()"),
             "dispose_scope" => EmitDiSimple(call, operation, scope, VelaType.Unit, [VelaType.ServiceScope], values => $"{values[0]}.Dispose()"),
@@ -64,14 +64,14 @@ internal sealed partial class CSharpEmitter
         {
             return arguments.Length switch
             {
-                1 => FinishDi(call, arguments, [VelaType.ServiceCollection], VelaType.ServiceProvider, $"{ArgumentCode(arguments, 0, VelaType.ServiceCollection)}.BuildServiceProvider(true, false)"),
-                2 => FinishDi(call, arguments, [VelaType.ServiceCollection, VelaType.Bool], VelaType.ServiceProvider, $"{ArgumentCode(arguments, 0, VelaType.ServiceCollection)}.BuildServiceProvider(true, {ArgumentCode(arguments, 1, VelaType.Bool)})"),
+                1 => FinishDi(call, arguments, [VelaType.ServiceCollection], VelaType.ServiceProvider, $"{ArgumentCode(arguments, 0, VelaType.ServiceCollection)}.BuildServiceProvider(true, false, {SourceLocationCode(call)})"),
+                2 => FinishDi(call, arguments, [VelaType.ServiceCollection, VelaType.Bool], VelaType.ServiceProvider, $"{ArgumentCode(arguments, 0, VelaType.ServiceCollection)}.BuildServiceProvider(true, {ArgumentCode(arguments, 1, VelaType.Bool)}, {SourceLocationCode(call)})"),
                 _ => InvalidDiArity(call, operation, "1 or 2"),
             };
         }
 
         return arguments.Length == 3
-            ? FinishDi(call, arguments, [VelaType.ServiceCollection, VelaType.Bool, VelaType.Bool], VelaType.ServiceProvider, $"{ArgumentCode(arguments, 0, VelaType.ServiceCollection)}.BuildServiceProvider({ArgumentCode(arguments, 1, VelaType.Bool)}, {ArgumentCode(arguments, 2, VelaType.Bool)})")
+            ? FinishDi(call, arguments, [VelaType.ServiceCollection, VelaType.Bool, VelaType.Bool], VelaType.ServiceProvider, $"{ArgumentCode(arguments, 0, VelaType.ServiceCollection)}.BuildServiceProvider({ArgumentCode(arguments, 1, VelaType.Bool)}, {ArgumentCode(arguments, 2, VelaType.Bool)}, {SourceLocationCode(call)})")
             : InvalidDiArity(call, operation, "3");
     }
 
@@ -175,12 +175,12 @@ internal sealed partial class CSharpEmitter
         var generic = $"<{CSharpType(serviceType)}>";
         return (keyed, many, optional) switch
         {
-            (false, false, false) => new ExpressionResult(serviceType, $"{arguments[0].Code}.GetRequiredService{generic}()"),
-            (false, false, true) => new ExpressionResult(new VelaType("Option", [serviceType]), $"{arguments[0].Code}.TryGetService{generic}()"),
-            (false, true, _) => new ExpressionResult(new VelaType("List", [serviceType]), $"{arguments[0].Code}.GetServicesVector{generic}()"),
-            (true, false, false) => new ExpressionResult(serviceType, $"{arguments[0].Code}.GetRequiredKeyedService{generic}({keyCode})"),
-            (true, false, true) => new ExpressionResult(new VelaType("Option", [serviceType]), $"{arguments[0].Code}.TryGetKeyedService{generic}({keyCode})"),
-            _ => new ExpressionResult(new VelaType("List", [serviceType]), $"{arguments[0].Code}.GetKeyedServicesVector{generic}({keyCode})"),
+            (false, false, false) => new ExpressionResult(serviceType, $"{arguments[0].Code}.GetRequiredService{generic}({SourceLocationCode(call)})"),
+            (false, false, true) => new ExpressionResult(new VelaType("Option", [serviceType]), $"{arguments[0].Code}.TryGetService{generic}({SourceLocationCode(call)})"),
+            (false, true, _) => new ExpressionResult(new VelaType("List", [serviceType]), $"{arguments[0].Code}.GetServicesVector{generic}({SourceLocationCode(call)})"),
+            (true, false, false) => new ExpressionResult(serviceType, $"{arguments[0].Code}.GetRequiredKeyedService{generic}({keyCode}, {SourceLocationCode(call)})"),
+            (true, false, true) => new ExpressionResult(new VelaType("Option", [serviceType]), $"{arguments[0].Code}.TryGetKeyedService{generic}({keyCode}, {SourceLocationCode(call)})"),
+            _ => new ExpressionResult(new VelaType("List", [serviceType]), $"{arguments[0].Code}.GetKeyedServicesVector{generic}({keyCode}, {SourceLocationCode(call)})"),
         };
     }
 

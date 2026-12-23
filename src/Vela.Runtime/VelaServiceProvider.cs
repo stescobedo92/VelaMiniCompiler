@@ -64,11 +64,12 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
     public VelaServiceProvider Root => _root;
 
     /// <summary>Creates a new scope. Scopes created from another scope share the same root.</summary>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>A disposable service scope.</returns>
-    public VelaServiceScope CreateScope()
+    public VelaServiceScope CreateScope(string? sourceLocation = null)
     {
-        ThrowIfDisposed();
-        _root.ThrowIfDisposed();
+        ThrowIfDisposed(sourceLocation);
+        _root.ThrowIfDisposed(sourceLocation);
         var provider = new VelaServiceProvider(_root);
         lock (_root._sync)
         {
@@ -80,27 +81,31 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
 
     /// <summary>Resolves the last unkeyed registration or throws when none exists.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The resolved service.</returns>
-    public TService GetRequiredService<TService>() => (TService)ResolveSingle(typeof(TService), null, required: true)!;
+    public TService GetRequiredService<TService>(string? sourceLocation = null) => (TService)ResolveSingle(typeof(TService), null, required: true, sourceLocation)!;
 
     /// <summary>Resolves the last keyed registration or throws when none exists.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
     /// <param name="key">The keyed-service key.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The resolved service.</returns>
-    public TService GetRequiredKeyedService<TService>(object? key) => (TService)ResolveSingle(typeof(TService), key, required: true)!;
+    public TService GetRequiredKeyedService<TService>(object? key, string? sourceLocation = null) => (TService)ResolveSingle(typeof(TService), key, required: true, sourceLocation)!;
 
     /// <summary>Resolves the last unkeyed registration without throwing when none exists.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The resolved service, or an empty option.</returns>
-    public Option<TService> TryGetService<TService>() => TryGetKeyedService<TService>(null);
+    public Option<TService> TryGetService<TService>(string? sourceLocation = null) => TryGetKeyedService<TService>(null, sourceLocation);
 
     /// <summary>Resolves the last keyed registration without throwing when none exists.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
     /// <param name="key">The keyed-service key.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The resolved service, or an empty option.</returns>
-    public Option<TService> TryGetKeyedService<TService>(object? key)
+    public Option<TService> TryGetKeyedService<TService>(object? key, string? sourceLocation = null)
     {
-        var value = ResolveSingle(typeof(TService), key, required: false);
+        var value = ResolveSingle(typeof(TService), key, required: false, sourceLocation);
         return value is null ? Option.None<TService>() : Option.Some((TService)value);
     }
 
@@ -122,19 +127,22 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
     /// <summary>Resolves every matching keyed registration in registration order.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
     /// <param name="key">The keyed-service key; AnyKey returns every keyed registration.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>All resolved services.</returns>
-    public IReadOnlyList<TService> GetKeyedServices<TService>(object? key) => [.. ResolveMany(typeof(TService), key).Cast<TService>()];
+    public IReadOnlyList<TService> GetKeyedServices<TService>(object? key, string? sourceLocation = null) => [.. ResolveMany(typeof(TService), key, sourceLocation).Cast<TService>()];
 
     /// <summary>Resolves every unkeyed registration as a Vela list.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>All resolved services.</returns>
-    public VelaVector<TService> GetServicesVector<TService>() => new(GetServices<TService>());
+    public VelaVector<TService> GetServicesVector<TService>(string? sourceLocation = null) => new(GetKeyedServices<TService>(null, sourceLocation));
 
     /// <summary>Resolves every matching keyed registration as a Vela list.</summary>
     /// <typeparam name="TService">The service type.</typeparam>
     /// <param name="key">The keyed-service key.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>All resolved services.</returns>
-    public VelaVector<TService> GetKeyedServicesVector<TService>(object? key) => new(GetKeyedServices<TService>(key));
+    public VelaVector<TService> GetKeyedServicesVector<TService>(object? key, string? sourceLocation = null) => new(GetKeyedServices<TService>(key, sourceLocation));
 
     /// <inheritdoc />
     public object? GetService(Type serviceType)
@@ -142,8 +150,20 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
         ArgumentNullException.ThrowIfNull(serviceType);
         return serviceType == typeof(VelaServiceProvider) || serviceType == typeof(IServiceProvider)
             ? this
-            : ResolveSingle(serviceType, null, required: false);
+            : ResolveSingle(serviceType, null, required: false, null);
     }
+    private object? ResolveSingle(Type serviceType, object? key, bool required, string? sourceLocation)
+    {
+        try
+        {
+            return ResolveSingle(serviceType, key, required);
+        }
+        catch (VelaDependencyInjectionException failure) when (failure.SourceLocation is null && sourceLocation is not null)
+        {
+            throw failure.At(sourceLocation);
+        }
+    }
+
     private object? ResolveSingle(Type serviceType, object? key, bool required)
     {
         if (serviceType == typeof(VelaServiceProvider) || serviceType == typeof(IServiceProvider))
@@ -158,6 +178,18 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
         }
 
         return ResolveDescriptor(descriptors[^1]);
+    }
+
+    private object[] ResolveMany(Type serviceType, object? key, string? sourceLocation)
+    {
+        try
+        {
+            return ResolveMany(serviceType, key);
+        }
+        catch (VelaDependencyInjectionException failure) when (failure.SourceLocation is null && sourceLocation is not null)
+        {
+            throw failure.At(sourceLocation);
+        }
     }
 
     private object[] ResolveMany(Type serviceType, object? key)
@@ -282,16 +314,9 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
             return created ?? throw new VelaDependencyInjectionException(
                 $"The factory for service '{FormatType(descriptor.ServiceType)}' returned null.");
         }
-        catch (VelaDependencyInjectionException)
+        catch (Exception exception) when (exception is not (VelaRuntimeException or OutOfMemoryException))
         {
-            throw;
-        }
-        catch (ObjectDisposedException)
-        {
-            throw;
-        }
-        catch (Exception exception)
-        {
+            // A Vela failure, such as a database that cannot be opened, already says what happened and where.
             throw new VelaDependencyInjectionException(
                 $"Failed to create service '{FormatType(descriptor.ServiceType)}' with implementation '{FormatType(descriptor.ImplementationType)}'.",
                 exception);
@@ -326,8 +351,13 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
         return new VelaDependencyInjectionException($"No service for type '{FormatType(serviceType)}'{keyText} has been registered.{chain}");
     }
 
-    private void ThrowIfDisposed() =>
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, IsScope ? nameof(VelaServiceScope) : nameof(VelaServiceProvider));
+    private void ThrowIfDisposed(string? sourceLocation = null)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            throw new VelaDependencyInjectionException($"The service {(IsScope ? "scope" : "provider")} is closed.", null, sourceLocation);
+        }
+    }
 
     private static Dictionary<ServiceIdentity, VelaServiceDescriptor[]> BuildIndex(VelaServiceDescriptor[] descriptors) =>
         descriptors
@@ -532,10 +562,7 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
         }
 
         ClearCaches();
-        if (errors.Count > 0)
-        {
-            throw new AggregateException("One or more services failed to dispose.", errors);
-        }
+        Disposal.ThrowIfAny(errors);
     }
 
     /// <summary>Asynchronously disposes container-created services owned by this provider in reverse creation order.</summary>
@@ -590,10 +617,7 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
         }
 
         ClearCaches();
-        if (errors.Count > 0)
-        {
-            throw new AggregateException("One or more services failed to dispose.", errors);
-        }
+        Disposal.ThrowIfAny(errors);
     }
 
     private VelaServiceProvider[] SnapshotOpenScopes()
