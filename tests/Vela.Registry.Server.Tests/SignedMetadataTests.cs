@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -126,6 +127,7 @@ public sealed class SignedMetadataTests
         Directory.Move(backup, registry.DataPath);
         registry.Clock.Advance(TimeSpan.FromHours(1));
         await registry.StartAsync();
+        Assert.True(registry.Services.GetRequiredService<TargetsPublisher>().Current().Version > seen);
         await registry.PublishAsync(key, "acme.demo");
         Assert.True(registry.Services.GetRequiredService<TargetsPublisher>().Current().Version > seen);
     }
@@ -192,6 +194,35 @@ public sealed class SignedMetadataTests
         Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
         using var root = await registry.Client.GetAsync("v3/tuf/1.root.json");
         Assert.Contains("immutable", root.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("gzip, br", true)]
+    [InlineData("br", false)]
+    [InlineData("gzip;q=0", false)]
+    public async Task TargetsAreCompressedOnlyForClientsThatAcceptIt(string accepted, bool compressed)
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        await registry.StartAndPublishOneAsync();
+        var plain = await registry.Client.GetByteArrayAsync("v3/tuf/targets.json");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "v3/tuf/targets.json");
+        request.Headers.TryAddWithoutValidation("Accept-Encoding", accepted);
+        using var response = await registry.Client.SendAsync(request);
+
+        Assert.Equal(compressed ? ["gzip"] : [], response.Content.Headers.ContentEncoding);
+        Assert.Contains("Accept-Encoding", response.Headers.Vary);
+        Assert.Equal(compressed, response.Headers.ETag!.Tag.EndsWith("-gzip\"", StringComparison.Ordinal));
+        await using var body = await response.Content.ReadAsStreamAsync();
+        await using var decoded = compressed ? new GZipStream(body, CompressionMode.Decompress) : body;
+        using var content = new MemoryStream();
+        await decoded.CopyToAsync(content);
+        Assert.Equal(plain, content.ToArray());
+
+        using var again = new HttpRequestMessage(HttpMethod.Get, "v3/tuf/targets.json");
+        again.Headers.TryAddWithoutValidation("Accept-Encoding", accepted);
+        again.Headers.IfNoneMatch.Add(response.Headers.ETag!);
+        using var unchanged = await registry.Client.SendAsync(again);
+        Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
     }
 
     [Fact]

@@ -51,7 +51,15 @@ internal static class RegistryEndpoints
         group.MapMethods("/tuf/targets.json", Reads, static (HttpContext context, TargetsPublisher targets) =>
         {
             var current = targets.Current();
-            return Metadata(context, current.Content, current.ETag);
+            context.Response.Headers.Vary = "Accept-Encoding";
+            if (!AcceptsGzip(context.Request))
+            {
+                return Metadata(context, current.Content, current.ETag);
+            }
+
+            // A strong ETag names exact bytes, so the compressed document has its own.
+            context.Response.Headers.ContentEncoding = "gzip";
+            return Metadata(context, current.Compressed, string.Concat(current.ETag.AsSpan(0, current.ETag.Length - 1), "-gzip\""));
         });
         group.MapMethods("/tuf/root.json", Reads, static (HttpContext context, RegistryTrust trust) =>
             Metadata(context, trust.Roots[trust.Root.Version], $"\"root-{trust.Root.Fingerprint}\""));
@@ -298,6 +306,19 @@ internal static class RegistryEndpoints
         return Results.File(
             Path.Combine(PackagePublisher.VersionDirectory(services.GetRequiredService<RegistrySettings>(), file.Name, file.Version), PackagePublisher.ArchiveFile),
             "application/octet-stream", $"{file.Name}.{file.Version}.vpkg", file.PublishedAt, new EntityTagHeaderValue($"\"{file.Sha256}\""), enableRangeProcessing: true);
+    }
+
+    private static bool AcceptsGzip(HttpRequest request)
+    {
+        foreach (var encoding in request.GetTypedHeaders().AcceptEncoding)
+        {
+            if (encoding.Value.Equals("gzip", StringComparison.OrdinalIgnoreCase))
+            {
+                return encoding.Quality is not 0;
+            }
+        }
+
+        return false;
     }
 
     private static IResult Metadata(HttpContext context, byte[] content, string etag)

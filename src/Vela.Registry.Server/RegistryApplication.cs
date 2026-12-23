@@ -47,7 +47,7 @@ public static class RegistryApplication
 
         var app = builder.Build();
         app.Services.GetRequiredService<RegistryTrust>().PublishRoots(settings.RootsPath);
-        app.Services.GetRequiredService<TargetsPublisher>().RenewIfNeededAsync(CancellationToken.None).GetAwaiter().GetResult();
+        app.Services.GetRequiredService<TargetsPublisher>().RenewAsync(CancellationToken.None).GetAwaiter().GetResult();
         app.Use(AddDefaultHeaders);
         app.UseExceptionHandler();
         app.UseStatusCodePages();

@@ -1,9 +1,10 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 
 namespace Vela.Registry.Server;
 
-/// <summary>The current targets document with its strong ETag.</summary>
-internal sealed record TargetsSnapshot(long Version, DateTimeOffset Expires, byte[] Content, string ETag);
+/// <summary>The current targets document, also compressed once for every client that accepts it, with its strong ETag.</summary>
+internal sealed record TargetsSnapshot(long Version, DateTimeOffset Expires, byte[] Content, byte[] Compressed, string ETag);
 
 /// <summary>
 /// Signs targets metadata. The document is stored in the database by the same transaction that changes a version, so a
@@ -34,9 +35,20 @@ internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust 
         var loaded = database.Read(static session => session.First(
             "SELECT version, expires_at, content FROM tuf_targets",
             static row => (Version: row.GetInt64(0), Expires: row.Time(1), Content: row.GetFieldValue<byte[]>(2))));
-        var snapshot = new TargetsSnapshot(loaded.Version, loaded.Expires, loaded.Content, $"\"{Convert.ToHexStringLower(SHA256.HashData(loaded.Content))}\"");
+        var snapshot = new TargetsSnapshot(loaded.Version, loaded.Expires, loaded.Content, Compress(loaded.Content), $"\"{Convert.ToHexStringLower(SHA256.HashData(loaded.Content))}\"");
         Volatile.Write(ref _current, snapshot);
         return snapshot;
+    }
+
+    private static byte[] Compress(byte[] content)
+    {
+        using var output = new MemoryStream(content.Length / 2);
+        using (var gzip = new GZipStream(output, CompressionLevel.Optimal))
+        {
+            gzip.Write(content);
+        }
+
+        return output.ToArray();
     }
 
     /// <summary>Signs the state that <paramref name="session"/>'s write transaction is about to commit.</summary>
@@ -60,6 +72,12 @@ internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust 
             """,
             ("$version", version), ("$expires", expires), ("$key", trust.TargetsKey.Id), ("$content", content));
     }
+
+    /// <summary>
+    /// Signs again, whatever is stored. A server does it when it starts: its data may come from a backup or a disk snapshot,
+    /// and clients that saw a later version would refuse the restored document until the next publication.
+    /// </summary>
+    public Task RenewAsync(CancellationToken cancellationToken) => database.WriteAsync(Sign, cancellationToken);
 
     /// <summary>Signs again when there is no document, the key changed or less than half of the lifetime is left.</summary>
     public Task<bool> RenewIfNeededAsync(CancellationToken cancellationToken) => database.WriteAsync(session =>
