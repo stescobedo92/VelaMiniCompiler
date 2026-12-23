@@ -1,13 +1,14 @@
 # vela.core.encoding
 
-Base64, hexadecimal and UTF-8 sizes.
+Base64, hexadecimal, URL and HTML text.
 
 ```vela
 include vela.core.encoding as encoding;
 
 fn main() -> Void {
     print(encoding.base64_encode("hello"));
-    print(encoding.utf8_byte_count("café"));
+    print(encoding.url_encode("café & té"));
+    print(encoding.html_encode("<b>hello</b>"));
 }
 ```
 
@@ -22,5 +23,8 @@ The compiler contains this module, so a program can use it **without installing 
 | `encoding.base64_encode(Text) -> Text` |
 | `encoding.hex_decode(Text) -> Text` |
 | `encoding.base64_decode(Text) -> Text` |
+| `encoding.url_encode(Text) -> Text` |
+| `encoding.url_decode(Text) -> Text` |
+| `encoding.html_encode(Text) -> Text` |
 
-Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/files-and-processes.html#message).
+Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/reference/core-modules.html#encoding).

@@ -1,14 +1,15 @@
 # vela.core.console
 
-Write to standard output and standard error.
+Read lines and passwords, and write to standard output and standard error.
 
 ```vela
 include vela.core.console as console;
 
 fn main() -> Void {
-    console.write("Loading... ");
-    console.write_line("done");
-    console.write_error_line("one warning");
+    let name = console.read_line("Name: ");
+    if name.has_value {
+        console.write_line($"Hello, {name.value}");
+    }
 }
 ```
 
@@ -24,5 +25,8 @@ The compiler contains this module, so a program can use it **without installing 
 | `console.write_error_line(Text) -> Void` |
 | `console.is_output_redirected() -> Bool` |
 | `console.supports_color() -> Bool` |
+| `console.read_line(Text) -> Option<Text>` |
+| `console.read_password(Text) -> Option<Text>` |
+| `console.read_all() -> Text` |
 
-Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/language-lab.html#control).
+Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/reference/core-modules.html#console).

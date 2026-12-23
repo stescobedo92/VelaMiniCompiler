@@ -1,0 +1,11 @@
+[package]
+name = "vela.core.secret"
+version = "0.8.1"
+kind = "source-library"
+summary = "Values that never appear in the output, in logs or in JSON."
+authors = "Vela"
+license = "Apache-2.0"
+tags = "core, secret, configuration, security"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/secrets-and-encryption.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"
