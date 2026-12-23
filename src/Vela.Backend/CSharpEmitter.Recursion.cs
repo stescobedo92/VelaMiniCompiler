@@ -20,7 +20,8 @@ internal sealed partial class CSharpEmitter
     /// <summary>Returns how many levels of calls a function can do by itself, or zero to leave it as it is.</summary>
     private int UnrolledLevels(FunctionDeclarationSyntax function)
     {
-        if (!_optimize || _options.Profile || function.AsyncKeyword is not null || function.FfiKeyword is not null || function.GenericParameters.Count > 0)
+        if (!_optimize || _options.Profile || function.AsyncKeyword is not null || function.FfiKeyword is not null || function.GenericParameters.Count > 0
+            || SpecializedParameters(function).Length > 0)
         {
             return 0;
         }

@@ -15,7 +15,11 @@ public sealed partial class VelaVector<T>
     }
 
     /// <summary>Sorts by a key, which it computes once for each element. Elements with equal keys keep their order.</summary>
-    public void SortBy<TKey>(Func<T, TKey> key, string sourceLocation)
+    public void SortBy<TKey>(Func<T, TKey> key, string sourceLocation) => SortBy<TKey, VelaFunction<T, TKey>>(new(key), sourceLocation);
+
+    /// <inheritdoc cref="SortBy{TKey}(Func{T, TKey}, string)"/>
+    public void SortBy<TKey, TFunction>(TFunction key, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, TKey>
     {
         var count = _count;
         var version = _version;
@@ -26,7 +30,7 @@ public sealed partial class VelaVector<T>
         {
             for (var index = 0; index < items.Length; index++)
             {
-                entries[index] = new KeyedPosition<TKey>(key(items[index]), index);
+                entries[index] = new KeyedPosition<TKey>(key.Invoke(items[index]), index);
                 RequireUnchanged(version, "sort_by", sourceLocation);
             }
 
@@ -51,7 +55,11 @@ public sealed partial class VelaVector<T>
     /// Sorts with a function that returns a negative number, zero or a positive number. Equal elements keep their order,
     /// and the list does not change when the function fails.
     /// </summary>
-    public void SortWith(Func<T, T, int> compare, string sourceLocation)
+    public void SortWith(Func<T, T, int> compare, string sourceLocation) => SortWith<VelaFunction<T, T, int>>(new(compare), sourceLocation);
+
+    /// <inheritdoc cref="SortWith(Func{T, T, int}, string)"/>
+    public void SortWith<TFunction>(TFunction compare, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, T, int>
     {
         var count = _count;
         var version = _version;
@@ -60,7 +68,7 @@ public sealed partial class VelaVector<T>
         try
         {
             Items.CopyTo(sorted);
-            VelaSequences.StableSort(sorted.AsSpan(0, count), scratch.AsSpan(0, Math.Min(scratch.Length, count)), new FunctionOrder(compare));
+            VelaSequences.StableSort(sorted.AsSpan(0, count), scratch.AsSpan(0, Math.Min(scratch.Length, count)), new FunctionOrder<TFunction>(compare));
             RequireUnchanged(version, "sort_with", sourceLocation);
             _version++;
             sorted.AsSpan(0, count).CopyTo(_array);
@@ -129,14 +137,19 @@ public sealed partial class VelaVector<T>
     }
 
     /// <summary>Returns a new list with the result of a function for each element.</summary>
-    public VelaVector<TResult> Map<TResult>(Func<T, TResult> convert, string sourceLocation)
+    public VelaVector<TResult> Map<TResult>(Func<T, TResult> convert, string sourceLocation) =>
+        Map<TResult, VelaFunction<T, TResult>>(new(convert), sourceLocation);
+
+    /// <inheritdoc cref="Map{TResult}(Func{T, TResult}, string)"/>
+    public VelaVector<TResult> Map<TResult, TFunction>(TFunction convert, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, TResult>
     {
         var version = _version;
         var items = Items;
         var results = items.Length == 0 ? [] : new TResult[items.Length];
         for (var index = 0; index < items.Length; index++)
         {
-            results[index] = convert(items[index]);
+            results[index] = convert.Invoke(items[index]);
             RequireUnchanged(version, "map", sourceLocation);
         }
 
@@ -144,7 +157,11 @@ public sealed partial class VelaVector<T>
     }
 
     /// <summary>Returns a new list with the elements that a function accepts.</summary>
-    public VelaVector<T> Filter(Func<T, bool> accept, string sourceLocation)
+    public VelaVector<T> Filter(Func<T, bool> accept, string sourceLocation) => Filter<VelaFunction<T, bool>>(new(accept), sourceLocation);
+
+    /// <inheritdoc cref="Filter(Func{T, bool}, string)"/>
+    public VelaVector<T> Filter<TFunction>(TFunction accept, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, bool>
     {
         var version = _version;
         var items = Items;
@@ -154,11 +171,20 @@ public sealed partial class VelaVector<T>
         {
             foreach (var item in items)
             {
-                var isAccepted = accept(item);
+                var isAccepted = accept.Invoke(item);
                 RequireUnchanged(version, "filter", sourceLocation);
-                if (isAccepted)
+                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 {
-                    accepted[count++] = item;
+                    if (isAccepted)
+                    {
+                        accepted[count++] = item;
+                    }
+                }
+                else
+                {
+                    // Always writing a plain value costs less than a branch that the processor cannot predict.
+                    accepted[count] = item;
+                    count += isAccepted ? 1 : 0;
                 }
             }
 
@@ -171,17 +197,26 @@ public sealed partial class VelaVector<T>
     }
 
     /// <summary>Returns whether a function accepts an element. It stops at the first one.</summary>
-    public bool Any(Func<T, bool> accept, string sourceLocation) => Find(accept, true, "any", sourceLocation);
+    public bool Any(Func<T, bool> accept, string sourceLocation) => Any<VelaFunction<T, bool>>(new(accept), sourceLocation);
+
+    /// <inheritdoc cref="Any(Func{T, bool}, string)"/>
+    public bool Any<TFunction>(TFunction accept, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, bool> => Find(accept, true, "any", sourceLocation);
 
     /// <summary>Returns whether a function accepts every element. It stops at the first one that it rejects.</summary>
-    public bool All(Func<T, bool> accept, string sourceLocation) => !Find(accept, false, "all", sourceLocation);
+    public bool All(Func<T, bool> accept, string sourceLocation) => All<VelaFunction<T, bool>>(new(accept), sourceLocation);
 
-    private bool Find(Func<T, bool> accept, bool answer, string operation, string sourceLocation)
+    /// <inheritdoc cref="All(Func{T, bool}, string)"/>
+    public bool All<TFunction>(TFunction accept, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, bool> => !Find(accept, false, "all", sourceLocation);
+
+    private bool Find<TFunction>(TFunction accept, bool answer, string operation, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, bool>
     {
         var version = _version;
         foreach (var item in Items)
         {
-            var isAccepted = accept(item);
+            var isAccepted = accept.Invoke(item);
             RequireUnchanged(version, operation, sourceLocation);
             if (isAccepted == answer)
             {
@@ -257,9 +292,10 @@ public sealed partial class VelaVector<T>
         public int Compare(KeyedPosition<TKey> left, KeyedPosition<TKey> right) => VelaCompare.Compare(left.Key, right.Key);
     }
 
-    private readonly struct FunctionOrder(Func<T, T, int> compare) : IVelaOrder<T>
+    private readonly struct FunctionOrder<TFunction>(TFunction compare) : IVelaOrder<T>
+        where TFunction : struct, IVelaFunction<T, T, int>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Compare(T left, T right) => compare(left, right);
+        public int Compare(T left, T right) => compare.Invoke(left, right);
     }
 }

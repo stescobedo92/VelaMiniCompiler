@@ -31,9 +31,9 @@ internal sealed partial class CSharpEmitter
             case "sort_by":
                 var key = ResultOfFunction(call, member, arguments, element);
                 EnsureOrdered(key, call.Arguments.Count == 0 ? call.Span : call.Arguments[0].Span, "Return a number, Bool, Text, Date, Instant or an enum without data.");
-                return EmitLocatedOperation(call, receiver, member, "SortBy", VelaType.Unit, arguments, [CreateFunctionType([element], key)]);
+                return EmitFunctionOperation(call, receiver, member, "SortBy", VelaType.Unit, arguments, CreateFunctionType([element], key), key);
             case "sort_with":
-                return EmitLocatedOperation(call, receiver, member, "SortWith", VelaType.Unit, arguments, [CreateFunctionType([element, element], VelaType.Int)]);
+                return EmitFunctionOperation(call, receiver, member, "SortWith", VelaType.Unit, arguments, CreateFunctionType([element, element], VelaType.Int));
             case "binary_search":
                 EnsureOrdered(element, member.Span);
                 return EmitCollectionOperation(call, receiver, member, "BinarySearch", new VelaType("Option", [VelaType.Int]), arguments, [element]);
@@ -47,13 +47,13 @@ internal sealed partial class CSharpEmitter
                 return EmitLocatedOperation(call, receiver, member, "Sum", element, arguments, []);
             case "map":
                 var result = ResultOfFunction(call, member, arguments, element);
-                return EmitLocatedOperation(call, receiver, member, "Map", new VelaType("List", [result]), arguments, [CreateFunctionType([element], result)]);
+                return EmitFunctionOperation(call, receiver, member, "Map", new VelaType("List", [result]), arguments, CreateFunctionType([element], result), result);
             case "filter":
-                return EmitLocatedOperation(call, receiver, member, "Filter", receiver.Type, arguments, [CreateFunctionType([element], VelaType.Bool)]);
+                return EmitFunctionOperation(call, receiver, member, "Filter", receiver.Type, arguments, CreateFunctionType([element], VelaType.Bool));
             case "any":
-                return EmitLocatedOperation(call, receiver, member, "Any", VelaType.Bool, arguments, [CreateFunctionType([element], VelaType.Bool)]);
+                return EmitFunctionOperation(call, receiver, member, "Any", VelaType.Bool, arguments, CreateFunctionType([element], VelaType.Bool));
             case "all":
-                return EmitLocatedOperation(call, receiver, member, "All", VelaType.Bool, arguments, [CreateFunctionType([element], VelaType.Bool)]);
+                return EmitFunctionOperation(call, receiver, member, "All", VelaType.Bool, arguments, CreateFunctionType([element], VelaType.Bool));
             case "slice":
                 RejectNamedArguments(call, member);
                 return EmitLocatedOperation(call, receiver, member, "Slice", receiver.Type, arguments, [VelaType.Int, VelaType.Int]);

@@ -30,6 +30,7 @@ internal sealed class RandomProgram(int seed)
     private int _indentation;
     private int _loops;
     private int _shortFunctions;
+    private bool _usesFunctionValues;
 
     // One of these many literals is close to a limit.
     private int _rarity;
@@ -111,6 +112,20 @@ internal sealed class RandomProgram(int seed)
                 return 1.0 / Double((a + b) * (a + b + 1) / 2 + a + 1);
             }
 
+            fn reduce<T, R>(items: List<T>, start: R, step: Fn<(R, T), R>) -> R {
+                var result = start;
+                for item in items {
+                    result = step(result, item);
+                }
+                return result;
+            }
+
+            fn each(count: Int, work: Fn<(Int), Void>) -> Void {
+                for index in 0..count {
+                    work(index);
+                }
+            }
+
             fn show_large(large: Large) -> Void {
                 for index in 0..40 {
                     print($"  {index}: {large.w[index]} {large.z[index]} {large.h[index]} {large.m[0][index]} {large.m[1][index]} {large.m[2][index]}");
@@ -154,6 +169,7 @@ internal sealed class RandomProgram(int seed)
     {
         _names.Clear();
         _rarity = _random.Next(3) == 0 ? 2 : 12;
+        _usesFunctionValues = _random.Next(4) == 0;
         _names.AddRange([
             ("i", "Int", false), ("j", "Int", false), ("l", "Long", false), ("x", "Double", false), ("y", "Double", false), ("f", "Float", false)
         ]);
@@ -389,6 +405,12 @@ internal sealed class RandomProgram(int seed)
             return;
         }
 
+        if (_usesFunctionValues && depth < 3 && _random.Next(4) == 0)
+        {
+            WriteFunctionValue();
+            return;
+        }
+
         switch (_random.Next(depth < 3 ? 22 : 14))
         {
             case < 4:
@@ -421,6 +443,50 @@ internal sealed class RandomProgram(int seed)
             default:
                 WriteTry(depth);
                 break;
+        }
+    }
+
+    // Some of these functions change a variable that they share with the ones around them, and others only read them.
+    private void WriteFunctionValue()
+    {
+        var identifier = _identifier++;
+        var (item, sum, type) = ($"a{identifier}", $"b{identifier}", _random.Next(2) == 0 ? "Int" : "Double");
+        var visible = _names.Count;
+        var kind = _random.Next(4);
+        Line(kind switch
+        {
+            0 => $"each({Pick(["2", "3", "j"])}, fn({item}: Int) -> Void {{",
+            1 => $"let n{identifier} = reduce({(type == "Int" ? "q" : "v")}, {Operand(type)}, fn({sum}: {type}, {item}: {type}) -> {type} {{",
+            _ => $"let n{identifier} = q.map(fn({item}: Int) -> {type} {{"
+        });
+        _names.Add((item, kind == 1 ? type : "Int", false));
+        if (kind == 1)
+        {
+            _names.Add((sum, type, false));
+        }
+
+        _indentation++;
+        for (var count = _random.Next(2); count > 0; count--)
+        {
+            Declare(RandomType());
+        }
+
+        if (kind == 0 || _random.Next(5) == 0)
+        {
+            AssignVariable();
+        }
+
+        if (kind != 0)
+        {
+            Line($"return {Expression(type, 2)};");
+        }
+
+        _indentation--;
+        Line(kind > 1 ? "}).sum();" : "});");
+        _names.RemoveRange(visible, _names.Count - visible);
+        if (kind != 0)
+        {
+            _names.Add(($"n{identifier}", type, false));
         }
     }
 

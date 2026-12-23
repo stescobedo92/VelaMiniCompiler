@@ -779,7 +779,10 @@ internal sealed partial class CSharpEmitter
             ", ",
             parameterNames.Select((name, index) => $"{CSharpType(parameterTypes[index])} {name}"));
         var delegateType = VelaCallbackEmitter.CSharpDelegateType(functionType, CSharpType);
-        return new ExpressionResult(functionType, $"(({delegateType})(({parameterList}) =>{Environment.NewLine}{{{Environment.NewLine}{body}}}))");
+        return new ExpressionResult(functionType, $"(({delegateType})(({parameterList}) =>{Environment.NewLine}{{{Environment.NewLine}{body}}}))")
+        {
+            Function = StructOf(lambda, functionType, parameterList, body, scope)
+        };
     }
 
     private static VelaType CreateFunctionType(VelaType[] parameterTypes, VelaType returnType)
@@ -1016,7 +1019,7 @@ internal sealed partial class CSharpEmitter
         }
 
         return VelaCallbackEmitter.IsSupportedSignature(type)
-            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})")
+            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})") { Function = StructOf(type, code) }
             : new ExpressionResult(VelaType.Unknown, code);
     }
 
@@ -3273,6 +3276,12 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the C# variable that has the elements, when the value is an array.</summary>
         public string? Items { get; init; }
+
+        /// <summary>Gets how to create a struct that does the work of a function value, when it does not need a delegate.</summary>
+        public Func<FunctionStruct>? Function { get; init; }
+
+        /// <summary>Gets the code that a call to a function value uses, when it is not the value itself.</summary>
+        public string? Callee { get; init; }
     }
 
     private sealed record CoreParameter(string Name, VelaType Type, string? DefaultCode = null);

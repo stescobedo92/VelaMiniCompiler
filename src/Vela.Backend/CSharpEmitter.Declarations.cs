@@ -493,7 +493,7 @@ internal sealed partial class CSharpEmitter
         FunctionDeclarationSyntax function,
         string owner,
         TypeSymbol container,
-        IReadOnlyCollection<string> objectGenericNames,
+        string[] objectGenericNames,
         Scope constructorScope)
     {
         if (TryReuse(function, owner, out var mark))
@@ -511,7 +511,9 @@ internal sealed partial class CSharpEmitter
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
         {
+            BeginFunctionStructs(function.Identifier.Text, function.Span, _genericContext.Count > 0 || objectGenericNames.Length > 0);
             EmitObjectMethodCore(function, container, objectGenericNames, constructorScope);
+            WriteFunctionStructs();
         }
         finally
         {
@@ -524,7 +526,7 @@ internal sealed partial class CSharpEmitter
     private void EmitObjectMethodCore(
         FunctionDeclarationSyntax function,
         TypeSymbol container,
-        IReadOnlyCollection<string> objectGenericNames,
+        string[] objectGenericNames,
         Scope constructorScope)
     {
         var genericNames = function.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
@@ -716,7 +718,9 @@ internal sealed partial class CSharpEmitter
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
         {
+            BeginFunctionStructs(_modules.FunctionKey(function.Identifier), function.Span, _genericContext.Count > 0);
             EmitFunctionCore(function);
+            WriteFunctionStructs();
         }
         finally
         {
@@ -735,15 +739,24 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
+        var specialized = SpecializedParameters(function);
+        var structs = new List<(int Index, VelaType Type)>();
+        var structParameters = new List<string>();
 
-        foreach (var parameter in function.Parameters)
+        foreach (var (index, parameter) in function.Parameters.Index())
         {
             var parameterType = ResolveType(parameter.Type, genericNames, parameter.Type.Span);
             ValidateParameterDefault(parameter, parameterType, defaults);
-            var variable = new VariableSymbol(parameterType, false);
+            var structType = specialized.Contains(index) ? "__TFunction" + index.ToString(CultureInfo.InvariantCulture) : null;
+            var variable = structType is null ? new VariableSymbol(parameterType, false) : StructParameter(parameterType, structType, ParameterName(parameter));
             _ = defaults?.TryAdd(parameter.Identifier.Text, variable);
             AddVariable(scope, parameter.Identifier.Text, variable, parameter.Identifier.Span, BindingKind.Parameter);
             parameters.Add($"{CSharpType(parameterType)} {ParameterName(parameter)}");
+            structParameters.Add($"{structType ?? CSharpType(parameterType)} {ParameterName(parameter)}");
+            if (structType is not null)
+            {
+                structs.Add((index, parameterType));
+            }
         }
 
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)
@@ -758,8 +771,20 @@ internal sealed partial class CSharpEmitter
         var levels = UnrolledLevels(function);
         var functionStart = _writer.Length;
         _unrolled = levels > 0 ? function : null;
-        WriteInliningHint(function);
-        _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
+        if (structs.Count > 0)
+        {
+            WriteDelegateVersion(emittedReturnType, emittedName, genericNames, parameters, function, structs);
+            WriteLineDirective(function);
+            var typeNames = genericNames.Concat(structs.Select(static item => "__TFunction" + item.Index.ToString(CultureInfo.InvariantCulture))).ToArray();
+            var constraints = structs.Select(item => $" where __TFunction{item.Index.ToString(CultureInfo.InvariantCulture)} : struct, {FunctionInterface(item.Type, "IVela")}");
+            _writer.WriteLine($"internal static {emittedReturnType} {emittedName}{SpecializedSuffix}{FormatGenericParameterNames(typeNames)}({string.Join(", ", structParameters)}){FormatWhereClauses(function.GenericParameters)}{string.Concat(constraints)}");
+        }
+        else
+        {
+            WriteInliningHint(function);
+            _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
+        }
+
         _writer.WriteLine("{");
         _writer.Indent();
         if (_options.Profile)

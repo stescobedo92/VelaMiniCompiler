@@ -177,6 +177,28 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void ACallDependsOnTheFunctionsThatItsTargetReceivesAsStructs()
+    {
+        static VelaSourceDocument[] Program(string body, string step) =>
+        [
+            Unit("each.vela", $"fn each(count: Int, work: Fn<(Int), Int>) -> Int {{ var sum = 0; for i in 0..count {{ sum += work(i); }} {body} return sum; }}"),
+            Unit("total.vela", "fn total(count: Int, work: Fn<(Int), Int>) -> Int { let sum = each(count, work); return sum; }"),
+            Unit("use.vela", $"fn use(factor: Int) -> Int {{ let sum = total(3, fn(i: Int) -> Int {{ return i * factor + {step}; }}); return sum; }}"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return use(n); }")
+        ];
+
+        const string AsValue = "let same = work; sum += same(1);";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "1"), cache, 0);
+        AssertSameAsClean(Program("", "1"), cache, 5);
+        AssertSameAsClean(Program("sum += 1;", "1"), cache, 4);
+        AssertSameAsClean(Program(AsValue, "1"), cache, 2);
+        AssertSameAsClean(Program(AsValue, "2"), cache, 4);
+        AssertSameAsClean(Program("sum += 1;", "2"), cache, 2);
+    }
+
+    [Fact]
     public void TheRegistrationOfAControllerDependsOnItsPolicies()
     {
         static VelaSourceDocument[] Program(string attributes, string policy, string body) =>

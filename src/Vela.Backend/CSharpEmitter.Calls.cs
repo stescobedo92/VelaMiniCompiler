@@ -144,7 +144,7 @@ internal sealed partial class CSharpEmitter
             codes[index] = expected is null ? value.Code : ConvertCode(expected, value, argument.Expression);
         }
 
-        return new ExpressionResult(callee.Type.TypeArguments[^1], $"{callee.Code}({string.Join(", ", codes)})");
+        return new ExpressionResult(callee.Type.TypeArguments[^1], $"{callee.Callee ?? callee.Code}({string.Join(", ", codes)})");
     }
 
     private static string CallableHint(VelaType type) => type.IsOptional && type.TypeArguments[0].Name == "Fn"
@@ -163,7 +163,8 @@ internal sealed partial class CSharpEmitter
         ReportAttributeUse(syntax.Attributes ?? [], call.Callee.Span, description);
         var typeArguments = BindTypeArguments(call, syntax.GenericParameters, description);
         var values = CanExpand(call, syntax) ? new ExpressionResult[syntax.Parameters.Count] : null;
-        var arguments = EmitArguments(call, new CallTarget(description, syntax.Parameters, function.GenericNames, syntax.GenericParameters), typeArguments, scope, values);
+        var structs = SpecializedParameters(syntax) is { Length: > 0 } specialized ? new StructArguments(specialized) : null;
+        var arguments = EmitArguments(call, new CallTarget(description, syntax.Parameters, function.GenericNames, syntax.GenericParameters), typeArguments, scope, values, structs);
         if (values is not null && Expand(syntax, values, scope) is { } expanded)
         {
             return expanded;
@@ -171,9 +172,12 @@ internal sealed partial class CSharpEmitter
 
         var qualifier = CurrentOwner is null ? string.Empty : "Program.";
         var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(_modules.FunctionKey(syntax.Identifier));
+        var types = structs is not { Types.Count: > 0 }
+            ? FormatTypeArguments(syntax.GenericParameters, typeArguments)
+            : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{qualifier}{target}{FormatTypeArguments(syntax.GenericParameters, typeArguments)}({arguments})");
+            $"{qualifier}{target}{types}({arguments})");
     }
 
     /// <summary>Emits a call to a method of a record, class, or struct.</summary>
@@ -298,8 +302,9 @@ internal sealed partial class CSharpEmitter
     /// leaves out. <paramref name="typeArguments"/> starts with the known type arguments and ends with all of them.
     /// </summary>
     /// <param name="values">Receives the value of each parameter, when the caller wants more than their code.</param>
+    /// <param name="structs">Receives the types of the structs that replace functions, when the target accepts them.</param>
     private string EmitArguments(
-        CallExpressionSyntax call, CallTarget target, Dictionary<string, VelaType> typeArguments, Scope scope, ExpressionResult[]? values = null)
+        CallExpressionSyntax call, CallTarget target, Dictionary<string, VelaType> typeArguments, Scope scope, ExpressionResult[]? values = null, StructArguments? structs = null)
     {
         var parameters = target.Parameters;
         var types = new VelaType[parameters.Count];
@@ -385,6 +390,11 @@ internal sealed partial class CSharpEmitter
             {
                 codes[index] = $"VelaCalls.Keep<{CSharpType(type)}>({codes[index]}, out var {argument.Kept})";
             }
+        }
+
+        if (structs is not null)
+        {
+            UseStructs(structs, types, typeArguments, bound!, codes);
         }
 
         // C# evaluates named arguments in the order of the source too.

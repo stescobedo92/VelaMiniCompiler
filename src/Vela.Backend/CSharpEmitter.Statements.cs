@@ -23,11 +23,13 @@ internal sealed partial class CSharpEmitter
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
         InspectBody(script);
+        BeginFunctionStructs("script", script, isGeneric: false);
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
         _writer.Unindent();
         _writer.WriteLine("}");
+        WriteFunctionStructs();
     }
 
     private bool EmitBlock(BlockSyntax block, Scope parent, VelaType returnType, bool isTailBlock)
