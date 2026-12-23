@@ -95,7 +95,7 @@ Invoke-VelaLocal run examples/integration/config.vela
 `yaml.deserialize<T>(text)` returns `Option<T>`. The compiler generates readers for public, acyclic records, concrete generic records, lists, fixed arrays, `HashMap<Text, T>`, optional fields and scalar values. A missing or null optional field is `None`. Extra or repeated keys, missing required fields and invalid values reject the entire document. Quote numeric or Boolean text. The reader uses JSON-style decimal numbers, finite floats and common Boolean and null spellings. It accepts up to 1,048,576 UTF-16 code units and depth 32, and rejects complex keys.
 
 ::: info After Vela 0.7.0
-`yaml.deserialize_all<T>(text)` returns `Option<List<T>>` with a value for each document. The reader accepts aliases, the merge key `<<` and the tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map` and `!!seq`. Other tags reject the text, and no tag creates a type of the program. Aliases can add up to 1,048,576 nodes and characters to a document, so a small file cannot fill the memory. An alias cannot contain itself. See the [example with several documents](../examples/data-formats#yaml-documents).
+`yaml.deserialize_all<T>(text)` returns `Option<List<T>>` with a value for each document. The reader accepts aliases, the merge key `<<` and the tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!map` and `!!seq`. Other tags reject the text, and no tag creates a type of the program. Aliases can add up to 1,048,576 nodes and characters to a text, so a small file cannot fill the memory. An alias cannot contain itself. See the [example with several documents](../examples/data-formats#yaml-documents).
 :::
 
 <<< @/../examples/integration/config.vela

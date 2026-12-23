@@ -126,6 +126,15 @@ public sealed class VelaYamlTests
     }
 
     [Fact]
+    public void TheDocumentsOfATextShareTheLimitOfTheAliases()
+    {
+        // Each document adds more than 600,000 characters, so one is accepted and two are not.
+        var document = $"a: &a {new string('x', 1000)}\nb: [{string.Join(", ", Enumerable.Repeat("*a", 600))}]\n";
+        Assert.Single(JsonOfAll(document)!);
+        Assert.Null(JsonOfAll(document + "---\n" + document));
+    }
+
+    [Fact]
     public void TheDepthAndTheLengthHaveALimit()
     {
         Assert.NotNull(Json(new string('[', 32) + new string(']', 32)));

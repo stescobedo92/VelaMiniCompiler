@@ -17,7 +17,7 @@ internal sealed partial class YamlReader(string[] path, bool nested, Utf8JsonWri
     private const int MaximumDepth = 32;
 
     // The nodes and characters that aliases can add. A few lines of aliases to aliases can describe billions of
-    // them, so they cannot add more than a text without aliases can have.
+    // them, so they cannot add more than a text without aliases can have. All the documents of a text share the limit.
     private const int MaximumExpansion = MaximumText;
     private const string StandardTag = "tag:yaml.org,2002:";
 
@@ -140,7 +140,6 @@ internal sealed partial class YamlReader(string[] path, bool nested, Utf8JsonWri
     /// <summary>Reads one document. It returns whether every node of it is valid.</summary>
     public bool Read(int document)
     {
-        _expansion = 0;
         var root = _documents[document];
         return (writer is not null || _nodes[root].Kind == NodeKind.Mapping) && ReadNode(root, 0, writer is null) >= 0;
     }
