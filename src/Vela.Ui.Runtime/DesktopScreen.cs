@@ -421,11 +421,17 @@ internal sealed class DesktopScreen
         }
         catch (Exception exception)
         {
-            // An address can carry a key in its query, and an image can be the address itself. The message can repeat both.
-            var name = address.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "data:" : address.Split('?', '#')[0];
+            var name = AddressForLog(address);
             AppHost.Current.Report($"The image '{name}' was not shown: {exception.Message.Replace(address, name, StringComparison.Ordinal)}");
         }
     }
+
+    /// <summary>Returns an address without its query, fragment and user, which can carry a key. A <c>data:</c> address is the image itself.</summary>
+    internal static string AddressForLog(string address) =>
+        address.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? "data:"
+            : Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+                ? uri.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped)
+                : address.Split('?', '#')[0];
 
     private async Task<Bitmap?> LoadImageAsync(string address)
     {

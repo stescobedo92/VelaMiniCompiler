@@ -215,6 +215,13 @@ public sealed class DesktopAppTests : IDisposable
         window.Close();
     }, CancellationToken.None);
 
+    [Theory]
+    [InlineData("https://ada:secret@example.com/a.png?key=1#b", "https://example.com/a.png")]
+    [InlineData("data:image/png;base64,AAAA", "data:")]
+    [InlineData("images/a.png?key=1", "images/a.png")]
+    public void TheLogDoesNotShowTheKeysOfAnAddress(string address, string expected) =>
+        Assert.Equal(expected, DesktopScreen.AddressForLog(address));
+
     [Fact]
     public Task AnImageWithTooManyPixelsIsNotRead() => Session.Dispatch(() =>
     {

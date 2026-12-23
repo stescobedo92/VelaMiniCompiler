@@ -653,14 +653,19 @@ public final class VelaActivity extends Activity {
             });
         } catch (IOException | RuntimeException error) {
             String name = withoutData(address);
-            Log.w(TAG, "The image '" + name + "' was not shown: " + String.valueOf(error.getMessage()).replace(address, name));
+            Log.w(TAG, "The image '" + name + "' was not shown: " + withoutKeys(String.valueOf(error.getMessage()).replace(address, name)));
         }
     }
 
-    /** An address for the log. A query can carry a key, and the other schemes contain an image, a person or a number. */
+    /** An address for the log. The schemes other than HTTP contain an image, a person or a number. */
     private static String withoutData(String address) {
         int end = address.indexOf(':') + 1;
-        return end > 0 && !address.regionMatches(true, 0, "http", 0, 4) ? address.substring(0, end) : address.split("[?#]", 2)[0];
+        return end > 0 && !address.regionMatches(true, 0, "http", 0, 4) ? address.substring(0, end) : withoutKeys(address);
+    }
+
+    /** Removes the query, the fragment and the user of each address. A message can have others, because a server can redirect. */
+    private static String withoutKeys(String text) {
+        return text.replaceAll("[?#]\\S*", "").replaceAll("//[^/\\s]*@", "//");
     }
 
     private static byte[] read(InputStream input) throws IOException {
