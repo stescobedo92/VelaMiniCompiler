@@ -10,7 +10,7 @@ public static class VelaPackageRestorer
     /// <param name="client">The client that downloads and verifies packages.</param>
     /// <param name="update">
     /// Selects the packages that may move to a newer version. The others keep the locked version while their range and
-    /// registry are the same. <see langword="null"/> keeps every locked version.
+    /// registry are the same. <see langword="null"/> keeps every locked version. The recorded archives always count.
     /// </param>
     /// <param name="lockedOnly">
     /// Whether the lock file must already record everything: the restore then fails instead of writing it.
@@ -27,7 +27,9 @@ public static class VelaPackageRestorer
         var locked = VelaPackageResolver.ReadLock(manifestPath);
         if (update is not null)
         {
-            locked = locked.Where(entry => !update(entry.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+            // Without its range an entry pins no version. Its archive stays: a routine update must not accept another one.
+            locked = locked.ToDictionary(
+                static entry => entry.Key, entry => update(entry.Key) ? entry.Value with { VersionRange = null } : entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
         var graph = await new VelaPackageGraphBuilder(locked, request => LocateAsync(client, request, cancellationToken)).BuildAsync(manifestPath).ConfigureAwait(false);
@@ -62,8 +64,8 @@ public static class VelaPackageRestorer
         catch (VelaLockedArchiveException exception)
         {
             throw new VelaRegistryRestoreException(
-                $"{exception.Message} To accept the new archive, run 'vela package update' in the project; to keep the old one, restore on a machine that still has it in its cache"
-                + " or ask the author for a new version.", exception);
+                $"{exception.Message} To accept the new archive, delete the entry of '{request.Name}' from vela.lock and run 'vela package restore'. "
+                + "A computer that already has the old one in its cache can still build with it.", exception);
         }
         catch (VelaRegistryRestoreException exception) when (request.LockedVersion is not null)
         {

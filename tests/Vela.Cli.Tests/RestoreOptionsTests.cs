@@ -38,6 +38,15 @@ public sealed class RestoreOptionsTests
     }
 
     [Fact]
+    public void OnlyRestoreAcceptsLocked()
+    {
+        Assert.True(CommandOptions.Parse(["package", "restore", "--locked"]).Locked);
+        Assert.False(CommandOptions.Parse(["package", "restore"]).Locked);
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["package", "update", "--locked"]));
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["build", "main.vela", "--locked"]));
+    }
+
+    [Fact]
     public void OnlyTrustAcceptsAFingerprint()
     {
         Assert.Equal("ab", CommandOptions.Parse(["package", "trust", "--source", "https://registry.example/v3/index.json", "--fingerprint", "ab"]).Fingerprint);

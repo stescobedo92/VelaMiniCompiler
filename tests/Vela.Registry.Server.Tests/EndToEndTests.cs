@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -114,12 +115,12 @@ public sealed class EndToEndTests
 
         // The registry now has another archive for the same version, with a valid signature.
         var changed = await ReplaceArchiveAsync(registry, user, "acme.greeting", GreetingSource(1000));
-        foreach (var arguments in new[] { new[] { "package", "restore", app }, ["package", "restore", app, "--locked"] })
+        foreach (var arguments in new[] { new[] { "package", "restore", app }, ["package", "restore", app, "--locked"], ["package", "update", app] })
         {
             var refusal = await user.FailAsync(arguments);
             Assert.Contains("another archive for 'acme.greeting' 1.0.0 than vela.lock records", refusal, StringComparison.Ordinal);
             Assert.Contains(changed, refusal, StringComparison.Ordinal);
-            Assert.Contains("vela package update", refusal, StringComparison.Ordinal);
+            Assert.Contains("delete the entry of 'acme.greeting' from vela.lock", refusal, StringComparison.Ordinal);
         }
 
         // The copy in the cache was not lost, and changing only the range does not avoid the check.
@@ -137,7 +138,10 @@ public sealed class EndToEndTests
         Assert.Contains("does not come from the archive that vela.lock records", await other.FailAsync("check", otherApp), StringComparison.Ordinal);
 
         Assert.Equal(locked, await File.ReadAllTextAsync(lockPath));
-        await user.SucceedAsync("package", "update", app);
+        var entries = JsonNode.Parse(locked)!;
+        entries["Packages"]!.AsArray().RemoveAll(static entry => entry!["Name"]!.GetValue<string>() == "acme.greeting");
+        await File.WriteAllTextAsync(lockPath, entries.ToJsonString());
+        await user.SucceedAsync("package", "restore", app);
         Assert.Contains(changed, await File.ReadAllTextAsync(lockPath), StringComparison.Ordinal);
         Assert.Contains("1042", await user.SucceedAsync("run", app), StringComparison.Ordinal);
     }
