@@ -14,19 +14,52 @@ public sealed class GrpcDefinition(string definition, Func<GrpcDefinition[]> use
     internal GrpcDefinition[] Uses => uses();
 }
 
-/// <summary>Turns the messages of one type into bytes and back.</summary>
+/// <summary>Turns the messages of one type into bytes and back. A message that is not valid throws a <see cref="ProtoException"/>.</summary>
 public sealed class GrpcCodec<T> where T : class
 {
-    internal GrpcCodec(string name, GrpcDefinition definition, Marshaller<T> marshaller)
+    internal GrpcCodec(string name, GrpcDefinition definition, Func<T, SerializationContext, int> write, Func<DeserializationContext, T> read)
     {
         Name = name;
         Definition = definition;
-        Marshaller = marshaller;
+        Write = write;
+        Read = read;
+        Marshaller = new Marshaller<T>(WriteForServer, ReadFromServer);
     }
 
     internal string Name { get; }
     internal GrpcDefinition Definition { get; }
+
+    /// <summary>Writes a message and returns its size.</summary>
+    internal Func<T, SerializationContext, int> Write { get; }
+    internal Func<DeserializationContext, T> Read { get; }
+
+    /// <summary>Gets the functions for a client. The ones of a server belong to its methods, which report the errors.</summary>
     internal Marshaller<T> Marshaller { get; }
+
+    private void WriteForServer(T value, SerializationContext context)
+    {
+        try
+        {
+            Write(value, context);
+        }
+        catch (ProtoException exception)
+        {
+            throw new GrpcRejection(new Status(StatusCode.Internal, exception.Message));
+        }
+    }
+
+    private T ReadFromServer(DeserializationContext context)
+    {
+        try
+        {
+            return Read(context);
+        }
+        catch (ProtoException exception)
+        {
+            // INVALID_ARGUMENT would say that the request was wrong.
+            throw new GrpcRejection(new Status(StatusCode.Internal, $"The reply is not valid. {exception.Message}"));
+        }
+    }
 }
 
 /// <summary>Creates the codecs of the messages.</summary>
@@ -37,9 +70,9 @@ public static class GrpcCodec
     /// <param name="definition">Its definition.</param>
     public static GrpcCodec<T> Create<TMessage, T>(string name, GrpcDefinition definition)
         where TMessage : struct, IProtoMessage<T> where T : class =>
-        new(name, definition, new Marshaller<T>(Write<TMessage, T>, Read<TMessage, T>));
+        new(name, definition, Write<TMessage, T>, Read<TMessage, T>);
 
-    private static void Write<TMessage, T>(T value, SerializationContext context) where TMessage : struct, IProtoMessage<T>
+    private static int Write<TMessage, T>(T value, SerializationContext context) where TMessage : struct, IProtoMessage<T>
     {
         var writer = new ProtoWriter(512);
         try
@@ -49,10 +82,11 @@ public static class GrpcCodec
             context.SetPayloadLength(message.Length);
             context.GetBufferWriter().Write(message);
             context.Complete();
+            return message.Length;
         }
         catch (EncoderFallbackException)
         {
-            throw new GrpcRejection(new Status(StatusCode.Internal, "A text of the message has an incomplete Unicode character."));
+            throw new ProtoException("A text of the message has an incomplete Unicode character.");
         }
         finally
         {
@@ -74,10 +108,6 @@ public static class GrpcCodec
 
             var reader = new ProtoReader(copy is null ? payload.FirstSpan : copy.AsSpan(0, (int)payload.Length));
             return TMessage.Read(ref reader);
-        }
-        catch (ProtoException exception)
-        {
-            throw new GrpcRejection(new Status(StatusCode.InvalidArgument, exception.Message));
         }
         finally
         {
