@@ -43,7 +43,7 @@ Cada módulo informa de un fallo esperado con una excepción que `catch VelaRunt
 - `json.serialize`, `json.quote`, `json.compact` y `json.pretty` conservan las letras de todos los idiomas. Escapan `<`, `>`, `&`, `'` y `"`, de modo que el texto es seguro dentro de una página HTML. Los emojis también se escapan.
 - `print` escribe UTF-8 cuando la salida va a un archivo o a otro programa, también en Windows.
 - `io.read_bytes` e `io.write_bytes` leen y escriben un archivo binario.
-- `io.write_text_atomic` e `io.write_bytes_atomic` reemplazan un archivo en un solo paso. Otro programa ve el contenido antiguo o el nuevo, nunca una parte, también si el equipo se apaga a la mitad. Después de un fallo, el archivo antiguo sigue ahí. El archivo nuevo toma los permisos de la carpeta en Windows y conserva los del antiguo en Linux y macOS.
+- `io.write_text_atomic` e `io.write_bytes_atomic` reemplazan un archivo en un solo paso. Otro programa ve el contenido antiguo o el nuevo, nunca una parte, también si el equipo se apaga a la mitad. Después de un fallo, el archivo antiguo sigue ahí. El archivo nuevo toma los permisos de la carpeta en Windows y conserva los del antiguo en Linux y macOS. Windows no puede reemplazar un archivo que otro programa tiene abierto, así que la escritura espera hasta un segundo y después lanza `VelaIoException`.
 - `io.list_all_files(folder)` da los archivos de una carpeta y de las carpetas que contiene, en orden. No entra en una carpeta enlazada.
 - `io.modified_at(path)` da el [instante](../guides/date-and-time#instants) del último cambio.
 - En Linux y macOS solo el usuario actual puede abrir los resultados de `io.temporary_file` e `io.temporary_directory`.

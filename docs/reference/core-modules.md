@@ -43,7 +43,7 @@ Every module reports an expected failure as an exception that `catch VelaRuntime
 - `json.serialize`, `json.quote`, `json.compact` and `json.pretty` keep the letters of every language. They escape `<`, `>`, `&`, `'` and `"`, so the text is safe inside an HTML page. Emoji are escaped too.
 - `print` writes UTF-8 when the output goes to a file or to another program, also on Windows.
 - `io.read_bytes` and `io.write_bytes` read and write a binary file.
-- `io.write_text_atomic` and `io.write_bytes_atomic` replace a file in one step. Another program sees the old content or the new one, never a part, also when the computer stops in the middle. After a failure the old file is still there. The new file takes the permissions of the folder on Windows, and keeps those of the old file on Linux and macOS.
+- `io.write_text_atomic` and `io.write_bytes_atomic` replace a file in one step. Another program sees the old content or the new one, never a part, also when the computer stops in the middle. After a failure the old file is still there. The new file takes the permissions of the folder on Windows, and keeps those of the old file on Linux and macOS. Windows cannot replace a file that another program has open, so the write waits up to one second and then raises `VelaIoException`.
 - `io.list_all_files(folder)` gives the files of a folder and of the folders inside it, in order. It does not enter a linked folder.
 - `io.modified_at(path)` gives the [instant](../guides/date-and-time#instants) of the last change.
 - On Linux and macOS only the current user can open the results of `io.temporary_file` and `io.temporary_directory`.
