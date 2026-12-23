@@ -77,7 +77,7 @@ internal static class ModerationCommands
 
         var total = string.Create(CultureInfo.InvariantCulture, $"{removal.Versions.Count} versions, {PublishQuota.Size(removal.Versions.Sum(static version => version.StoredBytes))}");
         await output.WriteLineAsync(confirmed
-            ? $"Done: {total}. The list was signed again and the removed numbers cannot be published again. Projects that restored a removed version keep their copy, so tell their authors. Backups made before today still contain it."
+            ? $"Done: {total}. The list was signed again and the removed numbers cannot be published again. Projects that restored a removed version keep their copy, so tell their authors. Earlier backups still contain it."
             : $"{total}. Run the command again with --yes to do it. Only an import of the same archives undoes it.").ConfigureAwait(false);
     }
 

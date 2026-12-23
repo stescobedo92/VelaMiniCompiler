@@ -199,6 +199,6 @@ internal sealed class PackageRemover(RegistryDatabase database, TargetsPublisher
         Record(
             session, now, action, removal.Subject,
             string.Create(CultureInfo.InvariantCulture, $"{removal.Versions.Count} versions, {removal.Blocked.Count} blocked names; reason: {reason ?? "none given"}")
-            + string.Concat(removal.Notes.Select(static note => " " + note)));
+            + string.Concat(removal.Notes.Select(static note => "; " + note)));
     }
 }
