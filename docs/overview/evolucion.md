@@ -21,7 +21,7 @@ The [development examples](./development) run from the checkout. ✅ indicates a
 | JSON | ✅ [Nested lists and records](./development#data) with validation and OpenAPI schemas | 🟡 Cycles, optional fields and generic records remain unsupported. |
 | SQL | ✅ [Live contracts for three providers and pre-write checks](./next#data) | 🟡 Indexes, foreign keys and defaults remain outside the comparison. |
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI and static NuGet calls](./next#adapters) | 🟡 Check trimming and native dependencies for each target and package. |
-| C and C++ | ✅ [Persistent bindings, nested inputs and results and explicit release](./next#ffi) | ℹ️ The host serializes callback use and must preserve its context. |
+| C and C++ | ✅ [Persistent bindings, nested inputs and results and explicit release](./next#ffi) | ℹ️ The host must preserve the context of a callback. |
 | WebAssembly | ✅ [Managed and AOT browser applications and portable WASI](./next#targets) | 🟡 Browser applications cannot use every host adapter. |
 | Applications | ✅ [One source for the web, Android and the desktop](../guides/apps), with offline storage and tests (after 0.7.0) | 🟡 Forms, lists and pages. iOS and a run on an ARM64 phone remain open. |
 | Kernel and drivers | ✅ [Multiboot, COM1, PS/2, PIT and VGA in QEMU](./platforms#kernel) | 🟡 One address space with polled devices. |
@@ -40,7 +40,7 @@ The tests cover specific cases listed in the [production report](./produccion). 
 | 0.8 · Data | ✅ [Live schema checks and migration recovery after PostgreSQL promotion](./next#recovery) | 🟡 Cluster orchestration and durable replication remain operator responsibilities. |
 | 0.9 · Architecture | ✅ [Shared expression opcodes, type conversions, call targets and control regions](./next#ir) | 🟡 Decouple the remaining type binding from C# emission. |
 | 1.0 · Stability | ✅ [Language contracts and compatible upgrades on Windows x64 and Linux x64](./next#ffi) | 🟡 Complete contextual grammar, the memory model and tests on other targets. |
-| 1.1 · Interoperability | ✅ [Reusable callbacks with context and nested record returns in the portable ABI](./next#ffi) | ℹ️ Bindings use serialized calls and scalar callback signatures. |
+| 1.1 · Interoperability | ✅ [Reusable callbacks with context and nested record returns in the portable ABI](./next#ffi), with [records in callbacks and calls from several threads](../examples/native-targets#callback-records) after 0.7.0 | ℹ️ Portable records contain numbers, `Bool` and other records. Text and lists use `public ffi fn`. |
 | 1.2 · Language | ✅ [Typed YAML for generic records, maps, lists, arrays and options](./next#yaml), with [several documents, aliases and standard tags](../examples/data-formats#yaml-documents) after 0.7.0 | ℹ️ Tags of other types and complex keys are rejected. |
 | 1.3 · Targets | ✅ [Compressed browser sites, native adapters and target-specific NuGet locks](./next#targets) | 🟡 Verify each OS, browser, UI and third-party package separately. |
 | 2.0 · Systems | ✅ [LLVM application bitcode, portable record transfers, stream and aggregate loans](./next#loans) | 🟡 Standalone LLVM remains a subset. Loan checking is opt-in. |

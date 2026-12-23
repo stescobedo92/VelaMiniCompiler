@@ -182,6 +182,11 @@ jobs:
           "$out/test-c"
           clang++ -std=c++17 -x c++ -I"$out/object" examples/integration/portable-control.c -x none "$out/object/portable-control.o" -o "$out/test-cpp"
           "$out/test-cpp"
+          dotnet "$compiler" portable examples/integration/callbacks.vela --target object --output "$out/object"
+          for client in examples/integration/callbacks.c eng/tests/callback-release.c; do
+            gcc -std=c17 -O1 -g -fsanitize=thread -Wall -Wextra -Werror -I"$out/object" "$client" "$out/object/callbacks.o" -pthread -o "$out/test-threads"
+            setarch "$(uname -m)" -R "$out/test-threads"
+          done
           dotnet "$compiler" build examples/integration/portable-control.vela --target wasm32 --output "$out/build"
           node eng/tests/portable-control.mjs "$out/build/portable-control.wasm" "$out/wasi/portable-control.wasm"
           dotnet "$compiler" publish examples/integration/config.vela --mode native-aot --output "$out/config-app"

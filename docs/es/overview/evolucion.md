@@ -22,7 +22,7 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
 | SQL | ✅ [Contratos en vivo para tres motores y validación previa a una escritura](./next#data) | 🟡 Sin validación de índices, claves foráneas ni valores predeterminados. |
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI y llamadas NuGet estáticas](./next#adapters) | 🟡 Comprueba recorte y dependencias nativas en cada destino y paquete. |
-| C y C++ | ✅ [Enlaces persistentes, entrada y salida anidada y liberación explícita](./next#ffi) | ℹ️ El cliente debe serializar los callbacks y conservar el contexto. |
+| C y C++ | ✅ [Enlaces persistentes, entrada y salida anidada y liberación explícita](./next#ffi) | ℹ️ El cliente debe conservar el contexto de un callback. |
 | WebAssembly | ✅ [Navegador con runtime administrado o AOT y perfil portable con WASI](./next#targets) | 🟡 El navegador no admite todos los adaptadores del sistema. |
 | Aplicaciones | ✅ [Una sola fuente para la web, Android y el escritorio](../guides/apps), con datos sin conexión y pruebas (después de 0.7.0) | 🟡 Formularios, listas y páginas. Quedan iOS y la ejecución en un teléfono ARM64. |
 | Kernel y controladores | ✅ [Multiboot, COM1, teclado PS/2, PIT y VGA en QEMU](./platforms#kernel) | 🟡 Un solo espacio de direcciones, con consulta periódica. |
@@ -41,7 +41,7 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 | 0.8 · Datos | ✅ [Deriva de esquema y recuperación de migraciones con promoción de réplica PostgreSQL](./next#recovery) | 🟡 Orquestación del clúster y replicación duradera a cargo del operador. |
 | 0.9 · Arquitectura | ✅ [Operaciones de expresión, conversiones, llamadas y regiones de control compartidas](./next#ir) | 🟡 Separar la resolución de tipos restante de la generación de C#. |
 | 1.0 · Estabilidad | ✅ [Contratos y actualizaciones compatibles en Windows x64 y Linux x64](./next#ffi) | 🟡 Completar la gramática contextual, el modelo de memoria y las pruebas en otros destinos. |
-| 1.1 · Interoperabilidad | ✅ [Callbacks reutilizables con contexto y retorno de registros anidados en la ABI portable](./next#ffi) | ℹ️ Los enlaces usan llamadas serializadas y firmas escalares de callback. |
+| 1.1 · Interoperabilidad | ✅ [Callbacks reutilizables con contexto y retorno de registros anidados en la ABI portable](./next#ffi), con [registros en los callbacks y llamadas desde varios hilos](../examples/native-targets#callback-records) después de 0.7.0 | ℹ️ Los registros portables contienen números, `Bool` y otros registros. El texto y las listas usan `public ffi fn`. |
 | 1.2 · Lenguaje | ✅ [YAML tipado con registros genéricos, mapas, listas, arreglos y opcionales](./next#yaml), con [varios documentos, alias y etiquetas estándar](../examples/data-formats#yaml-documents) después de 0.7.0 | ℹ️ Se rechazan las etiquetas de otros tipos y las claves complejas. |
 | 1.3 · Destinos | ✅ [Sitios de navegador comprimidos, adaptadores nativos y bloqueos NuGet por destino](./next#targets) | 🟡 Verificar por separado sistemas, navegadores, interfaz gráfica y paquetes externos. |
 | 2.0 · Sistemas | ✅ [Bitcode LLVM de aplicación, movimientos de registros portables, préstamos de flujos y agregados](./next#loans) | 🟡 LLVM autónomo aún cubre un subconjunto. La verificación de préstamos es explícita. |

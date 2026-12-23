@@ -1,0 +1,41 @@
+/// A line of an order, as the shop sends it.
+public record Line {
+    product: Int;
+    quantity: Int;
+}
+
+/// What the host program answers for a line.
+public record Offer {
+    price: Double;
+    available: Bool;
+}
+
+public record Quote {
+    total: Double;
+    /// How many of the two lines can be served.
+    served: Int;
+}
+
+/// The host knows the prices and the stock. This function only decides, so the same rules work in C, C++ and Vela.
+public fn quote(first: Line, second: Line, ask: Fn<(Line, Double), Offer>) -> Quote {
+    let discount = if first.quantity + second.quantity >= 10 { 0.1 } else { 0.0 };
+    let one = ask(first, discount);
+    let two = ask(second, discount);
+    let total = amount(first, one) + amount(second, two);
+    return Quote(total, count(one) + count(two));
+}
+
+fn amount(line: Line, offer: Offer) -> Double {
+    return if offer.available { offer.price * line.quantity } else { 0.0 };
+}
+
+fn count(offer: Offer) -> Int {
+    return if offer.available { 1 } else { 0 };
+}
+
+fn main() -> Int {
+    assert amount(Line(5, 2), Offer(2.50, true)) == 5.0;
+    assert amount(Line(5, 2), Offer(2.50, false)) == 0.0;
+    assert count(Offer(1.0, true)) == 1;
+    return 0;
+}

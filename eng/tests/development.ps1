@@ -28,6 +28,7 @@ try {
     $ir = Invoke-DevelopmentCompiler ir loans.vela --target mir | Out-String
     if ($ir -notmatch 'cleanup=True' -or $ir -notmatch 'Branch r') { throw 'Missing cleanup or branch in shared MIR.' }
     Invoke-DevelopmentCompiler run portable-control.vela
+    Invoke-DevelopmentCompiler run callbacks.vela
     Invoke-DevelopmentCompiler profile arithmetic.vela
     Invoke-DevelopmentCompiler vet resources.vela --deny-warnings
     Invoke-DevelopmentCompiler portable arithmetic.vela --target llvm

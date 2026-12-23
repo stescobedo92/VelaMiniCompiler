@@ -31,6 +31,8 @@ Android test builds keep their signing key, so a new build updates the installed
 
 `yaml.deserialize_all<T>` reads [YAML texts with several documents](../examples/data-formats#yaml-documents). The reader accepts aliases, the merge key `<<` and the standard tags, with a limit for what aliases can add. Some texts that are not YAML ended the program, and they now return nothing.
 
+Portable libraries for C and C++ [exchange records with callbacks](../examples/native-targets#callback-records), and several threads can call one binding.
+
 A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK.
 
 ### Package registry {#package-registry}

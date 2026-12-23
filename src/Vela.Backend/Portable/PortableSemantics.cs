@@ -9,7 +9,7 @@ namespace Vela.Backend.Portable;
 internal enum Scalar { Int, UInt, Long, Bool, Float, Double, Pointer, Aggregate }
 
 internal sealed record Field(string Name, Scalar Type);
-internal sealed record Callback(Scalar[] Inputs, Scalar Result);
+internal sealed record Callback(Parameter[] Inputs, Scalar Result, Parameter? RecordResult = null);
 internal sealed record Parameter(string Name, string? Record, Field[] Fields, Parameter[]? Children = null, Callback? Callback = null);
 internal sealed record Signature(string Name, bool Export, Parameter[] Parameters, Scalar Result, Parameter? RecordResult = null)
 {
@@ -19,7 +19,9 @@ internal sealed record Signature(string Name, bool Export, Parameter[] Parameter
 internal sealed record Function(Signature Signature, Statement[] Body);
 internal abstract record Statement;
 internal sealed record Define(int Id, bool Mutable, Expression Value) : Statement;
-internal sealed record RecordValue(Parameter Layout, Expression[] Fields, Signature? Producer);
+
+/// <summary>A record made of its scalar fields, or of the arguments of the function or callback that returns it.</summary>
+internal sealed record RecordValue(Parameter Layout, Expression[] Fields, Signature? Producer = null, Local? Callback = null);
 internal sealed record DefineRecord(int[] Ids, RecordValue Record) : Statement;
 internal sealed record ReturnRecord(RecordValue Record) : Statement;
 internal sealed record SetLocal(int Id, Expression Value) : Statement;
@@ -96,22 +98,17 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
                 var id = p.Identifier.Text;
                 if (p.Type is FunctionTypeSyntax callback)
                 {
-                    return new Parameter(id, null, [new Field(id, Scalar.Pointer)], Callback: new(
-                        callback.ParameterTypes.Select(TypeOf).ToArray(), TypeOf(callback.ReturnType)));
+                    var inputs = callback.ParameterTypes.Select((type, i) => Input("p" + i.ToString(CultureInfo.InvariantCulture), type)).ToArray();
+                    var output = RecordLayout(callback.ReturnType);
+                    CheckSize(inputs);
+                    return new Parameter(id, null, [new Field(id, Scalar.Pointer)],
+                        Callback: new(inputs, output is null ? TypeOf(callback.ReturnType) : Scalar.Aggregate, output));
                 }
 
-                return p.Type is NamedTypeSyntax { Qualifier: null, QuestionToken: null, TypeArguments.Count: 0 } named &&
-                    _layouts.TryGetValue(named.Identifier.Text, out var layout)
-                    ? layout with { Name = id }
-                    : new Parameter(id, null, [new Field(id, TypeOf(p.Type))]);
+                return Input(id, p.Type);
             }).ToArray();
-            if (parameters.Sum(p => (long)p.Fields.Length) > 4096)
-            {
-                throw new NotSupportedException("Portable signature exceeds 4096 scalar inputs.");
-            }
-
-            var recordResult = fn.ReturnType is NamedTypeSyntax { Qualifier: null, QuestionToken: null, TypeArguments.Count: 0 } result
-                ? _layouts.GetValueOrDefault(result.Identifier.Text) : null;
+            CheckSize(parameters);
+            var recordResult = RecordLayout(fn.ReturnType);
             var resultType = recordResult is null ? TypeOf(fn.ReturnType) : Scalar.Aggregate;
             if (!_signatures.TryAdd(name, new Signature(name, fn.Visibility?.Text == "public" || name == "main", parameters,
                 resultType, recordResult)))
@@ -121,7 +118,21 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
         }
 
         return functions.Select(BindFunction).ToArray();
+
+        static void CheckSize(Parameter[] parameters)
+        {
+            if (parameters.Sum(p => (long)p.Fields.Length) > 4096)
+            {
+                throw new NotSupportedException("Portable signature exceeds 4096 scalar inputs.");
+            }
+        }
     }
+
+    private Parameter Input(string name, TypeSyntax type) =>
+        RecordLayout(type) is { } layout ? layout with { Name = name } : new Parameter(name, null, [new Field(name, TypeOf(type))]);
+
+    private Parameter? RecordLayout(TypeSyntax? type) =>
+        type is NamedTypeSyntax { Qualifier: null, QuestionToken: null, TypeArguments.Count: 0 } named ? _layouts.GetValueOrDefault(named.Identifier.Text) : null;
 
     private static bool Identifier(string id) => id.Length > 0 && id.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
@@ -420,13 +431,12 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
                 return new Choice(test, Require(yes, targetType), Require(no, targetType));
             case MirOpcode.Call when expression is CallExpressionSyntax { Callee: NameExpressionSyntax callback, TypeArguments.Count: 0 } invocation
                 && _callbacks.TryGetValue(callback.Identifier.Text, out var function):
-                if (invocation.Arguments.Count != function.Signature.Inputs.Length || invocation.Arguments.Any(a => a.IsNamed))
+                if (function.Signature.RecordResult is not null)
                 {
-                    throw new NotSupportedException("Callback invocation requires matching positional arguments.");
+                    throw new NotSupportedException("Bind a returned record with let before accessing it.");
                 }
 
-                return new Indirect(function.Signature.Result, function.Pointer, invocation.Arguments.Select((a, i) =>
-                    Require(BindValue(a.Expression), function.Signature.Inputs[i])).ToArray());
+                return new Indirect(function.Signature.Result, function.Pointer, BindArguments(function.Signature.Inputs, invocation));
             case MirOpcode.Unary:
                 var unary = (UnaryExpressionSyntax)expression;
                 if (unary.OperatorToken.Text == "-" && unary.Operand is LiteralExpressionSyntax
@@ -462,23 +472,23 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
                     throw new NotSupportedException("Bind a returned record with let before accessing it.");
                 }
 
-                return new Call(target, BindArguments(target, call));
+                return new Call(target, BindArguments(target.Parameters, call));
             default:
                 throw new NotSupportedException($"Unsupported portable expression at offset {expression.Span.Start}.");
         }
     }
 
-    private Expression[] BindArguments(Signature target, CallExpressionSyntax call)
+    private Expression[] BindArguments(Parameter[] parameters, CallExpressionSyntax call)
     {
-        if (call.Arguments.Count != target.Parameters.Length || call.Arguments.Any(a => a.IsNamed))
+        if (call.Arguments.Count != parameters.Length || call.Arguments.Any(a => a.IsNamed))
         {
             throw new NotSupportedException("Portable calls require all arguments in declaration order.");
         }
 
         var args = new List<Expression>();
-        for (var i = 0; i < target.Parameters.Length; i++)
+        for (var i = 0; i < parameters.Length; i++)
         {
-            Expand(target.Parameters[i], call.Arguments[i].Expression, args);
+            Expand(parameters[i], call.Arguments[i].Expression, args);
         }
 
         return args.ToArray();
@@ -486,6 +496,8 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
 
     private Parameter? RecordType(ExpressionSyntax expression) => expression switch
     {
+        CallExpressionSyntax { Callee: NameExpressionSyntax callback, TypeArguments.Count: 0 } when _callbacks.TryGetValue(callback.Identifier.Text, out var function) =>
+            function.Signature.RecordResult,
         CallExpressionSyntax { Callee: NameExpressionSyntax name, TypeArguments.Count: 0 } =>
             _layouts.GetValueOrDefault(name.Identifier.Text) ?? _signatures.GetValueOrDefault(name.Identifier.Text)?.RecordResult,
         NameExpressionSyntax id => RecordAt(id.Identifier.Text),
@@ -495,21 +507,29 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
 
     private RecordValue BindRecord(Parameter layout, ExpressionSyntax expression)
     {
-        if (expression is CallExpressionSyntax { Callee: NameExpressionSyntax name, TypeArguments.Count: 0 } call &&
-            _signatures.TryGetValue(name.Identifier.Text, out var target) && target.RecordResult?.Record == layout.Record)
+        if (expression is CallExpressionSyntax { Callee: NameExpressionSyntax name, TypeArguments.Count: 0 } call)
         {
-            return new RecordValue(layout, BindArguments(target, call), target);
+            if (_callbacks.TryGetValue(name.Identifier.Text, out var function) && function.Signature.RecordResult?.Record == layout.Record)
+            {
+                return new RecordValue(layout, BindArguments(function.Signature.Inputs, call), Callback: function.Pointer);
+            }
+
+            if (_signatures.TryGetValue(name.Identifier.Text, out var target) && target.RecordResult?.Record == layout.Record)
+            {
+                return new RecordValue(layout, BindArguments(target.Parameters, call), target);
+            }
         }
 
         var args = new List<Expression>();
         Expand(layout, expression, args);
-        return new RecordValue(layout, args.ToArray(), null);
+        return new RecordValue(layout, args.ToArray());
     }
 
     private static string PathOf(ExpressionSyntax expression) => expression switch
     {
         NameExpressionSyntax name => name.Identifier.Text,
         MemberAccessExpressionSyntax member => PathOf(member.Receiver) + "." + member.Member.Text,
+        CallExpressionSyntax => throw new NotSupportedException("Bind a returned record with let before accessing it."),
         _ => throw new NotSupportedException("Expected a named portable record parameter.")
     };
 

@@ -151,7 +151,9 @@ Clients must compile against the target header. On the verified 64-bit profiles,
 
 In ABI v3 composite buffers, numbers are little-endian. An array starts with a signed 32-bit count. An option starts with byte 0 or 1, with a payload only for 1. A text element has a 32-bit byte count followed by UTF-8. A reader supports up to 1,000,000 elements and 16 MiB per text element. It must reject invalid lengths, truncation and trailing bytes. The signature determines the element type.
 
-In the portable LLVM profile, records expand depth-first in declaration order. The external function takes one valid, aligned, distinct output pointer per result leaf. A client must keep callback context alive and serialize invocations until release. Binding helpers return false for invalid operations and clear the binding before calling its optional destructor. Unwinding through C and retaining a copy of a live descriptor are forbidden.
+In the portable LLVM profile, records expand depth-first in declaration order. The external function takes one valid, aligned, distinct output pointer per result leaf. A callback that uses records receives their leaves in the same order, and writes each leaf of a record result through an output pointer. A leaf that it does not write is zero. The generated header converts them to and from C structures.
+
+A client must keep callback context alive until release. Invocations of one binding may overlap or nest. Release fails while an invocation runs. Everything written before a binding is visible to its invocations, and everything that they write is visible after a successful release. Binding helpers return false for invalid operations and clear the binding before calling its optional destructor. Unwinding through C and retaining a copy of a live descriptor are forbidden.
 
 ## 10. Conformance and limits {#conformance}
 

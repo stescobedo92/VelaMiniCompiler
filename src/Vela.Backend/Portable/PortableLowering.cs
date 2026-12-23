@@ -71,6 +71,15 @@ internal sealed class PortableLowering
     private Value[] LowerFields(RecordValue record)
     {
         var inputs = record.Fields.Select(LowerValue).ToArray();
+        if (record.Callback is { } callback)
+        {
+            // The callback writes each field through its own pointer, like an exported function.
+            var first = _slots.Count;
+            _slots.AddRange(record.Layout.Fields.Select(static field => field.Type));
+            _ = Emit("invoke-record", Scalar.Pointer, [LowerValue(callback), .. inputs], first, layout: record.Layout);
+            return record.Layout.Fields.Select((field, i) => Emit("output", field.Type, [], first + i)).ToArray();
+        }
+
         if (record.Producer is null)
         {
             return inputs;

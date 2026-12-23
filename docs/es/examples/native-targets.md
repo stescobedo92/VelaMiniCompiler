@@ -47,6 +47,37 @@ clang -std=c17 "-I$out" examples/integration/portable-control.c "$out/portable-c
 
 Lee `invoice` junto a `VelaInvoke_invoice`. El cliente C aporta la función de retorno y su contexto. Comprueba 10 000 llamadas, una liberación y el rechazo de una invocación posterior. Espera la línea de éxito que empieza por `C ABI passed`. Usa la cabecera generada para conocer la disposición exacta de los tipos.
 
+## Intercambiar registros con un callback desde varios hilos {#callback-records}
+
+::: info Después de Vela 0.7.0
+En la versión 0.7.0 un callback solo usa números y `Bool`, y un enlace solo admite llamadas de un hilo a la vez.
+:::
+
+Una tienda conoce sus precios y sus existencias. Vela decide el descuento y el total. El callback recibe un `Line` y devuelve un `Offer`, ambos como estructuras completas de C.
+
+~~~powershell
+$tienda = 'examples/integration/callbacks.vela'
+vela portable $tienda --target object --output $out
+clang -std=c17 "-I$out" examples/integration/callbacks.c "$out/callbacks.obj" -o "$out/tienda.exe"
+& "./$out/tienda.exe"
+~~~
+
+::: code-group
+
+<<< @/../examples/integration/callbacks.vela [callbacks.vela]
+
+<<< @/../examples/integration/callbacks.c [callbacks.c]
+
+:::
+
+Espera `800000 calls from 8 threads used records in both directions.` En Linux usa `.o` y añade `-pthread`. El programa también intenta liberar un enlace desde su propio callback, que devuelve `false`, y lo libera una vez cuando no hay ninguna llamada en curso.
+
+Respeta estas reglas en tu cliente:
+
+- Guarda con `let` el registro que devuelve un callback antes de leer un campo, como hace `let offer = ask(line, discount);`.
+- Los hilos comparten el contexto. Protégelo si un callback lo modifica.
+- Da a cada hilo su propio enlace cuando las llamadas son cortas. Ocho hilos hicieron 40 millones de llamadas por segundo con un enlace y unos 580 millones con ocho. El equipo tenía 24 procesadores lógicos y usaba Linux.
+
 Para bibliotecas con `public ffi fn`, compara la [compilación y el consumo de una biblioteca compartida](./native-library) con la [liberación de búferes y las actualizaciones binarias](../overview/next#ffi). `vela abi-check` compara dos manifiestos. Una firma compatible no garantiza el mismo comportamiento.
 
 ## Ejecutar un módulo Wasm y un comando WASI {#portable}

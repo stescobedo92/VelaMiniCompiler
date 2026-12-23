@@ -108,9 +108,45 @@ public static partial class VelaPortable
         return new(ir.ToString(), Header(exports), names) { Realtime = analysis };
     }
 
+    /// <summary>
+    /// Counts the calls of a binding without a lock. The state is the number of calls that are running, plus a bit that says
+    /// that the binding has callbacks or another while they change. Every step adds or subtracts, so a call that arrives too
+    /// late takes back what it added and no thread has to repeat its attempt.
+    /// </summary>
+    private const string BindingState = """
+        #ifndef VELA_BINDING_STATE
+        #define VELA_BINDING_STATE
+        #define VELA_STATE_ACTIVE 0x40000000
+        #define VELA_STATE_CHANGING 0x20000000
+        #if defined(_MSC_VER) && !defined(__clang__)
+        #include <intrin.h>
+        static inline int32_t vela_state_add(volatile int32_t *state, int32_t change) { return (int32_t)_InterlockedExchangeAdd((volatile long *)state, change); }
+        static inline bool vela_state_change(volatile int32_t *state, int32_t from, int32_t to) {
+            return _InterlockedCompareExchange((volatile long *)state, to, from) == from;
+        }
+        #else
+        static inline int32_t vela_state_add(volatile int32_t *state, int32_t change) { return __atomic_fetch_add(state, change, __ATOMIC_ACQ_REL); }
+        static inline bool vela_state_change(volatile int32_t *state, int32_t from, int32_t to) {
+            return __atomic_compare_exchange_n(state, &from, to, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        }
+        #endif
+        static inline bool vela_state_enter(volatile int32_t *state) {
+            if (vela_state_add(state, 1) & VELA_STATE_ACTIVE) return true;
+            vela_state_add(state, -1);
+            return false;
+        }
+        #endif
+        """;
+
     private static string Header(Signature[] functions)
     {
-        var header = new StringBuilder("#pragma once\n#include <stdint.h>\n#include <stdbool.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
+        var header = new StringBuilder("#pragma once\n#include <stdint.h>\n#include <stdbool.h>\n");
+        if (functions.Any(static fn => fn.Parameters.Any(static p => p.Callback is not null)))
+        {
+            header.AppendLine(BindingState);
+        }
+
+        header.Append("#ifdef __cplusplus\nextern \"C\" {\n#endif\n");
         var written = new HashSet<string>(StringComparer.Ordinal);
         void Declare(Parameter record)
         {
@@ -147,26 +183,48 @@ public static partial class VelaPortable
             var handlers = new List<(string Type, string Name)>();
             var boundTypes = new List<string> { "void *" };
             var boundParameters = new List<string>();
-            var boundArgs = new List<string> { "self->context" };
+            var boundArgs = new List<string>();
+            var binding = "VelaBinding_" + fn.Name;
+            var thunks = new StringBuilder();
+
+            // C cannot return a record to LLVM in a portable way. When a callback uses records, the header receives their
+            // fields and calls the handler of the client. All the callbacks of a function share one context.
+            var usesRecords = fn.Parameters.Any(static p => p.Callback is { } callback && (callback.RecordResult is not null || callback.Inputs.Any(static i => i.Record is not null)));
 
             for (var i = 0; i < fn.Parameters.Length; i++)
             {
                 var p = fn.Parameters[i];
                 if (p.Callback is { } callback)
                 {
-                    var inputs = callback.Inputs.Select(CType).ToArray();
-                    var signature = inputs.Length == 0 ? "void" : string.Join(", ", inputs);
+                    foreach (var record in callback.Inputs.Append(callback.RecordResult).OfType<Parameter>())
+                    {
+                        Declare(record);
+                    }
+
                     var suffix = fn.Name + "_" + i.ToString(CultureInfo.InvariantCulture);
                     var alias = "VelaCallback_" + suffix;
                     var handler = "VelaHandler_" + suffix;
-                    header.AppendLine(CultureInfo.InvariantCulture, $"typedef {CType(callback.Result)} (*{alias})({signature});");
-                    header.AppendLine(CultureInfo.InvariantCulture, $"typedef {CType(callback.Result)} (*{handler})({string.Join(", ", inputs.Prepend("void *"))});");
+                    var fieldTypes = callback.Inputs.SelectMany(static input => input.Fields).Select(static f => CType(f.Type))
+                        .Concat(callback.RecordResult?.Fields.Select(static f => CType(f.Type) + " *") ?? []).ToArray();
+                    var fieldResult = callback.RecordResult is null ? CType(callback.Result) : "void";
+                    var handlerResult = callback.RecordResult is null ? fieldResult : "Vela_" + callback.RecordResult.Record;
+                    header.AppendLine(CultureInfo.InvariantCulture, $"typedef {fieldResult} (*{alias})({(fieldTypes.Length == 0 ? "void" : string.Join(", ", fieldTypes))});");
+                    header.AppendLine(CultureInfo.InvariantCulture, $"typedef {handlerResult} (*{handler})({string.Join(", ", callback.Inputs.Select(ParameterType).Prepend("void *"))});");
                     flattened.Add(alias);
                     wrapped.Add($"{alias} p{i}");
                     fields.Add($"p{i}");
-                    boundTypes.Add(handler);
                     handlers.Add((handler, $"callback{i}"));
-                    boundArgs.Add($"self->callback{i}");
+                    if (usesRecords)
+                    {
+                        boundTypes.Add($"{fieldResult} (*)({string.Join(", ", fieldTypes.Prepend("void *"))})");
+                        boundArgs.Add("VelaAdapt_" + suffix);
+                        AppendThunk(thunks, "VelaAdapt_" + suffix, binding, $"callback{i}", callback, fieldTypes, fieldResult, handlerResult);
+                    }
+                    else
+                    {
+                        boundTypes.Add(handler);
+                        boundArgs.Add($"self->callback{i}");
+                    }
                 }
                 else
                 {
@@ -204,7 +262,7 @@ public static partial class VelaPortable
             if (handlers.Count > 0)
             {
                 var id = fn.Name;
-                var binding = "VelaBinding_" + id;
+                boundArgs.Insert(0, usesRecords ? "self" : "self->context");
                 var callbacks = string.Join(", ", handlers.Select(h => h.Type + " " + h.Name));
                 var declarations = string.Join(" ", handlers.Select(h => h.Type + " " + h.Name + ";"));
                 var invalid = string.Join(" || ", handlers.Select(h => "!" + h.Name));
@@ -218,43 +276,86 @@ public static partial class VelaPortable
                 }
 
                 header.AppendLine(CultureInfo.InvariantCulture, $$"""
-                    /* Caller-owned binding. Initialize once, serialize access, never copy a live binding. */
+                    /* Caller-owned binding. Keep it at one address until its release. Several threads can invoke it, and one for each thread is faster. */
                     {{wireResult}} VelaBound_{{id}}({{string.Join(", ", boundTypes)}});
                     typedef struct {
                         void *context;
                         void (*release)(void *);
-                        bool active, busy;
+                        volatile int32_t state;
                         {{declarations}}
                     } {{binding}};
                     static inline {{binding}} VelaEmpty_{{id}}(void) {
-                        {{binding}} value = { 0, 0, false, false, {{empty}} };
+                        {{binding}} value = { 0, 0, 0, {{empty}} };
                         return value;
                     }
                     static inline bool VelaBind_{{id}}({{binding}} *self, void *context, void (*release)(void *), {{callbacks}}) {
-                        if (!self || self->active || self->busy || {{invalid}}) return false;
+                        if (!self || {{invalid}} || !vela_state_change(&self->state, 0, VELA_STATE_CHANGING)) return false;
                         self->context = context;
                         self->release = release;
                         {{assignments}}
-                        self->active = true;
+                        vela_state_add(&self->state, VELA_STATE_ACTIVE - VELA_STATE_CHANGING);
                         return true;
                     }
-                    static inline bool VelaInvoke_{{id}}({{binding}} *self, {{string.Join(", ", boundParameters)}}) {
-                        if (!self || !out || !self->active || self->busy) return false;
-                        self->busy = true;
+                    {{thunks}}static inline bool VelaInvoke_{{id}}({{binding}} *self, {{string.Join(", ", boundParameters)}}) {
+                        if (!self || !out || !vela_state_enter(&self->state)) return false;
                         {{invoke}}
-                        self->busy = false;
+                        vela_state_add(&self->state, -1);
                         return true;
                     }
+                    /* Returns false while a call is running, also inside a callback. */
                     static inline bool VelaRelease_{{id}}({{binding}} *self) {
-                        if (!self || !self->active || self->busy) return false;
+                        if (!self || !vela_state_change(&self->state, VELA_STATE_ACTIVE, VELA_STATE_CHANGING)) return false;
                         void (*release)(void *) = self->release;
                         void *context = self->context;
-                        *self = VelaEmpty_{{id}}();
+                        self->context = 0;
+                        self->release = 0;
+                        vela_state_add(&self->state, -VELA_STATE_CHANGING);
                         if (release) release(context);
                         return true;
                     }
                     """);
             }
+        }
+
+        static void AppendThunk(StringBuilder thunks, string name, string binding, string member, Callback callback, string[] types, string result, string handlerResult)
+        {
+            var parameters = types.Select((type, n) => $"{type}{(type[^1] == '*' ? "" : " ")}a{n}").Prepend("void *context");
+            thunks.AppendLine(CultureInfo.InvariantCulture, $"static inline {result} {name}({string.Join(", ", parameters)}) {{");
+            thunks.AppendLine(CultureInfo.InvariantCulture, $"    const {binding} *self = (const {binding} *)context;");
+            var arguments = new List<string> { "self->context" };
+            var next = 0;
+            foreach (var (input, i) in callback.Inputs.Select(static (input, i) => (input, i)))
+            {
+                if (input.Record is null)
+                {
+                    arguments.Add($"a{next++}");
+                    continue;
+                }
+
+                thunks.AppendLine(CultureInfo.InvariantCulture, $"    Vela_{input.Record} p{i};");
+                foreach (var field in input.Fields)
+                {
+                    thunks.AppendLine(CultureInfo.InvariantCulture, $"    p{i}.field_{Path(field)} = a{next++};");
+                }
+
+                arguments.Add($"p{i}");
+            }
+
+            var call = $"self->{member}({string.Join(", ", arguments)});";
+            if (callback.RecordResult is null)
+            {
+                thunks.AppendLine(CultureInfo.InvariantCulture, $"    return {call}");
+            }
+            else
+            {
+                thunks.AppendLine(CultureInfo.InvariantCulture, $"    const {handlerResult} value = {call}");
+                foreach (var field in callback.RecordResult.Fields)
+                {
+                    thunks.AppendLine(CultureInfo.InvariantCulture, $"    *a{next++} = value.field_{Path(field)};");
+                }
+            }
+
+            thunks.AppendLine("}");
         }
 
         static string Path(Field field) => field.Name.Replace(".", ".field_", StringComparison.Ordinal);

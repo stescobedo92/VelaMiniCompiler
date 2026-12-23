@@ -81,7 +81,11 @@ El importador generado libera resultados de texto, arreglos y opciones mediante 
 
 El encabezado portable declara los hijos antes que sus contenedores. `VelaCall_restock` devuelve un `Vela_Order` por valor. Por debajo, la función escribe cada hoja en un puntero de salida. Para una llamada aislada, el callback solo vive durante la invocación. Para reutilizarlo, guarda un `VelaBinding_invoice` en una dirección estable. Inicialízalo con `VelaEmpty_invoice`, registra el contexto con `VelaBind_invoice`, llama a `VelaInvoke_invoice` y termina con `VelaRelease_invoice` antes de descargar la biblioteca.
 
-El cliente conserva la estructura y debe serializar las llamadas. No copies un enlace activo ni dejes que una excepción atraviese C. Una llamada reentrante o una liberación durante la invocación devuelve falso. La prueba de C y C++ invoca 10.000 veces y comprueba que se libera el contexto una sola vez. Esta interfaz portable es independiente del protocolo con estado y búfer de `public ffi fn`. Se validaron clientes en Windows x64 y Linux x64. La matriz de CI también ejecuta el guion en macOS.
+El cliente conserva la estructura. No copies un enlace activo ni dejes que una excepción atraviese C. Una liberación durante una llamada devuelve falso. En la versión 0.7.0 el cliente también debe serializar las llamadas, y una llamada dentro de otra devuelve falso. La prueba de C y C++ invoca 10.000 veces y comprueba que se libera el contexto una sola vez. Esta interfaz portable es independiente del protocolo con estado y búfer de `public ffi fn`. Se validaron clientes en Windows x64 y Linux x64. La matriz de CI también ejecuta el guion en macOS.
+
+::: info Después de Vela 0.7.0
+Un callback puede recibir y devolver registros, también anidados. El encabezado los entrega al cliente como estructuras de C. Varios hilos pueden usar un enlace a la vez, un callback puede volver a llamarlo, y `VelaRelease_invoice` devuelve falso hasta que terminan todas las llamadas. Este recuento cuesta 7 ns por llamada: 10 ns en lugar de 3 ns en una prueba con un hilo. Mira [registros e hilos en un ejemplo](../examples/native-targets#callback-records).
+:::
 
 <<< @/../examples/integration/portable-control.vela
 

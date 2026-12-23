@@ -152,7 +152,9 @@ Los clientes deben compilarse con el encabezado del destino. En los perfiles de 
 
 En los búferes compuestos de ABI v3, los números se escriben en orden little-endian. Un arreglo comienza con un recuento de 32 bits con signo. Una opción comienza con un byte 0 o 1 y solo contiene valor si el byte es 1. Un texto lleva su longitud en bytes de 32 bits y el contenido UTF-8. El lector acepta hasta 1.000.000 de elementos y 16 MiB por texto. Debe rechazar longitudes inválidas, valores truncados y bytes sobrantes. El tipo del elemento viene de la firma.
 
-Para el perfil LLVM portable se expanden los registros en profundidad y en orden de declaración. La función externa recibe un puntero de salida válido, alineado y distinto por cada hoja del resultado. El cliente debe conservar el contexto del callback y serializar las invocaciones hasta liberar el enlace. Las funciones de enlace devuelven falso para operaciones inválidas y limpian el enlace antes de llamar al destructor opcional. No se permite desenrollar la pila a través de C ni conservar una copia activa del descriptor.
+Para el perfil LLVM portable se expanden los registros en profundidad y en orden de declaración. La función externa recibe un puntero de salida válido, alineado y distinto por cada hoja del resultado. Un callback que usa registros recibe sus hojas en el mismo orden y escribe cada hoja de un registro de resultado en un puntero de salida. Una hoja que no escribe vale cero. El encabezado generado las convierte en estructuras de C y al revés.
+
+El cliente debe conservar el contexto del callback hasta liberar el enlace. Las invocaciones de un enlace pueden solaparse o anidarse. La liberación falla mientras hay una invocación en curso. Las invocaciones ven todo lo que se escribió antes de enlazar, y tras una liberación correcta se ve todo lo que ellas escribieron. Las funciones de enlace devuelven falso para operaciones inválidas y limpian el enlace antes de llamar al destructor opcional. No se permite desenrollar la pila a través de C ni conservar una copia activa del descriptor.
 
 ## 10. Conformidad y límites {#conformance}
 
