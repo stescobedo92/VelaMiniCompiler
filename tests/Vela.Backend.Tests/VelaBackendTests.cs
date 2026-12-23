@@ -1376,7 +1376,7 @@ public sealed class VelaBackendTests
             Assert.Contains("Vela.Ui.Runtime.csproj", projectFile, StringComparison.Ordinal);
 
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);
-            Assert.Equal(0, result.ExitCode);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
             Assert.Contains("[gui] Greeting: Hello World", result.StandardOutput, StringComparison.Ordinal);
         }
         finally
@@ -1416,7 +1416,7 @@ public sealed class VelaBackendTests
                 compilation,
                 new BuildOptions("UiOnClick", outputDirectory, Mode: ExecutableMode.FrameworkDependent));
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);
-            Assert.Equal(0, result.ExitCode);
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
             Assert.Contains("[gui] run form 'Demo'", result.StandardOutput, StringComparison.Ordinal);
         }
         finally
