@@ -2,6 +2,7 @@ include tareas.datos;
 include tareas.api as api;
 include vela.core.sqlite as db;
 include vela.core.di as di;
+include vela.core.env as env;
 include vela.core.http as http;
 include vela.concurrent as concurrent;
 
@@ -23,6 +24,9 @@ fn main() -> Int {
     let servicios = proveedor(conexion);
     defer di.dispose(servicios);
     let servidor = api.servidor(8081, di.get_required<Repositorio>(servicios));
+    // Un navegador solo puede usar la API desde otra dirección si el servidor la autoriza.
+    let origen = env.get("TAREAS_ORIGEN");
+    if origen.has_value { http.allow_origin(servidor, origen.value); }
     print("Swagger disponible en http://127.0.0.1:8081/swagger");
     return http.run(servidor);
 }

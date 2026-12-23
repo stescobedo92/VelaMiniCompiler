@@ -1,0 +1,98 @@
+module tasks.changes;
+include tasks.models;
+
+public const SERVER_LIMIT: Int = 100;
+
+public fn empty() -> Saved {
+    return Saved(Vector<Task>(), Vector<Int>(), 1, "");
+}
+
+public fn find(tasks: List<Task>, id: Int) -> Task? {
+    for task in tasks {
+        if task.id == id { return some<Task>(task); }
+    }
+    return none<Task>();
+}
+
+public fn add(saved: Saved, title: Text) -> Saved {
+    let tasks = saved.tasks.copy();
+    tasks.insert(0, Task(saved.next_id, title, false, 0, true));
+    return saved with { tasks: tasks, next_id: saved.next_id + 1 };
+}
+
+public fn finish(saved: Saved, id: Int, done: Bool) -> Saved {
+    let tasks = Vector<Task>();
+    for task in saved.tasks {
+        tasks.append(if task.id == id { task with { done: done, changed: true } } else { task });
+    }
+    return saved with { tasks: tasks };
+}
+
+public fn delete(saved: Saved, id: Int) -> Saved {
+    let tasks = Vector<Task>();
+    let deleted = saved.deleted.copy();
+    for task in saved.tasks {
+        if task.id != id { tasks.append(task); }
+        if task.id == id && task.server_id != 0 { deleted.append(task.server_id); }
+    }
+    return saved with { tasks: tasks, deleted: deleted };
+}
+
+public fn pending(saved: Saved) -> Int {
+    var count = saved.deleted.count;
+    for task in saved.tasks {
+        if task.changed { count += 1; }
+    }
+    return count;
+}
+
+/// Joins the answer of the server with the tasks of the device. The user can change a task while the
+/// answer is on its way, and that change stays until the next synchronization sends it.
+public fn merge(saved: Saved, answer: Synced) -> Saved {
+    let numbers = HashMap<Int, Int>();
+    for created in answer.created { numbers.set(created.id, created.server_id); }
+    let remote = HashMap<Int, RemoteTask>();
+    for task in answer.tasks { remote.set(task.id, task); }
+    let deleted = Vector<Int>();
+    for id in saved.deleted {
+        if !contains(answer.deleted, id) { deleted.append(id); }
+    }
+
+    let tasks = Vector<Task>();
+    let known = HashSet<Int>();
+    for local in saved.tasks {
+        let number = numbers.try_get(local.id);
+        let task = if number.has_value { local with { server_id: number.value } } else { local };
+        let sent = find(answer.sent, task.id);
+        let is_newer = task.changed && !(sent.has_value && sent.value.done == task.done);
+        known.add(task.server_id);
+        let current = remote.try_get(task.server_id);
+        if is_newer || task.server_id == 0 {
+            tasks.append(task);
+        } else if current.has_value {
+            tasks.append(from_remote(task.id, current.value));
+        } else if answer.tasks.count >= SERVER_LIMIT {
+            tasks.append(task with { changed: false });
+        }
+    }
+
+    var next = saved.next_id;
+    for task in answer.tasks {
+        if !known.contains(task.id) && !contains(saved.deleted, task.id) {
+            tasks.append(from_remote(next, task));
+            next += 1;
+        }
+    }
+    return saved with { tasks: tasks, deleted: deleted, next_id: next };
+}
+
+private fn from_remote(id: Int, task: RemoteTask) -> Task {
+    return Task(id, task.titulo, task.estado == "completada", task.id, false);
+}
+
+private fn contains(ids: List<Int>, id: Int) -> Bool {
+    for candidate in ids {
+        if candidate == id { return true; }
+    }
+    return false;
+}

@@ -16,7 +16,7 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 | --- | --- | --- |
 | Suite de la solución | 1 231 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
 | Ejemplos | Diez pruebas de integración y cinco del workspace. PostgreSQL se prueba aparte. | [Reproducir los ejemplos](./development) con el compilador de la misma revisión. |
-| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y siete adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
+| Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y ocho adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
 | Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
 | Inventario | Dos pruebas, incluida la reserva del último artículo y el rechazo de cantidades inválidas. Publicación Native AOT en Windows x64 y ejecución con salida `7`. | Un ejecutable de consola de este ejemplo. |
 | API de tareas | Tres pruebas con JSON, transacciones SQLite, servidor HTTP, lectura de OpenAPI y ciclo CRUD. Ejecución del binario publicado y comprobación de la respuesta real con sangría en Swagger UI desde el navegador | Loopback y datos de prueba. Sin prueba de carga sostenida, alta disponibilidad ni acceso público. |

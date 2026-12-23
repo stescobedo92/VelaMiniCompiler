@@ -35,6 +35,7 @@ const sections: Section[] = [
     ['/language/diagnostics', 'Diagnostics', 'Diagnósticos'],
   ]],
   ['Guides', 'Guías', [
+    ['/guides/apps', 'Web, Android and desktop apps', 'Aplicaciones web, Android y escritorio'],
     ['/guides/gui', 'Desktop GUI', 'Interfaz de escritorio'],
     ['/guides/ui-strategy', 'UI strategy', 'Estrategia de interfaz'],
     ['/guides/data', 'Databases', 'Bases de datos'],

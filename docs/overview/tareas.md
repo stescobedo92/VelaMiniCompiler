@@ -24,6 +24,8 @@ Open [Swagger UI](http://127.0.0.1:8081/swagger) or the [OpenAPI document](http:
 
 The application runs the migrations in `migrations/` on startup and stores data in `ejemplo-tareas.db` in the working directory. Tests use `:memory:` and a temporary port. The application limits request bodies to 8192 bytes and lists to 100 items.
 
+The [tasks application](../guides/apps#offline) for the web, Android and the desktop uses this API. A browser needs permission to call it from another address. Set `TAREAS_ORIGEN` to the address of the site, such as `http://localhost:8096`, before you start the server.
+
 ## Exercise a task's lifecycle {#probar-el-ciclo-de-una-tarea}
 In Swagger, open `POST /tareas`, click **Try it out**, then **Execute**. Copy the `id` from the response into the path field for the remaining operations. To list tasks, use the optional `limite` field.
 

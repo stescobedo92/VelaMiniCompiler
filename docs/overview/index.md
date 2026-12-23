@@ -29,7 +29,7 @@ On Windows x64, the inventory CLI ran as a Native AOT executable and the HTTP AP
 | Desktop applications | [Windows, forms, events and controls](/guides/gui) | Graphics support, accessibility and distribution on each platform |
 | Native integrations | [Shared libraries and C ABI](/guides/native-interop) | Supported types, resource ownership and tests with the actual consumer |
 | Data formats and binary I/O | [Typed YAML, nested JSON, XML, streams and SIMD](../examples/data-formats) | Limits on structure, depth, size and invalid encodings |
-| Browser applications | [Stockroom offline](./platforms#web), [portable and managed Wasm](../examples/native-targets#portable) | Different entry points, browser dependencies and download sizes |
+| Browser applications | [Offline application](../guides/apps#offline), [Stockroom](./platforms#web), [portable and managed Wasm](../examples/native-targets#portable) | Different entry points, browser dependencies and download sizes |
 | Android applications | [Stockroom APK](./platforms#android) | Tested on an API 35 x86-64 emulator. ARM64 was cross-compiled only. Use your own signing key for distribution. |
 | Experimental systems | [Multiboot terminal](./platforms#kernel) and [periodic filters](./platforms#time) | QEMU and simavr. Hardware deadlines, general operating systems and host drivers are outside this scope. |
 

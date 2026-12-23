@@ -48,7 +48,7 @@ Expect `True` and `2`. Press Ctrl+C in the first terminal. This starter echoes t
 | `vela new library MathKit` | `vela build MathKit` | [C client](../examples/native-library) |
 | `vela new package Labels` | `vela test Labels` | [Source libraries](../examples/project-tools#packages) |
 | `vela new gui Editor` | `vela run Editor` | [Desktop windows](../examples/desktop) |
-| `vela new app Stock` | `vela build Stock --target web` | [Desktop, web and Android](../overview/platforms#app) |
+| `vela new app Notes` | `vela build Notes --target web` | [Web, Android and desktop](../guides/apps) |
 | `vela new kernel Terminal` | `vela build Terminal --target kernel-x86` | [Experimental kernel](../overview/platforms#kernel) |
 | `vela new realtime Filter` | `vela build Filter --target realtime-avr` | [Simulated controller](../overview/platforms#time) |
 

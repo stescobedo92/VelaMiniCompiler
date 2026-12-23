@@ -14,7 +14,7 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | --- | --- | --- |
 | Solution | 1,231 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
 | Examples | Ten integration tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
-| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and seven adapters | Discovery alone leaves connections and per-platform distribution untested. |
+| Compiler and CLI | Solution build, catalog signature verification, SDK discovery and eight adapters | Discovery alone leaves connections and per-platform distribution untested. |
 | Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Type names must still be unique within a compilation. |
 | Inventory | Two tests covering the last item and invalid quantities. Windows x64 Native AOT executable printed `7`. | One console application. |
 | Tasks API | Three tests covering JSON, SQLite transactions, HTTP, OpenAPI and CRUD. The published executable ran and the browser displayed indented live Swagger responses. | Loopback and test data. Sustained load, high availability and public access remain untested. |

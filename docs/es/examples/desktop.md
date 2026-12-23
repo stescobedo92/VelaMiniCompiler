@@ -5,7 +5,7 @@ description: "Construye un formulario Avalonia, conecta eventos y explora un esp
 
 # Controles y ventanas de escritorio
 
-Ejecuta un comando a la vez desde la [raíz del repositorio](./#setup). Los ejemplos interactivos necesitan una sesión gráfica. Cierra la ventana para regresar a la terminal. Para compartir una interfaz entre escritorio, navegador y Android usa [la aplicación de inventario](../overview/platforms#app).
+Ejecuta un comando a la vez desde la [raíz del repositorio](./#setup). Los ejemplos interactivos necesitan una sesión gráfica. Cierra la ventana para regresar a la terminal. Para compartir una interfaz entre escritorio, navegador y Android usa [`vela.core.app`](../guides/apps).
 
 ## Abrir una ventana y responder a un clic {#form}
 

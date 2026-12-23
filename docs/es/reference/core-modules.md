@@ -26,10 +26,11 @@ Elige una importación y sigue el enlace a un programa completo. Los comandos pa
 | `vela.core.sqlite` | [Detectar cambios de esquema antes de escribir](../examples/sql-engines#sqlite) |
 | `vela.core.duckdb` | [Analizar un lote en memoria](../examples/sql-engines#duckdb) |
 | `vela.core.postgres` | [Confirmar, revertir y reintentar una migración](../examples/sql-engines#postgres) |
+| `vela.core.app` | [Escribir una aplicación para la web, Android y el escritorio](../guides/apps) |
 | `vela.core.gui` | [Componer ventanas, pestañas y eventos de escritorio](../examples/desktop) |
 | `vela.concurrent` | [Coordinar tareas con un canal, cancelación y un mutex](../examples/concurrent-pipeline) |
 
-El instalador incluye siete proyectos adaptadores junto al runtime base. GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
+El instalador incluye ocho proyectos adaptadores junto al runtime base. Las aplicaciones, GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
 
 ## HTTP y Swagger {#http-and-swagger-essentials}
 

@@ -23,7 +23,7 @@ The [development examples](./development) run from the checkout. ✅ indicates a
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI and static NuGet calls](./next#adapters) | 🟡 Check trimming and native dependencies for each target and package. |
 | C and C++ | ✅ [Persistent bindings, nested inputs and results and explicit release](./next#ffi) | ℹ️ The host serializes callback use and must preserve its context. |
 | WebAssembly | ✅ [Managed and AOT browser applications and portable WASI](./next#targets) | 🟡 Browser applications cannot use every host adapter. |
-| Applications | ✅ [Desktop, WebAssembly and Android](./platforms#app) share the same logic | 🟡 Integer state, numeric fields and actions. iOS and ARM64 execution remain open. |
+| Applications | ✅ [One source for the web, Android and the desktop](../guides/apps), with offline storage and tests (after 0.7.0) | 🟡 Forms, lists and pages. iOS and a run on an ARM64 phone remain open. |
 | Kernel and drivers | ✅ [Multiboot, COM1, PS/2, PIT and VGA in QEMU](./platforms#kernel) | 🟡 One address space with polled devices. |
 | Real time | ✅ [Bounded analysis and ATmega2560 simulation](./platforms#time) | 🟡 Physical deadlines depend on the board and clock. |
 

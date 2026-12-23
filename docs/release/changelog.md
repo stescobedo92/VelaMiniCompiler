@@ -23,6 +23,10 @@ In REST, `request.path` now has the spelling of the registered route. Until now 
 
 The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
 
+[`vela.core.app`](../guides/apps) builds one application for the web, Android and the desktop. The website can be installed and works offline, Android uses native controls, and tests run without a screen. `vela new app` now creates this kind of project. The [portable application](../overview/platforms#portable-app) of 0.7.0 still builds.
+
+Android test builds keep their signing key, so a new build updates the installed application.
+
 A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK.
 
 ### Package registry {#package-registry}

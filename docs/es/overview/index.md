@@ -32,7 +32,7 @@ En Windows x64 se verificaron dos entregas distintas, una CLI de inventario comp
 | Aplicaciones de escritorio | [Ventanas, formularios, eventos y controles](/es/guides/gui) | Compatibilidad del sistema gráfico, accesibilidad y distribución por plataforma |
 | Integraciones nativas | [Bibliotecas compartidas y ABI C](/es/guides/native-interop) | Tipos admitidos, propiedad de recursos y prueba contra el consumidor real |
 | Formatos y E/S binaria | [YAML tipado, JSON anidado, XML, flujos y SIMD](../examples/data-formats) | Límites de estructura, profundidad, tamaño y codificaciones inválidas |
-| Aplicaciones de navegador | [Inventario sin conexión](./platforms#web), [Wasm portable y administrado](../examples/native-targets#portable) | Diferencias de arranque, dependencias del navegador y tamaño de descarga |
+| Aplicaciones de navegador | [Aplicación sin conexión](../guides/apps#offline), [inventario](./platforms#web), [Wasm portable y administrado](../examples/native-targets#portable) | Diferencias de arranque, dependencias del navegador y tamaño de descarga |
 | Aplicaciones Android | [APK de inventario](./platforms#android) | Probado en emulador x86-64 API 35. ARM64 solo se compiló de forma cruzada. Usa tu propia clave para distribuir. |
 | Sistemas experimentales | [Terminal Multiboot](./platforms#kernel) y [filtros periódicos](./platforms#time) | QEMU y simavr. Quedan fuera los plazos de hardware, los sistemas operativos generales y los drivers del anfitrión. |
 

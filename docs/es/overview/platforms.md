@@ -26,8 +26,8 @@ Invoke-VelaLocal targets
 ## Crear un proyecto {#start}
 
 ~~~powershell
-Invoke-VelaLocal new app Stock
-Invoke-VelaLocal build Stock --target desktop
+Invoke-VelaLocal new app Notas
+Invoke-VelaLocal build Notas --target desktop
 Invoke-VelaLocal new kernel Terminal
 Invoke-VelaLocal build Terminal --target kernel-x86
 Invoke-VelaLocal new realtime Filter
@@ -38,7 +38,22 @@ Puedes usar un archivo `.vela` o un paquete de aplicación sin dependencias de o
 
 ## Una aplicación en tres plataformas {#app}
 
-El ejemplo de inventario está en `examples/platforms/stock.vela`. Un proyecto creado con `new app` usa `src/main.vela` y `src/main.app.json`.
+Con `vela.core.app` escribes en Vela el estado, las acciones y la pantalla. La misma fuente se convierte en un sitio web instalable que funciona sin conexión, en un paquete de Android o en un programa de escritorio. La [guía de aplicaciones](../guides/apps) explica el módulo con dos ejemplos completos.
+
+~~~powershell
+$notes = 'examples/apps/notes.vela'
+Invoke-VelaLocal test $notes
+Invoke-VelaLocal build $notes --target web --output artifacts/platforms/notes-web
+Invoke-VelaLocal build $notes --target android --output artifacts/platforms/notes-android
+~~~
+
+::: info Después de Vela 0.7.0
+`vela.core.app` necesita una CLI compilada con el código actual. En la versión 0.7.0, `new app` crea la aplicación portable de la sección siguiente.
+:::
+
+## Aplicación portable sin .NET {#portable-app}
+
+Tres funciones sobre un entero también forman una aplicación. El compilador las traduce directamente a WebAssembly o a una biblioteca nativa pequeña, así que el resultado no contiene el runtime de .NET. El ejemplo de inventario está en `examples/platforms/stock.vela`, con su descripción al lado.
 
 ::: code-group
 
@@ -64,7 +79,7 @@ Pulsa **Receive** para pasar de `12 / 28 / 300` a `13 / 27 / 325`. **Dispatch** 
 
 ### Escritorio {#desktop}
 
-En Windows, abre `artifacts/platforms/desktop/stock.exe`. La compilación predeterminada necesita el runtime de .NET 10. Usa `--mode native-aot` con las herramientas nativas de tu sistema. En Windows se genera un ejecutable de ventanas y se inicializa Avalonia antes de crear los controles. Para una [interfaz de escritorio completa](../guides/gui), usa `vela.core.gui` directamente con tu propio `main` y omite el manifiesto.
+En Windows, abre `artifacts/platforms/desktop/stock.exe`. La compilación predeterminada necesita el runtime de .NET 10. Usa `--mode native-aot` con las herramientas nativas de tu sistema. En Windows se genera un ejecutable de ventanas y se inicializa Avalonia antes de crear los controles. Para una [interfaz de escritorio](../guides/gui) con ventanas y diálogos, usa `vela.core.gui` directamente con tu propio `main` y omite el manifiesto.
 
 ~~~powershell
 Invoke-VelaLocal build examples/ui-workspace.vela --target desktop --output "$out/workspace"
@@ -94,7 +109,7 @@ adb -s $device install "$out/android/stock-test.apk"
 ./eng/tests/application.ps1 -Emulator $device
 ~~~
 
-Cada compilación genera y descarta una clave de prueba. Un cambio de firma impide actualizar una instalación anterior. Para reinstalar o distribuir, firma `stock-unsigned.apk` con una clave estable propia según las [instrucciones de Android](https://developer.android.com/tools/apksigner). Guarda las credenciales de distribución por separado.
+La primera compilación crea una clave de prueba en la caché de compilación de tu cuenta y las siguientes la vuelven a usar, así que `adb install -r` actualiza la aplicación sin desinstalarla. La versión 0.7.0 descartaba la clave en cada compilación. Para distribuir la aplicación, firma `stock-unsigned.apk` con tu propia clave según las [instrucciones de Android](https://developer.android.com/tools/apksigner). Guarda las credenciales de distribución por separado.
 
 ## Kernel y controladores sin sistema anfitrión {#kernel}
 

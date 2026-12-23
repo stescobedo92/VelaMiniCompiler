@@ -26,7 +26,7 @@ Start at the [repository root](../examples/#setup) with Vela 0.7.0. Use `vela` f
 | ✅ Data validation | [Round-trip nested data](../examples/data-formats) and [detect schema drift](../examples/sql-engines#drift) before a write. |
 | ✅ HTTP transport | [Test authentication, CORS, rate limiting, TLS and WebSockets](../examples/http-pipeline#transport). |
 | ✅ Libraries and portable targets | [Run the C/C++ callers, Wasm and WASI](../examples/native-targets). |
-| ✅ Applications | [Observe the same state transition](./platforms#app) on Windows, in a browser and on an Android emulator. |
+| ✅ Applications | [Run the same application](../guides/apps) on Windows, in a browser and on an Android emulator. |
 | 🧪 Experimental targets | [Boot the guest and verify the filter](./platforms#verify) on simulators. |
 
 ## Verify the global installation {#global}

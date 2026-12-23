@@ -25,6 +25,8 @@ Abre [Swagger UI](http://127.0.0.1:8081/swagger) o el [contrato OpenAPI](http://
 
 La aplicación aplica las migraciones de `migrations/` en el arranque y guarda los datos en `ejemplo-tareas.db` dentro del directorio de trabajo. Las pruebas usan `:memory:` y un puerto temporal. La validación limita el cuerpo a 8192 bytes y el listado a 100 elementos.
 
+La [aplicación de tareas](../guides/apps#offline) para la web, Android y el escritorio usa esta API. Un navegador necesita permiso para llamarla desde otra dirección. Define `TAREAS_ORIGEN` con la dirección del sitio, como `http://localhost:8096`, antes de arrancar el servidor.
+
 ## Probar el ciclo de una tarea
 
 En Swagger, abre `POST /tareas`, pulsa **Try it out** y **Execute**. Copia el `id` de la respuesta. Para las demás operaciones introdúcelo en la casilla de ruta. Para listar, usa el campo opcional `limite`.

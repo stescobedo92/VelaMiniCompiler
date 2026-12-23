@@ -48,7 +48,7 @@ Espera `True` y `2`. Pulsa Ctrl+C en la primera terminal. Esta plantilla devuelv
 | `vela new library MathKit` | `vela build MathKit` | [Cliente C](../examples/native-library) |
 | `vela new package Labels` | `vela test Labels` | [Bibliotecas de código fuente](../examples/project-tools#packages) |
 | `vela new gui Editor` | `vela run Editor` | [Ventanas de escritorio](../examples/desktop) |
-| `vela new app Stock` | `vela build Stock --target web` | [Escritorio, web y Android](../overview/platforms#app) |
+| `vela new app Notas` | `vela build Notas --target web` | [Web, Android y escritorio](../guides/apps) |
 | `vela new kernel Terminal` | `vela build Terminal --target kernel-x86` | [Kernel experimental](../overview/platforms#kernel) |
 | `vela new realtime Filter` | `vela build Filter --target realtime-avr` | [Controlador simulado](../overview/platforms#time) |
 

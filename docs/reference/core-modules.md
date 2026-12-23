@@ -26,10 +26,11 @@ Choose an import and follow its link to a complete program. The command examples
 | `vela.core.sqlite` | [Detect schema drift before writing](../examples/sql-engines#sqlite) |
 | `vela.core.duckdb` | [Analyze a batch in memory](../examples/sql-engines#duckdb) |
 | `vela.core.postgres` | [Commit, roll back and replay a migration](../examples/sql-engines#postgres) |
+| `vela.core.app` | [Write one application for the web, Android and the desktop](../guides/apps) |
 | `vela.core.gui` | [Compose desktop windows, tabs and event handlers](../examples/desktop) |
 | `vela.concurrent` | [Coordinate tasks with a channel, cancellation and a mutex](../examples/concurrent-pipeline) |
 
-The installer includes seven adapter projects beside the base runtime. GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.
+The installer includes eight adapter projects beside the base runtime. Applications, GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.
 
 ## HTTP and Swagger essentials
 

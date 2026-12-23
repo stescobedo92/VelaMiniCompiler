@@ -26,8 +26,8 @@ Invoke-VelaLocal targets
 ## Create a project {#start}
 
 ~~~powershell
-Invoke-VelaLocal new app Stock
-Invoke-VelaLocal build Stock --target desktop
+Invoke-VelaLocal new app Notes
+Invoke-VelaLocal build Notes --target desktop
 Invoke-VelaLocal new kernel Terminal
 Invoke-VelaLocal build Terminal --target kernel-x86
 Invoke-VelaLocal new realtime Filter
@@ -38,7 +38,22 @@ Use a single `.vela` file or an application package without package or NuGet dep
 
 ## One app on three platforms {#app}
 
-The Stockroom example is in `examples/platforms/stock.vela`. A package created by `new app` uses `src/main.vela` and `src/main.app.json`.
+With `vela.core.app` you write the state, the actions and the screen in Vela. The same source becomes an installable website that works offline, an Android package or a desktop program. The [application guide](../guides/apps) explains the module with two complete examples.
+
+~~~powershell
+$notes = 'examples/apps/notes.vela'
+Invoke-VelaLocal test $notes
+Invoke-VelaLocal build $notes --target web --output artifacts/platforms/notes-web
+Invoke-VelaLocal build $notes --target android --output artifacts/platforms/notes-android
+~~~
+
+::: info After Vela 0.7.0
+`vela.core.app` needs a CLI built from the current source. In version 0.7.0, `new app` creates the portable application of the next section.
+:::
+
+## Portable app without .NET {#portable-app}
+
+Three functions over an integer also make an application. The compiler translates them directly to WebAssembly or to a small native library, so the result does not contain the .NET runtime. The Stockroom example is in `examples/platforms/stock.vela`, with its description next to it.
 
 ::: code-group
 
@@ -64,7 +79,7 @@ Press **Receive** to change the displayed values from `12 / 28 / 300` to `13 / 2
 
 ### Desktop {#desktop}
 
-Launch `artifacts/platforms/desktop/stock.exe` on Windows. The default build needs the .NET 10 runtime. Use `--mode native-aot` with the native build tools for your host. The Windows build uses a windowed executable and initializes Avalonia before creating controls. For a full [desktop GUI](../guides/gui), use `vela.core.gui` directly with your own `main` and skip the manifest.
+Launch `artifacts/platforms/desktop/stock.exe` on Windows. The default build needs the .NET 10 runtime. Use `--mode native-aot` with the native build tools for your host. The Windows build uses a windowed executable and initializes Avalonia before creating controls. For a [desktop GUI](../guides/gui) with windows and dialogs, use `vela.core.gui` directly with your own `main` and skip the manifest.
 
 ~~~powershell
 Invoke-VelaLocal build examples/ui-workspace.vela --target desktop --output "$out/workspace"
@@ -94,7 +109,7 @@ adb -s $device install "$out/android/stock-test.apk"
 ./eng/tests/application.ps1 -Emulator $device
 ~~~
 
-Each build uses a new local test key and discards it. A different signature prevents an in-place update. For repeated installs or distribution, sign `stock-unsigned.apk` with your own stable key following the [Android signing instructions](https://developer.android.com/tools/apksigner). Protect release credentials separately.
+The first build creates a test key in the build cache of your account, and later builds use it again, so `adb install -r` updates the application in place. Version 0.7.0 discarded the key after each build. To distribute the application, sign `stock-unsigned.apk` with your own key following the [Android signing instructions](https://developer.android.com/tools/apksigner). Protect release credentials separately.
 
 ## Bare-metal guest and device drivers {#kernel}
 

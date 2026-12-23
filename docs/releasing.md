@@ -28,7 +28,7 @@ pwsh -File .\eng\release\tag-version.ps1 -Push
 ```
 
 4. Confirm the `Release compiler` workflow published GitHub Release assets
-   with the core runtime and all seven adapters. Confirm that the installer
+   with the core runtime and all eight adapters. Confirm that the installer
    build kept `.wxs` and `.wixobj` files out of the distribution.
 5. Confirm the `Deploy docs` workflow redeployed the Pages portal.
 6. Download the assets into an empty directory. Check every file against

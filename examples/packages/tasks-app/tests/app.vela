@@ -1,0 +1,108 @@
+include tasks.changes as changes;
+include tasks.models;
+include tasks.ui as ui;
+include vela.core.app as app;
+include vela.core.text as text;
+
+fn open_app() -> AppTest<State, Action> {
+    return app.test(ui.initial(), ui.update, ui.view, start: ui.Action.Sync);
+}
+
+@test
+fn works_without_a_server() -> Void {
+    let test = open_app();
+    test.write("New task", "  Buy bread ");
+    test.submit("New task");
+    test.write("New task", "Call Ada");
+    test.click("Add");
+    test.check("Buy bread", true);
+    test.choose("Show", "Pending");
+    assert text.contains(test.screen(), "[ ] Call Ada");
+    assert !text.contains(test.screen(), "Buy bread");
+
+    # A second start reads the tasks from the device.
+    let next = open_app();
+    assert next.state.saved.tasks.count == 2;
+    assert next.state.saved.tasks[1].done;
+}
+
+@test
+fn goes_back_and_deletes() -> Void {
+    let test = open_app();
+    test.write("New task", "Water the plants");
+    test.submit("New task");
+    test.click("Details");
+    assert text.contains(test.screen(), "< Water the plants ==");
+    assert test.back();
+    assert !test.back();
+    test.click("Details");
+    test.click("Delete");
+    assert test.state.saved.tasks.count == 0;
+}
+
+@test
+async fn sends_the_changes_and_reads_the_server() -> Void {
+    let test = open_app();
+    let site = "http://localhost:8081";
+    test.respond(
+        "POST",
+        site + "/tareas",
+        201,
+        "{\"id\":7,\"titulo\":\"Buy bread\",\"estado\":\"pendiente\"}"
+    );
+    test.respond(
+        "PUT",
+        site + "/tareas/7",
+        200,
+        "{\"id\":7,\"titulo\":\"Buy bread\",\"estado\":\"completada\"}"
+    );
+    test.respond(
+        "GET",
+        site + "/tareas?limite=100",
+        200,
+        "[{\"id\":9,\"titulo\":\"From the phone\",\"estado\":\"pendiente\"},{\"id\":7,\"titulo\":\"Buy bread\",\"estado\":\"completada\"}]"
+    );
+    test.write("New task", "Buy bread");
+    test.submit("New task");
+    test.check("Buy bread", true);
+    test.click("Settings");
+    test.write("Address of the server", site + "/");
+    test.submit("Address of the server");
+    await test.settled_async();
+
+    let saved = test.state.saved;
+    assert changes.pending(saved) == 0;
+    assert saved.tasks.count == 2;
+    assert saved.tasks[0].server_id == 7 && saved.tasks[0].done;
+    assert saved.tasks[1].title == "From the phone";
+    assert test.state.message == "Everything is on the server.";
+}
+
+@test
+fn a_change_during_a_synchronization_is_not_lost() -> Void {
+    let before = changes.add(changes.empty(), "Buy bread");
+    let answer = Synced(
+        before.tasks,
+        Vector<Int>(),
+        [Created(1, 7)],
+        [RemoteTask(7, "Buy bread", "pendiente")]
+    );
+
+    let finished = changes.merge(changes.finish(before, 1, true), answer);
+    assert finished.tasks.count == 1;
+    assert finished.tasks[0].done && finished.tasks[0].changed && finished.tasks[0].server_id == 7;
+
+    let extended = changes.merge(changes.add(before, "Call Ada"), answer);
+    assert extended.tasks.count == 2 && changes.pending(extended) == 1;
+}
+
+@test
+fn a_task_deleted_on_the_server_disappears() -> Void {
+    let task = Task(1, "Old", false, 5, false);
+    let saved = changes.empty() with { tasks: [task], next_id: 2 };
+    let merged = changes.merge(
+        saved,
+        Synced([task], Vector<Int>(), Vector<Created>(), Vector<RemoteTask>())
+    );
+    assert merged.tasks.count == 0;
+}

@@ -26,7 +26,7 @@ Empieza en la [raíz del repositorio](../examples/#setup) con Vela 0.7.0. Usa `v
 | ✅ Validación de datos | [Recuperar datos anidados](../examples/data-formats) y [detectar cambios de esquema](../examples/sql-engines#drift) antes de escribir. |
 | ✅ Transporte HTTP | [Probar autenticación, CORS, límites de peticiones, TLS y WebSockets](../examples/http-pipeline#transport). |
 | ✅ Bibliotecas y destinos portables | [Ejecutar los clientes C/C++, Wasm y WASI](../examples/native-targets). |
-| ✅ Aplicaciones | [Observar el mismo cambio de estado](./platforms#app) en Windows, navegador y emulador Android. |
+| ✅ Aplicaciones | [Ejecutar la misma aplicación](../guides/apps) en Windows, navegador y emulador Android. |
 | 🧪 Destinos experimentales | [Arrancar el invitado y verificar el filtro](./platforms#verify) en simuladores. |
 
 ## Verificar la instalación global {#global}

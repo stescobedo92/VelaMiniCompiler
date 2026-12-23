@@ -24,7 +24,7 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI y llamadas NuGet estáticas](./next#adapters) | 🟡 Comprueba recorte y dependencias nativas en cada destino y paquete. |
 | C y C++ | ✅ [Enlaces persistentes, entrada y salida anidada y liberación explícita](./next#ffi) | ℹ️ El cliente debe serializar los callbacks y conservar el contexto. |
 | WebAssembly | ✅ [Navegador con runtime administrado o AOT y perfil portable con WASI](./next#targets) | 🟡 El navegador no admite todos los adaptadores del sistema. |
-| Aplicaciones | ✅ [Ventanas, WebAssembly y Android](./platforms#app) con la misma lógica | 🟡 Estado entero, campos numéricos y acciones. Quedan iOS y la ejecución en ARM64. |
+| Aplicaciones | ✅ [Una sola fuente para la web, Android y el escritorio](../guides/apps), con datos sin conexión y pruebas (después de 0.7.0) | 🟡 Formularios, listas y páginas. Quedan iOS y la ejecución en un teléfono ARM64. |
 | Kernel y controladores | ✅ [Multiboot, COM1, teclado PS/2, PIT y VGA en QEMU](./platforms#kernel) | 🟡 Un solo espacio de direcciones, con consulta periódica. |
 | Tiempo real | ✅ [Análisis de límites y simulación del ATmega2560](./platforms#time) | 🟡 El plazo físico depende de la placa y del reloj. |
 

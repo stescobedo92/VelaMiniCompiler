@@ -25,6 +25,10 @@ En REST, `request.path` tiene ahora la escritura de la ruta registrada. Hasta ah
 
 El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
 
+[`vela.core.app`](../guides/apps) crea una sola aplicación para la web, Android y el escritorio. El sitio web se puede instalar y funciona sin conexión, Android usa controles nativos y las pruebas se ejecutan sin pantalla. `vela new app` crea ahora este tipo de proyecto. La [aplicación portable](../overview/platforms#portable-app) de 0.7.0 se sigue compilando.
+
+Las compilaciones de prueba de Android conservan su clave de firma, así que una compilación nueva actualiza la aplicación instalada.
+
 Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET.
 
 ### Registro de paquetes {#package-registry}
