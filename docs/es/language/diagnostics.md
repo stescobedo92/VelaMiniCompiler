@@ -19,6 +19,7 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `L011` | Llave `}` aislada en una cadena interpolada. Escribe `}}`. |
 | `P017` | Expresión `if` sin `else` |
 | `P018` | Campo de variante con valor predeterminado |
+| `P019` | Más de 500 [niveles anidados](./grammar#rules). Usa una lista o un bucle. |
 | `VEL3031` | Asignación compuesta usada como valor o mediante una copia de estructura |
 | `VEL3032` | Rango fuera del encabezado `for`, límite no entero o paso cero |
 | `VEL3033` | Interpolación de `Void` |

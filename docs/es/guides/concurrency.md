@@ -58,4 +58,21 @@ Cada grupo parte de una señal de cancelación superior. El primer fallo cancela
 ## Bloqueos y pausas {#locks-and-sleep}
 `vela.concurrent` ofrece `mutex_create`, `mutex_lock`, `mutex_try_lock`, `mutex_unlock`, bloqueos para lectores y escritores y `sleep_async(ms, cancellation)`. Pasa los bloqueos a las funciones que comparten el estado.
 
+## Compartir datos entre tareas {#share-data}
+
+Dos tareas solo pueden usar la misma variable, campo o colección cuando algo las ordena. Elige una de estas formas:
+
+- **Da a cada tarea sus propios datos.** Las variables declaradas dentro de la lambda pertenecen a una sola tarea.
+- **Envía los datos.** Después de `try_send` o `send_async`, solo el receptor usa el valor.
+- **Protégelos con un mutex.** Toma el bloqueo en cada lectura y en cada escritura.
+- **Espera a las tareas.** Después de `task_group_join_async`, todo lo que escribieron es visible.
+
+Este programa usa las cuatro. Los trabajadores suman sus propios pedidos y toman el bloqueo una vez para añadir el resultado:
+
+<<< @/../examples/shared-state.vela{vela}
+
+Salida: `1000 orders, total 1001000`.
+
+Sin el mutex, dos trabajadores podrían leer el mismo total y se perdería un resultado. El compilador no detecta este error. Los [contratos del lenguaje](/es/language/specification#memory) enumeran todas las operaciones que ordenan dos tareas.
+
 Consulta el [ejemplo de productores y consumidores](/es/examples/concurrent-pipeline).

@@ -18,65 +18,11 @@ Pruebas de conformidad — casos del analizador léxico y sintáctico en `Vela.C
 
 ## 2. Gramática del código fuente {#grammar}
 
-Esta EBNF describe las formas principales. Los corchetes indican un elemento opcional. Las llaves repiten cero o más elementos. Los signos entre comillas representan tokens. `list(X)` indica una lista no vacía separada por comas. `literal` abarca números, booleanos, cadenas y nulos. `interpolation` es una cadena introducida por `$"` con expresiones entre llaves. Las reglas de ámbito siguientes restringen las declaraciones permitidas en cada posición.
+La [gramática](./grammar) contiene todos los tokens, las producciones, la precedencia, las palabras contextuales y cómo continúa el parser después de un error. Un programa debe cumplirla. Las reglas de las secciones siguientes restringen las declaraciones permitidas en cada posición.
 
-~~~text
-unit       = { import | declaration | statement } ;
-import     = ( "include" | "module" ) path [ "as" id ] ";" ;
-path       = id { "." id } ;
-visibility = "public" | "internal" | "private" ;
-attribute  = "@" id [ "(" [ list(expr) ] ")" ] ;
-declaration = { attribute } [ visibility ]
-              ( function | record | object | interface | enum | constant ) ;
-params     = "(" [ list(parameter) ] ")" ;
-parameter  = id ":" type [ "=" expr ] ;
-generics   = "<" list(id [ ":" type ]) ">" ;
-types      = "<" list(type) ">" ;
-type       = [ id "." ] id [ types ] [ "?" ] | "(" type "," list(type) ")"
-           | "Fn" "<" "(" [ list(type) ] ")" "," type ">" ;
-function   = [ "ffi" ] [ "async" ] "fn" id [ generics ] params [ "->" type ] block ;
-record     = "record" id [ generics ] "{" { field | method } "}" ;
-field      = { attribute } [ visibility ] id ":" type ";" ;
-method     = { attribute } [ visibility ] function ;
-object     = ( "class" id [ generics ] params | "struct" id [ generics ] )
-             [ "implements" list(type) ] "{" { objectField | method } "}" ;
-objectField = { attribute } [ visibility ] [ "var" ] id ":" type [ "=" expr ] ";" ;
-interface  = "interface" id [ generics ] "{"
-             { { attribute } [ "async" ] "fn" id [ generics ] params [ "->" type ] ";" } "}" ;
-enum       = "enum" id "{" variant { separator variant } [ separator ] "}" ;
-separator  = "," | ";" | newline ;
-variant    = { attribute } id [ "(" list(id ":" type) ")" ] ;
-constant   = "const" id [ ":" type ] "=" expr ";" ;
-block      = "{" { statement } "}" ;
-statement  = constant | binding ";" | expr ";" | "return" [ expr ] ";"
-           | "assert" expr [ "," expr ] ";" | "defer" call ";"
-           | "break" ";" | "continue" ";" | conditional | loop | handler | dispatch ;
-binding    = ( "let" | "var" ) id [ ":" type ] "=" expr
-           | "let" ( "(" list(id) ")" | id "{" list(id) "}" ) "=" expr ;
-conditional = "if" expr block [ "else" ( block | conditional ) ] ;
-loop       = "while" expr block | "for" ( id | "(" list(id) ")" ) "in"
-             expr [ ( ".." | "..=" ) expr [ "step" expr ] ] block ;
-handler    = "try" block ( catch { catch } [ "finally" block ] | "finally" block ) ;
-catch      = "catch" type id block ;
-dispatch   = ( "switch" | "match" ) expr "{" { "case" pattern block } [ "default" block ] "}" ;
-pattern    = literal | path [ "(" list(id) ")" ] ;
-expr       = binary [ assign expr ] ;
-binary     = prefix { operator prefix } ;
-prefix     = { "-" | "!" | "~" | "await" } primary { postfix } ;
-postfix    = "." id | "[" expr "]" | [ types ] "(" [ list(argument) ] ")"
-           | "with" "{" id ":" expr { "," id ":" expr } [ "," ] "}" ;
-argument   = [ id ":" ] expr ;
-call       = primary { postfix } [ types ] "(" [ list(argument) ] ")" ;
-primary    = literal | id | interpolation | "(" expr ")" | "(" expr "," list(expr) ")"
-           | "[" [ list(expr) ] "]" | "fn" params "->" type block
-           | ifValue
-           | "match" expr "{" list(arm) [ "," ] "}" ;
-ifValue    = "if" expr "{" expr "}" "else" ( "{" expr "}" | ifValue ) ;
-arm        = ( "case" pattern | "default" ) "=>" expr ;
-assign     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
-~~~
+`try` requiere un `catch` o un `finally`. Los casos de `switch` usan valores y `match` puede enlazar los datos de una variante.
 
-El compilador también admite expresiones condicionales encadenadas. `try` exige un manejador o finalizador. Los casos de `switch` usan valores y los de `match` pueden enlazar datos. `VelaParserTests` cubre programas válidos y formas rechazadas.
+Pruebas de conformidad — `GrammarConformanceTests` compara las producciones publicadas con el compilador. `ParserRecoveryTests` comprueba los mensajes y su lugar.
 
 ## 3. Tipos, enlaces y llamadas {#types}
 
@@ -156,8 +102,44 @@ Para el perfil LLVM portable se expanden los registros en profundidad y en orden
 
 El cliente debe conservar el contexto del callback hasta liberar el enlace. Las invocaciones de un enlace pueden solaparse o anidarse. La liberación falla mientras hay una invocación en curso. Las invocaciones ven todo lo que se escribió antes de enlazar, y tras una liberación correcta se ve todo lo que ellas escribieron. Las funciones de enlace devuelven falso para operaciones inválidas y limpian el enlace antes de llamar al destructor opcional. No se permite desenrollar la pila a través de C ni conservar una copia activa del descriptor.
 
-## 10. Conformidad y límites {#conformance}
+## 10. Hilos y memoria {#memory}
+
+Vela no tiene variables globales, y todos los hilos pueden leer las constantes. Dos tareas solo comparten memoria cuando ambas llegan a la misma variable capturada, campo, elemento o colección. Una lambda captura la variable, no su valor.
+
+Estas operaciones ordenan el trabajo de dos tareas. Todo lo que hizo la primera columna es visible para la segunda.
+
+| Antes | Después |
+| --- | --- |
+| Instrucciones antes de `task_group_spawn` | El trabajo |
+| El trabajo de un grupo | Instrucciones después de `await task_group_join_async`, también cuando informa de un fallo del trabajo |
+| Instrucciones antes de llamar a una función async | La función |
+| Una función async | Instrucciones después de su `await` |
+| Instrucciones antes de enviar un valor a un canal | Instrucciones después de recibir ese valor |
+| Instrucciones antes de `close` | Instrucciones después de que un receptor sabe que el canal está cerrado |
+| Instrucciones antes de `mutex_unlock` | Instrucciones después del siguiente `mutex_lock`, o de un `mutex_try_lock` que devuelve verdadero |
+| Instrucciones antes de `rwlock_write_unlock` | Instrucciones después del siguiente bloqueo de lectura o escritura |
+| Instrucciones antes de `rwlock_read_unlock` | Instrucciones después del siguiente bloqueo de escritura |
+| Instrucciones antes de `cancel` | Instrucciones después de que `is_cancelled` devuelve verdadero, o de que una operación informa de la cancelación |
+| La creación de un servicio singleton | Todos los usos del servicio |
+
+Las instrucciones de una tarea conservan su orden, también cuando continúa en otro hilo después de un `await`. Una espera que termina porque se canceló su propia `Cancellation` no ordena nada, porque el trabajo puede seguir en marcha.
+
+Dos accesos al mismo lugar son una **carrera de datos** cuando al menos uno escribe y ninguna de estas operaciones los ordena. Un programa no debe tener carreras de datos. Sin ellas, su resultado es el de algún orden de sus instrucciones. Con una:
+
+- Un programa que espera a que cambie una variable puede esperar para siempre.
+- La lectura de un `Bool`, `Int`, `UInt`, `Float` o `Text`, o de un registro, clase, función o colección, devuelve un valor que alguna tarea escribió. Los campos del registro están completos.
+- La lectura de un `Long`, `Double`, `Decimal`, tupla, struct, valor opcional, `Result` o variante de enum puede mezclar dos escrituras.
+- Una colección que una tarea cambia mientras otra la usa puede perder elementos o producir una excepción. Lo mismo ocurre con un archivo, una conexión o un formulario.
+- Un valor mezclado puede causar una excepción más tarde. El programa conserva todas sus comprobaciones, como la de un índice, y nunca lee memoria de otros objetos.
+
+`Channel`, `Mutex`, `RwLock`, `TaskGroup` y `Cancellation` aceptan llamadas de varios hilos. El hilo que toma un bloqueo de lectura o escritura debe liberarlo, así que no uses `await` mientras lo tienes. Cualquier tarea puede liberar un mutex.
+
+Las funciones del perfil portable no tienen variables compartidas. Varios hilos pueden llamar a la vez a una función exportada cuando cada uno pasa punteros de salida distintos. La sección 9 contiene las reglas de los callbacks.
+
+Ejemplos de conformidad — `examples/integration/memory-model.vela` repite estas reglas muchas veces. La CI lo ejecuta en Windows y Linux con procesadores x64, y en Linux y macOS con procesadores ARM64.
+
+## 11. Conformidad y límites {#conformance}
 
 `CompilerContractTests` comprueba préstamos y conversiones. `eng/tests/portable-control.mjs` verifica trampas, resultados y aritmética. `eng/tests/native-abi.ps1` comprueba tamaños, posiciones, huellas de clientes y ejecución antes y después de una actualización aditiva. La compatibilidad se evalúa por biblioteca, versión de ABI, sistema operativo y arquitectura. Hay evidencia local para Windows x64 y Linux x64. macOS requiere un resultado de CI. La matriz no autoriza intercambiar binarios entre plataformas.
 
-Siguen abiertos la gramática completa de construcciones contextuales y recuperación, un modelo general de memoria entre hilos y las garantías para otras combinaciones de plataformas y versiones. Consulta el [plan de trabajo](../overview/evolucion).
+Siguen abiertas las garantías para otras combinaciones de plataformas y versiones. Consulta el [plan de trabajo](../overview/evolucion).

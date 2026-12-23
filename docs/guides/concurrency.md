@@ -72,5 +72,22 @@ scope that created it.
 Locks are explicit values: pass them to the closures that share state instead
 of relying on ambient synchronization.
 
+## Share data between tasks {#share-data}
+
+Two tasks may use the same variable, field or collection only when something orders them. Choose one of these ways:
+
+- **Give each task its own data.** Variables declared inside the lambda belong to one task.
+- **Send the data.** After `try_send` or `send_async`, only the receiver uses the value.
+- **Protect it with a mutex.** Take the lock for every read and every write.
+- **Wait for the tasks.** After `task_group_join_async`, everything that they wrote is visible.
+
+This program uses all four. The workers add up their own orders, and take the lock once to add the result:
+
+<<< @/../examples/shared-state.vela{vela}
+
+Output: `1000 orders, total 1001000`.
+
+Without the mutex, two workers could read the same total and one result would be lost. The compiler does not detect this error. The [language contracts](/language/specification#memory) list every operation that orders two tasks.
+
 See the [concurrent pipeline example](/examples/concurrent-pipeline) for a
 producer/consumer shape built from these pieces.

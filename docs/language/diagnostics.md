@@ -31,6 +31,7 @@ name that starts with `_` is never reported. Recent additions:
 | `L011` | Single `}` inside an interpolated string; write `}}` |
 | `P017` | An `if` expression needs an `else` branch |
 | `P018` | An enum variant field declares a default value |
+| `P019` | More than 500 [nested levels](./grammar#rules); use a list or a loop |
 | `VEL3031` | Compound assignment used as a value, or through a struct copy |
 | `VEL3032` | Range outside a `for` header, non-integer bound, or zero step |
 | `VEL3033` | A `Void` value inside an interpolated string |

@@ -215,6 +215,8 @@ jobs:
             'examples/dependency-injection.vela',
             'examples/api-swagger.vela',
             'examples/lambda-capture.vela',
+            'examples/line-breaks.vela',
+            'examples/shared-state.vela',
             'examples/db-sqlite.vela',
             'examples/packages/vela-cli-app',
             'examples/packages/vela-logging-app',
@@ -232,3 +234,41 @@ jobs:
           name: test-results-${{ matrix.os }}
           if-no-files-found: ignore
           path: '**/TestResults/*.trx'
+
+  # ARM processors reorder memory accesses that x64 keeps in order.
+  arm64:
+    name: Test the language (Linux ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up pinned .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Vela.slnx
+
+      - name: Build with warnings as errors
+        run: dotnet build Vela.slnx --configuration Release --no-restore
+
+      - name: Test the language and its runtime
+        shell: pwsh
+        run: |
+          foreach ($project in 'Core', 'Backend', 'Runtime') {
+            dotnet test "tests/Vela.$project.Tests/Vela.$project.Tests.csproj" --configuration Release --no-build --no-restore
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Test development examples and the memory model
+        shell: pwsh
+        run: ./eng/tests/development.ps1
+
+      - name: Verify native upgrades
+        shell: pwsh
+        run: ./eng/tests/native-abi.ps1

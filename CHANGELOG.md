@@ -31,6 +31,14 @@
 - **Security, applications:** a link on the desktop opens only `https`, `http`, `mailto` and `tel`, the desktop does not read images with too many pixels, and the logs show addresses without users or queries.
 - A failed publish shows the error of the .NET SDK. The message was previously empty in some cases.
 - `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
+- **Grammar:** the [grammar page](docs/language/grammar.md) lists every token, production and contextual word, and how the parser continues after an error. Tests compare it with the compiler.
+- **Line breaks:** an expression can continue on the next line without parentheses, and a call accepts any type argument, such as `Vector<(Int, Text)>()`. A trailing comma is valid in every list between brackets. See the [example](examples/line-breaks.vela).
+- **Changed:** an empty list of generic parameters, `<>`, is an error.
+- **Errors:** one syntax error gives one message, at the place where something is missing. A missing `}` names the line of its `{`. A message shows at most 160 characters of a long line.
+- The compiler stopped with a stack overflow when a program had many nested levels. The limit is now 500, and more levels report `P019`.
+- A local function value hides a function with the same name when you call it, as it already did when you read it.
+- **Memory model:** the [language contracts](docs/language/specification.md) define which operations order two tasks and what a data race can do. See the [example](examples/shared-state.vela).
+- **Lists, faster:** an empty list takes 32 bytes instead of 56, and reading or writing an element takes about 20% less time.
 
 ### Package registry
 

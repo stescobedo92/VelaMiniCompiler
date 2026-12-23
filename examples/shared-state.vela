@@ -1,0 +1,44 @@
+include vela.concurrent as concurrent;
+
+record Order { id: Int; total: Int; }
+
+class Sales() {
+    var orders: Int = 0;
+    var total: Int = 0;
+}
+
+async fn main() -> Void {
+    let cancellation = concurrent.create();
+    let group = concurrent.task_group_create(cancellation);
+    let pending = Channel<Order>();
+    let mutex = concurrent.mutex_create();
+    let sales = Sales();
+
+    for id in 1..=1000 {
+        pending.try_send(Order(id, id * 2));
+    }
+
+    for _worker in 0..4 {
+        concurrent.task_group_spawn(group, fn() -> Void {
+            // These two variables belong to one worker, so they need no lock.
+            var orders = 0;
+            var total = 0;
+            var next = pending.try_receive();
+            while next.has_value {
+                orders += 1;
+                total += next.value.total;
+                next = pending.try_receive();
+            }
+
+            // Every worker writes to the same object, one at a time.
+            concurrent.mutex_lock(mutex);
+            defer concurrent.mutex_unlock(mutex);
+            sales.orders += orders;
+            sales.total += total;
+        });
+    }
+
+    // After the join, main sees everything that the workers wrote.
+    await concurrent.task_group_join_async(group, cancellation);
+    print($"{sales.orders} orders, total {sales.total}");
+}

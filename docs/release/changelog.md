@@ -35,6 +35,14 @@ Portable libraries for C and C++ [exchange records with callbacks](../examples/n
 
 A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK.
 
+The [grammar](../language/grammar) is now complete, and tests compare it with the compiler. An [expression can continue on the next line](../language/grammar#lines) without parentheses, and a call accepts any type argument, such as `Vector<(Int, Text)>()`. An empty list of generic parameters, `<>`, is now an error.
+
+One syntax error gives one message, at the place where something is missing. A program with more than 500 nested levels reports `P019`. It previously stopped the compiler.
+
+The [memory model](../language/specification#memory) defines how tasks can share data. The [concurrency guide](../guides/concurrency#share-data) has a complete example.
+
+Lists are faster. An empty one takes 32 bytes instead of 56.
+
 ### Package registry {#package-registry}
 
 - `vela-registry` is now a complete gallery server, with accounts, two-factor authentication, API keys with scopes and expiry, owners, reserved prefixes, search, downloads, and unlisted and deprecated versions. It signs the TUF targets in the same transaction that publishes and renews them before they expire. The root key stays offline.

@@ -37,6 +37,14 @@ Las bibliotecas portables para C y C++ [intercambian registros con los callbacks
 
 Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET.
 
+La [gramática](../language/grammar) está completa y las pruebas la comparan con el compilador. Una [expresión puede seguir en la línea siguiente](../language/grammar#lines) sin paréntesis, y una llamada acepta cualquier argumento de tipo, como `Vector<(Int, Text)>()`. Una lista vacía de parámetros genéricos, `<>`, es ahora un error.
+
+Un error de sintaxis da un solo mensaje, en el lugar donde falta algo. Un programa con más de 500 niveles anidados informa de `P019`. Antes detenía el compilador.
+
+El [modelo de memoria](../language/specification#memory) define cómo pueden compartir datos las tareas. La [guía de concurrencia](../guides/concurrency#share-data) tiene un ejemplo completo.
+
+Las listas son más rápidas. Una vacía ocupa 32 bytes en lugar de 56.
+
 ### Registro de paquetes {#package-registry}
 
 - `vela-registry` es ahora un servidor de galería completo, con cuentas, verificación en dos pasos, claves de API con permisos y caducidad, propietarios, prefijos reservados, búsqueda, descargas, versiones ocultas y obsoletas. Firma los destinos TUF en la misma transacción que publica y los renueva antes de que caduquen. La clave raíz permanece sin conexión.
