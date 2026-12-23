@@ -10,7 +10,7 @@ namespace Vela.Runtime;
 #pragma warning disable CS1591 // The overload families are compiler intrinsics documented by Vela's core-module contract.
 
 /// <summary>Provides cryptographic hashes and comparisons for explicitly imported Vela code.</summary>
-public static class VelaCrypto
+public static partial class VelaCrypto
 {
     /// <summary>Computes a lower-case hexadecimal SHA-256 digest of UTF-8 text.</summary>
     public static string Sha256(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -170,7 +170,7 @@ public static class VelaRandom
 }
 
 /// <summary>Provides UTF-8 text file operations with Vela-specific failures.</summary>
-public static class VelaIo
+public static partial class VelaIo
 {
     // Without the byte order mark, which many programs read as part of the text. A file that has one is read without it.
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
@@ -366,7 +366,8 @@ public static class VelaIo
     {
         try
         {
-            return Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "vela-" + Guid.NewGuid().ToString("N"))).FullName;
+            // Only the user of the program can read it. On Windows, the folder of temporary files already belongs to that user.
+            return Directory.CreateTempSubdirectory("vela-").FullName;
         }
         catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
         {
@@ -396,7 +397,7 @@ public static class VelaIo
 }
 
 /// <summary>Provides explicit text encoding utilities.</summary>
-public static class VelaEncoding
+public static partial class VelaEncoding
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
