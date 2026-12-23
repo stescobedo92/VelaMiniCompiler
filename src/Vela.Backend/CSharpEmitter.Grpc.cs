@@ -368,7 +368,7 @@ internal sealed partial class CSharpEmitter
 
                 var (keys, items) = (GrpcValue(key, fieldSpan), Use(GrpcValue(mapped, fieldSpan)));
                 var arguments = $"<{keys.Codec}, {CSharpType(key)}, {items.Codec}, {CSharpType(mapped)}>";
-                (proto, initial) = ($"map<{keys.Name}, {items.Name}>", $"new {csharpType}()");
+                (proto, initial) = ($"map<{keys.Name}, {items.Name}>", $"VelaHashMap.ForInput<{CSharpType(key)}, {CSharpType(mapped)}>()");
                 (write, read) = ($"Map{arguments}({number}, {member})", $"__r.Map{arguments}({local})");
             }
             else
