@@ -35,7 +35,7 @@ Las compilaciones de prueba de Android conservan su clave de firma, así que una
 
 Las bibliotecas portables para C y C++ [intercambian registros con los callbacks](../examples/native-targets#callback-records), y varios hilos pueden usar un mismo enlace.
 
-Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET.
+Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET. `NO_COLOR` y `--color never` funcionan también en un servidor de compilación como GitHub Actions.
 
 La [gramática](../language/grammar) está completa y las pruebas la comparan con el compilador. Una [expresión puede seguir en la línea siguiente](../language/grammar#lines) sin paréntesis, y una llamada acepta cualquier argumento de tipo, como `Vector<(Int, Text)>()`. Una lista vacía de parámetros genéricos, `<>`, es ahora un error.
 

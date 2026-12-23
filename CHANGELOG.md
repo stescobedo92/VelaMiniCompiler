@@ -30,6 +30,7 @@
 - Some texts that are not YAML, such as `a: {b: - z}`, ended the program. They now return nothing, like the others.
 - **Security, applications:** a link on the desktop opens only `https`, `http`, `mailto` and `tel`, the desktop does not read images with too many pixels, and the logs show addresses without users or queries.
 - A failed publish shows the error of the .NET SDK. The message was previously empty in some cases.
+- `NO_COLOR` and `--color never` also remove the formatting on a build server such as GitHub Actions. Redirected output there is now plain text.
 - `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
 - **Grammar:** the [grammar page](docs/language/grammar.md) lists every token, production and contextual word, and how the parser continues after an error. Tests compare it with the compiler.
 - **Line breaks:** an expression can continue on the next line without parentheses, and a call accepts any type argument, such as `Vector<(Int, Text)>()`. A trailing comma is valid in every list between brackets. See the [example](examples/line-breaks.vela).

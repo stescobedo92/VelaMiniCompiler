@@ -33,7 +33,7 @@ Android test builds keep their signing key, so a new build updates the installed
 
 Portable libraries for C and C++ [exchange records with callbacks](../examples/native-targets#callback-records), and several threads can call one binding.
 
-A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK.
+A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK. `NO_COLOR` and `--color never` also work on a build server such as GitHub Actions.
 
 The [grammar](../language/grammar) is now complete, and tests compare it with the compiler. An [expression can continue on the next line](../language/grammar#lines) without parentheses, and a call accepts any type argument, such as `Vector<(Int, Text)>()`. An empty list of generic parameters, `<>`, is now an error.
 

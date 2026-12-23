@@ -1720,7 +1720,9 @@ internal sealed class VelaConsoleRenderer
                 ColorMode.Always => ColorSystemSupport.TrueColor,
                 ColorMode.Never => ColorSystemSupport.NoColors,
                 _ => ShouldUseColor() ? ColorSystemSupport.TrueColor : ColorSystemSupport.NoColors
-            }
+            },
+            // On a build server the default enrichers turn ANSI on again, even with NO_COLOR or --color never.
+            Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false }
         });
     }
 
