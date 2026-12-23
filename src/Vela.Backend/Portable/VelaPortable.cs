@@ -25,7 +25,7 @@ public static partial class VelaPortable
             throw new InvalidOperationException("Resolve source diagnostics before lowering.");
         }
 
-        return EmitCore(compilation.ParseResult.Root, compilation.Intermediate, executable, wasi);
+        return Emit(compilation.ParseResult.Root, compilation.Intermediate, executable, wasi);
     }
 
     public static PortableModule EmitPlatform(VelaCompilation compilation, PortableProfile profile)
@@ -36,16 +36,19 @@ public static partial class VelaPortable
             throw new InvalidOperationException("Resolve source diagnostics before lowering.");
         }
 
-        return EmitCore(compilation.ParseResult.Root, compilation.Intermediate, false, false, profile);
+        return Emit(compilation.ParseResult.Root, compilation.Intermediate, false, false, profile);
     }
 
     public static PortableModule Emit(CompilationUnitSyntax root, bool executable = false, bool wasi = false)
     {
         ArgumentNullException.ThrowIfNull(root);
-        return EmitCore(root, null, executable, wasi);
+        return Emit(root, null, executable, wasi);
     }
 
-    private static PortableModule EmitCore(CompilationUnitSyntax root, Semantics.VelaIntermediate? model, bool executable, bool wasi, PortableProfile? profile = null)
+    private static PortableModule Emit(CompilationUnitSyntax root, Semantics.VelaIntermediate? model, bool executable, bool wasi, PortableProfile? profile = null) =>
+        DeepSyntax.Run(root, () => EmitCore(root, model, executable, wasi, profile));
+
+    private static PortableModule EmitCore(CompilationUnitSyntax root, Semantics.VelaIntermediate? model, bool executable, bool wasi, PortableProfile? profile)
     {
         var functions = new PortableSemantics(model ?? new Semantics.VelaIntermediate(root)).Bind(root);
         var analysis = profile is { } selected ? PlatformContract.Check(functions, selected) : null;

@@ -119,7 +119,7 @@ public sealed class VelaSourceBundle
         cache?.ReplaceSyntax(next!);
         var end = new SyntaxToken(TokenKind.EndOfFile, new TextSpan(CombinedSource.Length, 0), string.Empty);
         tokens.Add(end);
-        return new ParseResult(new CompilationUnitSyntax(members, end), diagnostics, new LexResult(tokens, lexDiagnostics, trivia));
+        return new ParseResult(new CompilationUnitSyntax(members, end) { Depth = results.Max(static result => result.Root.Depth) }, diagnostics, new LexResult(tokens, lexDiagnostics, trivia));
     }
 
     /// <summary>Gets the offset where the first document owned by the root package starts.</summary>

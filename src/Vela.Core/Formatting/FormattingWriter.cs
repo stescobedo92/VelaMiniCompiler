@@ -43,11 +43,18 @@ internal sealed class FormattingWriter
     // The next token and comment to write.
     private int _tokenIndex;
     private int _triviaIndex;
+    private int _followingIndex = -1;
 
     private bool _hasOutput;
     private bool _atLineStart = true;
     private int _pendingLineBreaks;
     private int _lineIndent;
+
+    // The first token of the current statement, whose line decides the indentation of the block that it opens.
+    private bool _startsStatement = true;
+    private int _statementIndent;
+    private int _statementDepth;
+    private bool _statementOpensBlock;
 
     // The previous item on the current line, which decides the spacing before the next one.
     private TokenKind _previousKind;
@@ -58,6 +65,7 @@ internal sealed class FormattingWriter
     // The last token (not comment) on the current line, remembered when the line ends.
     private bool _lineHasToken;
     private TokenKind _lineLastKind;
+    private TokenRole _lineLastRole;
     private bool _previousLineOpenedBracket;
 
     // Where the current output line starts and the state just before it, so a too-long line can be rewritten.
@@ -129,7 +137,7 @@ internal sealed class FormattingWriter
 
             while (_triviaIndex < trivia.Count && trivia[_triviaIndex].Span.Start < token.Span.Start)
             {
-                WriteComment(trivia[_triviaIndex], token);
+                WriteComment(trivia[_triviaIndex], token, _atLineStart ? FollowingToken(tokens) : null);
                 _triviaIndex++;
             }
 
@@ -164,7 +172,7 @@ internal sealed class FormattingWriter
 
         while (_triviaIndex < trivia.Count)
         {
-            WriteComment(trivia[_triviaIndex++], next: null);
+            WriteComment(trivia[_triviaIndex++], next: null, following: null);
         }
 
         if (_hasOutput)
@@ -181,7 +189,7 @@ internal sealed class FormattingWriter
         var role = Classify(token);
         if (_atLineStart)
         {
-            BeginLine(IsCloser(kind, role) ? kind : TokenKind.BadToken, role);
+            BeginLine(IsCloser(kind, role) ? kind : TokenKind.BadToken, role, ContinuesLine(kind, role));
         }
         else if (_previousIsComment ? _spaceAfterComment : NeedsSpace(_previousKind, _previousRole, kind, role))
         {
@@ -189,6 +197,7 @@ internal sealed class FormattingWriter
         }
 
         _output.Append(token.Text);
+        TrackStatement(token);
         TrackBrackets(kind, role);
 
         _previousKind = kind;
@@ -196,10 +205,72 @@ internal sealed class FormattingWriter
         _previousIsComment = false;
         _lineHasToken = true;
         _lineLastKind = kind;
+        _lineLastRole = role;
     }
 
-    /// <summary>Writes a comment; <paramref name="next"/> is the token that follows it, if any.</summary>
-    private void WriteComment(SyntaxTrivia comment, SyntaxToken? next)
+    /// <summary>
+    /// Whether a token that starts a line continues what the previous line left unfinished: an operator, a member or a
+    /// type goes one level deeper. The '{' of a block written on its own line does not.
+    /// </summary>
+    private bool ContinuesLine(TokenKind kind, TokenRole role)
+    {
+        if (!_hasOutput || kind is TokenKind.LeftBrace)
+        {
+            return false;
+        }
+
+        var continues = role is TokenRole.Binary or TokenRole.ContextualKeyword
+            || kind is TokenKind.Dot or TokenKind.DotDot or TokenKind.DotDotEquals or TokenKind.Colon or TokenKind.Question
+                or TokenKind.ImplementsKeyword or TokenKind.AsKeyword or TokenKind.InKeyword;
+        return continues
+            || _lineLastRole is TokenRole.Binary or TokenRole.Unary or TokenRole.ContextualKeyword
+            || _lineLastKind is TokenKind.Dot or TokenKind.DotDot or TokenKind.DotDotEquals or TokenKind.Colon
+                or TokenKind.LetKeyword or TokenKind.VarKeyword or TokenKind.ConstKeyword or TokenKind.FnKeyword
+                or TokenKind.AwaitKeyword or TokenKind.ReturnKeyword or TokenKind.AssertKeyword or TokenKind.DeferKeyword
+                or TokenKind.IfKeyword or TokenKind.WhileKeyword or TokenKind.ForKeyword or TokenKind.InKeyword
+                or TokenKind.SwitchKeyword or TokenKind.MatchKeyword or TokenKind.CaseKeyword or TokenKind.CatchKeyword
+                or TokenKind.IncludeKeyword or TokenKind.AsKeyword or TokenKind.ImplementsKeyword;
+    }
+
+    /// <summary>Remembers the line where a statement starts and whether its first word opens a block.</summary>
+    private void TrackStatement(SyntaxToken token)
+    {
+        var kind = token.Kind;
+        if (_startsStatement)
+        {
+            _statementIndent = _lineIndent;
+            _statementDepth = _openerCount;
+            _statementOpensBlock = kind is TokenKind.IfKeyword or TokenKind.ElseKeyword or TokenKind.WhileKeyword
+                or TokenKind.ForKeyword or TokenKind.SwitchKeyword or TokenKind.MatchKeyword or TokenKind.CaseKeyword
+                or TokenKind.CatchKeyword or TokenKind.FnKeyword or TokenKind.AsyncKeyword or TokenKind.FfiKeyword
+                or TokenKind.PublicKeyword or TokenKind.ClassKeyword or TokenKind.StructKeyword
+                or TokenKind.InterfaceKeyword or TokenKind.RecordKeyword or TokenKind.EnumKeyword
+                || (kind == TokenKind.Identifier && token.Text is "private" or "internal");
+        }
+
+        _startsStatement = kind is TokenKind.Semicolon or TokenKind.LeftBrace or TokenKind.RightBrace;
+    }
+
+    /// <summary>The next token that is not a line break. Consecutive comments share the search.</summary>
+    private SyntaxToken FollowingToken(ReadOnlySpan<SyntaxToken> tokens)
+    {
+        if (_followingIndex < _tokenIndex)
+        {
+            _followingIndex = _tokenIndex;
+            while (tokens[_followingIndex].Kind == TokenKind.NewLine)
+            {
+                _followingIndex++;
+            }
+        }
+
+        return tokens[_followingIndex];
+    }
+
+    /// <summary>
+    /// Writes a comment. <paramref name="next"/> is the token after it, which can be a line break, and
+    /// <paramref name="following"/> the first token that is not one.
+    /// </summary>
+    private void WriteComment(SyntaxTrivia comment, SyntaxToken? next, SyntaxToken? following)
     {
         var start = comment.Span.Start;
         var text = _source.AsSpan(start, comment.Span.Length);
@@ -220,7 +291,7 @@ internal sealed class FormattingWriter
                 }
             }
 
-            BeginLine(closer, role);
+            BeginLine(closer, role, following is not null && ContinuesLine(following.Kind, Classify(following)));
         }
         else if (isLineComment || IsBlank(start - 1))
         {
@@ -339,11 +410,13 @@ internal sealed class FormattingWriter
     /// bracket or right before a closing one) and the indentation. <paramref name="closer"/> is the closing bracket
     /// that starts the line, or <see cref="TokenKind.BadToken"/> when the line starts with anything else.
     /// </summary>
-    private void BeginLine(TokenKind closer, TokenRole role)
+    private void BeginLine(TokenKind closer, TokenRole role, bool continues)
     {
         SaveLineStart();
 
-        var indent = closer == TokenKind.BadToken ? EnclosingIndent() : ClosingIndent(closer, role);
+        var indent = closer != TokenKind.BadToken ? ClosingIndent(closer, role)
+            : continues ? EnclosingIndent() + 1
+            : EnclosingIndent();
         if (_hasOutput)
         {
             _output.Append(_newLine);
@@ -374,6 +447,12 @@ internal sealed class FormattingWriter
         _line.HadOutput = _hasOutput;
         _line.PreviousLineOpenedBracket = _previousLineOpenedBracket;
         _line.OpenerCount = _openerCount;
+        _line.StartsStatement = _startsStatement;
+        _line.StatementIndent = _statementIndent;
+        _line.StatementDepth = _statementDepth;
+        _line.StatementOpensBlock = _statementOpensBlock;
+        _line.LastKind = _lineLastKind;
+        _line.LastRole = _lineLastRole;
         if (_lineOpeners.Length < _openerCount)
         {
             _lineOpeners = new int[_openers.Length];
@@ -387,6 +466,7 @@ internal sealed class FormattingWriter
     {
         _output.Length = _line.OutputStart;
         _tokenIndex = _line.TokenIndex;
+        _followingIndex = -1;
         _triviaIndex = _line.TriviaIndex;
         _markerIndex = _line.MarkerIndex;
         AdvanceBreak(_line.BreakCursor);
@@ -395,6 +475,12 @@ internal sealed class FormattingWriter
         _hasOutput = _line.HadOutput;
         _previousLineOpenedBracket = _line.PreviousLineOpenedBracket;
         _openerCount = _line.OpenerCount;
+        _startsStatement = _line.StartsStatement;
+        _statementIndent = _line.StatementIndent;
+        _statementDepth = _line.StatementDepth;
+        _statementOpensBlock = _line.StatementOpensBlock;
+        _lineLastKind = _line.LastKind;
+        _lineLastRole = _line.LastRole;
         _lineOpeners.AsSpan(0, _openerCount).CopyTo(_openers);
         _atLineStart = true;
         _lineHasToken = false;
@@ -569,6 +655,10 @@ internal sealed class FormattingWriter
     {
         switch (kind)
         {
+            case TokenKind.LeftBrace when _statementOpensBlock && _openerCount == _statementDepth:
+                // The block of 'if a' and '&& b {' on two lines aligns with the 'if'.
+                Push(_statementIndent << 1);
+                break;
             case TokenKind.LeftBrace or TokenKind.LeftParen or TokenKind.LeftBracket:
                 Push(_lineIndent << 1);
                 break;
@@ -758,6 +848,12 @@ internal sealed class FormattingWriter
         public int OpenerCount;
         public bool HadOutput;
         public bool PreviousLineOpenedBracket;
+        public bool StartsStatement;
+        public bool StatementOpensBlock;
+        public int StatementIndent;
+        public int StatementDepth;
+        public TokenKind LastKind;
+        public TokenRole LastRole;
     }
 
     /// <summary>A bracket opened on the line being wrapped.</summary>

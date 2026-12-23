@@ -1,0 +1,36 @@
+// A line break is the same as a space: a statement ends with ';' or with a block.
+include vela.core.text as text;
+
+record Order {
+    customer: Text;
+    units: Int;
+    price: Int;
+    express: Bool;
+}
+
+fn total(order: Order) -> Int {
+    return order.units * order.price
+        + if order.express { 900 } else { 0 };
+}
+
+fn needs_review(order: Order) -> Bool {
+    return total(order) > 10_000
+        || order.units > 100
+        || text.trim(order.customer) == "";
+}
+
+fn main() -> Void {
+    let order = Order("Ada", 12, 850, true);
+
+    let label = order.customer
+        + ": "
+        + text.from_int(total(order));
+
+    if needs_review(order)
+        && order.express
+    {
+        print(label + " (review)");
+    } else {
+        print(label);
+    }
+}

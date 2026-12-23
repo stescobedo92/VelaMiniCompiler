@@ -2,6 +2,7 @@ using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
 using Vela.Core.Parsing;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 
 namespace Vela.Core.Formatting;
 
@@ -14,7 +15,8 @@ namespace Vela.Core.Formatting;
 /// <para>
 /// Indentation follows brackets: every line that opens '{', '(' or '[' indents the lines up to the matching
 /// closer by one level, and a line whose first token is a closer (even after a leading block comment) aligns
-/// with the line that opened it. A comment on its own line before a closer keeps the inner level, as in gofmt
+/// with the line that opened it. A line that continues an expression or a declaration of the previous line goes one
+/// more level in, and the block that such a header opens aligns with its first line. A comment on its own line before a closer keeps the inner level, as in gofmt
 /// and rustfmt. Runs of blank lines collapse to one; blank lines directly after an opening bracket or before a
 /// closing one are removed.
 /// </para>
@@ -59,7 +61,7 @@ public static class VelaFormatter
         }
 
         var lex = parse.Lex ?? new VelaLexer(source).Lex();
-        var markers = OperatorMarkerCollector.Collect(parse.Root);
+        var markers = DeepSyntax.Run(parse.Root, () => OperatorMarkerCollector.Collect(parse.Root));
         lex = SplitGenericCloses(lex, markers);
         var formatted = FormattingWriter.Write(source.Text, lex, markers);
         return new FormatResult(formatted, !string.Equals(formatted, source.Text, StringComparison.Ordinal), []);

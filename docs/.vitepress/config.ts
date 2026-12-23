@@ -30,6 +30,7 @@ const sections: Section[] = [
   ]],
   ['Language', 'Lenguaje', [
     ['/language/specification', 'Language contracts', 'Contratos del lenguaje'],
+    ['/language/grammar', 'Grammar', 'Gramática'],
     ['/language/tour', 'Tour', 'Recorrido'],
     ['/language/collections', 'Collections', 'Colecciones'],
     ['/language/diagnostics', 'Diagnostics', 'Diagnósticos'],

@@ -120,15 +120,14 @@ public sealed class VelaParserTests
     [Fact]
     public void ParseMultipleIndependentErrorsRecoversAndContinuesParsing()
     {
-        const string code = "fn bad(value Int) {\n  return $;\n}\nlet = 42;\n";
+        const string code = "fn bad(value Int) {\n  return $;\n  print(1, );\n  print(;\n}\nlet = 42;\n";
 
         var result = VelaParser.Parse(new SourceText(code, "recovery.vela"));
 
         Assert.True(result.HasErrors);
         Assert.Equal(2, result.Root.Members.Count);
-        Assert.Contains(result.Diagnostics, static item => item.Code == "L001");
-        Assert.Contains(result.Diagnostics, static item => item.Code == "P001");
-        Assert.Contains(result.Diagnostics, static item => item.Code == "P004");
+        // One message for each mistake: the missing ':', the '$', the missing argument and the missing name.
+        Assert.Equal(["L001", "P001", "P004", "P001"], result.Diagnostics.Select(static item => item.Code));
     }
 
     [Fact]

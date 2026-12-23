@@ -1760,11 +1760,10 @@ internal sealed class VelaConsoleRenderer
             var location = mapped.Source.GetLocation(mapped.Diagnostic.Span);
             var severity = mapped.Diagnostic.Severity == DiagnosticSeverity.Error ? "red" : "yellow";
             _console.MarkupLine($"[bold {severity}]{mapped.Diagnostic.Severity.ToString().ToLowerInvariant()} {Markup.Escape(mapped.Diagnostic.Code)}:[/] {Markup.Escape(mapped.Diagnostic.Message)} [dim]at {Markup.Escape(location.FilePath)}:{location.Line}:{location.Column}[/]");
-            // SourceText keeps a line index: O(1) per diagnostic, and consistent with how locations are computed.
-            var sourceLine = mapped.Source.GetLineText(location.Line - 1);
+            var excerpt = SourceExcerpt.Create(mapped.Source, mapped.Diagnostic.Span);
             _console.MarkupLine($"[dim]  |[/]");
-            _console.MarkupLine($"[dim]{location.Line,2} |[/] {Highlight(sourceLine)}");
-            _console.MarkupLine($"[dim]  |[/] [bold {severity}]{new string(' ', Math.Max(0, location.Column - 1))}^{new string('~', Math.Max(0, mapped.Diagnostic.Span.Length - 1))}[/]");
+            _console.MarkupLine($"[dim]{location.Line,2} |[/] {Highlight(excerpt.Text)}");
+            _console.MarkupLine($"[dim]  |[/] [bold {severity}]{new string(' ', excerpt.Column)}^{new string('~', excerpt.Length - 1)}[/]");
 
             if (!string.IsNullOrWhiteSpace(mapped.Diagnostic.Help))
             {
@@ -1849,7 +1848,7 @@ internal sealed class VelaConsoleRenderer
         var builder = new System.Text.StringBuilder();
         for (var index = 0; index < source.Length;)
         {
-            if (source[index] == '#')
+            if (source[index] == '/' && index + 1 < source.Length && source[index + 1] == '/')
             {
                 builder.Append("[green]").Append(Markup.Escape(source[index..])).Append("[/]");
                 break;
@@ -1878,7 +1877,8 @@ internal sealed class VelaConsoleRenderer
                 }
 
                 var token = source[index..end];
-                var style = token is "fn" or "let" or "var" or "return" or "if" or "else" or "for" or "in" or "while" or "break" or "continue" or "switch" or "case" or "default" or "record" or "class" or "struct" or "interface" or "public" or "ffi" or "include" or "implements"
+                var style = token is "fn" or "let" or "var" or "const" or "return" or "if" or "else" or "for" or "in" or "while" or "break" or "continue" or "switch" or "match" or "case" or "default" or "record" or "class" or "struct" or "interface" or "enum" or "public" or "ffi" or "include" or "implements"
+                    or "as" or "async" or "await" or "assert" or "defer" or "try" or "catch" or "finally" or "true" or "false" or "nil"
                     ? "blue"
                     : "white";
                 builder.Append('[').Append(style).Append(']').Append(Markup.Escape(token)).Append("[/]");

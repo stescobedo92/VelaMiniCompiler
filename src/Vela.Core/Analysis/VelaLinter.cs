@@ -19,10 +19,13 @@ public static class VelaLinter
     {
         ArgumentNullException.ThrowIfNull(root);
 
-        var walker = new Walker();
-        walker.VisitRoot(root);
-        StreamLifetimes.Analyze(root, walker.Findings);
-        return walker.Findings.ToArray();
+        return DeepSyntax.Run(root, () =>
+        {
+            var walker = new Walker();
+            walker.VisitRoot(root);
+            StreamLifetimes.Analyze(root, walker.Findings);
+            return walker.Findings.ToArray();
+        });
     }
 
     private sealed class Walker
