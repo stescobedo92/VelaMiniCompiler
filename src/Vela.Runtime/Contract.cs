@@ -5,24 +5,12 @@ using System.Runtime.CompilerServices;
 namespace Vela.Runtime;
 
 /// <summary>
-/// The exception thrown when a Vela contract or assertion is violated at runtime.
-/// </summary>
-/// <param name="message">What was violated.</param>
-/// <param name="location">The Vela source location as <c>file:line:column</c>, when known.</param>
-public sealed class VelaContractException(string message, string? location = null)
-    : Exception(location is null ? message : $"{message} (at {location})")
-{
-    /// <summary>Gets the Vela source location of the violated assertion, when known.</summary>
-    public string? Location { get; } = location;
-}
-
-/// <summary>
 /// Provides runtime checks emitted by the Vela compiler.
 /// </summary>
 public static class Contract
 {
     /// <summary>
-    /// Throws <see cref="VelaContractException"/> when <paramref name="condition"/> is false.
+    /// Throws <see cref="VelaAssertionException"/> when <paramref name="condition"/> is false.
     /// </summary>
     /// <param name="condition">The condition that must hold.</param>
     /// <param name="message">The diagnostic message to use when the contract is violated.</param>
@@ -32,12 +20,12 @@ public static class Contract
 
         if (!condition)
         {
-            throw new VelaContractException(message);
+            throw new VelaAssertionException(message);
         }
     }
 
     /// <summary>
-    /// Throws <see cref="VelaContractException"/> for a failed <c>assert</c>. The compiler emits
+    /// Throws <see cref="VelaAssertionException"/> for a failed <c>assert</c>. The compiler emits
     /// <c>if (!condition) Contract.Fail(message, location);</c>, so a passing assertion never builds its message.
     /// </summary>
     /// <param name="message">The assertion message.</param>
@@ -45,7 +33,7 @@ public static class Contract
     [DoesNotReturn]
     [StackTraceHidden]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Fail(string message, string location) => throw new VelaContractException(message, location);
+    public static void Fail(string message, string location) => throw new VelaAssertionException(message, location);
 
     /// <summary>
     /// Returns a non-null reference or throws <see cref="ArgumentNullException"/>.

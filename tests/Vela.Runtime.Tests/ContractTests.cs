@@ -5,9 +5,9 @@ namespace Vela.Runtime.Tests;
 public sealed class ContractTests
 {
     [Fact]
-    public void Require_WhenConditionIsFalse_ThrowsContractExceptionWithMessage()
+    public void Require_WhenConditionIsFalse_ThrowsAssertionExceptionWithMessage()
     {
-        VelaContractException exception = Assert.Throws<VelaContractException>(
+        VelaAssertionException exception = Assert.Throws<VelaAssertionException>(
             () => Contract.Require(false, "A value must be positive."));
 
         Assert.Equal("A value must be positive.", exception.Message);

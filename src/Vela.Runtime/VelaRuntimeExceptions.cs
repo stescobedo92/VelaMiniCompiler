@@ -65,6 +65,50 @@ public sealed class VelaIoException(string message, string? sourceLocation = nul
 public sealed class VelaNetworkException(string message, string? sourceLocation = null, Exception? innerException = null)
     : VelaRuntimeException(message, sourceLocation, innerException);
 
+/// <summary>Thrown when an <c>assert</c> does not hold.</summary>
+public sealed class VelaAssertionException(string message, string? sourceLocation = null)
+    : VelaRuntimeException(message, sourceLocation);
+
+/// <summary>Thrown when a SQL engine rejects an operation or cannot be reached.</summary>
+/// <param name="message">The text of the engine.</param>
+/// <param name="kind">One of the constants of this class. It means the same for every engine.</param>
+/// <param name="code">The code that the engine gives to the error, or an empty text when it has none.</param>
+/// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
+/// <param name="innerException">The exception of the database provider.</param>
+public sealed class VelaDatabaseException(string message, string kind, string code, string? sourceLocation = null, Exception? innerException = null)
+    : VelaRuntimeException(message, sourceLocation, innerException)
+{
+    /// <summary>A row with the same primary key or unique value exists.</summary>
+    public const string Unique = "unique";
+
+    /// <summary>A row refers to another row that does not exist, or that cannot be deleted.</summary>
+    public const string ForeignKey = "foreign_key";
+
+    /// <summary>A required column has no value.</summary>
+    public const string NotNull = "not_null";
+
+    /// <summary>A CHECK condition or a strict column type does not hold.</summary>
+    public const string Check = "check";
+
+    /// <summary>Another connection holds the data. The same transaction can succeed later.</summary>
+    public const string Busy = "busy";
+
+    /// <summary>The database cannot be opened or reached, or the connection is closed.</summary>
+    public const string Unavailable = "unavailable";
+
+    /// <summary>The engine does not accept the statement, for example because a table does not exist.</summary>
+    public const string Syntax = "syntax";
+
+    /// <summary>Any other failure. <see cref="Code"/> says more.</summary>
+    public const string Other = "other";
+
+    /// <summary>Gets what happened, in a form that does not depend on the engine.</summary>
+    public string Kind { get; } = kind;
+
+    /// <summary>Gets the code of the engine: a SQLSTATE in PostgreSQL, a number in SQLite, and a class of errors in DuckDB.</summary>
+    public string Code { get; } = code;
+}
+
 /// <summary>Thrown when a bounded child-process operation cannot be completed.</summary>
 public sealed class VelaProcessException(string message, string? sourceLocation = null, Exception? innerException = null)
     : VelaRuntimeException(message, sourceLocation, innerException);

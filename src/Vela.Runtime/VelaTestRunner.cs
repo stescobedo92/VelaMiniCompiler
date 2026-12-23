@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Reflection;
 
 namespace Vela.Runtime;
 
@@ -55,7 +54,7 @@ public static class VelaTestRunner
             }
             catch (Exception exception)
             {
-                error = Unwrap(exception);
+                error = VelaFailure.Unwrap(exception);
             }
 
             var elapsed = FormatElapsed(Stopwatch.GetElapsedTime(start));
@@ -130,28 +129,9 @@ public static class VelaTestRunner
     private static bool IsSelected(VelaTestCase test, string? filter) =>
         filter is null || test.Name.Contains(filter, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Async tests run through GetAwaiter().GetResult(), which does not wrap; reflection and task combinators do.</summary>
-    private static Exception Unwrap(Exception exception)
-    {
-        while (true)
-        {
-            switch (exception)
-            {
-                case TargetInvocationException { InnerException: { } inner }:
-                    exception = inner;
-                    break;
-                case AggregateException { InnerExceptions.Count: 1 } aggregate:
-                    exception = aggregate.InnerExceptions[0];
-                    break;
-                default:
-                    return exception;
-            }
-        }
-    }
-
     private static string Describe(Exception error) => error switch
     {
-        VelaContractException contract => contract.Message,
+        VelaAssertionException assertion => assertion.Message,
         _ => $"{error.GetType().Name}: {error.Message}"
     };
 

@@ -212,6 +212,6 @@ public sealed class VelaDeferScope
             ExceptionDispatchInfo.Capture(cleanupFailures[0]).Throw();
         }
 
-        throw new AggregateException("Multiple deferred actions failed during cleanup.", cleanupFailures);
+        throw new VelaCleanupException(cleanupFailures[0], cleanupFailures.GetRange(1, cleanupFailures.Count - 1));
     }
 }
