@@ -40,6 +40,7 @@ const sections: Section[] = [
     ['/guides/ui-strategy', 'UI strategy', 'Estrategia de interfaz'],
     ['/guides/data', 'Databases', 'Bases de datos'],
     ['/guides/rest', 'REST APIs and HTTP client', 'API REST y cliente HTTP'],
+    ['/guides/protect-api', 'Protect an API', 'Proteger una API'],
     ['/guides/swagger', 'OpenAPI and Swagger', 'OpenAPI y Swagger'],
     ['/guides/dependency-injection', 'Dependency injection', 'Inyección de dependencias'],
     ['/guides/graphql', 'GraphQL', 'GraphQL'],

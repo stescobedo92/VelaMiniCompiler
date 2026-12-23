@@ -1,0 +1,53 @@
+include invoices.domain;
+include invoices.web as web;
+include vela.concurrent as concurrent;
+include vela.core.crypto as crypto;
+include vela.core.env as env;
+include vela.core.http as http;
+include vela.core.io as io;
+
+fn keys() -> Text {
+    return io.read_text("jwt.keys");
+}
+
+fn argument(index: Int, missing: Text) -> Text {
+    return match env.argument(index) {
+        case Some(value) => value,
+        case None => missing
+    };
+}
+
+/// Puts a new key first and keeps the previous one, so the tokens that it signed work until they expire.
+fn rotate(id: Text) -> Void {
+    let lines = Vector<Text>();
+    lines.append(id + ":" + crypto.random_hex(32));
+    if io.exists("jwt.keys") {
+        lines.append(io.read_lines("jwt.keys")[0]);
+    }
+    // The server can read the file at any moment, so it is replaced in one step.
+    io.write_lines("jwt.keys.new", lines);
+    io.move_file("jwt.keys.new", "jwt.keys", true);
+}
+
+/// Without arguments it serves. `rotate <id>` adds a key, and `token <user> [role]` prints a token for an hour.
+fn main() -> Int {
+    let command = argument(0, "");
+    if command == "rotate" {
+        rotate(argument(1, "first"));
+        return 0;
+    }
+    let invoices = Invoices(concurrent.mutex_create());
+    invoices.add("ada", 12500);
+    invoices.add("grace", 9900);
+    let server = web.server(8084, invoices, keys);
+    if command == "token" {
+        let roles = Vector<Text>();
+        if env.argument(2).has_value {
+            roles.append(env.argument(2).value);
+        }
+        print(http.issue_token(server, argument(1, "ada"), roles, 60));
+        return 0;
+    }
+    print("Invoices at http://127.0.0.1:8084");
+    return http.run(server);
+}

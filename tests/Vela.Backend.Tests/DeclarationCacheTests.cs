@@ -105,6 +105,29 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void TheRegistrationOfAControllerDependsOnItsPolicies()
+    {
+        static VelaSourceDocument[] Program(string attributes, string policy, string body) =>
+        [
+            Unit("api.vela", $$"""
+                include vela.core.http as http;
+                @controller("/api")
+                class Api() {
+                    {{attributes}} @route("GET", "/items") fn index(req: HttpRequest) -> HttpResponse { return http.response(200, "{}"); }
+                    {{policy}} allowed(req: HttpRequest) -> Bool { return {{body}}; }
+                }
+                """),
+            Unit("main.vela", "include vela.core.http as http;\nfn main() -> Void { http.controller(http.create_server(\"127.0.0.1\", 0), Api()); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "fn", "true"), cache, 0);
+        AssertSameAsClean(Program("@policy(allowed)", "fn", "true"), cache, 0);
+        AssertSameAsClean(Program("@policy(allowed)", "fn", "false"), cache, 2);
+        AssertSameAsClean(Program("@policy(allowed)", "async fn", "false"), cache, 0);
+    }
+
+    [Fact]
     public void AnImportAliasIsPartOfEveryBodyInItsFile()
     {
         static VelaSourceDocument[] Program(string module) =>

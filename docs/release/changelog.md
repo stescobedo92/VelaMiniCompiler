@@ -25,6 +25,8 @@ The name of a function is a typed value. Functions can return tuples, and a clas
 
 [`vela.core.app`](../guides/apps) builds one application for the web, Android and the desktop. The website can be installed and works offline, Android uses native controls, and tests run without a screen. `vela new app` now creates this kind of project. The [portable application](../overview/platforms#portable-app) of 0.7.0 still builds.
 
+[Protect each route of an API](../guides/protect-api) with `@policy` and `@anonymous`, besides `@role`. `http.use_jwt_keys` replaces the signing keys without a restart, `http.issue_token` gives tokens, and `req.cancellation` stops the work of a client that left.
+
 Android test builds keep their signing key, so a new build updates the installed application.
 
 `yaml.deserialize_all<T>` reads [YAML texts with several documents](../examples/data-formats#yaml-documents). The reader accepts aliases, the merge key `<<` and the standard tags, with a limit for what aliases can add. Some texts that are not YAML ended the program, and they now return nothing.

@@ -52,5 +52,5 @@ El cliente elimina credenciales, cookies y claves de API cuando una redirección
 Consulta [OpenAPI y Swagger](/es/guides/swagger) para descripciones, metadatos Bearer, rutas reservadas y la plantilla de API.
 
 ::: warning
-Las cadenas de middleware están pendientes. Kestrel atiende HTTP sin cifrar en este adaptador. Configura TLS delante del servicio antes de exponerlo.
+El servidor usa HTTP sin cifrar. Llama a `http.use_tls` o configura TLS delante del servicio antes de publicarlo. Después [protege las rutas](./protect-api) con roles, políticas y tokens, y añade [filtros y límites](../examples/http-pipeline).
 :::

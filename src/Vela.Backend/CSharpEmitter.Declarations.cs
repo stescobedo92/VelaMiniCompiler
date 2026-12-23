@@ -436,6 +436,12 @@ internal sealed partial class CSharpEmitter
         }
 
         ValidateAttributes(function.Attributes ?? [], AttributeTarget.Method);
+        foreach (var policy in (function.Attributes ?? []).Where(static item => item.Name.Text == "policy").SelectMany(static item => item.Arguments).OfType<NameExpressionSyntax>())
+        {
+            // The editor finds and renames the method together with the policies that name it.
+            ReferenceMember(policy.Identifier, container.Key);
+        }
+
         var outerGenericContext = EnterGenericContext(function.GenericParameters);
         try
         {

@@ -390,6 +390,15 @@ internal sealed partial class CSharpEmitter
     {
         "controller" => EmitController(call, operation, arguments),
         "use_jwt" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text], v => $"{v[0]}.UseJwt({v[1]}, {v[2]}, {v[3]})"),
+        "use_jwt_keys" => EmitCoreFunction(call, operation, arguments, VelaType.Unit,
+            [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([], VelaType.Text)], v => $"{v[0]}.UseJwtKeys({v[1]}, {v[2]}, {v[3]})"),
+        "issue_token" => EmitCoreFunction(call, operation, arguments, VelaType.Text,
+            arguments.Length == 5
+                ? [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int, new VelaType("HashMap", [VelaType.Text, VelaType.Text])]
+                : [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int],
+            v => $"{v[0]}.IssueToken({string.Join(", ", v.Skip(1))})"),
+        "claim" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], v => $"{v[0]}.Claim({v[1]})"),
+        "has_role" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.HttpRequest, VelaType.Text], v => $"{v[0]}.HasRole({v[1]})"),
         "allow_origin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text], v => $"{v[0]}.AllowOrigin({v[1]})"),
         "rate_limit" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Int, VelaType.Int], v => $"{v[0]}.LimitRequests({v[1]}, {v[2]})"),
         "use_tls" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text], v => $"{v[0]}.UseTls({v[1]}, {v[2]})"),

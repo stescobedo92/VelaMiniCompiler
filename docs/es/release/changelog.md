@@ -27,6 +27,8 @@ El nombre de una función es un valor con tipo. Las funciones pueden devolver tu
 
 [`vela.core.app`](../guides/apps) crea una sola aplicación para la web, Android y el escritorio. El sitio web se puede instalar y funciona sin conexión, Android usa controles nativos y las pruebas se ejecutan sin pantalla. `vela new app` crea ahora este tipo de proyecto. La [aplicación portable](../overview/platforms#portable-app) de 0.7.0 se sigue compilando.
 
+[Protege cada ruta de una API](../guides/protect-api) con `@policy` y `@anonymous`, además de `@role`. `http.use_jwt_keys` cambia las claves de firma sin reiniciar, `http.issue_token` entrega tokens y `req.cancellation` detiene el trabajo de un cliente que se fue.
+
 Las compilaciones de prueba de Android conservan su clave de firma, así que una compilación nueva actualiza la aplicación instalada.
 
 `yaml.deserialize_all<T>` lee [textos YAML con varios documentos](../examples/data-formats#yaml-documents). El lector acepta alias, la clave `<<` y las etiquetas estándar, con un límite para lo que añaden los alias. Algunos textos que no son YAML cerraban el programa y ahora no devuelven nada.

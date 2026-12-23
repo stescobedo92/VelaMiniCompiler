@@ -398,6 +398,46 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public async Task APolicyBelongsToTheControllerOfItsModule()
+    {
+        var folder = Directory.CreateTempSubdirectory("vela-lsp-policy-");
+        try
+        {
+            var src = folder.CreateSubdirectory("src");
+            File.WriteAllText(Path.Combine(folder.FullName, "vela.toml"),
+                "[package]\nname = \"test.policy\"\nversion = \"1.0.0\"\nkind = \"application\"\n");
+            static string Module(string name) => $$"""
+                module {{name}};
+                include vela.core.http as http;
+                @controller("/{{name}}")
+                public class Api() {
+                    @policy(owns)
+                    @route("GET", "/")
+                    fn find(req: HttpRequest) -> HttpResponse { return http.response(200, "{}"); }
+                    fn owns(req: HttpRequest) -> Bool { return true; }
+                }
+                """;
+            var entry = Path.Combine(src.FullName, "main.vela");
+            var stock = Path.Combine(src.FullName, "stock.vela");
+            File.WriteAllText(entry, "include sales; include stock; fn main() -> Void { let a = sales.Api(); let b = stock.Api(); }");
+            File.WriteAllText(Path.Combine(src.FullName, "sales.vela"), Module("sales"));
+            File.WriteAllText(stock, Module("stock"));
+            var document = new System.Uri(stock).AbsoluteUri;
+            var text = Module("stock");
+            var session = await RunAsync(
+                DidOpen(document, text),
+                DocumentRequest(1, "textDocument/rename", document, PositionOf(text, "owns(req"), new JsonObject { ["newName"] = "allowed" }));
+            var changes = session.Result(1)!["changes"]!.AsObject();
+            Assert.Single(changes);
+            Assert.Equal(text.Replace("owns", "allowed", StringComparison.Ordinal), ApplyEdits(text, changes[document]!.AsArray()));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task RenameRewritesTheDeclarationAndEveryUse()
     {
         var session = await RunAsync(
@@ -416,6 +456,30 @@ public sealed class LanguageFeatureTests
 
         var renamedType = ApplyEdits(Program, session.Result(3)!["changes"]![Uri]!.AsArray());
         Assert.Equal(Program.Replace("Counter", "Tally", StringComparison.Ordinal), renamedType);
+    }
+
+    [Fact]
+    public async Task APolicyIsNavigatedAndRenamedWithItsMethod()
+    {
+        const string source = """
+            include vela.core.http as http;
+            fn can_read() -> Int { return 1; }
+            @controller("/items")
+            class Api() {
+                @policy(can_read)
+                @route("GET", "/{id}")
+                fn find(req: HttpRequest) -> HttpResponse { return http.response(200, "{}"); }
+                fn can_read(req: HttpRequest) -> Bool { return req.subject == "ada"; }
+            }
+            fn main() -> Void { http.controller(http.create_server("127.0.0.1", 0), Api()); print(can_read()); }
+            """;
+        var session = await RunAsync(
+            DidOpen(Uri, source),
+            DocumentRequest(1, "textDocument/definition", Uri, PositionOf(source, "can_read)")),
+            DocumentRequest(2, "textDocument/rename", Uri, PositionOf(source, "can_read(req"), new JsonObject { ["newName"] = "owns" }));
+        AssertRange(session.Result(1)!["range"], PositionOf(source, "can_read(req"), "can_read".Length);
+        Assert.Equal(source.Replace("can_read)", "owns)", StringComparison.Ordinal).Replace("can_read(req", "owns(req", StringComparison.Ordinal),
+            ApplyEdits(source, session.Result(2)!["changes"]![Uri]!.AsArray()));
     }
 
     [Fact]

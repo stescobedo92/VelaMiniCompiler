@@ -1,0 +1,79 @@
+module invoices.web;
+include invoices.domain;
+include vela.concurrent as concurrent;
+include vela.core.http as http;
+include vela.core.json as json;
+
+record Total { cents: Int; }
+
+private fn show(invoice: Option<Invoice>) -> HttpResponse {
+    if !invoice.has_value {
+        return http.response(404, "{\"error\":\"not_found\"}");
+    }
+    return http.response(200, json.serialize(invoice.value));
+}
+
+/// The number in the path, or zero when it is not one. No invoice has that number.
+private fn id_of(req: HttpRequest) -> Int {
+    return match http.param_int(req, "id") {
+        case Some(id) => id,
+        case None => 0
+    };
+}
+
+@controller("/invoices")
+class InvoiceController(invoices: Invoices) {
+    /// An accountant reads every invoice, and a customer reads their own.
+    /// A missing invoice gives the same answer as one of another customer, so nobody can count them.
+    fn can_read(req: HttpRequest) -> Bool {
+        if http.has_role(req, "accountant") {
+            return true;
+        }
+        let invoice = invoices.find(id_of(req));
+        return invoice.has_value && invoice.value.customer == req.subject;
+    }
+
+    @policy(can_read)
+    @route("GET", "/{id}")
+    fn find(req: HttpRequest) -> HttpResponse {
+        return show(invoices.find(id_of(req)));
+    }
+
+    @role("accountant")
+    @route("POST", "/{id}/payment")
+    fn pay(req: HttpRequest) -> HttpResponse {
+        return show(invoices.pay(id_of(req)));
+    }
+
+    /// Adds the invoices up slowly, as a large report does. It stops when the client leaves.
+    @role("accountant")
+    @route("GET", "/report/total")
+    async fn total(req: HttpRequest) -> HttpResponse {
+        var cents = 0;
+        var id = 1;
+        while true {
+            let invoice = invoices.find(id);
+            if !invoice.has_value {
+                return http.response(200, json.serialize(Total(cents)));
+            }
+            cents += invoice.value.cents;
+            id += 1;
+            await concurrent.sleep_async(1, req.cancellation);
+        }
+        return http.response(500, "{}");
+    }
+
+    @anonymous
+    @route("GET", "/status/ready")
+    fn ready(req: HttpRequest) -> HttpResponse {
+        return http.response(200, "{\"ready\":true}");
+    }
+}
+
+/// `keys` returns one "id:secret" on each line. The server reads it again while it runs.
+public fn server(port: Int, invoices: Invoices, keys: Fn<(), Text>) -> HttpServer {
+    let server = http.create_server("127.0.0.1", port);
+    http.use_jwt_keys(server, "invoices", "invoices-api", keys);
+    http.controller(server, InvoiceController(invoices));
+    return server;
+}

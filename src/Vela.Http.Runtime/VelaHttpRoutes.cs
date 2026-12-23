@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -14,6 +15,9 @@ public sealed class VelaHttpRequest
     private readonly Dictionary<string, string> _route;
     private readonly Dictionary<string, string> _query;
     private readonly Dictionary<string, string> _headers;
+    private readonly ClaimsPrincipal? _user;
+    private readonly CancellationToken _aborted;
+    private VelaCancellation? _cancellation;
 
     /// <summary>The request that handlers receive when no server is involved.</summary>
     internal static readonly VelaHttpRequest Empty = new();
@@ -26,7 +30,9 @@ public sealed class VelaHttpRequest
 
     internal VelaHttpRequest(HttpRequest request, string body)
     {
-        Subject = request.HttpContext.User.Identity?.Name ?? "";
+        _user = request.HttpContext.User;
+        _aborted = request.HttpContext.RequestAborted;
+        Subject = _user.Identity?.Name ?? "";
         Method = request.Method;
         var path = request.Path.Value ?? "/";
         Path = request.HttpContext.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route } ? SpellAs(route, path) : path;
@@ -64,6 +70,12 @@ public sealed class VelaHttpRequest
 
     /// <summary>Verified subject of the bearer token, empty for anonymous requests.</summary>
     public string Subject { get; }
+    /// <summary>Gets a handle that is cancelled when the client leaves, so that the program does not finish work that nobody reads.</summary>
+    public VelaCancellation Cancellation => _cancellation ??= VelaCancellation.Link(_aborted);
+    /// <summary>Gets a value of the token, or an empty string.</summary>
+    public string Claim(string name) => _user?.FindFirst(name)?.Value ?? "";
+    /// <summary>Gets whether the token gives a role to the user.</summary>
+    public bool HasRole(string role) => _user?.IsInRole(role) == true;
     /// <summary>Gets the HTTP verb.</summary>
     public string Method { get; }
     /// <summary>Gets the request path without its query string.</summary>
@@ -113,30 +125,26 @@ public static class VelaHttpResults
 
 public sealed partial class HttpServer
 {
-    private sealed record Handler(Func<VelaHttpRequest, ValueTask<VelaHttpDetailedResponse>> Invoke, string? Role);
+    private sealed record Handler(Func<VelaHttpRequest, ValueTask<VelaHttpDetailedResponse>> Invoke, VelaRouteAccess? Access);
     private readonly Dictionary<string, Handler> _endpoints = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _patterns = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Maps a request handler with explicit response status and required path parameters.</summary>
-    public void Route(string method, string path, Func<VelaHttpRequest, VelaHttpDetailedResponse> handler, string? role = null)
+    public void Route(string method, string path, Func<VelaHttpRequest, VelaHttpDetailedResponse> handler, VelaRouteAccess? access = null)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        Register(method, path, new(request => ValueTask.FromResult(handler(request)), role));
+        Register(method, path, new(request => ValueTask.FromResult(handler(request)), access));
     }
 
     /// <summary>Maps a task-returning route without blocking a worker thread.</summary>
-    public void RouteAsync(string method, string path, Func<VelaHttpRequest, Task<VelaHttpDetailedResponse>> handler, string? role = null)
+    public void RouteAsync(string method, string path, Func<VelaHttpRequest, Task<VelaHttpDetailedResponse>> handler, VelaRouteAccess? access = null)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        Register(method, path, new(request => new ValueTask<VelaHttpDetailedResponse>(handler(request)), role));
+        Register(method, path, new(request => new ValueTask<VelaHttpDetailedResponse>(handler(request)), access));
     }
 
     private void Register(string method, string path, Handler handler)
     {
-        if (handler.Role is not null)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(handler.Role);
-        }
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var verb = method.ToUpperInvariant();
@@ -202,7 +210,10 @@ public sealed partial class HttpServer
                 {
                     var request = new VelaHttpRequest(context.Request, body);
                     var filtered = await FilterAsync(context, request);
-                    return Respond(context, filtered.HasValue ? filtered.Value : await handler.Invoke(request));
+                    return filtered.HasValue ? Respond(context, filtered.Value)
+                        : handler.Access is { Policies.Length: > 0 } access && !await AcceptsAsync(access, request)
+                            ? Results.Content("{\"error\":\"forbidden\"}", "application/json", statusCode: 403)
+                            : Respond(context, await handler.Invoke(request));
                 }
                 catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
                 {
@@ -213,11 +224,28 @@ public sealed partial class HttpServer
                     return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: 500);
                 }
             }));
-            if (handler.Role is { } role)
+            if (handler.Access is { Role: { } role })
             {
                 endpoint.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole(role));
             }
+            else if (handler.Access is { IsAnonymous: true })
+            {
+                endpoint.AllowAnonymous();
+            }
         }
+    }
+
+    private static async ValueTask<bool> AcceptsAsync(VelaRouteAccess access, VelaHttpRequest request)
+    {
+        foreach (var policy in access.Policies)
+        {
+            if (!await policy(request))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Runs the filters in order, and returns the first response.</summary>

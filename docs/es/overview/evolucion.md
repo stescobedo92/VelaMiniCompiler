@@ -37,7 +37,7 @@ Las pruebas cubren casos definidos en [el informe de producción](./produccion).
 | Bloque | Implementación disponible | Para cerrar el bloque |
 | --- | --- | --- |
 | 0.6 · Proyectos | ✅ [Vigilancia de dependencias, invalidación y medición con 513 funciones](./release-06#build) | ✅ Los [espacios de nombres de tipos](./modulos#type-namespaces) y la [caché persistente por declaración](./development#body-cache) están listos para la próxima versión. |
-| 0.7 · Web | ✅ [Controladores, filtros síncronos y asíncronos, rutas asíncronas, JWT, roles, CORS, límites, TLS y WebSockets](./development#web) | ⬜ Políticas por recurso, rotación de claves y pruebas sostenidas de carga y cancelación. |
+| 0.7 · Web | ✅ [Controladores, filtros síncronos y asíncronos, rutas asíncronas, JWT, roles, CORS, límites, TLS y WebSockets](./development#web) | ✅ Las [políticas por recurso, la rotación de claves y las pruebas de carga y cancelación](../guides/protect-api) están listas para la próxima versión. |
 | 0.8 · Datos | ✅ [Deriva de esquema y recuperación de migraciones con promoción de réplica PostgreSQL](./next#recovery) | 🟡 Orquestación del clúster y replicación duradera a cargo del operador. |
 | 0.9 · Arquitectura | ✅ [Operaciones de expresión, conversiones, llamadas y regiones de control compartidas](./next#ir) | 🟡 Separar la resolución de tipos restante de la generación de C#. |
 | 1.0 · Estabilidad | ✅ [Contratos y actualizaciones compatibles en Windows x64 y Linux x64](./next#ffi) | 🟡 Completar la gramática contextual, el modelo de memoria y las pruebas en otros destinos. |

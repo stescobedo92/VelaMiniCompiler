@@ -36,7 +36,7 @@ The tests cover specific cases listed in the [production report](./produccion). 
 | Target | Available implementation | Remaining acceptance criteria |
 | --- | --- | --- |
 | 0.6 · Projects | ✅ [Dependency watching, invalidation and a 513-function benchmark](./release-06#build) | ✅ [Type namespaces](./modulos#type-namespaces) and a [persistent cache per declaration](./development#body-cache) are ready for the next version. |
-| 0.7 · Web | ✅ [Controllers, sync and async filters, async routes, JWT, roles, CORS, throttling, TLS and WebSockets](./development#web) | ⬜ Resource policies, key rotation, sustained load and cancellation tests. |
+| 0.7 · Web | ✅ [Controllers, sync and async filters, async routes, JWT, roles, CORS, throttling, TLS and WebSockets](./development#web) | ✅ [Policies for each resource, key rotation, and load and cancellation tests](../guides/protect-api) are ready for the next version. |
 | 0.8 · Data | ✅ [Live schema checks and migration recovery after PostgreSQL promotion](./next#recovery) | 🟡 Cluster orchestration and durable replication remain operator responsibilities. |
 | 0.9 · Architecture | ✅ [Shared expression opcodes, type conversions, call targets and control regions](./next#ir) | 🟡 Decouple the remaining type binding from C# emission. |
 | 1.0 · Stability | ✅ [Language contracts and compatible upgrades on Windows x64 and Linux x64](./next#ffi) | 🟡 Complete contextual grammar, the memory model and tests on other targets. |

@@ -74,6 +74,18 @@ public sealed class DevelopmentTests
     [InlineData("@role(\"\")")]
     [InlineData("@role(\"admin\") @role(\"reader\")")]
     [InlineData("@route(\"GET\", \"/other\")")]
+    [InlineData("@policy")]
+    [InlineData("@policy()")]
+    [InlineData("@policy(\"allowed\")")]
+    [InlineData("@policy(missing)")]
+    [InlineData("@policy(index)")]
+    [InlineData("@policy(hidden)")]
+    [InlineData("@policy(optional)")]
+    [InlineData("@policy(allowed, missing)")]
+    [InlineData("@policy(allowed) @policy(allowed)")]
+    [InlineData("@anonymous(allowed)")]
+    [InlineData("@anonymous @role(\"admin\")")]
+    [InlineData("@anonymous @policy(allowed)")]
     public void ControllerMetadataCannotSilentlyWeakenAuthorization(string metadata)
     {
         var result = VelaCompiler.Compile(new SourceText($$"""
@@ -83,11 +95,43 @@ public sealed class DevelopmentTests
                 {{metadata}}
                 @route("GET", "/items")
                 fn index(req: HttpRequest) -> HttpResponse { return http.response(200, "{}"); }
+                fn allowed(req: HttpRequest) -> Bool { return true; }
+                private fn hidden(req: HttpRequest) -> Bool { return true; }
+                fn optional(req: HttpRequest) -> Bool? { return none<Bool>(); }
             }
             fn main() -> Void { http.controller(http.create_server("127.0.0.1", 0), Api()); }
             """));
         Assert.Contains(result.Diagnostics, d => d.Code == "VEL3026");
         Assert.Null(result.GeneratedSource);
+    }
+
+    [Theory]
+    [InlineData("@policy(lock)", ", VelaRouteAccess.For(null, VelaRouteAccess.Policy(c.@lock)));")]
+    [InlineData("@role(\"admin\") @policy(lock, later)", ", VelaRouteAccess.For(\"admin\", VelaRouteAccess.Policy(c.@lock), VelaRouteAccess.PolicyAsync(c.later)));")]
+    [InlineData("@anonymous", ", VelaRouteAccess.Anonymous);")]
+    [InlineData("@since(\"0.8.0\")", ", c.index);")]
+    public void ARouteSaysWhoCanCallIt(string metadata, string expected)
+    {
+        var result = VelaCompiler.Compile(new SourceText($$"""
+            include vela.core.http as http;
+            @controller("/api")
+            class Api() {
+                {{metadata}}
+                @route("GET", "/items")
+                fn index(req: HttpRequest) -> HttpResponse { return http.response(200, http.claim(req, "company")); }
+                fn lock(req: HttpRequest) -> Bool { return http.has_role(req, "reader"); }
+                async fn later(req: HttpRequest) -> Bool { return req.subject == "ada"; }
+            }
+            fn main() -> Void {
+                let server = http.create_server("127.0.0.1", 0);
+                http.use_jwt_keys(server, "issuer", "api", fn() -> Text { return "keys"; });
+                http.controller(server, Api());
+                print(http.issue_token(server, "ada", Vector<Text>(), 5));
+                print(http.issue_token(server, "ada", Vector<Text>(), 5, HashMap<Text, Text>()));
+            }
+            """));
+        Assert.False(result.HasErrors, string.Join('\n', result.Diagnostics.Select(static item => item.Message)));
+        Assert.Contains(expected, result.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

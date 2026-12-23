@@ -1015,6 +1015,7 @@ internal sealed partial class CSharpEmitter
                 "path" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Path"),
                 "method" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Method"),
                 "subject" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Subject"),
+                "cancellation" => new ExpressionResult(VelaType.Cancellation, $"{receiver.Code}.Cancellation"),
                 _ => ReportUnsupportedMember(member, receiver)
             };
         }
@@ -2880,6 +2881,16 @@ internal sealed partial class CSharpEmitter
                 case "controller" when target == AttributeTarget.Type:
                 case "role" when target == AttributeTarget.Method:
                     RequireAttributeStringArgument(attribute);
+                    break;
+                case "anonymous" when target == AttributeTarget.Method:
+                    RequireAttributeArgumentCount(attribute, 0);
+                    break;
+                case "policy" when target == AttributeTarget.Method:
+                    if (attribute.Arguments.Count == 0 || attribute.Arguments.Any(static a => a is not NameExpressionSyntax))
+                    {
+                        Report("VEL3026", attribute.Span, "@policy requires the names of one or more methods of the controller.", "Write '@policy(can_read)', without quotes.");
+                    }
+
                     break;
                 case "route" when target == AttributeTarget.Method:
                     RequireAttributeArgumentCount(attribute, 2);
