@@ -13,6 +13,7 @@ namespace Vela.Backend;
 internal sealed partial class CSharpEmitter
 {
     private static readonly string[] OptionMatchVariants = ["Some", "None"];
+    private static readonly string[] BoolMatchValues = ["true", "false"];
     private static readonly string[] ResultMatchVariants = ["Ok", "Err"];
     private static readonly CoreParameter[] SystemExecParameters =
     [
@@ -584,12 +585,12 @@ internal sealed partial class CSharpEmitter
             {
                 _writer.WriteLine($"return checked((int){invocation});");
             }
-        }
 
             if (Intermediate.Script.Operations is [var statement, ..])
             {
                 _diagnostics.ReportWarning("VELW008", statement.Source.Span, "The statements outside of a function do not run, because the program has a 'main' function.", "Move them into 'main'.");
             }
+        }
         else if (root.Members.Any(static member => member is not FunctionDeclarationSyntax and not RecordDeclarationSyntax and not ObjectDeclarationSyntax and not EnumDeclarationSyntax and not IncludeDirectiveSyntax and not ConstStatementSyntax))
         {
             _writer.WriteLine("return __script();");
@@ -2721,7 +2722,14 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (!IsGenericParameter(type))
+        if (type.Name == "Tuple")
+        {
+            foreach (var element in type.TypeArguments)
+            {
+                EnsureHashable(element, span);
+            }
+        }
+        else if (!IsGenericParameter(type))
         {
             Report("VEL3006", span, $"Type '{type}' cannot be used as a hash key.", "Use a primitive value, an immutable record, Option, or Result as the key.");
         }

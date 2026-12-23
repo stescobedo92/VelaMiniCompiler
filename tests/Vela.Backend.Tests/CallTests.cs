@@ -264,9 +264,12 @@ public sealed class CallTests
                 let cache = Cache<Text, Int>(fn(text: Text) -> Int { return 7; });
                 print(cache.get("a") + cache.get("a") + cache.loads);
                 print(distinct([1, 2, 1]));
+                let cells = HashMap<(Int, Int), Text>();
+                cells.set((1, 2), "cell");
+                print(cells[(1, 2)]);
             }
             """);
-        Assert.Equal(["15", "2"], lines);
+        Assert.Equal(["15", "2", "cell"], lines);
         var rejected = VelaCompiler.Compile(new SourceText("fn f<K>() -> Void { let map = HashMap<K, Int>(); map.clear(); }", "key.vela"));
         Assert.NotEmpty(rejected.Diagnostics);
         Assert.All(rejected.Diagnostics, static item => Assert.Contains("'K: Equatable'", item.Help, StringComparison.Ordinal));

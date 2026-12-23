@@ -965,7 +965,7 @@ internal sealed partial class CSharpEmitter
         var defaultReturns = false;
         if (match.DefaultClause is not null)
         {
-            if (isExhaustive)
+            if (isExhaustive && !subject.Type.IsSameAs(VelaType.Bool))
             {
                 Report("VEL3024", match.DefaultClause.Span, "The default block is unreachable because all variants are already matched.", "Remove the default block or one of the exhaustive cases.");
             }
@@ -1167,6 +1167,7 @@ internal sealed partial class CSharpEmitter
 
     private static bool IsExhaustiveMatch(VelaType subjectType, bool isOption, bool isResult, EnumSymbol? enumSymbol, HashSet<string> seen) =>
         isOption && seen.Contains("variant|Some") && seen.Contains("variant|None")
+        || subjectType.IsSameAs(VelaType.Bool) && seen.Contains("value|true") && seen.Contains("value|false")
         || isResult && seen.Contains("variant|Ok") && seen.Contains("variant|Err")
         || enumSymbol is not null && enumSymbol.Syntax.Members.All(member => seen.Contains("value|" + EscapeIdentifier(subjectType.Name) + "." + EscapeIdentifier(member.Identifier.Text)));
 
@@ -1285,7 +1286,8 @@ internal sealed partial class CSharpEmitter
             code.Append(patterns[index]).Append(" => ").Append(BranchCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
         }
 
-        if (!hasDefault)
+        // C# knows that 'true' and 'false' are every case, and rejects another one.
+        if (!hasDefault && !subject.Type.IsSameAs(VelaType.Bool))
         {
             code.Append("_ => throw new InvalidOperationException(\"Unreachable exhaustive Vela match.\"), ");
         }
@@ -1379,6 +1381,6 @@ internal sealed partial class CSharpEmitter
                 .ToArray();
         }
 
-        return ["default"];
+        return type.IsSameAs(VelaType.Bool) ? BoolMatchValues.Where(name => !seen.Contains("value|" + name)).ToArray() : ["default"];
     }
 }
