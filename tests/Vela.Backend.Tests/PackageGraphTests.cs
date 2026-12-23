@@ -84,7 +84,7 @@ public sealed class PackageGraphTests : IDisposable
         return await new VelaPackageGraphBuilder(locked.ToDictionary(static entry => entry.Name), request =>
         {
             _requests.Add(request);
-            return ValueTask.FromResult(_available[request.Name]);
+            return ValueTask.FromResult(new VelaLocatedPackage(_available[request.Name], ArchiveSha256: null));
         }).BuildAsync(Path.Combine(application, "vela.toml"));
     }
 

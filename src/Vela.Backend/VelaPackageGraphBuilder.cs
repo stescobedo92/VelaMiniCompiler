@@ -8,7 +8,17 @@ namespace Vela.Backend;
 /// <param name="Source">The registry, or <see langword="null"/> when neither the manifests nor the user name one.</param>
 /// <param name="LockedVersion">The version recorded in the lock file for the same range and registry.</param>
 /// <param name="ManifestPath">The manifest that declares the dependency.</param>
-internal sealed record VelaPackageRequest(string Name, string VersionRange, string? Source, string? LockedVersion, string ManifestPath);
+/// <param name="LockedArchive">
+/// The archive recorded in the lock file for the same registry. It also applies when the range changed and the same version
+/// is chosen again, because a version never changes.
+/// </param>
+internal sealed record VelaPackageRequest(
+    string Name, string VersionRange, string? Source, string? LockedVersion, string ManifestPath, VelaLockedArchive? LockedArchive = null);
+
+/// <summary>A registry package on disk.</summary>
+/// <param name="Directory">The extracted package; its name is the version.</param>
+/// <param name="ArchiveSha256">The hash of its archive, or <see langword="null"/> when it has none.</param>
+internal readonly record struct VelaLocatedPackage(string Directory, string? ArchiveSha256);
 
 /// <summary>
 /// Selects one version of each package and orders the graph. Building, which only reads the cache, and restoring, which
@@ -21,7 +31,7 @@ internal sealed record VelaPackageRequest(string Name, string VersionRange, stri
 /// </remarks>
 internal sealed class VelaPackageGraphBuilder(
     IReadOnlyDictionary<string, VelaPackageLockPackage> locked,
-    Func<VelaPackageRequest, ValueTask<string>> locate)
+    Func<VelaPackageRequest, ValueTask<VelaLocatedPackage>> locate)
 {
     private readonly Dictionary<string, Selection> _selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.OrdinalIgnoreCase);
@@ -79,7 +89,7 @@ internal sealed class VelaPackageGraphBuilder(
         var path = VelaPackageResolver.ResolveManifestPath(dependency.Path);
         if (!_selected.TryGetValue(dependency.Name, out var selection))
         {
-            _selected.Add(dependency.Name, new Selection(path, null, null, null, node.Manifest.Name));
+            _selected.Add(dependency.Name, new Selection(path, null, null, null, null, node.Manifest.Name));
         }
         else if (selection.VersionRange is not null)
         {
@@ -106,14 +116,13 @@ internal sealed class VelaPackageGraphBuilder(
 
         // A published package does not repeat its registry: its dependencies come from the one it came from.
         var source = dependency.Source ?? node.Source ?? _defaultSource.Value;
-        var lockedVersion = locked.TryGetValue(dependency.Name, out var entry)
-            && string.Equals(entry.VersionRange, range, StringComparison.Ordinal)
-            && string.Equals(entry.Source, source, StringComparison.Ordinal)
-                ? entry.Version
-                : null;
-        var directory = await locate(new VelaPackageRequest(dependency.Name, range, source, lockedVersion, node.Manifest.ManifestPath)).ConfigureAwait(false);
+        var entry = locked.TryGetValue(dependency.Name, out var recorded) && string.Equals(recorded.Source, source, StringComparison.Ordinal) ? recorded : null;
+        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) ? entry!.Version : null;
+        var lockedArchive = entry?.ArchiveHash is { } hash ? new VelaLockedArchive(entry.Version, hash) : null;
+        var (directory, archive) = await locate(
+            new VelaPackageRequest(dependency.Name, range, source, lockedVersion, node.Manifest.ManifestPath, lockedArchive)).ConfigureAwait(false);
         var path = VelaPackageResolver.ResolveManifestPath(directory);
-        _selected.Add(dependency.Name, new Selection(path, Path.GetFileName(directory), range, source, node.Manifest.Name));
+        _selected.Add(dependency.Name, new Selection(path, Path.GetFileName(directory), range, source, archive, node.Manifest.Name));
         return (path, source);
     }
 
@@ -152,7 +161,7 @@ internal sealed class VelaPackageGraphBuilder(
     }
 
     /// <summary>The copy chosen for one package name; <c>Version</c> and <c>VersionRange</c> are null for a local path.</summary>
-    internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string RequestedBy);
+    internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string? ArchiveSha256, string RequestedBy);
 
     private sealed class Node(VelaPackageManifest manifest, string? source)
     {

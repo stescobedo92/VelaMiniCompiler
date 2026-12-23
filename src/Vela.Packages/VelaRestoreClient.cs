@@ -19,7 +19,7 @@ namespace Vela.Packages;
 public sealed record VelaRegistryTrust(string Source, string Fingerprint, string? PreviousFingerprint, string RecordPath);
 
 /// <summary>Thrown when registry restore fails.</summary>
-public sealed class VelaRegistryRestoreException : Exception
+public class VelaRegistryRestoreException : Exception
 {
     /// <summary>Creates a restore exception.</summary>
     public VelaRegistryRestoreException(string message)
@@ -34,12 +34,24 @@ public sealed class VelaRegistryRestoreException : Exception
     }
 }
 
+/// <summary>The registry has another archive for a version whose archive a lock file records.</summary>
+public sealed class VelaLockedArchiveException(string message) : VelaRegistryRestoreException(message);
+
+/// <summary>The archive that a lock file records for one version of a package.</summary>
+/// <param name="Version">The locked version.</param>
+/// <param name="Sha256">The SHA-256 of its archive, in hexadecimal.</param>
+public sealed record VelaLockedArchive(string Version, string Sha256);
+
 /// <summary>Result of restoring one package from a registry.</summary>
 public sealed record VelaRestoredPackage(
     string Name,
     string Version,
     string Path,
-    VelaPackageManifest Manifest);
+    VelaPackageManifest Manifest)
+{
+    /// <summary>Gets the SHA-256 of the restored archive, or <see langword="null"/> for a version kept as a directory.</summary>
+    public string? ArchiveSha256 { get; init; }
+}
 
 /// <summary>Registry client supporting local file registries and HTTP(S) registries verified with TUF metadata.</summary>
 /// <remarks>
@@ -105,11 +117,28 @@ public sealed class VelaRestoreClient : IDisposable
     /// <exception cref="VelaRegistryRestoreException">
     /// The name is invalid, no version matches, verification fails or the archive is malformed.
     /// </exception>
+    public Task<VelaRestoredPackage> RestoreAsync(
+        string packageName,
+        string versionRange,
+        string registryUrl,
+        CancellationToken cancellationToken = default) => RestoreAsync(packageName, versionRange, registryUrl, locked: null, cancellationToken);
+
+    /// <summary>Restores a package and refuses another archive for the version that a lock file records.</summary>
+    /// <param name="packageName">The package name.</param>
+    /// <param name="versionRange">The accepted versions.</param>
+    /// <param name="registryUrl">The registry source.</param>
+    /// <param name="locked">The recorded archive; it is compared only when the restore chooses the same version.</param>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <exception cref="VelaLockedArchiveException">The registry has another archive for the locked version.</exception>
+    /// <exception cref="VelaRegistryRestoreException">
+    /// The name is invalid, no version matches, verification fails or the archive is malformed.
+    /// </exception>
     public async Task<VelaRestoredPackage> RestoreAsync(
         string packageName,
         string versionRange,
         string registryUrl,
-        CancellationToken cancellationToken = default)
+        VelaLockedArchive? locked,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packageName);
         ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
@@ -127,8 +156,8 @@ public sealed class VelaRestoreClient : IDisposable
             await using var trustLock = await _trustStore.AcquireLockAsync(TufTrustStore.NormalizeSource(registryUri), cancellationToken).ConfigureAwait(false);
             var cache = _cache.ForRegistry(registryUri);
             return registryUri.IsFile
-                ? await RestoreFromFileRegistryAsync(packageName, versionRange, registryUri, cache, cancellationToken).ConfigureAwait(false)
-                : await RestoreFromHttpRegistryAsync(packageName, versionRange, registryUri, cache, cancellationToken).ConfigureAwait(false);
+                ? await RestoreFromFileRegistryAsync(packageName, versionRange, registryUri, cache, locked, cancellationToken).ConfigureAwait(false)
+                : await RestoreFromHttpRegistryAsync(packageName, versionRange, registryUri, cache, locked, cancellationToken).ConfigureAwait(false);
         }
         catch (TufVerificationException ex)
         {
@@ -251,6 +280,7 @@ public sealed class VelaRestoreClient : IDisposable
         string versionRange,
         Uri registryUri,
         VelaPackageCache cache,
+        VelaLockedArchive? locked,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -316,7 +346,8 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException($"Version '{versionText}' of '{packageName}' was not found in file registry.");
         }
 
-        if (TryGetCached(cache, packageName, versionText, trust, target, out var cached))
+        EnsureLocked(locked, trust, packageName, versionText, target);
+        if (TryGetCached(cache, packageName, versionText, trust, target, locked, out var cached))
         {
             return cached;
         }
@@ -339,6 +370,7 @@ public sealed class VelaRestoreClient : IDisposable
                     $"Version '{versionText}' of '{packageName}' has neither package{VelaDependencyArchive.Extension} nor vela.toml.");
             }
 
+            EnsureLocked(locked, trust, packageName, versionText, sha256: null);
             var manifest = VelaPackageManifest.FromToml(manifestPath);
             var extractedPath = cache.StoreExtracted(
                 packageName,
@@ -357,7 +389,7 @@ public sealed class VelaRestoreClient : IDisposable
             await CopyBoundedAsync(source, copy, MaxArchiveBytes(target), archivePath, cancellationToken).ConfigureAwait(false);
         }
 
-        return InstallArchive(cache, trust, packageName, versionText, workspace, target, cacheArchive: true);
+        return InstallArchive(cache, trust, packageName, versionText, workspace, target, locked);
     }
 
     private async Task<VelaRestoredPackage> RestoreFromHttpRegistryAsync(
@@ -365,6 +397,7 @@ public sealed class VelaRestoreClient : IDisposable
         string versionRange,
         Uri registryUri,
         VelaPackageCache cache,
+        VelaLockedArchive? locked,
         CancellationToken cancellationToken)
     {
         var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !UnsignedAllowed(isHttp: true));
@@ -400,7 +433,8 @@ public sealed class VelaRestoreClient : IDisposable
             packageName = published;
         }
 
-        if (TryGetCached(cache, packageName, versionText, trust, target, out var cached))
+        EnsureLocked(locked, trust, packageName, versionText, target);
+        if (TryGetCached(cache, packageName, versionText, trust, target, locked, out var cached))
         {
             return cached;
         }
@@ -408,7 +442,30 @@ public sealed class VelaRestoreClient : IDisposable
         var archiveUrl = new Uri(registry.Index.Packages, $"packages/{packageName}/{versionText}/package{VelaDependencyArchive.Extension}");
         using var workspace = RestoreWorkspace.Create();
         await DownloadFileAsync(archiveUrl, workspace.ArchivePath, MaxArchiveBytes(target), cancellationToken).ConfigureAwait(false);
-        return InstallArchive(cache, trust, packageName, versionText, workspace, target, cacheArchive: true);
+        return InstallArchive(cache, trust, packageName, versionText, workspace, target, locked);
+    }
+
+    /// <summary>
+    /// Compares the signed hash with the recorded one before anything is downloaded or stored: the cache is shared, and
+    /// other projects may need the copy that it has. An unsigned archive has no hash before it arrives.
+    /// </summary>
+    private static void EnsureLocked(VelaLockedArchive? locked, TrustContext trust, string packageName, string versionText, TufTargetFile? target)
+    {
+        if (target is not null)
+        {
+            EnsureLocked(locked, trust, packageName, versionText, target.Hashes?.Sha256);
+        }
+    }
+
+    private static void EnsureLocked(VelaLockedArchive? locked, TrustContext trust, string packageName, string versionText, string? sha256)
+    {
+        if (locked is not null && locked.Version == versionText && !string.Equals(locked.Sha256, sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new VelaLockedArchiveException(
+                $"Registry '{trust.Source}' has another archive for '{packageName}' {versionText} than vela.lock records: "
+                + $"its SHA-256 is {sha256 ?? "unknown, because it is not an archive"}, and the lock has {locked.Sha256}. Nothing was restored. A published version never changes, "
+                + "so ask the author or the operator of the registry what happened before you trust it.");
+        }
     }
 
     private static VelaRestoredPackage InstallArchive(
@@ -418,28 +475,28 @@ public sealed class VelaRestoreClient : IDisposable
         string versionText,
         RestoreWorkspace workspace,
         TufTargetFile? target,
-        bool cacheArchive)
+        VelaLockedArchive? locked)
     {
         if (target is not null)
         {
             TufVerifier.VerifyArchive(workspace.ArchivePath, target);
         }
 
+        var sha256 = target?.Hashes?.Sha256?.ToLowerInvariant() ?? TufVerifier.ComputeSha256Hex(workspace.ArchivePath);
+        EnsureLocked(locked, trust, packageName, versionText, sha256);
         var extractedPath = VelaDependencyArchive.Unpack(workspace.ArchivePath, workspace.ExtractDirectory);
-        if (cacheArchive)
-        {
-            // Cache the archive only after its signed hash and archive structure have both been accepted.
-            cache.StoreArchive(packageName, versionText, workspace.ArchivePath);
-        }
+
+        // Cache the archive only after its signed hash and archive structure have both been accepted.
+        cache.StoreArchive(packageName, versionText, workspace.ArchivePath);
 
         // Record where this copy came from: the verified source for signed restores, or explicit
         // unsigned provenance so graph resolution can tell it apart from an unverified planted copy.
         var sourceMarker = target is not null
             ? trust.Source
             : VelaPackageCache.UnsignedMarkerPrefix + trust.Source;
-        var cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, sourceMarker);
+        var cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, sourceMarker, sha256);
         var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
-        return new VelaRestoredPackage(packageName, versionText, cachedPath, manifest);
+        return new VelaRestoredPackage(packageName, versionText, cachedPath, manifest) { ArchiveSha256 = sha256 };
     }
 
     private static bool TryGetCached(
@@ -448,6 +505,7 @@ public sealed class VelaRestoreClient : IDisposable
         string versionText,
         TrustContext trust,
         TufTargetFile? target,
+        VelaLockedArchive? locked,
         [NotNullWhen(true)] out VelaRestoredPackage? restored)
     {
         restored = null;
@@ -467,8 +525,19 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         var cachedPath = cache.GetPackagePath(packageName, versionText);
-        if (target is not null)
+        string? sha256;
+        if (target is null)
         {
+            sha256 = cache.FindArchiveSha256(packageName, versionText);
+            if (locked is not null && locked.Version == versionText && !string.Equals(locked.Sha256, sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                // Another project may have restored it from a registry that changed. Look at what the registry has now.
+                return false;
+            }
+        }
+        else
+        {
+            sha256 = target.Hashes!.Sha256.ToLowerInvariant();
             var cachedArchive = cache.GetArchivePath(packageName, versionText);
             if (!File.Exists(cachedArchive))
             {
@@ -488,11 +557,11 @@ public sealed class VelaRestoreClient : IDisposable
             // behind a provenance marker.
             using var workspace = RestoreWorkspace.Create();
             var extractedPath = VelaDependencyArchive.Unpack(cachedArchive, workspace.ExtractDirectory);
-            cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, trust.Source);
+            cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, trust.Source, sha256);
         }
 
         var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
-        restored = new VelaRestoredPackage(packageName, versionText, cachedPath, manifest);
+        restored = new VelaRestoredPackage(packageName, versionText, cachedPath, manifest) { ArchiveSha256 = sha256 };
         return true;
     }
 

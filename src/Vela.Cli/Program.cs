@@ -1337,7 +1337,7 @@ internal static partial class VelaCommandLine
         renderer.Detail(string.Empty, "vela package logout [--source url]");
         renderer.Detail(string.Empty, "vela package search [query] [--source url]");
         renderer.Detail(string.Empty, "vela package add <name>[@range] [package-directory] [--source url]");
-        renderer.Detail(string.Empty, "vela package restore [package-directory]  (everything the project needs, as locked in vela.lock)");
+        renderer.Detail(string.Empty, "vela package restore [package-directory] [--locked]  (everything the project needs, as locked in vela.lock)");
         renderer.Detail(string.Empty, "vela package restore <name> [--version range] [--source url]");
         renderer.Detail(string.Empty, "vela package remove <name> [package-directory]");
         renderer.Detail(string.Empty, "vela package update [package-directory] | <name> --version range [--source url]");
@@ -1379,6 +1379,9 @@ internal sealed record CommandOptions(
     /// <summary>Gets the root fingerprint given to 'vela package trust'.</summary>
     public string? Fingerprint { get; init; }
 
+    /// <summary>Gets whether 'vela package restore' fails instead of changing the lock file.</summary>
+    public bool Locked { get; init; }
+
     public static CommandOptions Parse(string[] arguments)
     {
         string? command = null;
@@ -1394,6 +1397,7 @@ internal sealed record CommandOptions(
         string? trustedRootPath = null;
         string? fingerprint = null;
         var allowUnsigned = false;
+        var locked = false;
         var buildLibrary = false;
         var formatCheck = false;
         var formatWrite = false;
@@ -1502,6 +1506,12 @@ internal sealed record CommandOptions(
                 continue;
             }
 
+            if (argument == "--locked")
+            {
+                locked = true;
+                continue;
+            }
+
             if (argument is "--output" or "--target" or "--mode" or "--color" or "--source" or "--api-key" or "--version" or "--trusted-root" or "--fingerprint")
             {
                 if (index + 1 >= arguments.Length
@@ -1594,6 +1604,11 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Options --trusted-root and --allow-unsigned are supported only by 'vela package restore', 'add' and 'update'.");
         }
 
+        if (locked && (command != "package" || subCommand != "restore"))
+        {
+            throw new ArgumentException("Option --locked is supported only by 'vela package restore'.");
+        }
+
         if (fingerprint is not null && (command != "package" || subCommand != "trust"))
         {
             throw new ArgumentException("Option --fingerprint is supported only by 'vela package trust'.");
@@ -1622,7 +1637,8 @@ internal sealed record CommandOptions(
 
         return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, trustedRootPath, allowUnsigned, buildLibrary, formatCheck, formatWrite, denyWarnings, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest)
         {
-            Fingerprint = fingerprint
+            Fingerprint = fingerprint,
+            Locked = locked
         };
     }
 

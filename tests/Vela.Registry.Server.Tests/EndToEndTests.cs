@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -76,6 +77,69 @@ public sealed class EndToEndTests
         await user.SucceedAsync("package", "add", "acme.greeting@^1.0.0", other);
         Assert.Contains(("acme.greeting", "1.0.0"), Locked(other));
         Assert.Contains("v1.1.0", await user.SucceedAsync("package", "restore", "acme.greeting", "--version", "1.1.0"), StringComparison.Ordinal);
+    }
+
+    /// <summary>Somebody who controls the registry has its signing key, so only the lock file notices another archive.</summary>
+    [Fact]
+    public async Task ALockedArchiveIsNotReplacedByAnotherThatTheRegistrySigned()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var user = VelaCommand.Create();
+        using var other = VelaCommand.Create();
+        var source = registry.Address + "v3/index.json";
+        var fingerprint = (await registry.GetJsonAsync("api/v1/site")).GetProperty("tufRootFingerprint").GetString()!;
+        foreach (var command in new[] { user, other })
+        {
+            command.Environment["VELA_REGISTRY_SOURCE"] = source;
+            command.Environment["VELA_API_KEY"] = await ana.CreateKeyAsync();
+            await command.SucceedAsync("package", "trust", "--fingerprint", fingerprint);
+        }
+
+        await PublishAsync(user, "acme.numbers", "1.0.0", "fn numbers_two() -> Int { return 2; }");
+        await PublishAsync(user, "acme.greeting", "1.0.0", GreetingSource(0), "acme.numbers = \"^1.0.0\"");
+        var app = user.CreateProject("demo", "application", App);
+        await user.SucceedAsync("package", "add", "acme.greeting@^1.0.0", app);
+        var lockPath = Path.Combine(app, "vela.lock");
+        var locked = await File.ReadAllTextAsync(lockPath);
+        var original = Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(Archive(user, "acme.greeting", "acme.greeting", "1.0.0"))));
+        Assert.Contains($"\"ArchiveHash\": \"{original}\"", locked, StringComparison.Ordinal);
+        await user.SucceedAsync("package", "restore", app, "--locked");
+
+        // A lock from before the hash existed stays valid. --locked refuses it, and any other command completes it.
+        await File.WriteAllLinesAsync(lockPath, WithoutHashes(locked));
+        Assert.Contains("no archive hash for 'acme.numbers'", await user.FailAsync("package", "restore", app, "--locked"), StringComparison.Ordinal);
+        await user.SucceedAsync("check", app);
+        Assert.Equal(locked, await File.ReadAllTextAsync(lockPath));
+
+        // The registry now has another archive for the same version, with a valid signature.
+        var changed = await ReplaceArchiveAsync(registry, user, "acme.greeting", GreetingSource(1000));
+        foreach (var arguments in new[] { new[] { "package", "restore", app }, ["package", "restore", app, "--locked"] })
+        {
+            var refusal = await user.FailAsync(arguments);
+            Assert.Contains("another archive for 'acme.greeting' 1.0.0 than vela.lock records", refusal, StringComparison.Ordinal);
+            Assert.Contains(changed, refusal, StringComparison.Ordinal);
+            Assert.Contains("vela package update", refusal, StringComparison.Ordinal);
+        }
+
+        // The copy in the cache was not lost, and changing only the range does not avoid the check.
+        Assert.Contains("42", await user.SucceedAsync("run", app), StringComparison.Ordinal);
+        var manifest = await File.ReadAllTextAsync(Path.Combine(app, "vela.toml"));
+        await File.WriteAllTextAsync(Path.Combine(app, "vela.toml"), manifest.Replace("^1.0.0", ">=1.0.0", StringComparison.Ordinal));
+        Assert.Contains("another archive", await user.FailAsync("package", "restore", app), StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(app, "vela.toml"), manifest);
+
+        // A build does not use a copy that another project restored from the changed registry either.
+        var otherApp = other.CreateProject("demo", "application", App);
+        await other.SucceedAsync("package", "add", "acme.greeting@^1.0.0", otherApp);
+        Assert.Contains("1042", await other.SucceedAsync("run", otherApp), StringComparison.Ordinal);
+        await File.WriteAllTextAsync(Path.Combine(otherApp, "vela.lock"), locked);
+        Assert.Contains("does not come from the archive that vela.lock records", await other.FailAsync("check", otherApp), StringComparison.Ordinal);
+
+        Assert.Equal(locked, await File.ReadAllTextAsync(lockPath));
+        await user.SucceedAsync("package", "update", app);
+        Assert.Contains(changed, await File.ReadAllTextAsync(lockPath), StringComparison.Ordinal);
+        Assert.Contains("1042", await user.SucceedAsync("run", app), StringComparison.Ordinal);
     }
 
     /// <summary>Follows docs/guides/publish-packages.md with the packages of examples/packages.</summary>
@@ -180,6 +244,37 @@ public sealed class EndToEndTests
     {
         await author.SucceedAsync("package", "pack", author.CreateProject(name, "source-library", source, dependencies, version: version));
         await author.SucceedAsync("package", "push", Archive(author, name, name.ToLowerInvariant(), version));
+    }
+
+    private static List<string> WithoutHashes(string locked)
+    {
+        // The hash is the last member of an entry, so the comma before it goes too.
+        var lines = locked.TrimEnd('\n').Split('\n').ToList();
+        for (var index = lines.Count - 1; index > 0; index--)
+        {
+            if (lines[index].Contains("ArchiveHash", StringComparison.Ordinal))
+            {
+                lines.RemoveAt(index);
+                lines[index - 1] = lines[index - 1].TrimEnd(',');
+            }
+        }
+
+        return lines;
+    }
+
+    /// <summary>Changes the archive of a published version in the data of the registry and lets the server sign it.</summary>
+    private static async Task<string> ReplaceArchiveAsync(RegistryFixture registry, VelaCommand author, string name, string source)
+    {
+        var project = author.CreateProject(name, "source-library", source, "acme.numbers = \"^1.0.0\"");
+        await author.SucceedAsync("package", "pack", project);
+        var content = await File.ReadAllBytesAsync(Archive(author, name, name, "1.0.0"));
+        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
+        await registry.Services.GetRequiredService<RegistryDatabase>().WriteAsync(session => session.Execute(
+            "UPDATE versions SET sha256 = $sha256, size = $size WHERE package_id = (SELECT id FROM packages WHERE name = $name)",
+            ("$sha256", sha256), ("$size", content.Length), ("$name", name)));
+        await File.WriteAllBytesAsync(Path.Combine(registry.DataPath, "packages", name, "1.0.0", PackagePublisher.ArchiveFile), content);
+        await registry.RestartAsync();
+        return sha256;
     }
 
     private static (string, string)[] Locked(string project)

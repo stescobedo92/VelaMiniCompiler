@@ -12,12 +12,15 @@ public static class VelaPackageRestorer
     /// Selects the packages that may move to a newer version. The others keep the locked version while their range and
     /// registry are the same. <see langword="null"/> keeps every locked version.
     /// </param>
+    /// <param name="lockedOnly">
+    /// Whether the lock file must already record everything: the restore then fails instead of writing it.
+    /// </param>
     /// <param name="cancellationToken">Cancels the restore.</param>
     /// <returns>The resolved graph.</returns>
     /// <exception cref="VelaPackageException">The graph is invalid.</exception>
     /// <exception cref="VelaRegistryRestoreException">A package cannot be found, downloaded or verified.</exception>
     public static async Task<VelaPackageGraph> RestoreAsync(
-        string packagePath, VelaRestoreClient client, Func<string, bool>? update = null, CancellationToken cancellationToken = default)
+        string packagePath, VelaRestoreClient client, Func<string, bool>? update = null, bool lockedOnly = false, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         var manifestPath = VelaPackageResolver.ResolveManifestPath(packagePath);
@@ -28,11 +31,19 @@ public static class VelaPackageRestorer
         }
 
         var graph = await new VelaPackageGraphBuilder(locked, request => LocateAsync(client, request, cancellationToken)).BuildAsync(manifestPath).ConfigureAwait(false);
-        VelaPackageResolver.WriteLockFile(graph);
+        if (lockedOnly)
+        {
+            VelaPackageResolver.EnsureLockIsCurrent(graph, locked);
+        }
+        else
+        {
+            VelaPackageResolver.WriteLockFile(graph);
+        }
+
         return graph;
     }
 
-    private static async ValueTask<string> LocateAsync(VelaRestoreClient client, VelaPackageRequest request, CancellationToken cancellationToken)
+    private static async ValueTask<VelaLocatedPackage> LocateAsync(VelaRestoreClient client, VelaPackageRequest request, CancellationToken cancellationToken)
     {
         if (request.Source is null)
         {
@@ -44,8 +55,15 @@ public static class VelaPackageRestorer
 
         try
         {
-            var restored = await client.RestoreAsync(request.Name, request.LockedVersion ?? request.VersionRange, request.Source, cancellationToken).ConfigureAwait(false);
-            return restored.Path;
+            var restored = await client.RestoreAsync(
+                request.Name, request.LockedVersion ?? request.VersionRange, request.Source, request.LockedArchive, cancellationToken).ConfigureAwait(false);
+            return new VelaLocatedPackage(restored.Path, restored.ArchiveSha256);
+        }
+        catch (VelaLockedArchiveException exception)
+        {
+            throw new VelaRegistryRestoreException(
+                $"{exception.Message} To accept the new archive, run 'vela package update' in the project; to keep the old one, restore on a machine that still has it in its cache"
+                + " or ask the author for a new version.", exception);
         }
         catch (VelaRegistryRestoreException exception) when (request.LockedVersion is not null)
         {

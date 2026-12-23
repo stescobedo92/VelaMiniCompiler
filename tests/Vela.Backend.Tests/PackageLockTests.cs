@@ -92,6 +92,23 @@ public sealed class PackageLockTests
             Assert.Equal("registry", entry.GetProperty("Path").GetString());
             Assert.Equal(source, entry.GetProperty("Source").GetString());
             Assert.Equal("^1.0.0", entry.GetProperty("VersionRange").GetString());
+
+            // Copies made by older versions have no recorded hash, only the archive beside them.
+            Assert.False(entry.TryGetProperty("ArchiveHash", out _));
+            var archive = new Vela.Packages.VelaPackageCache(cacheRoot).ForRegistry(new Uri(source)).GetArchivePath("acme.math", "1.2.0");
+            Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
+            File.WriteAllBytes(archive, [1, 2, 3]);
+            const string hash = "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
+            _ = VelaPackageResolver.Resolve(directory);
+            var locked = File.ReadAllText(graph.LockFilePath);
+            Assert.Contains($"\"ArchiveHash\": \"{hash}\"", locked, StringComparison.Ordinal);
+
+            File.WriteAllText(Path.Combine(cached, ".vela-archive"), new string('a', 64));
+            var refusal = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.Resolve(directory));
+            Assert.Contains("vela package restore", refusal.Message, StringComparison.Ordinal);
+            Assert.Equal(locked, File.ReadAllText(graph.LockFilePath));
+            File.WriteAllText(Path.Combine(cached, ".vela-archive"), hash);
+            _ = VelaPackageResolver.Resolve(directory);
         }
         finally
         {

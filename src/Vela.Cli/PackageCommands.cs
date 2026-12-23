@@ -198,9 +198,14 @@ internal static partial class VelaCommandLine
             }
 
             renderer.Status("Restoring", project);
-            var graph = await VelaPackageRestorer.RestoreAsync(project, client, cancellationToken: cancellationToken);
+            var graph = await VelaPackageRestorer.RestoreAsync(project, client, lockedOnly: options.Locked, cancellationToken: cancellationToken);
             PrintRegistryPackages(graph.LockFilePath, renderer);
             return 0;
+        }
+
+        if (options.Locked)
+        {
+            return Fail(renderer, "Option --locked restores a project as its vela.lock says; it does not apply to one named package.");
         }
 
         var version = options.VersionOverride ?? "*";
@@ -399,7 +404,7 @@ internal static partial class VelaCommandLine
         try
         {
             edit();
-            _ = await VelaPackageRestorer.RestoreAsync(project, client, update, cancellationToken);
+            _ = await VelaPackageRestorer.RestoreAsync(project, client, update, cancellationToken: cancellationToken);
         }
         catch
         {
