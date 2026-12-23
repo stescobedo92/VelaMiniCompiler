@@ -38,12 +38,19 @@ public sealed class RestoreOptionsTests
     }
 
     [Fact]
-    public void OnlyRestoreAcceptsLocked()
+    public void CommandsThatReadALockAcceptLocked()
     {
         Assert.True(CommandOptions.Parse(["package", "restore", "--locked"]).Locked);
         Assert.False(CommandOptions.Parse(["package", "restore"]).Locked);
+        foreach (var command in new[] { "check", "vet", "run", "profile", "test", "build", "publish", "watch" })
+        {
+            Assert.True(CommandOptions.Parse([command, ".", "--locked"]).Locked);
+        }
+
+        Assert.True(CommandOptions.Parse(["workspace", "test", "--locked"]).Locked);
         Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["package", "update", "--locked"]));
-        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["build", "main.vela", "--locked"]));
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["nuget-lock", ".", "--locked"]));
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["fmt", ".", "--locked"]));
     }
 
     [Fact]

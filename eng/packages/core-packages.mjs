@@ -166,7 +166,7 @@ fn main() -> Void {
     print(math.sqrt(2.0));
 }`, [["abs", "(T) -> T"], ["min", "(T, T) -> T"], ["max", "(T, T) -> T"], ["clamp", "(T, T, T) -> T"], ["sqrt", "(Double) -> Double"], ["pow", "(Double, Double) -> Double"]]],
   nuget: ["Call a static method of a .NET package.", "nuget, dotnet, interop", "examples/native-targets#managed", `
-// vela.toml needs the package under [nuget], and "vela nuget-lock" fixes its version.
+// vela.toml needs the package under [nuget], and the first build writes a lock file.
 fn plural(word: Text) -> Text {
     return nuget.call<Text>("Humanizer.Core", "Humanizer.InflectorExtensions.Pluralize", word, true);
 }`, [["call", "<T>(package: Text, method: Text, arguments...) -> T"]]],

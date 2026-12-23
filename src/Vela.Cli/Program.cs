@@ -408,6 +408,7 @@ internal static partial class VelaCommandLine
         }
 
         renderer.Status("Building", Path.GetFileName(input));
+        compilation = await LockNuGetAsync(compilation, package, null, false, options, renderer, cancellationToken);
         using var prepared = await CreateBuildService().PrepareRunAsync(
             compilation,
             Path.GetFileNameWithoutExtension(input),
@@ -418,7 +419,7 @@ internal static partial class VelaCommandLine
         {
             // Generated C# that fails to build is a compiler defect, so always show the SDK diagnostics.
             renderer.PrintProcessOutput(prepared.BuildOutput, raw: true);
-            return Fail(renderer, "The generated program failed to build.");
+            return Fail(renderer, IsStaleNuGetLock(prepared.BuildOutput.StandardOutput) ? StaleNuGetLockMessage : "The generated program failed to build.");
         }
 
         renderer.PrintProcessOutput(prepared.BuildOutput, raw: options.Verbosity >= 2);
@@ -486,6 +487,7 @@ internal static partial class VelaCommandLine
 
         var name = Path.GetFileNameWithoutExtension(input) + ".Tests";
         renderer.Status("Building", name);
+        compilation = await LockNuGetAsync(compilation, package, null, false, options, renderer, cancellationToken);
         using var prepared = await CreateBuildService().PrepareRunAsync(
             compilation,
             name,
@@ -494,7 +496,7 @@ internal static partial class VelaCommandLine
         if (!prepared.Succeeded)
         {
             renderer.PrintProcessOutput(prepared.BuildOutput, raw: true);
-            return Fail(renderer, "The generated test program failed to build.");
+            return Fail(renderer, IsStaleNuGetLock(prepared.BuildOutput.StandardOutput) ? StaleNuGetLockMessage : "The generated test program failed to build.");
         }
 
         renderer.PrintProcessOutput(prepared.BuildOutput, raw: options.Verbosity >= 2);
@@ -751,11 +753,23 @@ internal static partial class VelaCommandLine
         if (target is "desktop" or "web" or "android" && !options.BuildLibrary)
         {
             // Applications of vela.core.app are ordinary programs, so they accept packages and modes.
-            var app = Compile(input, [], package, lockTarget: target == "web" ? "browser-wasm" : null);
+            var app = Compile(input, [], package);
             if (app.RequiresApp)
             {
                 renderer.PrintDiagnostics(app);
-                return app.HasErrors ? 1 : await BuildAppAsync(app, input, target, package, options, renderer, cancellationToken);
+                if (app.HasErrors)
+                {
+                    return 1;
+                }
+
+                // An Android package has one library per processor, and there is no lock for these targets.
+                if (target != "android")
+                {
+                    var lockTarget = target == "web" ? "browser-wasm" : BuildTargetResolver.Resolve(BuildTargetResolver.Auto).RuntimeIdentifier;
+                    app = await LockNuGetAsync(app, package, lockTarget, options.Mode == ExecutableMode.NativeAot, options, renderer, cancellationToken);
+                }
+
+                return await BuildAppAsync(app, input, target, package, options, renderer, cancellationToken);
             }
         }
 
@@ -857,8 +871,7 @@ internal static partial class VelaCommandLine
             var imports = package is null
                 ? []
                 : await BuildDependenciesAsync(package, buildService, dependencyStagingDirectory!, target, renderer, cancellationToken);
-            var compilation = Compile(input, imports, package, lockTarget: resolvedTarget.RuntimeIdentifier,
-                nativeLock: options.Mode == ExecutableMode.NativeAot);
+            var compilation = Compile(input, imports, package);
             renderer.PrintDiagnostics(compilation);
             if (compilation.HasErrors)
             {
@@ -870,6 +883,8 @@ internal static partial class VelaCommandLine
                 mode = compilation.ResolvePublishMode(options.Mode);
             }
 
+            compilation = await LockNuGetAsync(compilation, package, resolvedTarget.RuntimeIdentifier, mode == ExecutableMode.NativeAot,
+                options, renderer, cancellationToken);
             var emitBitcode = llvmFormat is not null;
             var artifact = emitBitcode ? "LLVM application bitcode" : browser ? (mode == ExecutableMode.NativeAot ? "WebAssembly AOT site" : "WebAssembly site")
                 : compilation.ResolvePublishMode(mode) switch
@@ -1053,7 +1068,12 @@ internal static partial class VelaCommandLine
 
         if (Directory.Exists(fullPath) || string.Equals(Path.GetFileName(fullPath), "vela.toml", StringComparison.OrdinalIgnoreCase))
         {
-            package = VelaPackageResolver.Resolve(fullPath);
+            package = VelaPackageResolver.Resolve(fullPath, writeLockFile: !options.Locked);
+            if (options.Locked)
+            {
+                VelaPackageResolver.EnsureLockIsCurrent(package, VelaPackageResolver.ReadLock(package.Root.ManifestPath));
+            }
+
             return package.Root.EntryPointPath;
         }
 
@@ -1069,7 +1089,7 @@ internal static partial class VelaCommandLine
         return Path.Combine(root, "target", runtimeIdentifier, profile, name);
     }
 
-    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null, string? lockTarget = null, bool nativeLock = false)
+    private static VelaCompilation Compile(string inputPath, IReadOnlyList<VelaLibraryImport>? imports = null, VelaPackageGraph? package = null, VelaCompileOptions? options = null)
     {
         if (package is null)
         {
@@ -1085,23 +1105,6 @@ internal static partial class VelaCommandLine
             : null;
         var compilation = VelaCompiler.Compile(documents, imports ?? [], bodies is null ? settings : settings with { SyntaxCache = bodies });
         bodies?.Persist();
-        if (compilation.NuGet.Count == 0)
-        {
-            return compilation;
-        }
-
-        var path = ManagedLockPath(package, lockTarget, nativeLock);
-        if (File.Exists(path))
-        {
-            return compilation with { NuGetLock = File.ReadAllText(path) };
-        }
-
-        if (Directory.EnumerateFiles(package.Root.RootDirectory, "vela.nuget*.lock.json").Any())
-        {
-            var target = (lockTarget is null ? "" : $" --target {lockTarget}") + (nativeLock ? " --mode native-aot" : "");
-            throw new VelaPackageException($"Missing {Path.GetFileName(path)}. Run 'vela nuget-lock{target}' in the application directory.");
-        }
-
         return compilation;
     }
 
@@ -1325,7 +1328,8 @@ internal static partial class VelaCommandLine
             .Where(static item => item.Start >= 0)
             .Select(static item => item.Line[(item.Start + 7)..].Split(" [", 2)[0])
             .Distinct(StringComparer.Ordinal).Take(3).ToArray();
-        return (errors.Length == 0 ? "The .NET SDK could not publish the program." : string.Join(Environment.NewLine, errors))
+        return (IsStaleNuGetLock(build.StandardOutput) ? StaleNuGetLockMessage + " " : "")
+            + (errors.Length == 0 ? "The .NET SDK could not publish the program." : string.Join(Environment.NewLine, errors))
             + " Run with -vv to see the SDK diagnostics.";
     }
 
@@ -1374,6 +1378,7 @@ internal static partial class VelaCommandLine
         renderer.Detail(string.Empty, "vela package update [package-directory] | <name> --version range [--source url]");
         renderer.Detail(string.Empty, "vela package outdated [package-directory] [--source url]");
         renderer.Detail(string.Empty, "add, restore and update accept --trusted-root root.json or --allow-unsigned");
+        renderer.Detail("--locked", "check, run, test, build and package restore fail instead of creating or changing a lock file. Use it in CI.");
         renderer.Detail("output", "Detailed and colored by default; use -q or --quiet to reduce output.");
         renderer.Detail("color", "--color auto|always|never; use -vv to include raw .NET publishing output.");
     }
@@ -1410,7 +1415,7 @@ internal sealed record CommandOptions(
     /// <summary>Gets the root fingerprint given to 'vela package trust'.</summary>
     public string? Fingerprint { get; init; }
 
-    /// <summary>Gets whether 'vela package restore' fails instead of changing the lock file.</summary>
+    /// <summary>Gets whether a command fails instead of creating or changing a lock file.</summary>
     public bool Locked { get; init; }
 
     public static CommandOptions Parse(string[] arguments)
@@ -1635,9 +1640,10 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Options --trusted-root and --allow-unsigned are supported only by 'vela package restore', 'add' and 'update'.");
         }
 
-        if (locked && (command != "package" || subCommand != "restore"))
+        if (locked && command is not ("check" or "vet" or "run" or "profile" or "test" or "build" or "publish" or "watch" or "workspace")
+            && (command != "package" || subCommand != "restore"))
         {
-            throw new ArgumentException("Option --locked is supported only by 'vela package restore'.");
+            throw new ArgumentException("Option --locked is supported only by 'vela package restore' and by the commands that check, run, test or build a project.");
         }
 
         if (fingerprint is not null && (command != "package" || subCommand != "trust"))
@@ -1724,6 +1730,11 @@ internal sealed class VelaConsoleRenderer
             // On a build server the default enrichers turn ANSI on again, even with NO_COLOR or --color never.
             Enrichment = new ProfileEnrichment { UseDefaultEnrichers = false }
         });
+        if (Console.IsOutputRedirected)
+        {
+            // A file has no width. The library assumes 80 columns, which splits paths and locations in the logs of a build server.
+            _console.Profile.Width = int.MaxValue;
+        }
     }
 
     public void Title(string title) => _console.MarkupLine($"[bold deepskyblue1]{Markup.Escape(title)}[/]");

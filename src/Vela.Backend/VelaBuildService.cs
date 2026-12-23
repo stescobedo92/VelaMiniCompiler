@@ -156,6 +156,12 @@ public sealed class VelaBuildService
                 "-p:SysRoot=" + Path.Combine(Path.GetDirectoryName(options.AndroidTools)!, "sysroot"), "-p:OptimizationPreference=Size", "-p:ConcurrentGarbageCollection=false"]);
         }
 
+        if (publishMode == ExecutableMode.SingleFile && compilation.NuGet.Count != 0)
+        {
+            // This analyzer adds a package of the SDK to the project, so the lock of the target would not match.
+            arguments.Add("-p:EnableSingleFileAnalyzer=false");
+        }
+
         if (compilation.RequiresDuckDb && publishMode == ExecutableMode.NativeAot)
         {
             arguments.Add("-p:VelaNativeDuckDb=true");

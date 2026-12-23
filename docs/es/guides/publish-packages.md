@@ -139,7 +139,7 @@ Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes neces
 export VELA_REGISTRY_SOURCE=https://packages.example/v3/index.json
 vela package trust --fingerprint "$REGISTRY_FINGERPRINT"
 vela package restore --locked
-vela build
+vela build --locked
 ```
 
 `--locked` falla en lugar de modificar `vela.lock`. Ocurre cuando el archivo falta, cuando no corresponde a `vela.toml` y cuando un paquete no tiene resumen. Sin esa opción, `restore` corrige el archivo, y en CI nadie notaría que no se guardó en el repositorio.
