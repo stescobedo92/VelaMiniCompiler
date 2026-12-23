@@ -87,12 +87,13 @@ public sealed class HttpDetailedClientTests
         using var target = new RawCaptureServer("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         using var redirector = new RawCaptureServer($"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target.Port}/landing\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         var response = await Task.Run(() => VelaHttpClient.Send(
-            "GET", $"http://127.0.0.1:{redirector.Port}/start", null, "Authorization: Bearer s3cret\nX-Test: keep-me", timeoutMs: 10000, maxRedirects: 3));
+            "GET", $"http://127.0.0.1:{redirector.Port}/start", null, "Authorization: Bearer s3cret\nX-Test: remove-me\nAccept-Language: es", timeoutMs: 10000, maxRedirects: 3));
         Assert.Equal(200, response.StatusCode);
         var targetRequest = await target.Captured.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.DoesNotContain("Authorization", targetRequest, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("s3cret", targetRequest, StringComparison.Ordinal);
-        Assert.Contains("X-Test: keep-me", targetRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("remove-me", targetRequest, StringComparison.Ordinal);
+        Assert.Contains("Accept-Language: es", targetRequest, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

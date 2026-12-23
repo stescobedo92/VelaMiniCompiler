@@ -37,6 +37,7 @@ The compiler contains this module, so a program can use it **without installing 
 | `http.response(Int, Text) -> HttpResponse` |
 | `http.created(Text, Text) -> HttpResponse` |
 | `http.with_header(HttpResponse, Text, Text) -> HttpResponse` |
+| `http.add_header(Text, Text, Text) -> Text` |
 | `http.describe_query_int(HttpServer, Text, Text, Text, Int, Int, Int) -> Void` |
 | `http.param(HttpRequest, Text) -> Text` |
 | `http.query(HttpRequest, Text) -> Text` |

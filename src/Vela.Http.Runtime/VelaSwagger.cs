@@ -179,15 +179,15 @@ public sealed partial class HttpServer
             return;
         }
 
-        app.MapGet("/swagger/v1/swagger.json", (HttpContext context) =>
+        app.MapGet("/swagger/v1/swagger.json", Filtered(context =>
         {
             var response = context.Response;
             response.Headers.CacheControl = "no-store";
             response.Headers["X-Content-Type-Options"] = "nosniff";
             return Results.Content(BuildOpenApiDocument(), "application/json", Encoding.UTF8).ExecuteAsync(context);
-        });
-        app.MapGet("/swagger", (HttpContext context) => SwaggerUi(context.Response).ExecuteAsync(context));
-        app.MapGet("/swagger/index.html", (HttpContext context) => SwaggerUi(context.Response).ExecuteAsync(context));
+        }));
+        app.MapGet("/swagger", Filtered(static context => SwaggerUi(context.Response).ExecuteAsync(context)));
+        app.MapGet("/swagger/index.html", Filtered(static context => SwaggerUi(context.Response).ExecuteAsync(context)));
     }
 
     private static IResult SwaggerUi(HttpResponse response)

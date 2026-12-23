@@ -441,6 +441,7 @@ internal sealed partial class CSharpEmitter
         "response" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Int, VelaType.Text], values => $"VelaHttpResults.Response({values[0]}, {values[1]})"),
         "created" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text], values => $"VelaHttpResults.Created({values[0]}, {values[1]})"),
         "with_header" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.HttpResponse, VelaType.Text, VelaType.Text], values => $"VelaHttpResults.WithHeader({values[0]}, {values[1]}, {values[2]})"),
+        "add_header" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text, VelaType.Text], values => $"VelaHttpClient.AddHeader({values[0]}, {values[1]}, {values[2]})"),
         "contract" => EmitHttpContract(call, operation, arguments),
         "describe_query" => EmitHttpQuery(call, operation, arguments),
         "describe_query_int" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int, VelaType.Int, VelaType.Int], values => $"{values[0]}.DescribeQueryInt({string.Join(", ", values.Skip(1))})"),

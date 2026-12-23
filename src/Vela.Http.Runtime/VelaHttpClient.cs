@@ -27,7 +27,7 @@ public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, strin
 /// <summary>
 /// TLS-capable HTTP client for structured requests. Requests share one pooled handler (instead of a client
 /// per call, which exhausts sockets) that decompresses responses; redirects are followed manually so
-/// credential headers are dropped when a redirect crosses origins, and buffered response bodies are capped.
+/// only headers without secrets reach another origin, and buffered response bodies are capped.
 /// </summary>
 public static class VelaHttpClient
 {
@@ -37,16 +37,17 @@ public static class VelaHttpClient
     /// <summary>Maximum response body bytes buffered by <see cref="Send"/> (32 MiB); larger bodies must use <see cref="OpenStream"/>.</summary>
     public const long MaxBufferedResponseBytes = 32L * 1024 * 1024;
 
-    // Headers that carry credentials or session state; they are never forwarded to a different
-    // origin (or across an https to http downgrade) while following redirects.
-    private static readonly string[] SensitiveHeaders =
-    [
-        "Authorization", "Proxy-Authorization", "Cookie", "X-Api-Key", "Api-Key", "X-Vela-ApiKey", "X-Auth-Token"
-    ];
+    // The only headers that follow a redirect to another origin, or from https to http. Every service invents a name for
+    // its keys, so a list of the secret ones is never complete.
+    private static readonly HashSet<string> PublicHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Accept", "Accept-Encoding", "Accept-Language", "Cache-Control", "Content-Encoding", "Content-Language", "Content-Type",
+        "If-Modified-Since", "If-None-Match", "Range", "User-Agent"
+    };
 
     private static readonly SocketsHttpHandler SharedHandler = new()
     {
-        // Redirects are followed manually so sensitive headers can be dropped across origins.
+        // Redirects are followed manually, because the headers of the request can have keys for its first origin.
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
@@ -187,7 +188,7 @@ public static class VelaHttpClient
             if (!string.Equals(next.Authority, currentUrl.Authority, StringComparison.OrdinalIgnoreCase)
                 || (currentUrl.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp))
             {
-                currentHeaders = WithoutSensitiveHeaders(currentHeaders);
+                currentHeaders = currentHeaders.Where(static header => PublicHeaders.Contains(header.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
             }
 
             // 303 always becomes a bodyless GET (except HEAD); 301/302 rewrite POST the same way, as browsers do.
@@ -201,17 +202,6 @@ public static class VelaHttpClient
 
             currentUrl = next;
         }
-    }
-
-    private static Dictionary<string, string[]> WithoutSensitiveHeaders(Dictionary<string, string[]> headers)
-    {
-        var filtered = new Dictionary<string, string[]>(headers, StringComparer.OrdinalIgnoreCase);
-        foreach (var name in SensitiveHeaders)
-        {
-            filtered.Remove(name);
-        }
-
-        return filtered;
     }
 
     private static Dictionary<string, string[]> WithoutContentHeaders(Dictionary<string, string[]> headers)
@@ -295,11 +285,29 @@ public static class VelaHttpClient
         }
     }
 
+    /// <summary>
+    /// Adds a header to the text that <see cref="Send"/> receives. A program that joins the texts itself lets the author of
+    /// a value add more headers with a line break.
+    /// </summary>
+    /// <param name="headers">The headers so far, or an empty text.</param>
+    /// <param name="name">The name of the header.</param>
+    /// <param name="value">Visible ASCII characters and spaces.</param>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
+    public static string AddHeader(string headers, string name, string value, string? sourceLocation = null)
+    {
+        ArgumentNullException.ThrowIfNull(headers);
+        return VelaHttpResults.FindMistake(name, value) is { } mistake
+            ? throw new VelaNetworkException(mistake, sourceLocation)
+            : $"{headers}{(headers.Length == 0 || headers.EndsWith('\n') ? "" : "\n")}{name}: {value}\n";
+    }
+
     internal static Dictionary<string, string[]> ParseHeaders(string headersText)
     {
+        var number = 0;
         var headers = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var rawLine in headersText.AsSpan().EnumerateLines())
         {
+            number++;
             var line = rawLine.Trim();
             if (line.IsEmpty)
             {
@@ -309,7 +317,7 @@ public static class VelaHttpClient
             var colon = line.IndexOf(':');
             if (colon <= 0)
             {
-                throw new VelaNetworkException($"HTTP header line '{line}' is not in 'Name: Value' form.");
+                throw new VelaNetworkException($"Line {number} of the headers is not in 'Name: Value' form.");
             }
 
             var name = line[..colon].Trim().ToString();

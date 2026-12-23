@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -7,9 +8,11 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -151,8 +154,37 @@ public sealed partial class HttpServer
         }
         else
         {
-            Console.Error.WriteLine(message);
+            (Errors ?? Console.Error).WriteLine(message);
         }
+    }
+
+    /// <summary>Gets where the server writes a problem when it has no log. Tests replace it.</summary>
+    internal TextWriter? Errors { get; init; }
+
+    // The route of a request that only receives texts. The others have it in their endpoint.
+    private static readonly object RouteItem = new();
+
+    /// <summary>
+    /// Gets the route as the program wrote it. The path that arrived can have personal data, or line breaks that forge
+    /// a line of the log.
+    /// </summary>
+    private static string DescribeRoute(HttpContext context) => context.Items.TryGetValue(RouteItem, out var item) && item is string path ? path
+        : context.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route } && route != "/{**path}" ? route
+        : "(no route)";
+
+    /// <summary>Records why a request failed. Its client only learns that it did, because the reason can have private data.</summary>
+    private void ReportFailure(HttpContext context, Exception failure)
+    {
+        var reason = VelaFailure.Describe(failure).ReplaceLineEndings(" ");
+        var trace = Environment.GetEnvironmentVariable(VelaFailure.BacktraceVariable) == "1" ? failure : null;
+        if (_logging && _app is { } app)
+        {
+            LogFailure(app.Logger, context.Request.Method, DescribeRoute(context), reason, trace);
+            return;
+        }
+
+        var line = $"error: {context.Request.Method} {DescribeRoute(context)}: {reason}";
+        (Errors ?? Console.Error).WriteLine(trace is null ? line : line + Environment.NewLine + trace);
     }
 
     /// <summary>Allow one exact browser origin for CORS and WebSocket upgrades.</summary>
@@ -286,8 +318,11 @@ public sealed partial class HttpServer
         }
     }
 
-    private static readonly Action<ILogger, string, int, Exception?> LogResponse =
-        LoggerMessage.Define<string, int>(LogLevel.Information, new EventId(1, "Request"), "{Method} returned {StatusCode}");
+    private static readonly Action<ILogger, string, string, int, long, Exception?> LogResponse =
+        LoggerMessage.Define<string, string, int, long>(LogLevel.Information, new EventId(1, "Request"), "{Method} {Route} returned {StatusCode} in {Milliseconds} ms");
+
+    private static readonly Action<ILogger, string, string, string, Exception?> LogFailure =
+        LoggerMessage.Define<string, string, string>(LogLevel.Error, new EventId(3, "Failure"), "{Method} {Route} failed: {Reason}");
 
     private static readonly Action<ILogger, string, Exception?> LogProblem =
         LoggerMessage.Define<string>(LogLevel.Warning, new EventId(2, "Problem"), "{Problem}");
@@ -296,6 +331,7 @@ public sealed partial class HttpServer
     {
         app.Use(async (context, next) =>
         {
+            var start = _logging ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 await next(context);
@@ -309,24 +345,25 @@ public sealed partial class HttpServer
             {
                 context.Abort();
             }
-            catch (Exception)
+            catch (Exception error) when (error is WebSocketException or ConnectionResetException)
             {
-                if (context.Response.HasStarted)
-                {
-                    context.Abort();
-                    return;
-                }
-
-                context.Response.Clear();
-                context.Response.StatusCode = 500;
-                context.Response.ContentType = "application/json";
-                await context.Response.WriteAsync("{\"error\":\"internal_error\"}", context.RequestAborted);
+                // The client left without saying goodbye.
+                context.Abort();
+            }
+            catch (BadHttpRequestException error)
+            {
+                await RejectAsync(context, error.StatusCode, "{\"error\":\"bad_request\"}");
+            }
+            catch (Exception error)
+            {
+                ReportFailure(context, error);
+                await RejectAsync(context, StatusCodes.Status500InternalServerError, "{\"error\":\"internal_error\"}");
             }
             finally
             {
                 if (_logging)
                 {
-                    LogResponse(app.Logger, context.Request.Method, context.Response.StatusCode, null);
+                    LogResponse(app.Logger, context.Request.Method, DescribeRoute(context), context.Response.StatusCode, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, null);
                 }
             }
         });
@@ -364,9 +401,23 @@ public sealed partial class HttpServer
             app.UseWebSockets(options);
             foreach (var (path, handler) in _sockets)
             {
-                app.MapGet(path, (HttpContext context) => ServeSocket(context, handler));
+                app.MapGet(path, Filtered(context => ServeSocket(context, handler)));
             }
         }
+    }
+
+    private static async Task RejectAsync(HttpContext context, int status, string body)
+    {
+        if (context.Response.HasStarted)
+        {
+            context.Abort();
+            return;
+        }
+
+        context.Response.Clear();
+        context.Response.StatusCode = status;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsync(body, context.RequestAborted);
     }
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);

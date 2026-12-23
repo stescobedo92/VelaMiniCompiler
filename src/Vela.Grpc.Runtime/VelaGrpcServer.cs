@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Authentication;
 using System.Text;
 using Grpc.AspNetCore.Server.Model;
 using Grpc.Core;
@@ -253,7 +254,7 @@ public sealed class GrpcServer : IAsyncDisposable
                 listen.Protocols = HttpProtocols.Http2;
                 if (_tls is { } tls)
                 {
-                    listen.UseHttps(tls.Certificate, tls.Password);
+                    listen.UseHttps(tls.Certificate, tls.Password, static https => https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13);
                 }
             });
         });

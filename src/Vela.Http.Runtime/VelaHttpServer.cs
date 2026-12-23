@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Authentication;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -186,7 +187,8 @@ public sealed partial class HttpServer : IAsyncDisposable
             {
                 if (_tls is { } tls)
                 {
-                    listener.UseHttps(tls.Certificate, tls.Password);
+                    // Windows still accepts TLS 1.0 and 1.1 when the program does not choose.
+                    listener.UseHttps(tls.Certificate, tls.Password, static https => https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13);
                 }
             });
         });
@@ -204,47 +206,7 @@ public sealed partial class HttpServer : IAsyncDisposable
 
         MapSwaggerEndpoints(app);
         MapRequestHandlers(app);
-        app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], AsRequestDelegate(async context =>
-        {
-            var request = context.Request;
-            var key = $"{request.Method.ToUpperInvariant()} {request.Path.Value ?? "/"}";
-            if (!_routes.TryGetValue(key, out var handler))
-            {
-                // Also try without trailing slash normalization
-                if (key.EndsWith('/') && key.Length > ("GET /").Length)
-                {
-                    _routes.TryGetValue(key.TrimEnd('/'), out handler);
-                }
-            }
-
-            if (handler is null)
-            {
-                return Results.Content("{\"error\":\"not_found\"}", "application/json", statusCode: 404);
-            }
-
-            string body;
-            try
-            {
-                body = await ReadBodyAsync(request, _maxBodyBytes, context.RequestAborted);
-            }
-            catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
-            {
-                return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: StatusCodes.Status413PayloadTooLarge);
-            }
-
-            string responseBody;
-            try
-            {
-                responseBody = handler(body, FormatHeaders(request));
-            }
-            catch (Exception)
-            {
-                // Exception messages can expose file paths, SQL, and other internals; clients get a generic error.
-                return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: StatusCodes.Status500InternalServerError);
-            }
-
-            return Results.Content(responseBody ?? string.Empty, "application/json", Encoding.UTF8);
-        }));
+        app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], AsRequestDelegate(AnswerAsync));
 
         try
         {
@@ -266,6 +228,51 @@ public sealed partial class HttpServer : IAsyncDisposable
         }
 
         return _port;
+    }
+
+    /// <summary>Answers a request whose route only receives texts, or that has no route.</summary>
+    private async Task<IResult> AnswerAsync(HttpContext context)
+    {
+        var request = context.Request;
+        var path = request.Path.Value ?? "/";
+        if (!_routes.TryGetValue(RouteKey(request.Method.ToUpperInvariant(), path), out var handler) && path is [_, .., '/'])
+        {
+            var shorter = path.TrimEnd('/');
+            if (_routes.TryGetValue(RouteKey(request.Method.ToUpperInvariant(), shorter), out handler))
+            {
+                // A filter compares the path that the program wrote.
+                path = shorter;
+            }
+        }
+
+        if (handler is null && _filters.Count == 0)
+        {
+            return NotFound();
+        }
+
+        if (handler is not null)
+        {
+            context.Items[RouteItem] = path;
+        }
+
+        string body;
+        try
+        {
+            body = await ReadBodyAsync(request, _maxBodyBytes, context.RequestAborted);
+        }
+        catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
+        {
+            return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: StatusCodes.Status413PayloadTooLarge);
+        }
+
+        if (_filters.Count > 0 && await FilterAsync(context, new VelaHttpRequest(request, body, path)) is { HasValue: true } filtered)
+        {
+            return Respond(context, filtered.Value);
+        }
+
+        return handler is null ? NotFound() : Results.Content(handler(body, FormatHeaders(request)) ?? string.Empty, "application/json", Encoding.UTF8);
+
+        static IResult NotFound() => Results.Content("{\"error\":\"not_found\"}", "application/json", statusCode: StatusCodes.Status404NotFound);
     }
 
     // Route patterns are provided by Vela at runtime. Binding HttpContext directly avoids

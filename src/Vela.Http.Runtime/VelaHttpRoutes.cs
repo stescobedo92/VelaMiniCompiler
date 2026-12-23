@@ -30,17 +30,29 @@ public sealed class VelaHttpRequest
         _route = _query = _headers = [];
     }
 
-    internal VelaHttpRequest(HttpRequest request, string body)
+    /// <param name="request">The request that arrived.</param>
+    /// <param name="body">Its body.</param>
+    /// <param name="path">The path that the program wrote, for a route without a pattern of its own.</param>
+    internal VelaHttpRequest(HttpRequest request, string body, string? path = null)
     {
         _user = request.HttpContext.User;
         _aborted = request.HttpContext.RequestAborted;
         Subject = _user.Identity?.Name ?? "";
         Method = request.Method;
-        var path = request.Path.Value ?? "/";
-        Path = request.HttpContext.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route } ? SpellAs(route, path) : path;
         Body = body;
-        _route = request.RouteValues.ToDictionary(static p => p.Key,
-            static p => Convert.ToString(p.Value, CultureInfo.InvariantCulture) ?? "", StringComparer.OrdinalIgnoreCase);
+        if (path is not null)
+        {
+            Path = path;
+            _route = [];
+        }
+        else
+        {
+            var received = request.Path.Value ?? "/";
+            Path = request.HttpContext.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route } ? SpellAs(route, received) : received;
+            _route = request.RouteValues.ToDictionary(static p => p.Key,
+                static p => Convert.ToString(p.Value, CultureInfo.InvariantCulture) ?? "", StringComparer.OrdinalIgnoreCase);
+        }
+
         _query = request.Query.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
         _headers = request.Headers.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
     }
@@ -149,6 +161,11 @@ public static class VelaHttpResults
             throw new VelaNetworkException(mistake, sourceLocation);
         }
 
+        if (ServerHeaders.Contains(name))
+        {
+            throw new VelaNetworkException($"The server writes the header '{name}'.", sourceLocation);
+        }
+
         return new VelaHttpDetailedResponse(response.StatusCode, response.Body, With(response.IsOwn ? response.Headers : "", name, value), "")
         {
             Location = name.Equals("Location", StringComparison.OrdinalIgnoreCase) ? value : response.Location
@@ -156,16 +173,11 @@ public static class VelaHttpResults
     }
 
     /// <summary>Explains why HTTP does not allow a header. The text can go to a log, so it does not repeat the value.</summary>
-    private static string? FindMistake(string? name, string? value)
+    internal static string? FindMistake(string? name, string? value)
     {
         if (string.IsNullOrEmpty(name) || name.AsSpan().ContainsAnyExcept(NameCharacters))
         {
             return "The name of a header can only have letters, digits and the symbols of HTTP.";
-        }
-
-        if (ServerHeaders.Contains(name))
-        {
-            return $"The server writes the header '{name}'.";
         }
 
         if (value is null || value.AsSpan().ContainsAnyExceptInRange(' ', '~'))
@@ -332,27 +344,12 @@ public sealed partial class HttpServer
                     return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: 413);
                 }
 
-                try
-                {
-                    var request = new VelaHttpRequest(context.Request, body);
-                    var filtered = await FilterAsync(context, request);
-                    return filtered.HasValue ? Respond(context, filtered.Value)
-                        : handler.Access is { Policies.Length: > 0 } access && !await AcceptsAsync(access, request)
-                            ? Results.Content("{\"error\":\"forbidden\"}", "application/json", statusCode: 403)
-                            : Respond(context, await handler.Invoke(request));
-                }
-                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (VelaCancellationException) when (context.RequestAborted.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception)
-                {
-                    return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: 500);
-                }
+                var request = new VelaHttpRequest(context.Request, body);
+                var filtered = await FilterAsync(context, request);
+                return filtered.HasValue ? Respond(context, filtered.Value)
+                    : handler.Access is { Policies.Length: > 0 } access && !await AcceptsAsync(access, request)
+                        ? Results.Content("{\"error\":\"forbidden\"}", "application/json", statusCode: 403)
+                        : Respond(context, await handler.Invoke(request));
             }));
             if (handler.Access is { Role: { } role })
             {
@@ -395,6 +392,14 @@ public sealed partial class HttpServer
         context.RequestAborted.ThrowIfCancellationRequested();
         return filtered;
     }
+
+    /// <summary>Adds the filters to an endpoint of the server itself, such as the documentation or a WebSocket.</summary>
+    private RequestDelegate Filtered(RequestDelegate next) => _filters.Count == 0 ? next : async context =>
+    {
+        // These endpoints do not read a body.
+        var filtered = await FilterAsync(context, new VelaHttpRequest(context.Request, ""));
+        await (filtered.HasValue ? Respond(context, filtered.Value).ExecuteAsync(context) : next(context));
+    };
 
     private static IResult Respond(HttpContext context, VelaHttpDetailedResponse result)
     {

@@ -88,8 +88,10 @@ public static class VelaFailure
             : text;
     }
 
-    private static string Describe(Exception failure)
+    /// <summary>Gets the reason of a failure and its place in the program, for a log or for standard error.</summary>
+    public static string Describe(Exception failure)
     {
+        ArgumentNullException.ThrowIfNull(failure);
         failure = Unwrap(failure);
         return failure switch
         {

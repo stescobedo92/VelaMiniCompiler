@@ -112,6 +112,40 @@ public sealed class RuntimeFailureTests
     }
 
     [Fact]
+    public async Task AMiddlewareProtectsTheRoutesThatOnlyReceiveTexts()
+    {
+        var result = await RunAsync("""
+            include vela.core.http as http;
+            fn main() -> Void {
+                let server = http.create_server("127.0.0.1", 0);
+                http.get(server, "/admin", fn() -> Text { return "secret"; });
+                http.get_with_headers(server, "/echo", fn(body: Text, headers: Text) -> Text { return headers; });
+                http.middleware(server, fn(request: HttpRequest) -> Option<HttpResponse> {
+                    if http.header(request, "X-Key") == "k" { return none<HttpResponse>(); }
+                    return some<HttpResponse>(http.response(401, "no"));
+                });
+                let port = http.start(server);
+                let url = $"http://127.0.0.1:{port}";
+                let headers = http.add_header(http.add_header("", "X-Key", "k"), "X-User", "ana");
+                for path in ["/admin", "/admin/", "/echo", "/other"] {
+                    print(http.request_send("GET", url + path, "", "", 9000, 0).status);
+                }
+                print(http.request_send("GET", url + "/admin/", "", headers, 9000, 0).body);
+                print(http.request_send("GET", url + "/echo", "", headers, 9000, 0).body);
+                http.stop(server);
+                try { http.add_header("", "X-User", "ana\nX-Admin: true"); }
+                catch VelaNetworkException error { print(error.message); }
+            }
+            """);
+
+        Assert.True(result.ExitCode == 0, result.Error);
+        var lines = result.Output.ReplaceLineEndings("\n").Split('\n');
+        Assert.Equal(["401", "401", "401", "401", "secret"], lines[..5]);
+        Assert.Contains("X-User: ana", lines);
+        Assert.Contains("The value of the header 'X-User' can only have visible ASCII characters and spaces. (failure.vela:19:11)", lines);
+    }
+
+    [Fact]
     public async Task AProgramCatchesEachFailureOfTheNetwork()
     {
         var result = await RunAsync("""
