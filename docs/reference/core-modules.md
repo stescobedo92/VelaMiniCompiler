@@ -52,7 +52,7 @@ http.contract<List<Text>>(server, "GET", "/orders", 200);
 http.describe_query<Date>(server, "GET", "/orders", "since", "Orders from this day.", false);
 ```
 
-`http.with_header(response, name, value)` adds a header to the [response of a route](../guides/rest#response-headers).
+`http.with_header(response, name, value)` adds a header to the [response of a route](../guides/rest#response-headers). `http.add_header(headers, name, value)` does the same for the headers of a [request](../guides/rest#client-safety-defaults).
 
 Swagger serves `/swagger`, `/swagger/index.html`, and `/swagger/v1/swagger.json`. See [OpenAPI and Swagger](/guides/swagger).
 

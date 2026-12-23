@@ -41,14 +41,42 @@ fn main() -> Int {
 | `start` / `run` / `stop` | Lifecycle |
 | `client_get` / `client_post` | Loopback helpers |
 | `request_send` / `request_get_detailed` / `request_post_detailed` | Full client returning status, body, headers, and final URL |
+| `add_header` | One more header for a request, checked |
 | `request_stream` / `stream_read` / `stream_close` | Chunked response reading with a per-read timeout |
 | `set_max_body` | Body size limit (oversized bodies answer 413) |
+| `middleware` / `middleware_async` | A function that sees each request before its route, and can answer it |
+| `use_logging` | One line of JSON for each request and each failure |
 | `route` / `response` / `created` / `with_header` | Handlers that choose the status and the headers of the answer |
 | `use_swagger` / `describe` | Offline Swagger UI at `/swagger` and OpenAPI 3.0.3 JSON at `/swagger/v1/swagger.json` |
 
 Importing this module sets `RequiresHttp` and references `Vela.Http.Runtime`.
-Handler failures answer a generic `{"error":"internal_error"}` instead of
-leaking exception messages.
+
+## Filters {#filters}
+
+`http.middleware` adds a function that runs before every answer of the server: typed routes, `get` / `post` / `put` / `delete`, controllers, GraphQL, Swagger, WebSockets and paths without a route. The filters run in order, and the first response ends the request.
+
+```vela
+http.middleware(server, fn(request: HttpRequest) -> Option<HttpResponse> {
+    if crypto.constant_time_equals(http.header(request, "X-Key"), key) {
+        return none<HttpResponse>();
+    }
+    return some<HttpResponse>(http.response(401, "{}"));
+});
+```
+
+- `request.path` has the spelling of the route in the program, whatever the client writes. For a path without a route it is the one that arrived.
+- `/health/live` and `/health/ready` answer without the filters, because the systems that check them send no credentials. They return a status and no data.
+- `http.use_jwt` checks its tokens before the filters.
+
+## Failures of a handler {#handler-failures}
+
+The client of a failed handler receives status 500 and `{"error":"internal_error"}`, because the reason can have private data. The server writes the reason and its line to standard error, or to the log after `http.use_logging`:
+
+```text
+error: GET /orders/{id}: The database is locked. (src/orders.vela:18:12)
+```
+
+The line names the route and not the path, which can have personal data. `VELA_BACKTRACE=1` adds the .NET stack trace. A request that arrives incomplete returns 400 and is not a failure of the program.
 
 ## Controllers {#controllers}
 
@@ -101,9 +129,23 @@ A busy port, a refused connection, a timeout and a wrong address raise `VelaNetw
 
 ## Client safety defaults
 
-Redirects are followed manually so credential headers (`Authorization`,
-cookies, API keys) are dropped when a redirect crosses origins or downgrades
-HTTPS to HTTP. Buffered responses are capped at 32 MiB; stream larger bodies
+When a redirect goes to another origin, or from HTTPS to HTTP, only headers that
+cannot be secret follow it: `Accept`, `Accept-Encoding`, `Accept-Language`,
+`Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`,
+`If-Modified-Since`, `If-None-Match`, `Range` and `User-Agent`. To send a key to
+the second server, pass `0` as the last argument of `request_send`, read
+`Location` and send a new request.
+
+The headers of a request are lines of text. Build them with `http.add_header`,
+which raises `VelaNetworkException` when a name or a value has a line break:
+
+```vela
+let headers = http.add_header("", "X-User", name);
+let all = http.add_header(headers, "Accept", "application/json");
+let answer = http.request_send("GET", url, "", all, 5000, 5);
+```
+
+Buffered responses are capped at 32 MiB; stream larger bodies
 with `request_stream`. The [REST example](/examples/rest-api) shows an
 authorized route built with `post_with_headers`.
 
@@ -112,7 +154,7 @@ Bearer metadata, reserved paths, and the generated API template that enables
 Swagger by default.
 
 ::: warning
-The server uses HTTP without encryption. Call `http.use_tls` or put TLS in front
+The server uses HTTP without encryption. Call `http.use_tls`, which accepts TLS 1.2 and 1.3, or put TLS in front
 of it before you publish it. Then [protect the routes](./protect-api) with roles,
 policies and tokens, and add [filters and limits](../examples/http-pipeline).
 :::

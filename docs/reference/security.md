@@ -37,12 +37,16 @@ findings SEC-01 through SEC-12.
 
 - **SQL:** prefer `execute_params`/`query_params`; values bind through the
   driver and never become SQL text.
-- **HTTP client:** redirects drop credential headers across origins and on
-  HTTPS-to-HTTP downgrades; buffered bodies cap at 32 MiB; streamed reads are
-  individually time-bounded.
-- **HTTP server:** handler errors return a generic `internal_error`, bodies
-  over the limit answer 413, and `*_with_headers` routes exist so handlers
-  can authenticate callers.
+- **HTTP client:** only headers that cannot be secret follow a redirect to
+  another origin or from HTTPS to HTTP; `http.add_header` rejects line breaks;
+  buffered bodies cap at 32 MiB; streamed reads are individually time-bounded.
+- **HTTP server:** [filters](/guides/rest#filters) run before every answer except
+  health checks; handler errors return a generic `internal_error` and the reason
+  goes to the log; bodies over the limit answer 413; TLS starts at 1.2, also in gRPC.
+- **Processes:** `system.exec` starts the program that `system.which` finds in
+  `PATH`, never one of the current folder, and uses no shell. Windows runs `.cmd`
+  and `.bat` files with `cmd.exe`, so their arguments cannot have quotation
+  marks, percent signs or line breaks.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
   requires a per-session token with a time-bounded handshake.
 

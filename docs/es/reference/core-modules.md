@@ -52,7 +52,7 @@ http.contract<List<Text>>(server, "GET", "/orders", 200);
 http.describe_query<Date>(server, "GET", "/orders", "since", "Orders from this day.", false);
 ```
 
-`http.with_header(response, name, value)` añade una cabecera a la [respuesta de una ruta](../guides/rest#response-headers).
+`http.with_header(response, name, value)` añade una cabecera a la [respuesta de una ruta](../guides/rest#response-headers). `http.add_header(headers, name, value)` hace lo mismo con las cabeceras de una [petición](../guides/rest#client-safety-defaults).
 
 Swagger sirve `/swagger`, `/swagger/index.html` y `/swagger/v1/swagger.json`. Consulta [OpenAPI y Swagger](/es/guides/swagger).
 
