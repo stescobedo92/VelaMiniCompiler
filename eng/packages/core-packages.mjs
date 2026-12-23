@@ -160,11 +160,15 @@ fn main() -> Void {
         print(point.value.y);
     }
 }`],
-  math: ["Checked arithmetic functions.", "math", "examples/files-and-processes#message", `
+  math: ["Rounding, roots, logarithms and trigonometry with checked results.", "math", "guides/text-and-numbers#rounding", `
 fn main() -> Void {
     print(math.clamp(12, 0, 10));
+    print(math.round(2.345m, 2));
     print(math.sqrt(2.0));
-}`, [["abs", "(T) -> T"], ["min", "(T, T) -> T"], ["max", "(T, T) -> T"], ["clamp", "(T, T, T) -> T"], ["sqrt", "(Double) -> Double"], ["pow", "(Double, Double) -> Double"]]],
+}`, [["abs", "(T) -> T"], ["min", "(T, T) -> T"], ["max", "(T, T) -> T"], ["clamp", "(T, T, T) -> T"], ["sqrt", "(Double) -> Double"], ["pow", "(Double, Double) -> Double"],
+    ["round", ["(T) -> T", "(T, Int) -> T"]], ["round_even", ["(T) -> T", "(T, Int) -> T"]], ["floor", "(T) -> T"], ["ceil", "(T) -> T"], ["truncate", "(T) -> T"],
+    ["sin", "(Double) -> Double"], ["cos", "(Double) -> Double"], ["tan", "(Double) -> Double"], ["asin", "(Double) -> Double"], ["acos", "(Double) -> Double"], ["atan", "(Double) -> Double"],
+    ["atan2", "(Double, Double) -> Double"], ["exp", "(Double) -> Double"], ["log", "(Double) -> Double"], ["log2", "(Double) -> Double"], ["log10", "(Double) -> Double"], ["pi", "() -> Double"]]],
   nuget: ["Call a static method of a .NET package.", "nuget, dotnet, interop", "examples/native-targets#managed", `
 // vela.toml needs the package under [nuget], and the first build writes a lock file.
 fn plural(word: Text) -> Text {
@@ -243,13 +247,13 @@ fn main() -> Void {
     tcp.send_text(connection, "ping");
     print(tcp.receive_text(connection, 1024));
 }`],
-  text: ["Search, cut and convert text.", "text, strings", "examples/files-and-processes#message", `
+  text: ["Search, cut, join and convert text.", "text, strings", "guides/text-and-numbers", `
 fn main() -> Void {
     print(text.trim("  Vela  "));
-    let number = text.try_parse_int("42");
-    if number.has_value {
-        print(number.value + 1);
-    }
+    print(text.try_parse_int("42").value_or(0) + 1);
+    let names = text.split("Eva,Ana", ",");
+    names.sort();
+    print(text.join(names, " and "));
 }`],
   time: ["The current time and measurements of elapsed time.", "time, clock", "examples/files-and-processes#message", `
 fn main() -> Void {
@@ -375,7 +379,7 @@ const all = functions();
 const files = new Map();
 for (const name of known.filter((item) => modules[item])) {
   const [summary, tags, page, example, fixed] = modules[name];
-  const operations = fixed ? new Map(fixed.map(([key, value]) => [key, [value]])) : all[name];
+  const operations = fixed ? new Map(fixed.map(([key, value]) => [key, [value].flat()])) : all[name];
   if (operations.size === 0) problems.push(`No functions found for vela.core.${name}.`);
   const code = (text) => "`" + text.replaceAll("|", "\\|") + "`";
   const typed = [...operations].flatMap(([key, list]) => list.filter(Boolean).map((value) => `| ${code(name + "." + key + value)} |`));

@@ -1,16 +1,16 @@
 # vela.core.text
 
-Search, cut and convert text.
+Search, cut, join and convert text.
 
 ```vela
 include vela.core.text as text;
 
 fn main() -> Void {
     print(text.trim("  Vela  "));
-    let number = text.try_parse_int("42");
-    if number.has_value {
-        print(number.value + 1);
-    }
+    print(text.try_parse_int("42").value_or(0) + 1);
+    let names = text.split("Eva,Ana", ",");
+    names.sort();
+    print(text.join(names, " and "));
 }
 ```
 
@@ -37,5 +37,24 @@ The compiler contains this module, so a program can use it **without installing 
 | `text.try_parse_bool(Text) -> Option<Bool>` |
 | `text.from_code_point(Int) -> Text` |
 | `text.slice(Text, Int, Int) -> Text` |
+| `text.code_at(Text, Int) -> Int` |
+| `text.index_of(Text, Text) -> Option<Int>` |
+| `text.last_index_of(Text, Text) -> Option<Int>` |
+| `text.split(Text, Text) -> List<Text>` |
+| `text.lines(Text) -> List<Text>` |
+| `text.join(List<Text>, Text) -> Text` |
+| `text.replace(Text, Text, Text) -> Text` |
+| `text.repeat(Text, Int) -> Text` |
+| `text.pad_left(Text, Int, Text) -> Text` |
+| `text.pad_left(Text, Int) -> Text` |
+| `text.pad_right(Text, Int, Text) -> Text` |
+| `text.pad_right(Text, Int) -> Text` |
+| `text.trim_start(Text) -> Text` |
+| `text.trim_end(Text) -> Text` |
+| `text.from_decimal(Decimal) -> Text` |
+| `text.try_parse_decimal(Text) -> Option<Decimal>` |
+| `text.format_decimal(Decimal, Int) -> Text` |
+| `text.format_double(Double, Int) -> Text` |
+| `text.builder() -> TextBuilder` |
 
-Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/files-and-processes.html#message).
+Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/guides/text-and-numbers.html).
