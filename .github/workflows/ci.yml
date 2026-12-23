@@ -233,6 +233,8 @@ jobs:
             'examples/shared-state.vela',
             'examples/db-sqlite.vela',
             'examples/runtime-failures.vela',
+            'examples/sales-report.vela',
+            'examples/word-count.vela',
             'examples/packages/vela-cli-app',
             'examples/packages/vela-logging-app',
             'examples/packages/vela-server-tool'

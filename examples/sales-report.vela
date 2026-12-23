@@ -1,0 +1,75 @@
+// Run with: vela run examples/sales-report.vela
+
+include vela.core.text as text;
+include vela.core.math as math;
+
+record Sale {
+    customer: Text;
+    units: Int;
+    price: Decimal;
+}
+
+fn read_sale(line: Text) -> Sale? {
+    let fields = text.split(line, ";");
+    if fields.count != 3 {
+        return none<Sale>();
+    }
+    let units = text.try_parse_int(text.trim(fields[1]));
+    let price = text.try_parse_decimal(fields[2]);
+    if !units.has_value || !price.has_value {
+        return none<Sale>();
+    }
+    return some<Sale>(Sale(text.trim(fields[0]), units.value, price.value));
+}
+
+fn amount_of(sale: Sale) -> Decimal {
+    return Decimal(sale.units) * sale.price;
+}
+
+fn customer_of(sale: Sale) -> Text {
+    return sale.customer;
+}
+
+fn print_row(name: Text, value: Text) -> Void {
+    print(text.pad_right(name, 10, ".") + text.pad_left(value, 10, "."));
+}
+
+fn main() -> Void {
+    let data = "Eva; 2; 10.25\nana;1;4.995\nLeo;three;1\nEva;1;0.10\n";
+    let sales = List<Sale>();
+    for line in text.lines(data) {
+        let sale = read_sale(line);
+        if sale.has_value {
+            sales.append(sale.value);
+        } else {
+            print($"Skipped: {line}");
+        }
+    }
+
+    // The second sort keeps the order of the first one between sales with the same units.
+    sales.sort_by(customer_of);
+    sales.sort_with(fn(left: Sale, right: Sale) -> Int {
+        return right.units - left.units;
+    });
+    for sale in sales {
+        print_row(sale.customer, text.format_decimal(amount_of(sale), 2));
+    }
+
+    let total = sales.map(amount_of).sum();
+    print_row("Total", text.format_decimal(total, 2));
+    print_row("Tax", text.format_decimal(math.round(total * 0.16m, 2), 2));
+    print_row("Average", text.format_decimal(total / Decimal(sales.count), 2));
+    print($"Customers: {text.join(customers(sales), ", ")}");
+}
+
+fn customers(sales: List<Sale>) -> List<Text> {
+    let names = HashSet<Text>();
+    let result = List<Text>();
+    for sale in sales {
+        if names.add(sale.customer) {
+            result.append(sale.customer);
+        }
+    }
+    result.sort();
+    return result;
+}

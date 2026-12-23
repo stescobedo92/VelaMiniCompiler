@@ -1,0 +1,51 @@
+// Run with: vela run examples/word-count.vela
+
+include vela.core.text as text;
+
+fn is_letter(code: Int) -> Bool {
+    return code >= 97 && code <= 122;
+}
+
+fn words_of(value: Text) -> List<Text> {
+    let words = List<Text>();
+    let word = text.builder();
+    let lower = text.to_lower_invariant(value);
+    for index in 0..text.length(lower) {
+        let code = text.code_at(lower, index);
+        if is_letter(code) {
+            word.append_char(code);
+        } else if word.length > 0 {
+            words.append(word.to_text());
+            word.clear();
+        }
+    }
+    if word.length > 0 {
+        words.append(word.to_text());
+    }
+    return words;
+}
+
+fn main() -> Void {
+    let counts = HashMap<Text, Int>();
+    for word in words_of("The cat saw the dog. The dog ran, and the cat slept!") {
+        counts.set(word, counts.get_or(word, 0) + 1);
+    }
+
+    let words = counts.keys();
+    words.sort();
+    words.sort_by(fn(word: Text) -> Int { return -counts[word]; });
+
+    let report = text.builder();
+    for word in words.slice(0, 3) {
+        report.append(text.pad_right(word, 6));
+        report.append(text.repeat("#", counts[word]));
+        report.append_line("");
+    }
+    report.append("Different words: ");
+    report.append_int(words.count);
+    print(report.to_text());
+
+    let long_words = words.filter(fn(word: Text) -> Bool { return text.length(word) > 3; });
+    print($"Longer than three letters: {text.join(long_words, ", ")}");
+    print($"Position of 'dog': {words.index_of("dog").value_or(-1)}");
+}
