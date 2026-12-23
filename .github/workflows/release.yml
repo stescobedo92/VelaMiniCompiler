@@ -372,6 +372,73 @@ jobs:
           if-no-files-found: error
           path: ${{ env.DIST }}/*
 
+  # The programs restore packages of other authors, so this job has no environment, no secrets and no write permission.
+  verify:
+    name: Check ${{ matrix.artifact }}
+    needs:
+      - windows
+      - macos
+      - linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            artifact: release-windows-x64
+          - runner: macos-15-intel
+            artifact: release-macos-x64
+          - runner: macos-15
+            artifact: release-macos-arm64
+          - runner: ubuntu-24.04
+            artifact: release-linux-x64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+
+      - name: Download the distribution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ matrix.artifact }}
+          path: .release/dist
+
+      - name: Build and run programs with the archive and the installer
+        shell: pwsh
+        run: |
+          function Find-One([string]$Filter) {
+            $found = @(Get-ChildItem .release/dist -File -Filter $Filter)
+            if ($found.Count -ne 1) { throw "Expected one $Filter and found $($found.Count)." }
+            return $found[0].FullName
+          }
+          New-Item -ItemType Directory .release/portable | Out-Null
+          $installed = Join-Path $PWD '.release/installed'
+          if ($IsWindows) {
+            Expand-Archive (Find-One '*.zip') .release/portable
+            $process = Start-Process msiexec.exe -ArgumentList '/a', (Find-One '*.msi'), '/qn', "TARGETDIR=$installed" -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "MSI administrative extraction failed with exit code $($process.ExitCode)." }
+          } else {
+            tar -xzf (Find-One '*.tar.gz') -C .release/portable
+            if ($LASTEXITCODE -ne 0) { throw 'The archive could not be extracted.' }
+            if ($IsMacOS) { pkgutil --expand-full (Find-One '*.pkg') $installed }
+            else { dpkg-deb --extract (Find-One '*.deb') $installed }
+            if ($LASTEXITCODE -ne 0) { throw 'The installer could not be extracted.' }
+          }
+          foreach ($folder in '.release/portable', $installed) {
+            $pin = Get-ChildItem $folder -Recurse -File -Filter global.json | Select-Object -First 1
+            if (-not $pin) { throw "No compiler was found in $folder." }
+            ./eng/release/verify-install.ps1 -InstallDirectory $pin.DirectoryName
+          }
+
   publish:
     name: Publish GitHub Release
     needs:
@@ -380,6 +447,7 @@ jobs:
       - windows
       - macos
       - linux
+      - verify
     if: needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     environment: release

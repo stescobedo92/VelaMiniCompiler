@@ -57,6 +57,7 @@
       <ComponentGroupRef Id="Vela_postgres_Components" />
       <ComponentGroupRef Id="Vela_duckdb_Components" />
       <ComponentGroupRef Id="Vela_yaml_Components" />
+      <ComponentGroupRef Id="Vela_app_Components" />
       <ComponentGroupRef Id="VelaRuntimeComponents" />
     </Feature>
   </Product>
