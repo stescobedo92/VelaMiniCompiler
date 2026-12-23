@@ -19,6 +19,18 @@ On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, wh
 
 The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
 
+### Package registry {#package-registry}
+
+- `vela-registry` is now a complete gallery server, with accounts, two-factor authentication, API keys with scopes and expiry, owners, reserved prefixes, search, downloads, and unlisted and deprecated versions. It signs the TUF targets in the same transaction that publishes and renews them before they expire. The root key stays offline.
+- `vela-registry export-static` writes a signed read-only feed for static hosts. There is also a container image without privileges and with a read-only file system.
+- `vela package trust` pins a registry by the fingerprint of its root, `vela package source` sets your default registry, and `vela package restore` restores a whole project at the versions in `vela.lock`.
+- `add` and `restore` include the dependencies of packages, select one version of each and explain conflicts. When `add` or `update` fail, `vela.toml` does not change.
+- `pack` includes the readme, the icon and the gallery data, and checks the archive with the rules of the registry.
+
+When you upgrade, note that there is no default registry any more. Use `--source`, `VELA_REGISTRY_SOURCE` or `vela package source`. The server has a new configuration and new routes, and `vela-registry import` publishes existing archives. Published names are lower case. Needing two incompatible versions of a package is now an error.
+
+Read [Publish and consume packages](/guides/publish-packages) and [Run your own registry](/guides/run-registry).
+
 ## 0.7.0
 
 Use `vela new app` for desktop, WebAssembly and Android applications. The experimental `kernel` and `realtime` templates create Multiboot guests and bounded controllers. Review [target requirements and limits](../overview/platforms).

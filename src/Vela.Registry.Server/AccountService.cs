@@ -1,0 +1,374 @@
+using System.Net.Mail;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
+
+namespace Vela.Registry.Server;
+
+/// <summary>Accounts, passwords, two-factor authentication and API keys.</summary>
+internal sealed class AccountService(
+    RegistryDatabase database, RegistrySettings settings, IDataProtectionProvider protection, FailureThrottle throttle, TimeProvider clock)
+{
+    public const int MinPasswordLength = 10;
+    private const int MaxPasswordLength = 256;
+    private const int MaxApiKeys = 50;
+    private const int RecoveryCodeCount = 10;
+
+    private static readonly string[] ReservedHandles = ["admin", "administrator", "api", "registry", "root", "security", "support", "system", "vela"];
+    private static readonly object HasherUser = new();
+
+    // PBKDF2-HMAC-SHA-512 with the work factor OWASP recommends; older hashes are upgraded at the next sign-in.
+    private static readonly PasswordHasher<object> Hasher =
+        new(Options.Create(new PasswordHasherOptions { IterationCount = 210_000 }));
+
+    // Checked for unknown accounts, so that the answer takes as long as for a wrong password.
+    private static readonly Lazy<string> AbsentPasswordHash = new(static () => Hasher.HashPassword(HasherUser, Secrets.CreateToken()));
+
+    private readonly IDataProtector _totpProtector = protection.CreateProtector("Vela.Registry.Totp.v1");
+
+    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep);
+
+    public async Task<long> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
+    {
+        if (!settings.RegistrationOpen)
+        {
+            throw RegistryProblem.Forbidden("registration_closed", "This registry does not accept new accounts.");
+        }
+
+        return await CreateAsync(request.Handle, request.Email, request.Password, isAdmin: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<long> CreateAsync(string? handleText, string? emailText, string? password, bool isAdmin, CancellationToken cancellationToken)
+    {
+        var handle = (handleText ?? string.Empty).Trim().ToLowerInvariant();
+        if (!IsHandle(handle) || (!isAdmin && ReservedHandles.Contains(handle, StringComparer.Ordinal)))
+        {
+            throw RegistryProblem.Invalid(
+                "A handle has 2 to 39 lower-case letters, digits or single hyphens, starts with a letter and does not end with a hyphen.", "handle", "invalid_handle");
+        }
+
+        var email = (emailText ?? string.Empty).Trim().ToLowerInvariant();
+        if (email.Length > 254 || !MailAddress.TryCreate(email, out var address) || address.Address != email || !address.Host.Contains('.', StringComparison.Ordinal))
+        {
+            throw RegistryProblem.Invalid("The email address is not valid.", "email", "invalid_email");
+        }
+
+        EnsurePassword(password, "password", handle, email);
+        var hash = Hasher.HashPassword(HasherUser, password!);
+        return await database.WriteAsync(session =>
+        {
+            if (session.Exists("SELECT 1 FROM users WHERE handle = $handle", ("$handle", handle)))
+            {
+                throw RegistryProblem.Conflict("handle_taken", "That handle is already in use.", "handle");
+            }
+
+            if (session.Exists("SELECT 1 FROM users WHERE email = $email", ("$email", email)))
+            {
+                throw RegistryProblem.Conflict("account_unavailable", "The account could not be created with these details.");
+            }
+
+            return session.Insert(
+                "INSERT INTO users(handle, email, password_hash, is_admin, created_at) VALUES($handle, $email, $hash, $admin, $now)",
+                ("$handle", handle), ("$email", email), ("$hash", hash), ("$admin", isAdmin), ("$now", clock.GetUtcNow()));
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks a sign-in and returns the user. Unknown accounts and wrong passwords are indistinguishable.</summary>
+    public async Task<long> SignInAsync(LoginRequest request, CancellationToken cancellationToken)
+    {
+        var login = (request.Login ?? string.Empty).Trim().ToLowerInvariant();
+        var account = login.Length is 0 or > 254 ? null : Find("handle = $value OR email = $value", login);
+        var throttleKey = account is null ? "?" + (login.Length > 254 ? login[..254] : login) : ThrottleKey(account.Id);
+        throttle.EnsureAllowed(throttleKey);
+        await VerifyPasswordAsync(account, request.Password, throttleKey, "invalid_credentials", null, cancellationToken).ConfigureAwait(false);
+        if (account!.TotpEnabled)
+        {
+            if (string.IsNullOrWhiteSpace(request.Code))
+            {
+                throw new RegistryProblem(StatusCodes.Status401Unauthorized, "two_factor_required", "Enter the code of your authenticator app.", "code");
+            }
+
+            await VerifyCodeAsync(account, request.Code, StatusCodes.Status401Unauthorized, cancellationToken).ConfigureAwait(false);
+        }
+
+        throttle.Succeed(throttleKey);
+        return account.Id;
+    }
+
+    public MeResponse Me(long userId) => database.Read(session => session.First(
+        "SELECT handle, display_name, email, bio, website, is_admin, totp_enabled FROM users WHERE id = $id",
+        static row => new MeResponse(row.GetString(0), row.Text(1), row.GetString(2), row.Text(3), row.Text(4), row.GetBoolean(5), row.GetBoolean(6)),
+        ("$id", userId))) ?? throw RegistryProblem.Unauthenticated();
+
+    public async Task UpdateProfileAsync(long userId, ProfileRequest request, CancellationToken cancellationToken)
+    {
+        var website = Trim(request.Website, 300, "website");
+        if (website is not null && (!Uri.TryCreate(website, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
+        {
+            throw RegistryProblem.Invalid("The website must be an http or https address.", "website");
+        }
+
+        var displayName = Trim(request.DisplayName, 100, "displayName");
+        var bio = Trim(request.Bio, 1000, "bio");
+        await database.WriteAsync(
+            session => session.Execute(
+                "UPDATE users SET display_name = $name, bio = $bio, website = $website WHERE id = $id",
+                ("$name", displayName), ("$bio", bio), ("$website", website), ("$id", userId)),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Changes the password and ends every other session of the account.</summary>
+    public async Task ChangePasswordAsync(Caller caller, PasswordRequest request, CancellationToken cancellationToken)
+    {
+        var account = Find("id = $value", caller.UserId)!;
+        await VerifyPasswordAsync(account, request.CurrentPassword, ThrottleKey(account.Id), "invalid_credentials", "currentPassword", cancellationToken)
+            .ConfigureAwait(false);
+        EnsurePassword(request.NewPassword, "newPassword", account.Handle, Me(account.Id).Email);
+        var hash = Hasher.HashPassword(HasherUser, request.NewPassword!);
+        await database.WriteAsync(session =>
+        {
+            session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
+            session.Execute("DELETE FROM sessions WHERE user_id = $id AND hash <> $current", ("$id", account.Id), ("$current", caller.Session));
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Sets a password without the current one; for the administration command.</summary>
+    public async Task ResetPasswordAsync(string handle, string? password, bool disableTwoFactor, CancellationToken cancellationToken)
+    {
+        var account = Find("handle = $value", handle.Trim().ToLowerInvariant())
+            ?? throw RegistryProblem.NotFound($"There is no account '{handle}'.");
+        EnsurePassword(password, "password", account.Handle, Me(account.Id).Email);
+        var hash = Hasher.HashPassword(HasherUser, password!);
+        await database.WriteAsync(session =>
+        {
+            session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
+            session.Execute("DELETE FROM sessions WHERE user_id = $id", ("$id", account.Id));
+            if (disableTwoFactor)
+            {
+                RemoveTwoFactor(session, account.Id);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Creates a new secret. Two-factor authentication starts only once a code proves that the app has it.</summary>
+    public async Task<TwoFactorSetup> SetupTwoFactorAsync(Caller caller, CancellationToken cancellationToken)
+    {
+        var secret = RandomNumberGenerator.GetBytes(OneTimeCodes.SecretBytes);
+        var stored = Convert.ToBase64String(_totpProtector.Protect(secret));
+        await database.WriteAsync(session =>
+        {
+            if (session.Execute(
+                "UPDATE users SET totp_secret = $secret, totp_last_step = 0 WHERE id = $id AND totp_enabled = 0", ("$secret", stored), ("$id", caller.UserId)) == 0)
+            {
+                throw RegistryProblem.Conflict("conflict", "Two-factor authentication is already enabled.");
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        var text = OneTimeCodes.EncodeBase32(secret);
+        var issuer = Uri.EscapeDataString(settings.Name);
+        return new TwoFactorSetup(
+            text, $"otpauth://totp/{issuer}:{Uri.EscapeDataString(caller.Handle)}?secret={text}&issuer={issuer}&algorithm=SHA1&digits=6&period=30");
+    }
+
+    public async Task<RecoveryCodes> EnableTwoFactorAsync(Caller caller, CodeRequest request, CancellationToken cancellationToken)
+    {
+        var account = Find("id = $value", caller.UserId)!;
+        if (account.TotpEnabled || account.TotpSecret is null)
+        {
+            throw RegistryProblem.Conflict("conflict", account.TotpEnabled ? "Two-factor authentication is already enabled." : "Start the setup first.");
+        }
+
+        await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
+        var codes = new string[RecoveryCodeCount];
+        for (var index = 0; index < codes.Length; index++)
+        {
+            codes[index] = OneTimeCodes.CreateRecoveryCode();
+        }
+
+        await database.WriteAsync(session =>
+        {
+            session.Execute("UPDATE users SET totp_enabled = 1 WHERE id = $id", ("$id", account.Id));
+            session.Execute("DELETE FROM recovery_codes WHERE user_id = $id", ("$id", account.Id));
+            foreach (var code in codes)
+            {
+                session.Execute(
+                    "INSERT INTO recovery_codes(user_id, hash) VALUES($id, $hash)",
+                    ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code))));
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        return new RecoveryCodes(codes);
+    }
+
+    public async Task DisableTwoFactorAsync(Caller caller, DisableTwoFactorRequest request, CancellationToken cancellationToken)
+    {
+        var account = Find("id = $value", caller.UserId)!;
+        await VerifyPasswordAsync(account, request.Password, ThrottleKey(account.Id), "invalid_credentials", "password", cancellationToken).ConfigureAwait(false);
+        if (account.TotpEnabled)
+        {
+            await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
+        }
+
+        await database.WriteAsync(session => RemoveTwoFactor(session, account.Id), cancellationToken).ConfigureAwait(false);
+    }
+
+    public IReadOnlyList<ApiKeyResponse> ApiKeys(long userId) => database.Read(session => session.All(
+        "SELECT id, name, scopes, pattern, created_at, expires_at, last_used_at FROM api_keys WHERE user_id = $id ORDER BY created_at DESC, id",
+        static row => new ApiKeyResponse(row.GetString(0), row.GetString(1), row.Items(2), row.GetString(3), row.Time(4), row.Time(5), row.OptionalTime(6)),
+        ("$id", userId)));
+
+    public async Task<CreatedApiKey> CreateApiKeyAsync(long userId, ApiKeyRequest request, CancellationToken cancellationToken)
+    {
+        var name = Trim(request.Name, 100, "name") ?? throw RegistryProblem.Invalid("Give the key a name.", "name");
+        var scopes = ApiKeyGrant.AllScopes.Where(scope => request.Scopes?.Contains(scope, StringComparer.Ordinal) == true).ToArray();
+        if (scopes.Length == 0 || request.Scopes!.Any(static scope => !ApiKeyGrant.AllScopes.Contains(scope, StringComparer.Ordinal)))
+        {
+            throw RegistryProblem.Invalid("Choose at least one of: " + string.Join(", ", ApiKeyGrant.AllScopes) + ".", "scopes");
+        }
+
+        var pattern = Trim(request.Pattern, 128, "pattern")?.ToLowerInvariant();
+        if (pattern is null || !pattern.All(static character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_' or '*'))
+        {
+            throw RegistryProblem.Invalid("The pattern is a package id that may contain '*', for example 'acme.*'.", "pattern");
+        }
+
+        if (request.ExpiresInDays is not (>= 1 and <= 365))
+        {
+            throw RegistryProblem.Invalid("A key is valid for 1 to 365 days.", "expiresInDays");
+        }
+
+        var secret = Secrets.ApiKeyPrefix + Secrets.CreateToken();
+        var now = clock.GetUtcNow();
+        var created = new CreatedApiKey(
+            Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)), name, scopes, pattern, now, now.AddDays(request.ExpiresInDays.Value), null, secret);
+        await database.WriteAsync(session =>
+        {
+            if (session.Number("SELECT count(*) FROM api_keys WHERE user_id = $id", ("$id", userId)) >= MaxApiKeys)
+            {
+                throw RegistryProblem.Conflict("conflict", $"An account can have {MaxApiKeys} API keys. Delete one you no longer use.");
+            }
+
+            session.Execute(
+                """
+                INSERT INTO api_keys(id, user_id, name, hash, scopes, pattern, created_at, expires_at)
+                VALUES($id, $user, $name, $hash, $scopes, $pattern, $now, $expires)
+                """,
+                ("$id", created.Id), ("$user", userId), ("$name", name), ("$hash", Secrets.Hash(secret)), ("$scopes", RegistryRows.Join(scopes)),
+                ("$pattern", pattern), ("$now", now), ("$expires", created.ExpiresAt));
+        }, cancellationToken).ConfigureAwait(false);
+        return created;
+    }
+
+    public Task DeleteApiKeyAsync(long userId, string id, CancellationToken cancellationToken) => database.WriteAsync(session =>
+    {
+        if (session.Execute("DELETE FROM api_keys WHERE id = $id AND user_id = $user", ("$id", id), ("$user", userId)) == 0)
+        {
+            throw RegistryProblem.NotFound("There is no such API key.");
+        }
+    }, cancellationToken);
+
+    public OwnerProfile Owner(string handle) => database.Read(session => session.First(
+        """
+        SELECT u.handle, u.display_name, u.bio, u.website, u.created_at,
+            (SELECT count(*) FROM owners o JOIN packages p ON p.id = o.package_id WHERE o.user_id = u.id AND p.latest_id IS NOT NULL),
+            (SELECT coalesce(sum(p.downloads), 0) FROM owners o JOIN packages p ON p.id = o.package_id WHERE o.user_id = u.id)
+        FROM users u WHERE u.handle = $handle
+        """,
+        static row => new OwnerProfile(row.GetString(0), row.Text(1), row.Text(2), row.Text(3), row.Time(4), row.GetInt64(5), row.GetInt64(6)),
+        ("$handle", handle.ToLowerInvariant()))) ?? throw RegistryProblem.NotFound($"There is no owner '{handle}'.");
+
+    internal static string? Trim(string? text, int maxLength, string field)
+    {
+        text = text?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        return text.Length <= maxLength && !text.Any(static character => char.IsControl(character) && character is not ('\n' or '\r' or '\t'))
+            ? text
+            : throw RegistryProblem.Invalid($"Use at most {maxLength} characters, without control characters.", field);
+    }
+
+    private static bool IsHandle(string handle) =>
+        handle.Length is >= 2 and <= 39 && char.IsAsciiLetterLower(handle[0]) && handle[^1] != '-'
+        && handle.All(static character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character == '-')
+        && !handle.Contains("--", StringComparison.Ordinal);
+
+    private static void EnsurePassword(string? password, string field, string handle, string email)
+    {
+        if (password is not { Length: >= MinPasswordLength and <= MaxPasswordLength }
+            || password.Distinct().Count() < 5
+            || password.Equals(email, StringComparison.OrdinalIgnoreCase)
+            || password.Equals(handle, StringComparison.OrdinalIgnoreCase))
+        {
+            throw RegistryProblem.Invalid(
+                $"Use a password of {MinPasswordLength} to {MaxPasswordLength} characters that is not your handle or email and is not one repeated character.",
+                field, "weak_password");
+        }
+    }
+
+    private static string ThrottleKey(long userId) => userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static void RemoveTwoFactor(RegistrySession session, long userId)
+    {
+        session.Execute("UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_last_step = 0 WHERE id = $id", ("$id", userId));
+        session.Execute("DELETE FROM recovery_codes WHERE user_id = $id", ("$id", userId));
+    }
+
+    // The condition is one of three constants in this class.
+    private Account? Find(string condition, object value) => database.Read(session => session.First(
+        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step FROM users WHERE " + condition,
+        static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5)),
+        ("$value", value)));
+
+    private async Task VerifyPasswordAsync(
+        Account? account, string? password, string throttleKey, string code, string? field, CancellationToken cancellationToken)
+    {
+        throttle.EnsureAllowed(throttleKey);
+        // The length limit bounds the work an attacker can request with one very long password.
+        var candidate = password is { Length: > 0 and <= MaxPasswordLength } ? password : "?";
+        var result = Hasher.VerifyHashedPassword(HasherUser, account?.PasswordHash ?? AbsentPasswordHash.Value, candidate);
+        if (account is null || result == PasswordVerificationResult.Failed)
+        {
+            throttle.Fail(throttleKey);
+            throw new RegistryProblem(
+                field is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, code,
+                field is null ? "The account or the password is not correct." : "The password is not correct.", field);
+        }
+
+        if (result == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            var upgraded = Hasher.HashPassword(HasherUser, candidate);
+            await database.WriteAsync(
+                session => session.Execute(
+                    "UPDATE users SET password_hash = $hash WHERE id = $id AND password_hash = $old",
+                    ("$hash", upgraded), ("$id", account.Id), ("$old", account.PasswordHash)),
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Accepts a current authenticator code or consumes one recovery code.</summary>
+    private async Task VerifyCodeAsync(Account account, string? code, int failureStatus, CancellationToken cancellationToken)
+    {
+        var key = ThrottleKey(account.Id);
+        throttle.EnsureAllowed(key);
+        code ??= string.Empty;
+        var step = account.TotpSecret is null
+            ? 0
+            : OneTimeCodes.Verify(_totpProtector.Unprotect(Convert.FromBase64String(account.TotpSecret)), code, account.LastStep, clock.GetUtcNow());
+
+        // Both updates are conditional, so of two simultaneous requests with the same code only one succeeds.
+        var accepted = await database.WriteAsync(
+            session => step > 0
+                ? session.Execute("UPDATE users SET totp_last_step = $step WHERE id = $id AND totp_last_step < $step", ("$step", step), ("$id", account.Id)) == 1
+                : account.TotpEnabled && code.Length <= 32 && session.Execute(
+                    "DELETE FROM recovery_codes WHERE user_id = $id AND hash = $hash",
+                    ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code)))) == 1,
+            cancellationToken).ConfigureAwait(false);
+        if (!accepted)
+        {
+            throttle.Fail(key);
+            throw new RegistryProblem(failureStatus, "invalid_code", "The code is not correct or was already used.", "code");
+        }
+    }
+}

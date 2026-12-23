@@ -1,0 +1,12 @@
+@test
+fn prices_always_have_two_decimals() -> Void {
+    assert receipt_price(1250) == "12.50";
+    assert receipt_price(1205) == "12.05";
+    assert receipt_price(5) == "0.05";
+}
+
+@test
+fn lines_have_the_requested_width() -> Void {
+    assert receipt_line("Coffee", 250, 20) == "Coffee .........2.50";
+    assert receipt_line("Coffee", 250, 4) == "Coffee 2.50";
+}

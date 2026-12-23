@@ -124,6 +124,7 @@ internal static class TufTestSigner
                 static pair => pair.Key,
                 static pair => (object?)new Dictionary<string, object?>
                 {
+                    ["custom"] = new Dictionary<string, object?> { ["unlisted"] = pair.Value.IsUnlisted },
                     ["length"] = pair.Value.Length,
                     ["hashes"] = new Dictionary<string, object?> { ["sha256"] = pair.Value.Hashes.Sha256 }
                 })

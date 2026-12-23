@@ -1,0 +1,339 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace Vela.Registry.Server.Tests;
+
+public sealed class AccountTests
+{
+    // RFC 6238, appendix B, reduced to six digits.
+    [Theory]
+    [InlineData(59, "287082")]
+    [InlineData(1111111109, "081804")]
+    [InlineData(1111111111, "050471")]
+    [InlineData(1234567890, "005924")]
+    [InlineData(2000000000, "279037")]
+    [InlineData(20000000000, "353130")]
+    public void OneTimeCodesMatchTheSpecification(long time, string expected) =>
+        Assert.Equal(expected, OneTimeCodes.Compute(Encoding.ASCII.GetBytes("12345678901234567890"), time / 30));
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("f", "MY")]
+    [InlineData("foobar", "MZXW6YTBOI")]
+    public void Base32MatchesTheSpecification(string text, string expected) => Assert.Equal(expected, OneTimeCodes.EncodeBase32(Encoding.ASCII.GetBytes(text)));
+
+    [Fact]
+    public async Task RegistrationSignsInAndSessionsEnd()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        var cookie = ana.Cookies.GetCookies(registry.Address)["vela-session"]!;
+        Assert.True(cookie.HttpOnly);
+        var me = await ana.GetJsonAsync("api/v1/auth/me");
+        Assert.Equal("ana", me.GetProperty("handle").GetString());
+        Assert.False(me.GetProperty("isAdmin").GetBoolean());
+
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/auth/logout"));
+        using var stolen = registry.OpenBrowser();
+        stolen.Cookies.Add(registry.Address, new Cookie("vela-session", cookie.Value));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await stolen.GetAsync("api/v1/auth/me"));
+    }
+
+    [Fact]
+    public async Task SessionsSlideWhileUsedAndExpireWhenIdle()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        for (var week = 0; week < 3; week++)
+        {
+            registry.Clock.Advance(TimeSpan.FromDays(10));
+            await ana.GetJsonAsync("api/v1/auth/me");
+        }
+
+        registry.Clock.Advance(TimeSpan.FromDays(15));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await ana.GetAsync("api/v1/auth/me"));
+    }
+
+    [Theory]
+    [InlineData("a", "ana@example.test", "correct-horse", "invalid_handle")]
+    [InlineData("1ana", "ana@example.test", "correct-horse", "invalid_handle")]
+    [InlineData("ana--b", "ana@example.test", "correct-horse", "invalid_handle")]
+    [InlineData("admin", "ana@example.test", "correct-horse", "invalid_handle")]
+    [InlineData("ana", "not-an-address", "correct-horse", "invalid_email")]
+    [InlineData("ana", "Ana <ana@example.test>", "correct-horse", "invalid_email")]
+    [InlineData("ana", "ana@example.test", "short", "weak_password")]
+    [InlineData("ana", "ana@example.test", "aaaaaaaaaaaaaaa", "weak_password")]
+    [InlineData("ana", "ana@example.test", "ana@example.test", "weak_password")]
+    public async Task RegistrationValidatesItsFields(string handle, string email, string password, string code)
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var browser = registry.OpenBrowser();
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, code, await browser.PostAsync("api/v1/auth/register", new { handle, email, password }));
+    }
+
+    [Fact]
+    public async Task RegistrationCanBeClosedAndReportsConflictsNeutrally()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var other = registry.OpenBrowser();
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "handle_taken",
+            await other.PostAsync("api/v1/auth/register", new { handle = "ANA", email = "x@example.test", password = RegistryFixture.Password }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "account_unavailable",
+            await other.PostAsync("api/v1/auth/register", new { handle = "bea", email = "ANA@example.test", password = RegistryFixture.Password }));
+
+        await registry.RestartAsync(("Registration", null));
+        Assert.Equal("closed", (await registry.GetJsonAsync("api/v1/site")).GetProperty("registration").GetString());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "registration_closed",
+            await other.PostAsync("api/v1/auth/register", new { handle = "bea", email = "bea@example.test", password = RegistryFixture.Password }));
+    }
+
+    [Fact]
+    public async Task SignInDoesNotRevealWhichAccountsExist()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var browser = registry.OpenBrowser();
+        var details = new List<string>();
+        foreach (var login in new[] { "ana", "ana@example.test", "nobody", "nobody@example.test" })
+        {
+            using var response = await browser.PostAsync("api/v1/auth/login", new { login, password = "wrong-password" });
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+            details.Add(problem.GetProperty("code").GetString() + problem.GetProperty("detail").GetString());
+        }
+
+        Assert.Single(details.Distinct());
+        await Browser.SucceedAsync(browser.PostAsync("api/v1/auth/login", new { login = "ANA@example.test", password = RegistryFixture.Password }));
+    }
+
+    [Fact]
+    public async Task RepeatedFailuresBlockAnAccountForAWhile()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        using var browser = registry.OpenBrowser();
+        foreach (var login in new[] { "ana", "nobody" })
+        {
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_credentials",
+                    await browser.PostAsync("api/v1/auth/login", new { login, password = "wrong-password" }));
+            }
+
+            using var blocked = await browser.PostAsync("api/v1/auth/login", new { login, password = RegistryFixture.Password });
+            Assert.NotNull(blocked.Headers.RetryAfter);
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", blocked);
+        }
+
+        await Browser.SucceedAsync(browser.PostAsync("api/v1/auth/login", new { login = "bea", password = RegistryFixture.Password }));
+        registry.Clock.Advance(TimeSpan.FromMinutes(16));
+        await Browser.SucceedAsync(browser.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+    }
+
+    [Theory]
+    [InlineData(null, "1")]
+    [InlineData("https://attacker.test", "1")]
+    [InlineData("null", "1")]
+    [InlineData("same", null)]
+    [InlineData("same", "0")]
+    public async Task CrossSiteWritesAreRejected(string? origin, string? header)
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        ana.Origin = origin == "same" ? ana.Origin : origin;
+        ana.RequestHeader = header;
+        (HttpMethod Method, string Path)[] writes =
+        [
+            (HttpMethod.Post, "api/v1/auth/login"), (HttpMethod.Post, "api/v1/auth/register"), (HttpMethod.Post, "api/v1/auth/logout"),
+            (HttpMethod.Put, "api/v1/account/profile"), (HttpMethod.Put, "api/v1/account/password"), (HttpMethod.Post, "api/v1/account/api-keys"),
+            (HttpMethod.Post, "api/v1/account/two-factor/setup"), (HttpMethod.Post, "api/v1/account/two-factor/disable"),
+            (HttpMethod.Delete, "api/v1/account/api-keys/x"), (HttpMethod.Post, "api/v1/account/invitations/x/accept"),
+            (HttpMethod.Put, "api/v1/packages/x/1.0.0/listing"), (HttpMethod.Put, "api/v1/packages/x/1.0.0/deprecation"),
+            (HttpMethod.Post, "api/v1/packages/x/owners"), (HttpMethod.Delete, "api/v1/packages/x/owners/y"), (HttpMethod.Post, "api/v1/packages/x/report"),
+            (HttpMethod.Post, "api/v1/admin/prefixes"), (HttpMethod.Delete, "api/v1/admin/prefixes/x"), (HttpMethod.Put, "api/v2/package")
+        ];
+        foreach (var (method, path) in writes)
+        {
+            using var body = method == HttpMethod.Delete ? null : new StringContent("{}", Encoding.UTF8, "application/json");
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "csrf_rejected", await ana.SendAsync(method, path, body));
+        }
+    }
+
+    [Fact]
+    public async Task EveryAccountRouteNeedsASession()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var browser = registry.OpenBrowser();
+        foreach (var path in new[] { "auth/me", "account/packages", "account/api-keys", "account/invitations", "admin/prefixes", "admin/reports" })
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await browser.GetAsync("api/v1/" + path));
+        }
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await browser.PutAsync("api/v1/account/profile", new { }));
+    }
+
+    [Fact]
+    public async Task CredentialsNeedHttpsAndForwardedHeadersCountOnlyFromTheProxy()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("PublicUrl", "https://packages.example.test"));
+        using var browser = registry.OpenBrowser();
+        browser.Origin = "https://packages.example.test";
+        var account = new { handle = "ana", email = "ana@example.test", password = RegistryFixture.Password };
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "https_required", await browser.PostAsync("api/v1/auth/register", account));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "https_required", await registry.PushAsync([1], "vela_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+
+        using var spoofed = await SendForwardedAsync(registry, account);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "https_required", spoofed);
+        await registry.RestartAsync(("TrustedProxies", "127.0.0.0/8, ::1"));
+        using var accepted = await SendForwardedAsync(registry, account);
+        Assert.Equal(HttpStatusCode.Created, accepted.StatusCode);
+        var cookie = Assert.Single(accepted.Headers.GetValues("Set-Cookie"));
+        Assert.StartsWith("__Host-vela-session=", cookie, StringComparison.Ordinal);
+        foreach (var attribute in new[] { "secure", "httponly", "samesite=strict", "path=/" })
+        {
+            Assert.Contains(attribute, cookie, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task RateLimitsAnswer429WithRetryAfterAndSeparateClients()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("AuthRequestsPerMinute", "3"), ("TrustedProxies", "127.0.0.1"));
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            using var response = await SendForwardedAsync(registry, new { login = "x" + attempt, password = "wrong-password" }, "login", "2001:db8::1");
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+
+        // The rest of the same /64 network is the same subscriber.
+        using var limited = await SendForwardedAsync(registry, new { login = "y", password = "wrong-password" }, "login", "2001:db8::ffff");
+        Assert.NotNull(limited.Headers.RetryAfter);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", limited);
+        using var neighbour = await SendForwardedAsync(registry, new { login = "z", password = "wrong-password" }, "login", "2001:db8:0:1::1");
+        Assert.Equal(HttpStatusCode.Unauthorized, neighbour.StatusCode);
+        using var health = await registry.Client.GetAsync("health");
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+    }
+
+    [Fact]
+    public async Task ProfileIsValidatedAndPublic()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/profile", new { displayName = " Ana ", bio = "Hello", website = "https://example.test" }));
+        var owner = await registry.GetJsonAsync("api/v1/owners/ANA");
+        Assert.Equal("Ana", owner.GetProperty("displayName").GetString());
+        Assert.Equal(0, owner.GetProperty("packages").GetInt64());
+        Assert.False(owner.TryGetProperty("email", out _));
+        foreach (var website in new[] { "javascript:alert(1)", "example.test" })
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await ana.PutAsync("api/v1/account/profile", new { website }));
+        }
+    }
+
+    [Fact]
+    public async Task ChangingThePasswordEndsOtherSessions()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var laptop = await registry.SignUpAsync("ana");
+        using var phone = registry.OpenBrowser();
+        await Browser.SucceedAsync(phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_credentials",
+            await laptop.PutAsync("api/v1/account/password", new { currentPassword = "wrong-password", newPassword = "another-good-one" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "weak_password",
+            await laptop.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "short" }));
+        await Browser.SucceedAsync(laptop.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "another-good-one" }));
+        await laptop.GetJsonAsync("api/v1/auth/me");
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await phone.GetAsync("api/v1/auth/me"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_credentials",
+            await phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+    }
+
+    [Fact]
+    public async Task TwoFactorSignInAcceptsEachCodeOnce()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        var setup = await ana.PostJsonAsync("api/v1/account/two-factor/setup");
+        var secret = DecodeBase32(setup.GetProperty("secret").GetString()!);
+        Assert.StartsWith("otpauth://totp/Vela%20Packages:ana?secret=", setup.GetProperty("otpauthUri").GetString(), StringComparison.Ordinal);
+        Assert.False((await ana.GetJsonAsync("api/v1/auth/me")).GetProperty("twoFactorEnabled").GetBoolean());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_code", await ana.PostAsync("api/v1/account/two-factor/enable", new { code = "abc" }));
+        var first = Code(registry, secret);
+        var recovery = (await ana.PostJsonAsync("api/v1/account/two-factor/enable", new { code = first })).GetProperty("recoveryCodes")
+            .EnumerateArray().Select(static item => item.GetString()!).ToArray();
+        Assert.Equal(10, recovery.Distinct().Count());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await ana.PostAsync("api/v1/account/two-factor/setup"));
+
+        using var browser = registry.OpenBrowser();
+        Task<HttpResponseMessage> SignIn(string? code) => browser.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password, code });
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "two_factor_required", await SignIn(null));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_code", await SignIn(first));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_credentials",
+            await browser.PostAsync("api/v1/auth/login", new { login = "ana", password = "wrong-password", code = recovery[0] }));
+
+        registry.Clock.Advance(TimeSpan.FromMinutes(2));
+        var second = Code(registry, secret);
+        await Browser.SucceedAsync(SignIn(second));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_code", await SignIn(second));
+        await Browser.SucceedAsync(SignIn(recovery[0].ToUpperInvariant()));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_code", await SignIn(recovery[0]));
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_code",
+            await ana.PostAsync("api/v1/account/two-factor/disable", new { password = RegistryFixture.Password, code = "000000" }));
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/disable", new { password = RegistryFixture.Password, code = recovery[1] }));
+        await Browser.SucceedAsync(SignIn(null));
+    }
+
+    [Theory]
+    [InlineData("", "push-new", "*", 30)]
+    [InlineData("key", "everything", "*", 30)]
+    [InlineData("key", null, "*", 30)]
+    [InlineData("key", "push-new", "", 30)]
+    [InlineData("key", "push-new", "acme/../*", 30)]
+    [InlineData("key", "push-new", "*", 0)]
+    [InlineData("key", "push-new", "*", 366)]
+    public async Task ApiKeyRequestsAreValidated(string name, string? scope, string pattern, int days)
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        string[]? scopes = scope is null ? null : [scope];
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.BadRequest, "invalid_request", await ana.PostAsync("api/v1/account/api-keys", new { name, scopes, pattern, expiresInDays = days }));
+    }
+
+    [Fact]
+    public async Task KeysOfOtherAccountsAreInvisible()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        await ana.CreateKeyAsync();
+        var id = Assert.Single((await ana.GetJsonAsync("api/v1/account/api-keys")).EnumerateArray()).GetProperty("id").GetString();
+        Assert.Empty((await bea.GetJsonAsync("api/v1/account/api-keys")).EnumerateArray());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await bea.DeleteAsync("api/v1/account/api-keys/" + id));
+    }
+
+    private static string Code(RegistryFixture registry, byte[] secret) => OneTimeCodes.Compute(secret, registry.Clock.GetUtcNow().ToUnixTimeSeconds() / 30);
+
+    private static byte[] DecodeBase32(string text)
+    {
+        var bits = string.Concat(text.Select(static character => Convert.ToString("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".IndexOf(character, StringComparison.Ordinal), 2).PadLeft(5, '0')));
+        return Enumerable.Range(0, bits.Length / 8).Select(index => Convert.ToByte(bits.Substring(index * 8, 8), 2)).ToArray();
+    }
+
+    private static async Task<HttpResponseMessage> SendForwardedAsync(RegistryFixture registry, object body, string route = "register", string client = "203.0.113.7")
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/auth/" + route) { Content = System.Net.Http.Json.JsonContent.Create(body) };
+        var publicUrl = (await registry.GetJsonAsync("api/v1/site")).GetProperty("publicUrl").GetString()!;
+        request.Headers.Add("Origin", publicUrl);
+        request.Headers.Add("X-Vela-Request", "1");
+        request.Headers.Add("X-Forwarded-For", client);
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        return await registry.Client.SendAsync(request);
+    }
+}

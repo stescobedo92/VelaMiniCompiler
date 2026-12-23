@@ -34,8 +34,7 @@ This report covers source review, cross-checks and local tests on base revision 
 
 ## Scope and limits {#alcance-y-limites}
 - The metadata implementation covers roots and targets. TUF timestamp, snapshot and delegation roles remain outside its scope. Deleting local trust state removes rollback history.
-- Publishing uses a configured administrator key. Restrict registry and cache directories to trusted users through operating system permissions.
-- The `.vlpkg` dependency registry and `.vpkg` tool gallery use distinct protocols. See the [registry guide](./registry-security).
+- The review covered the first registry server, which had one administrator key and separate `.vlpkg` and `.vpkg` protocols. A server with accounts and one archive format replaced it. See [registry security](./registry-security). Restrict registry and cache directories to trusted users through operating system permissions.
 - This review did not include external exploitation, load tests or a full dependency audit. Additional defects may remain.
 
 ## Technical references {#referencias-tecnicas}

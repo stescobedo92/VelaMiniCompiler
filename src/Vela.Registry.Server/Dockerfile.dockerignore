@@ -1,0 +1,9 @@
+# Only what the image needs: nothing else of the repository, such as local keys, can reach the build.
+*
+!global.json
+!Directory.Build.props
+!VERSION
+!src/Vela.Packages
+!src/Vela.Registry.Server
+**/bin
+**/obj

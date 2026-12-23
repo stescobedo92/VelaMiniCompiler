@@ -9,5 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Vela.Packages.Tests" />
+    <!-- The registry server signs the metadata this library verifies. -->
+    <InternalsVisibleTo Include="vela-registry" />
+    <InternalsVisibleTo Include="Vela.Registry.Server.Tests" />
   </ItemGroup>
 </Project>

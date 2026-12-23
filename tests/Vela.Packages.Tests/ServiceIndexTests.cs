@@ -1,0 +1,269 @@
+using System.Text;
+using System.Text.Json;
+using Vela.Packages.Tuf;
+using Xunit;
+
+namespace Vela.Packages.Tests;
+
+/// <summary>One source URL, the service index, is enough for restore, search and trust, also below a sub-path and on static hosts.</summary>
+public sealed class ServiceIndexTests : IDisposable
+{
+    private const string Base = "https://pages.example/project/registry/v3/";
+    private const string Index = Base + "index.json";
+
+    private readonly string _root = TestRegistry.CreateTempDirectory();
+    private readonly TufTestKey _rootKey = TufTestKey.Create("root");
+    private readonly TufTestKey _targetsKey = TufTestKey.Create("targets");
+    private readonly Dictionary<string, TufTargetFile> _targets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, byte[]> _responses = new(StringComparer.Ordinal);
+
+    public void Dispose()
+    {
+        _rootKey.Dispose();
+        _targetsKey.Dispose();
+        TestRegistry.DeleteDirectory(_root);
+    }
+
+    [Fact]
+    public async Task RestoresThroughTheIndexBelowASubPathWithoutQueryStrings()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex(("PackageBaseAddress/3.0.0", Base), ("TufRepository/1.0.0", Base + "tuf/"));
+        Sign();
+        var handler = new FakeRegistryHandler(_responses);
+        using var client = CreateClient(handler);
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "^1.0.0", Index)).Version);
+        Assert.All(handler.RequestedUris, static uri => Assert.StartsWith(Base, uri, StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.RequestedUris, static uri => uri.Contains('?', StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ResourcesMayLiveOnAnotherHttpsHost()
+    {
+        const string Files = "https://files.example/vela";
+        Publish("acme.math", "1.0.0", Files + "/");
+        ServeIndex(("PackageBaseAddress/3.0.0", Files), ("TufRepository/1.0.0", Files + "/meta"));
+        Sign(baseUrl: Files + "/meta/");
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+    }
+
+    [Theory]
+    [InlineData("http://pages.example/project/registry/v3/")]
+    [InlineData("file:///C:/registry/")]
+    [InlineData("https://user:secret@pages.example/")]
+    public async Task ResourcesMayNotLeaveHttps(string address)
+    {
+        ServeIndex(("PackageBaseAddress/3.0.0", address));
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("PackageBaseAddress", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{\"resources\":{}}")]
+    public async Task MalformedIndexesAreReported(string content)
+    {
+        _responses[Index] = Encoding.UTF8.GetBytes(content);
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("service index", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnUnsignedStaticFeedNeedsTheExplicitOptIn()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex(("PackageBaseAddress/3.0.0", Base));
+        _responses[Base + "packages/acme.math/index.json"] = "{\"name\":\"acme.math\",\"versions\":[\"1.0.0\"]}"u8.ToArray();
+        using (var strict = CreateClient(new FakeRegistryHandler(_responses)))
+        {
+            var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => strict.RestoreAsync("acme.math", "*", Index));
+            Assert.Contains(VelaRestoreOptions.AllowUnsignedVariable, error.Message, StringComparison.Ordinal);
+        }
+
+        using var client = CreateClient(new FakeRegistryHandler(_responses), allowUnsignedHttp: true);
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+    }
+
+    [Fact]
+    public async Task UnlistedVersionsResolveOnlyByTheirExactVersion()
+    {
+        Publish("acme.math", "1.0.0");
+        Publish("acme.math", "1.1.0", unlisted: true);
+        Publish("acme.math", "2.0.0-rc.1");
+        ServeIndex();
+        Sign();
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "^1.0.0", Index)).Version);
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+        Assert.Equal("1.1.0", (await client.RestoreAsync("acme.math", "1.1.0", Index)).Version);
+        Assert.Equal("2.0.0-rc.1", (await client.RestoreAsync("acme.math", ">=2.0.0-rc.0", Index)).Version);
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", ">1.0.0 <2.0.0", Index));
+    }
+
+    [Fact]
+    public async Task NamesInAnotherCaseFindThePublishedPackage()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        Assert.Equal("acme.math", (await client.RestoreAsync("Acme.Math", "*", Index)).Name);
+    }
+
+    [Fact]
+    public async Task ReusingMetadataDownloadsItOnce()
+    {
+        Publish("acme.a", "1.0.0");
+        Publish("acme.b", "1.0.0");
+        ServeIndex();
+        Sign();
+        var handler = new FakeRegistryHandler(_responses);
+        var options = new VelaRestoreOptions
+        {
+            TrustStoreDirectory = Path.Combine(_root, "trust"),
+            TrustOnFirstUse = true,
+            ReuseVerifiedMetadata = true
+        };
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(_root, "cache")), options, handler);
+        await client.RestoreAsync("acme.a", "*", Index);
+        await client.RestoreAsync("acme.b", "*", Index);
+        Assert.Single(handler.RequestedUris, static uri => uri.EndsWith("targets.json", StringComparison.Ordinal));
+        Assert.Single(handler.RequestedUris, static uri => uri == Index);
+    }
+
+    [Fact]
+    public async Task SearchUsesTheEndpointOrFiltersTheDocument()
+    {
+        ServeIndex(("SearchQueryService/3.0.0", "https://pages.example/find"));
+        _responses["https://pages.example/find?q=ma%20th&skip=0&take=20"] =
+            "{\"total\":1,\"results\":[{\"name\":\"acme.math\",\"version\":\"1.0.0\",\"kind\":\"SourceLibrary\",\"versions\":[\"1.0.0\"]}]}"u8.ToArray();
+        using (var dynamic = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses)))
+        {
+            Assert.Equal("acme.math", Assert.Single((await dynamic.SearchAsync(Index, "ma th")).Results).Name);
+        }
+
+        ServeIndex(("SearchDocument/1.0.0", Base + "search.json"));
+        _responses[Base + "search.json"] =
+            """
+            {"total":3,"results":[
+              {"name":"acme.math","version":"1.0.0","kind":"SourceLibrary","versions":["1.0.0"]},
+              {"name":"math","version":"1.0.0","kind":"SourceLibrary","versions":["1.0.0"]},
+              {"name":"other","version":"1.0.0","kind":"SourceLibrary","versions":["1.0.0"]}]}
+            """u8.ToArray();
+        var handler = new FakeRegistryHandler(_responses);
+        using var fixedFiles = new VelaRegistrySearchClient(handler);
+        var page = await fixedFiles.SearchAsync(Index, "MATH");
+        Assert.Equal(2, page.Total);
+        Assert.Equal(["math", "acme.math"], page.Results.Select(static result => result.Name));
+        Assert.Equal(["acme.math"], (await fixedFiles.SearchAsync(Index, "math", skip: 1, take: 1)).Results.Select(static result => result.Name));
+        Assert.DoesNotContain(handler.RequestedUris, static uri => uri.Contains('?', StringComparison.Ordinal));
+
+        ServeIndex();
+        using var none = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => none.SearchAsync(Index, "math"));
+        Assert.Contains("does not support search", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TrustPinsOnlyTheExpectedRoot()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var options = new VelaRestoreOptions { TrustStoreDirectory = Path.Combine(_root, "trust") };
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(_root, "cache")), options, new FakeRegistryHandler(_responses));
+        var refusal = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("vela package trust", refusal.Message, StringComparison.Ordinal);
+
+        var served = await client.TrustAsync(Index, null);
+        Assert.Null(served.PreviousFingerprint);
+        Assert.False(File.Exists(served.RecordPath));
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(Index, new string('0', 64)));
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(Index, "short"));
+        Assert.False(File.Exists(served.RecordPath));
+
+        // Fingerprints are often shown in upper case or in pairs.
+        var spelled = string.Join(':', served.Fingerprint.ToUpperInvariant().Chunk(2).Select(static pair => new string(pair)));
+        Assert.Equal(served.Fingerprint, (await client.TrustAsync(Index, spelled)).Fingerprint);
+        Assert.Equal(served.Fingerprint, (await client.TrustAsync(Base, served.Fingerprint)).PreviousFingerprint);
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+    }
+
+    [Fact]
+    public async Task TrustFollowsRotationsAndRefusesAnotherRegistry()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        var first = Sign();
+        var second = TufTestSigner.SignRoot(2, [_rootKey], [_targetsKey], [_rootKey]);
+        _responses[Base + "tuf/1.root.json"] = Encoding.UTF8.GetBytes(first);
+        _responses[Base + "tuf/2.root.json"] = Encoding.UTF8.GetBytes(second);
+        _responses[Base + "tuf/root.json"] = Encoding.UTF8.GetBytes(second);
+        var (old, current) = (TufVerifier.LoadTrustedRoot(first).Fingerprint, TufVerifier.LoadTrustedRoot(second).Fingerprint);
+        var options = new VelaRestoreOptions { TrustStoreDirectory = Path.Combine(_root, "trust") };
+        using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(_root, "cache")), options, new FakeRegistryHandler(_responses));
+
+        // A fingerprint printed before the yearly renewal still leads to the current root.
+        var trusted = await client.TrustAsync(Index, old);
+        Assert.Equal(current, trusted.Fingerprint);
+        Assert.Equal(current, (await client.TrustAsync(Index, current)).PreviousFingerprint);
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+
+        using var attacker = TufTestKey.Create("attacker");
+        var replaced = TufTestSigner.SignRoot(3, [attacker], [attacker], [attacker]);
+        _responses[Base + "tuf/root.json"] = Encoding.UTF8.GetBytes(replaced);
+        _responses[Base + "tuf/3.root.json"] = Encoding.UTF8.GetBytes(replaced);
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(Index, TufVerifier.LoadTrustedRoot(replaced).Fingerprint));
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+    }
+
+    [Fact]
+    public async Task UnsignedRegistriesCannotBeTrusted()
+    {
+        ServeIndex();
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(Index, null));
+        Assert.Contains("not signed", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://registry.example/v3/index.json", "https://registry.example/v3/index.json")]
+    [InlineData("  https://registry.example/v3/  ", "https://registry.example/v3/")]
+    public void SourcesAreKeptAsWritten(string text, string expected) => Assert.Equal(expected, VelaRegistrySource.Normalize(text));
+
+    [Fact]
+    public void DirectoriesBecomeFileUrlsAndOtherTextIsRefused()
+    {
+        Assert.Equal(new Uri(_root).AbsoluteUri, VelaRegistrySource.Normalize(_root));
+        Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize("ftp://registry.example/"));
+        Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize("packages.example"));
+    }
+
+    private VelaRestoreClient CreateClient(FakeRegistryHandler handler, bool allowUnsignedHttp = false) =>
+        new(new VelaPackageCache(Path.Combine(_root, "cache")), TestRegistry.Options(_root, allowUnsignedHttp), handler);
+
+    private void Publish(string name, string version, string baseUrl = Base, bool unlisted = false)
+    {
+        var archive = TestRegistry.PackPackage(_root, name, version);
+        _responses[$"{baseUrl}packages/{name}/{version}/package.vlpkg"] = File.ReadAllBytes(archive);
+        _targets[TufVerifier.BuildArchiveTargetPath(name, version)] = TestRegistry.TargetFor(archive) with { Custom = JsonSerializer.SerializeToElement(new { unlisted }) };
+    }
+
+    private void ServeIndex(params (string Type, string Id)[] resources) => _responses[Index] = JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        version = "3.0.0",
+        resources = resources.Select(static resource => new Dictionary<string, string> { ["@id"] = resource.Id, ["@type"] = resource.Type })
+    });
+
+    private string Sign(string baseUrl = Base + "tuf/")
+    {
+        var root = TufTestSigner.SignRoot(1, [_rootKey], [_targetsKey], [_rootKey]);
+        _responses[baseUrl + "root.json"] = Encoding.UTF8.GetBytes(root);
+        _responses[baseUrl + "targets.json"] = Encoding.UTF8.GetBytes(TufTestSigner.SignTargetsMetadata(1, _targets, [_targetsKey]));
+        return root;
+    }
+}

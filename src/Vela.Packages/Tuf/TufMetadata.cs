@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Vela.Packages.Tuf;
@@ -5,7 +6,22 @@ namespace Vela.Packages.Tuf;
 /// <summary>One artifact entry in signed targets metadata.</summary>
 public sealed record TufTargetFile(
     [property: JsonPropertyName("length")] long Length,
-    [property: JsonPropertyName("hashes")] TufTargetHashes Hashes);
+    [property: JsonPropertyName("hashes")] TufTargetHashes Hashes)
+{
+    /// <summary>Gets the application-specific data that TUF allows on a target.</summary>
+    [JsonPropertyName("custom")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Custom { get; init; }
+
+    /// <summary>
+    /// Gets whether the registry unlisted this version (<c>"custom": {"unlisted": true}</c>). The flag is covered by the
+    /// targets signature; such a version resolves only when it is requested exactly.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsUnlisted =>
+        Custom is { ValueKind: JsonValueKind.Object } custom
+        && custom.TryGetProperty("unlisted", out var unlisted) && unlisted.ValueKind == JsonValueKind.True;
+}
 
 /// <summary>Supported content hashes for a TUF target.</summary>
 public sealed record TufTargetHashes([property: JsonPropertyName("sha256")] string Sha256);

@@ -31,30 +31,36 @@ plaintext client package.
 
 ## Registry dependencies
 
-A dependency can also come from a `.vlpkg` source-library registry (a file
-directory or the self-hosted registry server) instead of a local path:
+A dependency can also come from a registry: a server, a static feed or a file
+directory.
 
 ```toml
 [dependencies]
-acme.math = { version = "^1.0.0", source = "https://registry.example/" }
+acme.math = { version = "^1.0.0", source = "https://packages.example/v3/index.json" }
 ```
+
+[Publish and consume packages](/guides/publish-packages) goes through the whole
+process, and [Run your own registry](/guides/run-registry) explains how to host
+one. `NAME = "^1.0.0"`, without a source, uses
+[your default registry](/guides/publish-packages#source).
 
 Manage those declarations without editing the manifest by hand:
 
 ```powershell
-vela package search math --source https://registry.example/
-vela package add acme.math@^1.0.0 . --source https://registry.example/
-vela package outdated .
-vela package update .
+vela package search math --source https://packages.example/v3/index.json
+vela package add acme.math@^1.0.0 --source https://packages.example/v3/index.json
+vela package restore
+vela package outdated
+vela package update
 vela package update acme.math --version ^2.0.0
-vela package remove acme.math .
+vela package remove acme.math
 ```
 
-`add` restores the package into the local cache (`~/.vela/cache`, or
-`VELA_CACHE_DIR`) and rewrites `vela.lock`; builds resolve registry
-dependencies from that cache and refuse copies that were not verified against
-the declared HTTP(S) source. Discovery (`search`) never influences which
-version a restore trusts: signed targets metadata still chooses it.
+`add` and `restore` download packages with their dependencies into the local
+cache (`~/.vela/cache`, or `VELA_CACHE_DIR`) and write `vela.lock`. Builds only
+read that cache. They use the locked versions and refuse copies that were not
+verified against the declared registry. The results of `search` never decide what
+is trusted: the signed list does.
 
 Functions exported by a source package are prefixed with the package's last
 name segment: package `acme.math` declares `fn math_answer(...)` and consumers
@@ -64,16 +70,15 @@ call it as `math.answer(...)` through their include alias.
 
 Package restores verify TUF (The Update Framework) metadata that a registry
 publishes under `tuf/` (`root.json` and `targets.json`), and trust is explicit
-by default: a signed registry is used only through a trusted root supplied
-out of band (`--trusted-root` on `vela package restore`, or `VELA_TUF_ROOT`
-for every source) or a root already pinned for that source in `~/.vela/trust`
-(`VELA_TRUST_DIR` moves that directory):
+by default. Name the fingerprint of the registry's root once, and it is pinned
+for that source in `~/.vela/trust` (`VELA_TRUST_DIR` moves that directory):
 
 ```powershell
-vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+vela package trust --source https://packages.example/v3/index.json --fingerprint 3f1c...e09a
 ```
 
-The initial root must come from an independently authenticated channel, not
+A root file works as well: pass `--trusted-root` to `add`, `restore` or `update`,
+or set `VELA_TUF_ROOT` for every source. The fingerprint or the file must come from an independently authenticated channel, not
 from the registry itself. Once pinned, key rotation and cached archives keep
 being verified, and rollback or corrupt packages are rejected. Trust on first
 use is an explicit opt-in (`VELA_TRUST_ON_FIRST_USE=1`); it is never
@@ -85,15 +90,14 @@ trust established; copies restored that way record their unsigned provenance
 and are only consumed again under the same opt-in. The signed protocol
 implements the root and targets roles; it does not claim full TUF snapshot,
 timestamp, or delegation support. See the [CLI reference](/reference/cli) for
-the restore options and
-[registry security](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/docs/registry-security.md)
-for the self-hosted server settings.
+the restore options and [registry security](/registry-security) for the server.
 
 - **Version selection.** On a signed HTTP registry the version comes from the
   verified targets metadata: the highest `<name>/<version>/package.vlpkg` target
   that satisfies the requested range. The unsigned `packages/<name>/index.json`
   is read only for registries explicitly allowed to be unsigned, so a registry
-  cannot steer a restore to an older version that is still signed.
+  cannot steer a restore to an older version that is still signed. Prereleases
+  need a range that names one, and an unlisted version needs its exact number.
 - **Root rotation** follows TUF §5.3. `tuf/root.json` is always the latest root,
   and every rotation is also published as `tuf/<version>.root.json`. A client
   that trusts version N fetches N+1, N+2, … up to the latest version, and each

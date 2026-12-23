@@ -44,6 +44,8 @@ const sections: Section[] = [
     ['/guides/graphql', 'GraphQL', 'GraphQL'],
     ['/guides/grpc', 'gRPC', 'gRPC'],
     ['/guides/packages', 'Packages and registries', 'Paquetes y registros'],
+    ['/guides/publish-packages', 'Publish and consume packages', 'Publicar y consumir paquetes'],
+    ['/guides/run-registry', 'Run your own registry', 'Ejecutar un registro propio'],
     ['/guides/testing', 'Testing and coverage', 'Pruebas y cobertura'],
     ['/guides/debugging', 'Debugging with vela-dap', 'Depuración con vela-dap'],
     ['/guides/concurrency', 'Structured concurrency', 'Concurrencia estructurada'],

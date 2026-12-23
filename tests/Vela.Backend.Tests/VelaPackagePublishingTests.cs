@@ -58,6 +58,41 @@ public sealed class VelaPackagePublishingTests
     }
 
     [Fact]
+    public void PackPublishesTheLowerCaseNameTheVersionAndTheGalleryFiles()
+    {
+        var root = CreatePackage("Vela.Demo", "0.1.0", "source-library");
+        try
+        {
+            var manifest = "# header\n[package]\nname = \"Vela.Demo\" # shown name\nversion = \"0.1.0\"\nkind = \"source-library\"\nicon = \"art/icon.png\"\n\n"
+                + "[dependencies]\nversion = \"^1.0.0\"\n";
+            File.WriteAllText(Path.Combine(root, "vela.toml"), manifest);
+            Directory.CreateDirectory(Path.Combine(root, "art"));
+            var missing = Assert.Throws<VelaRegistryException>(() => VelaPackageArchive.Pack(root));
+            Assert.Contains("art/icon.png", missing.Message, StringComparison.Ordinal);
+            File.WriteAllText(Path.Combine(root, "art", "icon.png"), "not a PNG");
+            Assert.Throws<VelaRegistryException>(() => VelaPackageArchive.Pack(root));
+            Assert.Empty(Directory.GetFiles(Path.Combine(root, "artifacts")));
+
+            File.WriteAllBytes(Path.Combine(root, "art", "icon.png"), Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
+            var archivePath = VelaPackageArchive.Pack(root, "2.0.0");
+
+            Assert.Equal("vela.demo.2.0.0.vpkg", Path.GetFileName(archivePath));
+            Assert.Equal(["vela.toml", "src/lib.vela", "README.md", "art/icon.png"], VelaPackageArchive.ReadManifest(archivePath).Files.Select(static file => file.Path));
+            using var archive = ZipFile.OpenRead(archivePath);
+            using var reader = new StreamReader(archive.GetEntry("vela.toml")!.Open());
+            Assert.Equal(
+                manifest.Replace("name = \"Vela.Demo\" # shown name", "name = \"vela.demo\"", StringComparison.Ordinal).Replace("\"0.1.0\"", "\"2.0.0\"", StringComparison.Ordinal),
+                reader.ReadToEnd());
+            Assert.Equal(manifest, File.ReadAllText(Path.Combine(root, "vela.toml")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ReadManifestRejectsNonPackageArchives()
     {
         var path = Path.Combine(Path.GetTempPath(), $"vela-not-a-package-{Guid.NewGuid():N}.vpkg");
@@ -84,19 +119,19 @@ public sealed class VelaPackagePublishingTests
         try
         {
             var store = new VelaRegistryCredentialStore(path);
-            Assert.Null(store.Find("https://packages.vela.dev/v3/index.json"));
+            Assert.Null(store.Find("https://registry.example/v3/index.json"));
 
-            store.Save("https://packages.vela.dev/v3/index.json/", "first-key");
+            store.Save("https://registry.example/v3/index.json/", "first-key");
             store.Save("https://other.example/v3/index.json", "other-key");
-            Assert.Equal("first-key", store.Find("https://packages.vela.dev/v3/index.json"));
+            Assert.Equal("first-key", store.Find("https://registry.example/v3/index.json"));
             Assert.Equal("other-key", store.Find("https://other.example/v3/index.json/"));
 
-            store.Save("https://packages.vela.dev/v3/index.json", "rotated-key");
-            Assert.Equal("rotated-key", store.Find("https://packages.vela.dev/v3/index.json"));
+            store.Save("https://registry.example/v3/index.json", "rotated-key");
+            Assert.Equal("rotated-key", store.Find("https://registry.example/v3/index.json"));
 
-            Assert.True(store.Remove("https://packages.vela.dev/v3/index.json"));
-            Assert.False(store.Remove("https://packages.vela.dev/v3/index.json"));
-            Assert.Null(store.Find("https://packages.vela.dev/v3/index.json"));
+            Assert.True(store.Remove("https://registry.example/v3/index.json"));
+            Assert.False(store.Remove("https://registry.example/v3/index.json"));
+            Assert.Null(store.Find("https://registry.example/v3/index.json"));
             Assert.Equal("other-key", store.Find("https://other.example/v3/index.json"));
         }
         finally
@@ -113,12 +148,12 @@ public sealed class VelaPackagePublishingTests
         try
         {
             var store = new VelaRegistryCredentialStore(path);
-            store.Save("https://packages.vela.dev/v3/index.json", "first-key");
+            store.Save("https://registry.example/v3/index.json", "first-key");
             store.Save("https://other.example/v3/index.json", "other-key");
             Assert.True(store.Remove("https://other.example/v3/index.json"));
 
             Assert.Equal([path], Directory.GetFiles(directory));
-            Assert.Equal("first-key", store.Find("https://packages.vela.dev/v3/index.json"));
+            Assert.Equal("first-key", store.Find("https://registry.example/v3/index.json"));
             if (!OperatingSystem.IsWindows())
             {
                 Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
@@ -155,6 +190,41 @@ public sealed class VelaPackagePublishingTests
         var failure = await Assert.ThrowsAsync<VelaRegistryException>(
             () => client.ResolvePublishEndpointAsync("https://registry.example/v3/index.json"));
         Assert.Contains("PackagePublish", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example/publish", "another origin")]
+    [InlineData("http://registry.example/publish", "https")]
+    public async Task TheServiceIndexCannotSendTheApiKeyElsewhere(string endpoint, string expectedFragment)
+    {
+        using var client = new VelaRegistryClient(new StubHttpHandler(
+            _ => Json($$"""{"version":"3.0.0","resources":[{"@id":"{{endpoint}}","@type":"PackagePublish/2.0.0"}]}""")));
+
+        var failure = await Assert.ThrowsAsync<VelaRegistryException>(
+            () => client.ResolvePublishEndpointAsync("https://registry.example/v3/index.json"));
+        Assert.Contains(expectedFragment, failure.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task PushShowsTheReasonOfTheRegistryWithoutControlCharacters()
+    {
+        var root = CreatePackage("vela.demo", "0.1.0", "source-library");
+        try
+        {
+            var archivePath = VelaPackageArchive.Pack(root);
+            using var client = new VelaRegistryClient(new StubHttpHandler(static _ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"code":"invalid_package","detail":"The icon\u001b[2J is too large."}""", Encoding.UTF8, "application/problem+json")
+            }));
+
+            var failure = await Assert.ThrowsAsync<VelaRegistryException>(
+                () => client.PushAsync(archivePath, "https://registry.example/api/v2/package", "secret-key"));
+            Assert.EndsWith("The registry says: The icon[2J is too large.", failure.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]

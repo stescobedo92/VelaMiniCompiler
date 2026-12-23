@@ -31,7 +31,7 @@ features:
     details: GUI, HTTP with Swagger/OpenAPI, dependency injection, GraphQL, gRPC, SQLite, PostgreSQL, DuckDB, YAML, JSON, processes and more load only when you include them, keeping small programs small.
   - icon: 📦
     title: Packages with signed registries
-    details: Local path packages, .vlpkg source registries with TUF verification, search/add/update from the CLI, and a deterministic vela.lock.
+    details: Publish libraries to your own registry, restore them with TUF verification, and lock exact versions in vela.lock.
   - icon: 🐞
     title: Language server and debugger
     details: vela-lsp for navigation, completion, rename and hints; vela-dap for breakpoints, stepping, variable inspection and read-only evaluation.

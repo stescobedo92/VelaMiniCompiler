@@ -1,4 +1,3 @@
 using Vela.Registry.Server;
 
-var app = RegistryApplication.Build(args);
-await app.RunAsync();
+return await RegistryCommands.RunAsync(args, Console.In, Console.Out, Console.Error);

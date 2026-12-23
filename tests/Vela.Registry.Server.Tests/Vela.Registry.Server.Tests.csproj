@@ -12,6 +12,8 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <ProjectReference Include="../../src/Vela.Registry.Server/Vela.Registry.Server.csproj" />
+    <!-- The end-to-end tests start the command line as a user does; they do not link it. -->
+    <ProjectReference Include="../../src/Vela.Cli/Vela.Cli.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 </Project>

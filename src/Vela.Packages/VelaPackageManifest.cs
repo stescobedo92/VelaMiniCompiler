@@ -17,12 +17,20 @@ public enum VelaPackageKind
 }
 
 /// <summary>Remote or cached package manifest metadata.</summary>
+/// <param name="Name">The package name.</param>
+/// <param name="Version">The declared version.</param>
+/// <param name="Kind">The package kind.</param>
+/// <param name="Dependencies">Dependency names and values; see <see cref="VelaPackageDependencySpec"/> for the value forms.</param>
 public sealed record VelaPackageManifest(
     string Name,
     string Version,
     VelaPackageKind Kind,
     IReadOnlyDictionary<string, string> Dependencies)
 {
+    /// <summary>Gets the optional gallery metadata; it is not part of the registry's <c>manifest.json</c>.</summary>
+    [JsonIgnore]
+    public VelaPackageMetadata Metadata { get; init; } = VelaPackageMetadata.Empty;
+
     /// <summary>Creates a manifest from a local <c>vela.toml</c> path.</summary>
     public static VelaPackageManifest FromToml(string manifestPath)
     {
@@ -32,13 +40,21 @@ public sealed record VelaPackageManifest(
             throw new FileNotFoundException($"Manifest '{manifestPath}' was not found.", manifestPath);
         }
 
+        using var reader = new StreamReader(manifestPath);
+        return Read(reader, manifestPath);
+    }
+
+    /// <summary>Reads a manifest from text; <paramref name="description"/> names it in error messages.</summary>
+    public static VelaPackageManifest Read(TextReader reader, string description)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         var dependencies = new Dictionary<string, string>(StringComparer.Ordinal);
         var section = string.Empty;
 
-        foreach (var rawLine in File.ReadLines(manifestPath))
+        while (reader.ReadLine() is { } rawLine)
         {
-            var line = StripComment(rawLine).Trim();
+            var line = VelaManifestText.StripComment(rawLine).Trim();
             if (line.Length == 0)
             {
                 continue;
@@ -70,16 +86,16 @@ public sealed record VelaPackageManifest(
 
         if (!values.TryGetValue("name", out var name) || string.IsNullOrWhiteSpace(name))
         {
-            throw new InvalidDataException($"Manifest '{manifestPath}' is missing [package].name.");
+            throw new InvalidDataException($"Manifest '{description}' is missing [package].name.");
         }
 
         if (!values.TryGetValue("version", out var version) || string.IsNullOrWhiteSpace(version))
         {
-            throw new InvalidDataException($"Manifest '{manifestPath}' is missing [package].version.");
+            throw new InvalidDataException($"Manifest '{description}' is missing [package].version.");
         }
 
         var kind = ParseKind(values.GetValueOrDefault("kind", "application"));
-        return new VelaPackageManifest(name, version, kind, dependencies);
+        return new VelaPackageManifest(name, version, kind, dependencies) { Metadata = VelaPackageMetadata.FromValues(values) };
     }
 
     private static VelaPackageKind ParseKind(string kind) => kind.Trim().ToLowerInvariant() switch
@@ -90,19 +106,6 @@ public sealed record VelaPackageManifest(
         _ => throw new InvalidDataException($"Unsupported package kind '{kind}'.")
     };
 
-    private static string StripComment(string line)
-    {
-        var hash = line.IndexOf('#');
-        return hash >= 0 ? line[..hash] : line;
-    }
-
-    private static string Unquote(string value)
-    {
-        if (value.Length >= 2 && value[0] == '"' && value[^1] == '"')
-        {
-            return value[1..^1];
-        }
-
-        return value;
-    }
+    private static string Unquote(string value) =>
+        VelaManifestText.TryReadString(value, out var text) ? text : value;
 }

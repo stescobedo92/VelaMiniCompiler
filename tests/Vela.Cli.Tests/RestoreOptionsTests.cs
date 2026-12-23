@@ -29,6 +29,22 @@ public sealed class RestoreOptionsTests
     }
 
     [Theory]
+    [InlineData("add")]
+    [InlineData("update")]
+    public void CommandsThatDownloadPackagesAcceptTrustOptions(string command)
+    {
+        Assert.True(CommandOptions.Parse(["package", command, "example.lib", "--allow-unsigned"]).AllowUnsigned);
+        Assert.NotNull(CommandOptions.Parse(["package", command, "example.lib", "--trusted-root", "root.json"]).TrustedRootPath);
+    }
+
+    [Fact]
+    public void OnlyTrustAcceptsAFingerprint()
+    {
+        Assert.Equal("ab", CommandOptions.Parse(["package", "trust", "--source", "https://registry.example/v3/index.json", "--fingerprint", "ab"]).Fingerprint);
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["package", "restore", "example.lib", "--fingerprint", "ab"]));
+    }
+
+    [Theory]
     [InlineData("check")]
     [InlineData("build")]
     [InlineData("run")]

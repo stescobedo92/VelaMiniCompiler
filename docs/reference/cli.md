@@ -200,66 +200,69 @@ the command with exit code 1.
 
 ## Package publishing
 
-`vela package` implements the gallery publish workflow:
-
-- **pack** reads `vela.toml`, validates the version as SemVer 2.0 (prerelease
-  suffixes supported), and writes `<name>.<version>.vpkg` under `artifacts/`
-  (or `--output`). The archive embeds a `vpkg.json` manifest with the package
-  name, version, kind, and a SHA-256 hash per file, and uses fixed timestamps
-  so repeated packs are byte-identical.
+- **pack** reads `vela.toml`, validates the version as SemVer 2.0 and writes
+  `<name>.<version>.vpkg` under `artifacts/` (or `--output`). `--version`
+  publishes another version than the manifest's. The archive has the sources,
+  the license, the readme and icon that the manifest names, and a `vpkg.json`
+  with a SHA-256 hash per file. The finished archive is checked with the rules
+  of the registry. Fixed timestamps make repeated packs byte-identical.
 - **login** stores an API key for a registry source in
   `~/.vela/credentials.json`. The key comes from `--api-key`, the
-  `VELA_API_KEY` environment variable, or a hidden interactive prompt. On
-  Linux/macOS the file is restricted to owner read/write.
-- **push** uploads a `.vpkg` archive. A source ending in `.json` is treated as
-  a NuGet-style service index: its `resources` array must advertise a
-  `PackagePublish` entry whose `@id` becomes the upload endpoint. Any other
-  source URL is used directly. The key is sent in the `X-Vela-ApiKey` header;
-  HTTP 401/403, 409 (duplicate version), and 413 (too large) map to
-  actionable errors.
+  `VELA_API_KEY` environment variable, or a hidden interactive prompt. The file
+  is encrypted for the current user on Windows, and only the owner can read it
+  on Linux and macOS.
+- **push** uploads a `.vpkg` archive. A source ending in `.json` is a service
+  index whose `PackagePublish` resource, on the same origin, receives the
+  upload. Any other URL is used directly. A registry without that resource is
+  read-only. Uploads need HTTPS outside loopback.
 - **logout** removes the stored credential for a source.
 
-The default source is `https://packages.vela.dev/v3/index.json`.
+`vela package source <url>` sets your default registry, `none` removes it, and
+without an argument the command prints it. A command uses `--source`, then
+`VELA_REGISTRY_SOURCE`, then that default. There is no built-in registry.
+`VELA_HOME` moves the whole `~/.vela` directory.
 
 ## Source-library registries
 
-Separate from the `.vpkg` gallery flow, `.vlpkg` source-library registries
-(file directories or the self-hosted registry server) support discovery and
-manifest management:
-
-- **search** queries the registry's `/search` endpoint (or scans a file
-  registry) and lists each package with its newest version and every
-  published version. Results are discovery metadata only.
-- **add** restores the newest version satisfying the range into the local
-  cache (verified when the registry serves TUF metadata), writes a
-  `name = { version = "...", source = "..." }` entry into `vela.toml`, and
-  rewrites `vela.lock` (schema v2 records registry entries portably).
-  `VELA_CACHE_DIR` overrides the cache root.
+- **trust** pins the root of a signed registry when it matches `--fingerprint`.
+  Without a fingerprint it prints the one that the registry serves, pins nothing
+  and exits with code 2.
+- **search** lists the matching packages with their newest version and every
+  published version. On a static feed the filter runs on your computer.
+- **add** downloads the newest version in the range with its dependencies,
+  writes `name = { version = "...", source = "..." }` into `vela.toml`, and
+  records the exact versions in `vela.lock`. If a step fails, both files stay
+  unchanged. `VELA_CACHE_DIR` overrides the cache root.
+- **restore**, in a project or with its directory, downloads everything in
+  `vela.lock`. Run it after cloning. With a package name it downloads only that
+  package, and `--version` takes a range.
 - **remove** deletes the declaration and rewrites the lock; the cache copy
   stays for other projects.
-- **update** restores the newest version allowed by each declared range (or
-  one dependency with `--version` to move it to a new range).
-- **outdated** compares declared ranges, the cached copy, the newest allowed
-  version, and the newest published version.
+- **update** moves every dependency to the newest version in its range. With a
+  name and `--version`, it moves one dependency to a new range.
+- **outdated** compares the locked version, the newest one in the range and the
+  newest published one.
 
-Publishing to the self-hosted registry requires its `Registry:ApiKey`
-configuration and published versions are immutable; credentials are
-DPAPI-encrypted on Windows and pushes require HTTPS outside loopback.
+A project uses one version of each package. The application chooses first, and
+an incompatible request from a dependency is an error that names both.
+[Publish and consume packages](/guides/publish-packages) shows the commands in
+order.
 
 ### Restore and trust
 
-`restore` uses the file/HTTP `.vlpkg` registry protocol, separate from the
-gallery `.vpkg` publishing flow above. The default restore source is the
-local `registry` directory. A signed registry is trusted only through an
-explicit root, obtained through an independently authenticated channel:
+A signed registry is trusted only through an explicit root, whose fingerprint or
+file you obtained through an independently authenticated channel:
 
 ```sh
-vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+vela package trust --source https://packages.example/v3/index.json --fingerprint 3f1c...e09a
+vela package restore acme.math --version '^1.0.0' --source https://packages.example/v3/index.json --trusted-root ./trusted-root.json
 ```
 
-The root used for a successful restore is pinned per source under
-`~/.vela/trust` (`VELA_TRUST_DIR` relocates it, `VELA_TUF_ROOT` supplies the
-root without the flag), so later restores can omit `--trusted-root`. Signed
+Either command pins the root per source under `~/.vela/trust`
+(`VELA_TRUST_DIR` relocates it, `VELA_TUF_ROOT` supplies the root without the
+flag), so later commands need neither option. `add`, `restore` and `update`
+accept `--trusted-root` and `--allow-unsigned`. Without any source, `add`,
+`restore` and `search` use a `registry` directory when there is one. Signed
 root rotations are verified step by step, metadata rollback is rejected, and
 cached archives are re-verified before reuse. Deleting the trust records
 means provisioning a current trusted root again. Trust on first use exists

@@ -38,11 +38,12 @@ expongan las entradas. No equivale a una vulnerabilidad remota demostrada.
 - El soporte de metadatos implementa raíces y targets. No implementa los roles
   timestamp, snapshot ni delegaciones de TUF; no se presenta como TUF completo.
   Eliminar el estado de confianza local elimina su memoria contra rollback.
-- La publicación utiliza un administrador con clave configurada, no un modelo
-  multiusuario. El directorio del registro y el caché deben tener permisos del
-  sistema operativo que impidan su modificación por usuarios no confiables.
-- El registro de dependencias `.vlpkg` y la galería de herramientas `.vpkg` son
-  protocolos distintos. Véase la [guía del registro](registry-security.md).
+- La revisión cubrió el primer servidor de registro, con una sola clave de
+  administración y protocolos distintos para `.vlpkg` y `.vpkg`. Lo reemplazó un
+  servidor con cuentas y un único formato de archivo. Véase la
+  [seguridad del registro](registry-security.md). El directorio del registro y la
+  caché deben tener permisos del sistema operativo que impidan su modificación por
+  usuarios no confiables.
 - No se certifica ausencia de otros defectos. No hubo explotación de sistemas
   externos, pruebas de carga ni auditoría completa de dependencias.
 

@@ -29,7 +29,7 @@ features:
     details: Importa los adaptadores que necesitas para interfaces gráficas, HTTP, Swagger, inyección de dependencias, GraphQL, gRPC, SQLite, PostgreSQL, DuckDB, YAML y JSON.
   - icon: 📦
     title: Paquetes y registros firmados
-    details: Admite rutas locales, registros de código fuente .vlpkg con verificación TUF, gestión desde la CLI y un archivo vela.lock determinista.
+    details: Publica bibliotecas en tu propio registro, restáuralas con verificación TUF y fija las versiones exactas en vela.lock.
   - icon: 🐞
     title: Servidor de lenguaje y depurador
     details: Navega y renombra símbolos con vela-lsp. Usa vela-dap para puntos de interrupción, ejecución paso a paso, inspección de variables y evaluación de solo lectura.

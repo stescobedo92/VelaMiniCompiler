@@ -1,0 +1,154 @@
+using System.Net;
+using System.Text.Json;
+using Xunit;
+
+namespace Vela.Registry.Server.Tests;
+
+public sealed class PackageManagementTests
+{
+    [Fact]
+    public async Task OnlyOwnersPublishAndManageAPackage()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        var key = await bea.CreateKeyAsync();
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await registry.PushAsync(TestArchive.Create(version: "2.0.0"), key));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await bea.PutAsync("api/v1/packages/acme.demo/1.0.0/listing", new { listed = false }));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Forbidden, "not_owner", await bea.PutAsync("api/v1/packages/acme.demo/1.0.0/deprecation", new { reason = "legacy" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await bea.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "bea" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await bea.DeleteAsync("api/v1/packages/acme.demo/owners/ana"));
+        Assert.True((await registry.GetJsonAsync("api/v1/packages/acme.demo")).GetProperty("listed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task OwnershipNeedsAnAcceptedInvitation()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        var beaKey = await bea.CreateKeyAsync();
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "nobody" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "ana" }));
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "BEA" }));
+        var invitation = Assert.Single((await bea.GetJsonAsync("api/v1/account/invitations")).EnumerateArray());
+        Assert.Equal("acme.demo", invitation.GetProperty("packageId").GetString());
+        Assert.Equal("ana", invitation.GetProperty("invitedBy").GetString());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await registry.PushAsync(TestArchive.Create(version: "1.1.0"), beaKey));
+
+        await Browser.SucceedAsync(bea.PostAsync("api/v1/account/invitations/acme.demo/decline"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await bea.PostAsync("api/v1/account/invitations/acme.demo/accept"));
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "bea" }));
+        await Browser.SucceedAsync(bea.PostAsync("api/v1/account/invitations/acme.demo/accept"));
+        await registry.PublishAsync(beaKey, "acme.demo", "1.1.0");
+        Assert.Equal(["ana", "bea"], (await registry.GetJsonAsync("api/v1/packages/acme.demo/owners")).EnumerateArray().Select(static item => item.GetProperty("handle").GetString()));
+        Assert.Equal(1, (await registry.GetJsonAsync("api/v1/packages?q=owner:bea")).GetProperty("total").GetInt64());
+
+        await Browser.SucceedAsync(bea.DeleteAsync("api/v1/packages/acme.demo/owners/ana"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "last_owner", await bea.DeleteAsync("api/v1/packages/acme.demo/owners/bea"));
+        Assert.Equal(0, (await registry.GetJsonAsync("api/v1/packages?q=owner:ana")).GetProperty("total").GetInt64());
+        Assert.Equal("bea", Assert.Single((await registry.GetJsonAsync("api/v1/packages/acme.demo/owners")).EnumerateArray()).GetProperty("handle").GetString());
+    }
+
+    [Fact]
+    public async Task ListingAcceptsAKeyWithTheUnlistScope()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        var push = await ana.CreateKeyAsync(scopes: "push-version");
+        var unlist = await ana.CreateKeyAsync("acme.*", scopes: "unlist");
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "scope", await SetListedAsync(registry, push));
+        using var response = await SetListedAsync(registry, unlist);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var detail = await registry.GetJsonAsync("api/v1/packages/acme.demo");
+        Assert.False(detail.GetProperty("listed").GetBoolean());
+        Assert.Equal(0, (await registry.GetJsonAsync("api/v1/packages?q=demo")).GetProperty("total").GetInt64());
+        var mine = await ana.GetJsonAsync("api/v1/account/packages");
+        Assert.False(Assert.Single(mine.GetProperty("items").EnumerateArray()).GetProperty("listed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task DeprecationIsValidatedShownAndRemoved()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        var key = await ana.CreateKeyAsync();
+        await registry.PublishAsync(key, "acme.demo");
+        await registry.PublishAsync(key, "acme.next");
+        const string Path = "api/v1/packages/acme.demo/1.0.0/deprecation";
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await ana.PutAsync(Path, new { reason = "boring" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await ana.PutAsync(Path, new { reason = "legacy", alternateId = "acme.missing" }));
+        await Browser.SucceedAsync(ana.PutAsync(Path, new { reason = "legacy", message = "Use the new one", alternateId = "Acme.Next" }));
+        var detail = await registry.GetJsonAsync("api/v1/packages/acme.demo");
+        Assert.True(detail.GetProperty("deprecated").GetBoolean());
+        Assert.Equal("acme.next", detail.GetProperty("latest").GetProperty("deprecation").GetProperty("alternateId").GetString());
+        await Browser.SucceedAsync(ana.PutAsync(Path, null));
+        Assert.Equal(JsonValueKind.Null, (await registry.GetJsonAsync("api/v1/packages/acme.demo/1.0.0")).GetProperty("deprecation").ValueKind);
+    }
+
+    [Fact]
+    public async Task ReservedPrefixesProtectNewIdsAndMarkVerifiedPackages()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var admin = await registry.SignInAdminAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var (anaKey, beaKey) = (await ana.CreateKeyAsync(), await bea.CreateKeyAsync());
+        await registry.PublishAsync(beaKey, "acme.before");
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await ana.PostAsync("api/v1/admin/prefixes", new { prefix = "acme", owner = "ana" }));
+        var reserved = await admin.PostJsonAsync("api/v1/admin/prefixes", new { prefix = "Acme.*", owner = "ana" });
+        Assert.Equal("acme", reserved.GetProperty("prefix").GetString());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await admin.PostAsync("api/v1/admin/prefixes", new { prefix = "acme", owner = "bea" }));
+        await Browser.SucceedAsync(admin.PostAsync("api/v1/admin/prefixes", new { prefix = "acme.tools", owner = "bea" }));
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "prefix_reserved", await registry.PushAsync(TestArchive.Create("acme.new"), beaKey));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "prefix_reserved", await registry.PushAsync(TestArchive.Create("acme"), beaKey));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "prefix_reserved", await registry.PushAsync(TestArchive.Create("acme.tools.x"), anaKey));
+        await registry.PublishAsync(anaKey, "acme.new");
+        await registry.PublishAsync(beaKey, "acme.tools.x");
+        await registry.PublishAsync(beaKey, "acme.before", "1.1.0");
+        await registry.PublishAsync(beaKey, "acmeish.fine");
+        Assert.Equal(
+            [("acme.before", false), ("acme.new", true), ("acme.tools.x", true), ("acmeish.fine", false)],
+            (await registry.GetJsonAsync("api/v1/packages?q=id:acme")).GetProperty("items").EnumerateArray()
+                .Select(static item => (item.GetProperty("id").GetString()!, item.GetProperty("verified").GetBoolean())).Order());
+
+        await Browser.SucceedAsync(admin.DeleteAsync("api/v1/admin/prefixes/acme"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await admin.DeleteAsync("api/v1/admin/prefixes/acme"));
+        Assert.False((await registry.GetJsonAsync("api/v1/packages/acme.new")).GetProperty("verified").GetBoolean());
+        Assert.Equal("acme.tools", Assert.Single((await admin.GetJsonAsync("api/v1/admin/prefixes")).EnumerateArray()).GetProperty("prefix").GetString());
+    }
+
+    [Fact]
+    public async Task ReportsReachAdministratorsWhoCanUnlist()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var admin = await registry.SignInAdminAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.BadRequest, "invalid_request", await bea.PostAsync("api/v1/packages/acme.demo/report", new { reason = "malware", message = " " }));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.BadRequest, "invalid_request", await bea.PostAsync("api/v1/packages/acme.demo/report", new { reason = "noise", message = "x" }));
+        await Browser.SucceedAsync(bea.PostAsync("api/v1/packages/acme.demo/report", new { reason = "malware", message = "It is not a demo." }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await bea.GetAsync("api/v1/admin/reports"));
+        var report = Assert.Single((await admin.GetJsonAsync("api/v1/admin/reports")).GetProperty("items").EnumerateArray());
+        Assert.Equal("bea", report.GetProperty("reportedBy").GetString());
+        await Browser.SucceedAsync(admin.PutAsync("api/v1/packages/acme.demo/1.0.0/listing", new { listed = false }));
+        Assert.True((await registry.VerifiedTargetsAsync())[TestArchive.Target("acme.demo", "1.0.0")].IsUnlisted);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await registry.PushAsync(TestArchive.Create(version: "1.1.0"), await admin.CreateKeyAsync()));
+    }
+
+    private static Task<HttpResponseMessage> SetListedAsync(RegistryFixture registry, string key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, "api/v1/packages/acme.demo/1.0.0/listing") { Content = System.Net.Http.Json.JsonContent.Create(new { listed = false }) };
+        request.Headers.Add("X-Vela-ApiKey", key);
+        return registry.Client.SendAsync(request);
+    }
+}
