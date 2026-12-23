@@ -124,33 +124,36 @@ vela fmt src --check
 ## Documentación {#documentation}
 `vela doc` convierte comentarios validados `///` y `/** */` en Markdown. Acepta un archivo o un directorio recursivo. Por defecto escribe una página por archivo e `index.md` en `docs/api`. `--output` permite otro destino o un archivo combinado si termina en `.md`. Convierte `@param`, `@returns` y `@throws` en secciones, copia las firmas y omite `@doc(hidden)`. Los errores de análisis producen salida 1.
 
-## Publicación en galería {#package-publishing}
+## Publicación de paquetes {#package-publishing}
 
-- **pack** lee `vela.toml`, comprueba SemVer 2.0 con versiones preliminares y escribe `<nombre>.<versión>.vpkg` en `artifacts/` o `--output`. El archivo contiene `vpkg.json` con nombre, versión, clase y SHA-256 por archivo. Las marcas temporales fijas permiten reproducir el contenido.
-- **login** guarda la clave del origen en `~/.vela/credentials.json`. La obtiene de `--api-key`, `VELA_API_KEY` o un diálogo oculto. Linux y macOS restringen el archivo al propietario.
-- **push** envía un archivo `.vpkg`. Un origen terminado en `.json` se trata como índice de servicios tipo NuGet. El arreglo `resources` debe contener `PackagePublish` y su `@id` indica el destino. Las demás URL se usan directamente. La clave viaja en `X-Vela-ApiKey`. Se distinguen los errores 401 y 403, 409 por duplicado y 413 por tamaño.
+- **pack** lee `vela.toml`, comprueba SemVer 2.0 y escribe `<nombre>.<versión>.vpkg` en `artifacts/` o `--output`. `--version` publica otra versión distinta de la del manifiesto. El archivo contiene las fuentes, la licencia, el readme y el icono que nombra el manifiesto y un `vpkg.json` con SHA-256 por archivo. El resultado se comprueba con las reglas del registro. Las marcas temporales fijas permiten reproducir el contenido.
+- **login** guarda la clave del origen en `~/.vela/credentials.json`. La obtiene de `--api-key`, `VELA_API_KEY` o un diálogo oculto. Windows cifra el archivo para el usuario actual. En Linux y macOS solo puede leerlo su propietario.
+- **push** envía un archivo `.vpkg`. Un origen terminado en `.json` es un índice de servicios cuyo recurso `PackagePublish`, en el mismo origen, recibe la carga. Las demás URL se usan directamente. Un registro sin ese recurso es de solo lectura. Las cargas exigen HTTPS fuera de la interfaz local.
 - **logout** elimina la credencial del origen.
 
-El origen predeterminado es `https://packages.vela.dev/v3/index.json`.
+`vela package source <url>` establece tu registro predeterminado, `none` lo quita y sin argumento el comando lo muestra. Cada comando usa `--source`, después `VELA_REGISTRY_SOURCE` y después ese valor. No hay un registro incorporado. `VELA_HOME` cambia de lugar todo el directorio `~/.vela`.
 
 ## Registros de bibliotecas de código fuente {#source-library-registries}
-Los registros `.vlpkg` locales o alojados en un servidor propio tienen un protocolo separado de la galería `.vpkg`.
 
-- **search** consulta `/search` o recorre un registro local y muestra la última versión y todas las publicadas. Sus resultados sirven para descubrir paquetes.
-- **add** restaura la versión más reciente del intervalo en caché, comprueba los metadatos TUF cuando corresponda y escribe `name = { version = "...", source = "..." }` en `vela.toml`. Actualiza `vela.lock` con el esquema portátil v2. `VELA_CACHE_DIR` cambia el destino de caché.
+- **trust** fija la raíz de un registro firmado cuando coincide con `--fingerprint`. Sin una huella muestra la que sirve el registro, no fija nada y termina con el código 2.
+- **search** muestra los paquetes que coinciden con su última versión y todas las publicadas. En una fuente estática el filtro se aplica en tu equipo.
+- **add** descarga la versión más reciente del intervalo con sus dependencias, escribe `name = { version = "...", source = "..." }` en `vela.toml` y anota las versiones exactas en `vela.lock`. Si un paso falla, ambos archivos quedan igual. `VELA_CACHE_DIR` cambia el destino de caché.
+- **restore**, en un proyecto o con su directorio, descarga todo lo que indica `vela.lock`. Ejecútalo después de clonar. Con el nombre de un paquete descarga solo ese y `--version` admite un intervalo.
 - **remove** quita la declaración y actualiza el bloqueo, manteniendo la copia de caché para otros proyectos.
-- **update** elige la versión más reciente permitida por cada intervalo. Puedes cambiar el intervalo de una dependencia con `--version`.
-- **outdated** compara los intervalos declarados, la versión en caché, la última permitida y la última publicada.
+- **update** pasa cada dependencia a la versión más reciente de su intervalo. Con un nombre y `--version` cambia una dependencia a otro intervalo.
+- **outdated** compara la versión bloqueada, la más reciente del intervalo y la última publicada.
 
-El registro propio requiere `Registry:ApiKey` para publicar. Las versiones son inmutables. Windows protege las credenciales con DPAPI. Fuera de la interfaz local se exige HTTPS.
+Un proyecto usa una sola versión de cada paquete. La aplicación elige primero y una petición incompatible de una dependencia es un error que nombra ambas. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
+
 ### Restauración y confianza {#restore-and-trust}
-`restore` utiliza el protocolo de archivos o HTTP de `.vlpkg`. Por defecto usa el directorio local `registry`. Para un registro firmado, obtén la raíz de confianza por un canal autenticado independiente.
+Para confiar en un registro firmado, obtén la huella o el archivo de su raíz por un canal autenticado independiente.
 
 ```sh
-vela package restore acme.math --version '^1.0.0' --source https://registry.example/ --trusted-root ./trusted-root.json
+vela package trust --source https://packages.example/v3/index.json --fingerprint 3f1c...e09a
+vela package restore acme.math --version '^1.0.0' --source https://packages.example/v3/index.json --trusted-root ./trusted-root.json
 ```
 
-La raíz aceptada se fija por origen en `~/.vela/trust`. Puedes cambiar la ubicación con `VELA_TRUST_DIR` o suministrar la raíz con `VELA_TUF_ROOT`. Después puedes omitir `--trusted-root`. Las rotaciones se comprueban paso a paso, se rechazan retrocesos y se verifican de nuevo los archivos en caché. Si borras los registros de confianza, debes proporcionar otra vez la raíz actual.
+Cualquiera de los dos comandos fija la raíz por origen en `~/.vela/trust`. Puedes cambiar la ubicación con `VELA_TRUST_DIR` o suministrar la raíz con `VELA_TUF_ROOT`. Los comandos posteriores no necesitan ninguna de las opciones. `add`, `restore` y `update` admiten `--trusted-root` y `--allow-unsigned`. Sin ningún origen, `add`, `restore` y `search` usan un directorio `registry` si existe. Las rotaciones se comprueban paso a paso, se rechazan retrocesos y se verifican de nuevo los archivos en caché. Si borras los registros de confianza, debes proporcionar otra vez la raíz actual.
 
 La confianza en el primer uso requiere `VELA_TRUST_ON_FIRST_USE=1` y, si es HTTP sin cifrar fuera del equipo, también `VELA_ALLOW_INSECURE_TOFU=1`. En un registro de desarrollo sin firma puedes usar `--allow-unsigned` o `VELA_ALLOW_UNSIGNED=1`. Es incompatible con `--trusted-root` y no permite rebajar la confianza de un origen conocido ni aceptar metadatos TUF parciales o mal formados.
 

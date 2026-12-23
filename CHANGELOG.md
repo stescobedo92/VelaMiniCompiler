@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Package registry
+
+- `vela-registry` is now a complete gallery server: accounts with two-factor authentication, API keys with scopes, patterns and expiry, package owners, reserved prefixes, search, download counts, unlisting and deprecation. It signs the TUF targets in the same transaction that publishes a version and renews them before they expire. The root key stays offline.
+- `vela-registry export-static` writes a signed read-only feed for a static host such as GitHub Pages. `src/Vela.Registry.Server/Dockerfile` builds a non-root image that runs with a read-only file system.
+- `vela package trust` pins a registry by the fingerprint of its root, and `vela package source` sets your default registry. `vela package restore` in a project restores every dependency at the versions in `vela.lock`.
+- `vela package add` and `restore` include the dependencies of packages, select one version of each and explain conflicts. `add` and `update` leave `vela.toml` unchanged when they fail. `restore` and `outdated` honour prereleases and unlisted versions.
+- `vela package pack` includes the readme, the icon and gallery metadata, and checks the archive with the rules of the registry.
+- See [publish and consume packages](docs/guides/publish-packages.md) and [run your own registry](docs/guides/run-registry.md).
+
+**Upgrading**
+
+- There is no default registry. Pass `--source`, set `VELA_REGISTRY_SOURCE` or run `vela package source` once. Earlier versions used `packages.vela.dev`, which does not exist.
+- The registry server has a new configuration and new routes below `/v3` and `/api`. `RegistryRoot`, `Registry:ApiKey` and `POST /packages/{name}/{version}` are gone. `vela-registry import` publishes existing `.vpkg` and `.vlpkg` archives.
+- Published names are lower case. A dependency graph that needs two incompatible versions of a package is now an error.
+
 ## 0.7.0 — 2026-12-22
 
 [Release guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) · [Guía en español](https://stescobedo92.github.io/VelaMiniCompiler/es/overview/next.html) · [Application and firmware examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html)

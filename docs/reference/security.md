@@ -12,15 +12,15 @@ findings SEC-01 through SEC-12.
 
 ## Registries and packages
 
-- **Authenticated, immutable publishing.** The self-hosted registry rejects
-  publishes without a valid `X-Vela-ApiKey` (compared in constant time) and
-  answers 503 when no key is configured at all. Published versions cannot be
-  overwritten (409) unless an operator explicitly allows it, uploads are
-  capped at 32 MiB while streaming, and the archive must unpack safely with a
-  manifest matching its publish route.
+- **Authenticated, immutable publishing.** The [self-hosted registry](/registry-security)
+  accepts a package only from its owners, with an API key limited by scope, name
+  pattern and expiry, or from a signed-in session. Published versions cannot be
+  overwritten (409), uploads are capped at 32 MiB while streaming, and the
+  archive must unpack safely and match its own list of hashes.
 - **Signed restores.** HTTP(S) registries must serve TUF metadata; the signed
   targets choose the version and bound the download. Trust is anchored only
-  through an explicit root (`--trusted-root`/`VELA_TUF_ROOT`) or a root
+  through an explicit root (`vela package trust --fingerprint`,
+  `--trusted-root` or `VELA_TUF_ROOT`) or a root
   already pinned per source; trust on first use requires the
   `VELA_TRUST_ON_FIRST_USE=1` opt-in and is never anchored over plain HTTP
   (loopback aside) unless `VELA_ALLOW_INSECURE_TOFU=1`. Unsigned registries
@@ -30,7 +30,8 @@ findings SEC-01 through SEC-12.
 - **Credentials.** Gallery API keys are DPAPI-encrypted for the current user
   on Windows (legacy plaintext is re-encrypted on the next write) and stored
   owner-only on Unix. Pushes require HTTPS outside loopback, and a service
-  index cannot downgrade the publish endpoint to cleartext.
+  index cannot move the publish endpoint to cleartext or to another origin.
+  There is no built-in registry that could receive a key by mistake.
 
 ## Runtime adapters
 

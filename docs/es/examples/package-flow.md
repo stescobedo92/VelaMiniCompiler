@@ -5,7 +5,7 @@ description: "Crea una biblioteca y gestiona la dependencia desde una aplicació
 
 # Publicar y consumir un paquete
 
-El ejercicio usa un registro local que funciona sin conexión. Para un servidor propio puedes pasar `--source https://registry.example/`.
+El ejercicio usa un registro local que funciona sin conexión. Los mismos comandos aceptan la dirección de un servidor. Para publicar allí la biblioteca, sigue [Publicar y consumir paquetes](/es/guides/publish-packages).
 
 ## 1. Crear la biblioteca {#_1-scaffold-the-library}
 
@@ -65,6 +65,6 @@ vela package update acme.math --version ^1.0.0
 vela package remove acme.math demo
 ```
 
-`outdated` informa del intervalo declarado, la versión en caché, la más reciente permitida y la última publicada. En registros HTTP firmados, cada restauración pasa por la verificación TUF. La [guía de paquetes](/es/guides/packages) explica por qué los resultados de búsqueda no determinan la confianza.
+`outdated` informa del intervalo declarado, la versión bloqueada, la más reciente permitida y la última publicada. En registros HTTP firmados, cada restauración pasa por la verificación TUF. La [guía de paquetes](/es/guides/packages) explica por qué los resultados de búsqueda no determinan la confianza.
 
 Siguiente paso · [Formulario de escritorio](/es/examples/gui-form).

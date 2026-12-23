@@ -7,6 +7,18 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## Próxima versión {#unreleased}
+
+- `vela-registry` es ahora un servidor de galería completo, con cuentas, verificación en dos pasos, claves de API con permisos y caducidad, propietarios, prefijos reservados, búsqueda, descargas, versiones ocultas y obsoletas. Firma los destinos TUF en la misma transacción que publica y los renueva antes de que caduquen. La clave raíz permanece sin conexión.
+- `vela-registry export-static` escribe una fuente firmada de solo lectura para alojamientos estáticos. También hay una imagen de contenedor sin privilegios y con sistema de archivos de solo lectura.
+- `vela package trust` fija un registro por la huella de su raíz, `vela package source` establece tu registro predeterminado y `vela package restore` restaura un proyecto completo con las versiones de `vela.lock`.
+- `add` y `restore` incluyen las dependencias de los paquetes, eligen una versión de cada uno y explican los conflictos. Si `add` o `update` fallan, `vela.toml` no cambia.
+- `pack` incluye el readme, el icono y los datos de la galería y comprueba el archivo con las reglas del registro.
+
+Al actualizar, ten en cuenta que ya no hay un registro predeterminado. Usa `--source`, `VELA_REGISTRY_SOURCE` o `vela package source`. El servidor tiene otra configuración y otras rutas, y `vela-registry import` publica los archivos existentes. Los nombres publicados usan minúsculas. Necesitar dos versiones incompatibles de un paquete es ahora un error.
+
+Consulta [Publicar y consumir paquetes](/es/guides/publish-packages) y [Ejecutar un registro propio](/es/guides/run-registry).
+
 ## 0.7.0
 
 Crea aplicaciones de escritorio, WebAssembly y Android con `vela new app`. Las plantillas experimentales `kernel` y `realtime` generan proyectos para Multiboot y controladores de tiempo acotado. Consulta los [destinos, herramientas y límites](../overview/platforms).

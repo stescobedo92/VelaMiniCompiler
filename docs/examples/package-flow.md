@@ -6,8 +6,8 @@ description: Scaffold a source-library package, find it in a registry, add it to
 # Publish and consume a package
 
 This walkthrough uses a local file registry, so every step works offline.
-The same commands take `--source https://registry.example/` for the
-self-hosted registry server.
+The same commands take the address of a server. To publish the library to one, follow
+[Publish and consume packages](/guides/publish-packages).
 
 ## 1. Scaffold the library
 
@@ -70,7 +70,7 @@ vela package update acme.math --version ^1.0.0
 vela package remove acme.math demo
 ```
 
-`outdated` reports the declared range, the cached version, the newest
+`outdated` reports the declared range, the locked version, the newest
 version the range allows, and the newest published version. On signed HTTP
 registries every restore still flows through TUF verification — search
 results never influence which version gets trusted, as the
