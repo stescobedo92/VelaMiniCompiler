@@ -31,7 +31,7 @@ internal sealed class AccountService(
 
     private readonly IDataProtector _totpProtector = protection.CreateProtector("Vela.Registry.Totp.v1");
 
-    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep);
+    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep, bool Disabled);
 
     public async Task<long> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
     {
@@ -97,7 +97,9 @@ internal sealed class AccountService(
         }
 
         throttle.Succeed(counter);
-        return account.Id;
+        return account.Disabled
+            ? throw RegistryProblem.Forbidden("account_disabled", "The operator of this registry disabled this account.")
+            : account.Id;
     }
 
     public MeResponse Me(long userId) => database.Read(session => session.First(
@@ -286,7 +288,7 @@ internal sealed class AccountService(
         SELECT u.handle, u.display_name, u.bio, u.website, u.created_at,
             (SELECT count(*) FROM owners o JOIN packages p ON p.id = o.package_id WHERE o.user_id = u.id AND p.latest_id IS NOT NULL),
             (SELECT coalesce(sum(p.downloads), 0) FROM owners o JOIN packages p ON p.id = o.package_id WHERE o.user_id = u.id)
-        FROM users u WHERE u.handle = $handle
+        FROM users u WHERE u.handle = $handle AND u.disabled_at IS NULL
         """,
         static row => new OwnerProfile(row.GetString(0), row.Text(1), row.Text(2), row.Text(3), row.Time(4), row.GetInt64(5), row.GetInt64(6)),
         ("$handle", handle.ToLowerInvariant()))) ?? throw RegistryProblem.NotFound($"There is no owner '{handle}'.");
@@ -353,8 +355,8 @@ internal sealed class AccountService(
 
     // The condition is one of three constants in this class.
     private Account? Find(string condition, object value) => database.Read(session => session.First(
-        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step FROM users WHERE " + condition,
-        static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5)),
+        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step, disabled_at IS NOT NULL FROM users WHERE " + condition,
+        static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5), row.GetBoolean(6)),
         ("$value", value)));
 
     /// <summary>Checks a password: for a sign-in, or for the form field that a signed-in user filled in.</summary>

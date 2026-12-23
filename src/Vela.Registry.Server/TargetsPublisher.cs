@@ -1,20 +1,27 @@
-using System.IO.Compression;
-using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
 
 namespace Vela.Registry.Server;
 
-/// <summary>The current targets document, also compressed once for every client that accepts it, with its strong ETag.</summary>
-internal sealed record TargetsSnapshot(long Version, DateTimeOffset Expires, byte[] Content, byte[] Compressed, string ETag);
-
 /// <summary>
-/// Signs targets metadata. The document is stored in the database by the same transaction that changes a version, so a
-/// published version and its signature become visible together, also when several processes write.
+/// Signs targets metadata. The transaction that changes a version also stores the signature of the list that contains the
+/// change, so a published version and its signature become visible together, also when several processes write.
 /// </summary>
-internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust trust, RegistrySettings settings, TimeProvider clock)
+/// <remarks>
+/// Building and signing the list takes longer the more versions there are, so it happens before the transaction, from a
+/// snapshot. The transaction starts by checking that the list is still the one the new one was made from.
+/// </remarks>
+internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust trust, RegistrySettings settings, TimeProvider clock) : IDisposable
 {
+    /// <summary>Selects what <see cref="ReadTarget"/> reads; the caller adds a condition or the order.</summary>
+    public const string SelectTargets =
+        "SELECT p.name, v.version, v.size, v.sha256, v.listed FROM versions v JOIN packages p ON p.id = v.package_id";
+
     private static readonly DateTimeOffset VersionEpoch = new(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    private TargetsSnapshot? _current;
+    private readonly SemaphoreSlim _changes = new(1, 1);
+    private readonly Lock _loading = new();
+    private TargetsDocument? _current;
+    private TargetsDocument? _next;
 
     /// <summary>
     /// Clients refuse a version lower than one they have seen. Counting seconds keeps versions increasing even after the
@@ -22,77 +29,150 @@ internal sealed class TargetsPublisher(RegistryDatabase database, RegistryTrust 
     /// </summary>
     public static int VersionAt(DateTimeOffset now) => checked((int)(now - VersionEpoch).TotalSeconds);
 
-    /// <summary>Returns the current document, re-reading it only when another process signed a newer one.</summary>
-    public TargetsSnapshot Current()
+    public static SignedTarget ReadTarget(SqliteDataReader row) =>
+        new(row.GetString(0), row.GetString(1), row.GetInt64(2), row.GetString(3), row.GetBoolean(4));
+
+    /// <summary>Returns the current document. It is built from the rows only when another process signed it.</summary>
+    public TargetsDocument Current()
     {
-        var cached = Volatile.Read(ref _current);
-        var version = database.Read(static session => session.Number("SELECT version FROM tuf_targets"));
-        if (cached is not null && cached.Version == version)
+        if (Find(database.Read(StoredSignature)) is { } known)
         {
-            return cached;
+            return known;
         }
 
-        var loaded = database.Read(static session => session.First(
-            "SELECT version, expires_at, content FROM tuf_targets",
-            static row => (Version: row.GetInt64(0), Expires: row.Time(1), Content: row.GetFieldValue<byte[]>(2))));
-        var snapshot = new TargetsSnapshot(loaded.Version, loaded.Expires, loaded.Content, Compress(loaded.Content), $"\"{Convert.ToHexStringLower(SHA256.HashData(loaded.Content))}\"");
-        Volatile.Write(ref _current, snapshot);
-        return snapshot;
-    }
-
-    private static byte[] Compress(byte[] content)
-    {
-        using var output = new MemoryStream(content.Length / 2);
-        using (var gzip = new GZipStream(output, CompressionLevel.Optimal))
+        lock (_loading)
         {
-            gzip.Write(content);
+            return database.Read(Load);
         }
-
-        return output.ToArray();
     }
 
-    /// <summary>Signs the state that <paramref name="session"/>'s write transaction is about to commit.</summary>
-    public void Sign(RegistrySession session)
+    /// <summary>Changes published versions and signs the new list in one transaction.</summary>
+    /// <param name="plan">Reads from a snapshot what will change, and refuses what is not allowed before the work of signing.</param>
+    /// <param name="apply">
+    /// Makes the change. The versions are still those that <paramref name="plan"/> read, but everything else may have changed,
+    /// so it repeats the checks.
+    /// </param>
+    public async Task<T> ChangeAsync<T>(
+        Func<RegistrySession, IReadOnlyCollection<TargetChange>> plan, Func<RegistrySession, T> apply, CancellationToken cancellationToken, bool renew = false)
     {
-        var targets = session.All(
-            """
-            SELECT p.name, v.version, v.size, v.sha256, v.listed FROM versions v JOIN packages p ON p.id = v.package_id
-            ORDER BY p.name || '/' || v.version || '/'
-            """,
-            static row => new SignedTarget(row.GetString(0), row.GetString(1), row.GetInt64(2), row.GetString(3), row.GetBoolean(4)));
-        var now = clock.GetUtcNow();
+        await _changes.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            while (true)
+            {
+                var (changes, basis) = database.Read(session => (plan(session), Load(session)));
+                var next = changes.Count == 0 && !renew ? basis : Sign(basis, changes);
 
-        var version = Math.Max(session.Number("SELECT version FROM tuf_targets") + 1, VersionAt(now));
-        var expires = now + settings.TargetsLifetime;
-        var content = TufDocuments.SignTargets(checked((int)version), expires, targets, trust.TargetsKey);
-        session.Execute(
-            """
-            INSERT INTO tuf_targets(id, version, expires_at, key_id, content) VALUES(1, $version, $expires, $key, $content)
-            ON CONFLICT(id) DO UPDATE SET version = $version, expires_at = $expires, key_id = $key, content = $content
-            """,
-            ("$version", version), ("$expires", expires), ("$key", trust.TargetsKey.Id), ("$content", content));
+                // A request can ask for the new list between the commit and the end of this method.
+                Volatile.Write(ref _next, next);
+                var (done, result) = await database.WriteAsync(session =>
+                {
+                    if (StoredSignature(session) != basis.Signature)
+                    {
+                        return (false, default(T)!);
+                    }
+
+                    var value = apply(session);
+                    if (next != basis)
+                    {
+                        Store(session, next);
+                    }
+
+                    return (true, value);
+                }, cancellationToken).ConfigureAwait(false);
+                if (done)
+                {
+                    Volatile.Write(ref _current, next);
+                    return result;
+                }
+
+                // An administration command signed in the meantime. Start again from its list.
+            }
+        }
+        finally
+        {
+            _changes.Release();
+        }
     }
 
     /// <summary>
     /// Signs again, whatever is stored. A server does it when it starts: its data may come from a backup or a disk snapshot,
     /// and clients that saw a later version would refuse the restored document until the next publication.
     /// </summary>
-    public Task RenewAsync(CancellationToken cancellationToken) => database.WriteAsync(Sign, cancellationToken);
+    public Task RenewAsync(CancellationToken cancellationToken) =>
+        ChangeAsync(static _ => [], static _ => true, cancellationToken, renew: true);
 
     /// <summary>Signs again when there is no document, the key changed or less than half of the lifetime is left.</summary>
-    public Task<bool> RenewIfNeededAsync(CancellationToken cancellationToken) => database.WriteAsync(session =>
+    public async Task<bool> RenewIfNeededAsync(CancellationToken cancellationToken)
     {
         var renewAt = clock.GetUtcNow() + (settings.TargetsLifetime / 2);
-        if (session.Exists(
-            "SELECT 1 FROM tuf_targets WHERE expires_at > $renew AND key_id = $key",
-            ("$renew", renewAt), ("$key", trust.TargetsKey.Id)))
+        if (database.Read(session => session.Exists(
+            "SELECT 1 FROM tuf_targets WHERE expires_at > $renew AND key_id = $key", ("$renew", renewAt), ("$key", trust.TargetsKey.Id))))
         {
             return false;
         }
 
-        Sign(session);
+        await RenewAsync(cancellationToken).ConfigureAwait(false);
         return true;
-    }, cancellationToken);
+    }
+
+    public void Dispose() => _changes.Dispose();
+
+    private static string StoredSignature(RegistrySession session) =>
+        session.First("SELECT signature FROM tuf_targets", static row => row.GetString(0)) ?? string.Empty;
+
+    private static void Store(RegistrySession session, TargetsDocument document) => session.Execute(
+        """
+        INSERT INTO tuf_targets(id, version, expires_at, key_id, signature) VALUES(1, $version, $expires, $key, $signature)
+        ON CONFLICT(id) DO UPDATE SET version = $version, expires_at = $expires, key_id = $key, signature = $signature
+        """,
+        ("$version", document.Version), ("$expires", document.Expires), ("$key", document.KeyId), ("$signature", document.Signature));
+
+    private TargetsDocument? Find(string signature)
+    {
+        var current = Volatile.Read(ref _current);
+        if (current is null || current.Signature != signature)
+        {
+            current = Volatile.Read(ref _next);
+        }
+
+        return current?.Signature == signature ? current : null;
+    }
+
+    /// <summary>Returns the document of the snapshot that <paramref name="session"/> reads.</summary>
+    private TargetsDocument Load(RegistrySession session)
+    {
+        var stored = session.First(
+            "SELECT version, expires_at, key_id, signature FROM tuf_targets",
+            static row => (Version: row.GetInt32(0), Expires: row.Time(1), KeyId: row.GetString(2), Signature: row.GetString(3)));
+        if (stored.Signature is null)
+        {
+            return TargetsDocument.Restore([], 0, default, string.Empty, string.Empty);
+        }
+
+        if (Find(stored.Signature) is { } known)
+        {
+            return known;
+        }
+
+        var targets = session.All(SelectTargets + " ORDER BY p.name || '/' || v.version || '/'", ReadTarget);
+        var document = TargetsDocument.Restore(targets, stored.Version, stored.Expires, stored.KeyId, stored.Signature);
+        Volatile.Write(ref _current, document);
+        return document;
+    }
+
+    private TargetsDocument Sign(TargetsDocument basis, IReadOnlyCollection<TargetChange> changes)
+    {
+        var added = changes.Where(static change => change.Kind == TargetChangeKind.Add).Sum(static change => (long)TargetsDocument.MaxLength(change.Target));
+        if (added != 0 && basis.Content.Length + added > settings.MaxSignedListBytes)
+        {
+            // Clients stop reading a list that is too long, and then no package of the registry can be restored.
+            throw PublishQuota.Full($"its signed list of versions reached {PublishQuota.Size(settings.MaxSignedListBytes)}");
+        }
+
+        var now = clock.GetUtcNow();
+        return basis.With(changes, Math.Max(checked(basis.Version + 1), VersionAt(now)), now + settings.TargetsLifetime, trust.TargetsKey);
+    }
 }
 
 /// <summary>Keeps the targets metadata fresh, warns before the offline root expires and removes stale rows.</summary>

@@ -89,6 +89,8 @@ public static class RegistryApplication
         services.AddSingleton<TargetsPublisher>();
         services.AddSingleton<PackageCatalog>();
         services.AddSingleton<PackageManager>();
+        services.AddSingleton<PackageRemover>();
+        services.AddSingleton<PublishQuota>();
         services.AddSingleton<PackagePublisher>();
         services.AddSingleton<UploadSlots>();
         services.AddSingleton<FailureThrottle>();

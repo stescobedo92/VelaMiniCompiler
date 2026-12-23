@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using System.Text;
 using Vela.Packages;
 using Vela.Packages.Tuf;
 
@@ -20,6 +21,20 @@ internal sealed class StagedPackage(string directory, long size, string sha256, 
 
     public string Version => Package.Manifest.Version;
 
+    public SignedTarget Target => new(Name, Version, Size, Sha256, Listed: true);
+
+    /// <summary>Gets what the version adds to the storage: the archive, the icon and the texts that the database keeps.</summary>
+    public long StoredBytes
+    {
+        get
+        {
+            var metadata = Package.Manifest.Metadata;
+            return Size + (Package.Icon?.Length ?? 0) + Length(Package.Readme) + Length(metadata.Description) + Length(metadata.ReleaseNotes) + Length(metadata.Summary);
+
+            static long Length(string? text) => text is null ? 0 : Encoding.UTF8.GetByteCount(text);
+        }
+    }
+
     public void Dispose()
     {
         if (System.IO.Directory.Exists(Directory))
@@ -31,7 +46,7 @@ internal sealed class StagedPackage(string directory, long size, string sha256, 
 
 /// <summary>Receives archives and publishes them: files, rows and signed metadata become visible together.</summary>
 internal sealed class PackagePublisher(
-    RegistryDatabase database, TargetsPublisher targets, RegistrySettings settings, TimeProvider clock)
+    TargetsPublisher targets, PublishQuota quota, RegistrySettings settings, TimeProvider clock)
 {
     public const string ArchiveFile = "package.vpkg";
     public const string IconFile = "icon.png";
@@ -151,76 +166,177 @@ internal sealed class PackagePublisher(
     {
         // From here on the outcome must be known: a client that disconnects does not abort the commit.
         cancellationToken.ThrowIfCancellationRequested();
-        await database.WriteAsync(session =>
-        {
-            Add(session, caller, package);
-            targets.Sign(session);
-        }, CancellationToken.None).ConfigureAwait(false);
+        await targets.ChangeAsync(
+            session =>
+            {
+                Authorize(session, caller, package);
+                return [new TargetChange(TargetChangeKind.Add, package.Target)];
+            },
+            session =>
+            {
+                Add(session, caller, package, Authorize(session, caller, package), import: false);
+                return true;
+            },
+            CancellationToken.None).ConfigureAwait(false);
     }
 
-    /// <summary>Publishes many archives in one transaction with one signature and skips existing versions.</summary>
-    /// <returns>The published packages.</returns>
-    public Task<IReadOnlyList<StagedPackage>> ImportAsync(Caller owner, IReadOnlyList<StagedPackage> batch) =>
-        database.WriteAsync<IReadOnlyList<StagedPackage>>(session =>
-        {
-            var added = new List<StagedPackage>(batch.Count);
-            foreach (var package in batch)
+    /// <summary>
+    /// Publishes many archives in one transaction with one signature. The operator does it, so the limits of accounts do not
+    /// apply, and a version that was removed returns if the archive is the same.
+    /// </summary>
+    /// <returns>How many versions are new, and why others that are not published either were skipped.</returns>
+    public async Task<(int Added, IReadOnlyList<string> Skipped)> ImportAsync(Caller owner, IReadOnlyList<StagedPackage> batch)
+    {
+        var (added, skipped) = (new List<StagedPackage>(batch.Count), new List<string>());
+        await targets.ChangeAsync(
+            session =>
             {
-                if (!session.Exists(
-                    "SELECT 1 FROM versions v JOIN packages p ON p.id = v.package_id WHERE p.name = $name AND v.version = $version",
-                    ("$name", package.Name), ("$version", package.Version)))
+                added.Clear();
+                skipped.Clear();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var package in batch)
                 {
-                    Add(session, owner, package);
+                    var id = FindPackage(session, package);
+                    if (VersionExists(session, id, package) || !seen.Add(package.Target.Path))
+                    {
+                        continue;
+                    }
+
+                    if (FindRemoval(session, id, package, import: true) is { } removal)
+                    {
+                        skipped.Add(removal.Message);
+                        continue;
+                    }
+
                     added.Add(package);
                 }
-            }
 
-            if (added.Count != 0)
+                return added.ConvertAll(static package => new TargetChange(TargetChangeKind.Add, package.Target));
+            },
+            session =>
             {
-                targets.Sign(session);
-            }
+                foreach (var package in added)
+                {
+                    Add(session, owner, package, AuthorizeImport(session, owner, package), import: true);
+                }
 
-            return added;
-        });
+                return true;
+            },
+            CancellationToken.None).ConfigureAwait(false);
+        return (added.Count, skipped);
+    }
 
-    /// <summary>Authorizes and adds one version inside the caller's transaction.</summary>
-    private void Add(RegistrySession session, Caller caller, StagedPackage staged)
+    private static long FindPackage(RegistrySession session, StagedPackage staged) =>
+        session.Number("SELECT id FROM packages WHERE name = $name", ("$name", staged.Name));
+
+    private static bool VersionExists(RegistrySession session, long id, StagedPackage staged) =>
+        session.Exists("SELECT 1 FROM versions WHERE package_id = $id AND version = $version", ("$id", id), ("$version", staged.Version));
+
+    /// <summary>
+    /// Finds out whether an operator removed this package or version. Clients may have locked the number, so it never names
+    /// other bytes; only an import of the same archive undoes the removal.
+    /// </summary>
+    private static RegistryProblem? FindRemoval(RegistrySession session, long id, StagedPackage staged, bool import)
+    {
+        var removed = session.First(
+            "SELECT sha256 FROM removed_versions WHERE package_id = $id AND version = $version", static row => row.GetString(0),
+            ("$id", id), ("$version", staged.Version));
+        if (removed is not null)
+        {
+            return import && removed == staged.Sha256 ? null : RegistryProblem.Conflict(
+                "version_removed", $"'{staged.Name}' {staged.Version} was removed by the operator of the registry, and its number cannot be used again.");
+        }
+
+        return session.Exists("SELECT 1 FROM packages WHERE id = $id AND removed_at IS NOT NULL", ("$id", id))
+            ? RegistryProblem.Conflict("package_removed", $"'{staged.Name}' was removed by the operator of the registry, and its name cannot be used again.")
+            : null;
+    }
+
+    /// <summary>Checks everything that can refuse a publication.</summary>
+    /// <returns>The package, or zero for a new one.</returns>
+    private long Authorize(RegistrySession session, Caller caller, StagedPackage staged)
+    {
+        caller.EnsureStillValid(session);
+        var id = FindPackage(session, staged);
+        if (id != 0 && FindRemoval(session, id, staged, import: false) is { } removal)
+        {
+            throw removal;
+        }
+
+        AuthorizeOwner(session, caller, id, staged);
+        quota.EnsureAccountAllows(session, caller.UserId, staged.StoredBytes, newPackage: id == 0);
+        quota.EnsureSpace(session, staged.StoredBytes);
+        return id;
+    }
+
+    private long AuthorizeImport(RegistrySession session, Caller owner, StagedPackage staged)
+    {
+        var id = FindPackage(session, staged);
+        if (id != 0 && FindRemoval(session, id, staged, import: true) is { } removal)
+        {
+            throw removal;
+        }
+
+        // The removal of a package or of the account of its only owner leaves it without one.
+        if (id != 0 && !session.Exists("SELECT 1 FROM owners WHERE package_id = $id", ("$id", id)))
+        {
+            session.Execute("INSERT INTO owners(package_id, user_id) VALUES($package, $user)", ("$package", id), ("$user", owner.UserId));
+        }
+
+        AuthorizeOwner(session, owner, id, staged);
+        quota.EnsureSpace(session, staged.StoredBytes);
+        return id;
+    }
+
+    private static void AuthorizeOwner(RegistrySession session, Caller caller, long id, StagedPackage staged)
+    {
+        if (id == 0)
+        {
+            caller.EnsureScope(ApiKeyGrant.PushNew, staged.Name);
+            PackageManager.EnsurePrefixAllows(session, caller, staged.Name);
+            return;
+        }
+
+        PackageManager.EnsureOwner(session, caller, id, staged.Name);
+        caller.EnsureScope(ApiKeyGrant.PushVersion, staged.Name);
+        if (VersionExists(session, id, staged))
+        {
+            throw RegistryProblem.Conflict("version_exists", $"'{staged.Name}' {staged.Version} is already published, and versions are immutable. Increase the version.");
+        }
+    }
+
+    /// <summary>Adds one authorized version inside the caller's transaction.</summary>
+    private void Add(RegistrySession session, Caller caller, StagedPackage staged, long id, bool import)
     {
         var (manifest, metadata) = (staged.Package.Manifest, staged.Package.Manifest.Metadata);
         var now = clock.GetUtcNow();
-        var id = session.Number("SELECT id FROM packages WHERE name = $name", ("$name", manifest.Name));
+        quota.Charge(session, caller.UserId, staged.StoredBytes, newPackage: id == 0, daily: !import);
         if (id == 0)
         {
-            caller.EnsureScope(ApiKeyGrant.PushNew, manifest.Name);
-            PackageManager.EnsurePrefixAllows(session, caller, manifest.Name);
             id = session.Insert(
                 "INSERT INTO packages(name, created_at, updated_at) VALUES($name, $now, $now)", ("$name", manifest.Name), ("$now", now));
             session.Execute("INSERT INTO owners(package_id, user_id) VALUES($package, $user)", ("$package", id), ("$user", caller.UserId));
-            session.Execute("INSERT INTO package_names(rowid, name) VALUES($id, $name)", ("$id", id), ("$name", manifest.Name));
         }
-        else
+
+        if (import)
         {
-            PackageManager.EnsureOwner(session, caller, id, manifest.Name);
-            caller.EnsureScope(ApiKeyGrant.PushVersion, manifest.Name);
-            if (session.Exists("SELECT 1 FROM versions WHERE package_id = $id AND version = $version", ("$id", id), ("$version", manifest.Version)))
-            {
-                throw RegistryProblem.Conflict("version_exists", $"'{manifest.Name}' {manifest.Version} is already published, and versions are immutable. Increase the version.");
-            }
+            session.Execute("DELETE FROM removed_versions WHERE package_id = $id AND version = $version", ("$id", id), ("$version", manifest.Version));
+            session.Execute("UPDATE packages SET removed_at = NULL WHERE id = $id", ("$id", id));
         }
 
         var versionId = session.Insert(
             """
             INSERT INTO versions(package_id, version, prerelease, kind, title, summary, description, authors, license, tags, targets,
-                project_url, repository_url, release_notes, has_icon, size, sha256, published_at, published_by)
+                project_url, repository_url, release_notes, has_icon, size, sha256, stored, published_at, published_by)
             VALUES($package, $version, $prerelease, $kind, $title, $summary, $description, $authors, $license, $tags, $targets,
-                $project, $repository, $notes, $icon, $size, $sha256, $now, $user)
+                $project, $repository, $notes, $icon, $size, $sha256, $stored, $now, $user)
             """,
             ("$package", id), ("$version", manifest.Version), ("$prerelease", SemVer.Parse(manifest.Version).IsPrerelease),
             ("$kind", FormatKind(manifest.Kind)), ("$title", metadata.Title), ("$summary", metadata.Summary), ("$description", metadata.Description),
             ("$authors", RegistryRows.Join(metadata.Authors)), ("$license", metadata.License), ("$tags", RegistryRows.Join(metadata.Tags)),
             ("$targets", RegistryRows.Join(metadata.Targets)), ("$project", metadata.ProjectUrl), ("$repository", metadata.RepositoryUrl),
             ("$notes", metadata.ReleaseNotes), ("$icon", staged.Package.Icon is not null), ("$size", staged.Size), ("$sha256", staged.Sha256),
-            ("$now", now), ("$user", caller.UserId));
+            ("$stored", staged.StoredBytes), ("$now", now), ("$user", caller.UserId));
         if (staged.Package.Readme is not null)
         {
             session.Execute("INSERT INTO readmes(version_id, content) VALUES($id, $content)", ("$id", versionId), ("$content", staged.Package.Readme));

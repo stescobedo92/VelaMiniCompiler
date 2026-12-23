@@ -333,7 +333,7 @@ internal static class RegistryEndpoints
         return false;
     }
 
-    private static IResult Metadata(HttpContext context, byte[] content, string etag)
+    private static IResult Metadata(HttpContext context, ReadOnlyMemory<byte> content, string etag)
     {
         context.Response.Headers.CacheControl = "no-cache";
         return Results.Bytes(content, "application/json", entityTag: new EntityTagHeaderValue(etag));

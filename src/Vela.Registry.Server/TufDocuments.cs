@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,9 +6,6 @@ using System.Text.Json;
 using Vela.Packages.Tuf;
 
 namespace Vela.Registry.Server;
-
-/// <summary>One archive listed in targets metadata.</summary>
-internal readonly record struct SignedTarget(string Name, string Version, long Length, string Sha256, bool Listed);
 
 /// <summary>A P-256 signing key and the key id that its public half has in root metadata.</summary>
 internal sealed class TufSigningKey : IDisposable
@@ -122,50 +118,6 @@ internal static class TufDocuments
         return Envelope(canonical, signers);
     }
 
-    /// <summary>
-    /// Creates targets metadata. The document is written directly in canonical form (sorted members, no whitespace), so
-    /// the bytes served are the bytes signed and nothing is parsed or sorted again.
-    /// </summary>
-    /// <param name="version">The metadata version, higher than every one published before.</param>
-    /// <param name="expires">When clients stop accepting the document.</param>
-    /// <param name="targets">Archives ordered by target path in ordinal order.</param>
-    /// <param name="signer">The online targets key.</param>
-    public static byte[] SignTargets(int version, DateTimeOffset expires, IReadOnlyCollection<SignedTarget> targets, TufSigningKey signer)
-    {
-        var output = new ArrayBufferWriter<byte>(256 + (targets.Count * 200));
-        output.Write("{\"_type\":\"targets\",\"expires\":\""u8);
-        Write(output, FormatTime(expires));
-        output.Write("\",\"spec_version\":\"1.0\",\"targets\":{"u8);
-        var first = true;
-        foreach (var target in targets)
-        {
-            // Names, versions and digests are validated ASCII without quotes or backslashes, so nothing needs escaping.
-            output.Write(first ? "\""u8 : ",\""u8);
-            first = false;
-            Write(output, target.Name);
-            output.Write("/"u8);
-            Write(output, target.Version);
-            output.Write("/package.vlpkg\":{"u8);
-            if (!target.Listed)
-            {
-                output.Write("\"custom\":{\"unlisted\":true},"u8);
-            }
-
-            output.Write("\"hashes\":{\"sha256\":\""u8);
-            Write(output, target.Sha256);
-            output.Write("\"},\"length\":"u8);
-            Write(output, target.Length);
-            output.Write("}"u8);
-        }
-
-        output.Write("},\"version\":"u8);
-        Write(output, version);
-        output.Write("}"u8);
-        return Envelope(output.WrittenSpan, signer);
-    }
-
-    public static string TargetPath(string name, string version) => TufVerifier.BuildArchiveTargetPath(name, version);
-
     private static byte[] Envelope(ReadOnlySpan<byte> canonical, params ReadOnlySpan<TufSigningKey> signers)
     {
         var output = new ArrayBufferWriter<byte>(canonical.Length + 512);
@@ -185,15 +137,9 @@ internal static class TufDocuments
         return output.WrittenSpan.ToArray();
     }
 
-    private static string FormatTime(DateTimeOffset time) =>
+    internal static string FormatTime(DateTimeOffset time) =>
         time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     private static void Write(ArrayBufferWriter<byte> output, string ascii) =>
         output.Advance(Encoding.ASCII.GetBytes(ascii, output.GetSpan(ascii.Length)));
-
-    private static void Write(ArrayBufferWriter<byte> output, long number)
-    {
-        _ = Utf8Formatter.TryFormat(number, output.GetSpan(20), out var written);
-        output.Advance(written);
-    }
 }

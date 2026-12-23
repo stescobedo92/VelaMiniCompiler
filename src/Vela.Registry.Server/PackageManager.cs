@@ -33,18 +33,31 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             throw RegistryProblem.Invalid("'listed' must be true or false.", "listed");
         }
 
-        return database.WriteAsync(session =>
+        return targets.ChangeAsync(
+            session =>
+            {
+                var target = session.First(TargetsPublisher.SelectTargets + " WHERE v.id = $id", TargetsPublisher.ReadTarget, ("$id", Authorize(session).Version));
+                return target.Listed == listed ? [] : [new TargetChange(TargetChangeKind.Update, target with { Listed = listed })];
+            },
+            session =>
+            {
+                var (package, versionId) = Authorize(session);
+                if (session.Execute("UPDATE versions SET listed = $listed WHERE id = $id AND listed <> $listed", ("$listed", listed), ("$id", versionId)) != 0)
+                {
+                    Refresh(session, package);
+                }
+
+                return true;
+            },
+            cancellationToken);
+
+        (long Package, long Version) Authorize(RegistrySession session)
         {
             var package = PackageCatalog.FindPackage(session, id);
             caller.EnsureScope(ApiKeyGrant.Unlist, id.ToLowerInvariant());
             EnsureModerator(session, caller, package, id);
-            var versionId = FindVersion(session, package, id, version);
-            if (session.Execute("UPDATE versions SET listed = $listed WHERE id = $id AND listed <> $listed", ("$listed", listed), ("$id", versionId)) != 0)
-            {
-                Refresh(session, package);
-                targets.Sign(session);
-            }
-        }, cancellationToken);
+            return (package, FindVersion(session, package, id, version));
+        }
     }
 
     public Task SetDeprecationAsync(Caller caller, string id, string version, DeprecationRequest? request, CancellationToken cancellationToken)
@@ -61,7 +74,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             var package = PackageCatalog.FindPackage(session, id);
             EnsureModerator(session, caller, package, id);
             var versionId = FindVersion(session, package, id, version);
-            if (alternate is not null && !session.Exists("SELECT 1 FROM packages WHERE name = $name", ("$name", alternate)))
+            if (alternate is not null && !session.Exists("SELECT 1 FROM packages WHERE name = $name AND removed_at IS NULL", ("$name", alternate)))
             {
                 throw RegistryProblem.Invalid($"There is no package '{alternate}'.", "alternateId");
             }
@@ -236,14 +249,29 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             }
         }
 
-        var display = stable != 0 ? stable : latest != 0 ? latest : versions[0].Id;
-        var name = session.First("SELECT name FROM packages WHERE id = $id", static row => row.GetString(0), ("$id", package))!;
+        var display = stable != 0 ? stable : latest != 0 ? latest : versions.Count != 0 ? versions[0].Id : 0;
+        var (name, wasHidden) = session.First(
+            "SELECT name, display_id IS NULL FROM packages WHERE id = $id", static row => (row.GetString(0), row.GetBoolean(1)), ("$id", package));
         session.Execute(
             """
-            UPDATE packages SET stable_id = nullif($stable, 0), latest_id = nullif($latest, 0), display_id = $display,
-                kind = (SELECT kind FROM versions WHERE id = $display), verified = $verified WHERE id = $id
+            UPDATE packages SET stable_id = nullif($stable, 0), latest_id = nullif($latest, 0), display_id = nullif($display, 0),
+                kind = coalesce((SELECT kind FROM versions WHERE id = $display), ''), verified = $verified WHERE id = $id
             """,
             ("$stable", stable), ("$latest", latest), ("$display", display), ("$verified", IsVerified(session, package, name)), ("$id", package));
+        if (display == 0)
+        {
+            // Every version was removed. The row stays, because it keeps the name, the owners and what was removed.
+            session.Execute("DELETE FROM package_tags WHERE package_id = $id", ("$id", package));
+            session.Execute("DELETE FROM package_targets WHERE package_id = $id", ("$id", package));
+            session.Execute("DELETE FROM package_search WHERE rowid = $id", ("$id", package));
+            session.Execute("DELETE FROM package_names WHERE rowid = $id", ("$id", package));
+            return;
+        }
+
+        if (wasHidden)
+        {
+            session.Execute("INSERT INTO package_names(rowid, name) VALUES($id, $name)", ("$id", package), ("$name", name));
+        }
 
         var text = session.First(
             """
@@ -291,7 +319,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             : throw PackageCatalog.UnknownPackage($"{id} {version}");
 
     private static long FindUser(RegistrySession session, string? handle, string? field) =>
-        session.Number("SELECT id FROM users WHERE handle = $handle", ("$handle", (handle ?? string.Empty).Trim().ToLowerInvariant())) is var found and > 0
+        session.Number("SELECT id FROM users WHERE handle = $handle AND disabled_at IS NULL", ("$handle", (handle ?? string.Empty).Trim().ToLowerInvariant())) is var found and > 0
             ? found
             : throw (field is null
                 ? RegistryProblem.NotFound($"There is no account '{handle}'.")

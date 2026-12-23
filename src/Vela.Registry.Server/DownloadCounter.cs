@@ -45,7 +45,11 @@ internal sealed partial class DownloadCounter(RegistryDatabase database, TimePro
                 foreach (var (version, count) in batch)
                 {
                     total += count;
-                    session.Execute("UPDATE versions SET downloads = downloads + $count WHERE id = $id", ("$count", count), ("$id", version));
+                    if (session.Execute("UPDATE versions SET downloads = downloads + $count WHERE id = $id", ("$count", count), ("$id", version)) == 0)
+                    {
+                        continue; // An operator removed the version after the download.
+                    }
+
                     session.Execute(
                         "UPDATE packages SET downloads = downloads + $count WHERE id = (SELECT package_id FROM versions WHERE id = $id)",
                         ("$count", count), ("$id", version));
