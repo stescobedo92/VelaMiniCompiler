@@ -49,7 +49,18 @@ public sealed class VelaRwLock : IDisposable
     public static VelaRwLock Create() => new();
 
     /// <summary>Blocks until a shared read lock is acquired.</summary>
-    public void ReadLock() => _lock.EnterReadLock();
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    public void ReadLock(string sourceLocation)
+    {
+        try
+        {
+            _lock.EnterReadLock();
+        }
+        catch (LockRecursionException exception)
+        {
+            throw new VelaConcurrencyException("This thread already holds the lock.", sourceLocation, exception);
+        }
+    }
 
     /// <summary>Releases one shared read lock held by the current thread.</summary>
     /// <param name="sourceLocation">The originating Vela source location.</param>
@@ -66,7 +77,18 @@ public sealed class VelaRwLock : IDisposable
     }
 
     /// <summary>Blocks until the exclusive write lock is acquired.</summary>
-    public void WriteLock() => _lock.EnterWriteLock();
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    public void WriteLock(string sourceLocation)
+    {
+        try
+        {
+            _lock.EnterWriteLock();
+        }
+        catch (LockRecursionException exception)
+        {
+            throw new VelaConcurrencyException("This thread already holds the lock.", sourceLocation, exception);
+        }
+    }
 
     /// <summary>Releases the exclusive write lock held by the current thread.</summary>
     /// <param name="sourceLocation">The originating Vela source location.</param>
@@ -216,8 +238,12 @@ public static class VelaConcurrency
     /// <returns>A task that completes after the wait.</returns>
     public static async Task SleepAsync(int milliseconds, VelaCancellation cancellation, string sourceLocation)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(milliseconds);
         ArgumentNullException.ThrowIfNull(cancellation);
+        if (milliseconds < 0)
+        {
+            throw new VelaConcurrencyException("The time to wait cannot be negative.", sourceLocation);
+        }
+
         try
         {
             await Task.Delay(milliseconds, cancellation.Token).ConfigureAwait(false);

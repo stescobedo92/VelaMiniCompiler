@@ -48,7 +48,7 @@ public sealed class CoreModuleTests
 
         Assert.Equal(42, VelaMath.Abs(-42, "test:1:1"));
         Assert.Equal(decimal.MaxValue, VelaMath.Abs(decimal.MinValue));
-        Assert.Equal(7, VelaMath.Clamp(9, 0, 7));
+        Assert.Equal(7, VelaMath.Clamp(9, 0, 7, "test:1:1"));
         Assert.Equal(9d, VelaMath.Sqrt(81d, "test:1:1"));
         Assert.Throws<VelaArithmeticException>(() => VelaMath.Sqrt(-1d, "test:1:1"));
         Assert.Equal("Vela", VelaEncoding.Base64Decode(VelaEncoding.Base64Encode("Vela"), "test:1:1"));
@@ -89,17 +89,17 @@ public sealed class CoreModuleTests
         Assert.Equal(2, VelaEnvironment.ArgumentCount());
         Assert.Equal("second", VelaEnvironment.Argument(1).Value);
         Assert.True(VelaEnvironment.Argument(2).IsNone);
-        Assert.False(string.IsNullOrWhiteSpace(VelaEnvironment.CurrentDirectory()));
+        Assert.False(string.IsNullOrWhiteSpace(VelaEnvironment.CurrentDirectory("test:1:1")));
     }
 
     [Fact]
     public void ExpandedIo_PerformsDeterministicCrossPlatformFileAndDirectoryOperations()
     {
         var root = VelaIo.TemporaryDirectory("test:1:1");
-        var nested = VelaIo.Combine(root, "nested", "test:1:1");
-        var source = VelaIo.Combine(nested, "source.txt", "test:1:1");
-        var copy = VelaIo.Combine(nested, "copy.txt", "test:1:1");
-        var moved = VelaIo.Combine(nested, "moved.log", "test:1:1");
+        var nested = VelaIo.Combine(root, "nested");
+        var source = VelaIo.Combine(nested, "source.txt");
+        var copy = VelaIo.Combine(nested, "copy.txt");
+        var moved = VelaIo.Combine(nested, "moved.log");
         try
         {
             VelaIo.CreateDirectory(nested, "test:1:1");
@@ -109,8 +109,8 @@ public sealed class CoreModuleTests
 
             VelaIo.CopyFile(source, copy, overwrite: false, sourceLocation: "test:1:1");
             VelaIo.MoveFile(copy, moved, overwrite: false, sourceLocation: "test:1:1");
-            Assert.Equal("moved.log", VelaIo.FileName(moved, "test:1:1"));
-            Assert.Equal(".log", VelaIo.Extension(moved, "test:1:1"));
+            Assert.Equal("moved.log", VelaIo.FileName(moved));
+            Assert.Equal(".log", VelaIo.Extension(moved));
             Assert.Equal(
                 VelaIo.ListFiles(nested, "test:1:1").ToArray().Order(StringComparer.Ordinal),
                 VelaIo.ListFiles(nested, "test:1:1").ToArray());

@@ -55,6 +55,111 @@ public sealed partial class CoreFailureTests : IDisposable
     }
 
     [Fact]
+    public void FilesHaveNoMark()
+    {
+        var path = Path.Combine(_folder, "text.txt");
+
+        VelaIo.WriteText(path, "ñ", Line);
+        VelaIo.AppendText(path, "é", Line);
+        Assert.Equal("ñé"u8.ToArray(), File.ReadAllBytes(path));
+        VelaIo.WriteLines(path, ["ñ"], Line);
+        Assert.Equal(Encoding.UTF8.GetBytes("ñ" + Environment.NewLine), File.ReadAllBytes(path));
+        File.WriteAllBytes(path, [0xEF, 0xBB, 0xBF, (byte)'a']);
+        Assert.Equal("a", VelaIo.ReadText(path, Line));
+    }
+
+    [Fact]
+    public void AFailureOfAFileNamesTheLine()
+    {
+        var missing = Path.Combine(_folder, "missing", "text.txt");
+        Action[] operations =
+        [
+            () => VelaIo.ReadText(missing, Line), () => VelaIo.WriteText(missing, "", Line), () => VelaIo.AppendText(missing, "", Line),
+            () => VelaIo.ReadLines(missing, Line), () => VelaIo.WriteLines(missing, [], Line), () => VelaIo.DeleteFile(missing, Line),
+            () => VelaIo.CopyFile(missing, "x", true, Line), () => VelaIo.MoveFile(missing, "x", true, Line), () => VelaIo.FileSize(missing, Line),
+            () => VelaIo.CreateDirectory("", Line), () => VelaIo.DeleteDirectory(missing, true, Line), () => VelaIo.ListFiles(missing, Line),
+            () => VelaIo.ListDirectories(missing, Line), () => VelaIo.FullPath("", Line), () => VelaData.OpenStream(missing, false, Line)
+        ];
+
+        Assert.All(operations, static operation =>
+        {
+            var failure = Assert.Throws<VelaIoException>(operation);
+            Assert.EndsWith($"({Line})", failure.Message, StringComparison.Ordinal);
+            Assert.NotNull(failure.InnerException);
+            Assert.DoesNotContain("Parameter", failure.Message, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task AFailureOfAStreamNamesTheLine()
+    {
+        var path = Path.Combine(_folder, "bytes.bin");
+        await using (var stream = VelaData.OpenStream(path, create: true, Line))
+        {
+            Assert.Equal($"A read takes from 1 to 16777216 bytes. ({Line})", Assert.Throws<VelaIoException>(() => VelaData.Read(stream, 0, Line)).Message);
+        }
+
+        Assert.Throws<VelaIoException>(() => VelaData.OpenStream(path, create: true, Line));
+        var closed = VelaData.OpenStream(path, create: false, Line);
+        Assert.Throws<VelaIoException>(() => VelaData.Write(closed, new byte[1], Line));
+        using var cancelled = VelaCancellation.Create();
+        cancelled.Cancel();
+        await Assert.ThrowsAsync<VelaCancellationException>(() => VelaData.ReadAsync(closed, 1, cancelled, Line));
+        VelaData.Close(closed, Line);
+        using var cancellation = VelaCancellation.Create();
+
+        Assert.Equal($"The stream is closed. ({Line})", Assert.Throws<VelaIoException>(() => VelaData.Read(closed, 1, Line)).Message);
+        Assert.Throws<VelaIoException>(() => VelaData.Length(closed, Line));
+        Assert.Throws<VelaIoException>(() => VelaData.Rewind(closed, Line));
+        await Assert.ThrowsAsync<VelaIoException>(() => VelaData.ReadAsync(closed, 1, cancellation, Line));
+        await Assert.ThrowsAsync<VelaIoException>(() => VelaData.WriteAsync(closed, new byte[1], cancellation, Line));
+    }
+
+    [Fact]
+    public void AWrongArgumentIsAVelaFailure()
+    {
+        ReadOnlyMemory<byte> bytes = "abc"u8.ToArray();
+
+        Assert.Equal("bc"u8.ToArray(), VelaData.Slice(bytes, 1, 2, Line).ToArray());
+        Assert.Equal('c', VelaData.Get(bytes, 2, Line));
+        Assert.Throws<VelaIndexOutOfRangeException>(() => VelaData.Slice(bytes, 2, 2, Line));
+        Assert.Throws<VelaIndexOutOfRangeException>(() => VelaData.Slice(bytes, 1, -1, Line));
+        Assert.Throws<VelaIndexOutOfRangeException>(() => VelaData.Get(bytes, 3, Line));
+        Assert.Throws<VelaIndexOutOfRangeException>(() => VelaData.Get(bytes, -1, Line));
+        Assert.Throws<VelaFormatException>(() => VelaData.Encode("\ud800", Line));
+        Assert.Throws<VelaOverflowException>(() => VelaData.AddDays(DateOnly.MaxValue, 1, Line));
+        Assert.Throws<VelaArithmeticException>(() => VelaMath.Clamp(1, 3, 2, Line));
+        Assert.Throws<VelaArithmeticException>(() => VelaMath.Clamp(1d, 3d, 2d, Line));
+        Assert.Equal(4, Contract.Capacity(4, 0, Line));
+        Assert.Equal($"A capacity cannot be less than 1, but received 0. ({Line})", Assert.Throws<VelaFormatException>(() => Contract.Capacity(0, 1, Line)).Message);
+        Assert.Throws<VelaFormatException>(() => Contract.Capacity(long.MaxValue, 0, Line));
+    }
+
+    [Fact]
+    public async Task AWrongUseOfConcurrencyIsAVelaFailure()
+    {
+        using var guard = VelaRwLock.Create();
+        using var cancellation = VelaCancellation.Create();
+        guard.ReadLock(Line);
+
+        Assert.Throws<VelaConcurrencyException>(() => guard.ReadLock(Line));
+        Assert.Throws<VelaConcurrencyException>(() => guard.WriteLock(Line));
+        guard.ReadUnlock(Line);
+        await Assert.ThrowsAsync<VelaConcurrencyException>(() => VelaConcurrency.SleepAsync(-1, cancellation, Line));
+    }
+
+    [Fact]
+    public async Task AValueThatStoppedArrivingIsNotACancellation()
+    {
+        using var cancellation = VelaCancellation.Create();
+        var channel = new VelaChannel<int>();
+        channel.Fail(new IOException("The connection ended."));
+
+        var failure = await Assert.ThrowsAsync<VelaConcurrencyException>(() => channel.NextAsync(cancellation, Line));
+        Assert.Equal($"The values of the channel stopped: The connection ended. ({Line})", failure.Message);
+    }
+
+    [Fact]
     public void AServiceGivesTheFailureOfItsConstructor()
     {
         var services = new VelaServiceCollection();

@@ -111,9 +111,14 @@ public sealed class VelaChannel<T>
 
             return Option.None<T>();
         }
-        catch (OperationCanceledException exception)
+        catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
             throw new VelaCancellationException(sourceLocation, exception);
+        }
+        catch (Exception exception) when (exception is not VelaRuntimeException)
+        {
+            // The producer closed the channel with an error.
+            throw new VelaConcurrencyException($"The values of the channel stopped: {exception.Message}", sourceLocation, exception);
         }
     }
 

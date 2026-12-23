@@ -53,12 +53,9 @@ public static class VelaSystem
         {
             return ExecAsync(program, arguments, timeoutMilliseconds, maximumOutputBytes).GetAwaiter().GetResult();
         }
-        catch (VelaProcessException)
+        catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException or NotSupportedException or AggregateException)
         {
-            throw;
-        }
-        catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
-        {
+            // An AggregateException says that part of the processes did not end after the time limit.
             throw new VelaProcessException($"Unable to execute process '{program}'.", sourceLocation, exception);
         }
     }

@@ -163,6 +163,71 @@ public sealed class RuntimeFailureTests
     }
 
     [Fact]
+    public async Task AProgramCatchesEachFailureOfTheCoreModules()
+    {
+        var result = await RunAsync("""
+            include vela.core.json as json;
+            include vela.core.io as io;
+            include vela.core.bytes as bytes;
+            include vela.core.stream as stream;
+            include vela.core.date as date;
+            include vela.core.math as math;
+            include vela.core.di as di;
+            include vela.concurrent as concurrent;
+            record Año { año: Int; nombre: Text; size: Double; }
+            class Service() { var settings: Text = io.read_text("missing.txt"); }
+            fn attempt(name: Text, work: Fn<(), Void>) -> Void {
+                try { work(); }
+                catch VelaRuntimeException error { print($"{name}: {error.message}"); }
+            }
+            fn main() -> Void {
+                print(json.serialize(Año(2027, "Íñigo <b>", 0.5)));
+                print(json.quote("ñ"));
+                let zero = 0.0;
+                attempt("json", fn() -> Void { print(json.serialize(Año(1, "", 1.0 / zero))); });
+                attempt("io", fn() -> Void { io.write_text("missing/folder/a.txt", "a"); });
+                attempt("bytes", fn() -> Void { print(bytes.get(bytes.encode("a"), 1)); });
+                attempt("slice", fn() -> Void { bytes.slice(bytes.encode("a"), 1, 1); });
+                attempt("stream", fn() -> Void { stream.close(stream.open_read("missing.bin")); });
+                attempt("date", fn() -> Void { print(date.to_text(date.add_days(date.parse("9999-12-31").value, 1))); });
+                attempt("clamp", fn() -> Void { print(math.clamp(1, 3, 2)); });
+                attempt("lock", fn() -> Void { let guard = concurrent.rwlock_create(); concurrent.rwlock_read_lock(guard); concurrent.rwlock_write_lock(guard); });
+                let less = 0 - 1;
+                attempt("capacity", fn() -> Void { let list = List<Int>(less); print(list.count); });
+                attempt("ring", fn() -> Void { let ring = RingBuffer<Int>(less + 1); print(ring.count); });
+                attempt("channel", fn() -> Void { let values = Channel<Int>(less); print(values.count); });
+                attempt("bits", fn() -> Void { let bits = BitSet(less); print(bits.capacity); });
+                let services = di.create_collection();
+                di.add_singleton<Service>(services);
+                let provider = di.build_provider(services);
+                attempt("service", fn() -> Void { di.get_required<Service>(provider); });
+                try { di.get_required<Text>(provider); }
+                catch VelaDependencyInjectionException error { print(error.message); }
+            }
+            """);
+
+        Assert.Equal("", result.Error);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Collection(result.Output.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'),
+            static line => Assert.Equal("""{"año":2027,"nombre":"Íñigo \u003Cb\u003E","size":0.5}""", line),
+            static line => Assert.Equal("\"ñ\"", line),
+            static line => Assert.Equal("json: Invalid arithmetic operation 'Double division by zero'. (failure.vela:19:72)", line),
+            static line => Assert.Matches(@"^io: Could not find a part of the path '.*a\.txt'\. \(failure\.vela:20:34\)$", line),
+            static line => Assert.Equal("bytes: Index 1 is outside the valid range [0, 0] for length 1. (failure.vela:21:43)", line),
+            static line => Assert.Equal("slice: Index 1 is outside the valid range [0, 0] for length 1. (failure.vela:22:37)", line),
+            static line => Assert.Matches(@"^stream: Could not find file '.*missing\.bin'\. \(failure\.vela:23:51\)$", line),
+            static line => Assert.Equal("date: Arithmetic overflow during 'Date addition'. (failure.vela:24:55)", line),
+            static line => Assert.Equal("clamp: Invalid arithmetic operation 'clamp with a minimum greater than the maximum'. (failure.vela:25:43)", line),
+            static line => Assert.Equal("lock: This thread already holds the lock. (failure.vela:26:112)", line),
+            static line => Assert.Equal("capacity: A capacity cannot be less than 0, but received -1. (failure.vela:28:51)", line),
+            static line => Assert.Equal("ring: A capacity cannot be less than 1, but received 0. (failure.vela:29:47)", line),
+            static line => Assert.Equal("channel: A capacity cannot be less than 0, but received -1. (failure.vela:30:52)", line),
+            static line => Assert.Equal("bits: A capacity cannot be less than 0, but received -1. (failure.vela:31:47)", line),
+            static line => Assert.Matches(@"^service: Could not find file '.*missing\.txt'\. \(failure\.vela:10:40\)$", line),
+            static line => Assert.Equal("No service for type 'System.String' has been registered. (failure.vela:36:11)", line));
+    }
+
+    [Fact]
     public void AQueryParameterIsAScalar()
     {
         var compilation = VelaCompiler.Compile(new SourceText("""

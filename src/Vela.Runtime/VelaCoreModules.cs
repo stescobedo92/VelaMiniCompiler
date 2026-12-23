@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace Vela.Runtime;
 
@@ -110,18 +109,20 @@ public static class VelaMath
     public static float Max(float left, float right) => MathF.Max(left, right);
     public static double Max(double left, double right) => Math.Max(left, right);
     public static decimal Max(decimal left, decimal right) => Math.Max(left, right);
-    public static int Clamp(int value, int minimum, int maximum) => Math.Clamp(value, minimum, maximum);
-    public static uint Clamp(uint value, uint minimum, uint maximum) => Math.Clamp(value, minimum, maximum);
-    public static long Clamp(long value, long minimum, long maximum) => Math.Clamp(value, minimum, maximum);
-    public static float Clamp(float value, float minimum, float maximum) => Math.Clamp(value, minimum, maximum);
-    public static double Clamp(double value, double minimum, double maximum) => Math.Clamp(value, minimum, maximum);
-    public static decimal Clamp(decimal value, decimal minimum, decimal maximum) => Math.Clamp(value, minimum, maximum);
+    public static int Clamp(int value, int minimum, int maximum, string location) => minimum > maximum ? throw WrongRange(location) : Math.Clamp(value, minimum, maximum);
+    public static uint Clamp(uint value, uint minimum, uint maximum, string location) => minimum > maximum ? throw WrongRange(location) : Math.Clamp(value, minimum, maximum);
+    public static long Clamp(long value, long minimum, long maximum, string location) => minimum > maximum ? throw WrongRange(location) : Math.Clamp(value, minimum, maximum);
+    public static float Clamp(float value, float minimum, float maximum, string location) => minimum > maximum ? throw WrongRange(location) : Math.Clamp(value, minimum, maximum);
+    public static double Clamp(double value, double minimum, double maximum, string location) => minimum > maximum ? throw WrongRange(location) : Math.Clamp(value, minimum, maximum);
+    public static decimal Clamp(decimal value, decimal minimum, decimal maximum, string location) => minimum > maximum ? throw WrongRange(location) : Math.Clamp(value, minimum, maximum);
     public static double Sqrt(double value, string location) => value < 0d ? throw new VelaArithmeticException("square root of a negative value", location) : Math.Sqrt(value);
     public static double Pow(double left, double right, string location)
     {
         var result = Math.Pow(left, right);
         return double.IsFinite(result) ? result : throw new VelaOverflowException("Double exponentiation", location);
     }
+
+    private static VelaArithmeticException WrongRange(string location) => new("clamp with a minimum greater than the maximum", location);
 }
 
 /// <summary>Provides wall-clock and monotonic timing primitives.</summary>
@@ -161,43 +162,207 @@ public static class VelaRandom
 /// <summary>Provides UTF-8 text file operations with Vela-specific failures.</summary>
 public static class VelaIo
 {
+    // Without the byte order mark, which many programs read as part of the text. A file that has one is read without it.
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
     public static bool Exists(string path) => File.Exists(path);
     public static bool DirectoryExists(string path) => Directory.Exists(path);
-    public static string ReadText(string path, string sourceLocation) => Execute(() => File.ReadAllText(path, Encoding.UTF8), sourceLocation);
-    public static void WriteText(string path, string value, string sourceLocation) => Execute(() => File.WriteAllText(path, value, Encoding.UTF8), sourceLocation);
-    public static void AppendText(string path, string value, string sourceLocation) => Execute(() => File.AppendAllText(path, value, Encoding.UTF8), sourceLocation);
-    public static VelaArray<string> ReadLines(string path, string sourceLocation) => Execute(() => new VelaArray<string>(File.ReadAllLines(path, Encoding.UTF8)), sourceLocation);
-    public static void WriteLines(string path, IEnumerable<string> lines, string sourceLocation) => Execute(() => File.WriteAllLines(path, lines, Encoding.UTF8), sourceLocation);
-    public static void DeleteFile(string path, string sourceLocation) => Execute(() => File.Delete(path), sourceLocation);
-    public static void CopyFile(string source, string destination, bool overwrite, string sourceLocation) => Execute(() => File.Copy(source, destination, overwrite), sourceLocation);
-    public static void MoveFile(string source, string destination, bool overwrite, string sourceLocation) => Execute(() => File.Move(source, destination, overwrite), sourceLocation);
-    public static long FileSize(string path, string sourceLocation) => Execute(() => new FileInfo(path).Length, sourceLocation);
-    public static void CreateDirectory(string path, string sourceLocation) => Execute(() => Directory.CreateDirectory(path), sourceLocation);
+    public static string Combine(string left, string right) => Path.Combine(left, right);
+    public static string FileName(string path) => Path.GetFileName(path);
+    public static string Extension(string path) => Path.GetExtension(path);
+
+    public static string ReadText(string path, string sourceLocation)
+    {
+        try
+        {
+            return File.ReadAllText(path, Utf8);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void WriteText(string path, string value, string sourceLocation)
+    {
+        try
+        {
+            File.WriteAllText(path, value, Utf8);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void AppendText(string path, string value, string sourceLocation)
+    {
+        try
+        {
+            File.AppendAllText(path, value, Utf8);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static VelaArray<string> ReadLines(string path, string sourceLocation)
+    {
+        try
+        {
+            return new VelaArray<string>(File.ReadAllLines(path, Utf8));
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void WriteLines(string path, IEnumerable<string> lines, string sourceLocation)
+    {
+        try
+        {
+            File.WriteAllLines(path, lines, Utf8);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void DeleteFile(string path, string sourceLocation)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void CopyFile(string source, string destination, bool overwrite, string sourceLocation)
+    {
+        try
+        {
+            File.Copy(source, destination, overwrite);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void MoveFile(string source, string destination, bool overwrite, string sourceLocation)
+    {
+        try
+        {
+            File.Move(source, destination, overwrite);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static long FileSize(string path, string sourceLocation)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    public static void CreateDirectory(string path, string sourceLocation)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
     public static void DeleteDirectory(string path, bool recursive, string sourceLocation)
     {
-        ValidateDirectoryDeletion(path, recursive, sourceLocation);
-        Execute(() => Directory.Delete(path, recursive), sourceLocation);
+        try
+        {
+            ValidateDirectoryDeletion(path, recursive, sourceLocation);
+            Directory.Delete(path, recursive);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
-    public static VelaArray<string> ListFiles(string path, string sourceLocation) => Execute(
-        () => new VelaArray<string>(Directory.EnumerateFiles(path).Order(StringComparer.Ordinal)),
-        sourceLocation);
+    public static VelaArray<string> ListFiles(string path, string sourceLocation)
+    {
+        try
+        {
+            return new VelaArray<string>(Directory.EnumerateFiles(path).Order(StringComparer.Ordinal));
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
-    public static VelaArray<string> ListDirectories(string path, string sourceLocation) => Execute(
-        () => new VelaArray<string>(Directory.EnumerateDirectories(path).Order(StringComparer.Ordinal)),
-        sourceLocation);
+    public static VelaArray<string> ListDirectories(string path, string sourceLocation)
+    {
+        try
+        {
+            return new VelaArray<string>(Directory.EnumerateDirectories(path).Order(StringComparer.Ordinal));
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
-    public static string Combine(string left, string right, string sourceLocation) => Execute(() => Path.Combine(left, right), sourceLocation);
-    public static string FileName(string path, string sourceLocation) => Execute(() => Path.GetFileName(path), sourceLocation);
-    public static string Extension(string path, string sourceLocation) => Execute(() => Path.GetExtension(path), sourceLocation);
-    public static string FullPath(string path, string sourceLocation) => Execute(() => Path.GetFullPath(path), sourceLocation);
+    public static string FullPath(string path, string sourceLocation)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
-    public static string TemporaryFile(string sourceLocation) => Execute(Path.GetTempFileName, sourceLocation);
+    public static string TemporaryFile(string sourceLocation)
+    {
+        try
+        {
+            return Path.GetTempFileName();
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
-    public static string TemporaryDirectory(string sourceLocation) => Execute(
-        () => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "vela-" + Guid.NewGuid().ToString("N"))).FullName,
-        sourceLocation);
+    public static string TemporaryDirectory(string sourceLocation)
+    {
+        try
+        {
+            return Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "vela-" + Guid.NewGuid().ToString("N"))).FullName;
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
     private static void ValidateDirectoryDeletion(string path, bool recursive, string sourceLocation)
     {
@@ -211,59 +376,11 @@ public static class VelaIo
             return;
         }
 
-        var fullPath = Execute(() => Path.GetFullPath(path), sourceLocation);
+        var fullPath = Path.GetFullPath(path);
         var root = Path.GetPathRoot(fullPath);
         if (string.Equals(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         {
             throw new VelaIoException("Recursive deletion of a filesystem root is forbidden.", sourceLocation);
-        }
-    }
-
-    private static T Execute<T>(Func<T> operation, string sourceLocation)
-    {
-        try
-        {
-            return operation();
-        }
-        catch (IOException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-        catch (ArgumentException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-        catch (NotSupportedException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-    }
-
-    private static void Execute(Action operation, string sourceLocation)
-    {
-        try
-        {
-            operation();
-        }
-        catch (IOException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-        catch (UnauthorizedAccessException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-        catch (ArgumentException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
-        }
-        catch (NotSupportedException exception)
-        {
-            throw new VelaIoException(exception.Message, sourceLocation, exception);
         }
     }
 }
@@ -276,24 +393,33 @@ public static class VelaEncoding
     public static int Utf8ByteCount(string value) => Encoding.UTF8.GetByteCount(value);
     public static string HexEncode(string value) => Convert.ToHexStringLower(Encoding.UTF8.GetBytes(value));
     public static string Base64Encode(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
-    public static string HexDecode(string value, string sourceLocation) => Decode(() => Convert.FromHexString(value), sourceLocation);
-    public static string Base64Decode(string value, string sourceLocation) => Decode(() => Convert.FromBase64String(value), sourceLocation);
 
-    private static string Decode(Func<byte[]> decode, string sourceLocation)
+    public static string HexDecode(string value, string sourceLocation)
     {
         try
         {
-            return StrictUtf8.GetString(decode());
+            return StrictUtf8.GetString(Convert.FromHexString(value));
         }
-        catch (FormatException exception)
+        catch (Exception error) when (error is FormatException or DecoderFallbackException)
         {
-            throw new VelaFormatException("Invalid encoded text.", sourceLocation, exception);
-        }
-        catch (DecoderFallbackException exception)
-        {
-            throw new VelaFormatException("Encoded bytes are not valid UTF-8 text.", sourceLocation, exception);
+            throw WrongText(error, sourceLocation);
         }
     }
+
+    public static string Base64Decode(string value, string sourceLocation)
+    {
+        try
+        {
+            return StrictUtf8.GetString(Convert.FromBase64String(value));
+        }
+        catch (Exception error) when (error is FormatException or DecoderFallbackException)
+        {
+            throw WrongText(error, sourceLocation);
+        }
+    }
+
+    private static VelaFormatException WrongText(Exception error, string sourceLocation) =>
+        new(error is FormatException ? "Invalid encoded text." : "Encoded bytes are not valid UTF-8 text.", sourceLocation, error);
 }
 
 /// <summary>Exposes process configuration explicitly to generated Vela programs.</summary>
@@ -312,7 +438,19 @@ public static class VelaEnvironment
     public static string GetOr(string name, string fallback) => Environment.GetEnvironmentVariable(name) ?? fallback;
     public static int ArgumentCount() => _arguments.Length;
     public static Option<string> Argument(int index) => (uint)index < (uint)_arguments.Length ? Option.Some(_arguments[index]) : Option.None<string>();
-    public static string CurrentDirectory() => Environment.CurrentDirectory;
+
+    public static string CurrentDirectory(string sourceLocation)
+    {
+        try
+        {
+            return Environment.CurrentDirectory;
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            // Another program deleted the folder.
+            throw failure;
+        }
+    }
 }
 
 /// <summary>Owns a synchronous TCP connection exposed through the Vela TCP module.</summary>

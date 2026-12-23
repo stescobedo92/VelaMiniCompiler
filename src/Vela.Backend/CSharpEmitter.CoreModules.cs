@@ -223,7 +223,7 @@ internal sealed partial class CSharpEmitter
             "max" => "Max",
             _ => "Clamp"
         };
-        var location = method == "Abs" && resultType.Name is "Int" or "Long"
+        var location = method == "Clamp" || method == "Abs" && resultType.Name is "Int" or "Long"
             ? ", " + SourceLocationCode(call)
             : string.Empty;
         return new ExpressionResult(resultType, $"VelaMath.{method}({string.Join(", ", codes)}{location})");
@@ -261,9 +261,9 @@ internal sealed partial class CSharpEmitter
         "delete_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text, VelaType.Bool], values => $"VelaIo.DeleteDirectory({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
         "list_files" => EmitCoreFunction(call, operation, arguments, new VelaType("Array", [VelaType.Text]), [VelaType.Text], values => $"VelaIo.ListFiles({values[0]}, {SourceLocationCode(call)})"),
         "list_directories" => EmitCoreFunction(call, operation, arguments, new VelaType("Array", [VelaType.Text]), [VelaType.Text], values => $"VelaIo.ListDirectories({values[0]}, {SourceLocationCode(call)})"),
-        "combine" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaIo.Combine({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
-        "file_name" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FileName({values[0]}, {SourceLocationCode(call)})"),
-        "extension" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.Extension({values[0]}, {SourceLocationCode(call)})"),
+        "combine" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaIo.Combine({values[0]}, {values[1]})"),
+        "file_name" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FileName({values[0]})"),
+        "extension" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.Extension({values[0]})"),
         "full_path" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FullPath({values[0]}, {SourceLocationCode(call)})"),
         "temporary_file" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaIo.TemporaryFile({SourceLocationCode(call)})"),
         "temporary_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaIo.TemporaryDirectory({SourceLocationCode(call)})"),
@@ -625,7 +625,7 @@ internal sealed partial class CSharpEmitter
         "get_or" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaEnvironment.GetOr({values[0]}, {values[1]})"),
         "argument_count" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [], _ => "VelaEnvironment.ArgumentCount()"),
         "argument" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.Int], values => $"VelaEnvironment.Argument({values[0]})"),
-        "current_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => "VelaEnvironment.CurrentDirectory()"),
+        "current_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaEnvironment.CurrentDirectory({SourceLocationCode(call)})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.env")
     };
 
@@ -640,9 +640,9 @@ internal sealed partial class CSharpEmitter
         "mutex_try_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Mutex], values => $"{values[0]}.TryLock()"),
         "mutex_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Mutex], values => $"{values[0]}.Unlock({SourceLocationCode(call)})"),
         "rwlock_create" => EmitCoreFunction(call, operation, arguments, VelaType.RwLock, [], _ => "VelaRwLock.Create()"),
-        "rwlock_read_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadLock()"),
+        "rwlock_read_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadLock({SourceLocationCode(call)})"),
         "rwlock_read_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadUnlock({SourceLocationCode(call)})"),
-        "rwlock_write_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteLock()"),
+        "rwlock_write_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteLock({SourceLocationCode(call)})"),
         "rwlock_write_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteUnlock({SourceLocationCode(call)})"),
         "task_group_create" => EmitCoreFunction(call, operation, arguments, VelaType.TaskGroup, [VelaType.Cancellation], values => $"VelaTaskGroup.Create({values[0]})"),
         "task_group_cancellation" => EmitCoreFunction(call, operation, arguments, VelaType.Cancellation, [VelaType.TaskGroup], values => $"{values[0]}.Cancellation"),

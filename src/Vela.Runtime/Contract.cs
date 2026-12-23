@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
@@ -34,6 +35,20 @@ public static class Contract
     [StackTraceHidden]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Fail(string message, string location) => throw new VelaAssertionException(message, location);
+
+    /// <summary>Checks the capacity that a program gives to a collection.</summary>
+    /// <param name="value">The capacity.</param>
+    /// <param name="minimum">The smallest capacity of this collection.</param>
+    /// <param name="location">The Vela source location.</param>
+    /// <returns>The capacity.</returns>
+    public static int Capacity(long value, int minimum, string location) =>
+        value >= minimum && value <= Array.MaxLength ? (int)value : throw WrongCapacity(value, minimum, location);
+
+    private static VelaFormatException WrongCapacity(long value, int minimum, string location) => new(
+        value < minimum
+            ? string.Create(CultureInfo.InvariantCulture, $"A capacity cannot be less than {minimum}, but received {value}.")
+            : string.Create(CultureInfo.InvariantCulture, $"A capacity cannot be more than {Array.MaxLength}, but received {value}."),
+        location);
 
     /// <summary>
     /// Returns a non-null reference or throws <see cref="ArgumentNullException"/>.
