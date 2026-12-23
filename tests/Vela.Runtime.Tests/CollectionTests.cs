@@ -5,6 +5,126 @@ namespace Vela.Runtime.Tests;
 public sealed class CollectionTests
 {
     [Fact]
+    public void Vector_BehavesLikeAListInAnyOrderOfOperations()
+    {
+        var random = new Random(20261222);
+        for (var round = 0; round < 200; round++)
+        {
+            var (vector, list) = (new VelaVector<string?>(random.Next(3)), new List<string?>());
+            for (var step = 0; step < 200; step++)
+            {
+                var (index, value) = (random.Next(list.Count + 1), random.Next(9) == 0 ? null : random.Next(50).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                switch (random.Next(10))
+                {
+                    case 0:
+                        vector.Insert(index, value, "test");
+                        list.Insert(index, value);
+                        break;
+                    case 1 when index < list.Count:
+                        Assert.Equal(list[index], vector.RemoveAt(index, "test"));
+                        list.RemoveAt(index);
+                        break;
+                    case 2 when list.Count > 0:
+                        Assert.Equal(list[^1], vector.Pop().Value);
+                        list.RemoveAt(list.Count - 1);
+                        break;
+                    case 3 when index < list.Count:
+                        vector[index] = value;
+                        list[index] = value;
+                        break;
+                    case 4:
+                        Assert.Equal(list.Remove(value), ((ICollection<string?>)vector).Remove(value));
+                        break;
+                    case 5 when random.Next(20) == 0:
+                        vector.Clear();
+                        list.Clear();
+                        break;
+                    case 6:
+                        vector = random.Next(2) == 0 ? vector.Copy() : new VelaVector<string?>(vector);
+                        break;
+                    default:
+                        vector.Append(value);
+                        list.Add(value);
+                        break;
+                }
+
+                Assert.Equal(list.Count, vector.Count);
+                Assert.True(vector.Capacity >= vector.Count);
+                Assert.Equal(list.Contains(value), ((ICollection<string?>)vector).Contains(value));
+            }
+
+            Assert.Equal(list, vector);
+            Assert.False(vector.Pop().HasValue && list.Count == 0);
+        }
+    }
+
+    [Fact]
+    public void Vector_ChecksItsCountAndNotItsCapacity()
+    {
+        var vector = new VelaVector<int>(8);
+        vector.Append(1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vector[1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vector[-1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => vector[1] = 2);
+        Assert.Equal(8, vector.Capacity);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void Vector_ALoopNoticesEveryChange(int change)
+    {
+        var vector = new VelaVector<int>([1, 2, 3]);
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            foreach (var value in vector)
+            {
+                switch (change)
+                {
+                    case 0: vector.Append(value); break;
+                    case 1: vector[0] = 9; break;
+                    case 2: vector.Pop(); break;
+                    case 3: vector.Clear(); break;
+                    case 4: vector.Insert(0, 9, "test"); break;
+                    default: vector.RemoveAt(0, "test"); break;
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void Vector_DoesNotKeepWhatItRemoved()
+    {
+        // Out of line, so that no local variable keeps the objects.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference[] Fill(VelaVector<object> vector)
+        {
+            var added = Enumerable.Range(0, 4).Select(static _ => new object()).ToArray();
+            foreach (var item in added)
+            {
+                vector.Append(item);
+            }
+
+            vector.Pop();
+            vector.RemoveAt(0, "test");
+            vector.Clear();
+            return [.. added.Select(static item => new WeakReference(item))];
+        }
+
+        var vector = new VelaVector<object>();
+        var references = Fill(vector);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.All(references, static reference => Assert.False(reference.IsAlive));
+        GC.KeepAlive(vector);
+    }
+
+    [Fact]
     public void Vector_ProvidesIndexedStorageAndSafePop()
     {
         var values = new VelaVector<int>(1);

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
@@ -10,18 +11,33 @@ namespace Vela.Runtime;
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1710", Justification = "VelaVector is part of the generated program ABI.")]
 public sealed class VelaVector<T> : ICollection<T>
 {
-    private readonly List<T> _items;
+    // The vector holds its array itself, without a List, so an empty one is a single small object.
+    private T[] _array = [];
+    private int _count;
+
+    // Changes with the content, so that a loop over the vector notices that somebody modified it.
+    private int _version;
 
     // ICollection lets the source-generated JSON reader populate Vela lists without reflection.
     bool ICollection<T>.IsReadOnly => false;
     void ICollection<T>.Add(T item) => Append(item);
-    bool ICollection<T>.Remove(T item) => _items.Remove(item);
-    bool ICollection<T>.Contains(T item) => _items.Contains(item);
-    void ICollection<T>.CopyTo(T[] array, int arrayIndex) => _items.CopyTo(array, arrayIndex);
+    bool ICollection<T>.Contains(T item) => Array.IndexOf(_array, item, 0, _count) >= 0;
+    void ICollection<T>.CopyTo(T[] array, int arrayIndex) => Array.Copy(_array, 0, array, arrayIndex, _count);
+
+    bool ICollection<T>.Remove(T item)
+    {
+        var index = Array.IndexOf(_array, item, 0, _count);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        _ = Take(index);
+        return true;
+    }
 
     /// <summary>Initializes an empty vector with the runtime default capacity.</summary>
     public VelaVector()
-        : this(0)
     {
     }
 
@@ -30,7 +46,10 @@ public sealed class VelaVector<T> : ICollection<T>
     public VelaVector(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _items = new List<T>(capacity);
+        if (capacity > 0)
+        {
+            _array = new T[capacity];
+        }
     }
 
     /// <summary>Initializes a vector by copying <paramref name="items"/>.</summary>
@@ -38,73 +57,119 @@ public sealed class VelaVector<T> : ICollection<T>
     public VelaVector(IEnumerable<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        _items = new List<T>(items);
+        _array = [.. items];
+        _count = _array.Length;
     }
 
     /// <summary>Gets the number of elements currently stored in the vector.</summary>
-    public int Count => _items.Count;
+    public int Count => _count;
 
     /// <summary>Gets the number of elements that fit before the next capacity expansion.</summary>
-    public int Capacity => _items.Capacity;
+    public int Capacity => _array.Length;
 
     /// <summary>Gets or sets an element by its zero-based index.</summary>
     /// <param name="index">The zero-based element index.</param>
     /// <returns>The element at <paramref name="index"/>.</returns>
     public T this[int index]
     {
-        get => _items[index];
-        set => _items[index] = value;
+        get
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_count, nameof(index));
+            return _array[index];
+        }
+
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)_count, nameof(index));
+            _array[index] = value;
+            _version++;
+        }
     }
 
     /// <summary>Gets an element and preserves the originating Vela source location on a bounds failure.</summary>
     public T Get(int index, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _items.Count, sourceLocation);
-        return _items[index];
+        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        return _array[index];
     }
 
     /// <summary>Sets an element and preserves the originating Vela source location on a bounds failure.</summary>
     public void Set(int index, T value, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _items.Count, sourceLocation);
-        _items[index] = value;
+        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        _array[index] = value;
+        _version++;
     }
 
     /// <summary>Appends <paramref name="value"/> to the end of the vector.</summary>
     /// <param name="value">The value to append.</param>
-    public void Append(T value) => _items.Add(value);
+    public void Append(T value)
+    {
+        var items = _array;
+        var count = _count;
+        _version++;
+        if ((uint)count < (uint)items.Length)
+        {
+            _count = count + 1;
+            items[count] = value;
+        }
+        else
+        {
+            Grow();
+            _array[_count++] = value;
+        }
+    }
 
     /// <summary>Returns another vector with the same elements.</summary>
-    public VelaVector<T> Copy() => new(_items);
+    public VelaVector<T> Copy()
+    {
+        var copy = new VelaVector<T>(_count);
+        Array.Copy(_array, copy._array, _count);
+        copy._count = _count;
+        return copy;
+    }
 
     /// <summary>Inserts <paramref name="value"/> before the element at <paramref name="index"/>, or at the end.</summary>
     public void Insert(int index, T value, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _items.Count + 1, sourceLocation);
-        _items.Insert(index, value);
+        VelaGuards.RequireIndex(index, _count + 1, sourceLocation);
+        if (_count == _array.Length)
+        {
+            Grow();
+        }
+
+        Array.Copy(_array, index, _array, index + 1, _count - index);
+        _array[index] = value;
+        _count++;
+        _version++;
     }
 
     /// <summary>Removes and returns the element at <paramref name="index"/>. The elements after it move up.</summary>
     public T RemoveAt(int index, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _items.Count, sourceLocation);
-        var value = _items[index];
-        _items.RemoveAt(index);
-        return value;
+        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        return Take(index);
     }
 
     /// <summary>Removes and returns the last element when the vector is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> Pop()
     {
-        if (_items.Count == 0)
+        if (_count == 0)
         {
             return Option.None<T>();
         }
 
-        var lastIndex = _items.Count - 1;
-        var value = _items[lastIndex];
-        _items.RemoveAt(lastIndex);
+        var items = _array;
+        var last = _count - 1;
+        var value = items[last];
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            items[last] = default!;
+        }
+
+        _count = last;
+        _version++;
         return Option.Some(value);
     }
 
@@ -113,20 +178,99 @@ public sealed class VelaVector<T> : ICollection<T>
     public void Reserve(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        if (capacity > _items.Capacity)
+        if (capacity > _array.Length)
         {
-            _items.Capacity = capacity;
+            Array.Resize(ref _array, capacity);
         }
     }
 
     /// <summary>Removes every element while retaining the allocated capacity.</summary>
-    public void Clear() => _items.Clear();
+    public void Clear()
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            Array.Clear(_array, 0, _count);
+        }
+
+        _count = 0;
+        _version++;
+    }
 
     /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
     /// <returns>A value-type enumerator over the vector elements in index order.</returns>
-    public List<T>.Enumerator GetEnumerator() => _items.GetEnumerator();
+    public Enumerator GetEnumerator() => new(this);
 
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Removes the element at a valid index and closes the gap.</summary>
+    private T Take(int index)
+    {
+        var value = _array[index];
+        Array.Copy(_array, index + 1, _array, index, --_count - index);
+        _array[_count] = default!;
+        _version++;
+        return value;
+    }
+
+    // Out of line, so that Append stays small enough for the compiler to put it in the loops that call it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Grow()
+    {
+        var capacity = _array.Length == 0 ? 4 : (int)Math.Min(_array.Length * 2L, Array.MaxLength);
+        Array.Resize(ref _array, Math.Max(capacity, checked(_count + 1)));
+    }
+
+    /// <summary>Enumerates the elements in index order without allocating an enumerator object.</summary>
+    public struct Enumerator : IEnumerator<T>
+    {
+        private readonly VelaVector<T> _vector;
+        private int _index;
+        private readonly int _version;
+        private T? _current;
+
+        internal Enumerator(VelaVector<T> vector)
+        {
+            _vector = vector;
+            _version = vector._version;
+        }
+
+        /// <summary>Gets the current element.</summary>
+        public readonly T Current => _current!;
+
+        readonly object? IEnumerator.Current => _current;
+
+        /// <summary>Advances to the next element.</summary>
+        /// <returns><see langword="true"/> while elements remain.</returns>
+        /// <exception cref="InvalidOperationException">The vector changed during the enumeration.</exception>
+        public bool MoveNext()
+        {
+            var vector = _vector;
+            var items = vector._array;
+            var index = _index;
+            if (_version != vector._version)
+            {
+                ThrowChanged();
+            }
+
+            if ((uint)index >= (uint)vector._count)
+            {
+                return false;
+            }
+
+            _current = items[index];
+            _index = index + 1;
+            return true;
+        }
+
+        void IEnumerator.Reset() => throw new NotSupportedException();
+
+        /// <summary>Releases the enumerator.</summary>
+        public readonly void Dispose()
+        {
+        }
+
+        private static void ThrowChanged() => throw new InvalidOperationException("The list changed while a loop was reading it.");
+    }
 }
