@@ -92,7 +92,20 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             ("$package", package), ("$user", user), ("$by", caller.UserId), ("$now", clock.GetUtcNow()));
     }, cancellationToken);
 
-    /// <summary>Removes an owner, or withdraws an invitation.</summary>
+    /// <summary>The invitations of a package that nobody answered yet; for its owners.</summary>
+    public IReadOnlyList<PendingInvitation> PendingInvitations(Caller caller, string id) => database.Read(session =>
+    {
+        var package = PackageCatalog.FindPackage(session, id);
+        EnsureOwner(session, caller, package, id);
+        return session.All(
+            """
+            SELECT u.handle, b.handle, i.created_at FROM invitations i JOIN users u ON u.id = i.user_id JOIN users b ON b.id = i.invited_by
+            WHERE i.package_id = $package ORDER BY i.created_at DESC, u.handle
+            """,
+            static row => new PendingInvitation(row.GetString(0), row.GetString(1), row.Time(2)), ("$package", package));
+    });
+
+    /// <summary>Removes an owner together with the invitations that they sent, or withdraws an invitation.</summary>
     public Task RemoveOwnerAsync(Caller caller, string id, string handle, CancellationToken cancellationToken) => database.WriteAsync(session =>
     {
         var package = PackageCatalog.FindPackage(session, id);
@@ -113,6 +126,9 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             // The exception rolls the deletion back.
             throw RegistryProblem.Conflict("last_owner", "A package needs an owner. Add another one first.");
         }
+
+        // Otherwise a removed owner returns through an account that they invited before.
+        session.Execute("DELETE FROM invitations WHERE package_id = $package AND invited_by = $user", ("$package", package), ("$user", user));
 
         Refresh(session, package);
     }, cancellationToken);

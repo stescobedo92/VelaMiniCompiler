@@ -203,6 +203,8 @@ internal static class RegistryEndpoints
             await packages.InviteAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
             return Results.NoContent();
         });
+        group.MapGet("/packages/{id}/invitations", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id) =>
+            packages.PendingInvitations(await guard.RequireSessionAsync(context), id));
         group.MapDelete("/packages/{id}/owners/{handle}", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id, string handle) =>
         {
             await packages.RemoveOwnerAsync(await guard.RequireSessionAsync(context), id, handle, context.RequestAborted);

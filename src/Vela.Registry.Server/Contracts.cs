@@ -163,6 +163,8 @@ internal sealed record CreatedApiKey(
 
 internal sealed record InvitationResponse(string PackageId, string InvitedBy, DateTimeOffset CreatedAt);
 
+internal sealed record PendingInvitation(string Handle, string InvitedBy, DateTimeOffset CreatedAt);
+
 internal sealed record ListingRequest(bool? Listed);
 
 internal sealed record DeprecationRequest(string? Reason, string? Message, string? AlternateId);
@@ -213,6 +215,7 @@ internal sealed record RestoreSearchResult(string Name, string Version, string K
 [JsonSerializable(typeof(IReadOnlyList<ApiKeyResponse>))]
 [JsonSerializable(typeof(CreatedApiKey))]
 [JsonSerializable(typeof(IReadOnlyList<InvitationResponse>))]
+[JsonSerializable(typeof(IReadOnlyList<PendingInvitation>))]
 [JsonSerializable(typeof(ListingRequest))]
 [JsonSerializable(typeof(DeprecationRequest))]
 [JsonSerializable(typeof(HandleRequest))]

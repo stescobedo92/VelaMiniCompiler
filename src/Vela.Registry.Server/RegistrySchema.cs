@@ -123,6 +123,12 @@ internal static class RegistrySchema
             expires_at INTEGER NOT NULL,
             key_id TEXT NOT NULL,
             content BLOB NOT NULL);
+        """,
+
+        // Invitations of owners who were removed before removing an owner withdrew them.
+        """
+        DELETE FROM invitations WHERE NOT EXISTS (
+            SELECT 1 FROM owners o WHERE o.package_id = invitations.package_id AND o.user_id = invitations.invited_by);
         """
     ];
 

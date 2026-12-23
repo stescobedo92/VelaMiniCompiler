@@ -55,6 +55,40 @@ public sealed class PackageManagementTests
     }
 
     [Fact]
+    public async Task RemovingAnOwnerWithdrawsTheInvitationsThatTheySent()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        using var cai = await registry.SignUpAsync("cai");
+        using var dan = await registry.SignUpAsync("dan");
+        const string Invitations = "api/v1/packages/acme.demo/invitations";
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "bea" }));
+        await Browser.SucceedAsync(bea.PostAsync("api/v1/account/invitations/acme.demo/accept"));
+        await Browser.SucceedAsync(bea.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "cai" }));
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "dan" }));
+        Assert.Equal(["cai by bea", "dan by ana"], await PendingAsync());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await cai.GetAsync(Invitations));
+        using (var anonymous = registry.OpenBrowser())
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await anonymous.GetAsync(Invitations));
+        }
+
+        await Browser.SucceedAsync(ana.DeleteAsync("api/v1/packages/acme.demo/owners/bea"));
+        Assert.Equal(["dan by ana"], await PendingAsync());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await cai.PostAsync("api/v1/account/invitations/acme.demo/accept"));
+
+        await Browser.SucceedAsync(ana.DeleteAsync("api/v1/packages/acme.demo/owners/dan"));
+        Assert.Empty(await PendingAsync());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await dan.PostAsync("api/v1/account/invitations/acme.demo/accept"));
+        Assert.Equal("ana", Assert.Single((await registry.GetJsonAsync("api/v1/packages/acme.demo/owners")).EnumerateArray()).GetProperty("handle").GetString());
+
+        async Task<IEnumerable<string>> PendingAsync() => (await ana.GetJsonAsync(Invitations)).EnumerateArray()
+            .Select(static item => $"{item.GetProperty("handle").GetString()} by {item.GetProperty("invitedBy").GetString()}").Order();
+    }
+
+    [Fact]
     public async Task ListingAcceptsAKeyWithTheUnlistScope()
     {
         await using var registry = await RegistryFixture.CreateAsync();
