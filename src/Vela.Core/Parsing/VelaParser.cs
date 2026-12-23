@@ -18,6 +18,9 @@ public sealed class VelaParser
     public const int MaxDepth = 500;
 
     private readonly SourceText _source;
+
+    // Where the document starts in the source. A program with several files has them all in one source.
+    private readonly int _start;
     private readonly List<SyntaxToken> _tokens;
     private readonly SyntaxTrivia[] _documentation;
     private readonly LexResult _lexResult;
@@ -48,9 +51,10 @@ public sealed class VelaParser
     {
     }
 
-    private VelaParser(SourceText source, LexResult lexResult)
+    private VelaParser(SourceText source, LexResult lexResult, int start = 0)
     {
         _source = source;
+        _start = _previousEnd = start;
         _lexResult = lexResult;
         _tokens = lexResult.Tokens as List<SyntaxToken> ?? [.. lexResult.Tokens];
         // The lexer records trivia in source order, so this array is sorted by span and can be binary searched.
@@ -72,7 +76,7 @@ public sealed class VelaParser
             throw new ArgumentException("The source segment does not match the document.", nameof(document));
         }
 
-        return new VelaParser(combined, new VelaLexer(combined, start, document.Length).Lex()).ParseCompilationUnit();
+        return new VelaParser(combined, new VelaLexer(combined, start, document.Length).Lex(), start).ParseCompilationUnit();
     }
 
     public ParseResult ParseCompilationUnit()
@@ -2078,7 +2082,7 @@ public sealed class VelaParser
 
         if (_errorPosition != _position)
         {
-            var line = _source.GetLineIndex(FindUnclosedBrace(opening)) + 1;
+            var line = _source.GetLineIndex(FindUnclosedBrace(opening)) - _source.GetLineIndex(_start) + 1;
             ReportMissing(
                 "P001",
                 $"Expected '}}', found {GetDisplayText(Current.Kind)}.",
