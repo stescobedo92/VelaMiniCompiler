@@ -193,11 +193,10 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            var code = variable.Code ?? EscapeIdentifier(variable.Name);
             builder.Append(", new VelaDebugVariable(")
                 .Append(QuoteString(variable.Name)).Append(", ")
                 .Append(QuoteString(variable.Type.ToString())).Append(", () => (object)(")
-                .Append(code).Append("))");
+                .Append(variable.CSharpCode).Append("))");
         }
 
         return builder.ToString();
@@ -210,8 +209,8 @@ internal sealed partial class CSharpEmitter
             ? initializerResult.Type
             : ResolveType(declaredTypeSyntax, CurrentGenericNames, declaredTypeSyntax.Span);
         EnsureAssignable(declaredType, initializerResult.Type, initializer.Span);
-        AddVariable(scope, name, new VariableSymbol(declaredType, mutable), span);
-        _writer.WriteLine($"{CSharpType(declaredType)} {EscapeIdentifier(name)} = {CoerceCode(declaredType, initializerResult, initializer)};");
+        var variable = AddVariable(scope, name, new VariableSymbol(declaredType, mutable), span);
+        _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {CoerceCode(declaredType, initializerResult, initializer)};");
     }
 
     private void EmitTupleDestructuring(TupleDestructuringStatementSyntax statement, Scope scope)
@@ -239,8 +238,8 @@ internal sealed partial class CSharpEmitter
             var elementType = value.Type.Name == "Tuple" && index < value.Type.TypeArguments.Count
                 ? value.Type.TypeArguments[index]
                 : VelaType.Unknown;
-            AddVariable(scope, binding.Text, new VariableSymbol(elementType, false), binding.Span);
-            _writer.WriteLine($"{CSharpType(elementType)} {EscapeIdentifier(binding.Text)} = {temporary}.Item{(index + 1).ToString(CultureInfo.InvariantCulture)};");
+            var variable = AddVariable(scope, binding.Text, new VariableSymbol(elementType, false), binding.Span);
+            _writer.WriteLine($"{CSharpType(elementType)} {variable} = {temporary}.Item{(index + 1).ToString(CultureInfo.InvariantCulture)};");
         }
     }
 
@@ -289,8 +288,8 @@ internal sealed partial class CSharpEmitter
 
             _modules.CheckMember(binding, field.Visibility, record.ToType(), CurrentOwner);
             var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
-            AddVariable(scope, binding.Text, new VariableSymbol(fieldType, false), binding.Span);
-            _writer.WriteLine($"{CSharpType(fieldType)} {EscapeIdentifier(binding.Text)} = {temporary}.{EscapeIdentifier(binding.Text)};");
+            var variable = AddVariable(scope, binding.Text, new VariableSymbol(fieldType, false), binding.Span);
+            _writer.WriteLine($"{CSharpType(fieldType)} {variable} = {temporary}.{EscapeIdentifier(binding.Text)};");
         }
     }
 
@@ -376,10 +375,10 @@ internal sealed partial class CSharpEmitter
             }
 
             var catchScope = new Scope(scope);
-            AddVariable(catchScope, catchClause.Identifier.Text, new VariableSymbol(exceptionType, false), catchClause.Identifier.Span, BindingKind.CatchVariable, catchClause.Span);
+            var caught = AddVariable(catchScope, catchClause.Identifier.Text, new VariableSymbol(exceptionType, false), catchClause.Identifier.Span, BindingKind.CatchVariable, catchClause.Span);
             // Vela permits a handler to ignore its exception binding.
             _writer.WriteLine("#pragma warning disable CS0168");
-            _writer.WriteLine($"catch ({CSharpType(exceptionType)} {EscapeIdentifier(catchClause.Identifier.Text)})");
+            _writer.WriteLine($"catch ({CSharpType(exceptionType)} {caught})");
             _writer.WriteLine("#pragma warning restore CS0168");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -615,8 +614,7 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
-            entryName = EscapeIdentifier(loop.Syntax.Identifier.Text);
+            entryName = AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
         }
 
         _writer.WriteLine($"foreach (var {entryName} in {collection.Code})");
@@ -636,8 +634,8 @@ internal sealed partial class CSharpEmitter
                 var bindingType = elementType.Name == "Tuple" && index < elementType.TypeArguments.Count
                     ? elementType.TypeArguments[index]
                     : VelaType.Unknown;
-                AddVariable(loopScope, binding.Text, new VariableSymbol(bindingType, false), binding.Span, BindingKind.LoopVariable, loop.Syntax.Span);
-                _writer.WriteLine($"{CSharpType(bindingType)} {EscapeIdentifier(binding.Text)} = {entryName}.Item{(index + 1).ToString(CultureInfo.InvariantCulture)};");
+                var variable = AddVariable(loopScope, binding.Text, new VariableSymbol(bindingType, false), binding.Span, BindingKind.LoopVariable, loop.Syntax.Span);
+                _writer.WriteLine($"{CSharpType(bindingType)} {variable} = {entryName}.Item{(index + 1).ToString(CultureInfo.InvariantCulture)};");
             }
         }
 
@@ -683,8 +681,7 @@ internal sealed partial class CSharpEmitter
         var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var endName = "__velaRangeEnd" + identifier;
         var loopScope = new Scope(scope);
-        AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
-        var variable = EscapeIdentifier(loop.Syntax.Identifier.Text);
+        var variable = AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
 
         if (step is null && !range.IsInclusive)
         {

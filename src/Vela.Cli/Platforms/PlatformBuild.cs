@@ -71,7 +71,7 @@ internal static partial class VelaCommandLine
                     raw: options.Verbosity >= 2);
                 if (!build.Succeeded)
                 {
-                    return Fail(renderer, build.StandardError);
+                    return ReportBuildFailure(build, options, renderer);
                 }
 
                 renderer.Success(target, build.ExecutablePath!);

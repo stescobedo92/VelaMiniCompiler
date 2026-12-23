@@ -6,9 +6,11 @@ using Vela.Core.Syntax;
 namespace Vela.Backend.Semantics;
 
 /// <summary>Resolves file-local imports and checks declaration access before generating C#.</summary>
+/// <param name="reservedType">Whether Vela itself gives a meaning to the name of a type.</param>
+/// <param name="hostType">Whether the generated C# uses the name for another type, so a declaration needs its own key.</param>
 internal sealed class VelaModuleIndex(
     Func<TextSpan, TextLocation> location, Func<TextSpan, string?>? package, DiagnosticBag diagnostics,
-    Func<string, bool> reservedType)
+    Func<string, bool> reservedType, Func<string, bool> hostType)
 {
     private readonly Dictionary<string, string> _modules = new(StringComparer.Ordinal);
     private readonly Dictionary<(string File, string Alias), string> _aliases = [];
@@ -81,8 +83,9 @@ internal sealed class VelaModuleIndex(
             }
         }
 
-        _reusesReservedType = QualifyKeys(_types, 't', reservedType);
-        _ = QualifyKeys(_constants, 'c', null);
+        _reusesReservedType = _types.Keys.Any(reservedType);
+        QualifyKeys(_types, 't', name => reservedType(name) || hostType(name));
+        QualifyKeys(_constants, 'c', static _ => false);
     }
 
     private static void AddNamed(Dictionary<string, NamedDeclaration> table, string name, Declaration declaration)
@@ -107,16 +110,14 @@ internal sealed class VelaModuleIndex(
     }
 
     /// <summary>
-    /// Gives each declaration of a repeated name, or of a name reserved by the compiler, its own key. Other unique
-    /// names, and repeated names in files without a module, keep theirs. Returns whether a reserved name was found.
+    /// Gives each declaration of a repeated name, or of a name that is taken in the generated C#, its own key. Other
+    /// unique names, and repeated names in files without a module, keep theirs.
     /// </summary>
-    private static bool QualifyKeys(Dictionary<string, NamedDeclaration> table, char kind, Func<string, bool>? reserved)
+    private static void QualifyKeys(Dictionary<string, NamedDeclaration> table, char kind, Func<string, bool> reserved)
     {
-        var found = false;
         foreach (var (name, first) in table)
         {
-            var isReserved = reserved?.Invoke(name) == true;
-            found |= isReserved;
+            var isReserved = reserved(name);
             for (var item = first.Next is null && !isReserved ? null : first; item is not null; item = item.Next)
             {
                 if (item.Declaration.Module is { } module)
@@ -129,8 +130,6 @@ internal sealed class VelaModuleIndex(
                 }
             }
         }
-
-        return found;
     }
 
     private void BindImports(IncludeDirectiveSyntax[] directives)
@@ -234,9 +233,10 @@ internal sealed class VelaModuleIndex(
         _ => null
     };
 
-    /// <summary>Returns <c>module.Name</c> for a declaration that needs its own key, otherwise its name.</summary>
+    /// <summary>Returns <c>module.Name</c> for a type whose name has another meaning in Vela, otherwise its name.</summary>
     public string DisplayName(SyntaxToken declaration) =>
-        TypeKey(declaration) != declaration.Text && _modules.TryGetValue(location(declaration.Span).FilePath, out var module)
+        (_types.GetValueOrDefault(declaration.Text)?.Next is not null || reservedType(declaration.Text))
+            && _modules.TryGetValue(location(declaration.Span).FilePath, out var module)
             ? $"{module}.{declaration.Text}"
             : declaration.Text;
 

@@ -770,18 +770,6 @@ internal static partial class VelaCommandLine
             return Fail(renderer, "A source-library package is linked by an application and does not produce a standalone artifact.");
         }
 
-        int ReportPublishFailure(BuildResult result)
-        {
-            if (options.Verbosity < 2)
-            {
-                var message = result.StandardError.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .FirstOrDefault();
-                renderer.Error("VEL9000", message ?? "Publishing failed. Run with -vv to see the SDK diagnostics.");
-            }
-
-            return 1;
-        }
-
         var isLibrary = options.BuildLibrary || package?.Root.Kind == VelaPackageKind.Library;
         if (isLibrary && mode != ExecutableMode.NativeAot)
         {
@@ -841,7 +829,7 @@ internal static partial class VelaCommandLine
                 renderer.PrintProcessOutput(new ProcessResult(result.Build.Succeeded ? 0 : 1, result.Build.StandardOutput, result.Build.StandardError), raw: options.Verbosity >= 2);
                 if (!result.Build.Succeeded)
                 {
-                    return ReportPublishFailure(result.Build);
+                    return ReportBuildFailure(result.Build, options, renderer);
                 }
 
                 renderer.Success(result.Build.UpToDate ? "Up to date" : "Finished", $"native library {result.Build.LibraryPath}");
@@ -890,7 +878,7 @@ internal static partial class VelaCommandLine
             renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError), raw: options.Verbosity >= 2);
             if (!build.Succeeded)
             {
-                return ReportPublishFailure(build);
+                return ReportBuildFailure(build, options, renderer);
             }
 
             if (emitBitcode)
@@ -1296,6 +1284,35 @@ internal static partial class VelaCommandLine
         }
 
         return null;
+    }
+
+    /// <summary>Reports a failed publish. The .NET SDK writes its errors to the standard output, so both are searched.</summary>
+    private static int ReportBuildFailure(BuildResult build, CommandOptions options, VelaConsoleRenderer renderer)
+    {
+        if (options.Verbosity < 2)
+        {
+            renderer.Error("VEL9000", BuildFailureMessage(build));
+        }
+
+        return 1;
+    }
+
+    internal static string BuildFailureMessage(BuildResult build)
+    {
+        const StringSplitOptions clean = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
+        if (build.StandardError.Split(['\r', '\n'], clean).FirstOrDefault() is { } message)
+        {
+            return message;
+        }
+
+        // An SDK error reads "file(line): error CODE: text [project]".
+        var errors = build.StandardOutput.Split(['\r', '\n'], clean)
+            .Select(static line => (Line: line, Start: line.IndexOf(" error ", StringComparison.Ordinal)))
+            .Where(static item => item.Start >= 0)
+            .Select(static item => item.Line[(item.Start + 7)..].Split(" [", 2)[0])
+            .Distinct(StringComparer.Ordinal).Take(3).ToArray();
+        return (errors.Length == 0 ? "The .NET SDK could not publish the program." : string.Join(Environment.NewLine, errors))
+            + " Run with -vv to see the SDK diagnostics.";
     }
 
     private static int Fail(VelaConsoleRenderer renderer, string message)

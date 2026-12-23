@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Vela.Core.Formatting;
 using Vela.Core.Source;
 using Xunit;
@@ -264,6 +265,74 @@ public sealed class TypeNamespaceTests
         Assert.Empty(compilation.Diagnostics);
         Assert.Contains("DateOnly parse(global::System.DateOnly", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Equal(["2027", "Uuid { value = 7 }"], await LanguageFeatureTests.RunAsync(compilation));
+    }
+
+    [Fact]
+    public async Task ATypeCanHaveTheNameOfATypeThatTheGeneratedCodeUses()
+    {
+        var compilation = Compile("module work; public record Task { id: Int; } public enum Action { Stop, Run(task: Task) } public record Program { name: Text; }", """
+            include work;
+            include vela.core.json as json;
+            record VelaJson { text: Text; }
+            record Console { lines: Int; }
+            class Func(size: Int) { var size: Int = size; }
+            interface Type { fn name() -> Text; }
+            fn describe(action: Action) -> Text {
+                return match action { case Stop => "stop", case Run(task) => $"run {task.id}" };
+            }
+            async fn wait(task: Task) -> Task { return task; }
+            async fn finish() -> Void { print(await wait(Task(3))); }
+            async fn main() -> Int {
+                await finish();
+                let create: Fn<(Task), Action> = Action.Run;
+                print(describe(create(Task(4))));
+                print(describe(Action.Stop));
+                print(json.serialize(VelaJson("a")));
+                print(json.deserialize<Program>("{\"name\":\"b\"}").value.name);
+                print(Console(1).lines + Func(2).size);
+                return 0;
+            }
+            """);
+        Assert.Empty(compilation.Diagnostics);
+        Assert.Equal(["Task { id = 3 }", "run 4", "stop", "{\"text\":\"a\"}", "b", "3"], await LanguageFeatureTests.RunAsync(compilation));
+    }
+
+    [Fact]
+    public void AMessageShowsTheNameThatTheSourceUses()
+    {
+        var compilation = Compile("record Task { id: Int; } fn main() -> Void { let task: Task = 1; print(task.name); }");
+        Assert.Contains("expected Task", compilation.Diagnostics[0].Message, StringComparison.Ordinal);
+        Assert.Contains("'Task'", compilation.Diagnostics[1].Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EveryTypeNamedByTheGeneratedCodeIsKnown()
+    {
+        var source = Path.Combine(VelaBackendTests.FindRepositoryRoot(), "src");
+        string[] namespaces = ["System", "System.Collections.Generic", "System.Runtime.InteropServices", "System.Text", "System.Threading.Tasks"];
+        var types = AppDomain.CurrentDomain.GetAssemblies().Where(static assembly => !assembly.IsDynamic)
+            .SelectMany(static assembly => assembly.GetForwardedTypes().Concat(assembly.GetExportedTypes()))
+            .Where(type => type.IsPublic && namespaces.Contains(type.Namespace, StringComparer.Ordinal))
+            .Select(static type => type.Name.Split('`')[0]).ToHashSet(StringComparer.Ordinal);
+        var declarations = new Regex(@"^public (?:\w+ )*(?:class|struct|enum|interface|record) (\w+)", RegexOptions.Multiline);
+        foreach (var runtime in Directory.EnumerateDirectories(source, "Vela.*Runtime*"))
+        {
+            foreach (var file in Directory.EnumerateFiles(runtime, "*.cs", SearchOption.AllDirectories))
+            {
+                types.UnionWith(declarations.Matches(File.ReadAllText(file)).Select(static match => match.Groups[1].Value));
+            }
+        }
+
+        Assert.Contains("Task", types);
+        Assert.Contains("GrpcKind", types);
+        var literals = new Regex("\"\"\".*?\"\"\"|\"(?:[^\"\\\\\\n]|\\\\.)*\"", RegexOptions.Singleline);
+        var words = new Regex(@"\b[A-Z]\w*");
+        var missing = Directory.EnumerateFiles(Path.Combine(source, "Vela.Backend"), "*Emitter*.cs")
+            .Append(Path.Combine(source, "Vela.Backend", "VelaType.cs"))
+            .SelectMany(file => literals.Matches(File.ReadAllText(file)).SelectMany(literal => words.Matches(literal.Value)))
+            .Select(static match => match.Value).Where(types.Contains)
+            .Where(static name => !CSharpEmitter.IsHostType(name)).Distinct().Order(StringComparer.Ordinal);
+        Assert.Empty(missing);
     }
 
     [Fact]

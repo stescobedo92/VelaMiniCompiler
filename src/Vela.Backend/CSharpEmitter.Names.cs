@@ -7,6 +7,28 @@ namespace Vela.Backend;
 /// <summary>Resolves the names of types and constants, which each module declares in its own namespace.</summary>
 internal sealed partial class CSharpEmitter
 {
+    /// <summary>
+    /// The C# types that generated code names without a namespace. A Vela type with one of these names gets its own
+    /// name in C#, because it would hide the type that the generated code needs.
+    /// </summary>
+    private static readonly HashSet<string> HostTypes = new(StringComparer.Ordinal)
+    {
+        "Action", "App", "AppContext", "AppResponse", "AppScope", "AppTest", "Array", "Attribute", "BitSet", "Boolean",
+        "Console", "Contract", "Convert", "DateOnly", "Decimal", "Double", "Enum", "Environment", "EqualityComparer",
+        "Exception", "FormattableString", "Func", "GraphqlEnum", "GraphqlEnumInput", "GraphqlInputObject",
+        "GraphqlNoArguments", "GraphqlObject", "GraphqlOutput", "GraphqlProperty", "GraphqlRoot", "GraphqlScalars",
+        "GraphqlSubscription", "GraphqlUnion", "GraphqlVariant", "GrpcCall", "GrpcClient", "GrpcCodec",
+        "GrpcDefinition", "GrpcEndpoint", "GrpcError", "GrpcKind", "GrpcServer", "GrpcStreamCall", "Guid", "GuiControl",
+        "GuiForm", "HashCode", "HashSet", "HttpServer", "IEquatable", "Index", "InvalidOperationException",
+        "LinkedList", "List", "Object", "Option", "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
+        "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
+        "Range", "ReadOnlyMemory", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
+        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void"
+    };
+
+    internal static bool IsHostType(string name) =>
+        HostTypes.Contains(name) || name.StartsWith("Vela", StringComparison.Ordinal);
+
     private TypeSymbol? FindDeclaredType(string key) =>
         _records.TryGetValue(key, out var record) ? record
         : _objects.TryGetValue(key, out var declaration) ? declaration

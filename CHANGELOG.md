@@ -16,6 +16,8 @@
 - `record with { field: value }` copies a record and changes the named fields. A variant with data, such as `Event.Moved`, is the function that creates it. Lists have `copy()`, `insert(index, value)` and `remove_at(index)`. See the [example](examples/record-updates.vela).
 - The name of a function is a typed value, so `gql.query<Order>(schema, "order", find)` and `let f: Fn<(Int), Int> = double;` compile. A name of another type reports `VEL3002`.
 - Fixed programs that passed `vela check` and then failed to build: a function that returns a tuple, a class parameter named like a C# keyword such as `lock`, a public record with a field of a type that is not public, `await` inside an interpolated text, and a type such as `HttpServer` without its `include`, which now reports `VEL3001`.
+- A type can have the name of a .NET type that the generated code uses, such as `Task` or `Action`. A name declared in a block can be declared again after it. Both previously failed while building the generated C#.
+- A failed publish shows the error of the .NET SDK. The message was previously empty in some cases.
 - `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
 
 ### Package registry

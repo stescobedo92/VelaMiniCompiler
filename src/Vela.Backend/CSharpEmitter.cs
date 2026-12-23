@@ -154,7 +154,7 @@ internal sealed partial class CSharpEmitter
         _sourcePackages = sourcePackages ?? new HashSet<string>(StringComparer.Ordinal);
         _getLocation = getLocation ?? source.GetLocation;
         _getPackage = getPackage;
-        _modules = new VelaModuleIndex(_getLocation, getPackage, diagnostics, static name => VelaType.IsBuiltIn(name) || RuntimeExceptionRanks.ContainsKey(name));
+        _modules = new VelaModuleIndex(_getLocation, getPackage, diagnostics, static name => VelaType.IsBuiltIn(name) || RuntimeExceptionRanks.ContainsKey(name), IsHostType);
     }
 
     public string Emit(CompilationUnitSyntax root)
@@ -666,18 +666,19 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitLambda(LambdaExpressionSyntax lambda, Scope scope)
     {
         var parameterTypes = new List<VelaType>();
+        var parameterNames = new List<string>();
         var lambdaScope = new Scope(scope);
         foreach (var parameter in lambda.Parameters)
         {
             var parameterType = ResolveType(parameter.Type, CurrentGenericNames, parameter.Type.Span);
             parameterTypes.Add(parameterType);
-            AddVariable(
+            parameterNames.Add(AddVariable(
                 lambdaScope,
                 parameter.Identifier.Text,
                 new VariableSymbol(parameterType, false),
                 parameter.Identifier.Span,
                 BindingKind.Parameter,
-                visibleIn: lambda.Span);
+                visibleIn: lambda.Span));
         }
 
         var returnType = ResolveType(lambda.ReturnType, CurrentGenericNames, lambda.ReturnType.Span, allowVoid: true);
@@ -725,7 +726,7 @@ internal sealed partial class CSharpEmitter
 
         var parameterList = string.Join(
             ", ",
-            lambda.Parameters.Select((parameter, index) => $"{CSharpType(parameterTypes[index])} {EscapeIdentifier(parameter.Identifier.Text)}"));
+            parameterNames.Select((name, index) => $"{CSharpType(parameterTypes[index])} {name}"));
         var delegateType = VelaCallbackEmitter.CSharpDelegateType(functionType, CSharpType);
         return new ExpressionResult(functionType, $"(({delegateType})(({parameterList}) =>{Environment.NewLine}{{{Environment.NewLine}{body}}}))");
     }
@@ -885,7 +886,7 @@ internal sealed partial class CSharpEmitter
         {
             variable.IsRead = true;
             Reference(name.Span, variable.Semantic);
-            return new ExpressionResult(variable.Type, variable.Code ?? EscapeIdentifier(name.Identifier.Text), variable.IntConstant, variable.IsConstant);
+            return new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant);
         }
 
         var constantKey = _modules.ConstantKey(name.Identifier);
@@ -1417,7 +1418,7 @@ internal sealed partial class CSharpEmitter
         }
 
         EnsureAssignable(variable.Type, value.Type, assignment.Value.Span);
-        return new ExpressionResult(variable.Type, $"{EscapeIdentifier(target.Identifier.Text)} = {CoerceCode(variable.Type, value, assignment.Value)}");
+        return new ExpressionResult(variable.Type, $"{variable.CSharpCode} = {CoerceCode(variable.Type, value, assignment.Value)}");
     }
 
     private ExpressionResult EmitMemberAssignment(MemberAccessExpressionSyntax member, ExpressionSyntax valueSyntax, Scope scope)
@@ -1605,7 +1606,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        var target = callback.Code ?? EscapeIdentifier(name.Identifier.Text);
+        var target = callback.CSharpCode;
         return new ExpressionResult(returnType, $"{target}({string.Join(", ", argumentCodes)})");
     }
 
@@ -3129,9 +3130,11 @@ internal sealed partial class CSharpEmitter
     }
 
 
-    private void AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
+    /// <summary>Declares a binding and returns the name of its C# variable.</summary>
+    private string AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
     {
         symbol.Name = name;
+        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name));
         symbol.Kind = kind;
         symbol.Declaration = span;
         if (_semantic is not null && kind != BindingKind.Synthetic)
@@ -3155,6 +3158,8 @@ internal sealed partial class CSharpEmitter
         {
             Report("VEL3000", span, $"Duplicate local binding '{name}'.", "Use a distinct name in this scope.");
         }
+
+        return symbol.CSharpCode;
     }
 
     /// <summary>
@@ -3481,6 +3486,9 @@ internal sealed partial class CSharpEmitter
     {
         public string Name { get; set; } = string.Empty;
 
+        /// <summary>The C# expression that reads the binding.</summary>
+        public string CSharpCode { get; set; } = Code ?? string.Empty;
+
         public BindingKind Kind { get; set; }
 
         public TextSpan Declaration { get; set; }
@@ -3586,7 +3594,11 @@ internal sealed partial class CSharpEmitter
 
     private sealed class Scope(Scope? parent)
     {
+        /// <summary>A C# variable and the scope that declares it. Scopes that reuse the name are chained.</summary>
+        private sealed record CSharpName(Scope Scope, CSharpName? Next);
+
         private readonly Scope? _parent = parent;
+        private readonly Dictionary<string, CSharpName> _csharpNames = parent?._csharpNames ?? new(StringComparer.Ordinal);
         private readonly Dictionary<string, VariableSymbol> _variables = new(StringComparer.Ordinal);
         private List<VariableSymbol>? _declared;
 
@@ -3612,6 +3624,47 @@ internal sealed partial class CSharpEmitter
             }
 
             return _parent is not null && _parent.TryLookup(name, out symbol!);
+        }
+
+        /// <summary>
+        /// Chooses the C# name of a new variable. Vela lets a scope reuse a name of the scopes around it, or one that a
+        /// block before it has declared. C# rejects both, so the second variable gets a suffix. Separate blocks can
+        /// share a name in both languages.
+        /// </summary>
+        public string ReserveCSharpName(string name)
+        {
+            var candidate = name;
+            for (var suffix = 2; IsTaken(candidate); suffix++)
+            {
+                candidate = $"{name}__{suffix.ToString(CultureInfo.InvariantCulture)}";
+            }
+
+            _csharpNames[candidate] = new CSharpName(this, _csharpNames.GetValueOrDefault(candidate));
+            return candidate;
+        }
+
+        private bool IsTaken(string name)
+        {
+            for (var used = _csharpNames.GetValueOrDefault(name); used is not null; used = used.Next)
+            {
+                if (IsInside(used.Scope) || used.Scope.IsInside(this))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool IsInside(Scope other)
+        {
+            var current = this;
+            while (current is not null && current != other)
+            {
+                current = current._parent;
+            }
+
+            return current is not null;
         }
 
         /// <summary>Gets every binding visible from this scope, innermost first, with shadowed names removed.</summary>

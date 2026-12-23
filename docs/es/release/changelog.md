@@ -25,6 +25,8 @@ En REST, `request.path` tiene ahora la escritura de la ruta registrada. Hasta ah
 
 El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
 
+Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET.
+
 ### Registro de paquetes {#package-registry}
 
 - `vela-registry` es ahora un servidor de galería completo, con cuentas, verificación en dos pasos, claves de API con permisos y caducidad, propietarios, prefijos reservados, búsqueda, descargas, versiones ocultas y obsoletas. Firma los destinos TUF en la misma transacción que publica y los renueva antes de que caduquen. La clave raíz permanece sin conexión.

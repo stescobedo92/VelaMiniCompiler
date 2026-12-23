@@ -23,6 +23,8 @@ In REST, `request.path` now has the spelling of the registered route. Until now 
 
 The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
 
+A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK.
+
 ### Package registry {#package-registry}
 
 - `vela-registry` is now a complete gallery server, with accounts, two-factor authentication, API keys with scopes and expiry, owners, reserved prefixes, search, downloads, and unlisted and deprecated versions. It signs the TUF targets in the same transaction that publishes and renews them before they expire. The root key stays offline.
