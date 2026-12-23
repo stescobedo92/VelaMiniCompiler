@@ -1437,6 +1437,38 @@ public sealed class VelaBackendTests
         }
     }
 
+    /// <summary>
+    /// "dotnet test" sets this variable. MSBuild then lets the processes that it keeps for later builds hold the
+    /// output of the build open, and Vela waited for them for 15 minutes.
+    /// </summary>
+    [Fact]
+    public async Task ABuildDoesNotInheritTheOutputVariableOfDotnetTest()
+    {
+        const string variable = "MSBUILDENSURESTDOUTFORTASKPROCESSES";
+        var outputDirectory = CreateTemporaryDirectory();
+        var previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, "1");
+            var compilation = Compile("""
+                include vela.core.env as env;
+                fn main() -> Void { print(env.get_or("MSBUILDENSURESTDOUTFORTASKPROCESSES", "absent")); }
+                """, "variable.vela");
+            var project = new VelaBuildService(GetRuntimeProjectPath()).WriteSourceProject(
+                compilation, new BuildOptions("Variable", outputDirectory, Mode: ExecutableMode.FrameworkDependent));
+
+            var result = await VelaBuildService.RunGeneratedProjectAsync(project);
+
+            Assert.True(result.ExitCode == 0, result.StandardOutput + result.StandardError);
+            Assert.Equal("absent", result.StandardOutput.Trim());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, previous);
+            DeleteTemporaryDirectory(outputDirectory);
+        }
+    }
+
     [Fact]
     public async Task CompileGuiOnClickLambdaGeneratesLocalCallbackAndRuns()
     {

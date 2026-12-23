@@ -35,7 +35,7 @@ Android test builds keep their signing key, so a new build updates the installed
 
 Portable libraries for C and C++ [exchange records with callbacks](../examples/native-targets#callback-records), and several threads can call one binding.
 
-Desktop programs build when the build cache is behind a link, such as `/tmp` on macOS.
+Desktop programs build when the build cache is behind a link, such as `/tmp` on macOS. `vela run` and `vela build` no longer wait for 15 minutes when `dotnet test` starts them.
 
 A type can be called `Task` or `Action`, and a name declared in a block can be declared again after it. When a publish fails, the CLI shows the error of the .NET SDK. `NO_COLOR` and `--color never` also work on a build server such as GitHub Actions.
 

@@ -37,7 +37,7 @@ Las compilaciones de prueba de Android conservan su clave de firma, así que una
 
 Las bibliotecas portables para C y C++ [intercambian registros con los callbacks](../examples/native-targets#callback-records), y varios hilos pueden usar un mismo enlace.
 
-Los programas de escritorio se compilan cuando la caché está detrás de un enlace, como `/tmp` en macOS.
+Los programas de escritorio se compilan cuando la caché está detrás de un enlace, como `/tmp` en macOS. `vela run` y `vela build` ya no esperan 15 minutos cuando los inicia `dotnet test`.
 
 Un tipo se puede llamar `Task` o `Action`, y un nombre declarado en un bloque se puede volver a declarar después. Cuando falla una publicación, la CLI muestra el error del SDK de .NET. `NO_COLOR` y `--color never` funcionan también en un servidor de compilación como GitHub Actions.
 

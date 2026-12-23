@@ -1431,6 +1431,10 @@ public sealed class VelaBuildService
             process.StartInfo.Environment["MSBuildEnableWorkloadResolver"] = "false";
         }
 
+        // "dotnet test" sets this variable. The MSBuild processes that wait for the next build would then keep the
+        // output below open, and reading it would take 15 minutes.
+        process.StartInfo.Environment.Remove("MSBUILDENSURESTDOUTFORTASKPROCESSES");
+
         if (tools is not null)
         {
             process.StartInfo.Environment["PATH"] = tools + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH");
