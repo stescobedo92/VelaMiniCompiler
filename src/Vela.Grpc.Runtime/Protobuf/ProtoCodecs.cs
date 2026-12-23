@@ -52,9 +52,9 @@ public readonly struct ProtoMessage<TMessage, T> : IProtoCodec<T> where TMessage
 
     static void IProtoCodec<T>.Write(ref ProtoWriter writer, T value)
     {
-        var start = writer.Count;
+        var start = writer.Enter();
         TMessage.Write(ref writer, value);
-        writer.Length(start);
+        writer.Leave(start);
     }
 
     static T IProtoCodec<T>.Read(ref ProtoReader reader)

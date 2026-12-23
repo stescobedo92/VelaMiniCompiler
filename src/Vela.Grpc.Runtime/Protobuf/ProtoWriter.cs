@@ -32,6 +32,7 @@ public ref struct ProtoWriter
 
     private byte[] _buffer;
     private int _position;
+    private int _depth;
 
     internal ProtoWriter(int capacity)
     {
@@ -110,12 +111,23 @@ public ref struct ProtoWriter
         ArgumentNullException.ThrowIfNull(values);
         foreach (var (key, value) in values)
         {
-            var start = Count;
+            var start = Enter();
             Always<TValueCodec, TValue>(2, value);
             Always<TKeyCodec, TKey>(1, key);
-            Length(start);
+            Leave(start);
             Tag(number, ProtoWire.Length);
         }
+    }
+
+    /// <summary>Starts a nested message and returns its end for <see cref="Leave"/>.</summary>
+    /// <exception cref="ProtoException">No reader would accept so many levels.</exception>
+    public int Enter() => ++_depth <= ProtoReader.MaximumDepth ? Count : throw ProtoReader.TooDeep();
+
+    /// <summary>Ends a nested message with its length.</summary>
+    public void Leave(int start)
+    {
+        Length(start);
+        _depth--;
     }
 
     /// <summary>Writes the length of everything written since <paramref name="start"/>.</summary>

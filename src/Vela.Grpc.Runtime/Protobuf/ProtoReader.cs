@@ -11,7 +11,7 @@ public sealed class ProtoException(string message) : Exception(message);
 public ref struct ProtoReader
 {
     // Protobuf implementations accept 100 levels. The limit protects the stack.
-    private const int MaximumDepth = 100;
+    internal const int MaximumDepth = 100;
 
     // An empty message takes two bytes, but its record and its lists can take hundreds.
     private const int MemoryFactor = 32;
@@ -201,7 +201,7 @@ public ref struct ProtoReader
         var length = ReadLength();
         if (++_depth > MaximumDepth)
         {
-            throw new ProtoException($"The message is nested more than {MaximumDepth} levels.");
+            throw TooDeep();
         }
 
         if (++_messages % MessagesBetweenChecks == 0)
@@ -259,7 +259,7 @@ public ref struct ProtoReader
     {
         if (++_depth > MaximumDepth)
         {
-            throw new ProtoException($"The message is nested more than {MaximumDepth} levels.");
+            throw TooDeep();
         }
 
         var group = _number;
@@ -287,6 +287,8 @@ public ref struct ProtoReader
         _position += count;
         return bytes;
     }
+
+    internal static ProtoException TooDeep() => new($"The message is nested more than {MaximumDepth} levels.");
 
     private static ProtoException Invalid() => new("The message is not valid Protobuf.");
 }
