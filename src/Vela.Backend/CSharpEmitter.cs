@@ -110,6 +110,7 @@ internal sealed partial class CSharpEmitter
 
     // The file named by the last line directive of the declaration being emitted.
     private string? _lineFile;
+    private int _interpolationDepth;
 
     // Null unless this compilation can reuse bodies. See CSharpEmitter.Reuse.cs.
     private DeclarationFingerprints? _fingerprints;
@@ -2057,7 +2058,9 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
+            _interpolationDepth++;
             var hole = EmitExpression(interpolated.Holes[index], scope);
+            _interpolationDepth--;
             if (hole.Type.IsSameAs(VelaType.Unit))
             {
                 Report("VEL3033", interpolated.Holes[index].Span, "A Void value cannot be interpolated.", "Interpolate an expression that produces a value.");
@@ -3052,6 +3055,12 @@ internal sealed partial class CSharpEmitter
     /// <summary>Maps the next generated line to its source. Only the first directive of a declaration names the file.</summary>
     private void WriteLineDirective(SyntaxNode syntax)
     {
+        // A function inside an interpolated text is part of a C# text, which cannot contain directives.
+        if (_interpolationDepth != 0)
+        {
+            return;
+        }
+
         var location = _getLocation(syntax.Span);
         if (string.Equals(location.FilePath, _lineFile, StringComparison.Ordinal))
         {
