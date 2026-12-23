@@ -39,7 +39,7 @@ vela portable file.vela --target llvm|object|native|wasm32|wasi [--output direct
 ~~~
 
 ::: info Vela 0.8.0
-Use `vela doctor` to verify the runtime. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
+Use `vela doctor` to verify the runtime and the [C++ linker](/getting-started/install#native-linker) of native builds. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 
 ```text
