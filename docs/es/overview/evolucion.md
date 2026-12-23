@@ -17,6 +17,7 @@ Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. �
 | Visibilidad | ✅ [Tipos, campos, métodos y módulos](./development#projects) | 🟡 0.7.0 exige nombres únicos de tipos y constantes. Los [espacios de nombres por módulo](./modulos#type-namespaces) están listos para la próxima versión. |
 | Compilación incremental | ✅ [Dependencias externas e invalidación transitiva](./release-06#build) | 🟡 En 0.7.0 las declaraciones globales pueden exigir análisis completo. La [caché guardada de cuerpos de función](./development#body-cache) está lista para la próxima versión. |
 | Editor | ✅ Definición, referencias y renombrado entre archivos del paquete | 🟡 Falta ampliar la cobertura de refactorizaciones y dependencias externas. |
+| GraphQL | 🟡 0.7.0 devuelve texto JSON para una sintaxis reducida. El [esquema tipado con lotes, suscripciones y límites](../guides/graphql) está listo para la próxima versión. | 🟡 Sin interfaces, directivas propias ni suscripciones por WebSocket. |
 | JSON | ✅ [Listas y registros anidados](./development#data) con validación y esquemas OpenAPI | 🟡 Sin ciclos, campos opcionales ni registros genéricos. |
 | SQL | ✅ [Contratos en vivo para tres motores y validación previa a una escritura](./next#data) | 🟡 Sin validación de índices, claves foráneas ni valores predeterminados. |
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI y llamadas NuGet estáticas](./next#adapters) | 🟡 Comprueba recorte y dependencias nativas en cada destino y paquete. |

@@ -15,6 +15,10 @@ El compilador [reutiliza el código generado de las funciones sin cambios](../ov
 
 En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`, donde otras cuentas no pueden escribir. Borra la carpeta anterior después de actualizar. En un contenedor sin carpeta personal escribible, define `VELA_BUILD_DIR`.
 
+[GraphQL](../guides/graphql) crea ahora un esquema tipado a partir de registros y enumeraciones, con lotes, suscripciones y límites. La ruta solo acepta `POST` como `application/json` y oculta al cliente el mensaje de una excepción.
+
+El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
+
 ## 0.7.0
 
 Crea aplicaciones de escritorio, WebAssembly y Android con `vela new app`. Las plantillas experimentales `kernel` y `realtime` generan proyectos para Multiboot y controladores de tiempo acotado. Consulta los [destinos, herramientas y límites](../overview/platforms).

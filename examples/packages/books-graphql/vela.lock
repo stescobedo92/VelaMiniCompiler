@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.books",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "eaac1f50fea7e19e0232371cddef86650d1d9e3f077603263d75e699b5d6bfba"
+    }
+  ]
+}

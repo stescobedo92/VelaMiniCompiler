@@ -16,6 +16,7 @@ The [development examples](./development) run from the checkout. ✅ indicates a
 | Visibility | ✅ [Types, fields, methods and modules](./development#projects) | 🟡 0.7.0 requires unique type and constant names. [Module namespaces](./modulos#type-namespaces) are ready for the next version. |
 | Incremental compilation | ✅ [External path dependencies and transitive invalidation](./release-06#build) | 🟡 In 0.7.0 global declarations may require full analysis. The [stored cache of function bodies](./development#body-cache) is ready for the next version. |
 | Editor | ✅ Definition, references and cross-file rename within a package | 🟡 Further refactoring and external dependencies need wider coverage. |
+| GraphQL | 🟡 0.7.0 returns JSON text for a small query syntax. The [typed schema with batches, subscriptions and limits](../guides/graphql) is ready for the next version. | 🟡 Interfaces, custom directives and WebSocket subscriptions remain unsupported. |
 | JSON | ✅ [Nested lists and records](./development#data) with validation and OpenAPI schemas | 🟡 Cycles, optional fields and generic records remain unsupported. |
 | SQL | ✅ [Live contracts for three providers and pre-write checks](./next#data) | 🟡 Indexes, foreign keys and defaults remain outside the comparison. |
 | Native AOT | ✅ [HTTP, SQLite, PostgreSQL, gRPC, YAML, DuckDB, GUI and static NuGet calls](./next#adapters) | 🟡 Check trimming and native dependencies for each target and package. |

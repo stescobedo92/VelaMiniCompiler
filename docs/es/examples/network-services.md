@@ -51,10 +51,10 @@ vela run examples/api-grpc.vela
 
 | Transporte | Petición | Respuesta |
 | --- | --- | --- |
-| GraphQL | `POST /graphql` ∙ `{"query":"{ hello }"}` | `{"data":{"hello":"world"}}` |
+| GraphQL | `POST /graphql` ∙ `{"query":"{ orders(status: Open) { id note } }"}` | `{"data":{"orders":[{"id":1,"note":"Call first"}]}}` |
 | gRPC | `hello.Greeter/SayHello` ∙ `Ada` | `{"message":"Hello Ada"}` |
 
-El [resolver de GraphQL](../guides/graphql) devuelve un literal JSON. El ejecutor admite una sintaxis de consulta limitada. El [adaptador gRPC](../guides/grpc) dirige los campos de texto `method` y `body` a través de una única llamada unaria compartida. Para invocarla desde otro lenguaje genera un cliente con el protocolo siguiente. Si aceptas entradas externas, serializa la respuesta para que el texto quede correctamente escapado.
+El programa de GraphQL necesita una CLI compilada desde el código actual. Su esquema sale de los registros y enumeraciones, y el cliente elige los campos. Continúa con [una API GraphQL completa](../guides/graphql#books). El [adaptador gRPC](../guides/grpc) dirige los campos de texto `method` y `body` a través de una única llamada unaria compartida. Para invocarla desde otro lenguaje genera un cliente con el protocolo siguiente. Si la función gRPC acepta entradas externas, serializa la respuesta para que el texto quede correctamente escapado.
 
 <<< @/../src/Vela.Grpc.Runtime/Protos/vela_rpc.proto{text}
 

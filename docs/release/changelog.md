@@ -13,6 +13,10 @@ The compiler [reuses the generated code of unchanged functions](../overview/deve
 
 On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, which other accounts cannot write to. Delete the old folder after upgrading. In a container without a writable home, set `VELA_BUILD_DIR`.
 
+[GraphQL](../guides/graphql) now builds a typed schema from records and enums, with batches, subscriptions and limits. The endpoint accepts `POST` only as `application/json`, and hides the message of an exception from the client.
+
+The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
+
 ## 0.7.0
 
 Use `vela new app` for desktop, WebAssembly and Android applications. The experimental `kernel` and `realtime` templates create Multiboot guests and bounded controllers. Review [target requirements and limits](../overview/platforms).
