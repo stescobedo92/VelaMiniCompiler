@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.crypto"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "SHA-256, HMAC, random values and comparison in constant time."
 authors = "Vela"

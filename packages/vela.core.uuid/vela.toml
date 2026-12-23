@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.uuid"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "Create and read unique identifiers."
 authors = "Vela"

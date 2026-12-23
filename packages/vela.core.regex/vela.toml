@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.regex"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "Regular expressions with a time limit."
 authors = "Vela"

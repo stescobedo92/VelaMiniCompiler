@@ -14,7 +14,7 @@ Run the [integration examples](./development) for controllers, nested JSON, type
 With the local compiler, follow [a record from Vela to C and C++](./next#ffi), try [ownership checks on inventory](./next#loans) and compare [the same package on Native AOT and WebAssembly](./next#adapters). Each example lists prerequisites and a way to verify the result.
 
 ::: tip Choose the right compiler
-Install [Vela 0.8.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.0) and use the [matching examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples). See the walkthroughs of [0.7.0](./next) and [0.6.0](./release-06) and [compatibility checks](./support) for earlier releases. Review the [current limits](./evolucion).
+Install [Vela 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.1) and use the [matching examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.1/examples). See the walkthroughs of [0.7.0](./next) and [0.6.0](./release-06) and [compatibility checks](./support) for earlier releases. Review the [current limits](./evolucion).
 :::
 
 ## What we verified {#estado-de-la-verificacion}

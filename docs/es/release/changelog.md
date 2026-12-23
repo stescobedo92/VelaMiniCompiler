@@ -7,6 +7,10 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.8.1 {#v0-8-1}
+
+**Sustituye la 0.8.0 por esta versión.** El lenguaje y las bibliotecas son los mismos. A los instaladores de la 0.8.0 les faltaban archivos, así que los programas con `vela.core.http`, `vela.core.graphql` o `vela.core.grpc` no compilaban. A los instaladores de Windows también les faltaba un proyecto que necesitan los programas de escritorio y `vela.core.app`. Ahora cada instalador compila programas con todos los módulos antes de publicar una versión.
+
 ## 0.8.0 {#v0-8-0}
 
 **Actualiza si usas paquetes de otras personas.** Una dependencia podía sustituir un módulo del compilador usando su nombre, por ejemplo `vela.core.crypto`. Ahora el compilador usa siempre su propio módulo.

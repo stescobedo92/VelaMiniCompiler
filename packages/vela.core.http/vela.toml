@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.http"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "REST servers with JWT, roles, CORS, OpenAPI, TLS and WebSockets."
 authors = "Vela"
