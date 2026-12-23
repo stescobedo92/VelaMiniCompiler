@@ -1,5 +1,4 @@
 using Google.Protobuf;
-using Grpc.Core;
 using Vela.Grpc.Protobuf;
 using Vela.Runtime;
 using Xunit;
@@ -38,7 +37,7 @@ public sealed class ProtobufTests
         }
 
         var before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.Contains("small parts", Assert.ThrowsAny<RpcException>(() => Read(bytes)).Message, StringComparison.Ordinal);
+        Assert.Contains("small parts", Assert.Throws<ProtoException>(() => Read(bytes)).Message, StringComparison.Ordinal);
         Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 140L * 1024 * 1024);
 
         var list = Item.Named("list");
@@ -85,13 +84,11 @@ public sealed class ProtobufTests
                 Assert.True(expected is not null, $"Only Vela accepts {Convert.ToHexString(bytes)}");
                 Expected.Parser.ParseFrom(Write(item));
             }
-            catch (RpcException exception)
+            catch (ProtoException exception)
             {
-                Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
-
                 // The reference ignores a known field of another type, and formats that do not exist inside the entry of a map.
-                Assert.True(expected is null || exception.Status.Detail.Contains("another type", StringComparison.Ordinal) || !HasNoMaps(expected),
-                    $"Only Vela rejects, {exception.Status.Detail}: {Convert.ToHexString(bytes)}");
+                Assert.True(expected is null || exception.Message.Contains("another type", StringComparison.Ordinal) || !HasNoMaps(expected),
+                    $"Only Vela rejects, {exception.Message}: {Convert.ToHexString(bytes)}");
                 rejected++;
             }
         }
@@ -166,9 +163,7 @@ public sealed class ProtobufTests
     [InlineData(new byte[] { 0xA3, 6, 0xAC, 6 }, "not valid Protobuf")]
     public void MistakesHaveAClearMessage(byte[] bytes, string message)
     {
-        var exception = Assert.ThrowsAny<RpcException>(() => Read(bytes));
-        Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
-        Assert.Contains(message, exception.Status.Detail, StringComparison.Ordinal);
+        Assert.Contains(message, Assert.Throws<ProtoException>(() => Read(bytes)).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -184,7 +179,77 @@ public sealed class ProtobufTests
             bytes = [0x6A, .. length.AsSpan(0, (int)output.Position), .. bytes];
         }
 
-        Assert.Contains("nested more than 100 levels", Assert.ThrowsAny<RpcException>(() => Read(bytes)).Status.Detail, StringComparison.Ordinal);
+        Assert.Contains("nested more than 100 levels", Assert.Throws<ProtoException>(() => Read(bytes)).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1, 100)]
+    [InlineData(2, 100)]
+    [InlineData(3, 50)]
+    public void TheWriterAcceptsTheSameLevelsAsTheReader(int kind, int levels)
+    {
+        var item = Nested(levels);
+        var read = Read(Write(item));
+        for (var level = 0; level < levels; level++)
+        {
+            read = kind switch { 1 => read.Parent.Value, 2 => Assert.Single(read.Children), _ => Assert.Single(read.Related).Value };
+        }
+
+        Assert.Equal("last", read.Name);
+        Assert.Contains("nested more than 100 levels", Assert.Throws<ProtoException>(() => Write(Nested(levels + 1))).Message, StringComparison.Ordinal);
+
+        // Without a limit, this ends the process.
+        Assert.Throws<ProtoException>(() => Write(Nested(100_000)));
+
+        // An entry of a map is one level, and its value is another one.
+        Item Nested(int levels)
+        {
+            var item = Item.Named("last");
+            for (var level = 0; level < levels; level++)
+            {
+                var outer = Item.Named("");
+                switch (kind)
+                {
+                    case 1:
+                        outer = outer with { Parent = Option.Some(item) };
+                        break;
+                    case 2:
+                        outer.Children.Append(item);
+                        break;
+                    default:
+                        outer.Related.Set(level, item);
+                        break;
+                }
+
+                item = outer;
+            }
+
+            return item;
+        }
+    }
+
+    [Fact]
+    public void KeysThatShareTheirHashAreNotSlow()
+    {
+        var bytes = new List<byte>();
+        for (var index = 1L; index <= 80_000; index++)
+        {
+            var entry = new Reference.Item { Total = (index << 32) | index }.ToByteArray();
+            entry[0] = 1 << 3;
+            bytes.AddRange([1 << 3 | 2, (byte)entry.Length, .. entry]);
+        }
+
+        // .NET gives the same hash to all of these keys. Without a secret, this takes 5 seconds.
+        var map = VelaHashMap.ForInput<long, int>();
+        var reader = new ProtoReader(bytes.ToArray());
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (reader.Next(out _))
+        {
+            reader.Map<ProtoLong, long, ProtoInt, int>(map);
+        }
+
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1500);
+        Assert.Equal(80_000, map.Count);
     }
 
     [Fact]
@@ -203,19 +268,19 @@ public sealed class ProtobufTests
 
     [Fact]
     public void TextWithAnIncompleteCharacterIsAnError() =>
-        Assert.Equal(StatusCode.Internal, Assert.ThrowsAny<RpcException>(() => Write(Item.Named("\uD800"))).StatusCode);
+        Assert.Contains("incomplete Unicode character", Assert.Throws<ProtoException>(() => Write(Item.Named("\uD800"))).Message, StringComparison.Ordinal);
 
     [Fact]
     public void SmallMessagesAllocateOnlyTheirValues()
     {
         var item = Item.Named("coffee", 7);
         var context = new Buffered();
-        Shop.Item.Marshaller.ContextualSerializer(item, context);
+        Shop.Item.Write(item, context);
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var round = 0; round < 1000; round++)
         {
             context.Clear();
-            Shop.Item.Marshaller.ContextualSerializer(item, context);
+            Shop.Item.Write(item, context);
         }
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
@@ -257,9 +322,9 @@ public sealed class ProtobufTests
     private static byte[] Write(Item item)
     {
         var context = new Buffered();
-        Shop.Item.Marshaller.ContextualSerializer(item, context);
+        Shop.Item.Write(item, context);
         return context.Written;
     }
 
-    private static Item Read(byte[] bytes) => Shop.Item.Marshaller.ContextualDeserializer(new Payload(bytes));
+    private static Item Read(byte[] bytes) => Shop.Item.Read(new Payload(bytes));
 }

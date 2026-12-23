@@ -15,7 +15,7 @@ On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, wh
 
 [GraphQL](../guides/graphql) now builds a typed schema from records and enums, with batches, subscriptions and limits. The endpoint accepts `POST` only as `application/json`, and hides the message of an exception from the client.
 
-[gRPC](../guides/grpc) now uses typed messages from records and enums, with streams in both directions, a client, authentication, TLS and a health check. Vela prints the `.proto` contract for other languages. An exception in a `grpc.map` handler reaches the client without its message.
+[gRPC](../guides/grpc) now uses typed messages from records and enums, with streams in both directions, a client, authentication, TLS and a health check. Vela prints the `.proto` contract for other languages. An exception in a `grpc.map` handler reaches the client without its message. Large messages wait one at a time in a stream, and the server [closes the connections of clients that disappear](../guides/grpc#security).
 
 In REST, `request.path` now has the spelling of the registered route. Until now a [filter](../examples/http-pipeline) that compared it with `/admin` missed `/ADMIN` and `/admin/`, and the route answered. Update servers that protect routes this way.
 

@@ -22,6 +22,89 @@ public sealed class CollectionTests
     }
 
     [Fact]
+    public void InputMap_IsFastWithKeysThatShareTheirHash()
+    {
+        // In .NET all of these keys have the hash 0, and each insertion would compare the previous ones: 5 seconds in total.
+        var map = VelaHashMap.ForInput<long, int>();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var index = 0; index < 80_000; index++)
+        {
+            map.Set(((long)index << 32) | (uint)index, index);
+        }
+
+        for (var index = 0; index < 80_000; index++)
+        {
+            Assert.Equal(index, map.TryGet(((long)index << 32) | (uint)index).Value);
+        }
+
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1500);
+        Assert.Equal(Enumerable.Range(0, 80_000), map.Select(static entry => entry.Value));
+    }
+
+    [Fact]
+    public void InputMap_IsLikeAnyOtherMap()
+    {
+        Check(static value => value);
+        Check(static value => (uint)value);
+        Check(static value => (long)value - int.MaxValue);
+        Check(static value => value % 2 == 0);
+        Check(static value => value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        static void Check<TKey>(Func<int, TKey> key) where TKey : notnull
+        {
+            var random = new Random(3);
+            var other = VelaHashMap.ForInput<TKey, int>();
+            for (var round = 0; round < 50; round++)
+            {
+                var expected = new Dictionary<TKey, int>();
+                var map = VelaHashMap.ForInput<TKey, int>();
+                for (var step = 0; step < 100; step++)
+                {
+                    var item = key(random.Next(-20, 20));
+                    switch (random.Next(8))
+                    {
+                        case < 4:
+                            map.Set(item, step);
+                            expected[item] = step;
+                            break;
+                        case 4:
+                            Assert.Equal(expected.Remove(item), map.Remove(item));
+                            break;
+                        case 5 when random.Next(10) == 0:
+                            map.Clear();
+                            expected.Clear();
+                            break;
+                        case 6:
+                            map.Reserve(random.Next(5));
+                            break;
+                        default:
+                            Assert.Equal(expected.TryGetValue(item, out var value), map.TryGet(item).TryGetValue(out var found));
+                            Assert.Equal(value, found);
+                            Assert.Equal(expected.ContainsKey(item), map.Contains(item));
+                            break;
+                    }
+
+                    Assert.Equal(expected.Count, map.Count);
+                    Assert.Equal(expected.Select(static entry => (entry.Key, entry.Value)), map);
+                }
+            }
+
+            // All the empty maps share their storage.
+            Assert.Empty(other);
+        }
+    }
+
+    [Fact]
+    public void AnEmptyInputMap_IsOneSmallObject()
+    {
+        _ = VelaHashMap.ForInput<string, int>();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var map = VelaHashMap.ForInput<string, int>();
+        Assert.Equal(32, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Empty(map);
+    }
+
+    [Fact]
     public void HashCollections_UseExpectedKeyAndSetSemantics()
     {
         var map = new VelaHashMap<string, int>(1);

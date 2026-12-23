@@ -29,6 +29,25 @@ internal sealed class Buffered : SerializationContext
     }
 }
 
+/// <summary>A call without a network.</summary>
+internal sealed class Call : ServerCallContext
+{
+    protected override string MethodCore => "shop.Orders/Add";
+    protected override string HostCore => "";
+    protected override string PeerCore => "";
+    protected override DateTime DeadlineCore => DateTime.MaxValue;
+    protected override Metadata RequestHeadersCore { get; } = [];
+    protected override CancellationToken CancellationTokenCore => default;
+    protected override Metadata ResponseTrailersCore { get; } = [];
+    protected override Status StatusCore { get; set; }
+    protected override WriteOptions? WriteOptionsCore { get; set; }
+    protected override AuthContext AuthContextCore => throw new NotSupportedException();
+
+    protected override ContextPropagationToken CreatePropagationTokenCore(ContextPropagationOptions? options) => throw new NotSupportedException();
+
+    protected override Task WriteResponseHeadersAsyncCore(Metadata responseHeaders) => Task.CompletedTask;
+}
+
 /// <summary>Gives a message in two pieces when it can be split, since the network does not respect the limits of a message.</summary>
 internal sealed class Payload(byte[] bytes) : DeserializationContext
 {

@@ -56,7 +56,7 @@ Lee las peticiones con `await requests.next_async(call.cancellation)`, que no de
 | `enum` sin datos | Una enumeración. `Status.InProgress` se llama `STATUS_IN_PROGRESS`. |
 | `enum` con un valor como máximo en cada variante | Un mensaje con un `oneof` |
 
-`Page<Order>` se llama `PageOfOrder`. El compilador informa de `VEL3052` si Protobuf no puede representar un tipo o un nombre. [`@required` y `@max_length`](../examples/data-formats#yaml) también validan cada mensaje que llega, y uno que no los cumple devuelve `INVALID_ARGUMENT`.
+`Page<Order>` se llama `PageOfOrder`. El compilador informa de `VEL3052` si Protobuf no puede representar un tipo o un nombre. También si dos nombres distintos en Vela pasan a ser iguales en Protobuf o en su formato JSON, como `userId` y `user_id`. [`@required` y `@max_length`](../examples/data-formats#yaml) también validan cada mensaje que llega, y uno que no los cumple devuelve `INVALID_ARGUMENT`.
 
 ## Mantener la compatibilidad {#numbers}
 
@@ -133,13 +133,15 @@ Coffee, 1 kg, 19 units
 | `grpc.read<Req, Res>(client, method, request)` | Un flujo que envía una petición y lee muchas respuestas |
 | `grpc.open<Req, Res>(client, method)` | Un flujo que envía muchas peticiones |
 
-Las tres aceptan `timeout_ms` y `headers`, un `HashMap<Text, Text>`. `call_async` espera 30 segundos como máximo si no lo cambias. Un flujo no tiene plazo si no lo indicas.
+Las tres aceptan `timeout_ms` y `headers`, un `HashMap<Text, Text>`. `call_async` espera 30 segundos como máximo si no lo cambias. Un flujo no tiene plazo si no lo indicas. Con `timeout_ms: 0` la llamada espera sin límite, y un número negativo significa que el plazo ya pasó.
+
+El nombre y el valor de una cabecera usan ASCII. Codifica cualquier otro texto, por ejemplo en Base64. Una cabecera no válida, o que pertenece al protocolo, termina solo su llamada con `INVALID_ARGUMENT`.
 
 | Método del flujo | Uso |
 | --- | --- |
-| `await stream.send_async(request)` | Devuelve `false` cuando el servidor ya respondió. Deja de enviar y lee el resultado. |
+| `await stream.send_async(request)` | Devuelve `false` cuando la llamada terminó, porque el servidor ya respondió, se detuvo o no está disponible. Deja de enviar y lee el resultado. |
 | `await stream.finish_async()` | Avisa al servidor de que no hay más peticiones |
-| `await stream.next_async()` | Devuelve la siguiente respuesta, `ok` sin valor al final, o un error |
+| `await stream.next_async()` | Devuelve la siguiente respuesta, `ok` sin valor al final, o un error. Comprueba `has_value` antes de leer `value`. |
 | `stream.cancel()` | Termina la llamada |
 
 Lee el flujo hasta el final o cancélalo. Si no, la llamada queda abierta.
@@ -148,7 +150,9 @@ Lee el flujo hasta el final o cancélalo. Si no, la llamada queda abierta.
 
 `grpc.error(code, message)` crea un error con uno de los [códigos estándar de gRPC](https://grpc.io/docs/guides/status-codes/), como `NOT_FOUND`. El cliente lee `error.code` y `error.message`.
 
-Una excepción en una función llega al cliente solo como `INTERNAL`, sin su mensaje. Usa `grpc.on_error` para registrar el mensaje original en el servidor.
+Una excepción en una función llega al cliente solo como `INTERNAL`, sin su mensaje. Usa `grpc.on_error` para registrar el mensaje original en el servidor. También recibe las respuestas que no se pueden enviar, como una con más de 100 mensajes anidados.
+
+El cliente añade algunos errores propios: `UNAVAILABLE` si no encuentra el servidor, `DEADLINE_EXCEEDED` si vence el plazo, `CANCELLED` después de `grpc.close` e `INTERNAL` si no puede leer una respuesta.
 
 ## Proteger un servicio público {#security}
 
@@ -164,7 +168,9 @@ grpc.before(server, fn(call: GrpcCall) -> GrpcError? {
 - `grpc.before` se ejecuta antes de todos los métodos, salvo la comprobación de estado. Usa `grpc.before_async` si la comprobación espera, por ejemplo, a una base de datos. `call.method` y `call.peer` indican el método y la dirección del cliente.
 - `grpc.use_tls(server, "server.pfx", password)` cifra la conexión. Sin TLS, cualquiera en la red puede leer los mensajes y las claves.
 - Un cliente usa `https://` para exigir TLS. Con un certificado de tu propia autoridad usa `grpc.connect_tls("https://10.0.0.5:8083", "authority.cer")`, que solo confía en ella.
-- Un mensaje puede ocupar 4 MiB como máximo. Cámbialo con `grpc.set_max_message(server, bytes)`.
+- Un mensaje puede ocupar 4 MiB como máximo. Cámbialo con `grpc.set_max_message(server, bytes)`. Un mensaje con muchísimas partes diminutas llega antes a un límite de memoria.
+- Un flujo guarda hasta 16 mensajes para una función o un cliente ocupado, y menos si son grandes. Un mensaje de más de 256 KB en memoria espera solo.
+- Tras 30 segundos sin tráfico, el servidor pregunta si el cliente sigue ahí. Si no responde en 20 segundos, cierra la conexión y cancela sus llamadas.
 
 `grpc.health(server)` añade el [servicio de estado estándar](https://grpc.io/docs/guides/health-checking/), que Kubernetes y los balanceadores pueden consultar sin clave. `grpc.set_health(server, "inventory.v1.Inventory", false)` indica que un servicio no está disponible.
 

@@ -28,6 +28,14 @@ public sealed class VelaChannel<T>
             : Channel.CreateBounded<T>(new BoundedChannelOptions(capacity) { SingleReader = false, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
     }
 
+    /// <summary>Initializes a channel over another one, which decides how many values can wait.</summary>
+    /// <param name="channel">The channel that holds the values.</param>
+    public VelaChannel(Channel<T> channel)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        _channel = channel;
+    }
+
     /// <summary>Gets the number of values currently buffered and available to receive.</summary>
     public int Count => _channel.Reader.Count;
 

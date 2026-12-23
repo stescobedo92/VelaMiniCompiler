@@ -245,7 +245,7 @@ public sealed class GrpcTests
                 Card card = 1;
                 string cash = 2;
                 Status state = 3;
-                google.protobuf.Empty none = 4;
+                .google.protobuf.Empty none = 4;
               }
             }
             message Line {
@@ -281,6 +281,11 @@ public sealed class GrpcTests
     [InlineData("grpc.unary<Year, Id>(server, \"shop.Orders/Get\", fn(value: Year) -> Id { return Id(1); });", "VEL3052", "'año' is not a valid name in Protobuf.")]
     [InlineData("grpc.unary<Shapes, Id>(server, \"shop.Orders/Get\", fn(value: Shapes) -> Id { return Id(1); });", "VEL3052", "The variant 'Shape.Box' has more than one value.")]
     [InlineData("grpc.unary<Words, Id>(server, \"shop.Orders/Get\", fn(value: Words) -> Id { return Id(1); });", "VEL3052", "Two names become 'WORD_BIG_ONE' in Protobuf.")]
+    [InlineData("grpc.unary<Mixed, Id>(server, \"shop.Orders/Get\", fn(value: Mixed) -> Id { return Id(1); });", "VEL3052", "Two names become 'WORLD_BIG_OPEN' in Protobuf.")]
+    [InlineData("grpc.unary<Digits, Id>(server, \"shop.Orders/Get\", fn(value: Digits) -> Id { return Id(1); });", "VEL3052", "Two names become 'big1' in Protobuf.")]
+    [InlineData("grpc.unary<Loud, Id>(server, \"shop.Orders/Get\", fn(value: Loud) -> Id { return Id(1); });", "VEL3052", "The gRPC messages already have a type or a value named 'TONE_HIGH'.")]
+    [InlineData("grpc.unary<Similar, Id>(server, \"shop.Orders/Get\", fn(value: Similar) -> Id { return Id(1); });", "VEL3052", "Two names become 'userId' in Protobuf.")]
+    [InlineData("grpc.unary<Growing<Int>, Id>(server, \"shop.Orders/Get\", fn(value: Growing<Int>) -> Id { return Id(1); });", "VEL3052", "The generic type 'Growing' contains itself with a larger type each time, so its messages never end.")]
     [InlineData("grpc.unary<Id, Id>(server, \"shop.Id/Get\", fn(id: Id) -> Id { return id; });", "VEL3052", "The service 'Id' has the same name as a message.")]
     [InlineData("grpc.error(\"MISSING\", \"\");", "VEL3052", "'MISSING' is not an error code of gRPC.")]
     [InlineData("grpc.connect(\"\").send();", "VEL3009", "Type 'GrpcClient' does not contain method 'send'.")]
@@ -300,6 +305,16 @@ public sealed class GrpcTests
             record Shapes { shape: Shape; }
             enum Word { BigOne, bigOne }
             record Words { word: Word; }
+            enum World { BigOpen }
+            enum WorldBig { Open }
+            record Mixed { one: World; two: WorldBig; }
+            enum Digit { Big1, Big_1 }
+            record Digits { digit: Digit; }
+            enum Tone { High }
+            record TONE_HIGH { value: Int; }
+            record Loud { tone: Tone; other: TONE_HIGH; }
+            record Similar { userId: Int; user_id: Int; }
+            record Growing<T> { value: T; next: Growing<Page<T>>?; }
             fn main() -> Void {
                 let server = grpc.create_server("127.0.0.1", 0);
                 let name = "shop.Orders/Get";
@@ -331,6 +346,90 @@ public sealed class GrpcTests
     {
         var error = Assert.Single(VelaCompiler.Compile(new SourceText($"fn use(value: {type}) -> Void {{ }} fn main() -> Void {{ }}", "module.vela")).Diagnostics);
         Assert.Equal(("VEL3001", $"The type '{type.Split('<')[0]}' belongs to '{module}', which the program does not include."), (error.Code, error.Message));
+    }
+
+    [Fact]
+    public void AnEndlessGenericTypeIsReportedEvenIfItsFieldIsRequired()
+    {
+        var error = Assert.Single(VelaCompiler.Compile(new SourceText(Types + """
+            record Growing<T> { value: T; next: Growing<Page<T>>; }
+            fn main() -> Void {
+                grpc.unary<Growing<Int>, Id>(grpc.create_server("127.0.0.1", 0), "shop.Orders/Get", fn(value: Growing<Int>) -> Id { return Id(1); });
+            }
+            """, "endless.vela")).Diagnostics, static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(("VEL3052", "No value of 'Growing<Int>' can be written, because it always contains another one."), (error.Code, error.Message));
+    }
+
+    [Fact]
+    public void TheMapOfAMessageHashesItsKeysWithASecret()
+    {
+        var source = VelaCompiler.Compile(new SourceText("""
+            include vela.core.grpc as grpc;
+            record Stock { units: HashMap<Long, Int>; }
+            fn main() -> Void {
+                grpc.unary<Stock, Stock>(grpc.create_server("127.0.0.1", 0), "shop.Orders/Get", fn(stock: Stock) -> Stock { return stock; });
+            }
+            """, "map.vela")).GeneratedSource;
+        Assert.Contains("VelaHashMap.ForInput<long, int>()", source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheGroupOfTheVariantsHasAFreeName()
+    {
+        var lines = await RunAsync("""
+            include vela.core.grpc as grpc;
+            enum Choice { Value(value: Int), ValueCase(value: Text), Nothing }
+            record Id { choice: Choice; }
+            fn main() -> Void {
+                let server = grpc.create_server("127.0.0.1", 0);
+                grpc.unary<Id, Id>(server, "shop.google.Orders/Get", fn(id: Id) -> Id { return id; });
+                print(grpc.proto(server, "shop.google"));
+            }
+            """);
+        Assert.Contains("  oneof value_case_case {", lines);
+
+        // Without the first point, this would be the package shop.google.
+        Assert.Contains("    .google.protobuf.Empty nothing = 3;", lines);
+        Assert.Contains("import \"google/protobuf/empty.proto\";", lines);
+    }
+
+    [Fact]
+    public async Task AnyArgumentOfACoreFunctionCanBeAwaited()
+    {
+        var lines = await RunAsync("""
+            include vela.core.di as di;
+            include vela.core.graphql as gql;
+            include vela.core.grpc as grpc;
+            include vela.core.http as http;
+            include vela.core.text as text;
+            record Id { value: Int; }
+            async fn later<T>(value: T) -> T { return value; }
+            fn hello() -> Text { return "hello"; }
+            async fn main() -> Void {
+                let server = grpc.create_server("127.0.0.1", 0);
+                grpc.health(await later<GrpcServer>(server));
+                grpc.unary<Id, Id>(await later<GrpcServer>(server), "shop.Orders/Get", fn(id: Id) -> Id { return Id(id.value + 1); });
+                grpc.set_max_message(await later<GrpcServer>(server), await later<Int>(4096));
+                let port = grpc.start(await later<GrpcServer>(server));
+                let client = grpc.connect($"http://127.0.0.1:{port}");
+                match await grpc.call_async<Id, Id>(await later<GrpcClient>(client), "shop.Orders/Get", Id(await later<Int>(4))) {
+                    case Ok(id) { print($"{id.value}"); }
+                    case Err(error) { print(error.message); }
+                }
+                grpc.close(await later<GrpcClient>(client));
+                grpc.stop(await later<GrpcServer>(server));
+
+                let web = http.create_server("127.0.0.1", 0);
+                http.get(await later<HttpServer>(web), "/", hello);
+
+                let schema = gql.create_schema();
+                gql.query<Text>(await later<GraphqlSchema>(schema), "hello", hello);
+                print(text.to_upper_invariant(await later<Text>("text")));
+                print(gql.sdl(await later<GraphqlSchema>(schema)));
+            }
+            """);
+        Assert.Equal(["5", "TEXT"], lines[..2]);
+        Assert.Contains("type Query {", lines);
     }
 
     private static Task<string[]> RunAsync(string program) =>

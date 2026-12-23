@@ -41,12 +41,12 @@ public readonly struct ItemFields : IProtoMessage<Item>
         var (id, count, total, active, ratio, price, name, data) = (0, 0U, 0L, false, 0F, 0D, "", default(ReadOnlyMemory<byte>));
         var numbers = new VelaVector<int>();
         var tags = new VelaVector<string>();
-        var stock = new VelaHashMap<string, int>();
+        var stock = VelaHashMap.ForInput<string, int>();
         var rating = default(Option<int>);
         var parent = default(Option<Item>);
         var children = new VelaVector<Item>();
         var weights = new VelaVector<double>();
-        var related = new VelaHashMap<int, Item>();
+        var related = VelaHashMap.ForInput<int, Item>();
         while (reader.Next(out var number))
         {
             switch (number)

@@ -204,6 +204,11 @@ internal sealed partial class CSharpEmitter
             return AddGraphqlDescriptor(code, $"Graphql{type.Name}<{CSharpType(item)}>", inner);
         }
 
+        if (HasMoreLevels(type, MaximumTypeLevels))
+        {
+            return ReportEndlessGraphqlType(type, span);
+        }
+
         if (_records.TryGetValue(type.Name, out var record))
         {
             var fields = GraphqlFields(type, record, span);
@@ -269,6 +274,11 @@ internal sealed partial class CSharpEmitter
         {
             var inner = GraphqlInput(item, span);
             return AddGraphqlDescriptor(key, $"Graphql{type.Name}Input<{CSharpType(item)}>", inner);
+        }
+
+        if (HasMoreLevels(type, MaximumTypeLevels))
+        {
+            return ReportEndlessGraphqlType(type, span);
         }
 
         if (_enums.TryGetValue(type.Name, out var symbol) && !symbol.IsAlgebraic)
@@ -340,12 +350,22 @@ internal sealed partial class CSharpEmitter
         return fields;
     }
 
+    /// <summary>Returns whether a type has more than some levels of type arguments. A list of a list has two.</summary>
+    private static bool HasMoreLevels(VelaType type, int levels) =>
+        type.TypeArguments.Any(argument => levels == 0 || HasMoreLevels(argument, levels - 1));
+
     /// <summary>Returns whether a value of <paramref name="type"/> always contains one of <paramref name="target"/>.</summary>
     private bool RequiresItself(VelaType type, VelaType target, HashSet<string> visited)
     {
         if (!_records.TryGetValue(type.Name, out var record) || !visited.Add(CSharpType(type)))
         {
             return false;
+        }
+
+        if (HasMoreLevels(type, MaximumTypeLevels))
+        {
+            // Each value contains one of a larger type, which never ends.
+            return true;
         }
 
         var substitutions = CreateGenericSubstitutions(record.GenericNames, [.. type.TypeArguments]);
@@ -403,6 +423,12 @@ internal sealed partial class CSharpEmitter
         {
             Report("VEL3051", span, $"'{name}' is not a valid GraphQL name.", "Use ASCII letters, digits, and '_', without two underscores at the start.");
         }
+    }
+
+    private string ReportEndlessGraphqlType(VelaType type, TextSpan span)
+    {
+        Report("VEL3051", span, $"The generic type '{type.Name}' contains itself with a larger type each time, so its schema never ends.", "Use the same type arguments in the recursive field.");
+        return "default!";
     }
 
     private string ReportGraphqlType(VelaType type, TextSpan span)

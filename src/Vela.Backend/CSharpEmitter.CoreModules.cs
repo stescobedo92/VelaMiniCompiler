@@ -10,6 +10,17 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
+    /// <summary>
+    /// Emits the arguments of a call to a core function. The code of many functions continues with a member of its first
+    /// argument, and <c>await x.Start()</c> would await the result of the member instead of the argument.
+    /// </summary>
+    private ExpressionResult[] EmitCoreArguments(CallExpressionSyntax call, Scope scope) =>
+        [.. call.Arguments.Select(argument =>
+        {
+            var value = EmitExpression(argument.Expression, scope);
+            return argument.Expression is AwaitExpressionSyntax ? value with { Code = $"({value.Code})" } : value;
+        })];
+
     private ExpressionResult EmitCoreModuleCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, string module, Scope scope)
     {
         if (module == "vela.core.nuget")
@@ -32,7 +43,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
         }
 
-        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+        var arguments = EmitCoreArguments(call, scope);
         return module switch
         {
             "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership" or "vela.core.simd"

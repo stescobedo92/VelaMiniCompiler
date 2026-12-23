@@ -156,6 +156,7 @@ public sealed class GraphqlTests
     [InlineData("gql.query<Endless, Int>(schema, \"x\", fn(e: Endless) -> Int { return 1; });", "VEL3051", "No value of 'Endless' can be written, because it always contains another one.")]
     [InlineData("gql.query<Query>(schema, \"x\", fn() -> Query { return Query(1); });", "VEL3051", "The GraphQL schema already has a type named 'Query'.")]
     [InlineData("gql.query<Año>(schema, \"x\", fn() -> Año { return Año(1); });", "VEL3051", "'Año' is not a valid GraphQL name.")]
+    [InlineData("gql.query<Growing<Int>>(schema, \"x\", fn() -> Growing<Int> { return Growing<Int>(1, none<Growing<Page<Int>>>()); });", "VEL3051", "The generic type 'Growing' contains itself with a larger type each time, so its schema never ends.")]
     [InlineData("gql.query<Missing>(schema, \"x\", fn() -> Int { return 1; });", "VEL3001", "Unknown type 'Missing'.")]
     public void InvalidFieldsReportOneProblem(string statement, string code, string message)
     {
@@ -166,6 +167,7 @@ public sealed class GraphqlTests
             record Nothing { }
             record Endless { inner: Endless2; }
             record Endless2 { back: Endless; }
+            record Growing<T> { value: T; next: Growing<Page<T>>?; }
             record Query { id: Int; }
             record Año { id: Int; }
             fn main() -> Void {

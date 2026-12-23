@@ -44,12 +44,17 @@ public sealed class GrpcCall : IDisposable
     }
 
     /// <summary>Sends a header after the response.</summary>
+    /// <exception cref="ArgumentException">HTTP does not allow the name or the value.</exception>
     public void Trailer(string name, string value)
     {
         ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(value);
         lock (this)
         {
-            Context.ResponseTrailers.Add(name.ToLowerInvariant(), value);
+            if (GrpcHeaders.Add(Context.ResponseTrailers, name, value) is { } mistake)
+            {
+                throw new ArgumentException(mistake);
+            }
         }
     }
 

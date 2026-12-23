@@ -59,7 +59,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitDiBuildProvider(CallExpressionSyntax call, SyntaxToken operation, Scope scope)
     {
         _ = DiTypes(call, operation, 0, 0);
-        var arguments = EmitDiArguments(call, scope);
+        var arguments = EmitCoreArguments(call, scope);
         if (operation.Text == "build_provider")
         {
             return arguments.Length switch
@@ -84,7 +84,7 @@ internal sealed partial class CSharpEmitter
         Func<string[], string> build)
     {
         _ = DiTypes(call, operation, 0, 0);
-        var arguments = EmitDiArguments(call, scope);
+        var arguments = EmitCoreArguments(call, scope);
         if (arguments.Length != parameterTypes.Length)
         {
             return InvalidDiArity(call, operation, parameterTypes.Length.ToString(CultureInfo.InvariantCulture));
@@ -102,7 +102,7 @@ internal sealed partial class CSharpEmitter
     {
         var types = DiTypes(call, operation, 1, 1);
         var serviceType = types[0];
-        var arguments = EmitDiArguments(call, scope);
+        var arguments = EmitCoreArguments(call, scope);
         var expectedCount = keyed ? 3 : 2;
         if (arguments.Length != expectedCount)
         {
@@ -127,7 +127,7 @@ internal sealed partial class CSharpEmitter
     {
         var types = DiTypes(call, operation, 1, 1);
         var serviceType = types[0];
-        var arguments = EmitDiArguments(call, scope);
+        var arguments = EmitCoreArguments(call, scope);
         var expectedCount = keyed ? 3 : 2;
         if (arguments.Length != expectedCount)
         {
@@ -158,7 +158,7 @@ internal sealed partial class CSharpEmitter
     {
         var types = DiTypes(call, operation, 1, 1);
         var serviceType = types[0];
-        var arguments = EmitDiArguments(call, scope);
+        var arguments = EmitCoreArguments(call, scope);
         var expectedCount = keyed ? 2 : 1;
         if (arguments.Length != expectedCount)
         {
@@ -213,9 +213,6 @@ internal sealed partial class CSharpEmitter
         return types.Length >= minimum ? types : [.. types, .. Enumerable.Repeat(VelaType.Unknown, minimum - types.Length)];
     }
 
-    private ExpressionResult[] EmitDiArguments(CallExpressionSyntax call, Scope scope) =>
-        call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
-
     private string[] ValidateDiArguments(CallExpressionSyntax call, ExpressionResult[] arguments, VelaType[] parameterTypes)
     {
         var values = new string[parameterTypes.Length];
@@ -261,7 +258,7 @@ internal sealed partial class CSharpEmitter
         var types = DiTypes(call, operation, 1, 2);
         var serviceType = types[0];
         var implementationType = types.Length > 1 ? types[1] : serviceType;
-        var arguments = EmitDiArguments(call, scope);
+        var arguments = EmitCoreArguments(call, scope);
         var expectedCount = keyed ? 2 : 1;
         if (arguments.Length != expectedCount)
         {
