@@ -391,49 +391,67 @@ public sealed class VelaBuildService
         return process.ExitCode;
     }
 
-    private static readonly Lazy<string> UserCacheDirectory = new(CreateCacheDirectory);
+    /// <summary>Environment variable that chooses the directory in which Vela creates its build cache.</summary>
+    public const string CacheDirectoryVariable = "VELA_BUILD_DIR";
 
-    /// <summary>Returns the directory that holds Vela's reusable build workspaces. Only the current user can write to it.</summary>
-    public static string CacheDirectory => UserCacheDirectory.Value;
+    private static readonly Lazy<string?> UserCacheDirectory = new(FindCacheDirectory);
 
     /// <summary>
-    /// Cached code is compiled and executed, so another account must not be able to provide it. The temporary directory
-    /// of Windows belongs to the user. On other systems it is usually shared, and the cache goes to the home directory.
+    /// Returns the directory that holds Vela's reusable build workspaces. Its content is compiled and executed, so
+    /// other accounts must not be able to write there.
     /// </summary>
-    private static string CreateCacheDirectory()
+    /// <exception cref="VelaPackageException">No such directory exists and none was chosen.</exception>
+    public static string CacheDirectory => UserCacheDirectory.Value ?? throw new VelaPackageException(
+        $"Vela found no build directory that only the current user can write to. Set HOME to a writable directory, or set {CacheDirectoryVariable} to one that other accounts cannot change.");
+
+    private static string? FindCacheDirectory()
     {
+        if (Environment.GetEnvironmentVariable(CacheDirectoryVariable) is { Length: > 0 } chosen)
+        {
+            // vela clean deletes the whole cache, so it never shares a directory with other files.
+            return Path.Combine(Path.GetFullPath(chosen), "vela-build");
+        }
+
         if (OperatingSystem.IsWindows())
         {
+            // The temporary directory of Windows belongs to the user.
             return Path.Combine(Path.GetTempPath(), "vela");
         }
 
-        const UnixFileMode onlyUser = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (home.Length != 0)
+        // The administrator can change the files of any account, and HOME may still name the account that ran sudo.
+        // These parents can only be written by the administrator.
+        var parent = !Environment.IsPrivilegedProcess
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vela")
+            : OperatingSystem.IsMacOS() ? "/var/root/.vela" : "/var/cache/vela";
+        if (!Path.IsPathRooted(parent))
         {
-            var directory = Path.Combine(home, ".vela", "build");
-            try
-            {
-                Directory.CreateDirectory(directory, onlyUser);
-
-                // An existing directory keeps its mode. Only its owner can change it, so this also rejects a foreign one.
-                File.SetUnixFileMode(directory, onlyUser);
-                return directory;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // A read-only home, as in some containers, still allows builds without reuse.
-            }
+            return null;
         }
 
-        var temporary = Directory.CreateTempSubdirectory("vela-build-").FullName;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => TryDeleteDirectory(temporary);
-        return temporary;
+        const UnixFileMode onlyUser = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        var directory = Path.Combine(parent, "build");
+        try
+        {
+            // Only the owner may change a mode, so these calls fail on a directory of somebody else.
+            Directory.CreateDirectory(parent, onlyUser);
+            File.SetUnixFileMode(parent, File.GetUnixFileMode(parent) & ~(UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
+            Directory.CreateDirectory(directory, onlyUser);
+            File.SetUnixFileMode(directory, onlyUser);
+            return directory;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
-    /// <summary>Returns the file that keeps the generated bodies of a package. Test builds contain more files and use their own.</summary>
-    public static string GetDeclarationCachePath(string manifestPath, bool testMode) =>
-        Path.Combine(CacheDirectory, "declarations", VelaBuildCache.Key(Path.GetFullPath(manifestPath), testMode ? "test" : "build") + ".bin");
+    /// <summary>
+    /// Returns the file that keeps the generated bodies of a package, or null without a build directory. Test builds
+    /// contain more files and use their own.
+    /// </summary>
+    public static string? GetDeclarationCachePath(string manifestPath, bool testMode) => UserCacheDirectory.Value is not { } cache
+        ? null
+        : Path.Combine(cache, "declarations", VelaBuildCache.Key(Path.GetFullPath(manifestPath), testMode ? "test" : "build") + ".bin");
 
     /// <summary>Publishes a Vela library and writes its ABI manifest beside the native artifact.</summary>
     public async Task<VelaLibraryBuildResult> BuildLibraryAsync(
@@ -486,7 +504,7 @@ public sealed class VelaBuildService
         string? runtimeIdentifier, bool native, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(compilation);
-        var folder = Directory.CreateTempSubdirectory("vela-restore-");
+        var folder = Directory.CreateDirectory(Path.Combine(CacheDirectory, "restore", Guid.NewGuid().ToString("N")));
         try
         {
             var project = WriteSourceProject(compilation with { GenerateNuGetLock = true, NuGetLock = null },
@@ -548,6 +566,7 @@ public sealed class VelaBuildService
         var publishDirectory = Path.Combine(outputDirectory, "publish");
         Directory.CreateDirectory(sourceDirectory);
         Directory.CreateDirectory(publishDirectory);
+        IsolateFromParentDirectories(sourceDirectory);
 
         var sourcePath = Path.Combine(sourceDirectory, "Program.g.cs");
         var projectPath = Path.Combine(sourceDirectory, "Vela.Generated.csproj");
@@ -578,6 +597,27 @@ public sealed class VelaBuildService
             inputs["global"],
             VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation)));
         return new GeneratedProject(sourceDirectory, sourcePath, projectPath, publishDirectory, applicationName, fingerprint);
+    }
+
+    /// <summary>
+    /// The SDK searches every parent directory for these files and stops at the first one, so an unrelated file above
+    /// the workspace could change the build or add code to it.
+    /// </summary>
+    private static void IsolateFromParentDirectories(string directory)
+    {
+        ReadOnlySpan<(string Name, string Content)> files =
+        [
+            ("Directory.Build.props", "<Project />"), ("Directory.Build.targets", "<Project />"),
+            ("Directory.Packages.props", "<Project />"), ("Directory.Build.rsp", ""), (".editorconfig", "root = true\n")
+        ];
+        foreach (var (name, content) in files)
+        {
+            var path = Path.Combine(directory, name);
+            if (!File.Exists(path))
+            {
+                File.WriteAllText(path, content);
+            }
+        }
     }
 
     private static string WriteIfChanged(string path, string content, string? previousHash)

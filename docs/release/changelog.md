@@ -11,7 +11,7 @@ Types and constants belong to their module. [Two modules can declare the same na
 
 The compiler [reuses the generated code of unchanged functions](../overview/development#body-cache) between commands in large packages.
 
-On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, which other accounts cannot write to. Delete the old folder after upgrading.
+On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, which other accounts cannot write to. Delete the old folder after upgrading. In a container without a writable home, set `VELA_BUILD_DIR`.
 
 ## 0.7.0
 

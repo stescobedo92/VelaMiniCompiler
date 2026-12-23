@@ -6,7 +6,7 @@
 - A type can reuse the name of a built-in type, such as `Date`, inside its own module. It previously failed while building the generated C#.
 - The compiler reuses the generated code of functions and methods whose own text and dependencies did not change. Editing a type, a constant or an import no longer discards everything else. Packages with at least 128 K characters of source store this code between commands, and `vela clean` removes it. `vela check` on 10,001 functions went from 729 ms to 255 ms, or 481 ms without a stored cache.
 - Generated C# names the source file once per declaration. The same 10,001 functions produce 10.5 million characters instead of 16.9 million.
-- **Security:** on Linux and macOS the build cache moved from the shared `/tmp/vela` to `~/.vela/build`, with access for the current user only. Another account on the same computer could previously prepare files that `vela run` or `vela build` would reuse. Windows already used a directory of the user. You can delete `/tmp/vela`.
+- **Security:** on Linux and macOS the build cache moved from the shared `/tmp/vela` to `~/.vela/build`, with access for the current user only. Another account on the same computer could previously prepare files that `vela run` or `vela build` would reuse. Windows already used a directory of the user. Generated projects also ignore `Directory.Build.props` and similar files in parent directories. Set `VELA_BUILD_DIR` in a container without a writable home. You can delete `/tmp/vela`.
 - `VelaCompilation.Intermediate` is null when `VelaCompileOptions.SyntaxCache` is set, unless the compilation also collects the semantic model.
 
 ## 0.7.0 — 2026-12-22

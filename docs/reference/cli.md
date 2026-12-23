@@ -71,7 +71,10 @@ Common flags: `--color auto|always|never`, verbosity / `--quiet`.
 
 `run` and `build` are incremental. Each program/output pair keeps a workspace in
 the system temp directory's `vela` folder. After version 0.7.0 Linux and macOS use
-`~/.vela/build`, which only the current user can open. Unchanged files are not rewritten, and
+`~/.vela/build`, which only the current user can open. The administrator account
+uses `/var/cache/vela/build` on Linux. With `VELA_BUILD_DIR`,
+Vela uses the `vela-build` folder inside the directory you choose. Other accounts
+must not be able to change that directory. Unchanged files are not rewritten, and
 when the generated code, project, `global.json`, linked runtime sources, and
 published outputs are all unchanged the .NET SDK is not invoked at all.
 `vela clean` deletes that cache. After version 0.7.0, large packages also keep the

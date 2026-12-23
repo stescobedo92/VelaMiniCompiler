@@ -13,7 +13,7 @@ Los tipos y las constantes pertenecen a su módulo. [Dos módulos pueden declara
 
 El compilador [reutiliza el código generado de las funciones sin cambios](../overview/development#body-cache) entre comandos en paquetes grandes.
 
-En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`, donde otras cuentas no pueden escribir. Borra la carpeta anterior después de actualizar.
+En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`, donde otras cuentas no pueden escribir. Borra la carpeta anterior después de actualizar. En un contenedor sin carpeta personal escribible, define `VELA_BUILD_DIR`.
 
 ## 0.7.0
 

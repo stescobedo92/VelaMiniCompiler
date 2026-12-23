@@ -233,14 +233,15 @@ public sealed class DeclarationCacheTests : IDisposable
     public void OnlyTheCurrentUserCanWriteToTheBuildCache()
     {
         var directory = VelaBuildService.CacheDirectory;
-        Assert.StartsWith(directory, VelaBuildService.GetDeclarationCachePath("vela.toml", testMode: false), StringComparison.Ordinal);
+        Assert.StartsWith(directory, VelaBuildService.GetDeclarationCachePath("vela.toml", testMode: false)!, StringComparison.Ordinal);
         if (OperatingSystem.IsWindows())
         {
             Assert.StartsWith(Path.GetTempPath(), directory, StringComparison.OrdinalIgnoreCase);
             return;
         }
 
-        Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), directory, StringComparison.Ordinal);
+        Assert.EndsWith("/build", directory, StringComparison.Ordinal);
+        Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(Path.GetDirectoryName(directory)!) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
     }
 
