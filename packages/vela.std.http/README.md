@@ -22,3 +22,7 @@ async fn main() -> Int {
 | `http.compact_json(payload)` | JSON without spaces |
 
 An answer has at most 1 MiB, and a connection must open in 5 seconds.
+
+The host and the content type cannot have line breaks, and the path cannot have line breaks or spaces: write `%20` for a
+space. The functions raise `VelaAssertionException` before they connect. `headers` is sent as it is, so do not join
+values that somebody else writes.
