@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text;
@@ -5,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Net.Http.Headers;
 using Vela.Runtime;
 
 namespace Vela.Http;
@@ -101,25 +103,130 @@ public sealed class VelaHttpRequest
 /// <summary>Builds explicit JSON responses for Vela routes.</summary>
 public static class VelaHttpResults
 {
-    /// <summary>Builds an HTTP response with a final status code.</summary>
-    public static VelaHttpDetailedResponse Response(int status, string body)
+    private const string Cookie = "Set-Cookie";
+
+    // The characters of a name in RFC 9110, section 5.6.2.
+    private static readonly SearchValues<char> NameCharacters =
+        SearchValues.Create("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+
+    // The server writes them. A second value could make two programs read a different end of the message.
+    private static readonly HashSet<string> ServerHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(status, 200);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(status, 599);
-        return new(status, body, "", "");
-    }
+        "Connection", "Content-Length", "Keep-Alive", "Proxy-Connection", "TE", "Trailer", "Transfer-Encoding", "Upgrade"
+    };
+
+    /// <summary>Builds an HTTP response with a final status code.</summary>
+    public static VelaHttpDetailedResponse Response(int status, string body, string? sourceLocation = null) => status is >= 200 and <= 599
+        ? new(status, body, "", "")
+        : throw new VelaNetworkException($"The status of a response goes from 200 to 599, but received {status}.", sourceLocation);
 
     /// <summary>Builds a 201 response with a local resource location.</summary>
-    public static VelaHttpDetailedResponse Created(string path, string body)
+    public static VelaHttpDetailedResponse Created(string path, string body, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal)
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal)
             || path.Contains('\\') || path.Any(static c => c <= ' ' || c >= 127))
         {
-            throw new ArgumentException("Expected an encoded local resource path.", nameof(path));
+            throw new VelaNetworkException("Expected an encoded local resource path.", sourceLocation);
         }
 
         return new(201, body, $"Location: {path}", "") { Location = path };
+    }
+
+    /// <summary>
+    /// Returns a copy of a response with one more header. It replaces a header with the same name, except <c>Set-Cookie</c>,
+    /// because each cookie needs its own.
+    /// </summary>
+    /// <param name="response">The response, which does not change.</param>
+    /// <param name="name">The name of the header.</param>
+    /// <param name="value">Visible ASCII characters and spaces. A line break would let its author add headers or a body.</param>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
+    public static VelaHttpDetailedResponse WithHeader(VelaHttpDetailedResponse response, string name, string value, string? sourceLocation = null)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        if (FindMistake(name, value) is { } mistake)
+        {
+            throw new VelaNetworkException(mistake, sourceLocation);
+        }
+
+        var headers = With(response.Headers, name, value);
+        return name.Equals("Location", StringComparison.OrdinalIgnoreCase)
+            ? response with { Headers = headers, Location = value }
+            : response with { Headers = headers, Sent = ReferenceEquals(response.Headers, response.Sent) ? headers : With(response.Sent, name, value) };
+    }
+
+    /// <summary>Explains why HTTP does not allow a header. The text can go to a log, so it does not repeat the value.</summary>
+    private static string? FindMistake(string? name, string? value)
+    {
+        if (string.IsNullOrEmpty(name) || name.AsSpan().ContainsAnyExcept(NameCharacters))
+        {
+            return "The name of a header can only have letters, digits and the symbols of HTTP.";
+        }
+
+        if (ServerHeaders.Contains(name))
+        {
+            return $"The server writes the header '{name}'.";
+        }
+
+        if (value is null || value.AsSpan().ContainsAnyExceptInRange(' ', '~'))
+        {
+            return $"The value of the header '{name}' can only have visible ASCII characters and spaces.";
+        }
+
+        return name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase) && !MediaTypeHeaderValue.TryParse(value, out _)
+            ? "The value of the header 'Content-Type' is not a media type, such as text/html."
+            : null;
+    }
+
+    private static string With(string headers, string name, string value)
+    {
+        if (headers.Length == 0)
+        {
+            return $"{name}: {value}\n";
+        }
+
+        var isCookie = name.Equals(Cookie, StringComparison.OrdinalIgnoreCase);
+        var result = new StringBuilder(headers.Length + name.Length + value.Length + 4);
+        foreach (var line in headers.AsSpan().EnumerateLines())
+        {
+            if (!line.IsEmpty && (isCookie || !(line.StartsWith(name, StringComparison.OrdinalIgnoreCase) && line[name.Length..] is [':', ..])))
+            {
+                result.Append(line).Append('\n');
+            }
+        }
+
+        return result.Append(name).Append(": ").Append(value).Append('\n').ToString();
+    }
+
+    /// <summary>Writes the headers that the program added.</summary>
+    /// <returns>The type of the body.</returns>
+    internal static string Send(string headers, IHeaderDictionary target)
+    {
+        var type = "application/json";
+        foreach (var line in headers.AsSpan().EnumerateLines())
+        {
+            var colon = line.IndexOf(':');
+            if (colon < 0)
+            {
+                continue;
+            }
+
+            var name = line[..colon];
+            var value = line[(colon + 2)..].ToString();
+            if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
+            {
+                type = value;
+            }
+            else if (name.Equals(Cookie, StringComparison.OrdinalIgnoreCase))
+            {
+                target.Append(Cookie, value);
+            }
+            else
+            {
+                target[name.ToString()] = value;
+            }
+        }
+
+        return type;
     }
 }
 
@@ -145,21 +252,21 @@ public sealed partial class HttpServer
 
     private void Register(string method, string path, Handler handler)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        RequireText(method, "method of the route");
+        RequireText(path, "path of the route");
         var verb = method.ToUpperInvariant();
         if (_app is not null || verb is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE"))
         {
-            throw new InvalidOperationException("Register a supported HTTP method before starting the server.");
+            throw Mistake("Register a supported HTTP method before starting the server.");
         }
 
         if (!path.StartsWith('/') || path.Contains("//", StringComparison.Ordinal) || path.Contains('?') || path.Contains('#'))
         {
-            throw new ArgumentException("Expected an absolute route path without query or fragment.", nameof(path));
+            throw Mistake("Expected an absolute route path without query or fragment.");
         }
 
         EnsureSwaggerRouteIsAvailable(verb, path);
-        var pattern = RoutePatternFactory.Parse(path);
+        var pattern = Parse(path);
         var shape = new StringBuilder(verb);
         foreach (var segment in pattern.PathSegments)
         {
@@ -175,18 +282,30 @@ public sealed partial class HttpServer
             }
             else
             {
-                throw new ArgumentException("Each segment must be a literal or a required {name} parameter.", nameof(path));
+                throw Mistake("Each segment must be a literal or a required {name} parameter.");
             }
         }
 
         var key = RouteKey(verb, path);
         if (_routes.ContainsKey(key) || !_patterns.Add(shape.ToString()))
         {
-            throw new ArgumentException("The route pattern is already registered.", nameof(path));
+            throw Mistake($"The route pattern '{key}' is already registered.");
         }
 
         _endpoints.Add(key, handler);
         RegisterDefaultSwaggerDescription(verb, path);
+    }
+
+    private RoutePattern Parse(string path)
+    {
+        try
+        {
+            return RoutePatternFactory.Parse(path);
+        }
+        catch (RoutePatternException error)
+        {
+            throw Mistake(error.Message, error);
+        }
     }
 
     private void MapRequestHandlers(WebApplication app)
@@ -215,7 +334,7 @@ public sealed partial class HttpServer
                             ? Results.Content("{\"error\":\"forbidden\"}", "application/json", statusCode: 403)
                             : Respond(context, await handler.Invoke(request));
                 }
-                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                catch (Exception error) when (IsAbandoned(context, error))
                 {
                     throw;
                 }
@@ -273,9 +392,10 @@ public sealed partial class HttpServer
             context.Response.Headers.Location = result.Location;
         }
 
+        var type = result.Sent.Length == 0 ? "application/json" : VelaHttpResults.Send(result.Sent, context.Response.Headers);
         return result.StatusCode is 204 or 205 or 304
             ? Results.StatusCode(result.StatusCode)
-            : Results.Content(result.Body, "application/json", Encoding.UTF8, result.StatusCode);
+            : Results.Content(result.Body, type, Encoding.UTF8, result.StatusCode);
     }
 
     /// <summary>Gives the filters the same request that a typed route has, and then runs the operation.</summary>

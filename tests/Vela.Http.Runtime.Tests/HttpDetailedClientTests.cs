@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Vela.Http;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Http.Runtime.Tests;
@@ -108,9 +109,9 @@ public sealed class HttpDetailedClientTests
     [Fact]
     public void Send_RejectsUnsupportedMethodsAndMalformedHeaders()
     {
-        Assert.Throws<ArgumentException>(() => VelaHttpClient.Send("TRACE", "http://127.0.0.1/", null, string.Empty));
-        Assert.Throws<ArgumentException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, "not-a-header"));
-        Assert.Throws<ArgumentOutOfRangeException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, string.Empty, timeoutMs: 1000, maxRedirects: 99));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("TRACE", "http://127.0.0.1/", null, string.Empty));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, "not-a-header"));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, string.Empty, timeoutMs: 1000, maxRedirects: 99));
     }
 
     /// <summary>Minimal raw HTTP server: the first connection redirects, the second serves the target.</summary>

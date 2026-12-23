@@ -1,4 +1,5 @@
 using Vela.Http;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Http.Runtime.Tests;
@@ -11,7 +12,7 @@ public sealed class HttpClientTests
     [InlineData("gopher://example.com")]
     public void ValidateHttpUrl_RejectsNonHttpSchemes(string url)
     {
-        var exception = Assert.Throws<ArgumentException>(() => VelaHttpClient.ValidateHttpUrl(url));
+        var exception = Assert.Throws<VelaNetworkException>(() => VelaHttpClient.ValidateHttpUrl(url));
         Assert.Contains("not supported", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -27,7 +28,7 @@ public sealed class HttpClientTests
     [Fact]
     public void Get_RejectsInvalidScheme()
     {
-        Assert.Throws<ArgumentException>(() => VelaHttpClient.Get("ftp://example.com"));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Get("ftp://example.com"));
     }
 
     [Fact(Skip = "Requires network access to httpbin.org")]

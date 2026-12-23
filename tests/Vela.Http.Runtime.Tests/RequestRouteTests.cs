@@ -90,9 +90,9 @@ public sealed class RequestRouteTests
     {
         await using var server = HttpServer.Create("127.0.0.1", 0);
         server.Route("GET", "/items/{id}", static _ => VelaHttpResults.Response(200, "{}"));
-        Assert.Throws<ArgumentException>(() => server.Route("get", "/ITEMS/{name}", static _ => VelaHttpResults.Response(200, "{}")));
-        Assert.Throws<ArgumentException>(() => VelaHttpResults.Created("//example.org/item", "{}"));
-        Assert.Throws<ArgumentException>(() => VelaHttpResults.Created("/bad\r\nX-Test: value", "{}"));
-        Assert.Throws<ArgumentOutOfRangeException>(() => VelaHttpResults.Response(999, "{}"));
+        Assert.Throws<VelaNetworkException>(() => server.Route("get", "/ITEMS/{name}", static _ => VelaHttpResults.Response(200, "{}")));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpResults.Created("//example.org/item", "{}"));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpResults.Created("/bad\r\nX-Test: value", "{}"));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpResults.Response(999, "{}"));
     }
 }

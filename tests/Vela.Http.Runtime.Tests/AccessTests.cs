@@ -71,8 +71,8 @@ public sealed class AccessTests
     {
         await using var server = HttpServer.Create("127.0.0.1", 0);
         server.Route("GET", "/x", static _ => VelaHttpResults.Response(200, "{}"), VelaRouteAccess.For(null, VelaRouteAccess.Policy(static _ => true)));
-        Assert.Throws<InvalidOperationException>(() => server.Start());
-        Assert.Throws<InvalidOperationException>(() => server.IssueToken("ada", Roles(), 5));
+        Assert.Throws<VelaNetworkException>(() => server.Start());
+        Assert.Throws<VelaNetworkException>(() => server.IssueToken("ada", Roles(), 5));
     }
 
     [Fact]
@@ -175,7 +175,7 @@ public sealed class AccessTests
         Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => "k1:" + Secret() + "\nk3:short"));
         Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
         Assert.Equal(HttpStatusCode.Unauthorized, await After(JwtKeys.Refresh, () => ""));
-        Assert.Throws<InvalidOperationException>(() => server.IssueToken("ada", Roles(), 5));
+        Assert.Throws<VelaNetworkException>(() => server.IssueToken("ada", Roles(), 5));
 
         // The previous keys work for an hour when nobody can say which ones are valid.
         Assert.Equal(HttpStatusCode.OK, await After(JwtKeys.Pause, () => first));
@@ -194,7 +194,7 @@ public sealed class AccessTests
     public async Task InvalidKeysStopTheProgramWithoutShowingThem(string keys)
     {
         await using var server = HttpServer.Create("127.0.0.1", 0);
-        var error = Assert.ThrowsAny<ArgumentException>(() => server.UseJwtKeys("issuer", "api", () => keys));
+        var error = Assert.Throws<VelaNetworkException>(() => server.UseJwtKeys("issuer", "api", () => keys));
         Assert.DoesNotContain("0123", error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("short", error.Message, StringComparison.Ordinal);
     }
@@ -208,11 +208,11 @@ public sealed class AccessTests
         {
             var claims = new VelaHashMap<string, string>();
             claims.Set(name, "x");
-            Assert.Throws<ArgumentException>(() => server.IssueToken("ada", Roles(), 5, claims));
+            Assert.Throws<VelaNetworkException>(() => server.IssueToken("ada", Roles(), 5, claims));
         }
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => server.IssueToken("ada", Roles(), 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => server.IssueToken("ada", Roles(), 60 * 24 * 31));
+        Assert.Throws<VelaNetworkException>(() => server.IssueToken("ada", Roles(), 0));
+        Assert.Throws<VelaNetworkException>(() => server.IssueToken("ada", Roles(), 60 * 24 * 31));
     }
 
     [Theory]

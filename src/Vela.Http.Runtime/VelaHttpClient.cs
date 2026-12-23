@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using Vela.Runtime;
 
 namespace Vela.Http;
 
@@ -16,7 +17,14 @@ public sealed record VelaHttpResponse(int StatusCode, string Body);
 /// <param name="FinalUrl">The URL of the response actually received, after any redirects were followed.</param>
 public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, string Headers, string FinalUrl)
 {
+    /// <summary>Gets the address that a response of this server points to.</summary>
     internal string? Location { get; init; }
+
+    /// <summary>
+    /// Gets the lines of <see cref="Headers"/> that the program added. The headers of another server stay out of the
+    /// answers of this one, because they can have cookies or describe a different body.
+    /// </summary>
+    internal string Sent { get; init; } = "";
 }
 
 /// <summary>
@@ -53,28 +61,28 @@ public static class VelaHttpClient
     };
 
     /// <summary>Performs an HTTP GET and returns the response body.</summary>
-    public static string Get(string url, int timeoutMs = 30000) =>
-        GetWithHeaders(url, timeoutMs).Body;
+    public static string Get(string url, int timeoutMs = 30000, string? sourceLocation = null) =>
+        GetWithHeaders(url, timeoutMs, sourceLocation).Body;
 
     /// <summary>Performs an HTTP POST and returns the response body.</summary>
-    public static string Post(string url, string body, string contentType = "application/json", int timeoutMs = 30000)
+    public static string Post(string url, string body, string contentType = "application/json", int timeoutMs = 30000, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentException.ThrowIfNullOrWhiteSpace(contentType);
-        var response = Send("POST", url, body, $"Content-Type: {contentType}", timeoutMs, DefaultMaxRedirects);
+        VelaNetworkFailure.RequireText(contentType, "type of the body", sourceLocation);
+        var response = Send("POST", url, body, $"Content-Type: {contentType}", timeoutMs, DefaultMaxRedirects, sourceLocation);
         if (response.StatusCode is < 200 or > 299)
         {
             // Preserve the historical request_post contract: non-success responses throw instead of returning a body.
-            throw new HttpRequestException($"Response status code does not indicate success: {response.StatusCode} ({(HttpStatusCode)response.StatusCode}).");
+            throw new VelaNetworkException($"Response status code does not indicate success: {response.StatusCode} ({(HttpStatusCode)response.StatusCode}).", sourceLocation);
         }
 
         return response.Body;
     }
 
     /// <summary>Performs an HTTP GET and returns the status code and body.</summary>
-    public static VelaHttpResponse GetWithHeaders(string url, int timeoutMs = 30000)
+    public static VelaHttpResponse GetWithHeaders(string url, int timeoutMs = 30000, string? sourceLocation = null)
     {
-        var response = Send("GET", url, body: null, headersText: string.Empty, timeoutMs, DefaultMaxRedirects);
+        var response = Send("GET", url, body: null, headersText: string.Empty, timeoutMs, DefaultMaxRedirects, sourceLocation);
         return new VelaHttpResponse(response.StatusCode, response.Body);
     }
 
@@ -90,19 +98,33 @@ public static class VelaHttpClient
     /// <param name="headersText">Request headers, one <c>Name: Value</c> pair per line; empty for none.</param>
     /// <param name="timeoutMs">The whole-request timeout in milliseconds.</param>
     /// <param name="maxRedirects">The maximum redirects to follow (0 to 50).</param>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
     /// <returns>The detailed response.</returns>
-    public static VelaHttpDetailedResponse Send(string method, string url, string? body, string headersText, int timeoutMs = 30000, int maxRedirects = DefaultMaxRedirects)
+    /// <exception cref="VelaNetworkException">The request is not valid, or no complete response arrived in time.</exception>
+    public static VelaHttpDetailedResponse Send(string method, string url, string? body, string headersText, int timeoutMs = 30000,
+        int maxRedirects = DefaultMaxRedirects, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ArgumentNullException.ThrowIfNull(headersText);
-        ValidateTimeout(timeoutMs);
-        ValidateMaxRedirects(maxRedirects);
-        ValidateHttpUrl(url);
-        using var timeout = new CancellationTokenSource(timeoutMs);
-        using var response = SendFollowingRedirects(method, url, body, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
-        var text = ReadBodyWithCap(response, timeout.Token);
-        return new VelaHttpDetailedResponse((int)response.StatusCode, text, FormatHeaders(response), finalUrl);
+        try
+        {
+            ValidateTimeout(timeoutMs);
+            ValidateMaxRedirects(maxRedirects);
+            ValidateHttpUrl(url);
+            using var timeout = new CancellationTokenSource(timeoutMs);
+            using var response = SendFollowingRedirects(method, url, body, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
+            var text = ReadBodyWithCap(response, timeout.Token);
+            return new VelaHttpDetailedResponse((int)response.StatusCode, text, FormatHeaders(response), finalUrl);
+        }
+        catch (Exception error) when (Translate(error, timeoutMs, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
+
+    /// <summary>The program cannot cancel a request, so a cancellation is always its time limit.</summary>
+    internal static VelaRuntimeException? Translate(Exception error, int timeoutMs, string? sourceLocation) => error is OperationCanceledException
+        ? new VelaNetworkException($"The server did not answer in {timeoutMs} ms.", sourceLocation, error)
+        : VelaNetworkFailure.Translate(error, sourceLocation);
 
     private static string ReadBodyWithCap(HttpResponseMessage response, CancellationToken cancellationToken)
     {
@@ -118,7 +140,7 @@ public static class VelaHttpClient
             {
                 if (buffer.Length + read > MaxBufferedResponseBytes)
                 {
-                    throw new HttpRequestException(
+                    throw new VelaNetworkException(
                         $"Response body exceeds the {MaxBufferedResponseBytes} byte buffered limit; use request_stream to consume it in chunks.");
                 }
 
@@ -219,42 +241,44 @@ public static class VelaHttpClient
     /// <param name="headersText">Request headers, one <c>Name: Value</c> pair per line; empty for none.</param>
     /// <param name="timeoutMs">Timeout applied until response headers arrive and then to each individual read.</param>
     /// <param name="maxRedirects">The maximum redirects to follow (0 to 50).</param>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
     /// <returns>A disposable response stream; dispose it when the body no longer needs reading.</returns>
-    public static VelaHttpResponseReader OpenStream(string url, string headersText, int timeoutMs = 30000, int maxRedirects = DefaultMaxRedirects)
+    /// <exception cref="VelaNetworkException">The request is not valid, or no response arrived in time.</exception>
+    public static VelaHttpResponseReader OpenStream(string url, string headersText, int timeoutMs = 30000, int maxRedirects = DefaultMaxRedirects,
+        string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(url);
         ArgumentNullException.ThrowIfNull(headersText);
-        ValidateTimeout(timeoutMs);
-        ValidateMaxRedirects(maxRedirects);
-        ValidateHttpUrl(url);
-        var timeout = new CancellationTokenSource(timeoutMs);
+        CancellationTokenSource? timeout = null;
+        HttpResponseMessage? response = null;
         try
         {
-            var response = SendFollowingRedirects("GET", url, body: null, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
-            try
-            {
-                var stream = response.Content.ReadAsStream(timeout.Token);
-                // Header phase is over: disarm the whole-request deadline; each read gets its own timeout.
-                timeout.CancelAfter(Timeout.InfiniteTimeSpan);
-                return new VelaHttpResponseReader(
-                    response,
-                    stream,
-                    timeout,
-                    ownedClient: null,
-                    (int)response.StatusCode,
-                    FormatHeaders(response),
-                    finalUrl,
-                    timeoutMs);
-            }
-            catch
-            {
-                response.Dispose();
-                throw;
-            }
+            ValidateTimeout(timeoutMs);
+            ValidateMaxRedirects(maxRedirects);
+            ValidateHttpUrl(url);
+            timeout = new CancellationTokenSource(timeoutMs);
+            response = SendFollowingRedirects("GET", url, body: null, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
+            var stream = response.Content.ReadAsStream(timeout.Token);
+            // Header phase is over: disarm the whole-request deadline; each read gets its own timeout.
+            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+            return new VelaHttpResponseReader(
+                response,
+                stream,
+                timeout,
+                ownedClient: null,
+                (int)response.StatusCode,
+                FormatHeaders(response),
+                finalUrl,
+                timeoutMs);
         }
-        catch
+        catch (Exception error)
         {
-            timeout.Dispose();
+            response?.Dispose();
+            timeout?.Dispose();
+            if (Translate(error, timeoutMs, sourceLocation) is { } failure)
+            {
+                throw failure;
+            }
+
             throw;
         }
     }
@@ -262,15 +286,15 @@ public static class VelaHttpClient
     /// <summary>Validates that <paramref name="url"/> uses http or https.</summary>
     public static void ValidateHttpUrl(string url)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        VelaNetworkFailure.RequireText(url, "URL", sourceLocation: null);
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            throw new ArgumentException($"URL '{url}' is not a valid absolute URI.", nameof(url));
+            throw new VelaNetworkException($"URL '{url}' is not a valid absolute URI.");
         }
 
         if (uri.Scheme is not "http" and not "https")
         {
-            throw new ArgumentException($"URL scheme '{uri.Scheme}' is not supported. Only http and https are allowed.", nameof(url));
+            throw new VelaNetworkException($"URL scheme '{uri.Scheme}' is not supported. Only http and https are allowed.");
         }
     }
 
@@ -288,7 +312,7 @@ public static class VelaHttpClient
             var colon = line.IndexOf(':');
             if (colon <= 0)
             {
-                throw new ArgumentException($"HTTP header line '{line}' is not in 'Name: Value' form.", nameof(headersText));
+                throw new VelaNetworkException($"HTTP header line '{line}' is not in 'Name: Value' form.");
             }
 
             var name = line[..colon].Trim().ToString();
@@ -325,7 +349,7 @@ public static class VelaHttpClient
 
                 if (!request.Headers.TryAddWithoutValidation(name, values))
                 {
-                    throw new ArgumentException($"HTTP header '{name}' is a content header and requires a request body.", nameof(headers));
+                    throw new VelaNetworkException($"HTTP header '{name}' is a content header and requires a request body.");
                 }
             }
 
@@ -345,7 +369,7 @@ public static class VelaHttpClient
 
     private static HttpMethod ParseMethod(string method)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        VelaNetworkFailure.RequireText(method, "method of the request", sourceLocation: null);
         return method.Trim().ToUpper(CultureInfo.InvariantCulture) switch
         {
             "GET" => HttpMethod.Get,
@@ -355,7 +379,7 @@ public static class VelaHttpClient
             "DELETE" => HttpMethod.Delete,
             "HEAD" => HttpMethod.Head,
             "OPTIONS" => HttpMethod.Options,
-            _ => throw new ArgumentException($"HTTP method '{method}' is not supported. Use GET, POST, PUT, PATCH, DELETE, HEAD, or OPTIONS.", nameof(method))
+            _ => throw new VelaNetworkException($"HTTP method '{method}' is not supported. Use GET, POST, PUT, PATCH, DELETE, HEAD, or OPTIONS.")
         };
     }
 
@@ -387,7 +411,7 @@ public static class VelaHttpClient
     {
         if (timeoutMs <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(timeoutMs), "Timeout must be positive.");
+            throw new VelaNetworkException("Timeout must be positive.");
         }
     }
 
@@ -395,7 +419,7 @@ public static class VelaHttpClient
     {
         if ((uint)maxRedirects > MaxRedirectLimit)
         {
-            throw new ArgumentOutOfRangeException(nameof(maxRedirects), $"Redirect limit must be between 0 and {MaxRedirectLimit}.");
+            throw new VelaNetworkException($"Redirect limit must be between 0 and {MaxRedirectLimit}.");
         }
     }
 }
@@ -450,13 +474,19 @@ public sealed class VelaHttpResponseReader : IDisposable
     /// multi-byte character; the remainder arrives with the next chunk.
     /// </summary>
     /// <param name="maximumBytes">The maximum bytes to read (1 to 16 MiB).</param>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
     /// <returns>The decoded chunk, or an empty string at end of stream.</returns>
-    public string ReadText(int maximumBytes)
+    /// <exception cref="VelaNetworkException">The stream is closed, or the connection failed or was silent too long.</exception>
+    public string ReadText(int maximumBytes, string? sourceLocation = null)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_disposed)
+        {
+            throw new VelaNetworkException("The response is closed.", sourceLocation);
+        }
+
         if (maximumBytes is < 1 or > 16 * 1024 * 1024)
         {
-            throw new ArgumentOutOfRangeException(nameof(maximumBytes), "Chunk size must be between 1 and 16777216 bytes.");
+            throw new VelaNetworkException("Chunk size must be between 1 and 16777216 bytes.", sourceLocation);
         }
 
         if (_ended)
@@ -476,8 +506,13 @@ public sealed class VelaHttpResponseReader : IDisposable
             }
             catch (OperationCanceledException exception) when (readTimeout.IsCancellationRequested)
             {
-                throw new TimeoutException($"Reading the response body timed out after {_readTimeoutMs} ms.", exception);
+                throw new VelaNetworkException($"Reading the response body timed out after {_readTimeoutMs} ms.", sourceLocation, exception);
             }
+            catch (Exception error) when (VelaNetworkFailure.Translate(error, sourceLocation) is { } failure)
+            {
+                throw failure;
+            }
+
             if (read == 0)
             {
                 _ended = true;

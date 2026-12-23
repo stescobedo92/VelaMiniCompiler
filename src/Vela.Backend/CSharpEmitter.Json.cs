@@ -57,6 +57,37 @@ internal sealed partial class CSharpEmitter
             values => $"{values[0]}.Contract({values[1]}, {values[2]}, {values[3]}, {request}, {schemas[^1]})");
     }
 
+    /// <summary>Emits <c>http.describe_query&lt;Type&gt;(server, method, path, name, description, required)</c>.</summary>
+    private ExpressionResult EmitHttpQuery(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
+    {
+        if (call.TypeArguments.Count != 1)
+        {
+            Report("VEL3006", call.Span, "Expected http.describe_query<Type>, where Type is a scalar such as Text or Date.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.TypeArguments[0].Span);
+        var (name, format) = type.Name switch
+        {
+            "Text" => ("string", ""),
+            "Uuid" => ("string", "uuid"),
+            "Date" => ("string", "date"),
+            "Bool" => ("boolean", ""),
+            "Int" => ("integer", "int32"),
+            "Long" or "UInt" => ("integer", "int64"),
+            "Float" or "Double" or "Decimal" => ("number", ""),
+            _ => ("", "")
+        };
+        if (name.Length == 0 && !type.IsUnknown)
+        {
+            Report("VEL3045", call.TypeArguments[0].Span, $"A query parameter is a scalar, such as Text, Int, Bool or Date, but received {type}.");
+        }
+
+        return EmitCoreFunction(call, operation, arguments, VelaType.Unit,
+            [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Bool],
+            values => $"{values[0]}.DescribeQuery({string.Join(", ", values[1..])}, {QuoteString(name)}, {QuoteString(format)})");
+    }
+
     private (string Schema, string Validate) JsonContract(VelaType type, TextSpan span)
     {
         if (type.Name != "List" && !_records.ContainsKey(type.Name))

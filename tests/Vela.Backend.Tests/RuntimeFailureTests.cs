@@ -112,6 +112,69 @@ public sealed class RuntimeFailureTests
     }
 
     [Fact]
+    public async Task AProgramCatchesEachFailureOfTheNetwork()
+    {
+        var result = await RunAsync("""
+            include vela.core.http as http;
+            include vela.core.graphql as graphql;
+            record Item { id: Int; }
+            fn answer(request: HttpRequest) -> HttpResponse {
+                let page = http.with_header(http.response(200, "<p>ñ</p>"), "Content-Type", "text/html");
+                return http.with_header(page, "X-Request", http.query(request, "id"));
+            }
+            fn main() -> Void {
+                let server = http.create_server("127.0.0.1", 0);
+                http.route(server, "GET", "/page", answer);
+                http.use_swagger(server, "Items", "v1", "");
+                http.contract<Item>(server, "GET", "/page", 200);
+                http.describe_query<Uuid>(server, "GET", "/page", "id", "The item.", true);
+                try { http.route(server, "GET", "/page", answer); }
+                catch VelaNetworkException error { print(error.message); }
+                let port = http.start(server);
+                try { http.start(http.create_server("127.0.0.1", port)); }
+                catch VelaRuntimeException error { print(error.message); }
+                try { http.request_get("http://127.0.0.1:1/", 9000); }
+                catch VelaNetworkException error { print("refused"); }
+                try { http.with_header(http.response(200, ""), "X-Test", "a\r\nSet-Cookie: a=1"); }
+                catch VelaNetworkException error { print(error.message); }
+                try { graphql.sdl(graphql.create_schema()); }
+                catch VelaNetworkException error { print(error.message); }
+                let page = http.request_send("GET", $"http://127.0.0.1:{port}/page?id=7", "", "", 9000, 0);
+                print(page.body);
+                print(page.headers);
+                print(http.request_get($"http://127.0.0.1:{port}/swagger/v1/swagger.json", 9000));
+                http.stop(server);
+                http.start(http.create_server("not-an-address", 0));
+            }
+            """);
+
+        Assert.Equal("error: An invalid IP address was specified. (failure.vela:30:5)", result.Error.TrimEnd());
+        Assert.Equal(1, result.ExitCode);
+        var lines = result.Output.ReplaceLineEndings("\n").Split('\n');
+        Assert.Equal("The route pattern 'GET /page' is already registered. (failure.vela:14:11)", lines[0]);
+        Assert.Matches(@"^Failed to bind to address http://127\.0\.0\.1:\d+: address already in use\. \(failure\.vela:17:11\)$", lines[1]);
+        Assert.Equal("refused", lines[2]);
+        Assert.Equal("The value of the header 'X-Test' can only have visible ASCII characters and spaces. (failure.vela:21:11)", lines[3]);
+        Assert.Equal("A GraphQL schema needs at least one query. (failure.vela:23:11)", lines[4]);
+        Assert.Equal("<p>ñ</p>", lines[5]);
+        Assert.Contains("X-Request: 7", lines);
+        Assert.Contains("Content-Type: text/html; charset=utf-8", lines);
+        Assert.Contains("""{"name":"id","in":"query","required":true,"schema":{"type":"string","format":"uuid"},"description":"The item."}""", result.Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AQueryParameterIsAScalar()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            include vela.core.http as http;
+            record Item { id: Int; }
+            fn main() -> Void { http.describe_query<Item>(http.create_server("127.0.0.1", 0), "GET", "/", "id", "", true); }
+            """, "failure.vela"));
+
+        Assert.Equal("VEL3045", Assert.Single(compilation.Diagnostics).Code);
+    }
+
+    [Fact]
     public void ACatchReadsTheKindAndTheCodeOfADatabaseFailure()
     {
         var generated = Compile("""
