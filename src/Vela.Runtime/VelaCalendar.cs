@@ -64,7 +64,8 @@ public static class VelaCalendar
                 return Zones.GetOrAdd(name, TimeZoneInfo.FindSystemTimeZoneById(id));
             }
         }
-        catch (Exception error) when (error is TimeZoneNotFoundException or InvalidTimeZoneException or System.Security.SecurityException or IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is TimeZoneNotFoundException or InvalidTimeZoneException or System.Security.SecurityException
+            or IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
         {
         }
 
@@ -111,7 +112,7 @@ public static class VelaCalendar
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
         {
-            // Windows before the version 1903.
+            // Windows before the version 1903. One without this library either has no zone except UTC.
             length = GetWindowsZoneOld(name, name.Length, buffer, buffer.Length, out status);
         }
 

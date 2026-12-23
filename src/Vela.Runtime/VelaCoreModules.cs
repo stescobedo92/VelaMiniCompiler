@@ -18,7 +18,10 @@ public static partial class VelaCrypto
     /// <summary>Computes a lower-case hexadecimal HMAC-SHA256 digest of UTF-8 text.</summary>
     public static string HmacSha256(string key, string value) => Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(value)));
 
-    /// <summary>Compares UTF-8 text in fixed time when both encoded inputs have equal length.</summary>
+    /// <summary>
+    /// Compares UTF-8 text in fixed time when both encoded inputs have equal length. The case of the letters counts, so
+    /// <see cref="VerifyHmacSha256"/> is the one for a hexadecimal signature.
+    /// </summary>
     public static bool ConstantTimeEquals(string left, string right)
     {
         var leftBytes = Encoding.UTF8.GetBytes(left);
