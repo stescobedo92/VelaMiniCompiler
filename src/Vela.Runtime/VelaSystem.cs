@@ -18,9 +18,15 @@ public static class VelaSystem
     private const int MaximumTimeoutMilliseconds = 600_000;
     private const int MaximumCaptureBytes = 16 * 1024 * 1024;
 
-    /// <summary>Executes a child process with bounded time and captured output without invoking a shell.</summary>
+    /// <summary>
+    /// Executes a child process with bounded time and captured output without invoking a shell. A name without a folder is
+    /// the program that <see cref="Which"/> finds, never one of the current folder.
+    /// </summary>
     /// <param name="program">The executable name or path.</param>
-    /// <param name="arguments">The arguments passed directly to the executable.</param>
+    /// <param name="arguments">
+    /// The arguments passed directly to the executable. Windows runs a batch file with its command interpreter, so the
+    /// arguments of one cannot have quotation marks, percent signs or line breaks.
+    /// </param>
     /// <param name="timeoutMilliseconds">The maximum execution time.</param>
     /// <param name="maximumOutputBytes">The maximum UTF-8 byte count captured from each output stream.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
@@ -49,9 +55,16 @@ public static class VelaSystem
             throw new VelaProcessException($"Process output limit must be between 1 and {MaximumCaptureBytes} bytes.", sourceLocation);
         }
 
+        var file = program;
+        if (!HasFolder(program))
+        {
+            var found = Which(program);
+            file = found.HasValue ? found.Value : throw new VelaProcessException($"Program '{program}' is not in the folders of PATH.", sourceLocation);
+        }
+
         try
         {
-            return ExecAsync(program, arguments, timeoutMilliseconds, maximumOutputBytes).GetAwaiter().GetResult();
+            return ExecAsync(CreateStartInfo(file, [.. arguments], sourceLocation), timeoutMilliseconds, maximumOutputBytes).GetAwaiter().GetResult();
         }
         catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException or NotSupportedException or AggregateException)
         {
@@ -60,7 +73,68 @@ public static class VelaSystem
         }
     }
 
-    /// <summary>Finds an executable using the host operating system's path conventions.</summary>
+    private static bool HasFolder(string program) => program.Contains(Path.DirectorySeparatorChar) || program.Contains(Path.AltDirectorySeparatorChar);
+
+    private static ProcessStartInfo CreateStartInfo(string file, string[] arguments, string sourceLocation)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = file,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        // Windows ignores final points and spaces, which GetFullPath removes.
+        if (!OperatingSystem.IsWindows() || !IsBatchFile(Path.GetFullPath(file)))
+        {
+            foreach (var argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+
+            return startInfo;
+        }
+
+        // Windows passes a batch file to cmd.exe, which reads the arguments as part of a command. Between quotation marks it
+        // only gives a meaning to the characters that are refused here.
+        var command = new StringBuilder("/e:ON /v:OFF /d /c \"");
+        AppendBatchArgument(command, Path.GetFullPath(file), "The path of a batch file", sourceLocation);
+        foreach (var argument in arguments)
+        {
+            command.Append(' ');
+            AppendBatchArgument(command, argument, "An argument of a batch file", sourceLocation);
+        }
+
+        startInfo.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        startInfo.Arguments = command.Append('"').ToString();
+        return startInfo;
+    }
+
+    private static bool IsBatchFile(string path) =>
+        Path.GetExtension(path.AsSpan()) is var extension
+        && (extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase) || extension.Equals(".bat", StringComparison.OrdinalIgnoreCase));
+
+    private static void AppendBatchArgument(StringBuilder command, string value, string name, string sourceLocation)
+    {
+        if (value.AsSpan().IndexOfAny("\"%\r\n\0") >= 0)
+        {
+            throw new VelaProcessException($"{name} cannot have quotation marks, percent signs or line breaks, because Windows would run them as commands.", sourceLocation);
+        }
+
+        command.Append('"').Append(value);
+
+        // The programs that the batch file calls read a final \" as a quotation mark of the value.
+        command.Append('\\', value.Length - value.AsSpan().TrimEnd('\\').Length).Append('"');
+    }
+
+    /// <summary>
+    /// Finds an executable in the folder of this program, on Windows, and then in the folders of <c>PATH</c>. The current
+    /// folder is not one of them, because a program can work in a folder that somebody else writes.
+    /// </summary>
     /// <param name="program">The executable name or path.</param>
     /// <returns>The absolute executable path when found; otherwise, an empty option.</returns>
     public static Option<string> Which(string program)
@@ -70,8 +144,7 @@ public static class VelaSystem
             return Option.None<string>();
         }
 
-        if (program.Contains(Path.DirectorySeparatorChar)
-            || program.Contains(Path.AltDirectorySeparatorChar))
+        if (HasFolder(program))
         {
             return File.Exists(program) ? Option.Some(Path.GetFullPath(program)) : Option.None<string>();
         }
@@ -79,12 +152,15 @@ public static class VelaSystem
         var extensions = OperatingSystem.IsWindows()
             ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT;.COM").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             : [string.Empty];
-        foreach (var directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var folders = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(Path.IsPathFullyQualified);
+        foreach (var directory in OperatingSystem.IsWindows() ? folders.Prepend(AppContext.BaseDirectory) : folders)
         {
             foreach (var extension in extensions)
             {
                 var candidate = Path.Combine(directory, OperatingSystem.IsWindows() && Path.GetExtension(program).Length == 0 ? program + extension : program);
-                if (File.Exists(candidate))
+                if (IsExecutable(candidate))
                 {
                     return Option.Some(Path.GetFullPath(candidate));
                 }
@@ -94,6 +170,9 @@ public static class VelaSystem
         return Option.None<string>();
     }
 
+    private static bool IsExecutable(string path) => File.Exists(path)
+        && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0);
+
     /// <summary>Returns the identifier of the current Vela process.</summary>
     /// <returns>The current process identifier.</returns>
     public static int ProcessId() => Environment.ProcessId;
@@ -102,31 +181,12 @@ public static class VelaSystem
     /// <returns>The host temporary-directory path.</returns>
     public static string TemporaryDirectory() => Path.GetTempPath();
 
-    private static async Task<VelaProcessResult> ExecAsync(
-        string program,
-        IEnumerable<string> arguments,
-        int timeoutMilliseconds,
-        int maximumOutputBytes)
+    private static async Task<VelaProcessResult> ExecAsync(ProcessStartInfo startInfo, int timeoutMilliseconds, int maximumOutputBytes)
     {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = program,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-        foreach (var argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
-
         using var process = new Process { StartInfo = startInfo };
         if (!process.Start())
         {
-            throw new InvalidOperationException($"Process '{program}' did not start.");
+            throw new InvalidOperationException($"Process '{startInfo.FileName}' did not start.");
         }
 
         var outputTask = CaptureAsync(process.StandardOutput, maximumOutputBytes);
