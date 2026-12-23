@@ -99,6 +99,25 @@ public static class BuildTargetResolver
         return new BuildTarget(rid, string.Equals(rid, RuntimeInformation.RuntimeIdentifier, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Gets the names of processors that a native build accepts. The last one is the processor of this computer.</summary>
+    public static IReadOnlyList<string> KnownProcessors => ["x86-64-v2", "x86-64-v3", "x86-64-v4", "native"];
+
+    /// <summary>Says why a native build for <paramref name="target"/> cannot use the instructions of <paramref name="processor"/>.</summary>
+    /// <returns>The reason, or null when it can.</returns>
+    public static string? FindProcessorMistake(BuildTarget target, string processor)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(processor);
+        if (!KnownProcessors.Contains(processor))
+        {
+            return $"The processor '{processor}' is unknown. Use {string.Join(", ", KnownProcessors.Take(KnownProcessors.Count - 1))} or {KnownProcessors[^1]}.";
+        }
+
+        return processor == "native"
+            ? target.IsHostTarget ? null : $"The processor 'native' is the one of this computer, and the target is '{target.RuntimeIdentifier}'."
+            : target.Architecture == "x64" ? null : $"The processor '{processor}' needs a target for x64, and the target is '{target.RuntimeIdentifier}'.";
+    }
+
     /// <summary>Gets the operating-system family of the current host, in RID terms.</summary>
     public static string HostOperatingSystem =>
         OperatingSystem.IsWindows() ? "win"

@@ -66,7 +66,8 @@ internal static partial class VelaCommandLine
                 }
 
                 var build = await CreateBuildService().BuildAsync(app, new BuildOptions(name, output,
-                    BuildTargetResolver.Auto, options.Mode ?? ExecutableMode.FrameworkDependent) { Windowed = true }, cancellation);
+                    BuildTargetResolver.Auto, options.Mode ?? ExecutableMode.FrameworkDependent)
+                    { Windowed = true, Optimization = options.Optimization, Processor = options.Processor }, cancellation);
                 renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError),
                     raw: options.Verbosity >= 2);
                 if (!build.Succeeded)

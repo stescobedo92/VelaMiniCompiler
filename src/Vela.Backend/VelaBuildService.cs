@@ -93,6 +93,10 @@ public sealed class VelaBuildService
         _globalJsonPath = FindFileInAncestors(Path.GetDirectoryName(_runtimeProjectPath)!, "global.json");
     }
 
+    /// <summary>Gets the reason to refuse the options of the native compiler in a build that does not use it.</summary>
+    public static string NativeOptionsMessage =>
+        "Only a native program can be optimized for a size or a processor. Omit --optimize and --cpu. A program that uses the .NET runtime adapts to the processor when it runs, or can be native with --mode native-aot.";
+
     public async Task<BuildResult> BuildAsync(VelaCompilation compilation, BuildOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(compilation);
@@ -109,6 +113,16 @@ public sealed class VelaBuildService
         if (options.EmitApplicationBitcode && (!browser || publishMode != ExecutableMode.NativeAot))
         {
             throw new ArgumentException("Application bitcode requires browser-wasm AOT.", nameof(options));
+        }
+
+        if ((options.Optimization is not null || options.Processor is not null) && (browser || publishMode != ExecutableMode.NativeAot || options.AndroidTools is not null))
+        {
+            return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty, NativeOptionsMessage);
+        }
+
+        if (options.Processor is { } processor && BuildTargetResolver.FindProcessorMistake(target, processor) is { } mistake)
+        {
+            return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty, mistake);
         }
 
         if (browser && (options.ArtifactKind != VelaArtifactKind.Application || compilation.RequiresGui ||
@@ -149,11 +163,21 @@ public sealed class VelaBuildService
             options.ApplicationName);
         var layout = WriteSourceProject(compilation, options with { OutputDirectory = workspace.Root, RuntimeIdentifier = target.RuntimeIdentifier });
         var arguments = CreatePublishArguments(layout, target.RuntimeIdentifier, publishMode, options.ArtifactKind);
+        if (!browser && publishMode == ExecutableMode.NativeAot)
+        {
+            // A package for Android has a library for each processor, so their size counts more.
+            arguments.Add("-p:OptimizationPreference=" + (options.AndroidTools is null ? options.Optimization ?? NativeOptimization.Speed : NativeOptimization.Size));
+            if (options.Processor is not null)
+            {
+                arguments.Add("-p:IlcInstructionSet=" + options.Processor);
+            }
+        }
+
         if (options.AndroidTools is not null)
         {
             // The SDK does not install a workload for this: it links the runtime for Android with the compiler of the NDK.
             arguments.AddRange(["-p:DisableUnsupportedError=true", "-p:PublishAotUsingRuntimePack=true", "-p:CppCompilerAndLinker=clang" + (OperatingSystem.IsWindows() ? ".exe" : ""),
-                "-p:SysRoot=" + Path.Combine(Path.GetDirectoryName(options.AndroidTools)!, "sysroot"), "-p:OptimizationPreference=Size", "-p:ConcurrentGarbageCollection=false"]);
+                "-p:SysRoot=" + Path.Combine(Path.GetDirectoryName(options.AndroidTools)!, "sysroot"), "-p:ConcurrentGarbageCollection=false"]);
         }
 
         if (publishMode == ExecutableMode.SingleFile && compilation.NuGet.Count != 0)

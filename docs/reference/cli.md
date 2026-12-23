@@ -51,6 +51,7 @@ vela vet <file|package> [--deny-warnings]
 vela repl
 vela doc [file|directory] [--output directory | file.md]
 vela build <file|package> [--output dir] [--target rid] [--mode native-aot|single-file|framework-dependent]
+           [--optimize speed|size] [--cpu x86-64-v2|x86-64-v3|x86-64-v4|native]
 vela targets
 vela clean
 vela new <console|api|library|gui|package> <name> [--output dir]

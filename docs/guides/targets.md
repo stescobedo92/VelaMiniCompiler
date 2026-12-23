@@ -21,6 +21,26 @@ See [Native AOT, NuGet and compressed sites](/overview/next#targets).
 
 `--mode native-aot` produces a native executable or reports failure. See the [tested adapters](/overview/next#adapters), [deployment checklist](/overview/produccion) and [portable records and callbacks](/overview/next#ffi).
 
+## Speed, size and processor {#native-options}
+
+A native build prefers speed. Two options change what the native compiler does:
+
+| Option | Effect |
+| --- | --- |
+| `--optimize speed` | The default. The program is about a tenth larger than without a preference |
+| `--optimize size` | The smallest program |
+| `--cpu x86-64-v3` | Uses AVX2 and the other instructions of processors made since about 2015. Loops over arrays of numbers gain most |
+| `--cpu x86-64-v4` | Also uses AVX-512 |
+| `--cpu native` | Uses everything that the processor of this computer has |
+
+```sh
+vela build . --cpu x86-64-v3
+```
+
+Without `--cpu` the program runs on any processor of the target. With it, the program stops when it starts on an older processor, and says that the processor does not have the instructions. Choose it only when you know where the program will run.
+
+A program that uses the .NET runtime adapts to the processor by itself, so these options need `--mode native-aot`, which is the default except with `vela.core.http` and other [adapters](/overview/next#adapters).
+
 ## Runtime identifiers and aliases
 
 `--target` accepts .NET runtime identifiers (`win-x64`, `linux-arm64`, …)

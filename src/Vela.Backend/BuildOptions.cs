@@ -18,6 +18,16 @@ public enum VelaArtifactKind
     SharedLibrary
 }
 
+/// <summary>Controls what the native compiler prefers when it cannot have both.</summary>
+public enum NativeOptimization
+{
+    /// <summary>Produces the fastest program, which is about a tenth larger.</summary>
+    Speed,
+
+    /// <summary>Produces the smallest program.</summary>
+    Size
+}
+
 /// <summary>Options used to turn generated C# into an executable artifact.</summary>
 public sealed record BuildOptions(
     string ApplicationName,
@@ -34,6 +44,15 @@ public sealed record BuildOptions(
 
     /// <summary>Describes an application of <c>vela.core.app</c>. Without it, the name of the program is its title.</summary>
     public VelaAppInfo? App { get; init; }
+
+    /// <summary>Gets what the native compiler prefers. Without a choice it is the speed.</summary>
+    public NativeOptimization? Optimization { get; init; }
+
+    /// <summary>
+    /// Gets the oldest processor that a native program has to run on, such as <c>x86-64-v3</c>. Without it, the program
+    /// runs on any processor of the target. <see cref="BuildTargetResolver.FindProcessorMistake"/> checks the name.
+    /// </summary>
+    public string? Processor { get; init; }
 
     /// <summary>The folder with the tools of the Android NDK. It is required by the targets <c>linux-bionic-arm64</c> and <c>linux-bionic-x64</c>.</summary>
     public string? AndroidTools { get; init; }

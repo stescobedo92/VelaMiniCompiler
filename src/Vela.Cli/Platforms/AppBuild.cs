@@ -44,7 +44,7 @@ internal static partial class VelaCommandLine
             new BuildOptions(name, output, isWeb ? "browser-wasm" : BuildTargetResolver.Auto,
                 isWeb ? options.Mode ?? ExecutableMode.FrameworkDependent : compilation.ResolvePublishMode(options.Mode))
             {
-                App = app, Windowed = true
+                App = app, Windowed = true, Optimization = options.Optimization, Processor = options.Processor
             }, cancellation);
         renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError), raw: options.Verbosity >= 2);
         if (!build.Succeeded)
@@ -80,7 +80,7 @@ internal static partial class VelaCommandLine
             // The libraries are stable intermediates, so an unchanged application only needs a new package.
             var builds = await Task.WhenAll(processors.Select(processor => service.BuildAsync(compilation,
                 new BuildOptions(name, Path.Combine(VelaBuildService.CacheDirectory, "android", app.Id, name, processor.Abi), processor.Identifier,
-                    ExecutableMode.NativeAot, VelaArtifactKind.SharedLibrary) { App = app, AndroidTools = tools.Compilers }, cancellation)));
+                    ExecutableMode.NativeAot, VelaArtifactKind.SharedLibrary) { App = app, AndroidTools = tools.Compilers, Optimization = options.Optimization, Processor = options.Processor }, cancellation)));
             foreach (var build in builds)
             {
                 renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError), raw: options.Verbosity >= 2);

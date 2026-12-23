@@ -788,13 +788,20 @@ internal static partial class VelaCommandLine
                 return Fail(renderer, "Use a .vela file or a dependency-free application package. Only desktop accepts --mode.");
             }
 
+            if (target != "desktop" && options.HasNativeOptions)
+            {
+                return Fail(renderer, VelaBuildService.NativeOptionsMessage);
+            }
+
             return await BuildPlatformAsync(input, target, package, options, renderer, cancellationToken);
         }
 
         if (package is null && target is "wasm" or "wasm32" or "wasi" && !options.BuildLibrary &&
             options.Mode is null && Environment.GetEnvironmentVariable("VELA_WASM_EXPERIMENTAL") != "1")
         {
-            return await PortableAsync(options with { Target = target == "wasi" ? "wasi" : "wasm32" }, renderer, cancellationToken);
+            return options.HasNativeOptions
+                ? Fail(renderer, VelaBuildService.NativeOptionsMessage)
+                : await PortableAsync(options with { Target = target == "wasi" ? "wasi" : "wasm32" }, renderer, cancellationToken);
         }
 
         var mode = options.Mode ?? ExecutableMode.NativeAot;
@@ -856,7 +863,11 @@ internal static partial class VelaCommandLine
                 renderer.Status("Publishing", $"{resolvedTarget.RuntimeIdentifier} shared library");
                 var result = await buildService.BuildLibraryAsync(
                     libraryCompilation,
-                    new BuildOptions(packageName, outputDirectory, target, mode, VelaArtifactKind.SharedLibrary),
+                    new BuildOptions(packageName, outputDirectory, target, mode, VelaArtifactKind.SharedLibrary)
+                    {
+                        Optimization = options.Optimization,
+                        Processor = options.Processor
+                    },
                     package?.Root.Version ?? "0.1.0",
                     cancellationToken);
                 renderer.PrintProcessOutput(new ProcessResult(result.Build.Succeeded ? 0 : 1, result.Build.StandardOutput, result.Build.StandardError), raw: options.Verbosity >= 2);
@@ -907,6 +918,8 @@ internal static partial class VelaCommandLine
                 new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode)
                 {
                     EmitApplicationBitcode = emitBitcode,
+                    Optimization = options.Optimization,
+                    Processor = options.Processor,
                     App = ReadApp(compilation, input, package)
                 },
                 cancellationToken);
@@ -1361,7 +1374,8 @@ internal static partial class VelaCommandLine
         renderer.Detail("ir", "vela ir file.vela --target hir|mir|llvm|bitcode");
         renderer.Detail("abi-check", "vela abi-check baseline.velaabi.json candidate.velaabi.json");
         renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|shared|wasm32|wasi [--output directory]");
-        renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid]");
+        renderer.Detail("build", "vela build [file.vela | package-directory] [--lib] [--output directory] [--target rid] [--mode native-aot | single-file | framework-dependent]");
+        renderer.Detail(string.Empty, "A native build also accepts [--optimize speed | size] [--cpu x86-64-v3 | native]");
         renderer.Detail("apps", "vela build file.vela --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr");
         renderer.Detail("targets", "vela targets");
         renderer.Detail("clean", "vela clean  (removes the incremental build cache)");
@@ -1425,6 +1439,14 @@ internal sealed record CommandOptions(
     /// <summary>Gets whether a command fails instead of creating or changing a lock file.</summary>
     public bool Locked { get; init; }
 
+    /// <summary>Gets what a native build prefers.</summary>
+    public NativeOptimization? Optimization { get; init; }
+
+    /// <summary>Gets the oldest processor that a native build has to run on.</summary>
+    public string? Processor { get; init; }
+
+    public bool HasNativeOptions => Optimization is not null || Processor is not null;
+
     public static CommandOptions Parse(string[] arguments)
     {
         string? command = null;
@@ -1434,6 +1456,8 @@ internal sealed record CommandOptions(
         string? output = null;
         string? target = null;
         ExecutableMode? mode = null;
+        NativeOptimization? optimization = null;
+        string? processor = null;
         string? source = null;
         string? apiKey = null;
         string? versionOverride = null;
@@ -1555,7 +1579,7 @@ internal sealed record CommandOptions(
                 continue;
             }
 
-            if (argument is "--output" or "--target" or "--mode" or "--color" or "--source" or "--api-key" or "--version" or "--trusted-root" or "--fingerprint")
+            if (argument is "--output" or "--target" or "--mode" or "--optimize" or "--cpu" or "--color" or "--source" or "--api-key" or "--version" or "--trusted-root" or "--fingerprint")
             {
                 if (index + 1 >= arguments.Length
                     || (argument == "--trusted-root" && arguments[index + 1].StartsWith("--", StringComparison.Ordinal)))
@@ -1569,6 +1593,8 @@ internal sealed record CommandOptions(
                     case "--output": output = Path.GetFullPath(value); break;
                     case "--target": target = value; break;
                     case "--mode": mode = ParseMode(value); break;
+                    case "--optimize": optimization = ParseOptimization(value); break;
+                    case "--cpu": processor = value; break;
                     case "--color": color = ParseColorMode(value); break;
                     case "--source": source = value; break;
                     case "--api-key": apiKey = value; break;
@@ -1610,6 +1636,11 @@ internal sealed record CommandOptions(
         if (hasProgramArgumentSeparator && command is not ("run" or "profile"))
         {
             throw new ArgumentException("Program arguments after '--' are supported only by 'vela run' or 'vela profile'.");
+        }
+
+        if ((optimization is not null || processor is not null) && command is not ("build" or "publish"))
+        {
+            throw new ArgumentException("Options --optimize and --cpu are supported only by 'vela build' and 'vela publish'.");
         }
 
         if ((source ?? apiKey ?? versionOverride) is not null && command != "package")
@@ -1682,7 +1713,9 @@ internal sealed record CommandOptions(
         return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, trustedRootPath, allowUnsigned, buildLibrary, formatCheck, formatWrite, denyWarnings, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest)
         {
             Fingerprint = fingerprint,
-            Locked = locked
+            Locked = locked,
+            Optimization = optimization,
+            Processor = processor
         };
     }
 
@@ -1692,6 +1725,13 @@ internal sealed record CommandOptions(
         "single-file" => ExecutableMode.SingleFile,
         "framework-dependent" => ExecutableMode.FrameworkDependent,
         _ => throw new ArgumentException("The build mode must be 'native-aot', 'single-file', or 'framework-dependent'.")
+    };
+
+    private static NativeOptimization ParseOptimization(string value) => value switch
+    {
+        "speed" => NativeOptimization.Speed,
+        "size" => NativeOptimization.Size,
+        _ => throw new ArgumentException("The build is optimized for 'speed' or 'size'.")
     };
 
     private static ColorMode ParseColorMode(string value) => value switch

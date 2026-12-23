@@ -21,6 +21,26 @@ Consulta [Native AOT, NuGet y sitios comprimidos](/es/overview/next#targets).
 
 `--mode native-aot` genera un ejecutable nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters), la [guía de despliegue](/es/overview/produccion) y los [registros anidados y callbacks del perfil portable](/es/overview/next#ffi).
 
+## Velocidad, tamaño y procesador {#native-options}
+
+Una compilación nativa prefiere la velocidad. Dos opciones cambian lo que hace el compilador nativo:
+
+| Opción | Efecto |
+| --- | --- |
+| `--optimize speed` | La predeterminada. El programa ocupa cerca de una décima parte más que sin preferencia |
+| `--optimize size` | El programa más pequeño |
+| `--cpu x86-64-v3` | Usa AVX2 y las demás instrucciones de los procesadores fabricados desde 2015, aproximadamente. Los bucles sobre arrays de números son los que más ganan |
+| `--cpu x86-64-v4` | Usa también AVX-512 |
+| `--cpu native` | Usa todo lo que tiene el procesador de este equipo |
+
+```sh
+vela build . --cpu x86-64-v3
+```
+
+Sin `--cpu` el programa funciona en cualquier procesador del destino. Con esta opción, el programa se detiene al empezar en un procesador más antiguo e indica que no tiene esas instrucciones. Elígela solo si sabes dónde se va a ejecutar.
+
+Un programa que usa el runtime de .NET se adapta solo al procesador, de modo que estas opciones necesitan `--mode native-aot`, que es el modo predeterminado salvo con `vela.core.http` y otros [adaptadores](/es/overview/next#adapters).
+
 ## Identificadores de runtime y alias {#runtime-identifiers-and-aliases}
 `--target` acepta identificadores como `win-x64` y `linux-arm64` y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` indica los destinos disponibles y la compatibilidad de Native AOT con el equipo.
 
