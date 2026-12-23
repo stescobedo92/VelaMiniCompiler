@@ -5,6 +5,10 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.8.1 {#v0-8-1}
+
+**Replace 0.8.0 with this version.** The language and the libraries are the same. The installers of 0.8.0 lacked files, so programs with `vela.core.http`, `vela.core.graphql` or `vela.core.grpc` failed to build. The Windows installers also lacked a project that desktop programs and `vela.core.app` need. A release is now published only after the archive and the MSI, PKG or DEB of each platform build a program with every core module.
+
 ## 0.8.0 {#v0-8-0}
 
 **Update if you use packages of other people.** A dependency could replace a module of the compiler by using its name, such as `vela.core.crypto`. The compiler now always uses its own module.

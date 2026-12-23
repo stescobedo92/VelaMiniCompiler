@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.console"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "Write to standard output and standard error."
 authors = "Vela"

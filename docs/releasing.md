@@ -30,6 +30,9 @@ pwsh -File .\eng\release\tag-version.ps1 -Push
 4. Confirm the `Release compiler` workflow published GitHub Release assets
    with the core runtime and all eight adapters. Confirm that the installer
    build kept `.wxs` and `.wixobj` files out of the distribution.
+   Both package workflows run `eng/release/verify-install.ps1`, which builds and
+   runs a program with every core module outside the repository. Run it on a
+   local build with `-InstallDirectory` before you tag.
 5. Confirm the `Deploy docs` workflow redeployed the Pages portal.
 6. Download the assets into an empty directory. Check every file against
    `SHA256SUMS` and verify the standalone binaries against the tagged source.

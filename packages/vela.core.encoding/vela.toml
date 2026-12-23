@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.encoding"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "Base64, hexadecimal and UTF-8 sizes."
 authors = "Vela"

@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.io"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "Files and directories."
 authors = "Vela"

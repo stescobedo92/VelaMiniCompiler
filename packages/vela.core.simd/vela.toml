@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.simd"
-version = "0.8.0"
+version = "0.8.1"
 kind = "source-library"
 summary = "Fast sums and dot products of bytes."
 authors = "Vela"

@@ -72,6 +72,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $compiler.FullName targets --color never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\eng\release\verify-install.ps1 -InstallDirectory $compiler.DirectoryName
 
       - name: Upload unsigned smoke artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -130,6 +131,7 @@ jobs:
           chmod +x "$compiler"
           "$compiler" doctor --color never
           "$compiler" targets --color never
+          pwsh ./eng/release/verify-install.ps1 -InstallDirectory "$(dirname "$compiler")"
 
       - name: Upload unsigned smoke artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -183,6 +185,7 @@ jobs:
           dpkg-deb --extract ".release/dist/vela_${VERSION}_amd64.deb" .release/installed
           .release/installed/usr/local/lib/vela/vela doctor --color never
           .release/installed/usr/local/lib/vela/vela targets --color never
+          pwsh ./eng/release/verify-install.ps1 -InstallDirectory .release/installed/usr/local/lib/vela
 
       - name: Upload unsigned smoke artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
