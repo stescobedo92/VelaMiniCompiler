@@ -9,10 +9,21 @@ namespace Vela.Runtime;
 /// <summary>Scalar and binary operations exposed by opt-in core modules.</summary>
 public static class VelaData
 {
+    private const int MaximumBlock = 16 * 1024 * 1024;
+
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     /// <summary>Keep the declared type contract at the managed package boundary.</summary>
-    public static T ManagedResult<T>(T result) => result ?? throw new VelaIoException("A managed method returned null.");
+    public static T ManagedResult<T>(T result, string sourceLocation) =>
+        result ?? throw new VelaIoException("A managed method returned null.", sourceLocation);
+
+    /// <summary>Gives the Vela failure for an exception of a managed package, or null for one that nobody can handle.</summary>
+    public static VelaRuntimeException? ManagedFailure(string method, Exception error, string sourceLocation) => error switch
+    {
+        VelaRuntimeException or OutOfMemoryException => null,
+        OperationCanceledException => new VelaCancellationException(sourceLocation, error),
+        _ => new VelaIoException($"{method} failed: {VelaFailure.Explain(error)}", sourceLocation, error)
+    };
 
     /// <summary>Parse the canonical dashed UUID format.</summary>
     public static Option<Guid> ParseUuid(string value) =>
@@ -26,8 +37,41 @@ public static class VelaData
     /// <summary>Format a calendar date independently of the host culture.</summary>
     public static string DateText(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+    /// <summary>Adds days to a date.</summary>
+    public static DateOnly AddDays(DateOnly date, int days, string sourceLocation)
+    {
+        try
+        {
+            return date.AddDays(days);
+        }
+        catch (ArgumentOutOfRangeException error)
+        {
+            throw new VelaOverflowException("Date addition", sourceLocation, error);
+        }
+    }
+
     /// <summary>Immutable storage shared by byte slices.</summary>
-    public static ReadOnlyMemory<byte> Encode(string value) => Utf8.GetBytes(value);
+    public static ReadOnlyMemory<byte> Encode(string value, string sourceLocation)
+    {
+        try
+        {
+            return Utf8.GetBytes(value);
+        }
+        catch (EncoderFallbackException error)
+        {
+            throw new VelaFormatException("The text is not valid Unicode.", sourceLocation, error);
+        }
+    }
+
+    /// <summary>Gives part of the bytes without a copy.</summary>
+    public static ReadOnlyMemory<byte> Slice(ReadOnlyMemory<byte> bytes, int start, int length, string sourceLocation) =>
+        (ulong)(uint)start + (uint)length <= (uint)bytes.Length
+            ? bytes.Slice(start, length)
+            : throw new VelaIndexOutOfRangeException(start, bytes.Length, sourceLocation);
+
+    /// <summary>Gives one byte.</summary>
+    public static int Get(ReadOnlyMemory<byte> bytes, int index, string sourceLocation) =>
+        (uint)index < (uint)bytes.Length ? bytes.Span[index] : throw new VelaIndexOutOfRangeException(index, bytes.Length, sourceLocation);
 
     /// <summary>Reject binary values that are not valid UTF-8.</summary>
     public static Option<string> Decode(ReadOnlyMemory<byte> value)
@@ -56,41 +100,123 @@ public static class VelaData
     }
 
     /// <summary>Use asynchronous file handles and retain create-new semantics for writers.</summary>
-    public static Stream OpenStream(string path, bool create) =>
-        new FileStream(path, create ? FileMode.CreateNew : FileMode.Open, create ? FileAccess.ReadWrite : FileAccess.Read,
-            create ? FileShare.None : FileShare.Read, 4096, FileOptions.Asynchronous);
+    public static Stream OpenStream(string path, bool create, string sourceLocation)
+    {
+        try
+        {
+            return new FileStream(path, create ? FileMode.CreateNew : FileMode.Open, create ? FileAccess.ReadWrite : FileAccess.Read,
+                create ? FileShare.None : FileShare.Read, 4096, FileOptions.Asynchronous);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
     /// <summary>Read a bounded block with cancellation, preserving partial reads.</summary>
-    public static async Task<ReadOnlyMemory<byte>> ReadAsync(Stream stream, int count, CancellationToken token)
+    public static async Task<ReadOnlyMemory<byte>> ReadAsync(Stream stream, int count, VelaCancellation cancellation, string sourceLocation)
     {
-        ArgumentNullException.ThrowIfNull(stream);
-        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 16 * 1024 * 1024);
-        token.ThrowIfCancellationRequested();
-        var buffer = new byte[count];
-        var read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
-        return buffer.AsMemory(0, read);
+        try
+        {
+            var buffer = NewBlock(count, sourceLocation);
+            return buffer.AsMemory(0, await stream.ReadAsync(buffer.AsMemory(), cancellation.Token).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException error) when (cancellation.IsCancellationRequested)
+        {
+            throw new VelaCancellationException(sourceLocation, error);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Write the full slice with cancellation.</summary>
-    public static Task WriteAsync(Stream stream, ReadOnlyMemory<byte> bytes, CancellationToken token)
+    public static async Task WriteAsync(Stream stream, ReadOnlyMemory<byte> bytes, VelaCancellation cancellation, string sourceLocation)
     {
-        ArgumentNullException.ThrowIfNull(stream);
-        return stream.WriteAsync(bytes, token).AsTask();
+        try
+        {
+            await stream.WriteAsync(bytes, cancellation.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (cancellation.IsCancellationRequested)
+        {
+            throw new VelaCancellationException(sourceLocation, error);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Read a bounded block. A zero-length result marks end of stream.</summary>
-    public static ReadOnlyMemory<byte> Read(Stream stream, int count)
+    public static ReadOnlyMemory<byte> Read(Stream stream, int count, string sourceLocation)
     {
-        ArgumentNullException.ThrowIfNull(stream);
-        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 16 * 1024 * 1024);
-        var buffer = new byte[count];
-        return buffer.AsMemory(0, stream.Read(buffer, 0, count));
+        try
+        {
+            var buffer = NewBlock(count, sourceLocation);
+            return buffer.AsMemory(0, stream.Read(buffer, 0, count));
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Write an immutable byte view to a stream.</summary>
-    public static void Write(Stream stream, ReadOnlyMemory<byte> bytes) => stream.Write(bytes.Span);
+    public static void Write(Stream stream, ReadOnlyMemory<byte> bytes, string sourceLocation)
+    {
+        try
+        {
+            stream.Write(bytes.Span);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    /// <summary>Gives the number of bytes of a stream.</summary>
+    public static long Length(Stream stream, string sourceLocation)
+    {
+        try
+        {
+            return stream.Length;
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    /// <summary>Goes back to the first byte.</summary>
+    public static void Rewind(Stream stream, string sourceLocation)
+    {
+        try
+        {
+            stream.Seek(0, SeekOrigin.Begin);
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    /// <summary>Closes a stream. This can write the last bytes, so it can fail.</summary>
+    public static void Close(Stream stream, string sourceLocation)
+    {
+        try
+        {
+            stream.Dispose();
+        }
+        catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    private static byte[] NewBlock(int count, string sourceLocation) => count is < 1 or > MaximumBlock
+        ? throw new VelaIoException($"A read takes from 1 to {MaximumBlock} bytes.", sourceLocation)
+        : new byte[count];
 
     /// <summary>Sum unsigned bytes with widened SIMD lanes and a scalar tail.</summary>
     public static long Sum(ReadOnlyMemory<byte> data)
@@ -113,11 +239,11 @@ public static class VelaData
     }
 
     /// <summary>Byte dot product. Products fit in 16 bits, sums need wider lanes.</summary>
-    public static long Dot(ReadOnlyMemory<byte> left, ReadOnlyMemory<byte> right)
+    public static long Dot(ReadOnlyMemory<byte> left, ReadOnlyMemory<byte> right, string sourceLocation)
     {
         if (left.Length != right.Length)
         {
-            throw new VelaIoException("dot_bytes requires two inputs of equal length.");
+            throw new VelaIoException("dot_bytes requires two inputs of equal length.", sourceLocation);
         }
 
         long sum = 0;

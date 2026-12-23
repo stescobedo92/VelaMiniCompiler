@@ -24,7 +24,7 @@ public sealed class GrpcCall : IDisposable
     internal CancellationToken Token { get; }
 
     // The server reuses its objects for the next call, which can belong to somebody else.
-    private ServerCallContext Context => _context ?? throw new InvalidOperationException("The call has already ended.");
+    private ServerCallContext Context => _context ?? throw new VelaNetworkException("The call has already ended.");
 
     /// <summary>Gets the method, such as <c>shop.Orders/Get</c>.</summary>
     public string Method { get; }
@@ -44,8 +44,8 @@ public sealed class GrpcCall : IDisposable
     }
 
     /// <summary>Sends a header after the response.</summary>
-    /// <exception cref="ArgumentException">HTTP does not allow the name or the value.</exception>
-    public void Trailer(string name, string value)
+    /// <exception cref="VelaNetworkException">HTTP does not allow the name or the value.</exception>
+    public void Trailer(string name, string value, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(value);
@@ -53,7 +53,7 @@ public sealed class GrpcCall : IDisposable
         {
             if (GrpcHeaders.Add(Context.ResponseTrailers, name, value) is { } mistake)
             {
-                throw new ArgumentException(mistake);
+                throw new VelaNetworkException(mistake, sourceLocation);
             }
         }
     }

@@ -64,7 +64,9 @@ statements.
   `@returns` where applicable.
 - Deterministic `defer` with lexical scope, last-in-first-out execution, and
   argument snapshots. `try`/`catch`/`finally` handles source-aware Vela runtime
-  exceptions and exposes `error.message` plus `error.source_location`.
+  exceptions and exposes `error.message` plus `error.source_location`. Files,
+  databases, the network and `assert` all report their failures this way, and an
+  uncaught one ends the program with one line and exit code 1.
 - `async fn`, `await`, `Future<T>`, and explicit `Cancellation`. Async TCP keeps
   sync programs unchanged and emits .NET async state machines only when used.
   Structured concurrency adds typed `Channel<T>` plus `vela.concurrent`
@@ -306,6 +308,7 @@ dotnet run --project .\src\Vela.Cli -- run .\examples\secure-message.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\file-json-report.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\language-foundations.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\match-option-result.vela
+dotnet run --project .\src\Vela.Cli -- run .\examples\runtime-failures.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\system-exec.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\io-workspace.vela
 dotnet run --project .\src\Vela.Cli -- check .\examples\tcp-echo-client.vela

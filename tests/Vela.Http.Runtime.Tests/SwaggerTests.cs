@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Vela.Http;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Http.Runtime.Tests;
@@ -67,19 +68,40 @@ public sealed class SwaggerTests
     {
         var conflicting = VelaHttp.CreateServer("127.0.0.1", 0);
         VelaHttp.Get(conflicting, "/swagger", static () => "custom");
-        Assert.Throws<InvalidOperationException>(() => VelaHttp.UseSwagger(conflicting, "Api", "v1", string.Empty));
+        Assert.Throws<VelaNetworkException>(() => VelaHttp.UseSwagger(conflicting, "Api", "v1", string.Empty));
 
         var server = VelaHttp.CreateServer("127.0.0.1", 0);
         VelaHttp.UseSwagger(server, "Api", "v1", string.Empty);
-        Assert.Throws<InvalidOperationException>(() => VelaHttp.Get(server, "/swagger/v1/swagger.json", static () => "custom"));
+        Assert.Throws<VelaNetworkException>(() => VelaHttp.Get(server, "/swagger/v1/swagger.json", static () => "custom"));
         _ = VelaHttp.Start(server);
         try
         {
-            Assert.Throws<InvalidOperationException>(() => VelaHttp.UseSwagger(server, "Api", "v2", string.Empty));
+            Assert.Throws<VelaNetworkException>(() => VelaHttp.UseSwagger(server, "Api", "v2", string.Empty));
         }
         finally
         {
             VelaHttp.Stop(server);
         }
+    }
+
+    [Fact]
+    public void QueryParametersHaveTheirTypeAndDescription()
+    {
+        var server = HttpServer.Create("127.0.0.1", 0);
+        server.Route("GET", "/items", static _ => VelaHttpResults.Response(200, "[]"));
+        server.Contract("GET", "/items", 200, null, """{"type":"string"}""");
+        server.DescribeQueryInt("GET", "/items", "page", 1, 100, 1);
+        server.DescribeQuery("get", "/items", "search", " Part of the name. ", isRequired: true, "string", "");
+        server.DescribeQuery("GET", "/items", "since", "", isRequired: false, "string", "date");
+        Assert.Throws<VelaNetworkException>(() => server.DescribeQuery("GET", "/items", "", "", isRequired: false, "string", ""));
+        Assert.Throws<VelaNetworkException>(() => server.DescribeQuery("GET", "/other", "a", "", isRequired: false, "string", ""));
+
+        using var document = JsonDocument.Parse(server.BuildOpenApiDocument());
+        Assert.Equal("""
+            [{"name":"page","in":"query","required":false,"schema":{"type":"integer","format":"int32","minimum":1,"maximum":100,"default":1}},
+            {"name":"search","in":"query","required":true,"schema":{"type":"string"},"description":"Part of the name."},
+            {"name":"since","in":"query","required":false,"schema":{"type":"string","format":"date"}}]
+            """.ReplaceLineEndings(""),
+            document.RootElement.GetProperty("paths").GetProperty("/items").GetProperty("get").GetProperty("parameters").GetRawText());
     }
 }

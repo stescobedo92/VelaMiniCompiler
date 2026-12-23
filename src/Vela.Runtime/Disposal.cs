@@ -11,7 +11,7 @@ public static class Disposal
     /// Disposes resources in reverse registration order. Every resource is given a chance to dispose.
     /// </summary>
     /// <param name="resources">The resources to dispose, ordered by registration time.</param>
-    /// <exception cref="AggregateException">Thrown when more than one resource fails during cleanup.</exception>
+    /// <exception cref="VelaCleanupException">Thrown when more than one resource fails during cleanup.</exception>
     public static void DisposeAll(ReadOnlySpan<IDisposable?> resources)
     {
         List<Exception>? failures = null;
@@ -28,6 +28,12 @@ public static class Disposal
             }
         }
 
+        ThrowIfAny(failures);
+    }
+
+    /// <summary>Throws the only failure of a cleanup as it is, or one failure that contains all of them.</summary>
+    internal static void ThrowIfAny(List<Exception>? failures)
+    {
         if (failures is { Count: 1 })
         {
             ExceptionDispatchInfo.Capture(failures[0]).Throw();
@@ -35,7 +41,7 @@ public static class Disposal
 
         if (failures is { Count: > 1 })
         {
-            throw new AggregateException("Multiple resources failed during disposal.", failures);
+            throw new VelaCleanupException(failures[0], failures.GetRange(1, failures.Count - 1));
         }
     }
 
@@ -207,11 +213,6 @@ public sealed class VelaDeferScope
             throw new VelaCleanupException(primaryException, cleanupFailures);
         }
 
-        if (cleanupFailures.Count == 1)
-        {
-            ExceptionDispatchInfo.Capture(cleanupFailures[0]).Throw();
-        }
-
-        throw new AggregateException("Multiple deferred actions failed during cleanup.", cleanupFailures);
+        Disposal.ThrowIfAny(cleanupFailures);
     }
 }

@@ -8,6 +8,7 @@ using System.Text;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Vela.Http;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Http.Runtime.Tests;
@@ -19,7 +20,7 @@ public sealed class PipelineTests
     {
         await using var server = HttpServer.Create("127.0.0.1", 0);
         server.Route("GET", "/admin", _ => VelaHttpResults.Response(200, "{}"), VelaRouteAccess.For("admin"));
-        Assert.Throws<InvalidOperationException>(() => server.Start());
+        Assert.Throws<VelaNetworkException>(() => server.Start());
     }
 
     [Fact]

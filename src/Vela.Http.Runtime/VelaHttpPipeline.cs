@@ -43,7 +43,7 @@ public sealed partial class HttpServer
     {
         if (_app is not null)
         {
-            throw new InvalidOperationException("Configure the HTTP server before starting it.");
+            throw Mistake("Configure the HTTP server before starting it.");
         }
     }
 
@@ -51,9 +51,9 @@ public sealed partial class HttpServer
     public void UseJwt(string issuer, string audience, string secret)
     {
         BeforeStart();
-        ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
-        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
-        _bearer = new(issuer, audience, new JwtKeys(secret));
+        RequireText(issuer, "issuer of the tokens");
+        RequireText(audience, "audience of the tokens");
+        _bearer = new(issuer, audience, ReadKeys(() => new JwtKeys(secret)));
     }
 
     /// <summary>
@@ -66,10 +66,22 @@ public sealed partial class HttpServer
     public void UseJwtKeys(string issuer, string audience, Func<string> read)
     {
         BeforeStart();
-        ArgumentException.ThrowIfNullOrWhiteSpace(issuer);
-        ArgumentException.ThrowIfNullOrWhiteSpace(audience);
+        RequireText(issuer, "issuer of the tokens");
+        RequireText(audience, "audience of the tokens");
         ArgumentNullException.ThrowIfNull(read);
-        _bearer = new(issuer, audience, new JwtKeys(read, ReportProblem, Clock));
+        _bearer = new(issuer, audience, ReadKeys(() => new JwtKeys(read, ReportProblem, Clock)));
+    }
+
+    private JwtKeys ReadKeys(Func<JwtKeys> create)
+    {
+        try
+        {
+            return create();
+        }
+        catch (ArgumentException error)
+        {
+            throw Mistake(VelaFailure.Explain(error), error);
+        }
     }
 
     /// <summary>Gets the clock of the keys. Tests replace it.</summary>
@@ -80,13 +92,20 @@ public sealed partial class HttpServer
     /// <param name="roles">The roles of the user.</param>
     /// <param name="minutes">How long the token is valid. Nothing can end it earlier except the removal of its key.</param>
     /// <param name="claims">Other data for the policies, such as the company of the user. Everybody who has the token can read it.</param>
-    public string IssueToken(string subject, VelaVector<string> roles, int minutes, VelaHashMap<string, string>? claims = null)
+    /// <param name="sourceLocation">The Vela source location. Several requests can call this at the same time, so it is not the one of <see cref="At"/>.</param>
+    public string IssueToken(string subject, VelaVector<string> roles, int minutes, VelaHashMap<string, string>? claims = null, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        const int MaximumMinutes = 60 * 24 * 30;
+        VelaNetworkFailure.RequireText(subject, "subject of the token", sourceLocation);
         ArgumentNullException.ThrowIfNull(roles);
-        ArgumentOutOfRangeException.ThrowIfLessThan(minutes, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(minutes, 60 * 24 * 30);
-        var (issuer, audience, keys) = _bearer ?? throw new InvalidOperationException("Configure the JWT keys of the server before it gives tokens.");
+        if (minutes is < 1 or > MaximumMinutes)
+        {
+            throw new VelaNetworkException($"A token is valid from 1 to {MaximumMinutes} minutes, but received {minutes}.", sourceLocation);
+        }
+
+        var (issuer, audience, keys) = _bearer
+            ?? throw new VelaNetworkException("Configure the JWT keys of the server before it gives tokens.", sourceLocation);
+        var signing = keys.Signing ?? throw new VelaNetworkException("The server has no JWT keys, so it cannot give tokens.", sourceLocation);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var buffer = new ArrayBufferWriter<byte>(256);
         using (var json = new Utf8JsonWriter(buffer))
@@ -96,7 +115,7 @@ public sealed partial class HttpServer
             {
                 if (name is "iss" or "aud" or "sub" or "iat" or "nbf" or "exp" or "jti" or "role")
                 {
-                    throw new ArgumentException($"The server writes the claim '{name}', so it cannot be replaced.", nameof(claims));
+                    throw new VelaNetworkException($"The server writes the claim '{name}', so it cannot be replaced.", sourceLocation);
                 }
 
                 json.WriteString(name, value);
@@ -118,7 +137,7 @@ public sealed partial class HttpServer
             json.WriteEndObject();
         }
 
-        return Tokens.CreateToken(Encoding.UTF8.GetString(buffer.WrittenSpan), new SigningCredentials(keys.Signing, SecurityAlgorithms.HmacSha256));
+        return Tokens.CreateToken(Encoding.UTF8.GetString(buffer.WrittenSpan), new SigningCredentials(signing, SecurityAlgorithms.HmacSha256));
     }
 
     private static readonly JsonWebTokenHandler Tokens = new() { SetDefaultTimesOnTokenCreation = false };
@@ -143,7 +162,7 @@ public sealed partial class HttpServer
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")
             || uri.UserInfo.Length != 0 || uri.GetLeftPart(UriPartial.Authority) != origin)
         {
-            throw new ArgumentException("Provide an exact HTTP(S) origin without a trailing slash.", nameof(origin));
+            throw Mistake("Provide an exact HTTP(S) origin without a trailing slash.");
         }
 
         _origin = origin;
@@ -153,8 +172,11 @@ public sealed partial class HttpServer
     public void LimitRequests(int count, int seconds)
     {
         BeforeStart();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(seconds);
+        if (count <= 0 || seconds <= 0)
+        {
+            throw Mistake("A limit needs a positive number of requests and of seconds.");
+        }
+
         _window = (count, seconds);
     }
 
@@ -162,7 +184,7 @@ public sealed partial class HttpServer
     public void UseTls(string certificate, string password)
     {
         BeforeStart();
-        ArgumentException.ThrowIfNullOrWhiteSpace(certificate);
+        RequireText(certificate, "path of the certificate");
         _tls = (Path.GetFullPath(certificate), password);
     }
 
@@ -202,13 +224,15 @@ public sealed partial class HttpServer
     {
         BeforeStart();
         ArgumentNullException.ThrowIfNull(handler);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (!path.StartsWith('/') || path.IndexOfAny(['{', '}', '?', '#']) != -1)
+        if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/') || path.IndexOfAny(['{', '}', '?', '#']) != -1)
         {
-            throw new ArgumentException("Expected a literal WebSocket path.", nameof(path));
+            throw Mistake("Expected a literal WebSocket path.");
         }
 
-        _sockets.Add(path, handler);
+        if (!_sockets.TryAdd(path, handler))
+        {
+            throw Mistake($"The WebSocket path '{path}' is already registered.");
+        }
     }
 
     private void ConfigureServices(WebApplicationBuilder builder)
@@ -276,7 +300,12 @@ public sealed partial class HttpServer
             {
                 await next(context);
             }
+            // Two clauses and not a filter with a variable, which every request would keep in its state.
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                context.Abort();
+            }
+            catch (VelaCancellationException) when (context.RequestAborted.IsCancellationRequested)
             {
                 context.Abort();
             }

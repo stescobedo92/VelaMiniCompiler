@@ -59,6 +59,20 @@ The arguments after the path are summary, description, tag, request example, res
 
 Vela HTTP handlers exchange raw text bodies, so the generated document truthfully models request and success payloads as `application/json` strings with optional examples. It does not invent object schemas that the runtime cannot validate.
 
+## Query parameters {#query-parameters}
+
+`http.describe_query<T>` documents one parameter of the query. The route must come from `http.route`, whose handler can read the query. Describe the route and register its contract first. `T` is `Text`, `Bool`, `Int`, `Long`, `UInt`, `Float`, `Double`, `Decimal`, `Uuid` or `Date`. The arguments after the path are the name, the description and whether the parameter is required.
+
+```vela
+http.describe(server, "GET", "/orders", "Orders", "Lists the orders.", "Orders", "", "[]", false);
+http.contract<List<Text>>(server, "GET", "/orders", 200);
+http.describe_query<Text>(server, "GET", "/orders", "customer", "Name of the customer.", false);
+http.describe_query<Date>(server, "GET", "/orders", "since", "Orders from this day.", true);
+http.describe_query_int(server, "GET", "/orders", "limit", 1, 100, 20);
+```
+
+`http.describe_query_int` also documents the minimum, the maximum and the default value. The description does not check the request. The handler must do it.
+
 ## What the UI provides
 
 The UI is embedded in `Vela.Http.Runtime` and works offline—no CDN, npm package, or internet connection is required at application runtime. It supports:

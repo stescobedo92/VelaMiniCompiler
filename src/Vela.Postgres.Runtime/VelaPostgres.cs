@@ -11,44 +11,20 @@ public sealed class VelaPostgresDatabase : IDisposable, IVelaSqlDatabase
     private NpgsqlConnection? _connection;
     private NpgsqlTransaction? _transaction;
 
-    /// <summary>Starts one transaction on this connection.</summary>
-    public void Begin()
-    {
-        if (_transaction is not null)
-        {
-            throw new InvalidOperationException("Nested transactions are not supported.");
-        }
-
-        _transaction = GetOpenConnection().BeginTransaction();
-    }
-
-    /// <summary>Commits the active transaction.</summary>
-    public void Commit() => Finish(commit: true);
-
-    /// <summary>Rolls back the active transaction.</summary>
-    public void Rollback() => Finish(commit: false);
-
-    private void Finish(bool commit)
-    {
-        using var transaction = Interlocked.Exchange(ref _transaction, null)
-            ?? throw new InvalidOperationException("No active transaction.");
-        if (commit)
-        {
-            transaction.Commit();
-        }
-        else
-        {
-            transaction.Rollback();
-        }
-    }
-
     private VelaPostgresDatabase(NpgsqlConnection connection) => _connection = connection;
 
     /// <summary>Opens a PostgreSQL database using <paramref name="connectionString"/>.</summary>
-    public static VelaPostgresDatabase Open(string connectionString)
+    public static VelaPostgresDatabase Open(string connectionString, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        return new VelaPostgresDatabase(OpenConnection(connectionString));
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+            return new VelaPostgresDatabase(OpenConnection(connectionString));
+        }
+        catch (Exception error) when (VelaDatabaseFailure.Translate(error, sourceLocation, Classify, VelaDatabaseException.Unavailable) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     internal static NpgsqlConnection OpenConnection(string connectionString)
@@ -66,206 +42,286 @@ public sealed class VelaPostgresDatabase : IDisposable, IVelaSqlDatabase
         }
     }
 
-    /// <summary>Executes non-query SQL and returns the number of rows affected.</summary>
-    public int Execute(string sql)
+    /// <summary>Starts one transaction on this connection.</summary>
+    public void Begin(string? sourceLocation = null)
     {
-        var connection = GetOpenConnection();
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        using var command = connection.CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        return command.ExecuteNonQuery();
+        try
+        {
+            _transaction = _transaction is null ? GetOpenConnection().BeginTransaction() : throw VelaDatabaseFailure.Nested();
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
-    /// <summary>Executes a query and returns rows as a JSON array of objects.</summary>
-    public string Query(string sql)
+    /// <summary>Commits the active transaction.</summary>
+    public void Commit(string? sourceLocation = null) => Finish(commit: true, sourceLocation);
+
+    /// <summary>Rolls back the active transaction.</summary>
+    public void Rollback(string? sourceLocation = null) => Finish(commit: false, sourceLocation);
+
+    private void Finish(bool commit, string? sourceLocation)
     {
-        var connection = GetOpenConnection();
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        using var command = connection.CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        using var reader = command.ExecuteReader();
-        return VelaDbJson.FormatRows(reader);
+        try
+        {
+            using var transaction = Interlocked.Exchange(ref _transaction, null) ?? throw VelaDatabaseFailure.NoTransaction();
+            if (commit)
+            {
+                transaction.Commit();
+            }
+            else
+            {
+                transaction.Rollback();
+            }
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
+
+    /// <summary>Executes non-query SQL and returns the number of rows affected.</summary>
+    public int Execute(string sql, string? sourceLocation = null) => ExecuteTyped(sql, [], sourceLocation);
+
+    /// <summary>Executes a query and returns rows as a JSON array of objects.</summary>
+    public string Query(string sql, string? sourceLocation = null) => ReadRows(sql, [], VelaDbJson.FormatRows, sourceLocation);
 
     /// <summary>
     /// Executes non-query SQL with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
     /// <paramref name="parameters"/>, in order. Bound values are never interpolated into the SQL text.
     /// </summary>
-    public int ExecuteParams(string sql, IEnumerable<string> parameters) => ExecuteTyped(sql, parameters);
+    public int ExecuteParams(string sql, IEnumerable<string> parameters, string? sourceLocation = null) => ExecuteTyped(sql, parameters, sourceLocation);
 
     /// <summary>
     /// Executes a query with positional placeholders (<c>$1</c>, <c>$2</c>, …) bound from
     /// <paramref name="parameters"/>, in order, and returns rows as a JSON array of objects.
     /// </summary>
-    public string QueryParams(string sql, IEnumerable<string> parameters) =>
-        ReadRows(sql, parameters, VelaDbJson.FormatRows);
+    public string QueryParams(string sql, IEnumerable<string> parameters, string? sourceLocation = null) =>
+        ReadRows(sql, parameters, VelaDbJson.FormatRows, sourceLocation);
+
+    /// <summary>Executes a command with the original scalar parameter types.</summary>
+    public int ExecuteTyped(string sql, IEnumerable<object> parameters, string? sourceLocation = null)
+    {
+        try
+        {
+            using var command = CreateCommand(sql, parameters);
+            return command.ExecuteNonQuery();
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
     /// <summary>Maps a cursor inside the lifetime of its command and transaction.</summary>
-    public T ReadRows<T>(string sql, IEnumerable<object> parameters, Func<System.Data.Common.DbDataReader, T> map)
+    public T ReadRows<T>(string sql, IEnumerable<object> parameters, Func<System.Data.Common.DbDataReader, T> map, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(map);
-        using var command = GetOpenConnection().CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        Bind(command, parameters);
-        using var reader = command.ExecuteReader();
-        return map(reader);
+        try
+        {
+            using var command = CreateCommand(sql, parameters);
+            using var reader = command.ExecuteReader();
+            return map(reader);
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Read rows asynchronously with the provider token and a scoped cursor.</summary>
     public async Task<T> ReadRowsAsync<T>(string sql, IEnumerable<object> parameters,
-        Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> map, CancellationToken cancellation)
+        Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> map, CancellationToken cancellation, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        ArgumentNullException.ThrowIfNull(parameters);
         ArgumentNullException.ThrowIfNull(map);
-        cancellation.ThrowIfCancellationRequested();
-        await using var command = GetOpenConnection().CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        Bind(command, parameters);
-        await using var reader = await command.ExecuteReaderAsync(cancellation).ConfigureAwait(false);
-        return await map(reader, cancellation).ConfigureAwait(false);
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            await using var command = CreateCommand(sql, parameters);
+            await using var reader = await command.ExecuteReaderAsync(cancellation).ConfigureAwait(false);
+            return await map(reader, cancellation).ConfigureAwait(false);
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Use the provider's parameterized asynchronous command API.</summary>
-    public async Task<int> ExecuteTypedAsync(string sql, IEnumerable<object> parameters, CancellationToken cancellation)
+    public async Task<int> ExecuteTypedAsync(string sql, IEnumerable<object> parameters, CancellationToken cancellation, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        ArgumentNullException.ThrowIfNull(parameters);
-        cancellation.ThrowIfCancellationRequested();
-        await using var command = GetOpenConnection().CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        Bind(command, parameters);
-        return await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            await using var command = CreateCommand(sql, parameters);
+            return await command.ExecuteNonQueryAsync(cancellation).ConfigureAwait(false);
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     VelaSchemaSession IVelaSqlDatabase.Schema => new(GetOpenConnection(), _transaction, VelaCatalog.Postgres);
 
-    /// <summary>Executes a command with the original scalar parameter types.</summary>
-    public int ExecuteTyped(string sql, IEnumerable<object> parameters)
+    /// <inheritdoc />
+    public VelaRuntimeException? Translate(Exception exception, string? sourceLocation) => VelaDatabaseFailure.Translate(exception, sourceLocation, Classify);
+
+    /// <summary>Reads a SQLSTATE: https://www.postgresql.org/docs/current/errcodes-appendix.html.</summary>
+    internal static (string Kind, string Code) Classify(System.Data.Common.DbException error)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        ArgumentNullException.ThrowIfNull(parameters);
-        using var command = GetOpenConnection().CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        Bind(command, parameters);
-        return command.ExecuteNonQuery();
+        if (error is not PostgresException { SqlState: var state })
+        {
+            // The server did not answer. A connection that already runs a command is a mistake of the program.
+            return (error is NpgsqlOperationInProgressException ? VelaDatabaseException.Other : VelaDatabaseException.Unavailable, "");
+        }
+
+        var kind = state switch
+        {
+            PostgresErrorCodes.UniqueViolation => VelaDatabaseException.Unique,
+            PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.RestrictViolation => VelaDatabaseException.ForeignKey,
+            PostgresErrorCodes.NotNullViolation => VelaDatabaseException.NotNull,
+            PostgresErrorCodes.CheckViolation => VelaDatabaseException.Check,
+            PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected
+                or PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.ObjectInUse => VelaDatabaseException.Busy,
+            PostgresErrorCodes.InsufficientPrivilege => VelaDatabaseException.Other,
+            PostgresErrorCodes.TooManyConnections or PostgresErrorCodes.AdminShutdown or PostgresErrorCodes.CrashShutdown
+                or PostgresErrorCodes.CannotConnectNow or PostgresErrorCodes.DatabaseDropped => VelaDatabaseException.Unavailable,
+            // A connection, a user, or a database that the server does not accept, and a statement that it does not understand.
+            _ when state.StartsWith("08", StringComparison.Ordinal) || state.StartsWith("28", StringComparison.Ordinal)
+                || state.StartsWith("3D", StringComparison.Ordinal) => VelaDatabaseException.Unavailable,
+            _ when state.StartsWith("42", StringComparison.Ordinal) => VelaDatabaseException.Syntax,
+            _ => VelaDatabaseException.Other
+        };
+        return (kind, state);
     }
 
-    private static void Bind(NpgsqlCommand command, IEnumerable<object> parameters)
+    private NpgsqlCommand CreateCommand(string sql, IEnumerable<object> parameters)
     {
+        var connection = GetOpenConnection();
+        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+        ArgumentNullException.ThrowIfNull(parameters);
+        var command = connection.CreateCommand();
+        command.Transaction = _transaction;
+        command.CommandText = sql;
         foreach (var value in parameters)
         {
             // Unnamed parameters bind positionally to $1, $2, … in order of addition.
             command.Parameters.Add(new NpgsqlParameter { Value = (object?)value ?? DBNull.Value });
         }
+
+        return command;
     }
 
     /// <summary>Applies <c>*.sql</c> files from <paramref name="migrationsDirectory"/> in sorted file-name order.</summary>
-    public void Migrate(string migrationsDirectory)
-    {
-        var connection = GetOpenConnection();
-        ArgumentException.ThrowIfNullOrWhiteSpace(migrationsDirectory);
-        if (_transaction is not null)
-        {
-            throw new InvalidOperationException("Apply migrations outside a transaction.");
-        }
-
-        VelaMigrationJournal.Run(connection, migrationsDirectory, revert: false, postgres: true);
-    }
+    public void Migrate(string migrationsDirectory, string? sourceLocation = null) => RunMigrations(migrationsDirectory, revert: false, sourceLocation);
 
     /// <summary>Reverts the latest applied migration using its paired .down.sql file.</summary>
-    public bool Revert(string directory)
-    {
-        if (_transaction is not null)
-        {
-            throw new InvalidOperationException("Revert migrations outside a transaction.");
-        }
+    public bool Revert(string directory, string? sourceLocation = null) => RunMigrations(directory, revert: true, sourceLocation);
 
-        return VelaMigrationJournal.Run(GetOpenConnection(), directory, revert: true, postgres: true);
+    private bool RunMigrations(string directory, bool revert, string? sourceLocation)
+    {
+        try
+        {
+            var connection = GetOpenConnection();
+            return _transaction is null
+                ? VelaMigrationJournal.Run(connection, directory, revert, postgres: true)
+                : throw VelaDatabaseFailure.MigrationInTransaction();
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Closes the database connection.</summary>
-    public void Close()
+    public void Close(string? sourceLocation = null)
     {
-        using var connection = Interlocked.Exchange(ref _connection, null);
-        Interlocked.Exchange(ref _transaction, null)?.Dispose();
+        try
+        {
+            using var connection = Interlocked.Exchange(ref _connection, null);
+            Interlocked.Exchange(ref _transaction, null)?.Dispose();
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <inheritdoc />
     public void Dispose() => Close();
 
-    private NpgsqlConnection GetOpenConnection() => _connection
-        ?? throw new VelaIoException("PostgreSQL database is closed.");
+    private NpgsqlConnection GetOpenConnection() => _connection ?? throw VelaDatabaseFailure.Closed("PostgreSQL");
 }
 
 /// <summary>Static helpers emitted by the Vela PostgreSQL core module.</summary>
 public static class VelaPostgres
 {
     /// <summary>Resume one durable operation on a writable server, using a fresh connection on transient failures.</summary>
-    public static bool Recover(string connectionString, string directory, string operation, bool revert)
+    public static bool Recover(string connectionString, string directory, string operation, bool revert, string? sourceLocation = null)
     {
-        var options = new NpgsqlConnectionStringBuilder(connectionString);
-        if (options.Host?.Contains(',', StringComparison.Ordinal) == true)
+        try
         {
-            options.TargetSessionAttributes = "read-write";
-        }
+            var options = new NpgsqlConnectionStringBuilder(connectionString);
+            if (options.Host?.Contains(',', StringComparison.Ordinal) == true)
+            {
+                options.TargetSessionAttributes = "read-write";
+            }
 
-        var target = options.ConnectionString;
-        return VelaMigrationJournal.RecoverPostgres(() => VelaPostgresDatabase.OpenConnection(target), directory, revert, operation,
-            static error => error is NpgsqlException { IsTransient: true } or TimeoutException);
+            var target = options.ConnectionString;
+            return VelaMigrationJournal.RecoverPostgres(() => VelaPostgresDatabase.OpenConnection(target), directory, revert, operation,
+                static error => error is NpgsqlException { IsTransient: true } or TimeoutException);
+        }
+        catch (Exception error) when (VelaDatabaseFailure.Translate(error, sourceLocation, VelaPostgresDatabase.Classify) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Opens a PostgreSQL database.</summary>
-    public static VelaPostgresDatabase Open(string connectionString) => VelaPostgresDatabase.Open(connectionString);
+    public static VelaPostgresDatabase Open(string connectionString, string? sourceLocation = null) => VelaPostgresDatabase.Open(connectionString, sourceLocation);
 
     /// <summary>Executes non-query SQL.</summary>
-    public static int Execute(VelaPostgresDatabase database, string sql)
+    public static int Execute(VelaPostgresDatabase database, string sql, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.Execute(sql);
+        return database.Execute(sql, sourceLocation);
     }
 
     /// <summary>Executes a query and returns JSON rows.</summary>
-    public static string Query(VelaPostgresDatabase database, string sql)
+    public static string Query(VelaPostgresDatabase database, string sql, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.Query(sql);
+        return database.Query(sql, sourceLocation);
     }
 
     /// <summary>Executes non-query SQL with <c>$1…$n</c> placeholders bound from <paramref name="parameters"/>.</summary>
-    public static int ExecuteParams(VelaPostgresDatabase database, string sql, IEnumerable<string> parameters)
+    public static int ExecuteParams(VelaPostgresDatabase database, string sql, IEnumerable<string> parameters, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.ExecuteParams(sql, parameters);
+        return database.ExecuteParams(sql, parameters, sourceLocation);
     }
 
     /// <summary>Executes a query with <c>$1…$n</c> placeholders bound from <paramref name="parameters"/> and returns JSON rows.</summary>
-    public static string QueryParams(VelaPostgresDatabase database, string sql, IEnumerable<string> parameters)
+    public static string QueryParams(VelaPostgresDatabase database, string sql, IEnumerable<string> parameters, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return database.QueryParams(sql, parameters);
+        return database.QueryParams(sql, parameters, sourceLocation);
     }
 
     /// <summary>Applies SQL migrations from a directory.</summary>
-    public static void Migrate(VelaPostgresDatabase database, string migrationsDirectory)
+    public static void Migrate(VelaPostgresDatabase database, string migrationsDirectory, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(database);
-        database.Migrate(migrationsDirectory);
+        database.Migrate(migrationsDirectory, sourceLocation);
     }
 
     /// <summary>Closes the database.</summary>
-    public static void Close(VelaPostgresDatabase database)
+    public static void Close(VelaPostgresDatabase database, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(database);
-        database.Close();
+        database.Close(sourceLocation);
     }
 }
 

@@ -45,6 +45,7 @@ Start each recipe at the root of this checkout unless its first step changes dir
 | Example | What it teaches |
 | --- | --- |
 | [SQLite notes (parameterized)](/examples/sqlite-notes) | SQLite with bound `$1…$n` parameters; an injection payload stored as data |
+| [Handle failures](/guides/failures) | A duplicate key, a missing file, a server that does not answer and a failed `assert` |
 | [REST API with an authorized route](/examples/rest-api) | Kestrel routes, header-aware handlers, the loopback client |
 | [Swagger-enabled API](/examples/swagger-api) | Offline Swagger UI, OpenAPI descriptions, examples, and Bearer metadata |
 | [Concurrent pipeline](/examples/concurrent-pipeline) | Channels, task groups, mutexes, cancellation |

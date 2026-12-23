@@ -55,7 +55,11 @@ internal sealed partial class CSharpEmitter
         ["VelaInvalidCastException"] = 1,
         ["VelaCancellationException"] = 1,
         ["VelaCleanupException"] = 1,
-        ["VelaProcessException"] = 1
+        ["VelaProcessException"] = 1,
+        ["VelaConcurrencyException"] = 1,
+        ["VelaAssertionException"] = 1,
+        ["VelaDatabaseException"] = 1,
+        ["VelaDependencyInjectionException"] = 1
     };
 
     private readonly DiagnosticBag _diagnostics;
@@ -306,6 +310,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonContext();
+        EmitManagedCalls();
         EmitGraphqlTypes();
         EmitGrpcTypes();
         // Resolve actual call targets before propagating loan requirements across functions and modules.
@@ -560,6 +565,9 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine("VelaEnvironment.Initialize(args);");
+        _writer.WriteLine("try");
+        _writer.WriteLine("{");
+        _writer.Indent();
 
         if (_functions.TryGetValue("main", out var main))
         {
@@ -604,6 +612,14 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine("return 0;");
         }
 
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.WriteLine($"catch (System.Exception failure) when (VelaFailure.CanReport(isApp: {(RequiresApp ? "true" : "false")}))");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine("return VelaFailure.Report(failure);");
+        _writer.Unindent();
+        _writer.WriteLine("}");
         _writer.Unindent();
         _writer.WriteLine("}");
     }
@@ -1049,6 +1065,8 @@ internal sealed partial class CSharpEmitter
             {
                 "message" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Message"),
                 "source_location" => new ExpressionResult(new VelaType("Option", [VelaType.Text]), $"{receiver.Code}.SourceLocation is {{ }} {sourceLocationVariable} ? Option.Some({sourceLocationVariable}) : Option.None<string>()"),
+                "kind" when receiver.Type.Name == "VelaDatabaseException" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Kind"),
+                "code" when receiver.Type.Name == "VelaDatabaseException" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Code"),
                 _ => ReportUnknownRuntimeExceptionMember(member, receiver)
             };
         }
@@ -1220,7 +1238,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult ReportUnknownRuntimeExceptionMember(MemberAccessExpressionSyntax member, ExpressionResult receiver)
     {
-        Report("VEL3009", member.Member.Span, $"Runtime exception '{receiver.Type}' does not contain member '{member.Member.Text}'.", "Use 'message' or 'source_location'.");
+        Report("VEL3009", member.Member.Span, $"Runtime exception '{receiver.Type}' does not contain member '{member.Member.Text}'.", receiver.Type.Name == "VelaDatabaseException" ? "Use 'message', 'kind', 'code' or 'source_location'." : "Use 'message' or 'source_location'.");
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
     }
 

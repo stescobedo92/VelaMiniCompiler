@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Vela.Runtime;
 
 namespace Vela.Http.Graphql;
 
@@ -161,7 +162,7 @@ internal static class GraphqlEndpoint
 
             await CompleteAsync(http);
         }
-        catch (OperationCanceledException) when (!http.RequestAborted.IsCancellationRequested)
+        catch (Exception exception) when (exception is OperationCanceledException or VelaCancellationException && !http.RequestAborted.IsCancellationRequested)
         {
             // The server is stopping. Without the last event, the client knows that it can connect again.
         }

@@ -32,7 +32,10 @@ internal static class GeneratedProgram
             .Select(static path => MetadataReference.CreateFromFile(path))
     ];
 
-    private static readonly ThreadOutput Output = ThreadOutput.Install();
+    // A program that starts replaces the redirected console of its process, which here is the one of all the tests.
+    private const string ConsoleSetup = "VelaEnvironment.Initialize(args);";
+
+    static GeneratedProgram() => ThreadOutput.Install();
 
     public static string Generate(string source, bool optimize)
     {
@@ -43,13 +46,15 @@ internal static class GeneratedProgram
         return compilation.GeneratedSource!;
     }
 
-    /// <summary>Runs a program and returns what it writes to the console.</summary>
+    /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
     public static Func<string> Prepare(string source, bool optimize)
     {
         var generated = Generate(source, optimize);
+        Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
+        generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(
             "Generated" + Guid.NewGuid().ToString("N"),
@@ -69,7 +74,11 @@ internal static class GeneratedProgram
         try
         {
             var main = context.LoadFromStream(new MemoryStream(image)).EntryPoint!;
-            return Output.Capture(() => main.Invoke(null, [Array.Empty<string>()]));
+            var output = ThreadOutput.Capture(() => (int)main.Invoke(null, [Array.Empty<string>()])!);
+
+            // Two programs without output are equal, which would hide that nothing was compared.
+            Assert.False(string.IsNullOrWhiteSpace(output), "The program wrote nothing.");
+            return output;
         }
         finally
         {
@@ -90,26 +99,28 @@ internal static class GeneratedProgram
 /// <summary>Gives each thread its own console output, so that several programs can run at the same time.</summary>
 internal sealed class ThreadOutput(TextWriter console) : TextWriter
 {
-    private readonly ThreadLocal<StringWriter?> _captured = new();
+    private static readonly ThreadLocal<StringWriter?> _captured = new();
 
     public override Encoding Encoding => console.Encoding;
 
     private TextWriter Current => _captured.Value ?? console;
 
-    public static ThreadOutput Install()
+    public static void Install()
     {
-        var output = new ThreadOutput(Console.Out);
-        Console.SetOut(output);
-        return output;
+        Console.SetOut(new ThreadOutput(Console.Out));
+        Console.SetError(new ThreadOutput(Console.Error));
     }
 
-    public string Capture(Action action)
+    public static string Capture(Func<int> program)
     {
         using var writer = new StringWriter();
         _captured.Value = writer;
         try
         {
-            action();
+            if (program() is not 0 and var code)
+            {
+                writer.WriteLine($"exit code {code}");
+            }
         }
         finally
         {

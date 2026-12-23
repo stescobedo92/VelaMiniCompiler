@@ -961,6 +961,8 @@ internal sealed class DapServer : IDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 RedirectStandardInput = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
                 UseShellExecute = false
             };
             start.ArgumentList.Add("--quiet");

@@ -28,28 +28,7 @@ public static class VelaAbiEmitter
     };
 
     /// <summary>Maps a runtime exception to a compact ABI status code without allocating.</summary>
-    public static string StatusFromCatchArm() => """
-        catch (DecoderFallbackException)
-                {
-                    return (int)VelaAbiStatus.InvalidUtf8;
-                }
-                catch (ArgumentException)
-                {
-                    return (int)VelaAbiStatus.InvalidArgument;
-                }
-                catch (OperationCanceledException)
-                {
-                    return (int)VelaAbiStatus.Cancelled;
-                }
-                catch (TimeoutException)
-                {
-                    return (int)VelaAbiStatus.TimedOut;
-                }
-                catch
-                {
-                    return (int)VelaAbiStatus.InternalError;
-                }
-        """;
+    public static string StatusFromCatchArm() => "catch (Exception error) { return VelaAbiFailure.StatusOf(error); }";
 
     private static string FfiScalarCSharpType(VelaType type) => type.Name switch
     {

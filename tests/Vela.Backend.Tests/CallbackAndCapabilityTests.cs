@@ -71,6 +71,8 @@ public sealed class CallbackAndCapabilityTests
         Assert.Contains("out VelaAbiBuffer", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("VelaAbiStatus.Success", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("ToUtf8String()", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("(\"hi\", \"app.vela:3:11\")", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("throw VelaAbiFailure.Create(__status, sourceLocation);", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.DoesNotContain("ToManagedString()", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 

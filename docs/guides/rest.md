@@ -43,6 +43,7 @@ fn main() -> Int {
 | `request_send` / `request_get_detailed` / `request_post_detailed` | Full client returning status, body, headers, and final URL |
 | `request_stream` / `stream_read` / `stream_close` | Chunked response reading with a per-read timeout |
 | `set_max_body` | Body size limit (oversized bodies answer 413) |
+| `route` / `response` / `created` / `with_header` | Handlers that choose the status and the headers of the answer |
 | `use_swagger` / `describe` | Offline Swagger UI at `/swagger` and OpenAPI 3.0.3 JSON at `/swagger/v1/swagger.json` |
 
 Importing this module sets `RequiresHttp` and references `Vela.Http.Runtime`.
@@ -80,6 +81,23 @@ fn main() -> Void {
 ```
 
 It prints `[]` and `7`.
+
+## Headers of the response {#response-headers}
+
+`http.with_header` returns the response with one more header. A second call with the same name replaces the value. `Set-Cookie` is the exception, because an answer can set several cookies.
+
+```vela
+http.route(server, "GET", "/report.csv", fn(request: HttpRequest) -> HttpResponse {
+    let report = http.with_header(http.response(200, "id\n1"), "Content-Type", "text/csv");
+    return http.with_header(report, "Cache-Control", "no-store");
+});
+```
+
+The function raises `VelaNetworkException` for a value with a line break or another control character, so a value that comes from a user cannot add a header or change the body. A value can only have visible ASCII characters and spaces. The server writes `Content-Length`, `Transfer-Encoding` and `Connection`, and a program cannot set them.
+
+## Failures {#failures}
+
+A busy port, a refused connection, a timeout and a wrong address raise `VelaNetworkException`. `client_get` and `request_post` also raise it when the status is not a success. `client_post` and `request_get` return the body and do not show the status. Use `request_send` or the `_detailed` functions to read the status. See the [complete example](./failures).
 
 ## Client safety defaults
 

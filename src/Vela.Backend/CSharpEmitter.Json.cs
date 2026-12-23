@@ -10,6 +10,11 @@ internal sealed partial class CSharpEmitter
 {
     private readonly SortedSet<string> _jsonRecords = new(StringComparer.Ordinal);
 
+    // Whether the last contract has a field name with other letters than those of ASCII. The generated code of .NET escapes
+    // them, so that the type needs a context with other options, which is slower.
+    private bool _jsonHasLetters;
+    private bool _usesJsonLetters;
+
     private void AddJsonContract(string type)
     {
         _jsonRecords.Add(type);
@@ -30,8 +35,10 @@ internal sealed partial class CSharpEmitter
         AddJsonContract(CSharpType(type));
         if (!read)
         {
+            _usesJsonLetters |= _jsonHasLetters;
+            var context = _jsonHasLetters ? "__VelaJsonLetters.Context" : "__VelaJsonContext.Default";
             return EmitCoreFunction(call, operation, arguments, VelaType.Text, [type],
-                values => $"VelaJson.Serialize({values[0]}, __VelaJsonContext.Default)");
+                values => $"VelaJson.Serialize({values[0]}, {context}, {SourceLocationCode(call)})");
         }
 
         return EmitCoreFunction(call, operation, arguments, new VelaType("Option", [type]), [VelaType.Text],
@@ -57,6 +64,37 @@ internal sealed partial class CSharpEmitter
             values => $"{values[0]}.Contract({values[1]}, {values[2]}, {values[3]}, {request}, {schemas[^1]})");
     }
 
+    /// <summary>Emits <c>http.describe_query&lt;Type&gt;(server, method, path, name, description, required)</c>.</summary>
+    private ExpressionResult EmitHttpQuery(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
+    {
+        if (call.TypeArguments.Count != 1)
+        {
+            Report("VEL3006", call.Span, "Expected http.describe_query<Type>, where Type is a scalar such as Text or Date.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.TypeArguments[0].Span);
+        var (name, format) = type.Name switch
+        {
+            "Text" => ("string", ""),
+            "Uuid" => ("string", "uuid"),
+            "Date" => ("string", "date"),
+            "Bool" => ("boolean", ""),
+            "Int" => ("integer", "int32"),
+            "Long" or "UInt" => ("integer", "int64"),
+            "Float" or "Double" or "Decimal" => ("number", ""),
+            _ => ("", "")
+        };
+        if (name.Length == 0 && !type.IsUnknown)
+        {
+            Report("VEL3045", call.TypeArguments[0].Span, $"A query parameter is a scalar, such as Text, Int, Bool or Date, but received {type}.");
+        }
+
+        return EmitCoreFunction(call, operation, arguments, VelaType.Unit,
+            [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Bool],
+            values => $"{values[0]}.DescribeQuery({string.Join(", ", values[1..])}, {QuoteString(name)}, {QuoteString(format)})");
+    }
+
     private (string Schema, string Validate) JsonContract(VelaType type, TextSpan span)
     {
         if (type.Name != "List" && !_records.ContainsKey(type.Name))
@@ -65,6 +103,7 @@ internal sealed partial class CSharpEmitter
             return ("{}", "false");
         }
 
+        _jsonHasLetters = false;
         var visiting = new HashSet<string>(StringComparer.Ordinal);
         var nodes = 0;
         var checks = new List<string>();
@@ -140,6 +179,7 @@ internal sealed partial class CSharpEmitter
 
                 var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span);
                 var name = field.Identifier.Text;
+                _jsonHasLetters |= !System.Text.Ascii.IsValid(name);
                 var fieldAccess = $"{access}.{EscapeIdentifier(name)}";
                 var schema = Visit(fieldType, fieldAccess, field.Type.Span, predicates, depth + 1);
                 foreach (var attribute in field.Attributes ?? [])
@@ -195,5 +235,12 @@ internal sealed partial class CSharpEmitter
         }
 
         _writer.WriteLine("internal sealed partial class __VelaJsonContext : global::System.Text.Json.Serialization.JsonSerializerContext { }");
+        if (_usesJsonLetters)
+        {
+            _writer.WriteLine("internal static class __VelaJsonLetters");
+            _writer.WriteLine("{");
+            _writer.WriteLine("    internal static readonly __VelaJsonContext Context = new(VelaJson.KeepLetters(__VelaJsonContext.Default.Options));");
+            _writer.WriteLine("}");
+        }
     }
 }

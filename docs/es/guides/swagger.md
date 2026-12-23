@@ -56,6 +56,20 @@ Tras la ruta se pasan resumen, descripción, etiqueta, ejemplo de solicitud, eje
 
 Para manejadores de texto el contrato usa cadenas `application/json` con ejemplos opcionales. `http.contract` declara esquemas tipados, el estado de éxito y, en un alta con 201, la cabecera `Location`. `http.describe_query_int` documenta parámetros enteros.
 
+## Parámetros de consulta {#query-parameters}
+
+`http.describe_query<T>` documenta un parámetro de la consulta. La ruta debe venir de `http.route`, cuyo manejador puede leer la consulta. Antes describe la ruta y registra su contrato. `T` es `Text`, `Bool`, `Int`, `Long`, `UInt`, `Float`, `Double`, `Decimal`, `Uuid` o `Date`. Los argumentos después de la ruta son el nombre, la descripción y si el parámetro es obligatorio.
+
+```vela
+http.describe(server, "GET", "/orders", "Orders", "Lists the orders.", "Orders", "", "[]", false);
+http.contract<List<Text>>(server, "GET", "/orders", 200);
+http.describe_query<Text>(server, "GET", "/orders", "customer", "Name of the customer.", false);
+http.describe_query<Date>(server, "GET", "/orders", "since", "Orders from this day.", true);
+http.describe_query_int(server, "GET", "/orders", "limit", 1, 100, 20);
+```
+
+`http.describe_query_int` también documenta el mínimo, el máximo y el valor predeterminado. La descripción no comprueba la petición. Debe hacerlo el manejador.
+
 ## Qué ofrece la interfaz {#what-the-ui-provides}
 La interfaz está integrada en `Vela.Http.Runtime`. Funciona sin CDN, paquetes npm ni conexión a Internet durante la ejecución.
 

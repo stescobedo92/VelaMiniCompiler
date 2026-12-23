@@ -36,6 +36,7 @@ The compiler contains this module, so a program can use it **without installing 
 | `http.route(HttpServer, Text, Text, fn(HttpRequest) -> HttpResponse) -> Void` |
 | `http.response(Int, Text) -> HttpResponse` |
 | `http.created(Text, Text) -> HttpResponse` |
+| `http.with_header(HttpResponse, Text, Text) -> HttpResponse` |
 | `http.describe_query_int(HttpServer, Text, Text, Text, Int, Int, Int) -> Void` |
 | `http.param(HttpRequest, Text) -> Text` |
 | `http.query(HttpRequest, Text) -> Text` |
@@ -60,6 +61,6 @@ The compiler contains this module, so a program can use it **without installing 
 | `http.stream_read(HttpStream, Int) -> Text` |
 | `http.stream_close(HttpStream) -> Void` |
 
-The guide explains the arguments of these functions: `http.controller`, `http.issue_token`, `http.contract`, `http.get`, `http.post`, `http.put`, `http.delete`, `http.get_with_headers`, `http.post_with_headers`, `http.put_with_headers`, `http.delete_with_headers`.
+The guide explains the arguments of these functions: `http.controller`, `http.issue_token`, `http.contract`, `http.describe_query`, `http.get`, `http.post`, `http.put`, `http.delete`, `http.get_with_headers`, `http.post_with_headers`, `http.put_with_headers`, `http.delete_with_headers`.
 
 Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/guides/rest.html).

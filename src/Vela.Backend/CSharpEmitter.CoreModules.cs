@@ -36,7 +36,7 @@ internal sealed partial class CSharpEmitter
         if (call.TypeArguments.Count != 0 &&
             !(module is "vela.core.json" or "vela.core.yaml" && member.Member.Text == "deserialize") &&
             !(module == "vela.core.yaml" && member.Member.Text == "deserialize_all") &&
-            !(module == "vela.core.http" && member.Member.Text == "contract") &&
+            !(module == "vela.core.http" && member.Member.Text is "contract" or "describe_query") &&
             module is not ("vela.core.graphql" or "vela.core.grpc") &&
             !(module is "vela.core.sqlite" or "vela.core.postgres" or "vela.core.duckdb" && member.Member.Text is "query_one" or "query_many" or "select_where" or "create_table" or "matches_table" or "select_range" or "select_join" or "group_count" or "query_checked" or "query_many_async" or "query_checked_async"))
         {
@@ -47,8 +47,9 @@ internal sealed partial class CSharpEmitter
         return module switch
         {
             "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership" or "vela.core.simd"
-                or "vela.core.regex" or "vela.core.xml" or "vela.core.yaml" or "vela.core.duckdb"
+                or "vela.core.regex" or "vela.core.xml" or "vela.core.yaml"
                 => EmitDataCall(call, member.Member, arguments, module),
+            "vela.core.duckdb" => WithSourceLocation(EmitDataCall(call, member.Member, arguments, module), call),
             "vela.core.json" => EmitJsonCall(call, member.Member, arguments),
             "vela.core.crypto" => EmitCryptoCall(call, member.Member, arguments),
             "vela.core.tcp" => EmitTcpCall(call, member.Member, arguments),
@@ -66,8 +67,8 @@ internal sealed partial class CSharpEmitter
             "vela.core.graphql" => EmitGraphqlCall(call, member.Member, arguments),
             "vela.core.grpc" => EmitGrpcCall(call, member.Member, arguments),
             "vela.core.app" => EmitAppCall(call, member.Member, arguments),
-            "vela.core.sqlite" => EmitSqliteCall(call, member.Member, arguments),
-            "vela.core.postgres" => EmitPostgresCall(call, member.Member, arguments),
+            "vela.core.sqlite" => WithSourceLocation(EmitSqliteCall(call, member.Member, arguments), call),
+            "vela.core.postgres" => WithSourceLocation(EmitPostgresCall(call, member.Member, arguments), call),
             "vela.concurrent" => EmitConcurrentCall(call, member.Member, arguments),
             _ => ReportUnknownCoreOperation(member.Member, module)
         };
@@ -114,7 +115,7 @@ internal sealed partial class CSharpEmitter
     {
         "serialize" or "deserialize" => EmitRecordJson(call, operation, arguments),
         "is_valid" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text], values => $"VelaJson.IsValid({values[0]})"),
-        "quote" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Quote({values[0]})"),
+        "quote" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Quote({values[0]}, {SourceLocationCode(call)})"),
         "compact" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Compact({values[0]}, {SourceLocationCode(call)})"),
         "pretty" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Pretty({values[0]}, {SourceLocationCode(call)})"),
         "try_get_text" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.Text, VelaType.Text], values => $"VelaJson.TryGetText({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
@@ -234,7 +235,7 @@ internal sealed partial class CSharpEmitter
             "max" => "Max",
             _ => "Clamp"
         };
-        var location = method == "Abs" && resultType.Name is "Int" or "Long"
+        var location = method == "Clamp" || method == "Abs" && resultType.Name is "Int" or "Long"
             ? ", " + SourceLocationCode(call)
             : string.Empty;
         return new ExpressionResult(resultType, $"VelaMath.{method}({string.Join(", ", codes)}{location})")
@@ -275,9 +276,9 @@ internal sealed partial class CSharpEmitter
         "delete_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text, VelaType.Bool], values => $"VelaIo.DeleteDirectory({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
         "list_files" => EmitCoreFunction(call, operation, arguments, new VelaType("Array", [VelaType.Text]), [VelaType.Text], values => $"VelaIo.ListFiles({values[0]}, {SourceLocationCode(call)})"),
         "list_directories" => EmitCoreFunction(call, operation, arguments, new VelaType("Array", [VelaType.Text]), [VelaType.Text], values => $"VelaIo.ListDirectories({values[0]}, {SourceLocationCode(call)})"),
-        "combine" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaIo.Combine({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
-        "file_name" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FileName({values[0]}, {SourceLocationCode(call)})"),
-        "extension" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.Extension({values[0]}, {SourceLocationCode(call)})"),
+        "combine" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaIo.Combine({values[0]}, {values[1]})"),
+        "file_name" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FileName({values[0]})"),
+        "extension" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.Extension({values[0]})"),
         "full_path" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FullPath({values[0]}, {SourceLocationCode(call)})"),
         "temporary_file" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaIo.TemporaryFile({SourceLocationCode(call)})"),
         "temporary_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaIo.TemporaryDirectory({SourceLocationCode(call)})"),
@@ -422,7 +423,7 @@ internal sealed partial class CSharpEmitter
             arguments.Length == 5
                 ? [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int, new VelaType("HashMap", [VelaType.Text, VelaType.Text])]
                 : [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int],
-            v => $"{v[0]}.IssueToken({string.Join(", ", v.Skip(1))})"),
+            v => $"{v[0]}.IssueToken({string.Join(", ", v.Skip(1))}, sourceLocation: {SourceLocationCode(call)})"),
         "claim" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], v => $"{v[0]}.Claim({v[1]})"),
         "has_role" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.HttpRequest, VelaType.Text], v => $"{v[0]}.HasRole({v[1]})"),
         "allow_origin" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text], v => $"{v[0]}.AllowOrigin({v[1]})"),
@@ -437,16 +438,18 @@ internal sealed partial class CSharpEmitter
         "middleware" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, CreateFunctionType([VelaType.HttpRequest], new VelaType("Option", [VelaType.HttpResponse]))], v => $"{v[0]}.Middleware({v[1]})"),
         "route_async" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([VelaType.HttpRequest], new VelaType("Future", [VelaType.HttpResponse]))], v => $"{v[0]}.RouteAsync({v[1]}, {v[2]}, {v[3]})"),
         "route" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([VelaType.HttpRequest], VelaType.HttpResponse)], values => $"{values[0]}.Route({values[1]}, {values[2]}, {values[3]})"),
-        "response" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Int, VelaType.Text], values => $"VelaHttpResults.Response({values[0]}, {values[1]})"),
-        "created" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text], values => $"VelaHttpResults.Created({values[0]}, {values[1]})"),
+        "response" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Int, VelaType.Text], values => $"VelaHttpResults.Response({values[0]}, {values[1]})"),
+        "created" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text], values => $"VelaHttpResults.Created({values[0]}, {values[1]})"),
+        "with_header" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.HttpResponse, VelaType.Text, VelaType.Text], values => $"VelaHttpResults.WithHeader({values[0]}, {values[1]}, {values[2]})"),
         "contract" => EmitHttpContract(call, operation, arguments),
+        "describe_query" => EmitHttpQuery(call, operation, arguments),
         "describe_query_int" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int, VelaType.Int, VelaType.Int], values => $"{values[0]}.DescribeQueryInt({string.Join(", ", values.Skip(1))})"),
         "param" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.Param({values[1]})"),
         "query" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.Query({values[1]})"),
         "header" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.Header({values[1]})"),
         "param_int" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Int]), [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.ParamInt({values[1]})"),
         "query_int" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Int]), [VelaType.HttpRequest, VelaType.Text], values => $"{values[0]}.QueryInt({values[1]})"),
-        "create_server" => EmitCoreFunction(call, operation, arguments, VelaType.HttpServer, [VelaType.Text, VelaType.Int], values => $"VelaHttp.CreateServer({values[0]}, {values[1]})"),
+        "create_server" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpServer, [VelaType.Text, VelaType.Int], values => $"VelaHttp.CreateServer({values[0]}, {values[1]})"),
         "get" => EmitHttpRouteCallback(call, arguments, "get", CreateFunctionType([], VelaType.Text), "Get"),
         "post" => EmitHttpRouteCallback(call, arguments, "post", CreateFunctionType([VelaType.Text], VelaType.Text), "Post"),
         "put" => EmitHttpRouteCallback(call, arguments, "put", CreateFunctionType([VelaType.Text], VelaType.Text), "Put"),
@@ -461,15 +464,15 @@ internal sealed partial class CSharpEmitter
         "run" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.HttpServer], values => $"VelaHttp.Run({values[0]})"),
         "stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer], values => $"VelaHttp.Stop({values[0]})"),
         "set_max_body" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Int], values => $"VelaHttp.SetMaxBody({values[0]}, {values[1]})"),
-        "client_get" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text], values => $"VelaHttp.ClientGet({values[0]}, {values[1]}, {values[2]})"),
-        "client_post" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaHttp.ClientPost({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
-        "request_get" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Get({values[0]}, {values[1]})"),
-        "request_post" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Post({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
-        "request_send" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int, VelaType.Int], values => $"VelaHttpClient.Send({values[0]}, {values[1]}, {values[2]}, {values[3]}, {values[4]}, {values[5]})"),
-        "request_get_detailed" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Send(\"GET\", {values[0]}, null, {values[1]}, {values[2]}, 10)"),
-        "request_post_detailed" => EmitCoreFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Send(\"POST\", {values[0]}, {values[1]}, {values[2]}, {values[3]}, 10)"),
-        "request_stream" => EmitCoreFunction(call, operation, arguments, VelaType.HttpStream, [VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.OpenStream({values[0]}, {values[1]}, {values[2]}, 10)"),
-        "stream_read" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpStream, VelaType.Int], values => $"{values[0]}.ReadText({values[1]})"),
+        "client_get" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text], values => $"VelaHttp.ClientGet({values[0]}, {values[1]}, {values[2]})"),
+        "client_post" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaHttp.ClientPost({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
+        "request_get" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Get({values[0]}, {values[1]})"),
+        "request_post" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Post({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
+        "request_send" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int, VelaType.Int], values => $"VelaHttpClient.Send({values[0]}, {values[1]}, {values[2]}, {values[3]}, {values[4]}, {values[5]})"),
+        "request_get_detailed" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Send(\"GET\", {values[0]}, null, {values[1]}, {values[2]}, 10)"),
+        "request_post_detailed" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [VelaType.Text, VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.Send(\"POST\", {values[0]}, {values[1]}, {values[2]}, {values[3]}, 10)"),
+        "request_stream" => EmitLocatedFunction(call, operation, arguments, VelaType.HttpStream, [VelaType.Text, VelaType.Text, VelaType.Int], values => $"VelaHttpClient.OpenStream({values[0]}, {values[1]}, {values[2]}, 10)"),
+        "stream_read" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.HttpStream, VelaType.Int], values => $"{values[0]}.ReadText({values[1]})"),
         "stream_close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpStream], values => $"{values[0]}.Dispose()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.http")
     };
@@ -504,7 +507,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3002", call.Span, $"Core function 'http.{operationName}' expects {expectedHandler}, but received '{handler.Type}'.");
         }
 
-        return new ExpressionResult(VelaType.Unit, $"VelaHttp.{runtimeMethod}({server.Code}, {path.Code}, {handler.Code})");
+        return new ExpressionResult(VelaType.Unit, $"VelaHttp.{runtimeMethod}({server.Code}.At({SourceLocationCode(call)}), {path.Code}, {handler.Code})");
     }
 
     private ExpressionResult EmitGraphqlFieldCallback(
@@ -537,7 +540,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3002", call.Span, $"Core function 'graphql.{operationName}' expects {expectedHandler}, but received '{handler.Type}'.");
         }
 
-        return new ExpressionResult(VelaType.Unit, $"VelaGraphql.{runtimeMethod}({schema.Code}, {name.Code}, {handler.Code})");
+        return new ExpressionResult(VelaType.Unit, $"VelaGraphql.{runtimeMethod}({schema.Code}.At({SourceLocationCode(call)}), {name.Code}, {handler.Code})");
     }
 
     private ExpressionResult EmitGrpcMapCallback(CallExpressionSyntax call, ExpressionResult[] arguments)
@@ -566,7 +569,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3002", call.Span, $"Core function 'grpc.map' expects {expectedHandler}, but received '{handler.Type}'.");
         }
 
-        return new ExpressionResult(VelaType.Unit, $"VelaGrpc.Map({server.Code}, {method.Code}, {handler.Code})");
+        return new ExpressionResult(VelaType.Unit, $"VelaGrpc.Map({server.Code}.At({SourceLocationCode(call)}), {method.Code}, {handler.Code})");
     }
 
     private ExpressionResult EmitGuiCallback(
@@ -637,7 +640,7 @@ internal sealed partial class CSharpEmitter
         "get_or" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaEnvironment.GetOr({values[0]}, {values[1]})"),
         "argument_count" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [], _ => "VelaEnvironment.ArgumentCount()"),
         "argument" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.Int], values => $"VelaEnvironment.Argument({values[0]})"),
-        "current_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => "VelaEnvironment.CurrentDirectory()"),
+        "current_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaEnvironment.CurrentDirectory({SourceLocationCode(call)})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.env")
     };
 
@@ -652,9 +655,9 @@ internal sealed partial class CSharpEmitter
         "mutex_try_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Mutex], values => $"{values[0]}.TryLock()"),
         "mutex_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Mutex], values => $"{values[0]}.Unlock({SourceLocationCode(call)})"),
         "rwlock_create" => EmitCoreFunction(call, operation, arguments, VelaType.RwLock, [], _ => "VelaRwLock.Create()"),
-        "rwlock_read_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadLock()"),
+        "rwlock_read_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadLock({SourceLocationCode(call)})"),
         "rwlock_read_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.ReadUnlock({SourceLocationCode(call)})"),
-        "rwlock_write_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteLock()"),
+        "rwlock_write_lock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteLock({SourceLocationCode(call)})"),
         "rwlock_write_unlock" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.RwLock], values => $"{values[0]}.WriteUnlock({SourceLocationCode(call)})"),
         "task_group_create" => EmitCoreFunction(call, operation, arguments, VelaType.TaskGroup, [VelaType.Cancellation], values => $"VelaTaskGroup.Create({values[0]})"),
         "task_group_cancellation" => EmitCoreFunction(call, operation, arguments, VelaType.Cancellation, [VelaType.TaskGroup], values => $"{values[0]}.Cancellation"),
@@ -662,6 +665,19 @@ internal sealed partial class CSharpEmitter
         "task_group_join_async" => EmitCoreFunction(call, operation, arguments, new VelaType("Future", [VelaType.Unit]), [VelaType.TaskGroup, VelaType.Cancellation], values => $"{values[0]}.JoinAsync({values[1]}, {SourceLocationCode(call)})"),
         _ => ReportUnknownCoreOperation(operation, "vela.concurrent")
     };
+
+    /// <summary>Adds the Vela source location as the last argument of the emitted call, which a failure then names.</summary>
+    private ExpressionResult WithSourceLocation(ExpressionResult operation, SyntaxNode call)
+    {
+        // A call with a reported error has no code to complete.
+        if (!operation.Code.EndsWith(')'))
+        {
+            return operation;
+        }
+
+        var separator = operation.Code.EndsWith("()", StringComparison.Ordinal) ? string.Empty : ", ";
+        return operation with { Code = $"{operation.Code[..^1]}{separator}{SourceLocationCode(call)})" };
+    }
 
     private ExpressionResult EmitCoreFunction(
         CallExpressionSyntax call,
@@ -689,8 +705,20 @@ internal sealed partial class CSharpEmitter
             values[index] = CoerceCode(parameterTypes[index], argument, call);
         }
 
+        if (parameterTypes is [{ Name: "HttpServer" or "GrpcServer" or "GraphqlSchema" }, ..])
+        {
+            // A server and a schema remember where the program configures them, so that a mistake names this line.
+            values[0] = $"{values[0]}.At({SourceLocationCode(call)})";
+        }
+
         return new ExpressionResult(returnType, emit(values));
     }
+
+    /// <summary>Emits a core function whose last parameter is the Vela source location, which a failure then names.</summary>
+    private ExpressionResult EmitLocatedFunction(
+        CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments, VelaType returnType,
+        IReadOnlyList<VelaType> parameterTypes, Func<string[], string> emit) =>
+        WithSourceLocation(EmitCoreFunction(call, operation, arguments, returnType, parameterTypes, emit), call);
 
     private string[] BindNamedCoreArguments(
         CallExpressionSyntax call,

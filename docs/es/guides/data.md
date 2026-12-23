@@ -29,6 +29,30 @@ fn main() -> Void {
 `execute_params` y `query_params` enlazan cada valor de `List<Text>` con un marcador `$1…$n` a través del controlador. Reserva `execute` y `query` para SQL fijo y migraciones. En el ejemplo de [notas con SQLite](/es/examples/sqlite-notes) una cadena que parece SQL se conserva como dato.
 :::
 
+### Una conexión por petición {#pooling}
+
+`db.close` cierra el archivo, de modo que otro programa puede moverlo o borrarlo. Volver a abrirlo cuesta unos 0,4 ms. Un programa que abre la base de datos en cada petición puede añadir `Pooling=True` a la cadena de conexión, por ejemplo `db.open("Data Source=app.db;Pooling=True")`. En ese caso el archivo queda abierto después de `db.close`, hasta que termina el programa.
+
+## Fallos {#failures}
+
+Todo error de SQLite, PostgreSQL y DuckDB lanza `VelaDatabaseException`. Su `kind` es igual en los tres motores y `code` es el código del motor.
+
+```vela
+try {
+    db.execute_params(database, "insert into items(name) values ($1);", [name]);
+}
+catch VelaDatabaseException error {
+    if error.kind == "unique" {
+        print("This name already exists.");
+    }
+    else {
+        print($"{error.kind} {error.code}: {error.message}");
+    }
+}
+```
+
+Consulta la [tabla de clases](./failures#database).
+
 ## PostgreSQL
 
 Usa una base de pruebas y define la variable de entorno `VELA_TEST_POSTGRES` con la cadena de conexión. La migración aplica los archivos de `migrations/` a esa base.

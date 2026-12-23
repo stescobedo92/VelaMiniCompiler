@@ -548,7 +548,7 @@ internal sealed partial class CSharpEmitter
         }
 
         ValidateCapacityConstructorArguments(call, sourceName, arguments, capacityRequired);
-        var capacity = arguments.Length == 0 ? string.Empty : arguments[0].Code;
+        var capacity = arguments.Length == 0 ? string.Empty : CapacityCode(call, arguments[0], canonicalName is "RingBuffer" or "LruCache" ? 1 : 0);
         var genericSuffix = $"<{string.Join(", ", typeArguments.Select(CSharpType))}>";
         return new ExpressionResult(new VelaType(canonicalName, typeArguments), $"new {runtimeName}{genericSuffix}({capacity})");
     }
@@ -557,9 +557,15 @@ internal sealed partial class CSharpEmitter
     {
         _ = ValidateCollectionTypeArguments(call, "BitSet", explicitTypes, 0);
         ValidateCapacityConstructorArguments(call, "BitSet", arguments, capacityRequired: true);
-        var capacity = arguments.Length == 0 ? "0L" : arguments[0].Code;
-        return new ExpressionResult(new VelaType("BitSet"), $"new BitSet(checked((int){capacity}))");
+        var capacity = arguments.Length == 0 ? "0" : CapacityCode(call, arguments[0], 0);
+        return new ExpressionResult(new VelaType("BitSet"), $"new BitSet({capacity})");
     }
+
+    /// <summary>Checks a capacity that is only known when the program runs.</summary>
+    private string CapacityCode(CallExpressionSyntax call, ExpressionResult capacity, int minimum) =>
+        TryGetIntegerConstant(call.Arguments[0].Expression, out var value) && value is >= 0 and <= int.MaxValue
+            ? value.ToString(CultureInfo.InvariantCulture)
+            : $"Contract.Capacity({capacity.Code}, {minimum.ToString(CultureInfo.InvariantCulture)}, {SourceLocationCode(call)})";
 
     private VelaType[] ValidateCollectionTypeArguments(CallExpressionSyntax call, string name, VelaType[] explicitTypes, int expectedCount)
     {

@@ -84,6 +84,10 @@ published outputs are all unchanged the .NET SDK is not invoked at all.
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
+A program that ends with a [failure that nobody caught](../guides/failures#uncaught) writes one
+line to standard error, and `run` returns 1. Set `VELA_BACKTRACE` to `1` to add the
+stack trace of .NET.
+
 Vela supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
 pass `--mode native-aot`. Explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
@@ -148,7 +152,7 @@ test suma_negativos ... FAILED (0.06 ms)
 
 failures:
   suma_negativos (suma.vela:15:4)
-    assertion failed: suma(-2, -3) == -4 (at suma.vela:16:5)
+    assertion failed: suma(-2, -3) == -4 (suma.vela:16:5)
 
 test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 ```

@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Vela.Http.Graphql;
+using Vela.Runtime;
 
 namespace Vela.Http;
 
@@ -19,6 +20,20 @@ public sealed class VelaGraphqlSchema
 
     // Built on first use, and again after a change.
     private volatile GraphqlModel? _model;
+
+    // Where the program made its last call, which a mistake in the schema names.
+    private string? _location;
+
+    /// <summary>
+    /// Remembers where the program configures the schema. The generated code calls it before each operation, so a mistake
+    /// names its line.
+    /// </summary>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>.</param>
+    public VelaGraphqlSchema At(string sourceLocation)
+    {
+        _location = sourceLocation;
+        return this;
+    }
 
     /// <summary>Adds a query that receives its arguments as a JSON object and returns JSON text.</summary>
     public void Query(string name, Func<string, string> handler) => AddJson(_queries, name, true, handler);
@@ -68,10 +83,11 @@ public sealed class VelaGraphqlSchema
     /// <summary>Changes how deep a query can be, how many fields it can select, and how many list items it can return.</summary>
     public void Limit(int depth, int fields, int items)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(depth);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(fields);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(fields, 1_000_000);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(items);
+        if (depth <= 0 || fields is <= 0 or > 1_000_000 || items <= 0)
+        {
+            throw new VelaNetworkException("The limits of a schema are positive, and it accepts up to 1000000 fields.", _location);
+        }
+
         Change(() => _limits = new GraphqlLimits(depth, fields, items));
     }
 
@@ -82,7 +98,18 @@ public sealed class VelaGraphqlSchema
     public void OnError(Action<string, string> handler) => _onError = handler;
 
     /// <summary>Returns the schema in the schema definition language.</summary>
-    public string Sdl() => GraphqlSdl.Write(Model);
+    public string Sdl()
+    {
+        var location = _location;
+        try
+        {
+            return GraphqlSdl.Write(Model);
+        }
+        catch (VelaNetworkException error) when (VelaNetworkFailure.Translate(error, location) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
     /// <summary>Runs a query or mutation without a server and returns the JSON response.</summary>
     public string Execute(string document) => Execute(document, "");
@@ -121,7 +148,15 @@ public sealed class VelaGraphqlSchema
 
             lock (_lock)
             {
-                return _model ??= new GraphqlModel([.. _queries], [.. _mutations], [.. _subscriptions], _fields, _limits, _hasIntrospection);
+                try
+                {
+                    return _model ??= new GraphqlModel([.. _queries], [.. _mutations], [.. _subscriptions], _fields, _limits, _hasIntrospection);
+                }
+                catch (InvalidOperationException error)
+                {
+                    // The operation that needs the schema adds its own line. The last change is often not the mistake.
+                    throw new VelaNetworkException(error.Message, null, error);
+                }
             }
         }
     }
@@ -331,7 +366,7 @@ public sealed class VelaGraphqlSchema
 
     private void AddJson(List<GraphqlField<GraphqlRoot>> fields, string name, bool hasArguments, Func<string, string> handler)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        VelaNetworkFailure.RequireText(name, "name of the field", _location);
         ArgumentNullException.ThrowIfNull(handler);
         Change(() =>
         {
