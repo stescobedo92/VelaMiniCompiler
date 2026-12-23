@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Vela.Runtime;
 
@@ -27,12 +28,38 @@ public sealed class VelaHttpRequest
     {
         Subject = request.HttpContext.User.Identity?.Name ?? "";
         Method = request.Method;
-        Path = request.Path.Value ?? "/";
+        var path = request.Path.Value ?? "/";
+        Path = request.HttpContext.GetEndpoint() is RouteEndpoint { RoutePattern.RawText: { } route } ? SpellAs(route, path) : path;
         Body = body;
         _route = request.RouteValues.ToDictionary(static p => p.Key,
             static p => Convert.ToString(p.Value, CultureInfo.InvariantCulture) ?? "", StringComparer.OrdinalIgnoreCase);
         _query = request.Query.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
         _headers = request.Headers.ToDictionary(static p => p.Key, static p => p.Value.ToString(), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Writes a path as the program wrote its route. ASP.NET Core ignores case and a final slash, so a filter that compares
+    /// the received text would miss <c>/ADMIN/</c>, and the route would still answer.
+    /// </summary>
+    private static string SpellAs(string route, string path)
+    {
+        if (!route.Contains('{', StringComparison.Ordinal))
+        {
+            return route;
+        }
+
+        var template = route.AsSpan(1);
+        var received = path.AsSpan(1);
+        var result = new StringBuilder(path.Length);
+        foreach (var range in template.Split('/'))
+        {
+            var end = received.IndexOf('/');
+            var segment = end < 0 ? received : received[..end];
+            received = end < 0 ? default : received[(end + 1)..];
+            result.Append('/').Append(template[range] is ['{', ..] ? segment : template[range]);
+        }
+
+        return result.ToString();
     }
 
     /// <summary>Verified subject of the bearer token, empty for anonymous requests.</summary>

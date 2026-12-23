@@ -19,6 +19,8 @@ En Linux y macOS la caché de compilación pasa de `/tmp/vela` a `~/.vela/build`
 
 [gRPC](../guides/grpc) usa ahora mensajes tipados a partir de registros y enumeraciones, con flujos en ambas direcciones, un cliente, autenticación, TLS y comprobación de estado. Vela imprime el contrato `.proto` para otros lenguajes. Una excepción en una función de `grpc.map` llega al cliente sin su mensaje.
 
+En REST, `request.path` tiene ahora la escritura de la ruta registrada. Hasta ahora, un [filtro](../examples/http-pipeline) que la comparaba con `/admin` no detectaba `/ADMIN` ni `/admin/`, y la ruta respondía. Actualiza los servidores que protegen rutas de esta forma.
+
 El nombre de una función es un valor con tipo. Las funciones pueden devolver tuplas, y un parámetro de clase puede tener un nombre reservado por C#.
 
 ### Registro de paquetes {#package-registry}

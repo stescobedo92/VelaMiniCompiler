@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Vela.Http;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Http.Runtime.Tests;
@@ -44,6 +45,29 @@ public sealed class RequestRouteTests
         using var body = new StringContent(new string('x', 257));
         using var oversized = await client.PostAsync("/fail", body);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/admin/users", "/admin/users")]
+    [InlineData("/ADMIN/Users", "/admin/users")]
+    [InlineData("/admin/users/", "/admin/users")]
+    [InlineData("/%61dmin/users", "/admin/users")]
+    [InlineData("/admin/users/Ada%20L", "/admin/users/Ada L")]
+    [InlineData("/Admin/USERS/A%2Fb/", "/admin/users/A%2Fb")]
+    public async Task AFilterSeesThePathAsTheProgramWroteIt(string sent, string expected)
+    {
+        var seen = "";
+        await using var server = HttpServer.Create("127.0.0.1", 0);
+        server.Middleware(request =>
+        {
+            seen = request.Path;
+            return request.Path.StartsWith("/admin/", StringComparison.Ordinal) ? Option.Some(VelaHttpResults.Response(403, "{}")) : default;
+        });
+        server.Route("GET", "/admin/users", static _ => VelaHttpResults.Response(200, "{}"));
+        server.Route("GET", "/admin/users/{name}", static _ => VelaHttpResults.Response(200, "{}"));
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Start()}") };
+        using var response = await client.GetAsync(sent);
+        Assert.Equal((HttpStatusCode.Forbidden, expected), (response.StatusCode, seen));
     }
 
     [Fact]

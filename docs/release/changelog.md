@@ -17,6 +17,8 @@ On Linux and macOS the build cache moved from `/tmp/vela` to `~/.vela/build`, wh
 
 [gRPC](../guides/grpc) now uses typed messages from records and enums, with streams in both directions, a client, authentication, TLS and a health check. Vela prints the `.proto` contract for other languages. An exception in a `grpc.map` handler reaches the client without its message.
 
+In REST, `request.path` now has the spelling of the registered route. Until now a [filter](../examples/http-pipeline) that compared it with `/admin` missed `/ADMIN` and `/admin/`, and the route answered. Update servers that protect routes this way.
+
 The name of a function is a typed value. Functions can return tuples, and a class parameter can have a name that C# reserves.
 
 ### Package registry {#package-registry}
