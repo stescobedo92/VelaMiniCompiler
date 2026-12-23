@@ -93,5 +93,5 @@ vela run app.vela
 
 - A failed test shows its message, and the other tests continue. See [Testing](./testing).
 - With a debugger attached, the program stops where the failure happens.
-- A shared library never ends the process that loaded it. The exported function returns a status. See [Native interop](./native-interop#failures).
+- A function of a shared library returns a status when its result is text, a list, an option, a `Decimal` or `Void`. Any other function ends the process, so catch the failure inside it. See [Native interop](./native-interop#failures).
 - A handler of HTTP that fails answers 500, and the server continues.

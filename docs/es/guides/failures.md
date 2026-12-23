@@ -93,5 +93,5 @@ vela run app.vela
 
 - Una prueba que falla muestra su mensaje y las demás continúan. Consulta [Pruebas](./testing).
 - Con un depurador conectado, el programa se detiene donde ocurre el fallo.
-- Una biblioteca compartida nunca termina el proceso que la cargó. La función exportada devuelve un estado. Consulta [Interoperabilidad nativa](./native-interop#failures).
+- Una función de una biblioteca compartida devuelve un estado cuando su resultado es texto, una lista, una opción, un `Decimal` o `Void`. Cualquier otra función termina el proceso, así que captura el fallo dentro de ella. Consulta [Interoperabilidad nativa](./native-interop#failures).
 - Un manejador de HTTP que falla responde 500 y el servidor continúa.
