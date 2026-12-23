@@ -162,7 +162,7 @@ internal static class RegistryEndpoints
             accounts.ApiKeys((await guard.RequireSessionAsync(context)).UserId));
         account.MapPost("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts, ApiKeyRequest request) =>
         {
-            var key = await accounts.CreateApiKeyAsync((await guard.RequireSessionAsync(context)).UserId, request, context.RequestAborted);
+            var key = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
             return Results.Json(key, RegistryJsonContext.Default.CreatedApiKey, statusCode: StatusCodes.Status201Created);
         });
         account.MapDelete("/api-keys/{id}", static async (HttpContext context, RequestGuard guard, AccountService accounts, string id) =>

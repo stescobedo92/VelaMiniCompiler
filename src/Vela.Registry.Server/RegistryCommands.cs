@@ -14,7 +14,8 @@ internal static class RegistryCommands
                                                            sign the next root with the offline key before the current one expires
         vela-registry create-admin HANDLE EMAIL            create an administrator; the password is read from stdin
         vela-registry reset-password HANDLE [--disable-two-factor]
-                                                           set a password read from stdin and end the account's sessions
+                                                           set a password read from stdin, end the account's sessions and
+                                                           delete its API keys
         vela-registry import DIR [--owner HANDLE]          publish every .vpkg and .vlpkg file below DIR
         vela-registry export-static --packages DIR --out DIR --public-url URL [--keys DIR] [--expires-days 90]
                                                            write a read-only registry as static files from a directory of .vpkg files
@@ -54,7 +55,7 @@ internal static class RegistryCommands
                     {
                         await services.GetRequiredService<AccountService>()
                             .ResetPasswordAsync(rest[0], await ReadPasswordAsync(input, output).ConfigureAwait(false), rest.Length == 2, CancellationToken.None).ConfigureAwait(false);
-                        await output.WriteLineAsync($"Password of '{rest[0].ToLowerInvariant()}' changed; every session was closed.").ConfigureAwait(false);
+                        await output.WriteLineAsync($"Password of '{rest[0].ToLowerInvariant()}' changed; every session was closed and every API key was deleted.").ConfigureAwait(false);
                     }).ConfigureAwait(false);
                 case "import" when rest.Length is 1 or 3:
                     return await WithServicesAsync(services => ImportAsync(services, rest[0], rest.Length == 3 ? Option(rest, "--owner") : null, output)).ConfigureAwait(false);

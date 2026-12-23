@@ -129,7 +129,10 @@ internal static class RegistrySchema
         """
         DELETE FROM invitations WHERE NOT EXISTS (
             SELECT 1 FROM owners o WHERE o.package_id = invitations.package_id AND o.user_id = invitations.invited_by);
-        """
+        """,
+
+        // When the session last proved that it knows the password.
+        "ALTER TABLE sessions ADD COLUMN confirmed_at INTEGER NOT NULL DEFAULT 0;"
     ];
 
     public static void Migrate(RegistrySession session)

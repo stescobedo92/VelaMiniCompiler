@@ -15,6 +15,9 @@ internal sealed class AccountService(
     private const int MaxApiKeys = 50;
     private const int RecoveryCodeCount = 10;
 
+    /// <summary>How long a session may create API keys after its password was typed.</summary>
+    private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
+
     private static readonly string[] ReservedHandles = ["admin", "administrator", "api", "registry", "root", "security", "support", "system", "vela"];
     private static readonly object HasherUser = new();
 
@@ -118,7 +121,7 @@ internal sealed class AccountService(
             cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Changes the password and ends every other session of the account.</summary>
+    /// <summary>Changes the password, ends every other session of the account and, unless refused, deletes its API keys.</summary>
     public async Task ChangePasswordAsync(Caller caller, PasswordRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
@@ -130,10 +133,17 @@ internal sealed class AccountService(
         {
             session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
             session.Execute("DELETE FROM sessions WHERE user_id = $id AND hash <> $current", ("$id", account.Id), ("$current", caller.Session));
+            if (request.RevokeApiKeys is not false)
+            {
+                session.Execute("DELETE FROM api_keys WHERE user_id = $id", ("$id", account.Id));
+            }
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Sets a password without the current one; for the administration command.</summary>
+    /// <summary>
+    /// Sets a password without the current one; for the administration command. It is what ends a break-in, so nothing that
+    /// was signed in or could publish before is left.
+    /// </summary>
     public async Task ResetPasswordAsync(string handle, string? password, bool disableTwoFactor, CancellationToken cancellationToken)
     {
         var account = Find("handle = $value", handle.Trim().ToLowerInvariant())
@@ -144,6 +154,7 @@ internal sealed class AccountService(
         {
             session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
             session.Execute("DELETE FROM sessions WHERE user_id = $id", ("$id", account.Id));
+            session.Execute("DELETE FROM api_keys WHERE user_id = $id", ("$id", account.Id));
             if (disableTwoFactor)
             {
                 RemoveTwoFactor(session, account.Id);
@@ -216,8 +227,10 @@ internal sealed class AccountService(
         static row => new ApiKeyResponse(row.GetString(0), row.GetString(1), row.Items(2), row.GetString(3), row.Time(4), row.Time(5), row.OptionalTime(6)),
         ("$id", userId)));
 
-    public async Task<CreatedApiKey> CreateApiKeyAsync(long userId, ApiKeyRequest request, CancellationToken cancellationToken)
+    /// <summary>Creates a key. It outlives the session, so a session left open or stolen needs the password for it.</summary>
+    public async Task<CreatedApiKey> CreateApiKeyAsync(Caller caller, ApiKeyRequest request, CancellationToken cancellationToken)
     {
+        var userId = caller.UserId;
         var name = Trim(request.Name, 100, "name") ?? throw RegistryProblem.Invalid("Give the key a name.", "name");
         var scopes = ApiKeyGrant.AllScopes.Where(scope => request.Scopes?.Contains(scope, StringComparer.Ordinal) == true).ToArray();
         if (scopes.Length == 0 || request.Scopes!.Any(static scope => !ApiKeyGrant.AllScopes.Contains(scope, StringComparer.Ordinal)))
@@ -236,6 +249,7 @@ internal sealed class AccountService(
             throw RegistryProblem.Invalid("A key is valid for 1 to 365 days.", "expiresInDays");
         }
 
+        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
         var secret = Secrets.ApiKeyPrefix + Secrets.CreateToken();
         var now = clock.GetUtcNow();
         var created = new CreatedApiKey(
@@ -305,6 +319,28 @@ internal sealed class AccountService(
                 $"Use a password of {MinPasswordLength} to {MaxPasswordLength} characters that is not your handle or email and is not one repeated character.",
                 field, "weak_password");
         }
+    }
+
+    /// <summary>Requires the password, unless this session proved it a moment ago.</summary>
+    private async Task ConfirmAsync(Caller caller, string? password, CancellationToken cancellationToken)
+    {
+        if (clock.GetUtcNow() - caller.ConfirmedAt < RecentSignIn)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new RegistryProblem(
+                StatusCodes.Status403Forbidden, "password_required",
+                $"Enter your password again: more than {RecentSignIn.TotalMinutes:0} minutes passed since you signed in.", "password");
+        }
+
+        await VerifyPasswordAsync(Find("id = $value", caller.UserId), password, ThrottleKey(caller.UserId), "invalid_credentials", "password", cancellationToken)
+            .ConfigureAwait(false);
+        await database.WriteAsync(
+            session => session.Execute("UPDATE sessions SET confirmed_at = $now WHERE hash = $hash", ("$now", clock.GetUtcNow()), ("$hash", caller.Session)),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static string ThrottleKey(long userId) => userId.ToString(System.Globalization.CultureInfo.InvariantCulture);

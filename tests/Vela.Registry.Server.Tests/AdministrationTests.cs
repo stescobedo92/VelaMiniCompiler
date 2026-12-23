@@ -95,13 +95,18 @@ public sealed class AdministrationTests
     }
 
     [Fact]
-    public async Task ResetPasswordEndsSessionsAndCanRemoveTwoFactor()
+    public async Task ResetPasswordEndsSessionsAndKeysAndCanRemoveTwoFactor()
     {
         await using var registry = await RegistryFixture.CreateAsync();
         using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var (stolen, other) = (await ana.CreateKeyAsync(), await bea.CreateKeyAsync());
         await registry.Services.GetRequiredService<AccountService>().ResetPasswordAsync("ANA", "brand-new-password", disableTwoFactor: true, CancellationToken.None);
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await ana.GetAsync("api/v1/auth/me"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await registry.PushAsync(TestArchive.Create(), stolen));
+        await registry.PublishAsync(other, "acme.demo");
         await Browser.SucceedAsync(ana.PostAsync("api/v1/auth/login", new { login = "ana", password = "brand-new-password" }));
+        Assert.Empty((await ana.GetJsonAsync("api/v1/account/api-keys")).EnumerateArray());
     }
 
     [Theory]

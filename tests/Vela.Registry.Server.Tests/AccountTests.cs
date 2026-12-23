@@ -253,6 +253,46 @@ public sealed class AccountTests
             await phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ChangingThePasswordDeletesApiKeysUnlessRefused(bool? revokeApiKeys, bool keyWorks)
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        var key = await ana.CreateKeyAsync();
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_credentials",
+            await ana.PutAsync("api/v1/account/password", new { currentPassword = "wrong-password", newPassword = "another-good-one", revokeApiKeys }));
+        Assert.Single((await ana.GetJsonAsync("api/v1/account/api-keys")).EnumerateArray());
+        await Browser.SucceedAsync(
+            ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "another-good-one", revokeApiKeys }));
+        using var push = await registry.PushAsync(TestArchive.Create(), key);
+        Assert.Equal(keyWorks ? HttpStatusCode.Created : HttpStatusCode.Unauthorized, push.StatusCode);
+    }
+
+    [Fact]
+    public async Task AnOldSessionNeedsThePasswordToCreateAnApiKey()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        await ana.CreateKeyAsync();
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "password_required", await CreateAsync(null));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_credentials", await CreateAsync("wrong-password"));
+        Assert.Single((await ana.GetJsonAsync("api/v1/account/api-keys")).EnumerateArray());
+
+        // The password confirms the session, so the next key does not ask again.
+        await Browser.SucceedAsync(CreateAsync(RegistryFixture.Password));
+        await Browser.SucceedAsync(CreateAsync(null));
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "password_required", await CreateAsync(null));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await CreateAsync(null, name: ""));
+
+        Task<HttpResponseMessage> CreateAsync(string? password, string name = "ci") =>
+            ana.PostAsync("api/v1/account/api-keys", new { name, scopes = ApiKeyGrant.AllScopes, pattern = "*", expiresInDays = 1, password });
+    }
+
     [Fact]
     public async Task TwoFactorSignInAcceptsEachCodeOnce()
     {
