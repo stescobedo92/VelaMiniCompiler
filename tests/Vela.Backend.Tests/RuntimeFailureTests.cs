@@ -228,6 +228,26 @@ public sealed class RuntimeFailureTests
     }
 
     [Fact]
+    public void APackageMethodIsCalledInsideAHandlerAndKeepsItsLiterals()
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            include vela.core.nuget as nuget;
+            fn main() -> Void {
+                let text = "a";
+                print(nuget.call<Text>("Hashes", "Hashes.Api.Hash", text, 4, -1));
+                print(nuget.call<Text>("Hashes", "Hashes.Api.Hash", text, 4, -1));
+                print(nuget.call<Text>("Hashes", "Hashes.Api.Hash", text, 5, -1));
+            }
+            """, "failure.vela"), new VelaCompileOptions { NuGet = [new VelaNuGetReference("Hashes", "1.0.0")] });
+
+        Assert.False(compilation.HasErrors, string.Join('\n', compilation.Diagnostics.Select(static item => item.Message)));
+        Assert.Contains("Call0(string value0, string sourceLocation) { try { return VelaData.ManagedResult<string>(VelaPackage0::@Hashes.@Api.@Hash(value0, 4, ", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("__VelaManagedCalls.Call0(text, \"failure.vela:5:11\")", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("__VelaManagedCalls.Call1(text, \"failure.vela:6:11\")", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.DoesNotContain("Call2", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AQueryParameterIsAScalar()
     {
         var compilation = VelaCompiler.Compile(new SourceText("""

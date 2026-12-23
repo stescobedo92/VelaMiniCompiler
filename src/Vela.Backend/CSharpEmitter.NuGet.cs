@@ -1,3 +1,4 @@
+using System.Globalization;
 using Vela.Core.Syntax;
 
 namespace Vela.Backend;
@@ -17,6 +18,9 @@ public sealed record VelaNuGetReference
 
 internal sealed partial class CSharpEmitter
 {
+    // One method for each package method and list of types. It turns the exceptions of the package into Vela failures.
+    private readonly Dictionary<string, string> _managedCalls = new(StringComparer.Ordinal);
+
     private ExpressionResult EmitNuGetCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, Scope scope)
     {
         if (member.Member.Text != "call" || call.TypeArguments.Count != 1 || call.Arguments.Count < 2 ||
@@ -55,9 +59,45 @@ internal sealed partial class CSharpEmitter
         }
 
         var name = string.Join(".", parts.Select(p => "@" + p));
-        var invoke = $"VelaPackage{index}::{name}({string.Join(", ", args.Select(a => a.Code))})";
-        return new(type, $"VelaData.ManagedResult<{CSharpType(type)}>({invoke})");
+        // C# converts a literal to a smaller type, such as byte, and never a parameter. A literal therefore stays in the call.
+        var parameters = args.Select((a, i) => IsLiteral(a.Code) ? null : $"{CSharpType(a.Type)} value{i.ToString(CultureInfo.InvariantCulture)}").ToArray();
+        var values = args.Select((a, i) => parameters[i] is null ? a.Code : $"value{i.ToString(CultureInfo.InvariantCulture)}");
+        var signature = string.Join(", ", parameters.OfType<string>().Append("string sourceLocation"));
+        var body = $"({signature}) {{ try {{ return VelaData.ManagedResult<{CSharpType(type)}>(VelaPackage{index}::{name}({string.Join(", ", values)}), sourceLocation); }} " +
+            $"catch (Exception error) when (VelaData.ManagedFailure({QuoteString(method)}, error, sourceLocation) is {{ }} failure) {{ throw failure; }} }}";
+        var key = CSharpType(type) + body;
+        if (!_managedCalls.TryGetValue(key, out var wrapper))
+        {
+            wrapper = $"Call{_managedCalls.Count.ToString(CultureInfo.InvariantCulture)}";
+            _managedCalls.Add(key, wrapper);
+        }
+
+        _sharedUses++;
+        var passed = args.Where((_, i) => parameters[i] is not null).Select(a => a.Code).Append(SourceLocationCode(call));
+        return new(type, $"__VelaManagedCalls.{wrapper}({string.Join(", ", passed)})");
+
+        static bool IsLiteral(string code) => code.TrimStart('(', '-') is { Length: > 0 } digits && char.IsAsciiDigit(digits[0]) && digits.TrimEnd(')').All(char.IsAsciiLetterOrDigit);
 
         static bool Scalar(VelaType t) => t.IsNumeric || t.Name is "Text" or "Bool" or "Uuid" or "Date";
+    }
+
+    private void EmitManagedCalls()
+    {
+        if (_managedCalls.Count == 0)
+        {
+            return;
+        }
+
+        _writer.WriteLine("internal static class __VelaManagedCalls");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        foreach (var (code, name) in _managedCalls)
+        {
+            var start = code.IndexOf('(', StringComparison.Ordinal);
+            _writer.WriteLine($"internal static {code[..start]} {name}{code[start..]}");
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
     }
 }

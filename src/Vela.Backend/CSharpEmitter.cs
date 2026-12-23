@@ -305,6 +305,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonContext();
+        EmitManagedCalls();
         EmitGraphqlTypes();
         EmitGrpcTypes();
         // Resolve actual call targets before propagating loan requirements across functions and modules.

@@ -178,6 +178,29 @@ public sealed partial class CoreFailureTests : IDisposable
     }
 
     [Fact]
+    public void AStatusCrossesTheBoundaryOfALibrary()
+    {
+        Assert.Equal((int)VelaAbiStatus.Cancelled, VelaAbiFailure.StatusOf(new VelaCancellationException()));
+        Assert.Equal((int)VelaAbiStatus.TimedOut, VelaAbiFailure.StatusOf(new VelaNetworkException("late", null, new TimeoutException())));
+        Assert.Equal((int)VelaAbiStatus.TimedOut, VelaAbiFailure.StatusOf(new VelaNetworkException("late", null, new TaskCanceledException())));
+        Assert.Equal((int)VelaAbiStatus.InvalidArgument, VelaAbiFailure.StatusOf(new ArgumentException("no")));
+        Assert.Equal((int)VelaAbiStatus.InvalidUtf8, VelaAbiFailure.StatusOf(new DecoderFallbackException()));
+        Assert.Equal((int)VelaAbiStatus.InternalError, VelaAbiFailure.StatusOf(new VelaAssertionException("no")));
+        Assert.IsType<VelaCancellationException>(VelaAbiFailure.Create((int)VelaAbiStatus.Cancelled, Line));
+        Assert.Equal($"The native library reported the status 255 (InternalError). ({Line})", Assert.IsType<VelaIoException>(VelaAbiFailure.Create(255, Line)).Message);
+    }
+
+    [Fact]
+    public void AnExceptionOfAPackageIsAVelaFailure()
+    {
+        Assert.Equal($"Pdf.Read failed: bad page ({Line})", Assert.IsType<VelaIoException>(VelaData.ManagedFailure("Pdf.Read", new InvalidOperationException("bad page"), Line)).Message);
+        Assert.IsType<VelaCancellationException>(VelaData.ManagedFailure("Pdf.Read", new OperationCanceledException(), Line));
+        Assert.Null(VelaData.ManagedFailure("Pdf.Read", new InsufficientMemoryException(), Line));
+        Assert.Null(VelaData.ManagedFailure("Pdf.Read", new VelaIoException("no"), Line));
+        Assert.Throws<VelaIoException>(() => VelaData.ManagedResult<string>(null!, Line));
+    }
+
+    [Fact]
     public void TheFailuresOfSeveralResourcesAreAllVisible()
     {
         IDisposable[] resources = [new Broken("first"), new Broken("second")];

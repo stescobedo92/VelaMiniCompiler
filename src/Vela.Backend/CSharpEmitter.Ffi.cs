@@ -195,7 +195,8 @@ internal sealed partial class CSharpEmitter
 
                 var managedParameters = string.Join(", ", parameterTypes.Select((type, index) => $"{CSharpType(type)} value{index.ToString(CultureInfo.InvariantCulture)}"));
                 var managedReturn = returnType.IsSameAs(VelaType.Unit) ? "void" : CSharpType(returnType);
-                _writer.WriteLine($"internal static {managedReturn} {methodName}({managedParameters})");
+                var located = managedParameters.Length == 0 ? "string sourceLocation" : managedParameters + ", string sourceLocation";
+                _writer.WriteLine($"internal static {managedReturn} {methodName}({(ReportsStatus(pair.Value, returnType) ? located : managedParameters)})");
                 _writer.WriteLine("{");
                 _writer.Indent();
                 // Wire values that own unmanaged memory are released after the call, on success and on failure.
@@ -245,7 +246,7 @@ internal sealed partial class CSharpEmitter
                         ? $"VelaAbiCodec.DecodeArray<{CSharpType(returnType.TypeArguments[0])}>(__buf)"
                         : $"VelaAbiCodec.DecodeOption<{CSharpType(returnType.TypeArguments[0])}>(__buf)";
                     _writer.WriteLine($"var __status = {statusCall};");
-                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { " + release + "(__buf); throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { " + release + "(__buf); throw VelaAbiFailure.Create(__status, sourceLocation); }");
                     _writer.WriteLine($"try {{ return {decode}; }}");
                     _writer.WriteLine($"finally {{ {release}(__buf); }}");
                 }
@@ -253,7 +254,7 @@ internal sealed partial class CSharpEmitter
                 {
                     var statusCall = string.IsNullOrEmpty(callArgs) ? $"{rawName}(out var __buf)" : $"{rawName}({callArgs}, out var __buf)";
                     _writer.WriteLine($"var __status = {statusCall};");
-                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { " + release + "(__buf); throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { " + release + "(__buf); throw VelaAbiFailure.Create(__status, sourceLocation); }");
                     _writer.WriteLine("try { return __buf.ToUtf8String(); }");
                     _writer.WriteLine($"finally {{ {release}(__buf); }}");
                 }
@@ -261,13 +262,13 @@ internal sealed partial class CSharpEmitter
                 {
                     var statusCall = string.IsNullOrEmpty(callArgs) ? $"{rawName}(out var __dec)" : $"{rawName}({callArgs}, out var __dec)";
                     _writer.WriteLine($"var __status = {statusCall};");
-                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { throw VelaAbiFailure.Create(__status, sourceLocation); }");
                     _writer.WriteLine("return __dec.ToDecimal();");
                 }
                 else if (abiV2 && returnType.IsSameAs(VelaType.Unit))
                 {
                     _writer.WriteLine($"var __status = {rawName}({callArgs});");
-                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { throw new InvalidOperationException($\"Native ABI call failed with status {__status}.\"); }");
+                    _writer.WriteLine("if (__status != (int)VelaAbiStatus.Success) { throw VelaAbiFailure.Create(__status, sourceLocation); }");
                 }
                 else if (returnType.IsSameAs(VelaType.Unit))
                 {
@@ -359,8 +360,14 @@ internal sealed partial class CSharpEmitter
             EnsureAssignable(parameterTypes[index], argument.Type, call.Arguments[index].Span);
             return CoerceCode(parameterTypes[index], argument, call.Arguments[index]);
         });
-        return new ExpressionResult(returnType, $"VelaImports.{ImportedMethodName(member.Receiver is NameExpressionSyntax receiver ? receiver.Identifier.Text : string.Empty, exportItem.Name)}({string.Join(", ", argumentCodes)})");
+        var invocation = new ExpressionResult(returnType, $"VelaImports.{ImportedMethodName(member.Receiver is NameExpressionSyntax receiver ? receiver.Identifier.Text : string.Empty, exportItem.Name)}({string.Join(", ", argumentCodes)})");
+        return ReportsStatus(importItem, returnType) ? WithSourceLocation(invocation, call) : invocation;
     }
+
+    /// <summary>Tells whether an imported function returns a status, so that its failure reaches the program.</summary>
+    private static bool ReportsStatus(VelaLibraryImport import, VelaType returnType) =>
+        import.Manifest.AbiVersion >= 2 && VelaAbiEmitter.UsesStatusOutProtocol(returnType);
+
     private static bool IsFfiScalar(VelaType type) => type.Name is "Bool" or "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Text";
 
     private static bool IsFfiSafe(VelaType type) =>
