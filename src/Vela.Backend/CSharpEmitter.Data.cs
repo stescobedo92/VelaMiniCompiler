@@ -79,7 +79,7 @@ internal sealed partial class CSharpEmitter
             ("vela.core.duckdb", "open") => EmitCoreFunction(call, operation, arguments,
                 VelaType.DuckDatabase, [VelaType.Text], static v => $"new global::Vela.DuckDb.VelaDuckDatabase({v[0]})"),
             ("vela.core.duckdb", "close") => EmitCoreFunction(call, operation, arguments,
-                VelaType.Unit, [VelaType.DuckDatabase], static v => $"{v[0]}.Dispose()"),
+                VelaType.Unit, [VelaType.DuckDatabase], static v => $"{v[0]}.Close()"),
             ("vela.core.duckdb", "execute") => EmitCoreFunction(call, operation, arguments,
                 VelaType.Int, [VelaType.DuckDatabase, VelaType.Text], static v => $"{v[0]}.ExecuteTyped({v[1]}, global::System.Array.Empty<object>())"),
             ("vela.core.duckdb", "migrate") => EmitCoreFunction(call, operation, arguments,

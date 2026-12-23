@@ -9,8 +9,7 @@ public sealed class PostgresDatabaseTests
     [Fact]
     public void Open_RejectsEmptyConnectionString()
     {
-        var exception = Assert.Throws<ArgumentException>(() => VelaPostgres.Open(string.Empty));
-        Assert.Equal("connectionString", exception.ParamName);
+        Assert.Equal("unavailable", Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Open(string.Empty)).Kind);
     }
 
     [Fact]
@@ -72,9 +71,9 @@ public sealed class PostgresDatabaseTests
         }
 
         VelaPostgres.Close(database);
-        Assert.Throws<VelaIoException>(() => VelaPostgres.Query(database, "SELECT 1;"));
-        Assert.Throws<VelaIoException>(() => VelaPostgres.Execute(database, "SELECT 1;"));
-        Assert.Throws<VelaIoException>(() => VelaPostgres.Migrate(database, Path.GetTempPath()));
+        Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Query(database, "SELECT 1;"));
+        Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Execute(database, "SELECT 1;"));
+        Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Migrate(database, Path.GetTempPath()));
         database.Dispose();
         VelaPostgres.Close(database);
     }

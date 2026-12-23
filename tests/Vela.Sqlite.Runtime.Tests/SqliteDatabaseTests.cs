@@ -32,7 +32,7 @@ public sealed class SqliteDatabaseTests
             var step = Path.Combine(directory.FullName, "002.sql");
             File.WriteAllText(step, "INSERT INTO nonexistent VALUES (1);");
             using var database = VelaSqlite.Open(connection);
-            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => database.Migrate(directory.FullName));
+            Assert.Throws<VelaDatabaseException>(() => database.Migrate(directory.FullName));
             Assert.Equal("[]", database.Query("SELECT name FROM sqlite_master WHERE name = 'entries'"));
             File.WriteAllText(step, "INSERT INTO entries VALUES (1);");
             await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
@@ -61,7 +61,7 @@ public sealed class SqliteDatabaseTests
             File.WriteAllText(down, "DROP TABLE entries; DROP TABLE missing_table;");
             database.Migrate(directory.FullName);
             database.Execute("INSERT INTO entries VALUES (42)");
-            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => database.Revert(directory.FullName));
+            Assert.Throws<VelaDatabaseException>(() => database.Revert(directory.FullName));
             Assert.Equal("[{\"id\":42}]", database.Query("SELECT id FROM entries"));
             File.WriteAllText(down, "DROP TABLE entries;");
             Assert.True(database.Revert(directory.FullName));
@@ -88,11 +88,11 @@ public sealed class SqliteDatabaseTests
             VelaSqlite.Close(database);
         }
 
-        Assert.Throws<VelaIoException>(() => VelaSqlite.Query(database, "SELECT 1;"));
-        Assert.Throws<VelaIoException>(() => VelaSqlite.Execute(database, "SELECT 1;"));
-        Assert.Throws<VelaIoException>(() => VelaSqlite.ExecuteParams(database, "SELECT $1;", ["1"]));
-        Assert.Throws<VelaIoException>(() => VelaSqlite.QueryParams(database, "SELECT $1;", ["1"]));
-        Assert.Throws<VelaIoException>(() => VelaSqlite.Migrate(database, Path.GetTempPath()));
+        Assert.Throws<VelaDatabaseException>(() => VelaSqlite.Query(database, "SELECT 1;"));
+        Assert.Throws<VelaDatabaseException>(() => VelaSqlite.Execute(database, "SELECT 1;"));
+        Assert.Throws<VelaDatabaseException>(() => VelaSqlite.ExecuteParams(database, "SELECT $1;", ["1"]));
+        Assert.Throws<VelaDatabaseException>(() => VelaSqlite.QueryParams(database, "SELECT $1;", ["1"]));
+        Assert.Throws<VelaDatabaseException>(() => VelaSqlite.Migrate(database, Path.GetTempPath()));
         VelaSqlite.Close(database);
         database.Dispose();
     }
@@ -129,8 +129,6 @@ public sealed class SqliteDatabaseTests
                 Assert.Contains("\"name\":\"001_init.sql\"", migrationRows, StringComparison.Ordinal);
                 Assert.Contains("\"name\":\"002_add.sql\"", migrationRows, StringComparison.Ordinal);
             }
-
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         }
         finally
         {

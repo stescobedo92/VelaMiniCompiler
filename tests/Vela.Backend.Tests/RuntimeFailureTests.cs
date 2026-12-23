@@ -65,6 +65,52 @@ public sealed class RuntimeFailureTests
         Assert.DoesNotContain("VelaFailure", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("sqlite", "1555", "1299", "275", "1", "787")]
+    [InlineData("duckdb", "Constraint", "Constraint", "Constraint", "Parser", "Constraint")]
+    public async Task AProgramCatchesEachFailureOfADatabase(string engine, string unique, string notNull, string check, string syntax, string foreignKey)
+    {
+        var result = await RunAsync($$"""
+            include vela.core.{{engine}} as db;
+            include vela.concurrent as concurrent;
+            include vela.core.text as text;
+            @table("entry") record Entry { id: Int; }
+            fn tell(error: VelaDatabaseException) -> Void { print(error.kind + " " + error.code); }
+            async fn main() -> Void {
+                let conn = db.open(":memory:");
+                db.execute(conn, "CREATE TABLE entry(id INTEGER PRIMARY KEY CHECK(id > 0))");
+                db.execute(conn, "CREATE TABLE child(id INTEGER REFERENCES entry(id), name TEXT NOT NULL)");
+                db.execute(conn, "{{(engine == "sqlite" ? "PRAGMA foreign_keys = ON" : "SELECT 1")}}");
+                db.execute(conn, "INSERT INTO entry VALUES (1)");
+                try { db.execute(conn, "INSERT INTO entry VALUES (1)"); }
+                catch VelaRuntimeException error { print(text.contains(error.message, "(failure.vela:12:11)")); }
+                try { db.execute_typed(conn, "INSERT INTO entry VALUES ($1)", Entry(1)); }
+                catch VelaDatabaseException error { tell(error); }
+                try { await db.execute_typed_async(conn, "INSERT INTO entry VALUES ($1)", Entry(-1), concurrent.create()); }
+                catch VelaDatabaseException error { tell(error); }
+                try { db.execute(conn, "INSERT INTO child VALUES (1, NULL)"); }
+                catch VelaDatabaseException error { tell(error); }
+                try { db.execute(conn, "INSERT INTO child VALUES (9, 'a')"); }
+                catch VelaDatabaseException error { tell(error); }
+                try { print(db.query_many<Entry>(conn, "SELEC id FROM entry WHERE id = $1", Entry(1)).count); }
+                catch VelaDatabaseException error { tell(error); }
+                try { db.commit(conn); }
+                catch VelaDatabaseException error { tell(error); }
+                db.close(conn);
+                try { print(db.matches_table<Entry>(conn)); }
+                catch VelaDatabaseException error { tell(error); }
+                try { db.open("missing/folder/file.db"); }
+                catch VelaDatabaseException error { print(error.kind); }
+            }
+            """);
+
+        Assert.True(result.ExitCode == 0, result.Error);
+        Assert.Equal([
+            "True", $"unique {unique}", $"check {check}", $"not_null {notNull}", $"foreign_key {foreignKey}",
+            $"syntax {syntax}", "other ", "unavailable ", "unavailable"
+        ], result.Output.ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'));
+    }
+
     [Fact]
     public void ACatchReadsTheKindAndTheCodeOfADatabaseFailure()
     {

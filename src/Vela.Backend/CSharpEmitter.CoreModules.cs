@@ -47,8 +47,9 @@ internal sealed partial class CSharpEmitter
         return module switch
         {
             "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership" or "vela.core.simd"
-                or "vela.core.regex" or "vela.core.xml" or "vela.core.yaml" or "vela.core.duckdb"
+                or "vela.core.regex" or "vela.core.xml" or "vela.core.yaml"
                 => EmitDataCall(call, member.Member, arguments, module),
+            "vela.core.duckdb" => WithSourceLocation(EmitDataCall(call, member.Member, arguments, module), call),
             "vela.core.json" => EmitJsonCall(call, member.Member, arguments),
             "vela.core.crypto" => EmitCryptoCall(call, member.Member, arguments),
             "vela.core.tcp" => EmitTcpCall(call, member.Member, arguments),
@@ -66,8 +67,8 @@ internal sealed partial class CSharpEmitter
             "vela.core.graphql" => EmitGraphqlCall(call, member.Member, arguments),
             "vela.core.grpc" => EmitGrpcCall(call, member.Member, arguments),
             "vela.core.app" => EmitAppCall(call, member.Member, arguments),
-            "vela.core.sqlite" => EmitSqliteCall(call, member.Member, arguments),
-            "vela.core.postgres" => EmitPostgresCall(call, member.Member, arguments),
+            "vela.core.sqlite" => WithSourceLocation(EmitSqliteCall(call, member.Member, arguments), call),
+            "vela.core.postgres" => WithSourceLocation(EmitPostgresCall(call, member.Member, arguments), call),
             "vela.concurrent" => EmitConcurrentCall(call, member.Member, arguments),
             _ => ReportUnknownCoreOperation(member.Member, module)
         };
@@ -647,6 +648,19 @@ internal sealed partial class CSharpEmitter
         "task_group_join_async" => EmitCoreFunction(call, operation, arguments, new VelaType("Future", [VelaType.Unit]), [VelaType.TaskGroup, VelaType.Cancellation], values => $"{values[0]}.JoinAsync({values[1]}, {SourceLocationCode(call)})"),
         _ => ReportUnknownCoreOperation(operation, "vela.concurrent")
     };
+
+    /// <summary>Adds the Vela source location as the last argument of the emitted call, which a failure then names.</summary>
+    private ExpressionResult WithSourceLocation(ExpressionResult operation, SyntaxNode call)
+    {
+        // A call with a reported error has no code to complete.
+        if (!operation.Code.EndsWith(')'))
+        {
+            return operation;
+        }
+
+        var separator = operation.Code.EndsWith("()", StringComparison.Ordinal) ? string.Empty : ", ";
+        return operation with { Code = $"{operation.Code[..^1]}{separator}{SourceLocationCode(call)})" };
+    }
 
     private ExpressionResult EmitCoreFunction(
         CallExpressionSyntax call,
