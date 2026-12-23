@@ -39,6 +39,9 @@ public sealed class VelaSourceBundle
     /// <summary>Gets the internal concatenated source consumed by the parser and emitter.</summary>
     public SourceText CombinedSource { get; }
 
+    /// <summary>Gets the path of each document as the emitter sees it.</summary>
+    internal IEnumerable<string> FilePaths => _segments.Select(static segment => segment.Source.FilePath).Distinct(StringComparer.Ordinal);
+
     /// <summary>Gets the package names that are linked directly as Vela source.</summary>
     public IReadOnlySet<string> SourcePackages { get; }
 

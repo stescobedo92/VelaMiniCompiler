@@ -412,6 +412,7 @@ internal static partial class VelaCommandLine
             compilation,
             Path.GetFileNameWithoutExtension(input),
             Path.GetFullPath(input) + (debugHooks ? "#debug" : timer is not null ? "#profile" : string.Empty),
+            ReadApp(compilation, input, package),
             cancellationToken);
         if (!prepared.Succeeded)
         {
@@ -747,6 +748,17 @@ internal static partial class VelaCommandLine
         }
 
         var target = options.Target ?? BuildTargetResolver.Auto;
+        if (target is "desktop" or "web" or "android" && !options.BuildLibrary)
+        {
+            // Applications of vela.core.app are ordinary programs, so they accept packages and modes.
+            var app = Compile(input, [], package, lockTarget: target == "web" ? "browser-wasm" : null);
+            if (app.RequiresApp)
+            {
+                renderer.PrintDiagnostics(app);
+                return app.HasErrors ? 1 : await BuildAppAsync(app, input, target, package, options, renderer, cancellationToken);
+            }
+        }
+
         if (target is "desktop" or "web" or "android" or "kernel-x86" or "realtime-x86" or "realtime-avr")
         {
             if (options.BuildLibrary || (options.Mode is not null && target != "desktop") ||
@@ -872,7 +884,8 @@ internal static partial class VelaCommandLine
                 compilation,
                 new BuildOptions(Path.GetFileNameWithoutExtension(input), outputDirectory, target, mode)
                 {
-                    EmitApplicationBitcode = emitBitcode
+                    EmitApplicationBitcode = emitBitcode,
+                    App = ReadApp(compilation, input, package)
                 },
                 cancellationToken);
             renderer.PrintProcessOutput(new ProcessResult(build.Succeeded ? 0 : 1, build.StandardOutput, build.StandardError), raw: options.Verbosity >= 2);
@@ -1246,7 +1259,8 @@ internal static partial class VelaCommandLine
             FindSqliteRuntimeProject(),
             FindPostgresRuntimeProject(),
             FindAdapterRuntimeProject("duckdb-runtime", "Vela.DuckDb.Runtime"),
-            FindAdapterRuntimeProject("yaml-runtime", "Vela.Yaml.Runtime"));
+            FindAdapterRuntimeProject("yaml-runtime", "Vela.Yaml.Runtime"),
+            FindAdapterRuntimeProject("app-runtime", "Vela.App.Runtime"));
 
     private static string? FindUiRuntimeProject() =>
         FindAdapterRuntimeProject("ui-runtime", "Vela.Ui.Runtime");

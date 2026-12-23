@@ -35,7 +35,7 @@ internal sealed partial class CSharpEmitter
         "vela.core.json", "vela.core.crypto", "vela.core.tcp", "vela.core.text", "vela.core.math",
         "vela.core.time", "vela.core.random", "vela.core.io", "vela.core.encoding", "vela.core.env",
         "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http", "vela.core.di",
-        "vela.core.graphql", "vela.core.grpc", "vela.core.sqlite", "vela.core.postgres",
+        "vela.core.graphql", "vela.core.grpc", "vela.core.app", "vela.core.sqlite", "vela.core.postgres",
         "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.ownership", "vela.core.simd",
         "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", "vela.concurrent"
     };
@@ -136,6 +136,9 @@ internal sealed partial class CSharpEmitter
     public bool RequiresPostgres { get; private set; }
     public bool RequiresDuckDb { get; private set; }
     public bool RequiresYaml { get; private set; }
+
+    /// <summary>Gets whether the program describes an application for the web, Android or the desktop.</summary>
+    public bool RequiresApp { get; private set; }
 
     public CSharpEmitter(
         SourceText source,
@@ -401,6 +404,7 @@ internal sealed partial class CSharpEmitter
 
                 RequiresDuckDb |= include.PackageName == "vela.core.duckdb";
                 RequiresYaml |= include.PackageName == "vela.core.yaml";
+                RequiresApp |= include.PackageName == "vela.core.app";
                 var coreAlias = include.Alias?.Text ?? include.PackageSegments[^1].Text;
                 if (_coreModuleAliases.TryGetValue(coreAlias, out var existingCoreModule))
                 {
@@ -512,6 +516,11 @@ internal sealed partial class CSharpEmitter
 
             var name = EscapeIdentifier(_modules.FunctionKey(function.Identifier));
             var invocation = function.AsyncKeyword is null ? $"{name}()" : $"{name}().GetAwaiter().GetResult()";
+            if (RequiresApp)
+            {
+                invocation = $"{{ {AppNamespace}VelaApp.BeginTest(); {invocation}; }}";
+            }
+
             _writer.WriteLine($"new VelaTestCase({QuoteString(function.Identifier.Text)}, {SourceLocationCode(function.Identifier.Span)}, static () => {invocation}),");
             count++;
         }
@@ -536,7 +545,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (RequiresGui)
+        if (RequiresGui || RequiresApp)
         {
             _writer.WriteLine("[System.STAThread]");
         }
@@ -1019,6 +1028,21 @@ internal sealed partial class CSharpEmitter
                 "cancellation" => new ExpressionResult(VelaType.Cancellation, $"{receiver.Code}.Cancellation"),
                 _ => ReportUnsupportedMember(member, receiver)
             };
+        }
+
+        if (receiver.Type.IsSameAs(VelaType.AppResponse))
+        {
+            return member.Member.Text switch
+            {
+                "status" => new ExpressionResult(VelaType.Int, $"{receiver.Code}.Status"),
+                "body" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Body"),
+                _ => ReportUnsupportedMember(member, receiver)
+            };
+        }
+
+        if (receiver.Type is { Name: "AppTest", TypeArguments: [var testedState, _] })
+        {
+            return member.Member.Text == "state" ? new ExpressionResult(testedState, $"{receiver.Code}.State") : ReportUnsupportedMember(member, receiver);
         }
 
         if (receiver.Type.IsSameAs(VelaType.GrpcError))
@@ -2522,6 +2546,7 @@ internal sealed partial class CSharpEmitter
             "HttpServer" or "HttpRequest" or "HttpResponse" or "HttpStream" => ("vela.core.http", RequiresHttp),
             "GraphqlSchema" => ("vela.core.graphql", RequiresHttp),
             "GrpcServer" or "GrpcClient" or "GrpcCall" or "GrpcError" or "GrpcStream" => ("vela.core.grpc", RequiresGrpc),
+            "View" or "AppContext" or "AppTest" or "AppResponse" => ("vela.core.app", RequiresApp),
             "SqliteDatabase" => ("vela.core.sqlite", RequiresSqlite),
             "PostgresDatabase" => ("vela.core.postgres", RequiresPostgres),
             "DuckDatabase" => ("vela.core.duckdb", RequiresDuckDb),
@@ -2554,6 +2579,9 @@ internal sealed partial class CSharpEmitter
         {
             "List" or "Array" or "Option" or "Future" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "Trie" or "UnionFind" => 1,
             "Result" or "HashMap" or "SortedMap" or "OrderedMap" or "MultiMap" or "LruCache" or "GrpcStream" => 2,
+            "View" => Math.Min(actualCount, 1),
+            "AppContext" => 1,
+            "AppTest" => 2,
             "BitSet" => 0,
             _ when _records.TryGetValue(type.Name, out var record) => record.GenericNames.Length,
             _ when _objects.TryGetValue(type.Name, out var objectDeclaration) => objectDeclaration.GenericNames.Length,
@@ -3082,7 +3110,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (expected.IsUnknown || actual.IsUnknown || expected.IsSameAs(actual) || expected.IsSameAs(VelaType.Any) || (actual.IsSameAs(VelaType.Nil) && expected.IsOptional) || NumericSemantics.CanWiden(actual.Name, expected.Name))
+        if (expected.IsUnknown || actual.IsUnknown || expected.IsSameAs(actual) || expected.IsSameAs(VelaType.Any) || IsViewWithoutActions(expected, actual) || (actual.IsSameAs(VelaType.Nil) && expected.IsOptional) || NumericSemantics.CanWiden(actual.Name, expected.Name))
         {
             return;
         }
@@ -3376,6 +3404,10 @@ internal sealed partial class CSharpEmitter
         "GrpcCall" => "GrpcCall",
         "GrpcError" => "GrpcError",
         "GrpcStream" when type.TypeArguments.Count == 2 => $"GrpcStreamCall<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
+        "View" => AppNamespace + "View",
+        "AppResponse" => AppNamespace + "AppResponse",
+        "AppContext" when type.TypeArguments.Count == 1 => $"{AppNamespace}AppScope<{CSharpType(type.TypeArguments[0])}>",
+        "AppTest" when type.TypeArguments.Count == 2 => $"{AppNamespace}AppTest<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
         "SqliteDatabase" => "VelaSqliteDatabase",
         "PostgresDatabase" => "VelaPostgresDatabase",
         "Cancellation" => "VelaCancellation",
@@ -3441,10 +3473,12 @@ internal sealed partial class CSharpEmitter
         ? string.Empty
         : $"<{string.Join(", ", names.Select(EscapeIdentifier))}>";
 
-    private static string QuoteString(string value)
+    private static string QuoteString(string value) => $"\"{EscapeText(value)}\"";
+
+    /// <summary>Writes a text as it appears between the quotes of a C# literal.</summary>
+    internal static string EscapeText(string value)
     {
-        var builder = new StringBuilder(value.Length + 2);
-        builder.Append('"');
+        var builder = new StringBuilder(value.Length);
         foreach (var character in value)
         {
             _ = character switch
@@ -3459,7 +3493,6 @@ internal sealed partial class CSharpEmitter
             };
         }
 
-        builder.Append('"');
         return builder.ToString();
     }
 

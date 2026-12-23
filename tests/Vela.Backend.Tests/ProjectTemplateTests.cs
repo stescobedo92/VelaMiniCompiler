@@ -1,4 +1,5 @@
 using Vela.Backend;
+using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -26,6 +27,26 @@ public sealed class ProjectTemplateTests
             var graph = VelaPackageResolver.Resolve(root);
             Assert.Equal("acme.sample", graph.Root.Name);
             Assert.Equal(expectedKind, File.ReadAllText(Path.Combine(root, "vela.toml")).Contains($"kind = \"{expectedKind}\"", StringComparison.Ordinal) ? expectedKind : "mismatch");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TheAppTemplateCompilesAndTakesTheNameOfTheProject()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var root = VelaProjectTemplate.Create("app", "My-Notes", directory);
+            var description = File.ReadAllText(Path.Combine(root, "src", "main.app.json"));
+            Assert.Contains("\"title\": \"My-Notes\"", description, StringComparison.Ordinal);
+            Assert.Contains("\"id\": \"org.vela.my_notes\"", description, StringComparison.Ordinal);
+            var source = Path.Combine(root, "src", "main.vela");
+            var compilation = VelaCompiler.Compile(new SourceText(File.ReadAllText(source), source));
+            Assert.Empty(compilation.Diagnostics);
         }
         finally
         {

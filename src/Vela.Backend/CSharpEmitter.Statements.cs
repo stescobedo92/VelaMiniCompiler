@@ -1318,7 +1318,7 @@ internal sealed partial class CSharpEmitter
 
             type = type.IsUnknown ? value.Type
                 : type.IsNumeric && value.Type.IsNumeric ? GetNumericResultType(type, value.Type, syntax.Span)
-                : type;
+                : UnifyViews(type, value.Type);
         }
 
         foreach (var (value, syntax) in branches)

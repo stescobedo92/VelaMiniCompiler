@@ -53,6 +53,7 @@ internal sealed partial class CSharpEmitter
             "vela.core.http" => EmitHttpCall(call, member.Member, arguments),
             "vela.core.graphql" => EmitGraphqlCall(call, member.Member, arguments),
             "vela.core.grpc" => EmitGrpcCall(call, member.Member, arguments),
+            "vela.core.app" => EmitAppCall(call, member.Member, arguments),
             "vela.core.sqlite" => EmitSqliteCall(call, member.Member, arguments),
             "vela.core.postgres" => EmitPostgresCall(call, member.Member, arguments),
             "vela.concurrent" => EmitConcurrentCall(call, member.Member, arguments),

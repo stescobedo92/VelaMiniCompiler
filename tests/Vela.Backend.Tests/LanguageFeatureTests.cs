@@ -793,7 +793,7 @@ public sealed class LanguageFeatureTests
         try
         {
             var project = new VelaBuildService(RuntimeProjectPath("Vela.Runtime"), httpRuntimeProjectPath: RuntimeProjectPath("Vela.Http.Runtime"),
-                grpcRuntimeProjectPath: RuntimeProjectPath("Vela.Grpc.Runtime")).WriteSourceProject(
+                grpcRuntimeProjectPath: RuntimeProjectPath("Vela.Grpc.Runtime"), appRuntimeProjectPath: RuntimeProjectPath("Vela.App.Runtime")).WriteSourceProject(
                 compilation,
                 new BuildOptions("FeatureProgram", directory, Mode: ExecutableMode.FrameworkDependent));
             var result = await VelaBuildService.RunGeneratedProjectAsync(project);

@@ -94,6 +94,9 @@ internal sealed partial class CSharpEmitter
             "LinkedList" when receiver.Type.TypeArguments.Count == 1 => EmitLinkedListMethod(call, receiver, member.Member, arguments),
             "Channel" when receiver.Type.TypeArguments.Count == 1 => EmitChannelMethod(call, receiver, member.Member, arguments),
             "GrpcStream" when receiver.Type.TypeArguments.Count == 2 => EmitGrpcStreamMethod(call, receiver, member.Member, arguments),
+            "View" => EmitViewMethod(call, receiver, member.Member, arguments),
+            "AppContext" when receiver.Type.TypeArguments.Count == 1 => EmitAppContextMethod(call, receiver, member.Member, arguments),
+            "AppTest" when receiver.Type.TypeArguments.Count == 2 => EmitAppTestMethod(call, receiver, member.Member, arguments),
             "OrderedMap" when receiver.Type.TypeArguments.Count == 2 => EmitOrderedMapMethod(call, receiver, member.Member, arguments),
             "MultiMap" when receiver.Type.TypeArguments.Count == 2 => EmitMultiMapMethod(call, receiver, member.Member, arguments),
             "LruCache" when receiver.Type.TypeArguments.Count == 2 => EmitLruCacheMethod(call, receiver, member.Member, arguments),
@@ -622,6 +625,7 @@ internal sealed partial class CSharpEmitter
         var elementType = elements.Length == 0 ? VelaType.Unknown : elements[0].Type;
         foreach (var element in elements.Skip(1))
         {
+            elementType = UnifyViews(elementType, element.Type);
             EnsureAssignable(elementType, element.Type, list.Span);
         }
 

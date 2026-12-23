@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="__LANGUAGE__">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' https: data:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="__COLOR__">
+<title>__TITLE__</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="vela-app.css">
+<link rel="modulepreload" href="_framework/dotnet.js">
+<div id="app"></div>
+<p id="status" role="status">__TITLE__</p>
+<noscript><p>__TITLE__ needs JavaScript.</p></noscript>
+<script type="module" src="vela-main.js"></script>
+</html>

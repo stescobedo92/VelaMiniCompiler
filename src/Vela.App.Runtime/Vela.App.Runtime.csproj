@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
+    <InternalsVisibleTo Include="Vela.App.Runtime.Tests" />
+    <InternalsVisibleTo Include="Vela.Ui.Runtime" />
+    <InternalsVisibleTo Include="Vela.Ui.Runtime.Tests" />
+  </ItemGroup>
+</Project>
