@@ -9,6 +9,8 @@ namespace Vela.Grpc;
 /// <summary>A connection to a gRPC server. Any number of calls can share it at the same time.</summary>
 public sealed class GrpcClient : IDisposable
 {
+    private static readonly GrpcError Closed = new("CANCELLED", "The client is closed.");
+
     private readonly GrpcChannel _channel;
     private readonly CallInvoker _invoker;
 
@@ -59,14 +61,23 @@ public sealed class GrpcClient : IDisposable
         where TRequest : class where TResponse : class
     {
         ArgumentNullException.ThrowIfNull(endpoint);
+        if (Options(timeoutMilliseconds, headers, out var options) is { } mistake)
+        {
+            return Result.Fail<TResponse, GrpcError>(mistake);
+        }
+
         try
         {
-            using var call = _invoker.AsyncUnaryCall(endpoint.Method, null, Options(timeoutMilliseconds, headers), request);
+            using var call = _invoker.AsyncUnaryCall(endpoint.Method, null, options, request);
             return Result.Ok<TResponse, GrpcError>(await call.ResponseAsync.ConfigureAwait(false));
         }
         catch (RpcException exception)
         {
             return Result.Fail<TResponse, GrpcError>(GrpcError.From(exception.Status));
+        }
+        catch (ObjectDisposedException)
+        {
+            return Result.Fail<TResponse, GrpcError>(Closed);
         }
     }
 
@@ -76,8 +87,20 @@ public sealed class GrpcClient : IDisposable
         where TRequest : class where TResponse : class
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        var call = _invoker.AsyncServerStreamingCall(endpoint.Method, null, Options(timeoutMilliseconds, headers), request);
-        return new GrpcStreamCall<TRequest, TResponse>(call, null, call.ResponseStream);
+        if (Options(timeoutMilliseconds, headers, out var options) is { } mistake)
+        {
+            return new GrpcStreamCall<TRequest, TResponse>(mistake);
+        }
+
+        try
+        {
+            var call = _invoker.AsyncServerStreamingCall(endpoint.Method, null, options, request);
+            return new GrpcStreamCall<TRequest, TResponse>(call, null, call.ResponseStream);
+        }
+        catch (ObjectDisposedException)
+        {
+            return new GrpcStreamCall<TRequest, TResponse>(Closed);
+        }
     }
 
     /// <summary>Opens a call in which the client sends many messages.</summary>
@@ -86,37 +109,63 @@ public sealed class GrpcClient : IDisposable
         where TRequest : class where TResponse : class
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        var call = _invoker.AsyncDuplexStreamingCall(endpoint.Method, null, Options(timeoutMilliseconds, headers));
-        return new GrpcStreamCall<TRequest, TResponse>(call, call.RequestStream, call.ResponseStream);
+        if (Options(timeoutMilliseconds, headers, out var options) is { } mistake)
+        {
+            return new GrpcStreamCall<TRequest, TResponse>(mistake);
+        }
+
+        try
+        {
+            var call = _invoker.AsyncDuplexStreamingCall(endpoint.Method, null, options);
+            return new GrpcStreamCall<TRequest, TResponse>(call, call.RequestStream, call.ResponseStream);
+        }
+        catch (ObjectDisposedException)
+        {
+            return new GrpcStreamCall<TRequest, TResponse>(Closed);
+        }
     }
 
     /// <summary>Closes the connection and cancels its calls.</summary>
     public void Dispose() => _channel.Dispose();
 
-    private static CallOptions Options(int timeoutMilliseconds, VelaHashMap<string, string>? headers)
+    /// <summary>Creates the options of a call.</summary>
+    /// <returns>Why the call cannot start, or nothing.</returns>
+    private static GrpcError? Options(int timeoutMilliseconds, VelaHashMap<string, string>? headers, out CallOptions options)
     {
+        options = default;
+        if (timeoutMilliseconds < 0)
+        {
+            // A program that subtracts the time already used can reach this. Only 0 means that there is no limit.
+            return new GrpcError("DEADLINE_EXCEEDED", "The time limit had already passed.");
+        }
+
         Metadata? metadata = null;
         if (headers is { Count: > 0 })
         {
             metadata = [];
             foreach (var (name, value) in headers)
             {
-                metadata.Add(name.ToLowerInvariant(), value);
+                if (GrpcHeaders.Add(metadata, name, value) is { } mistake)
+                {
+                    return new GrpcError("INVALID_ARGUMENT", mistake);
+                }
             }
         }
 
-        return new CallOptions(metadata, timeoutMilliseconds > 0 ? DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds) : null);
+        options = new CallOptions(metadata, timeoutMilliseconds > 0 ? DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds) : null);
+        return null;
     }
 }
 
 /// <summary>An open call of a client. It must be read to its end or cancelled.</summary>
 public sealed class GrpcStreamCall<TRequest, TResponse> : IDisposable where TRequest : class where TResponse : class
 {
-    private readonly IDisposable _call;
+    private readonly IDisposable? _call;
     private readonly IClientStreamWriter<TRequest>? _requests;
-    private readonly IAsyncStreamReader<TResponse> _responses;
+    private readonly IAsyncStreamReader<TResponse>? _responses;
     private readonly SemaphoreSlim _sending = new(1);
-    private Result<Option<TResponse>, GrpcError>? _end;
+    private volatile bool _hasEnded;
+    private GrpcError? _error;
     private bool _finished;
 
     /// <param name="call">Ends the call when it is disposed.</param>
@@ -130,6 +179,14 @@ public sealed class GrpcStreamCall<TRequest, TResponse> : IDisposable where TReq
         _finished = requests is null;
     }
 
+    /// <summary>Creates a call that could not start.</summary>
+    internal GrpcStreamCall(GrpcError error)
+    {
+        _finished = true;
+        _error = error;
+        _hasEnded = true;
+    }
+
     /// <summary>Sends a message, waiting while the server is busy.</summary>
     /// <returns><see langword="false"/> when the call has ended. <see cref="NextAsync"/> returns the reason.</returns>
     public async Task<bool> SendAsync(TRequest message)
@@ -137,7 +194,7 @@ public sealed class GrpcStreamCall<TRequest, TResponse> : IDisposable where TReq
         await _sending.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_finished || _end is not null)
+            if (_finished || _hasEnded)
             {
                 return false;
             }
@@ -145,7 +202,13 @@ public sealed class GrpcStreamCall<TRequest, TResponse> : IDisposable where TReq
             await _requests!.WriteAsync(message).ConfigureAwait(false);
             return true;
         }
-        catch (Exception exception) when (exception is RpcException or InvalidOperationException or ObjectDisposedException)
+        catch (GrpcRejection exception)
+        {
+            // The message cannot be written, for example because it has too many levels.
+            End(GrpcError.From(exception.Status));
+            return false;
+        }
+        catch (Exception exception) when (IsEnd(exception))
         {
             return false;
         }
@@ -161,13 +224,13 @@ public sealed class GrpcStreamCall<TRequest, TResponse> : IDisposable where TReq
         await _sending.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!_finished && _end is null)
+            if (!_finished && !_hasEnded)
             {
                 _finished = true;
                 await _requests!.CompleteAsync().ConfigureAwait(false);
             }
         }
-        catch (Exception exception) when (exception is RpcException or InvalidOperationException or ObjectDisposedException)
+        catch (Exception exception) when (IsEnd(exception))
         {
             // The call has ended, and NextAsync returns the reason.
         }
@@ -180,38 +243,52 @@ public sealed class GrpcStreamCall<TRequest, TResponse> : IDisposable where TReq
     /// <summary>Waits for the next message. It returns nothing at the end of the call.</summary>
     public async Task<Result<Option<TResponse>, GrpcError>> NextAsync()
     {
-        if (_end is { } end)
+        if (!_hasEnded)
         {
-            return end;
-        }
-
-        try
-        {
-            if (await _responses.MoveNext(default).ConfigureAwait(false))
+            try
             {
-                return Result.Ok<Option<TResponse>, GrpcError>(Option.Some(_responses.Current));
+                if (await _responses!.MoveNext(default).ConfigureAwait(false))
+                {
+                    return Result.Ok<Option<TResponse>, GrpcError>(Option.Some(_responses.Current));
+                }
+
+                End(null);
             }
-
-            end = Result.Ok<Option<TResponse>, GrpcError>(Option.None<TResponse>());
-        }
-        catch (RpcException exception)
-        {
-            end = Result.Fail<Option<TResponse>, GrpcError>(GrpcError.From(exception.Status));
-        }
-        catch (ObjectDisposedException)
-        {
-            end = Result.Fail<Option<TResponse>, GrpcError>(new GrpcError("CANCELLED", "The call was cancelled."));
+            catch (RpcException exception)
+            {
+                End(GrpcError.From(exception.Status));
+            }
+            catch (ObjectDisposedException)
+            {
+                Dispose();
+            }
         }
 
-        _end = end;
-        _call.Dispose();
-        return end;
+        return _error is null ? Result.Ok<Option<TResponse>, GrpcError>(Option.None<TResponse>()) : Result.Fail<Option<TResponse>, GrpcError>(_error);
     }
 
     /// <summary>Ends the call without waiting for the server.</summary>
-    public void Dispose()
+    public void Dispose() => End(new GrpcError("CANCELLED", "The call was cancelled."));
+
+    /// <summary>Keeps the first reason why the call ended.</summary>
+    private void End(GrpcError? error)
     {
-        _end ??= Result.Fail<Option<TResponse>, GrpcError>(new GrpcError("CANCELLED", "The call was cancelled."));
-        _call.Dispose();
+        lock (_sending)
+        {
+            if (!_hasEnded)
+            {
+                _error = error;
+                _hasEnded = true;
+            }
+        }
+
+        _call?.Dispose();
     }
+
+    /// <summary>
+    /// Returns whether a send failed because the call has ended. A send that waits while the server is busy gets the error of
+    /// the connection, and not the one of the call.
+    /// </summary>
+    private static bool IsEnd(Exception exception) =>
+        exception is RpcException or InvalidOperationException or IOException or HttpRequestException or OperationCanceledException;
 }

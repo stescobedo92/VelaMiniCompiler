@@ -45,6 +45,7 @@ public sealed class GrpcServer : IAsyncDisposable
     /// <summary>Maps a fully-qualified method such as <c>hello.Greeter/SayHello</c>.</summary>
     public void Map(string method, Func<string, string> handler)
     {
+        BeforeStart();
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ArgumentNullException.ThrowIfNull(handler);
         _handlers[method] = handler;
@@ -185,7 +186,7 @@ public sealed class GrpcServer : IAsyncDisposable
             header.Append("\npackage ").Append(package).Append(";\n");
         }
 
-        if (written.Any(static definition => definition.Text.Contains(" google.protobuf.Empty ", StringComparison.Ordinal)))
+        if (written.Any(static definition => definition.Text.Contains(" .google.protobuf.Empty ", StringComparison.Ordinal)))
         {
             header.Append("\nimport \"google/protobuf/empty.proto\";\n");
         }
@@ -207,6 +208,10 @@ public sealed class GrpcServer : IAsyncDisposable
         {
             // The limit of gRPC applies to each message. A stream has no total size.
             options.Limits.MaxRequestBodySize = null;
+
+            // A client that disappears without closing its connection would keep its streams and their handlers.
+            options.Limits.Http2.KeepAlivePingDelay = TimeSpan.FromSeconds(30);
+            options.Limits.Http2.KeepAlivePingTimeout = TimeSpan.FromSeconds(20);
             options.Listen(IPAddress.Parse(NormalizeHost(_host)), _requestedPort, listen =>
             {
                 listen.Protocols = HttpProtocols.Http2;

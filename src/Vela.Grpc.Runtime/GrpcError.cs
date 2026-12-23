@@ -32,5 +32,6 @@ public sealed record GrpcError(string Code, string Message)
     internal GrpcRejection ToException() => new(new Status((StatusCode)Array.IndexOf(Codes, Code), Message));
 
     internal static GrpcError From(Status status) =>
-        new((int)status.StatusCode < Codes.Length ? Codes[(int)status.StatusCode] : "UNKNOWN", status.Detail);
+        // The number comes from the other side and can also be negative.
+        new((uint)status.StatusCode < (uint)Codes.Length ? Codes[(int)status.StatusCode] : "UNKNOWN", status.Detail);
 }
