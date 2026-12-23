@@ -95,7 +95,7 @@ DuckDB supports typed local queries and transactions. This example reads a flat 
 
 ## Dates, identifiers and bounded input {#language}
 
-`Date` represents a calendar day without a time zone. `Uuid` accepts the dashed format. `Bytes` exposes immutable slices, strict UTF-8 conversion and Base64 JSON. Stream reads return up to 16 MiB per call and may be short. A zero-length block means end of stream. `simd.sum_bytes` uses wider lanes on compatible hardware and a scalar tail. Regular expressions use a non-backtracking engine with a 250 ms timeout. The XML reader disables DTD processing.
+`Date` represents a calendar day without a time zone, and [`Instant`](../guides/date-and-time) an exact moment. `Uuid` accepts the dashed format. `Bytes` exposes immutable slices, strict UTF-8 conversion and Base64 JSON. Stream reads return up to 16 MiB per call and may be short. A zero-length block means end of stream. `simd.sum_bytes` uses wider lanes on compatible hardware and a scalar tail. Regular expressions use a non-backtracking engine with a 250 ms timeout. The XML reader disables DTD processing.
 
 <<< @/../examples/integration/standard-data.vela
 

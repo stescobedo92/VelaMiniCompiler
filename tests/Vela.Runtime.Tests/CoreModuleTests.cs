@@ -63,6 +63,11 @@ public sealed class CoreModuleTests
         Assert.True(VelaTime.UtcUnixMilliseconds() > 0);
         Assert.True(VelaTime.ElapsedMilliseconds(start, end, "test:1:1") >= 0);
         Assert.Throws<VelaOverflowException>(() => VelaTime.ElapsedMilliseconds(long.MinValue, long.MaxValue, "test:1:1"));
+
+        // A program that runs for ten years, with the clock of any system.
+        var tenYears = 10L * 365 * 24 * 60 * 60;
+        Assert.Equal(tenYears * 1_000, VelaTime.ElapsedMilliseconds(0, tenYears * System.Diagnostics.Stopwatch.Frequency, "test:1:1"));
+        Assert.Equal(tenYears * 1_000_000, VelaTime.ElapsedMicroseconds(0, tenYears * System.Diagnostics.Stopwatch.Frequency, "test:1:1"));
         Assert.InRange(VelaRandom.NextInt(1, 3, "test:1:1"), 1, 2);
         Assert.InRange(VelaRandom.NextDouble(), 0d, 1d);
         Assert.Throws<VelaFormatException>(() => VelaRandom.NextInt(2, 2, "test:1:1"));

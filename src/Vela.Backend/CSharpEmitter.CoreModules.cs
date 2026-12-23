@@ -53,6 +53,7 @@ internal sealed partial class CSharpEmitter
             "vela.core.duckdb" => WithSourceLocation(EmitDataCall(call, member.Member, arguments, module), call),
             "vela.core.json" => EmitJsonCall(call, member.Member, arguments),
             "vela.core.crypto" => EmitCryptoCall(call, member.Member, arguments),
+            "vela.core.secret" => EmitSecretCall(call, member.Member, arguments),
             "vela.core.tcp" => EmitTcpCall(call, member.Member, arguments),
             "vela.core.text" => EmitTextCall(call, member.Member, arguments),
             "vela.core.math" => EmitMathCall(call, member.Member, arguments),
@@ -131,7 +132,32 @@ internal sealed partial class CSharpEmitter
         "hmac_sha256" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text], values => $"VelaCrypto.HmacSha256({values[0]}, {values[1]})"),
         "constant_time_equals" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text, VelaType.Text], values => $"VelaCrypto.ConstantTimeEquals({values[0]}, {values[1]})"),
         "random_hex" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Int], values => $"VelaCrypto.RandomHex({values[0]}, {SourceLocationCode(call)})"),
+        "random_bytes" => EmitLocatedFunction(call, operation, arguments, VelaType.Bytes, [VelaType.Int], values => $"VelaCrypto.RandomBytes({values[0]})"),
+        "random_token" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => "VelaCrypto.RandomToken()"),
+        "sha256_bytes" => EmitCoreFunction(call, operation, arguments, VelaType.Bytes, [VelaType.Bytes], values => $"VelaCrypto.Sha256Bytes({values[0]})"),
+        "sha512_bytes" => EmitCoreFunction(call, operation, arguments, VelaType.Bytes, [VelaType.Bytes], values => $"VelaCrypto.Sha512Bytes({values[0]})"),
+        "hmac_sha256_bytes" => EmitCoreFunction(call, operation, arguments, VelaType.Bytes, [VelaType.Bytes, VelaType.Bytes], values => $"VelaCrypto.HmacSha256Bytes({values[0]}, {values[1]})"),
+        "verify_hmac_sha256" => EmitLocatedFunction(call, operation, arguments, VelaType.Bool, [VelaType.Bytes, VelaType.Bytes, VelaType.Text], values => $"VelaCrypto.VerifyHmacSha256({values[0]}, {values[1]}, {values[2]})"),
+        "hash_password" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaPasswords.Hash({values[0]})"),
+        "verify_password" => EmitLocatedFunction(call, operation, arguments, VelaType.PasswordCheck, [VelaType.Text, VelaType.Text], values => $"VelaPasswords.Verify({values[0]}, {values[1]})"),
+        "create_key" => EmitCoreFunction(call, operation, arguments, VelaType.CryptoKey, [], _ => "VelaCryptoKey.Create()"),
+        "key_from_base64" => EmitLocatedFunction(call, operation, arguments, VelaType.CryptoKey, [VelaType.Text], values => $"VelaCryptoKey.FromBase64({values[0]})"),
+        "key_to_base64" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.CryptoKey], values => $"{values[0]}.ToBase64()"),
+        "encrypt" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.CryptoKey, VelaType.Text, VelaType.Text], values => $"VelaCrypto.Encrypt({values[0]}, {values[1]}, {values[2]})"),
+        "decrypt" => EmitLocatedFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.CryptoKey, VelaType.Text, VelaType.Text], values => $"VelaCrypto.Decrypt({values[0]}, {values[1]}, {values[2]})"),
+        "encrypt_bytes" => EmitLocatedFunction(call, operation, arguments, VelaType.Bytes, [VelaType.CryptoKey, VelaType.Bytes, VelaType.Text], values => $"VelaCrypto.EncryptBytes({values[0]}, {values[1]}, {values[2]})"),
+        "decrypt_bytes" => EmitLocatedFunction(call, operation, arguments, new VelaType("Option", [VelaType.Bytes]), [VelaType.CryptoKey, VelaType.Bytes, VelaType.Text], values => $"VelaCrypto.DecryptBytes({values[0]}, {values[1]}, {values[2]})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.crypto")
+    };
+
+    private ExpressionResult EmitSecretCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
+    {
+        "of" => EmitCoreFunction(call, operation, arguments, VelaType.Secret, [VelaType.Text], values => $"new VelaSecret({values[0]})"),
+        "from_env" => EmitLocatedFunction(call, operation, arguments, VelaType.Secret, [VelaType.Text], values => $"VelaSecret.FromEnvironment({values[0]})"),
+        "from_file" => EmitLocatedFunction(call, operation, arguments, VelaType.Secret, [VelaType.Text], values => $"VelaSecret.FromFile({values[0]})"),
+        "reveal" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Secret], values => $"{values[0]}.Reveal()"),
+        "bytes" => EmitLocatedFunction(call, operation, arguments, VelaType.Bytes, [VelaType.Secret], values => $"{values[0]}.Bytes()"),
+        _ => ReportUnknownCoreOperation(operation, "vela.core.secret")
     };
 
     private ExpressionResult EmitTcpCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
@@ -306,7 +332,19 @@ internal sealed partial class CSharpEmitter
     {
         "utc_unix_milliseconds" => EmitCoreFunction(call, operation, arguments, VelaType.Long, [], _ => "VelaTime.UtcUnixMilliseconds()"),
         "monotonic_ticks" => EmitCoreFunction(call, operation, arguments, VelaType.Long, [], _ => "VelaTime.MonotonicTicks()"),
-        "elapsed_milliseconds" => EmitCoreFunction(call, operation, arguments, VelaType.Long, [VelaType.Long, VelaType.Long], values => $"VelaTime.ElapsedMilliseconds({values[0]}, {values[1]}, {SourceLocationCode(call)})"),
+        "elapsed_milliseconds" => EmitLocatedFunction(call, operation, arguments, VelaType.Long, [VelaType.Long, VelaType.Long], values => $"VelaTime.ElapsedMilliseconds({values[0]}, {values[1]})"),
+        "elapsed_microseconds" => EmitLocatedFunction(call, operation, arguments, VelaType.Long, [VelaType.Long, VelaType.Long], values => $"VelaTime.ElapsedMicroseconds({values[0]}, {values[1]})"),
+        "now" => EmitCoreFunction(call, operation, arguments, VelaType.Instant, [], _ => "VelaInstant.Now()"),
+        "parse" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Instant]), [VelaType.Text], values => $"VelaInstant.Parse({values[0]})"),
+        "to_text" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Instant], values => $"{values[0]}.ToString()"),
+        "format" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Instant, VelaType.Text, VelaType.Text], values => $"VelaCalendar.Format({values[0]}, {values[1]}, {values[2]})"),
+        "add_milliseconds" => EmitLocatedFunction(call, operation, arguments, VelaType.Instant, [VelaType.Instant, VelaType.Long], values => $"{values[0]}.AddMilliseconds({values[1]})"),
+        "add_seconds" => EmitLocatedFunction(call, operation, arguments, VelaType.Instant, [VelaType.Instant, VelaType.Long], values => $"{values[0]}.AddSeconds({values[1]})"),
+        "add_days" => EmitLocatedFunction(call, operation, arguments, VelaType.Instant, [VelaType.Instant, VelaType.Long], values => $"{values[0]}.AddDays({values[1]})"),
+        "milliseconds_between" => EmitCoreFunction(call, operation, arguments, VelaType.Long, [VelaType.Instant, VelaType.Instant], values => $"{values[0]}.MillisecondsTo({values[1]})"),
+        "seconds_between" => EmitCoreFunction(call, operation, arguments, VelaType.Long, [VelaType.Instant, VelaType.Instant], values => $"{values[0]}.SecondsTo({values[1]})"),
+        "from_unix_milliseconds" => EmitLocatedFunction(call, operation, arguments, VelaType.Instant, [VelaType.Long], values => $"VelaInstant.FromUnixMilliseconds({values[0]})"),
+        "to_unix_milliseconds" => EmitCoreFunction(call, operation, arguments, VelaType.Long, [VelaType.Instant], values => $"{values[0]}.ToUnixMilliseconds()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.time")
     };
 
@@ -340,6 +378,13 @@ internal sealed partial class CSharpEmitter
         "full_path" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaIo.FullPath({values[0]}, {SourceLocationCode(call)})"),
         "temporary_file" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaIo.TemporaryFile({SourceLocationCode(call)})"),
         "temporary_directory" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [], _ => $"VelaIo.TemporaryDirectory({SourceLocationCode(call)})"),
+        "read_bytes" => EmitLocatedFunction(call, operation, arguments, VelaType.Bytes, [VelaType.Text], values => $"VelaIo.ReadBytes({values[0]})"),
+        "write_bytes" => EmitLocatedFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text, VelaType.Bytes], values => $"VelaIo.WriteBytes({values[0]}, {values[1]})"),
+        "write_text_atomic" => EmitLocatedFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text, VelaType.Text], values => $"VelaIo.WriteTextAtomic({values[0]}, {values[1]})"),
+        "write_bytes_atomic" => EmitLocatedFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text, VelaType.Bytes], values => $"VelaIo.WriteBytesAtomic({values[0]}, {values[1]})"),
+        "child" => EmitLocatedFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.Text, VelaType.Text], values => $"VelaIo.Child({values[0]}, {values[1]})"),
+        "modified_at" => EmitLocatedFunction(call, operation, arguments, VelaType.Instant, [VelaType.Text], values => $"VelaIo.ModifiedAt({values[0]})"),
+        "list_all_files" => EmitLocatedFunction(call, operation, arguments, new VelaType("Array", [VelaType.Text]), [VelaType.Text], values => $"VelaIo.ListAllFiles({values[0]})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.io")
     };
 
@@ -366,6 +411,9 @@ internal sealed partial class CSharpEmitter
         "write_error_line" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text], values => $"VelaConsole.WriteErrorLine({values[0]})"),
         "is_output_redirected" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [], _ => "VelaConsole.IsOutputRedirected()"),
         "supports_color" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [], _ => "VelaConsole.SupportsColor()"),
+        "read_line" => EmitLocatedFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.Text], values => $"VelaConsole.ReadLine({values[0]})"),
+        "read_password" => EmitLocatedFunction(call, operation, arguments, new VelaType("Option", [VelaType.Text]), [VelaType.Text], values => $"VelaConsole.ReadPassword({values[0]})"),
+        "read_all" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [], _ => "VelaConsole.ReadAll()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.console")
     };
 
@@ -690,6 +738,9 @@ internal sealed partial class CSharpEmitter
         "base64_encode" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaEncoding.Base64Encode({values[0]})"),
         "hex_decode" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaEncoding.HexDecode({values[0]}, {SourceLocationCode(call)})"),
         "base64_decode" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaEncoding.Base64Decode({values[0]}, {SourceLocationCode(call)})"),
+        "url_encode" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaEncoding.UrlEncode({values[0]})"),
+        "url_decode" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaEncoding.UrlDecode({values[0]})"),
+        "html_encode" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaEncoding.HtmlEncode({values[0]})"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.encoding")
     };
 

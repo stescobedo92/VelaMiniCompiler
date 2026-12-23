@@ -6,10 +6,9 @@ Calendar dates without a time.
 include vela.core.date as date;
 
 fn main() -> Void {
-    let start = date.parse("2028-02-28");
-    if start.has_value {
-        print(date.to_text(date.add_days(start.value, 1)));
-    }
+    let today = date.today("America/Mexico_City");
+    print(date.to_text(date.add_months(today, 1)));
+    print(date.days_between(today, date.from_parts(2030, 1, 1)));
 }
 ```
 
@@ -22,5 +21,13 @@ The compiler contains this module, so a program can use it **without installing 
 | `date.parse(Text) -> Option<Date>` |
 | `date.add_days(Date, Int) -> Date` |
 | `date.to_text(Date) -> Text` |
+| `date.today(Text) -> Date` |
+| `date.from_parts(Int, Int, Int) -> Date` |
+| `date.year(Date) -> Int` |
+| `date.month(Date) -> Int` |
+| `date.day(Date) -> Int` |
+| `date.weekday(Date) -> Int` |
+| `date.add_months(Date, Int) -> Date` |
+| `date.days_between(Date, Date) -> Int` |
 
-Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html#streams).
+Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/guides/date-and-time.html).

@@ -44,18 +44,18 @@ Escribe el manejador específico antes del general. El compilador rechaza el ord
 | --- | --- |
 | `VelaDatabaseException` | `vela.core.sqlite`, `vela.core.postgres` y `vela.core.duckdb`, con cada error del motor |
 | `VelaNetworkException` | `vela.core.http`, `vela.core.graphql`, `vela.core.grpc` y `vela.core.tcp`: un puerto ocupado, una conexión rechazada, un tiempo agotado o un error en la configuración de un servidor |
-| `VelaIoException` | `vela.core.io` y `vela.core.stream`. También una consulta tipada cuyas columnas no coinciden con el registro, un método de NuGet y una biblioteca nativa |
-| `VelaFormatException` | Texto que no se puede leer o escribir como JSON, hexadecimal, Base64 o UTF-8, y un argumento fuera de su intervalo |
+| `VelaIoException` | `vela.core.io` y `vela.core.stream`, un `Secret` que falta y el cifrado en un sistema que no lo tiene. También una consulta tipada cuyas columnas no coinciden con el registro, un método de NuGet y una biblioteca nativa |
+| `VelaFormatException` | Texto que no se puede leer o escribir como JSON, hexadecimal, Base64 o UTF-8, una clave que no es válida, una zona horaria o un día que no existe, y un argumento fuera de su intervalo |
 | `VelaAssertionException` | Un `assert` que no se cumple |
 | `VelaProcessException` | `vela.core.system` |
 | `VelaConcurrencyException` | `vela.concurrent` y los canales: un bloqueo liberado dos veces o un valor enviado a un canal cerrado. También una lista que cambia mientras uno de sus métodos la lee |
 | `VelaCancellationException` | Cualquier operación que se detiene porque el programa la canceló |
 | `VelaDependencyInjectionException` | `vela.core.di`: un servicio sin registrar, un ciclo o un proveedor cerrado |
 | `VelaIndexOutOfRangeException`, `VelaKeyNotFoundException`, `VelaNullReferenceException` | Un índice, una clave o un valor opcional que no existe |
-| `VelaOverflowException`, `VelaArithmeticException`, `VelaInvalidCastException` | La aritmética comprobada y las conversiones |
+| `VelaOverflowException`, `VelaArithmeticException`, `VelaInvalidCastException` | La aritmética comprobada y las conversiones, también con fechas e instantes |
 | `VelaCleanupException` | Varios fallos, cuando un `defer` falla mientras otro fallo está en camino |
 
-Algunas funciones devuelven el fallo como un valor y no lo lanzan. Una llamada de un cliente gRPC tipado devuelve `Result<T, GrpcError>`. `json.deserialize`, `yaml.deserialize` y las funciones `try_` devuelven un `Option`.
+Algunas funciones devuelven el fallo como un valor y no lo lanzan. Una llamada de un cliente gRPC tipado devuelve `Result<T, GrpcError>`. `json.deserialize`, `yaml.deserialize`, `time.parse`, `crypto.decrypt`, `io.child` y las funciones `try_` devuelven un `Option`.
 
 El constructor de un servicio también puede fallar. En ese caso `di.get_required` lanza el fallo del constructor, de modo que un manejador de `VelaDatabaseException` sigue funcionando.
 

@@ -9,7 +9,7 @@ public sealed class CoreFunctionTests
     private const string Modules = """
         include vela.core.text as text;
         include vela.core.math as math;
-        include vela.core.date as date;
+        include vela.core.date as date; include vela.core.time as time;
 
         """;
 
@@ -143,6 +143,7 @@ public sealed class CoreFunctionTests
             let levels = [Level.High, Level.Low]; levels.sort(); print(levels.first().value);
             let flags = [true, false]; flags.sort(); print(flags.first().value);
             let days = [later, first]; days.sort(); print(date.to_text(days.first().value));
+            let moments = [time.parse("2026-02-01T10:00:00Z").value, time.parse("2026-02-01T10:00:00+01:00").value]; moments.sort(); print(moments.first().value);
             let words = ["b", "C", "a"]; words.sort(); print(text.join(words, ""));
             let numbers = [2.5, -1.0, 2.0]; numbers.sort(); print(numbers.first().value);
         }
@@ -155,6 +156,7 @@ public sealed class CoreFunctionTests
         Low
         False
         2026-01-01
+        2026-02-01T09:00:00Z
         Cab
         -1
         """);

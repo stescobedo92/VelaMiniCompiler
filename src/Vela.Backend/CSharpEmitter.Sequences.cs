@@ -30,7 +30,7 @@ internal sealed partial class CSharpEmitter
                 return EmitCollectionOperation(call, receiver, member, "Sort", VelaType.Unit, arguments, []);
             case "sort_by":
                 var key = ResultOfFunction(call, member, arguments, element);
-                EnsureOrdered(key, call.Arguments.Count == 0 ? call.Span : call.Arguments[0].Span, "Return a number, Bool, Text, Date or an enum without data.");
+                EnsureOrdered(key, call.Arguments.Count == 0 ? call.Span : call.Arguments[0].Span, "Return a number, Bool, Text, Date, Instant or an enum without data.");
                 return EmitLocatedOperation(call, receiver, member, "SortBy", VelaType.Unit, arguments, [CreateFunctionType([element], key)]);
             case "sort_with":
                 return EmitLocatedOperation(call, receiver, member, "SortWith", VelaType.Unit, arguments, [CreateFunctionType([element, element], VelaType.Int)]);

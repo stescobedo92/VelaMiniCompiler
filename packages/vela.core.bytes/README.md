@@ -1,6 +1,6 @@
 # vela.core.bytes
 
-Binary data: text, hexadecimal and slices.
+Binary data: text, hexadecimal, Base64 and slices.
 
 ```vela
 include vela.core.bytes as bytes;
@@ -25,5 +25,10 @@ The compiler contains this module, so a program can use it **without installing 
 | `bytes.slice(Bytes, Int, Int) -> Bytes` |
 | `bytes.length(Bytes) -> Int` |
 | `bytes.get(Bytes, Int) -> Int` |
+| `bytes.concat(Bytes, Bytes) -> Bytes` |
+| `bytes.to_base64(Bytes) -> Text` |
+| `bytes.from_base64(Text) -> Option<Bytes>` |
+| `bytes.to_base64_url(Bytes) -> Text` |
+| `bytes.from_base64_url(Text) -> Option<Bytes>` |
 
 Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html#streams).

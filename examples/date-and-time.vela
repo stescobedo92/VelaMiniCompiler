@@ -1,0 +1,47 @@
+// Run with: vela run examples/date-and-time.vela
+include vela.core.date as date;
+include vela.core.json as json;
+include vela.core.time as time;
+
+record Meeting {
+    title: Text;
+    starts_at: Instant;
+    invoice_date: Date;
+}
+
+fn main() -> Void {
+    let parsed = time.parse("2026-12-23T10:00:00-06:00");
+    if !parsed.has_value {
+        return;
+    }
+    let start = parsed.value;
+    let finish = time.add_seconds(start, 90 * 60);
+
+    // The same moment on three clocks.
+    print(start);
+    print(time.format(start, "yyyy-MM-dd HH:mm zzz", "America/Mexico_City"));
+    print(time.format(start, "d MMMM yyyy, HH:mm", "Europe/Madrid"));
+
+    print(start < finish);
+    print(time.seconds_between(start, finish));
+
+    // A date has no clock, so a month later is always a date.
+    let closing = date.from_parts(2027, 1, 31);
+    print(date.to_text(date.add_months(closing, 1)));
+    print(date.days_between(date.from_parts(2026, 12, 23), closing));
+    print(date.weekday(closing));
+
+    let text = json.serialize(Meeting("Planning", start, closing));
+    print(text);
+    let meeting = json.deserialize<Meeting>(text);
+    print(meeting.has_value && meeting.value.starts_at == start);
+
+    // A text without an offset does not say which moment it is.
+    print(time.parse("2026-12-23T10:00:00").has_value);
+    try {
+        print(date.to_text(date.today("America/Atlantis")));
+    }
+    catch VelaFormatException error {
+        print("that time zone does not exist");
+    }
+}

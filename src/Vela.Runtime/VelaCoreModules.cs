@@ -10,7 +10,7 @@ namespace Vela.Runtime;
 #pragma warning disable CS1591 // The overload families are compiler intrinsics documented by Vela's core-module contract.
 
 /// <summary>Provides cryptographic hashes and comparisons for explicitly imported Vela code.</summary>
-public static class VelaCrypto
+public static partial class VelaCrypto
 {
     /// <summary>Computes a lower-case hexadecimal SHA-256 digest of UTF-8 text.</summary>
     public static string Sha256(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -18,7 +18,10 @@ public static class VelaCrypto
     /// <summary>Computes a lower-case hexadecimal HMAC-SHA256 digest of UTF-8 text.</summary>
     public static string HmacSha256(string key, string value) => Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(value)));
 
-    /// <summary>Compares UTF-8 text in fixed time when both encoded inputs have equal length.</summary>
+    /// <summary>
+    /// Compares UTF-8 text in fixed time when both encoded inputs have equal length. The case of the letters counts, so
+    /// <see cref="VerifyHmacSha256"/> is the one for a hexadecimal signature.
+    /// </summary>
     public static bool ConstantTimeEquals(string left, string right)
     {
         var leftBytes = Encoding.UTF8.GetBytes(left);
@@ -140,11 +143,15 @@ public static class VelaTime
 {
     public static long UtcUnixMilliseconds() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public static long MonotonicTicks() => Stopwatch.GetTimestamp();
-    public static long ElapsedMilliseconds(long startTicks, long endTicks, string sourceLocation)
+    public static long ElapsedMilliseconds(long startTicks, long endTicks, string sourceLocation) => Elapsed(startTicks, endTicks, 1_000, sourceLocation);
+    public static long ElapsedMicroseconds(long startTicks, long endTicks, string sourceLocation) => Elapsed(startTicks, endTicks, 1_000_000, sourceLocation);
+
+    private static long Elapsed(long startTicks, long endTicks, long unitsPerSecond, string sourceLocation)
     {
         try
         {
-            return checked((endTicks - startTicks) * 1000L / Stopwatch.Frequency);
+            // Linux counts nanoseconds, so the product passes 64 bits after a few hours.
+            return checked((long)(Math.BigMul(checked(endTicks - startTicks), unitsPerSecond) / Stopwatch.Frequency));
         }
         catch (OverflowException exception)
         {
@@ -170,7 +177,7 @@ public static class VelaRandom
 }
 
 /// <summary>Provides UTF-8 text file operations with Vela-specific failures.</summary>
-public static class VelaIo
+public static partial class VelaIo
 {
     // Without the byte order mark, which many programs read as part of the text. A file that has one is read without it.
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
@@ -366,7 +373,8 @@ public static class VelaIo
     {
         try
         {
-            return Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "vela-" + Guid.NewGuid().ToString("N"))).FullName;
+            // Only the user of the program can read it. On Windows, the folder of temporary files already belongs to that user.
+            return Directory.CreateTempSubdirectory("vela-").FullName;
         }
         catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
         {
@@ -396,7 +404,7 @@ public static class VelaIo
 }
 
 /// <summary>Provides explicit text encoding utilities.</summary>
-public static class VelaEncoding
+public static partial class VelaEncoding
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 

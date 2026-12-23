@@ -509,17 +509,19 @@ them. Their aliases default to the final module name.
 | Import | Representative operations |
 | --- | --- |
 | `vela.core.json` | `is_valid`, `compact`, `pretty`, `quote`, `try_get_text/int/bool` |
-| `vela.core.crypto` | `sha256`, `hmac_sha256`, fixed-time comparison, random hex |
+| `vela.core.crypto` | passwords, encryption, digests, signatures, random values |
+| `vela.core.secret` | values that never appear in the output, in logs or in JSON |
 | `vela.core.tcp` | bounded synchronous connect, send, receive, close |
 | `vela.core.text` | search, trim, casing, parsing/formatting, Unicode scalar creation |
 | `vela.core.math` | `abs`, `min`, `max`, `clamp`, `sqrt`, `pow` |
-| `vela.core.time` | UTC milliseconds and monotonic timing |
+| `vela.core.time` | exact moments, time zones and monotonic timing |
+| `vela.core.date` | calendar dates, their parts and the current day of a time zone |
 | `vela.core.random` | fast integer and double random values |
-| `vela.core.io` | files/directories, deterministic listing, paths, temporary workspaces |
-| `vela.core.encoding` | UTF-8 byte count, hexadecimal and Base64 conversion |
+| `vela.core.io` | text and binary files, atomic writes, deterministic listing, paths, temporary workspaces |
+| `vela.core.encoding` | UTF-8 byte count, hexadecimal, Base64, URL and HTML conversion |
 | `vela.core.env` | environment variables, process arguments, current directory |
 | `vela.core.system` | direct bounded process execution, executable lookup, process metadata |
-| `vela.core.console` | stdout/stderr output, redirection and color capability |
+| `vela.core.console` | lines, passwords and the whole input, stdout/stderr output, redirection and color capability |
 | `vela.core.gui` | Cross-platform Avalonia UI: forms, layout panels, tabs, trees, dialogs, clipboard, timers, callbacks, and UI-thread dispatch |
 | `vela.concurrent` | cancellation, `sleep_async`, mutex/RwLock operations, and task-group create/spawn/join |
 | `vela.core.http` | hosted HTTP/REST, Swagger/OpenAPI, simple and detailed TLS client requests, redirect limits, and streamed bodies |

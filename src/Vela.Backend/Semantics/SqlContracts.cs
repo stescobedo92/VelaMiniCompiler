@@ -54,7 +54,7 @@ internal sealed class SqlContracts
 
     private static string FieldType(RecordFieldSyntax f) => f.Type is NamedTypeSyntax
         { Qualifier: null, TypeArguments.Count: 0, QuestionToken: null, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or
-            "Float" or "Double" or "Decimal" or "Text" or "Uuid" or "Date" or "Bytes" } type
+            "Float" or "Double" or "Decimal" or "Text" or "Uuid" or "Date" or "Instant" or "Bytes" } type
         ? type.Identifier.Text : throw new FormatException($"Unsupported SQL field '{f.Identifier.Text}'.");
 
     internal static bool Identifier(string text) => text.Length is > 0 and <= 63 &&
@@ -83,6 +83,7 @@ internal sealed class SqlContracts
             "Float" => "REAL", "Double" => "DOUBLE PRECISION", "Text" => "TEXT",
             "Decimal" when sqlite => "TEXT", "Decimal" when postgres => "NUMERIC",
             "Uuid" => sqlite ? "TEXT" : "UUID", "Date" => sqlite ? "TEXT" : "DATE",
+            "Instant" => sqlite ? "TEXT" : "TIMESTAMPTZ",
             "Bytes" => postgres ? "BYTEA" : "BLOB",
             _ => throw new FormatException($"Use an explicit migration for {type} with this provider.")
         };

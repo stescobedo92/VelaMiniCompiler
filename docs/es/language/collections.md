@@ -28,7 +28,7 @@ Las colecciones de Vela son tipos concretos del runtime. El orden de recorrido y
 | Productores y consumidores | `Channel<T>` | Entrega | Envíos con capacidad acotada o ilimitada |
 | Pertenencia para índices enteros | `BitSet` | Índices activos ascendentes | Operaciones de palabra O(1) |
 
-La clave de un mapa y el elemento de un conjunto necesitan igualdad: un número, `Text`, `Bool`, `Date`, `Uuid`, un registro, una enumeración, una estructura, un valor opcional, un `Result` o una tupla de ellos. En código genérico, declara el parámetro de tipo como `K: Equatable`. Sin esa restricción, el compilador produce `VEL3006`.
+La clave de un mapa y el elemento de un conjunto necesitan igualdad: un número, `Text`, `Bool`, `Date`, `Instant`, `Uuid`, un registro, una enumeración, una estructura, un valor opcional, un `Result` o una tupla de ellos. En código genérico, declara el parámetro de tipo como `K: Equatable`. Sin esa restricción, el compilador produce `VEL3006`.
 
 ```vela
 class Cache<K: Equatable, V>(load: Fn<(K), V>) {
@@ -45,7 +45,7 @@ class Cache<K: Equatable, V>(load: Fn<(K), V>) {
 
 ## Tipos con orden {#order}
 
-`sort`, `binary_search`, la clave de `sort_by`, `SortedMap`, `SortedSet` y `PriorityQueue` necesitan un tipo con orden: un número, `Text`, `Bool`, `Date` o una enumeración sin datos. El texto se compara por sus códigos UTF-16, así que `"Z"` va antes que `"a"` en todos los equipos. Una enumeración sigue el orden de su declaración. En código genérico, declara el parámetro de tipo como `T: Comparable`. Sin un orden, el compilador produce `VEL3006`.
+`sort`, `binary_search`, la clave de `sort_by`, `SortedMap`, `SortedSet` y `PriorityQueue` necesitan un tipo con orden: un número, `Text`, `Bool`, `Date`, `Instant` o una enumeración sin datos. El texto se compara por sus códigos UTF-16, así que `"Z"` va antes que `"a"` en todos los equipos. Una enumeración sigue el orden de su declaración. En código genérico, declara el parámetro de tipo como `T: Comparable`. Sin un orden, el compilador produce `VEL3006`.
 
 ## List
 
