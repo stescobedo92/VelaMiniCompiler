@@ -96,7 +96,7 @@ internal sealed class PortableSemantics(Semantics.VelaIntermediate intermediate)
             var parameters = fn.Parameters.Select(p =>
             {
                 var id = p.Identifier.Text;
-                if (p.Type is FunctionTypeSyntax callback)
+                if (p.Type is FunctionTypeSyntax { QuestionToken: null } callback)
                 {
                     var inputs = callback.ParameterTypes.Select((type, i) => Input("p" + i.ToString(CultureInfo.InvariantCulture), type)).ToArray();
                     var output = RecordLayout(callback.ReturnType);

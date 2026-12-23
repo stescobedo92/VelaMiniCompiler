@@ -1143,7 +1143,7 @@ public sealed class VelaParser
                 _diagnostics.ReportError("P016", TextSpan.FromBounds(left.Span.Start, right.Span.End), "Tuple types require between two and eight elements.", "Use '(First, Second)' through an eight-element tuple.");
             }
 
-            return new TupleTypeSyntax(left, elements, right);
+            return new TupleTypeSyntax(left, elements, right, ParseOptionalMark());
         }
 
         if (Current.Kind == TokenKind.Identifier && string.Equals(Current.Text, "Fn", StringComparison.Ordinal))
@@ -1189,9 +1189,10 @@ public sealed class VelaParser
             typeArguments = arguments;
         }
 
-        SyntaxToken? question = Current.Kind == TokenKind.Question ? NextToken() : null;
-        return new NamedTypeSyntax(identifier, less, typeArguments, greater, question, qualifier);
+        return new NamedTypeSyntax(identifier, less, typeArguments, greater, ParseOptionalMark(), qualifier);
     }
+
+    private SyntaxToken? ParseOptionalMark() => Current.Kind == TokenKind.Question ? NextToken() : null;
 
     private FunctionTypeSyntax ParseFunctionType()
     {
@@ -1218,7 +1219,7 @@ public sealed class VelaParser
         var comma = Match(TokenKind.Comma);
         var returnType = ParseType();
         var greater = MatchGenericClose();
-        return new FunctionTypeSyntax(fn, less, leftParen, parameterTypes, rightParen, comma, returnType, greater);
+        return new FunctionTypeSyntax(fn, less, leftParen, parameterTypes, rightParen, comma, returnType, greater, ParseOptionalMark());
     }
 
     private LambdaExpressionSyntax ParseLambdaExpression()
@@ -1778,6 +1779,21 @@ public sealed class VelaParser
     /// <summary>Moves <paramref name="index"/> after the type that starts there. Returns false when there is none.</summary>
     private bool SkipType(ref int index, ref int closed, int depth)
     {
+        if (!SkipTypeName(ref index, ref closed, depth))
+        {
+            return false;
+        }
+
+        if (closed == 0 && _tokens[index].Kind == TokenKind.Question)
+        {
+            index = IndexAfter(index);
+        }
+
+        return true;
+    }
+
+    private bool SkipTypeName(ref int index, ref int closed, int depth)
+    {
         if (depth > MaxDepth)
         {
             return false;
@@ -1825,17 +1841,7 @@ public sealed class VelaParser
             index = IndexAfter(index);
         }
 
-        if (_tokens[index].Kind == TokenKind.Less && !SkipTypeList(ref index, ref closed, depth + 1))
-        {
-            return false;
-        }
-
-        if (closed == 0 && _tokens[index].Kind == TokenKind.Question)
-        {
-            index = IndexAfter(index);
-        }
-
-        return true;
+        return _tokens[index].Kind != TokenKind.Less || SkipTypeList(ref index, ref closed, depth + 1);
     }
 
     private bool SkipTypesInParentheses(ref int index, ref int closed, int depth, int minimum)
