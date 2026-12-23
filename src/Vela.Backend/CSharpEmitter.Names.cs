@@ -80,7 +80,7 @@ internal sealed partial class CSharpEmitter
         return key is null ? null : _enums.GetValueOrDefault(key);
     }
 
-    private ExpressionResult EmitModuleConstant(SyntaxToken name, string module)
+    private ExpressionResult EmitModuleMember(SyntaxToken name, string module)
     {
         if (_modules.ConstantKey(module, name) is { } key && _constants.TryGetValue(key, out var constant))
         {
@@ -88,7 +88,13 @@ internal sealed partial class CSharpEmitter
             return EvaluateConstant(constant);
         }
 
-        Report("VEL3044", name.Span, $"Module '{module}' has no constant '{name.Text}'.", "Call its functions and construct its types with parentheses.");
+        var functionKey = VelaModuleIndex.Key(module, name.Text);
+        if (name.Text != "main" && _functions.TryGetValue(functionKey, out var function))
+        {
+            return EmitFunctionName(name, functionKey, function);
+        }
+
+        Report("VEL3044", name.Span, $"Module '{module}' has no constant or function '{name.Text}'.", "Construct its types with parentheses.");
         return new ExpressionResult(VelaType.Unknown, "default");
     }
 

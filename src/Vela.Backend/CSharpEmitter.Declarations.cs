@@ -10,20 +10,21 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
+    // Every type is public in C#, because Vela checks access itself (VEL3043) and C# rejects a public record that has a
+    // field of an internal type.
     private void EmitEnum(EnumDeclarationSyntax declaration)
     {
         BeginDeclaration();
         ValidateAttributes(declaration.Attributes ?? [], AttributeTarget.Type);
-        var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
         var symbol = _enums[_modules.TypeKey(declaration.Identifier)];
         if (symbol.IsAlgebraic)
         {
-            EmitAlgebraicEnum(declaration, symbol, accessibility);
+            EmitAlgebraicEnum(declaration, symbol);
             return;
         }
 
         WriteLineDirective(declaration);
-        _writer.WriteLine($"{accessibility} enum {EscapeIdentifier(symbol.Key)}");
+        _writer.WriteLine($"public enum {EscapeIdentifier(symbol.Key)}");
         _writer.WriteLine("{");
         _writer.Indent();
         for (var index = 0; index < declaration.Members.Count; index++)
@@ -42,13 +43,13 @@ internal sealed partial class CSharpEmitter
     /// Emits an enum with data as a readonly struct: a one-byte tag and shared field slots, static factories per
     /// variant, value equality, hashing, and a readable ToString. Values never allocate.
     /// </summary>
-    private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol, string accessibility)
+    private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol)
     {
         var layout = GetAlgebraicLayout(symbol);
         var name = EscapeIdentifier(symbol.Key);
         var tagType = declaration.Members.Count <= 256 ? "byte" : "int";
         WriteLineDirective(declaration);
-        _writer.WriteLine($"{accessibility} readonly struct {name} : IEquatable<{name}>");
+        _writer.WriteLine($"public readonly struct {name} : IEquatable<{name}>");
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine($"internal enum __VelaCase : {tagType}");
@@ -271,7 +272,6 @@ internal sealed partial class CSharpEmitter
     {
         var genericNames = symbol.GenericNames;
         var whereClauses = FormatWhereClauses(declaration.GenericParameters);
-        var accessibility = declaration.PublicKeyword is null ? "internal" : "public";
         var genericSuffix = FormatGenericParameterNames(genericNames);
         var implementedTypes = declaration.ImplementedInterfaces
             .Select(type => ResolveType(type, genericNames, type.Span))
@@ -285,7 +285,7 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3006", declaration.ImplementsKeyword.Span, "An interface cannot implement another interface.", "List inherited interfaces after the interface name in a future language version.");
             }
 
-            _writer.WriteLine($"{accessibility} interface {EscapeIdentifier(symbol.Key)}{genericSuffix}{whereClauses}");
+            _writer.WriteLine($"public interface {EscapeIdentifier(symbol.Key)}{genericSuffix}{whereClauses}");
             _writer.WriteLine("{");
             _writer.Indent();
             foreach (var method in declaration.Members.OfType<InterfaceMethodSyntax>())
@@ -308,7 +308,7 @@ internal sealed partial class CSharpEmitter
         ValidateImplementedInterfaces(symbol);
         var kind = declaration.Kind == ObjectDeclarationKind.Struct ? "struct" : "class";
         var suffix = implementedTypes.Length == 0 ? string.Empty : " : " + string.Join(", ", implementedTypes);
-        _writer.WriteLine($"{accessibility} {kind} {EscapeIdentifier(symbol.Key)}{genericSuffix}{suffix}{whereClauses}");
+        _writer.WriteLine($"public {kind} {EscapeIdentifier(symbol.Key)}{genericSuffix}{suffix}{whereClauses}");
         _writer.WriteLine("{");
         _writer.Indent();
 

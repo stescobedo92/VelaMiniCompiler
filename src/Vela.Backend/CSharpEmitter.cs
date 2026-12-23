@@ -845,11 +845,9 @@ internal sealed partial class CSharpEmitter
         }
 
         var functionKey = _modules.FunctionKey(name.Identifier);
-        if (_functions.ContainsKey(functionKey))
+        if (_functions.TryGetValue(functionKey, out var function))
         {
-            _modules.CheckFunction(name.Identifier, functionKey);
-            ReferenceTopLevel(name.Identifier, functionKey);
-            return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(functionKey));
+            return EmitFunctionName(name.Identifier, functionKey, function);
         }
 
         var typeKey = _modules.TypeKey(name.Identifier);
@@ -861,6 +859,28 @@ internal sealed partial class CSharpEmitter
 
         Report("VEL3001", name.Span, $"Unknown name '{name.Identifier.Text}'.", "Declare the name before using it or correct the spelling.");
         return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(name.Identifier.Text));
+    }
+
+    /// <summary>Emits a function that is used as a value. A generic function has no type until it is called.</summary>
+    private ExpressionResult EmitFunctionName(SyntaxToken name, string key, FunctionSymbol function)
+    {
+        _modules.CheckFunction(name, key);
+        ReferenceTopLevel(name, key);
+        var syntax = function.Syntax;
+        ReportAttributeUse(syntax.Attributes ?? [], name.Span, $"function '{syntax.Identifier.Text}'");
+        var code = (CurrentOwner is null ? "" : "Program.") + EscapeIdentifier(key);
+        if (function.GenericNames.Length != 0)
+        {
+            return new ExpressionResult(VelaType.Unknown, code);
+        }
+
+        var returnType = ResolveType(syntax.ReturnType, [], syntax.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
+        var type = CreateFunctionType(
+            [.. syntax.Parameters.Select(parameter => ResolveType(parameter.Type, [], parameter.Type.Span))],
+            syntax.AsyncKeyword is null ? returnType : new VelaType("Future", [returnType]));
+        return VelaCallbackEmitter.IsSupportedSignature(type)
+            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})")
+            : new ExpressionResult(VelaType.Unknown, code);
     }
 
     private ExpressionResult EmitMember(MemberAccessExpressionSyntax member, Scope scope)
@@ -889,7 +909,7 @@ internal sealed partial class CSharpEmitter
 
         if (ResolveModule(member.Receiver, scope) is { } module)
         {
-            return EmitModuleConstant(member.Member, module);
+            return EmitModuleMember(member.Member, module);
         }
 
         var receiver = EmitExpression(member.Receiver, scope);
@@ -2800,7 +2820,7 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private static string ConstructorCaptureName(string name) => "__velaCtor_" + EscapeIdentifier(name);
+    private static string ConstructorCaptureName(string name) => "__velaCtor_" + name;
 
     private void InferGenericArguments(VelaType expected, VelaType actual, IReadOnlyCollection<string> genericNames, IDictionary<string, VelaType> substitutions)
     {
@@ -3247,6 +3267,7 @@ internal sealed partial class CSharpEmitter
         "ServiceProvider" => "VelaServiceProvider",
         "ServiceScope" => "VelaServiceScope",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
+        "Tuple" => $"({string.Join(", ", type.TypeArguments.Select(CSharpType))})",
         "Unit" => "void",
         "Option" when type.TypeArguments.Count == 1 => $"Option<{CSharpType(type.TypeArguments[0])}>",
         "Result" when type.TypeArguments.Count == 2 => $"Result<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
