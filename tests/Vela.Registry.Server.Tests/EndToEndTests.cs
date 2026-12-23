@@ -73,6 +73,36 @@ public sealed class EndToEndTests
         Assert.Contains("v1.1.0", await user.SucceedAsync("package", "restore", "acme.greeting", "--version", "1.1.0"), StringComparison.Ordinal);
     }
 
+    /// <summary>Follows docs/guides/publish-packages.md with the packages of examples/packages.</summary>
+    [Fact]
+    public async Task TheDocumentedExamplePackagesArePublishedAndConsumed()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var user = VelaCommand.Create();
+        user.Environment["VELA_API_KEY"] = await ana.CreateKeyAsync("examples.*");
+        user.Environment["VELA_REGISTRY_SOURCE"] = registry.Address + "v3/index.json";
+        var (library, shop) = (CopyExample(user, "receipt-text"), CopyExample(user, "shop-receipt"));
+        const string Receipt = "Coffee .............2.50 Vela book .........19.05 Total .............21.55";
+
+        Assert.Contains("2 passed", await user.SucceedAsync("test", library), StringComparison.Ordinal);
+        Assert.Contains(Receipt, await user.SucceedAsync("run", shop), StringComparison.Ordinal);
+        await user.SucceedAsync("package", "pack", library);
+        await user.SucceedAsync("package", "push", Path.Combine(library, "artifacts", "examples.receipt.1.0.0.vpkg"));
+        var page = await registry.GetJsonAsync("api/v1/packages/examples.receipt");
+        Assert.Equal("Receipt text", page.GetProperty("title").GetString());
+        Assert.True(page.GetProperty("hasIcon").GetBoolean());
+        Assert.StartsWith("# Receipt text", page.GetProperty("latest").GetProperty("readme").GetString(), StringComparison.Ordinal);
+
+        var fingerprint = (await registry.GetJsonAsync("api/v1/site")).GetProperty("tufRootFingerprint").GetString()!;
+        await user.SucceedAsync("package", "trust", "--fingerprint", fingerprint);
+        await user.SucceedAsync("package", "remove", "examples.receipt", shop);
+        await user.SucceedAsync("package", "add", "examples.receipt@^1.0.0", shop);
+        Directory.Delete(library, recursive: true);
+        Assert.Equal([("examples.receipt", "1.0.0")], Locked(shop));
+        Assert.Contains(Receipt, await user.SucceedAsync("run", shop), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AStaticFeedBelowASubPathServesTheSameCommandsButPush()
     {
@@ -123,6 +153,20 @@ public sealed class EndToEndTests
 
     private static string GreetingSource(int extra) =>
         $"include acme.numbers as numbers;\n\nfn greeting_total(value: Int) -> Int {{ return value + numbers.two() + {extra}; }}\n";
+
+    private static string CopyExample(VelaCommand user, string name)
+    {
+        var source = VelaCommand.RepositoryPath("examples", "packages", name);
+        var target = Path.Combine(user.Root, "examples", name);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var path = Path.Combine(target, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(file, path);
+        }
+
+        return target;
+    }
 
     private static string Archive(VelaCommand author, string project, string name, string version) =>
         Path.Combine(author.Root, "projects", project + "-" + version, "artifacts", $"{name}.{version}.vpkg");

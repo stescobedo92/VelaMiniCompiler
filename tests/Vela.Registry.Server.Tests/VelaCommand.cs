@@ -6,10 +6,8 @@ namespace Vela.Registry.Server.Tests;
 /// <summary>A user's computer: its own <c>~/.vela</c>, projects and environment, where the real <c>vela</c> command runs.</summary>
 internal sealed class VelaCommand(string root) : IDisposable
 {
-    // tests/Vela.Registry.Server.Tests/bin/<configuration>/net10.0 -> src/Vela.Cli/bin/<configuration>/net10.0
-    private static readonly string Executable = Path.GetFullPath(Path.Combine(
-        AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Vela.Cli", "bin",
-        new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name, "net10.0", "vela.dll"));
+    private static readonly string Executable = RepositoryPath(
+        "src", "Vela.Cli", "bin", new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name, "net10.0", "vela.dll");
 
     public string Root { get; } = root;
 
@@ -18,6 +16,10 @@ internal sealed class VelaCommand(string root) : IDisposable
     public string CachePath => Path.Combine(Home, "cache");
 
     public Dictionary<string, string> Environment { get; } = [];
+
+    // The tests run in tests/Vela.Registry.Server.Tests/bin/<configuration>/net10.0.
+    public static string RepositoryPath(params ReadOnlySpan<string> path) =>
+        Path.GetFullPath(Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", .. path]));
 
     public static VelaCommand Create() => new(Directory.CreateTempSubdirectory("vela-user-").FullName);
 

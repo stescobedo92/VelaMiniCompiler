@@ -1,0 +1,19 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "examples.receipt",
+      "Version": "1.0.0",
+      "Kind": "source-library",
+      "Path": "../receipt-text",
+      "ManifestHash": "720f68f193990ea64bebf1d903760f3ad62212420a6ed5bfbe7c0ee0634538ee"
+    },
+    {
+      "Name": "examples.shop",
+      "Version": "0.1.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "a38be00d528dc6d4d4177c1647a6098752bf8728d4e5f9793be063bf8ade77cb"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+include vela.core.text as text;
+
+/// Writes an amount in cents with two decimals, for example 1250 as "12.50".
+/// @param cents Amount in cents, zero or more.
+fn receipt_price(cents: Int) -> Text {
+    let decimals = text.from_int(cents % 100);
+    if cents % 100 < 10 {
+        return text.from_int(cents / 100) + ".0" + decimals;
+    }
+    return text.from_int(cents / 100) + "." + decimals;
+}
+
+/// Puts a name on the left and its price on the right.
+/// @param name What was sold.
+/// @param cents Price in cents, zero or more.
+/// @param width Total width in characters; a longer line is not cut.
+fn receipt_line(name: Text, cents: Int, width: Int) -> Text {
+    let price = receipt_price(cents);
+    var line = name + " ";
+    while text.length(line) + text.length(price) < width {
+        line = line + ".";
+    }
+    return line + price;
+}
