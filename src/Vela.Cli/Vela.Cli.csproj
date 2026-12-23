@@ -14,4 +14,8 @@
     <EmbeddedResource Include="Platforms/Runtime/*" LogicalName="Vela.Platforms.%(Filename)%(Extension)" />
     <PackageReference Include="Spectre.Console" Version="0.57.0" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Every installer copies them from the published compiler. -->
+    <None Include="../../LICENSE;../../NOTICE;../../THIRD-PARTY-NOTICES.md" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

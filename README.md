@@ -361,6 +361,13 @@ npm run docs:dev
 Legacy DocFX materials are under `docs/_archive/`; design plans live in
 `design/superpowers/`.
 
+## License
+
+Vela is available under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) name the authors of its parts. The programs that you write and compile
+with Vela are yours. See [CONTRIBUTING.md](CONTRIBUTING.md) to take part and [SECURITY.md](SECURITY.md) to report a
+vulnerability.
+
 ## Status
 
 Vela is an educational compiler project with a deliberately small, testable

@@ -42,6 +42,7 @@ done
 install -d "$root/usr/local/lib/vela/eng/capabilities"
 install -m 0644 "$publish_directory/eng/capabilities/vela-capabilities.json" "$root/usr/local/lib/vela/eng/capabilities/"
 install -m 0644 "$publish_directory/global.json" "$root/usr/local/lib/vela/global.json"
+install -m 0644 "$publish_directory"/{LICENSE,NOTICE,THIRD-PARTY-NOTICES.md} "$root/usr/local/lib/vela/"
 
 cat > "$scripts/postinstall" <<'SCRIPT'
 #!/bin/sh

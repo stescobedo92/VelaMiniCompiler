@@ -40,6 +40,7 @@ done
 install -d "$stage/usr/local/lib/vela/eng/capabilities"
 install -m 0644 "$publish_directory/eng/capabilities/vela-capabilities.json" "$stage/usr/local/lib/vela/eng/capabilities/"
 install -m 0644 "$publish_directory/global.json" "$stage/usr/local/lib/vela/global.json"
+install -m 0644 "$publish_directory"/{LICENSE,NOTICE,THIRD-PARTY-NOTICES.md} "$stage/usr/local/lib/vela/"
 ln -s ../lib/vela/vela "$stage/usr/local/bin/vela"
 ln -s ../lib/vela/vela-lsp "$stage/usr/local/bin/vela-lsp"
 
@@ -56,7 +57,7 @@ fpm --force \
   --architecture amd64 \
   --description "Vela compiler and command-line tools" \
   --url "https://github.com/$repository" \
-  --license "MIT" \
+  --license "Apache-2.0" \
   --package "$output_directory/vela_${version}_amd64.deb" \
   -C "$stage" .
 
@@ -68,6 +69,6 @@ fpm --force \
   --architecture x86_64 \
   --description "Vela compiler and command-line tools" \
   --url "https://github.com/$repository" \
-  --license "MIT" \
+  --license "Apache-2.0" \
   --package "$output_directory/vela-$version-1.x86_64.rpm" \
   -C "$stage" .

@@ -6,7 +6,7 @@
           Manufacturer="Vela"
           UpgradeCode="E69A3953-0BCF-4CA5-9CD4-7F542E84BBCD">
     <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.HyperlinkLicense">
-      <bal:WixStandardBootstrapperApplication LicenseUrl="" />
+      <bal:WixStandardBootstrapperApplication LicenseUrl="https://www.apache.org/licenses/LICENSE-2.0" />
     </BootstrapperApplicationRef>
 
     <Chain>

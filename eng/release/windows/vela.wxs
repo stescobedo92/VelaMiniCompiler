@@ -41,6 +41,15 @@
           <Component Id="VelaSdkPinComponent" Guid="*" Win64="yes">
             <File Id="VelaSdkPin" Source="$(var.SourceDir)\global.json" KeyPath="yes" />
           </Component>
+          <Component Id="VelaLicenseComponent" Guid="*" Win64="yes">
+            <File Id="VelaLicense" Source="$(var.SourceDir)\LICENSE" KeyPath="yes" />
+          </Component>
+          <Component Id="VelaNoticeComponent" Guid="*" Win64="yes">
+            <File Id="VelaNotice" Source="$(var.SourceDir)\NOTICE" KeyPath="yes" />
+          </Component>
+          <Component Id="VelaThirdPartyComponent" Guid="*" Win64="yes">
+            <File Id="VelaThirdParty" Source="$(var.SourceDir)\THIRD-PARTY-NOTICES.md" KeyPath="yes" />
+          </Component>
         </Directory>
       </Directory>
     </Directory>
@@ -49,6 +58,9 @@
       <ComponentRef Id="VelaCompilerComponent" />
       <ComponentRef Id="VelaLanguageServerComponent" />
       <ComponentRef Id="VelaSdkPinComponent" />
+      <ComponentRef Id="VelaLicenseComponent" />
+      <ComponentRef Id="VelaNoticeComponent" />
+      <ComponentRef Id="VelaThirdPartyComponent" />
       <ComponentRef Id="VelaCatalogComponent" />
       <ComponentGroupRef Id="Vela_ui_Components" />
       <ComponentGroupRef Id="Vela_http_Components" />
