@@ -68,6 +68,26 @@ public static class VelaFailure
         }
     }
 
+    /// <summary>
+    /// Gives the text of a .NET exception for somebody who writes Vela: without the names of the parameters of C#, and with
+    /// the reason when the exception only points to its inner one.
+    /// </summary>
+    public static string Explain(Exception error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        const string Pointer = ", see inner exception.";
+        var text = error.Message;
+        if (error is ArgumentException { ParamName: { Length: > 0 } name })
+        {
+            text = text.Split('\n', 2)[0].Replace($" (Parameter '{name}')", "", StringComparison.Ordinal).TrimEnd();
+            return text.Contains(name, StringComparison.OrdinalIgnoreCase) ? text : $"{name}: {text}";
+        }
+
+        return error.InnerException is { } inner && text.EndsWith(Pointer, StringComparison.Ordinal)
+            ? $"{text[..^Pointer.Length]}: {Explain(inner)}"
+            : text;
+    }
+
     private static string Describe(Exception failure)
     {
         failure = Unwrap(failure);

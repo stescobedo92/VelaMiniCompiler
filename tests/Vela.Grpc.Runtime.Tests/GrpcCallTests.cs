@@ -120,7 +120,7 @@ public sealed class GrpcCallTests : IAsyncDisposable
         Assert.Equal(StatusCode.Unauthenticated, (await Assert.ThrowsAsync<RpcException>(async () => await orders.List(item).ResponseStream.MoveNext())).StatusCode);
         Assert.Equal(StatusCode.Unauthenticated, (await Assert.ThrowsAsync<RpcException>(async () => await orders.Add())).StatusCode);
         Assert.Equal(StatusCode.Unauthenticated, (await Assert.ThrowsAsync<RpcException>(async () => await orders.Chat().ResponseStream.MoveNext())).StatusCode);
-        Assert.Equal(StatusCode.Unauthenticated, Assert.Throws<RpcException>(() => VelaGrpc.ClientCall("127.0.0.1", _server.Start(), "old.Service/Call", "x")).StatusCode);
+        Assert.Equal(StatusCode.Unauthenticated, Assert.IsType<RpcException>(Assert.Throws<VelaNetworkException>(() => VelaGrpc.ClientCall("127.0.0.1", _server.Start(), "old.Service/Call", "x")).InnerException).StatusCode);
 
         using var call = orders.GetAsync(item, headers);
         await call;
@@ -240,7 +240,7 @@ public sealed class GrpcCallTests : IAsyncDisposable
         _server.Before(static call => call.Method == "old.Service/Delete" ? Option.Some(GrpcError.Create("PERMISSION_DENIED", "No.")) : default);
         var port = _server.Start();
         Assert.Equal("x", VelaGrpc.ClientCall("127.0.0.1", port, "old.Service/Get", "x"));
-        Assert.Equal(StatusCode.PermissionDenied, Assert.Throws<RpcException>(() => VelaGrpc.ClientCall("127.0.0.1", port, "old.Service/Delete", "x")).StatusCode);
+        Assert.Equal(StatusCode.PermissionDenied, Assert.IsType<RpcException>(Assert.Throws<VelaNetworkException>(() => VelaGrpc.ClientCall("127.0.0.1", port, "old.Service/Delete", "x")).InnerException).StatusCode);
     }
 
     [Fact]
@@ -250,7 +250,7 @@ public sealed class GrpcCallTests : IAsyncDisposable
         _server.Unary(Shop.Get, 0, static (_, _, _) => new(Result.Ok<Item, GrpcError>(Fail())));
         _server.Map("old.Service/Call", static _ => Fail().Name);
         Assert.Equal(new GrpcError("INTERNAL", "The call could not be completed."), (await Client().CallAsync(Shop.Get, Item.Named(""), 5000, null)).Error);
-        var error = Assert.Throws<RpcException>(() => VelaGrpc.ClientCall("127.0.0.1", _server.Start(), "old.Service/Call", "x"));
+        var error = Assert.IsType<RpcException>(Assert.Throws<VelaNetworkException>(() => VelaGrpc.ClientCall("127.0.0.1", _server.Start(), "old.Service/Call", "x")).InnerException);
         Assert.Equal(new Status(StatusCode.Internal, "The call could not be completed."), new Status(error.StatusCode, error.Status.Detail));
         Assert.All(_errors, static message => Assert.Contains("10.0.0.7", message, StringComparison.Ordinal));
         Assert.Equal(2, _errors.Count);
@@ -350,7 +350,7 @@ public sealed class GrpcCallTests : IAsyncDisposable
                 Assert.Contains(reason, reply.Error.Message, StringComparison.Ordinal);
             }
 
-            Assert.Throws<ArgumentException>(() => GrpcClient.ConnectTls($"http://127.0.0.1:{port}", path + ".cer"));
+            Assert.Throws<VelaNetworkException>(() => GrpcClient.ConnectTls($"http://127.0.0.1:{port}", path + ".cer"));
         }
         finally
         {
@@ -383,19 +383,19 @@ public sealed class GrpcCallTests : IAsyncDisposable
     {
         using var client = GrpcClient.Connect("http://127.0.0.1:1");
         Assert.Equal("UNAVAILABLE", (await client.CallAsync(Shop.Get, Item.Named(""), 10000, null)).Error.Code);
-        Assert.Throws<ArgumentException>(() => GrpcClient.ConnectTls("http://127.0.0.1:1", "ca.pem"));
+        Assert.Throws<VelaNetworkException>(() => GrpcClient.ConnectTls("http://127.0.0.1:1", "ca.pem"));
     }
 
     [Fact]
     public void MistakesInTheConfiguration()
     {
         MapEcho();
-        Assert.Contains("already has a handler", Assert.Throws<ArgumentException>(MapEcho).Message, StringComparison.Ordinal);
-        Assert.Throws<InvalidOperationException>(() => _server.SetHealth("", true));
-        Assert.Throws<ArgumentException>(() => GrpcError.Create("OK", ""));
-        Assert.Throws<ArgumentException>(() => _server.Proto("other"));
+        Assert.Contains("already has a handler", Assert.Throws<VelaNetworkException>(MapEcho).Message, StringComparison.Ordinal);
+        Assert.Throws<VelaNetworkException>(() => _server.SetHealth("", true));
+        Assert.Throws<VelaNetworkException>(() => GrpcError.Create("OK", ""));
+        Assert.Throws<VelaNetworkException>(() => _server.Proto("other"));
         _server.Start();
-        Assert.Throws<InvalidOperationException>(() => _server.Before(static _ => default));
+        Assert.Throws<VelaNetworkException>(() => _server.Before(static _ => default));
         Assert.Equal("""
             syntax = "proto3";
 
@@ -468,5 +468,26 @@ public sealed class GrpcCallTests : IAsyncDisposable
         }
 
         return items;
+    }
+
+    [Fact]
+    public async Task AFailureOfTheNetworkNamesTheLineOfTheProgram()
+    {
+        const string here = "app.vela:4:9";
+        var port = _server.Start();
+        await using var second = GrpcServer.Create("127.0.0.1", port);
+        await using var secure = GrpcServer.Create("127.0.0.1", 0);
+        secure.UseTls("missing.pfx", "");
+        await using var unknown = GrpcServer.Create("not-an-address", 0);
+        foreach (var operation in new Action[]
+        {
+            () => second.At(here).Start(), () => secure.At(here).Start(), () => unknown.At(here).Start(),
+            () => second.At(here).SetMaxMessageBytes(1), () => second.At(here).UseTls("", ""), () => GrpcServer.Create("", 0, here),
+            () => GrpcClient.Connect("not an address", here), () => GrpcClient.ConnectTls("https://127.0.0.1:1", "missing.pem", here),
+            () => VelaGrpc.ClientCall("127.0.0.1", 1, "a.B/C", "", here), () => VelaGrpc.ClientCall("127.0.0.1", port, "a.B/C", "", here)
+        })
+        {
+            Assert.Equal(here, Assert.Throws<VelaNetworkException>(operation).SourceLocation);
+        }
     }
 }

@@ -29,9 +29,13 @@ public sealed class GrpcServer : IAsyncDisposable
     private WebApplication? _app;
     private int _port;
 
-    internal GrpcServer(string host, int port)
+    // Where the program made its last call, which a mistake in the configuration names.
+    private string? _location;
+
+    internal GrpcServer(string host, int port, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        _location = sourceLocation;
+        RequireText(host, "address of the server");
         _host = host;
         _requestedPort = port;
     }
@@ -40,13 +44,28 @@ public sealed class GrpcServer : IAsyncDisposable
     internal CancellationToken Stopping { get; private set; }
 
     /// <summary>Creates a gRPC server.</summary>
-    public static GrpcServer Create(string host, int port) => new(host, port);
+    public static GrpcServer Create(string host, int port, string? sourceLocation = null) => new(host, port, sourceLocation);
+
+    /// <summary>
+    /// Remembers where the program configures the server. The generated code calls it before each operation, so a mistake
+    /// names its line, and an operation that has none only writes one field.
+    /// </summary>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>.</param>
+    public GrpcServer At(string sourceLocation)
+    {
+        _location = sourceLocation;
+        return this;
+    }
+
+    private VelaNetworkException Mistake(string message) => new(message, _location);
+
+    private void RequireText(string? value, string name) => VelaNetworkFailure.RequireText(value, name, _location);
 
     /// <summary>Maps a fully-qualified method such as <c>hello.Greeter/SayHello</c>.</summary>
     public void Map(string method, Func<string, string> handler)
     {
         BeforeStart();
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
+        RequireText(method, "name of the method");
         ArgumentNullException.ThrowIfNull(handler);
         _handlers[method] = handler;
     }
@@ -95,7 +114,7 @@ public sealed class GrpcServer : IAsyncDisposable
     public void UseTls(string certificate, string password)
     {
         BeforeStart();
-        ArgumentException.ThrowIfNullOrWhiteSpace(certificate);
+        RequireText(certificate, "path of the certificate");
         _tls = (Path.GetFullPath(certificate), password);
     }
 
@@ -103,7 +122,11 @@ public sealed class GrpcServer : IAsyncDisposable
     public void SetMaxMessageBytes(int bytes)
     {
         BeforeStart();
-        ArgumentOutOfRangeException.ThrowIfLessThan(bytes, 1024);
+        if (bytes < 1024)
+        {
+            throw Mistake($"The largest message needs at least 1024 bytes, but received {bytes}.");
+        }
+
         _maximumMessageBytes = bytes;
     }
 
@@ -136,7 +159,7 @@ public sealed class GrpcServer : IAsyncDisposable
     public void SetHealth(string service, bool isServing)
     {
         ArgumentNullException.ThrowIfNull(service);
-        (_health ?? throw new InvalidOperationException("Call grpc.health before grpc.set_health.")).Set(service, isServing);
+        (_health ?? throw Mistake("Call grpc.health before grpc.set_health.")).Set(service, isServing);
     }
 
     /// <summary>Returns the <c>.proto</c> file of a package, for the clients written in other languages.</summary>
@@ -146,7 +169,7 @@ public sealed class GrpcServer : IAsyncDisposable
         var methods = _methods.Values.Where(method => method.Package == package).ToArray();
         if (methods.Length == 0)
         {
-            throw new ArgumentException($"The server has no methods in the package '{package}'.", nameof(package));
+            throw Mistake($"The server has no methods in the package '{package}'.");
         }
 
         var file = new StringBuilder();
@@ -202,6 +225,19 @@ public sealed class GrpcServer : IAsyncDisposable
             return _port;
         }
 
+        try
+        {
+            return Listen();
+        }
+        catch (Exception error) when (VelaNetworkFailure.Translate(error, _location) is { } failure)
+        {
+            // For example a port that another program uses, or a certificate that cannot be read.
+            throw failure;
+        }
+    }
+
+    private int Listen()
+    {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options =>
@@ -333,7 +369,7 @@ public sealed class GrpcServer : IAsyncDisposable
         BeforeStart();
         if (!_methods.TryAdd(method.FullName, method))
         {
-            throw new ArgumentException($"The method '{method.FullName}' already has a handler.");
+            throw Mistake($"The method '{method.FullName}' already has a handler.");
         }
     }
 
@@ -341,7 +377,7 @@ public sealed class GrpcServer : IAsyncDisposable
     {
         if (_app is not null)
         {
-            throw new InvalidOperationException("Configure the gRPC server before starting it.");
+            throw Mistake("Configure the gRPC server before starting it.");
         }
     }
 

@@ -37,7 +37,7 @@ public static class VelaDatabaseFailure
             case IOException or UnauthorizedAccessException:
                 return new VelaIoException(error.Message, sourceLocation, error);
             case InvalidOperationException or ArgumentException or FormatException or NotSupportedException or InvalidCastException or OverflowException:
-                return new VelaDatabaseException(error.Message, fallback, "", sourceLocation, error);
+                return new VelaDatabaseException(VelaFailure.Explain(error), fallback, "", sourceLocation, error);
             default:
                 return null;
         }
