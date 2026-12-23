@@ -560,15 +560,15 @@ internal sealed partial class CSharpEmitter
         {
             if (main.Syntax.Parameters.Count != 0)
             {
-                Report("VEL3006", main.Syntax.Identifier.Span, "The entry function 'main' cannot declare parameters.", "Declare 'fn main() -> Int:' without parameters.");
+                Report("VEL3006", main.Syntax.Identifier.Span, "The entry function 'main' cannot declare parameters.", "Declare 'fn main() -> Int { ... }' without parameters.");
             }
 
             if (main.GenericNames.Length != 0)
             {
-                Report("VEL3006", main.Syntax.Identifier.Span, "The entry function 'main' cannot declare generic parameters.", "Declare a non-generic 'fn main() -> Int:'.");
+                Report("VEL3006", main.Syntax.Identifier.Span, "The entry function 'main' cannot declare generic parameters.", "Declare a non-generic 'fn main() -> Int { ... }'.");
             }
 
-            var returnType = ResolveType(main.Syntax.ReturnType, main.GenericNames, main.Syntax.Identifier.Span, defaultType: VelaType.WholeNumber, allowVoid: true);
+            var returnType = ResolveType(main.Syntax.ReturnType, main.GenericNames, main.Syntax.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
             if (!returnType.IsSameAs(VelaType.WholeNumber) && !returnType.IsSameAs(VelaType.Unit))
             {
                 Report("VEL3020", main.Syntax.Identifier.Span, "The entry function 'main' must return Int or Void.", "Change the declaration to 'fn main() -> Int { ... }' or 'fn main() -> Void { ... }'.");
@@ -585,6 +585,11 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"return checked((int){invocation});");
             }
         }
+
+            if (Intermediate.Script.Operations is [var statement, ..])
+            {
+                _diagnostics.ReportWarning("VELW008", statement.Source.Span, "The statements outside of a function do not run, because the program has a 'main' function.", "Move them into 'main'.");
+            }
         else if (root.Members.Any(static member => member is not FunctionDeclarationSyntax and not RecordDeclarationSyntax and not ObjectDeclarationSyntax and not EnumDeclarationSyntax and not IncludeDirectiveSyntax and not ConstStatementSyntax))
         {
             _writer.WriteLine("return __script();");
