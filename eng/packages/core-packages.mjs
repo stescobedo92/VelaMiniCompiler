@@ -331,7 +331,7 @@ function listAt(code, at, locals) {
 
 function signature(body, locals) {
   const text = body.slice(0, 2000).replace(/\s+/g, " ");
-  const code = text.replace(/^(?:EmitCoreFunction\(call, operation, arguments|EmitDiSimple\(call, operation, scope), /, "");
+  const code = text.replace(/^(?:Emit(?:Core|Located)Function\(call, operation, arguments|EmitDiSimple\(call, operation, scope), /, "");
   if (code === text) return null;
   try {
     const [result, end] = typeAt(code, 0, locals);
