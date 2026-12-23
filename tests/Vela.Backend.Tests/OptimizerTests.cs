@@ -500,6 +500,35 @@ public sealed class OptimizerTests
     }
 
     [Theory]
+    [InlineData("(a + a + a + a + b) * c + (a + a + a + a + b)")]
+    [InlineData("(a + a + a + a + b) + c * (a + a + a + a + b)")]
+    [InlineData("((a + a + a + a + b) * c + 1) + (a + a + a + a + b)")]
+    [InlineData("(a + a + a + a + b) * c + (a + a + a + a + b) + 1")]
+    public void ASumDoesNotHideTheOverflowOfAnOperandThatItUsesTwice(string expression)
+    {
+        // The repeated sum is 2^33. Its product with 2^31 - 1, plus itself, is 2^64, which is zero in 64 bits.
+        var output = GeneratedProgram.RunBothWays($$"""
+            fn work(first: Int, second: Int, third: Int) -> Int {
+                var result = 0;
+                for a in first..first + 1 {
+                    if a >= 0 && second >= 0 && third >= 0 {
+                        let b = second;
+                        let c = third;
+                        result = {{expression}};
+                    }
+                }
+                return result;
+            }
+
+            fn main() -> Void {
+                try { print(work(1717986918, 1717986920, 2147483647)); } catch VelaRuntimeException error { print(error.message); }
+                print(work(2, 3, 4));
+            }
+            """);
+        Assert.Contains("overflow", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("cell(i, j)", true)]
     [InlineData("cell(j, 3) + cell(i, i)", true)]
     [InlineData("cell(i + 1, j + 2)", true)]

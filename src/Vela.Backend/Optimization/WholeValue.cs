@@ -94,6 +94,10 @@ internal sealed record WholeValue(string Code, ValueRange Range)
     }
 
     /// <summary>Gives a name to a result that may be outside an Int, so that the test includes it.</summary>
+    /// <remarks>
+    /// Only a result that uses no other one covers its operands. It is exact, so it is too large when one of them is. A
+    /// result computed from a wrong one can go around the 64 bits and look right.
+    /// </remarks>
     private WholeValue Settle(Func<string> nextName)
     {
         if (!IsPending)
@@ -102,7 +106,8 @@ internal sealed record WholeValue(string Code, ValueRange Range)
         }
 
         var name = nextName();
-        return this with { Code = name, Range = Range.Intersect(ValueRange.Int), Steps = [.. Steps, new Step(name, Code, Range.Min < 0, Covered)], Covered = [] };
+        var step = new Step(name, Code, Range.Min < 0, Steps.Count == 0 ? Covered : []);
+        return this with { Code = name, Range = Range.Intersect(ValueRange.Int), Steps = [.. Steps, step], Covered = [] };
     }
 
     private sealed record Step(string Name, string Code, bool CanBeNegative, IReadOnlyList<string> Covered);

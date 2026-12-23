@@ -11,6 +11,7 @@ internal sealed class RandomProgram(int seed)
 {
     private const int Functions = 30;
     private const int ShortFunctions = 12;
+    private const int WholeFunctions = 8;
     private static readonly string[] IntLiterals = ["0", "1", "2", "3", "7", "-1", "-3", "46341", "65536", "2147483647", "-2147483647", "1000000000", "5"];
     private static readonly string[] LongLiterals = ["0L", "1L", "2L", "-1L", "3037000500L", "4294967296L", "9223372036854775807L", "-9223372036854775807L", "48271L"];
     private static readonly string[] DoubleLiterals = ["0.0", "1.0", "-1.0", "0.5", "3.25", "1.0e308", "-1.7e308", "1.0e-308", "1.0e154", "2147483648.0", "-0.75"];
@@ -128,8 +129,14 @@ internal sealed class RandomProgram(int seed)
             WriteFunction(index);
         }
 
+        for (var index = 0; index < WholeFunctions; index++)
+        {
+            WriteWholeFunction(index);
+        }
+
         Line("fn main() -> Void {");
         _indentation++;
+        WriteWholeCalls();
         for (var index = 0; index < Functions; index++)
         {
             for (var call = 0; call < 4; call++)
@@ -172,6 +179,43 @@ internal sealed class RandomProgram(int seed)
         _indentation--;
         Line("}");
         Line(string.Empty);
+    }
+
+    // One test covers these operations, which use some results more than once. The values are close to powers of two, so
+    // that a wrong result often goes around the 64 bits and looks right.
+    private void WriteWholeFunction(int index)
+    {
+        Line($"fn w{index}(first: Int, second: Int, third: Int) -> Int {{");
+        _indentation++;
+        foreach (var (name, value) in new[] { ("a", "first"), ("b", "second"), ("c", "third") })
+        {
+            Line(_random.Next(8) == 0 ? $"let {name} = {value};" : $"let {name} = {value} & 2147483647;");
+        }
+
+        List<string> results = ["a", "b", "c", $"({string.Join(" + ", Enumerable.Range(0, 2 + _random.Next(8)).Select(_ => Pick(["a", "b", "c"])))})"];
+        for (var step = 0; step < 4; step++)
+        {
+            var left = results[^(1 + _random.Next(3))];
+            var right = Pick([.. results, "1", "2"]);
+            results.Add($"({left} {Pick(["+", "+", "+", "*", "*", "-", "/ 2 +"])} {right})");
+        }
+
+        Line($"return {results[^1]};");
+        _indentation--;
+        Line("}");
+        Line(string.Empty);
+    }
+
+    private void WriteWholeCalls()
+    {
+        const string Values = "[1, 536870912, 1073741824, 2147483647]";
+        Line($"for a in {Values} {{ for b in {Values} {{ for c in {Values} {{");
+        for (var index = 0; index < WholeFunctions; index++)
+        {
+            Line($"    try {{ print($\"w{index} {{a}} {{b}} {{c}} {{w{index}(a, b, c)}}\"); }} catch VelaRuntimeException error {{ print(error.message); }}");
+        }
+
+        Line("} } }");
     }
 
     // The compiler writes the expression of such a function in the place of the call.
