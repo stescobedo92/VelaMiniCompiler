@@ -28,6 +28,21 @@ Vela collections are concrete runtime types. Their iteration order and failure b
 | Producer/consumer handoff | `Channel<T>` | Delivery order | Bounded or unbounded sends |
 | Dense integer membership | `BitSet` | Ascending set indexes | O(1) word operations |
 
+The key of a map and the element of a set need equality: a number, `Text`, `Bool`, `Date`, `Uuid`, a record, an enum, a struct, an optional value, a `Result`, or a tuple of them. In generic code, declare the type parameter as `K: Equatable`. Without it the compiler reports `VEL3006`.
+
+```vela
+class Cache<K: Equatable, V>(load: Fn<(K), V>) {
+    private values: HashMap<K, V> = HashMap<K, V>();
+
+    fn get(key: K) -> V {
+        if !self.values.contains(key) {
+            self.values.set(key, load(key));
+        }
+        return self.values[key];
+    }
+}
+```
+
 ## List
 
 `list.copy()` returns a list with the same elements. `list.insert(index, value)` moves the elements from that position one place to the right, and an index equal to `count` adds the value at the end. `list.remove_at(index)` returns the element that it removes. Both cost O(n) because they move the elements that follow, and an invalid index fails with the location of the call.

@@ -39,7 +39,7 @@ vela portable file.vela --target llvm|object|native|wasm32|wasi [--output direct
 ~~~
 
 ::: info Vela 0.8.0
-Usa `vela doctor` para verificar el runtime. Ejecuta `vela workspace check examples/packages` y `vela workspace test examples/packages` desde la [copia de los ejemplos](../examples/#setup). Consulta la [secuencia de comandos probada](../examples/project-tools#checks).
+Usa `vela doctor` para verificar el runtime y el [enlazador de C++](/es/getting-started/install#native-linker) de las compilaciones nativas. Ejecuta `vela workspace check examples/packages` y `vela workspace test examples/packages` desde la [copia de los ejemplos](../examples/#setup). Consulta la [secuencia de comandos probada](../examples/project-tools#checks).
 :::
 
 ```text
@@ -74,7 +74,26 @@ Las opciones comunes permiten configurar el color con `--color auto|always|never
 
 Vela admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. El modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
-`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto. La CLI rechaza usos incompatibles al analizar los argumentos.
+`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto y en los comandos que compilan uno. La CLI rechaza usos incompatibles al analizar los argumentos.
+
+## Archivos de bloqueo {#locks}
+
+Un proyecto tiene un `vela.lock` para sus paquetes de Vela, y un archivo más por destino cuando tiene una sección `[nuget]`. Guárdalos todos en el repositorio. Vela crea los que faltan:
+
+| Comando | Bloqueo de NuGet |
+| --- | --- |
+| `vela run`, `vela test` | `vela.nuget.lock.json` |
+| `vela build --target win-x64` | `vela.nuget.win-x64.lock.json` |
+| `vela build --target win-x64 --mode native-aot` | `vela.nuget.win-x64.aot.lock.json` |
+
+Estos comandos nunca modifican un bloqueo de NuGet que ya existe. Después de un cambio en `[nuget]`, o de un SDK de .NET nuevo para el bloqueo nativo, ejecuta `vela nuget-lock` con los mismos `--target` y `--mode`.
+
+En CI, añade `--locked` a `check`, `vet`, `run`, `test`, `build` o `workspace`. El comando falla entonces en lugar de crear o modificar un archivo de bloqueo:
+
+```sh
+vela test . --locked
+vela build . --locked
+```
 
 ## Plantillas y vigilancia {#scaffolding-and-watch}
 `vela new <plantilla> <nombre>` crea un proyecto sin dependencias con `vela.toml`, un archivo en `src/`, README y `.gitignore`. Admite `console`, `api`, `library`, `gui`, `package`, `app`, `kernel` y `realtime`. `--output` selecciona la carpeta superior. Se rechazan destinos con contenido.

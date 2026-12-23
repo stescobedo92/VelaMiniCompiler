@@ -54,7 +54,8 @@ fn main() -> Void {
 - Las asignaciones compuestas `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` y `>>=` son instrucciones.
 - Los mapas se recorren como tuplas con `for (key, value) in map { }`. `PriorityQueue` usa una instantánea ordenada y conserva sus elementos. `BitSet` recorre índices activos.
 - `for i in a..b`, `a..=b` y `step n` se compilan a bucles sin asignaciones de memoria adicionales.
-- `if … else if … else` es una instrucción o una expresión, por ejemplo `let x = if c { a } else { b };`. Una expresión `match` usa ramas `case patrón => valor`.
+- `if … else if … else` es una instrucción o una expresión, por ejemplo `let x = if c { a } else { b };`. Una expresión `match` usa ramas `case patrón => valor`. Un `match` sobre un `Bool` necesita `true` y `false`, o un `default`.
+- Una sentencia debe tener un efecto: un valor que nadie usa es un error (`VEL3053`), y el resultado de una llamada puede ignorarse. En una `async fn`, escribe `await` antes de llamar a otra, o conserva su tarea con `let`.
 - `$"…{expression}…"` usa formato independiente de la configuración regional.
 - `const` se evalúa en compilación y se sustituye en cada uso.
 
@@ -157,6 +158,55 @@ fn main() -> Void {
 - Con `Numeric`, los literales y valores numéricos se convierten a `T` con comprobación de desbordamiento, como en `var total: T = 0;`.
 - Las clases y estructuras se convierten implícitamente a sus interfaces, cuyos métodos pueden invocarse mediante el tipo de interfaz.
 - Una lambda admite hasta 16 parámetros y cualquier tipo de retorno. Las que no capturan valores se almacenan en caché.
+
+## Funciones como valores {#functions-as-values}
+
+Una función es un valor: puede guardarse en una variable, un campo, una lista o un mapa. Puedes llamar a cualquier expresión que tenga un tipo de función, como `steps[0](5)` o `make()()`. Un método puede tener sus propios parámetros de tipo, también en una clase genérica.
+
+```vela
+class Box<T>(value: T) {
+    fn map<R>(change: Fn<(T), R>) -> Box<R> {
+        return Box<R>(change(value));
+    }
+
+    fn get() -> T {
+        return value;
+    }
+}
+
+class Button(label: Text, on_click: Fn<(Text), Void>? = nil) {
+    fn click() -> Void {
+        if on_click.has_value {
+            on_click.value(label);
+        }
+    }
+}
+
+fn double(x: Int) -> Int {
+    return x * 2;
+}
+
+fn main() -> Void {
+    let text = Box(4).map(fn(x: Int) -> Text { return $"number {x}"; });
+    print(text.get());
+
+    let steps: List<Fn<(Int), Int>> = [];
+    steps.append(double);
+    steps.append(fn(x: Int) -> Int { return x + 1; });
+    print(steps[1](steps[0](5)));
+
+    Button("Cancel").click();
+    Button("Save", some<Fn<(Text), Void>>(fn(label: Text) -> Void { print(label); })).click();
+}
+```
+
+Imprime `number 4`, `11` y `Save`.
+
+- `[]` y `nil` toman el tipo de su lugar: el de una variable, un campo, un parámetro o el resultado. Sin él, el compilador produce `VEL3006`.
+- `Fn<(Text), Void>?` es una función opcional. Comprueba `has_value` antes de llamar a `value`.
+- Un parámetro puede tener `nil`, una lambda o el nombre de una función como valor predeterminado. Se evalúa en cada llamada que omite el argumento y puede leer los parámetros anteriores.
+- Escribe los argumentos de tipo cuando ningún argumento los indique: `box.map<Text>(change)`.
+- Un parámetro de tipo de un método necesita un nombre que su clase no use (`VEL3000`).
 
 ## Concurrencia {#concurrency}
 Consulta los canales, grupos, mutex y cancelación cooperativa en la [guía de concurrencia](/es/guides/concurrency) y el [ejemplo ejecutable](/es/examples/concurrent-pipeline).

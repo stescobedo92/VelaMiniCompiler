@@ -28,7 +28,7 @@ vela watch . --test
 ```
 
 ## Cobertura {#coverage}
-`--coverage` instrumenta el programa en su propia caché. Informa de sentencias por archivo y líneas pendientes y escribe `coverage.json` en `coverage/` o en `--output`. El código de salida conserva el resultado de las pruebas para la integración continua.
+`--coverage` instrumenta el programa en su propia caché. Informa de sentencias por archivo, con su ruta en el proyecto, y de líneas pendientes y escribe `coverage.json` en `coverage/` o en `--output`. El código de salida conserva el resultado de las pruebas para la integración continua.
 
 ## Pruebas basadas en propiedades {#property-based-tests}
 `vela.std.test` genera casos deterministas, permite repetir una semilla y reduce el caso que falla. La salida contiene los datos necesarios para reproducirlo.

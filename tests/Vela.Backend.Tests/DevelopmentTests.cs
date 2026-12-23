@@ -106,6 +106,27 @@ public sealed class DevelopmentTests
     }
 
     [Theory]
+    [InlineData("/api/items", "", "/api/items")]
+    [InlineData("/api/items/", "", "/api/items")]
+    [InlineData("/api/items", "/{id}", "/api/items/{id}")]
+    [InlineData("", "", "/")]
+    [InlineData("/", "", "/")]
+    public void AnEmptyRouteIsThePathOfTheController(string prefix, string path, string expected)
+    {
+        var result = VelaCompiler.Compile(new SourceText($$"""
+            include vela.core.http as http;
+            @controller("{{prefix}}")
+            class Items() {
+                @route("GET", "{{path}}")
+                fn index(req: HttpRequest) -> HttpResponse { return http.response(200, "[]"); }
+            }
+            fn main() -> Void { http.controller(http.create_server("127.0.0.1", 0), Items()); }
+            """));
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains($"s.Route(\"GET\", \"{expected}\", c.index);", result.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("@policy(lock)", ", VelaRouteAccess.For(null, VelaRouteAccess.Policy(c.@lock)));")]
     [InlineData("@role(\"admin\") @policy(lock, later)", ", VelaRouteAccess.For(\"admin\", VelaRouteAccess.Policy(c.@lock), VelaRouteAccess.PolicyAsync(c.later)));")]
     [InlineData("@anonymous", ", VelaRouteAccess.Anonymous);")]

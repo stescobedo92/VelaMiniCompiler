@@ -26,7 +26,8 @@ public sealed class ColorTests
         var output = await process.StandardOutput.ReadToEndAsync() + await error;
         await process.WaitForExitAsync();
 
-        Assert.Contains("missing.vela", output, StringComparison.Ordinal);
+        // The path is longer than the 80 columns of a small terminal.
+        Assert.Contains(Path.GetFullPath("missing.vela"), output, StringComparison.Ordinal);
         Assert.Equal(formatted, output.Contains('\e'));
     }
 }

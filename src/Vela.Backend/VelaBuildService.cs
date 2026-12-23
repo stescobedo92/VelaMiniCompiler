@@ -156,6 +156,12 @@ public sealed class VelaBuildService
                 "-p:SysRoot=" + Path.Combine(Path.GetDirectoryName(options.AndroidTools)!, "sysroot"), "-p:OptimizationPreference=Size", "-p:ConcurrentGarbageCollection=false"]);
         }
 
+        if (publishMode == ExecutableMode.SingleFile && compilation.NuGet.Count != 0)
+        {
+            // This analyzer adds a package of the SDK to the project, so the lock of the target would not match.
+            arguments.Add("-p:EnableSingleFileAnalyzer=false");
+        }
+
         if (compilation.RequiresDuckDb && publishMode == ExecutableMode.NativeAot)
         {
             arguments.Add("-p:VelaNativeDuckDb=true");
@@ -168,6 +174,14 @@ public sealed class VelaBuildService
             return options.ArtifactKind == VelaArtifactKind.Application
                 ? new BuildResult(true, target.RuntimeIdentifier, cachedArtifact, string.Empty, string.Empty, UpToDate: true)
                 : new BuildResult(true, target.RuntimeIdentifier, null, string.Empty, string.Empty, cachedArtifact, UpToDate: true);
+        }
+
+        if (!browser && publishMode == ExecutableMode.NativeAot && options.AndroidTools is null
+            && await VelaNativeLinker.FindAsync(target.Architecture, cancellationToken) is null)
+        {
+            // The SDK says this only after it compiled the whole program, and with a link instead of the steps.
+            return new BuildResult(false, target.RuntimeIdentifier, null, string.Empty,
+                VelaNativeLinker.MissingMessage(target.OperatingSystem, target.Architecture));
         }
 
         VelaBuildCache.InvalidateStamp(stampPath);
@@ -1434,6 +1448,11 @@ public sealed class VelaBuildService
         // "dotnet test" sets this variable. The MSBuild processes that wait for the next build would then keep the
         // output below open, and reading it would take 15 minutes.
         process.StartInfo.Environment.Remove("MSBUILDENSURESTDOUTFORTASKPROCESSES");
+
+        if (arguments.Contains("-p:PublishAot=true"))
+        {
+            VelaNativeLinker.AddInstaller(process.StartInfo.Environment);
+        }
 
         if (tools is not null)
         {

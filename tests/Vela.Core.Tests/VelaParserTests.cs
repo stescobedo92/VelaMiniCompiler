@@ -1,4 +1,5 @@
 using Vela.Core.Diagnostics;
+using Vela.Core.Formatting;
 using Vela.Core.Lexing;
 using Vela.Core.Parsing;
 using Vela.Core.Source;
@@ -443,6 +444,23 @@ public sealed class VelaParserTests
         var declaration = Assert.IsType<LetStatementSyntax>(Assert.Single(main.Body.Statements));
         Assert.IsType<FunctionTypeSyntax>(declaration.Type);
         Assert.IsType<LambdaExpressionSyntax>(declaration.Initializer);
+    }
+
+    [Theory]
+    [InlineData("Fn<(Int), Int>?")]
+    [InlineData("Fn<(Fn<(), Int>?), List<Int>>?")]
+    [InlineData("(Int, Text)?")]
+    [InlineData("Option<(Int, Fn<(), Vector<Int>>?)?>")]
+    public void AFunctionOrTupleTypeCanBeOptional(string type)
+    {
+        var code = $"fn run(value: {type}) -> {type} {{\n    return value;\n}}\n";
+
+        var result = VelaParser.Parse(new SourceText(code, "optional.vela"));
+
+        Assert.Empty(result.Diagnostics);
+        var function = Assert.IsType<FunctionDeclarationSyntax>(Assert.Single(result.Root.Members));
+        Assert.Equal(type, code.Substring(function.ReturnType!.Span.Start, function.ReturnType.Span.Length));
+        Assert.Equal(code, VelaFormatter.Format(new SourceText(code)));
     }
 
     [Theory]

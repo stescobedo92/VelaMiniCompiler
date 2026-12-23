@@ -5,7 +5,7 @@ Call a static method of a .NET package.
 ```vela
 include vela.core.nuget as nuget;
 
-// vela.toml needs the package under [nuget], and "vela nuget-lock" fixes its version.
+// vela.toml needs the package under [nuget], and the first build writes a lock file.
 fn plural(word: Text) -> Text {
     return nuget.call<Text>("Humanizer.Core", "Humanizer.InflectorExtensions.Pluralize", word, true);
 }

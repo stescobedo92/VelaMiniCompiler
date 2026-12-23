@@ -39,7 +39,7 @@ vela portable file.vela --target llvm|object|native|wasm32|wasi [--output direct
 ~~~
 
 ::: info Vela 0.8.0
-Use `vela doctor` to verify the runtime. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
+Use `vela doctor` to verify the runtime and the [C++ linker](/getting-started/install#native-linker) of native builds. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 
 ```text
@@ -95,8 +95,31 @@ early and should use a matching host or a portable publish mode. See [the browse
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and
 `--trusted-root`/`--allow-unsigned` only by `package restore` (and never
-together), and `--locked` only by `package restore` of a project; any other use is
-rejected while parsing the command line.
+together), and `--locked` only by `package restore` of a project and by the
+commands that compile one; any other use is rejected while parsing the command line.
+
+## Lock files {#locks}
+
+A project has a `vela.lock` for its Vela packages, and one more file for each target
+when it has a `[nuget]` section. Commit all of them. Vela creates the missing ones:
+
+| Command | NuGet lock |
+| --- | --- |
+| `vela run`, `vela test` | `vela.nuget.lock.json` |
+| `vela build --target win-x64` | `vela.nuget.win-x64.lock.json` |
+| `vela build --target win-x64 --mode native-aot` | `vela.nuget.win-x64.aot.lock.json` |
+
+An existing NuGet lock is never changed by these commands. After a change in
+`[nuget]`, or a new .NET SDK for the native lock, run `vela nuget-lock` with the same
+`--target` and `--mode`.
+
+In CI, add `--locked` to `check`, `vet`, `run`, `test`, `build` or `workspace`. The
+command then fails instead of creating or changing a lock file:
+
+```sh
+vela test . --locked
+vela build . --locked
+```
 
 ## Scaffolding and watch
 

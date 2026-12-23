@@ -61,7 +61,15 @@ internal static partial class VelaCommandLine
             return Fail(renderer, "dotnet is unavailable. Check your PATH and .NET SDK installation.");
         }
 
-        return adapters.Any(static a => a.Project is null) ? Fail(renderer, "Missing adapter projects. Reinstall Vela.") : 0;
+        if (adapters.Any(static a => a.Project is null))
+        {
+            return Fail(renderer, "Missing adapter projects. Reinstall Vela.");
+        }
+
+        var host = BuildTargetResolver.Resolve(BuildTargetResolver.Auto);
+        var linker = await VelaNativeLinker.FindAsync(host.Architecture, cancellationToken);
+        renderer.Detail("Linker", linker ?? "missing");
+        return linker is null ? Fail(renderer, VelaNativeLinker.MissingMessage(host.OperatingSystem, host.Architecture)) : 0;
     }
 
     private static async Task<int> WorkspaceAsync(CommandOptions options, VelaConsoleRenderer renderer, CancellationToken cancellationToken)

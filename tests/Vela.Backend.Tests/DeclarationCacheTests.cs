@@ -105,6 +105,32 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void ACallDependsOnTheDefaultsTypeParametersAndMembersThatItReaches()
+    {
+        static VelaSourceDocument[] Program(string parameter, string member, string body) =>
+        [
+            Unit("box.vela", $$"""
+                record Token { {{member}}: Int; }
+                class Box<T>(value: T) {
+                    fn map<R>(change: Fn<(T), R>{{parameter}}) -> R { return change(value); }
+                    fn token() -> Token { return Token(1); }
+                }
+                """),
+            Unit("other.vela", $$"""fn other() -> Int { return {{body}}; }"""),
+            Unit("main.vela", """
+                fn text(x: Int) -> Text { return $"{x}"; }
+                fn main() -> Void { let box = Box(2); print(box.map(text)); let token = box.token(); print(token); print(other()); }
+                """)
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "size", "1"), cache, 0);
+        AssertSameAsClean(Program("", "size", "2"), cache, 4);
+        AssertSameAsClean(Program(", extra: Int? = nil", "size", "2"), cache, 2);
+        AssertSameAsClean(Program(", extra: Int? = nil", "Token", "2"), cache, 2);
+    }
+
+    [Fact]
     public void TheRegistrationOfAControllerDependsOnItsPolicies()
     {
         static VelaSourceDocument[] Program(string attributes, string policy, string body) =>

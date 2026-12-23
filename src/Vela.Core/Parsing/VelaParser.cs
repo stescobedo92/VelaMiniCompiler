@@ -18,6 +18,9 @@ public sealed class VelaParser
     public const int MaxDepth = 500;
 
     private readonly SourceText _source;
+
+    // Where the document starts in the source. A program with several files has them all in one source.
+    private readonly int _start;
     private readonly List<SyntaxToken> _tokens;
     private readonly SyntaxTrivia[] _documentation;
     private readonly LexResult _lexResult;
@@ -48,9 +51,10 @@ public sealed class VelaParser
     {
     }
 
-    private VelaParser(SourceText source, LexResult lexResult)
+    private VelaParser(SourceText source, LexResult lexResult, int start = 0)
     {
         _source = source;
+        _start = _previousEnd = start;
         _lexResult = lexResult;
         _tokens = lexResult.Tokens as List<SyntaxToken> ?? [.. lexResult.Tokens];
         // The lexer records trivia in source order, so this array is sorted by span and can be binary searched.
@@ -72,7 +76,7 @@ public sealed class VelaParser
             throw new ArgumentException("The source segment does not match the document.", nameof(document));
         }
 
-        return new VelaParser(combined, new VelaLexer(combined, start, document.Length).Lex()).ParseCompilationUnit();
+        return new VelaParser(combined, new VelaLexer(combined, start, document.Length).Lex(), start).ParseCompilationUnit();
     }
 
     public ParseResult ParseCompilationUnit()
@@ -1139,7 +1143,7 @@ public sealed class VelaParser
                 _diagnostics.ReportError("P016", TextSpan.FromBounds(left.Span.Start, right.Span.End), "Tuple types require between two and eight elements.", "Use '(First, Second)' through an eight-element tuple.");
             }
 
-            return new TupleTypeSyntax(left, elements, right);
+            return new TupleTypeSyntax(left, elements, right, ParseOptionalMark());
         }
 
         if (Current.Kind == TokenKind.Identifier && string.Equals(Current.Text, "Fn", StringComparison.Ordinal))
@@ -1185,9 +1189,10 @@ public sealed class VelaParser
             typeArguments = arguments;
         }
 
-        SyntaxToken? question = Current.Kind == TokenKind.Question ? NextToken() : null;
-        return new NamedTypeSyntax(identifier, less, typeArguments, greater, question, qualifier);
+        return new NamedTypeSyntax(identifier, less, typeArguments, greater, ParseOptionalMark(), qualifier);
     }
+
+    private SyntaxToken? ParseOptionalMark() => Current.Kind == TokenKind.Question ? NextToken() : null;
 
     private FunctionTypeSyntax ParseFunctionType()
     {
@@ -1214,7 +1219,7 @@ public sealed class VelaParser
         var comma = Match(TokenKind.Comma);
         var returnType = ParseType();
         var greater = MatchGenericClose();
-        return new FunctionTypeSyntax(fn, less, leftParen, parameterTypes, rightParen, comma, returnType, greater);
+        return new FunctionTypeSyntax(fn, less, leftParen, parameterTypes, rightParen, comma, returnType, greater, ParseOptionalMark());
     }
 
     private LambdaExpressionSyntax ParseLambdaExpression()
@@ -1774,6 +1779,21 @@ public sealed class VelaParser
     /// <summary>Moves <paramref name="index"/> after the type that starts there. Returns false when there is none.</summary>
     private bool SkipType(ref int index, ref int closed, int depth)
     {
+        if (!SkipTypeName(ref index, ref closed, depth))
+        {
+            return false;
+        }
+
+        if (closed == 0 && _tokens[index].Kind == TokenKind.Question)
+        {
+            index = IndexAfter(index);
+        }
+
+        return true;
+    }
+
+    private bool SkipTypeName(ref int index, ref int closed, int depth)
+    {
         if (depth > MaxDepth)
         {
             return false;
@@ -1821,17 +1841,7 @@ public sealed class VelaParser
             index = IndexAfter(index);
         }
 
-        if (_tokens[index].Kind == TokenKind.Less && !SkipTypeList(ref index, ref closed, depth + 1))
-        {
-            return false;
-        }
-
-        if (closed == 0 && _tokens[index].Kind == TokenKind.Question)
-        {
-            index = IndexAfter(index);
-        }
-
-        return true;
+        return _tokens[index].Kind != TokenKind.Less || SkipTypeList(ref index, ref closed, depth + 1);
     }
 
     private bool SkipTypesInParentheses(ref int index, ref int closed, int depth, int minimum)
@@ -2078,7 +2088,7 @@ public sealed class VelaParser
 
         if (_errorPosition != _position)
         {
-            var line = _source.GetLineIndex(FindUnclosedBrace(opening)) + 1;
+            var line = _source.GetLineIndex(FindUnclosedBrace(opening)) - _source.GetLineIndex(_start) + 1;
             ReportMissing(
                 "P001",
                 $"Expected '}}', found {GetDisplayText(Current.Kind)}.",

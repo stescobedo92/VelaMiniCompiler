@@ -209,7 +209,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3006", call.Span, $"Core function 'di.{operation.Text}' expects {expected} type argument(s), but received {call.TypeArguments.Count}.", "Write the service type explicitly, for example di.get_required<MyService>(provider).");
         }
 
-        var types = call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray();
+        var types = call.TypeArguments.Select(type => ResolveWrittenType(type, type.Span)).ToArray();
         return types.Length >= minimum ? types : [.. types, .. Enumerable.Repeat(VelaType.Unknown, minimum - types.Length)];
     }
 
@@ -294,7 +294,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        ValidateConstraintArguments(symbol.Syntax.GenericParameters, substitutions, call.Span);
+        ValidateConstraintArguments(symbol.Syntax.GenericParameters, symbol.GenericNames, substitutions, call.Span);
         var factory = BuildDiConstructorFactory(call, symbol, implementationType, substitutions, out var dependencies);
         var keyCode = keyed ? arguments[1].Code + ", " : string.Empty;
         var dependencyCode = dependencies.Length == 0 ? string.Empty : ", " + string.Join(", ", dependencies);
@@ -346,9 +346,7 @@ internal sealed partial class CSharpEmitter
             }
             else if (parameter.DefaultValue is not null)
             {
-                var defaultValue = EmitExpression(parameter.DefaultValue, defaultScope);
-                EnsureAssignable(parameterType, defaultValue.Type, parameter.DefaultValue.Span);
-                var defaultCode = CoerceCode(parameterType, defaultValue, parameter.DefaultValue);
+                var defaultCode = ConvertCode(parameterType, EmitDefaultValue(parameter.DefaultValue, defaultScope, parameterType, (symbol.GenericNames, substitutions)), parameter.DefaultValue);
                 valueCode = $"__velaProvider.GetServiceOrElse<{CSharpType(parameterType)}>(() => {defaultCode})";
                 dependencyList.Add($"VelaServiceDependency.Optional(typeof({CSharpType(parameterType)}))");
             }

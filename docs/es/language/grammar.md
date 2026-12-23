@@ -122,8 +122,8 @@ variant     = { attribute } ID [ "(" [ value { "," value } [ "," ] ] ")" ] ;
 value       = ID ":" type ;
 
 type        = ! "Fn" ID [ "." ID ] [ types ] [ "?" ]
-            | "(" type "," type { "," type } [ "," ] ")"
-            | "Fn" "<" "(" [ type { "," type } [ "," ] ] ")" "," type ">" ;
+            | "(" type "," type { "," type } [ "," ] ")" [ "?" ]
+            | "Fn" "<" "(" [ type { "," type } [ "," ] ] ")" "," type ">" [ "?" ] ;
 types       = "<" type { "," type } [ "," ] ">" ;
 
 conditional = "if" expr block [ "else" ( block | conditional ) ] ;

@@ -25,7 +25,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        var type = read ? ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span) : arguments[0].Type;
+        var type = read ? ResolveWrittenType(call.TypeArguments[0], call.Span) : arguments[0].Type;
         var contract = JsonContract(type, call.Span);
         AddJsonContract(CSharpType(type));
         if (!read)
@@ -48,7 +48,7 @@ internal sealed partial class CSharpEmitter
 
         var schemas = call.TypeArguments.Select(type =>
         {
-            var resolved = ResolveType(type, CurrentGenericNames, type.Span);
+            var resolved = ResolveWrittenType(type, type.Span);
             return QuoteString(JsonContract(resolved, type.Span).Schema);
         }).ToArray();
         var request = schemas.Length == 2 ? schemas[0] : "null";

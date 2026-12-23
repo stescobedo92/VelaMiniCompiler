@@ -28,6 +28,21 @@ Las colecciones de Vela son tipos concretos del runtime. El orden de recorrido y
 | Productores y consumidores | `Channel<T>` | Entrega | Envíos con capacidad acotada o ilimitada |
 | Pertenencia para índices enteros | `BitSet` | Índices activos ascendentes | Operaciones de palabra O(1) |
 
+La clave de un mapa y el elemento de un conjunto necesitan igualdad: un número, `Text`, `Bool`, `Date`, `Uuid`, un registro, una enumeración, una estructura, un valor opcional, un `Result` o una tupla de ellos. En código genérico, declara el parámetro de tipo como `K: Equatable`. Sin esa restricción, el compilador produce `VEL3006`.
+
+```vela
+class Cache<K: Equatable, V>(load: Fn<(K), V>) {
+    private values: HashMap<K, V> = HashMap<K, V>();
+
+    fn get(key: K) -> V {
+        if !self.values.contains(key) {
+            self.values.set(key, load(key));
+        }
+        return self.values[key];
+    }
+}
+```
+
 ## List
 
 `list.copy()` devuelve una lista con los mismos elementos. `list.insert(index, value)` mueve los elementos desde esa posición un lugar a la derecha, y un índice igual a `count` añade el valor al final. `list.remove_at(index)` devuelve el elemento que quita. Ambas cuestan O(n) porque mueven los elementos siguientes, y un índice no válido falla con la ubicación de la llamada.

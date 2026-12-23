@@ -23,7 +23,7 @@ public sealed record VelaCompilation(
     /// <summary>The validated SDK lock input for the requested target, if the project opted in.</summary>
     public string? NuGetLock { get; init; }
 
-    /// <summary>Only an explicit nuget-lock command can regenerate a dependency graph.</summary>
+    /// <summary>Whether the SDK writes a new lock instead of enforcing one. Only the first build of a target and 'vela nuget-lock' do it.</summary>
     internal bool GenerateNuGetLock { get; init; }
 
     public Semantics.VelaIntermediate? Intermediate { get; init; }

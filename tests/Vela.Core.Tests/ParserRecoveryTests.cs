@@ -222,6 +222,27 @@ public sealed class ParserRecoveryTests
         Assert.InRange(excerpt.Column + excerpt.Length, 1, excerpt.Text.Length);
     }
 
+    [Fact]
+    public void ALineInAHintBelongsToTheFileOfTheError()
+    {
+        const string Before = "fn one() -> Int {\n    return 1;\n}\n";
+        const string Code = "fn two() -> Int {\n    if true {\n        return 2;\n}\n";
+        var result = VelaParser.ParseDocument(new SourceText(Before + Code), new SourceText(Code, "two.vela"), Before.Length);
+
+        Assert.Equal("Close the '{' of line 2.", Assert.Single(result.Diagnostics).Help);
+    }
+
+    [Fact]
+    public void AnErrorBeforeTheFirstTokenStaysInItsFile()
+    {
+        const string Before = "let a = 1;\n";
+        const string Code = "\n}\n";
+        var result = VelaParser.ParseDocument(new SourceText(Before + Code), new SourceText(Code, "two.vela"), Before.Length);
+
+        Assert.All(result.Diagnostics, static diagnostic => Assert.InRange(diagnostic.Span.Start, Before.Length, Before.Length + Code.Length));
+        Assert.NotEmpty(result.Diagnostics);
+    }
+
     private static ParseResult Parse(string code) => VelaParser.Parse(new SourceText(code));
 
     private static string Repeat(string before, string open, string middle, string close, int levels) =>

@@ -21,9 +21,10 @@ public sealed record NamedTypeSyntax(
 public sealed record TupleTypeSyntax(
     SyntaxToken LeftParenthesis,
     IReadOnlyList<TypeSyntax> Elements,
-    SyntaxToken RightParenthesis) : TypeSyntax
+    SyntaxToken RightParenthesis,
+    SyntaxToken? QuestionToken = null) : TypeSyntax
 {
-    public override TextSpan Span => TextSpan.FromBounds(LeftParenthesis.Span.Start, RightParenthesis.Span.End);
+    public override TextSpan Span => TextSpan.FromBounds(LeftParenthesis.Span.Start, (QuestionToken ?? RightParenthesis).Span.End);
 }
 
 /// <summary>Represents a typed function value such as <c>Fn&lt;(Text), Void&gt;</c>.</summary>
@@ -35,9 +36,10 @@ public sealed record FunctionTypeSyntax(
     SyntaxToken RightParenthesis,
     SyntaxToken Comma,
     TypeSyntax ReturnType,
-    SyntaxToken GreaterToken) : TypeSyntax
+    SyntaxToken GreaterToken,
+    SyntaxToken? QuestionToken = null) : TypeSyntax
 {
-    public override TextSpan Span => TextSpan.FromBounds(FnKeyword.Span.Start, GreaterToken.Span.End);
+    public override TextSpan Span => TextSpan.FromBounds(FnKeyword.Span.Start, (QuestionToken ?? GreaterToken).Span.End);
 }
 
 public sealed record GenericParameterSyntax(

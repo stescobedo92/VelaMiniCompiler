@@ -19,6 +19,7 @@ internal sealed partial class CSharpEmitter
         var symbol = _enums[_modules.TypeKey(declaration.Identifier)];
         if (symbol.IsAlgebraic)
         {
+            ValidateMemberNames(declaration, declaration.Identifier);
             EmitAlgebraicEnum(declaration, symbol);
             return;
         }
@@ -181,13 +182,22 @@ internal sealed partial class CSharpEmitter
     {
         BeginDeclaration();
         ValidateAttributes(record.Attributes ?? [], AttributeTarget.Type);
-        var symbol = _records[_modules.TypeKey(record.Identifier)];
+        var outerGenericContext = EnterGenericContext(record.GenericParameters);
+        try
+        {
+            EmitRecordCore(record, _records[_modules.TypeKey(record.Identifier)]);
+        }
+        finally
+        {
+            _genericContext = outerGenericContext;
+        }
+    }
+
+    private void EmitRecordCore(RecordDeclarationSyntax record, RecordSymbol symbol)
+    {
         var genericNames = symbol.GenericNames;
         var fields = record.Members.OfType<RecordFieldSyntax>().ToArray();
-        if (fields.DistinctBy(f => f.Identifier.Text).Count() != fields.Length)
-        {
-            Report("VEL3001", record.Span, "Record fields must have unique names.");
-        }
+        ValidateMemberNames(record, record.Identifier);
         foreach (var field in fields)
         {
             ValidateAttributes(field.Attributes ?? [], AttributeTarget.Field);
@@ -225,7 +235,6 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public override string ToString() {{ var text = new StringBuilder({QuoteString(record.Identifier.Text + " { ")}); if (PrintMembers(text)) {{ text.Append(' '); }} return text.Append('}}').ToString(); }}");
         }
 
-        var names = fields.Select(f => f.Identifier.Text).ToHashSet(StringComparer.Ordinal);
         var instance = new Scope(null);
         var type = symbol.ToType(genericNames.Select(n => new VelaType(n)).ToArray());
         instance.TryAdd("self", new VariableSymbol(type, false, "this"));
@@ -234,12 +243,6 @@ internal sealed partial class CSharpEmitter
         {
             foreach (var method in methods)
             {
-                if (!names.Add(method.Function.Identifier.Text) || method.Function.Identifier.Text == record.Identifier.Text)
-                {
-                    Report("VEL3001", method.Span, $"Duplicate record member '{method.Function.Identifier.Text}'.");
-                    continue;
-                }
-
                 EmitObjectMethod(method.Function, record.Identifier.Text, symbol, genericNames, instance);
             }
         }
@@ -270,6 +273,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitObjectCore(ObjectDeclarationSyntax declaration, ObjectSymbol symbol)
     {
+        ValidateMemberNames(declaration, declaration.Identifier);
         var genericNames = symbol.GenericNames;
         var whereClauses = FormatWhereClauses(declaration.GenericParameters);
         var genericSuffix = FormatGenericParameterNames(genericNames);
@@ -291,13 +295,9 @@ internal sealed partial class CSharpEmitter
             foreach (var method in declaration.Members.OfType<InterfaceMethodSyntax>())
             {
                 ValidateAttributes(method.Attributes ?? [], AttributeTarget.Method);
-                _ = GetConstraints(method.GenericParameters);
-                var parameters = string.Join(", ", method.Parameters.Select(parameter =>
-                    $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {EscapeIdentifier(parameter.Identifier.Text)}"));
-                var returnType = ResolveType(method.ReturnType, genericNames, method.Identifier.Span, VelaType.Unit, allowVoid: true);
-                SetMemberType(symbol.Key, method.Identifier.Text, returnType);
-                var emittedReturnType = method.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-                _writer.WriteLine($"{emittedReturnType} {EscapeIdentifier(method.Identifier.Text)}({parameters});");
+                var outerGenericContext = EnterGenericContext(method.GenericParameters);
+                EmitInterfaceMethod(method, symbol);
+                _genericContext = outerGenericContext;
             }
 
             _writer.Unindent();
@@ -319,11 +319,13 @@ internal sealed partial class CSharpEmitter
         var capturedParameters = new HashSet<string>(StringComparer.Ordinal);
         if (declaration.Kind == ObjectDeclarationKind.Class)
         {
+            var defaults = CreateDefaultsScope(constructorParameters);
             foreach (var parameter in constructorParameters)
             {
                 var parameterType = ResolveType(parameter.Type, genericNames, parameter.Type.Span);
-                ValidateParameterDefault(parameter, parameterType, constructorScope);
+                ValidateParameterDefault(parameter, parameterType, defaults);
                 var constructorParameter = new VariableSymbol(parameterType, false);
+                _ = defaults?.TryAdd(parameter.Identifier.Text, constructorParameter);
                 _bindingScope = declaration.Span;
                 AddVariable(constructorScope, parameter.Identifier.Text, constructorParameter, parameter.Identifier.Span, BindingKind.Parameter);
                 var captureName = ConstructorCaptureName(parameter.Identifier.Text);
@@ -373,13 +375,13 @@ internal sealed partial class CSharpEmitter
             }
 
             var parameters = string.Join(", ", constructorParameters.Select(parameter =>
-                $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {EscapeIdentifier(parameter.Identifier.Text)}"));
+                $"{CSharpType(ResolveType(parameter.Type, genericNames, parameter.Type.Span))} {ParameterName(parameter)}"));
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
             foreach (var parameter in constructorParameters.Where(parameter => capturedParameters.Contains(parameter.Identifier.Text)))
             {
-                _writer.WriteLine($"this.{ConstructorCaptureName(parameter.Identifier.Text)} = {EscapeIdentifier(parameter.Identifier.Text)};");
+                _writer.WriteLine($"this.{ConstructorCaptureName(parameter.Identifier.Text)} = {ParameterName(parameter)};");
             }
 
             foreach (var field in fields)
@@ -392,9 +394,8 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
-                var initializer = EmitExpression(field.Initializer, constructorScope);
-                EnsureAssignable(fieldType, initializer.Type, field.Initializer.Span);
-                _writer.WriteLine($"{FieldInitialization(field, fieldType, CoerceCode(fieldType, initializer, field.Initializer))};");
+                var initializer = EmitExpression(field.Initializer, constructorScope, fieldType);
+                _writer.WriteLine($"{FieldInitialization(field, fieldType, ConvertCode(fieldType, initializer, field.Initializer))};");
             }
 
             _writer.Unindent();
@@ -468,6 +469,26 @@ internal sealed partial class CSharpEmitter
         ? $"this.{CompactFieldName(field.Identifier.Text)} = Option.ToNullable<{CSharpType(type.TypeArguments[0])}>({value})"
         : $"this.{EscapeIdentifier(field.Identifier.Text)} = {value}";
 
+    private void EmitInterfaceMethod(InterfaceMethodSyntax method, ObjectSymbol symbol)
+    {
+        var ownNames = method.GenericParameters.Select(static parameter => parameter.Identifier.Text).ToArray();
+        string[] genericNames = [.. ownNames, .. symbol.GenericNames];
+        var defaults = CreateDefaultsScope(method.Parameters);
+        var parameters = new List<string>(method.Parameters.Count);
+        foreach (var parameter in method.Parameters)
+        {
+            var parameterType = ResolveType(parameter.Type, genericNames, parameter.Type.Span);
+            ValidateParameterDefault(parameter, parameterType, defaults);
+            _ = defaults?.TryAdd(parameter.Identifier.Text, new VariableSymbol(parameterType, false));
+            parameters.Add($"{CSharpType(parameterType)} {ParameterName(parameter)}");
+        }
+
+        var returnType = ResolveType(method.ReturnType, genericNames, method.Identifier.Span, VelaType.Unit, allowVoid: true);
+        SetMemberType(symbol.Key, method.Identifier.Text, returnType);
+        var emittedReturnType = method.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
+        _writer.WriteLine($"{emittedReturnType} {EscapeIdentifier(method.Identifier.Text)}{FormatGenericParameterNames(ownNames)}({string.Join(", ", parameters)}){FormatWhereClauses(method.GenericParameters)};");
+    }
+
     private void EmitObjectMethod(
         FunctionDeclarationSyntax function,
         string owner,
@@ -511,15 +532,18 @@ internal sealed partial class CSharpEmitter
         SetMemberType(container.Key, function.Identifier.Text, returnType);
         var parameters = new List<string>();
         var scope = new Scope(constructorScope);
+        var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
 
         foreach (var parameter in function.Parameters)
         {
             var parameterType = ResolveType(parameter.Type, genericNames.Concat(objectGenericNames).ToArray(), parameter.Type.Span);
-            ValidateParameterDefault(parameter, parameterType, scope);
-            AddVariable(scope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span, BindingKind.Parameter);
-            parameters.Add($"{CSharpType(parameterType)} {EscapeIdentifier(parameter.Identifier.Text)}");
+            ValidateParameterDefault(parameter, parameterType, defaults);
+            var symbol = new VariableSymbol(parameterType, false);
+            _ = defaults?.TryAdd(parameter.Identifier.Text, symbol);
+            AddVariable(scope, parameter.Identifier.Text, symbol, parameter.Identifier.Span, BindingKind.Parameter);
+            parameters.Add($"{CSharpType(parameterType)} {ParameterName(parameter)}");
         }
 
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)
@@ -607,8 +631,23 @@ internal sealed partial class CSharpEmitter
                     Report("VEL3022", implementation.Identifier.Span, $"Method '{implementation.Identifier.Text}' does not match the async contract required by '{interfaceSymbol.Syntax.Identifier.Text}'.", "Mark both declarations async or make both synchronous.");
                 }
 
-                var expectedReturn = ResolveType(required.ReturnType, interfaceSymbol.GenericNames, required.Identifier.Span, VelaType.Unit, allowVoid: true).Substitute(interfaceSubstitutions);
-                var actualReturn = ResolveType(implementation.ReturnType, implementation.GenericParameters.Select(static parameter => parameter.Identifier.Text).Concat(symbol.GenericNames).ToArray(), implementation.Identifier.Span, VelaType.Unit, allowVoid: true);
+                // The type parameters of both methods are the same ones, whatever their names.
+                string[] requiredNames = [.. required.GenericParameters.Select(static parameter => parameter.Identifier.Text), .. interfaceSymbol.GenericNames];
+                string[] implementationNames = [.. implementation.GenericParameters.Select(static parameter => parameter.Identifier.Text), .. symbol.GenericNames];
+                var substitutions = interfaceSubstitutions;
+                if (required.GenericParameters.Count > 0)
+                {
+                    substitutions = new Dictionary<string, VelaType>(interfaceSubstitutions, StringComparer.Ordinal);
+                    for (var index = 0; index < required.GenericParameters.Count; index++)
+                    {
+                        substitutions[requiredNames[index]] = new VelaType(implementationNames[index]);
+                    }
+
+                    ValidateImplementedConstraints(required, implementation, interfaceSymbol, requiredNames, implementationNames, substitutions);
+                }
+
+                var expectedReturn = ResolveType(required.ReturnType, requiredNames, required.Identifier.Span, VelaType.Unit, allowVoid: true).Substitute(substitutions);
+                var actualReturn = ResolveType(implementation.ReturnType, implementationNames, implementation.Identifier.Span, VelaType.Unit, allowVoid: true);
                 if (!expectedReturn.IsSameAs(actualReturn))
                 {
                     Report("VEL3022", implementation.ReturnType?.Span ?? implementation.Identifier.Span, $"Method '{implementation.Identifier.Text}' returns {actualReturn}, but interface '{interfaceSymbol.Syntax.Identifier.Text}' requires {expectedReturn}.", "Use the exact return type declared by the interface.");
@@ -616,8 +655,8 @@ internal sealed partial class CSharpEmitter
 
                 for (var index = 0; index < required.Parameters.Count; index++)
                 {
-                    var expected = ResolveType(required.Parameters[index].Type, interfaceSymbol.GenericNames, required.Parameters[index].Type.Span).Substitute(interfaceSubstitutions);
-                    var actual = ResolveType(implementation.Parameters[index].Type, symbol.GenericNames, implementation.Parameters[index].Type.Span);
+                    var expected = ResolveType(required.Parameters[index].Type, requiredNames, required.Parameters[index].Type.Span).Substitute(substitutions);
+                    var actual = ResolveType(implementation.Parameters[index].Type, implementationNames, implementation.Parameters[index].Type.Span);
                     if (!expected.IsSameAs(actual))
                     {
                         Report("VEL3022", implementation.Parameters[index].Type.Span, $"Parameter '{implementation.Parameters[index].Identifier.Text}' has type {actual}, but interface '{interfaceSymbol.Syntax.Identifier.Text}' requires {expected}.", "Use the exact parameter type declared by the interface.");
@@ -627,8 +666,27 @@ internal sealed partial class CSharpEmitter
         }
     }
 
+    private void ValidateImplementedConstraints(
+        InterfaceMethodSyntax required, FunctionDeclarationSyntax implementation, ObjectSymbol interfaceSymbol,
+        string[] requiredNames, string[] implementationNames, Dictionary<string, VelaType> substitutions)
+    {
+        var expected = GetConstraints(required.GenericParameters, requiredNames);
+        var actual = GetConstraints(implementation.GenericParameters, implementationNames);
+        for (var index = 0; index < required.GenericParameters.Count; index++)
+        {
+            var parameter = implementation.GenericParameters[index];
+            var (first, second) = (expected[requiredNames[index]], actual[implementationNames[index]]);
+            var matches = first.Kind == second.Kind
+                && (first.InterfaceType is null || first.InterfaceType.Substitute(substitutions).IsSameAs(second.InterfaceType!));
+            if (!matches)
+            {
+                Report("VEL3022", parameter.Span, $"The type parameter '{parameter.Identifier.Text}' of '{implementation.Identifier.Text}' does not have the constraint that interface '{interfaceSymbol.Syntax.Identifier.Text}' requires.", $"Write the same constraint as '{FormatInterfaceSignature(required)}' in the interface.");
+            }
+        }
+    }
+
     private string FormatInterfaceSignature(InterfaceMethodSyntax method) =>
-        $"{method.Identifier.Text}({string.Join(", ", method.Parameters.Select(parameter => DescribeSource(parameter.Type)))})";
+        $"{method.Identifier.Text}{(method.GenericParameters.Count == 0 ? string.Empty : $"<{string.Join(", ", method.GenericParameters.Select(DescribeSource))}>")}({string.Join(", ", method.Parameters.Select(parameter => DescribeSource(parameter.Type)))})";
 
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
@@ -668,15 +726,18 @@ internal sealed partial class CSharpEmitter
         SetTopLevelType(_modules.FunctionKey(function.Identifier), returnType);
         var parameters = new List<string>();
         var scope = new Scope(null);
+        var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
 
         foreach (var parameter in function.Parameters)
         {
             var parameterType = ResolveType(parameter.Type, genericNames, parameter.Type.Span);
-            ValidateParameterDefault(parameter, parameterType, scope);
-            AddVariable(scope, parameter.Identifier.Text, new VariableSymbol(parameterType, false), parameter.Identifier.Span, BindingKind.Parameter);
-            parameters.Add($"{CSharpType(parameterType)} {EscapeIdentifier(parameter.Identifier.Text)}");
+            ValidateParameterDefault(parameter, parameterType, defaults);
+            var variable = new VariableSymbol(parameterType, false);
+            _ = defaults?.TryAdd(parameter.Identifier.Text, variable);
+            AddVariable(scope, parameter.Identifier.Text, variable, parameter.Identifier.Span, BindingKind.Parameter);
+            parameters.Add($"{CSharpType(parameterType)} {ParameterName(parameter)}");
         }
 
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)
