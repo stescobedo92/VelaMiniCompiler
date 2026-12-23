@@ -42,17 +42,51 @@ public sealed class VelaArray<T> : IEnumerable<T>
     }
 
     /// <summary>Gets an element and attaches the originating Vela source location on failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Get(int index, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _items.Length, sourceLocation);
-        return ReadItem(index, sourceLocation);
+        var items = _items;
+        if ((uint)index >= (uint)items.Length)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, items.Length, sourceLocation);
+        }
+
+        // The compiler of .NET removes this branch for numbers and other values without references.
+        return RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? ReadItem(index, sourceLocation) : items[index];
     }
 
     /// <summary>Sets an element and attaches the originating Vela source location on failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Set(int index, T value, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _items.Length, sourceLocation);
-        WriteItem(index, value);
+        var items = _items;
+        if ((uint)index >= (uint)items.Length)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, items.Length, sourceLocation);
+        }
+
+        items[index] = value;
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            MarkInitialized(index);
+        }
+    }
+
+    /// <summary>
+    /// Gets the storage for a loop that the compiler generated. The loop checks every index before it starts, and it is
+    /// only generated for numbers, which need no initialization.
+    /// </summary>
+    public Span<T> Items
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _items;
+    }
+
+    // A field read costs less in a loop than creating a span.
+    internal T[] Storage
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _items;
     }
 
     /// <summary>Returns a defensive copy of the stored values.</summary>
@@ -66,14 +100,11 @@ public sealed class VelaArray<T> : IEnumerable<T>
         return (T[])_items.Clone();
     }
 
-    /// <inheritdoc />
-    public IEnumerator<T> GetEnumerator()
-    {
-        for (var index = 0; index < _items.Length; index++)
-        {
-            yield return ReadItem(index, null);
-        }
-    }
+    /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
+    /// <returns>A value-type enumerator over the elements in index order.</returns>
+    public Enumerator GetEnumerator() => new(this);
+
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
@@ -93,9 +124,58 @@ public sealed class VelaArray<T> : IEnumerable<T>
     private void WriteItem(int index, T value)
     {
         _items[index] = value;
+        MarkInitialized(index);
+    }
+
+    private void MarkInitialized(int index)
+    {
         if (_initialized is not null)
         {
             _initialized[index] = true;
+        }
+    }
+
+    /// <summary>Enumerates the elements in index order without allocating an enumerator object.</summary>
+    public struct Enumerator : IEnumerator<T>
+    {
+        private readonly VelaArray<T> _array;
+        private int _index;
+
+        internal Enumerator(VelaArray<T> array)
+        {
+            _array = array;
+            _index = -1;
+        }
+
+        /// <summary>Gets the current element.</summary>
+        public readonly T Current
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? _array.ReadItem(_index, null) : _array._items[_index];
+        }
+
+        readonly object? IEnumerator.Current => Current;
+
+        /// <summary>Advances to the next element.</summary>
+        /// <returns><see langword="true"/> while elements remain.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool MoveNext()
+        {
+            var next = _index + 1;
+            if ((uint)next >= (uint)_array._items.Length)
+            {
+                return false;
+            }
+
+            _index = next;
+            return true;
+        }
+
+        void IEnumerator.Reset() => _index = -1;
+
+        /// <summary>Releases the enumerator.</summary>
+        public readonly void Dispose()
+        {
         }
     }
 }
@@ -112,13 +192,19 @@ public static class VelaGuards
     {
         if ((uint)index >= (uint)length)
         {
-            throw new VelaIndexOutOfRangeException(index, length, sourceLocation);
+            ThrowIndexOutOfRange(index, length, sourceLocation);
         }
     }
 
+    // Out of line, so that reading and writing an element stay small enough to be part of the loop that does it.
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void ThrowIndexOutOfRange(int index, int length, string sourceLocation) =>
+        throw new VelaIndexOutOfRangeException(index, length, sourceLocation);
+
     /// <summary>Raises a source-aware missing-key failure; formatting happens only on this cold path.</summary>
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void ThrowKeyNotFound<TKey>(TKey key, string sourceLocation)
     {
         const int MaximumKeyLength = 64;

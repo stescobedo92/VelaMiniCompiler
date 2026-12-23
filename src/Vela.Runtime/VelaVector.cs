@@ -87,18 +87,42 @@ public sealed class VelaVector<T> : ICollection<T>
     }
 
     /// <summary>Gets an element and preserves the originating Vela source location on a bounds failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Get(int index, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        if ((uint)index >= (uint)_count)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, _count, sourceLocation);
+        }
+
         return _array[index];
     }
 
     /// <summary>Sets an element and preserves the originating Vela source location on a bounds failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Set(int index, T value, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        if ((uint)index >= (uint)_count)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, _count, sourceLocation);
+        }
+
         _array[index] = value;
         _version++;
+    }
+
+    // A field read costs less in a loop than creating a span. The elements after Count are not part of the list.
+    internal T[] Storage
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _array;
+    }
+
+    /// <summary>Gets the elements for arithmetic that the compiler generated, which checks its indexes itself.</summary>
+    public Span<T> Items
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => new(_array, 0, _count);
     }
 
     /// <summary>Appends <paramref name="value"/> to the end of the vector.</summary>
@@ -244,6 +268,7 @@ public sealed class VelaVector<T> : ICollection<T>
         /// <summary>Advances to the next element.</summary>
         /// <returns><see langword="true"/> while elements remain.</returns>
         /// <exception cref="InvalidOperationException">The vector changed during the enumeration.</exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool MoveNext()
         {
             var vector = _vector;
@@ -271,6 +296,7 @@ public sealed class VelaVector<T> : ICollection<T>
         {
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ThrowChanged() => throw new InvalidOperationException("The list changed while a loop was reading it.");
     }
 }

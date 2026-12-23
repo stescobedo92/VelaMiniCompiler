@@ -58,6 +58,7 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <param name="key">The key to read.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The value associated with <paramref name="key"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TValue Get(TKey key, string sourceLocation)
     {
         if (!_items.TryGetValue(key, out var value))

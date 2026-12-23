@@ -243,7 +243,17 @@ public static class VelaMath
     public static float Clamp(float value, float minimum, float maximum) => Math.Clamp(value, minimum, maximum);
     public static double Clamp(double value, double minimum, double maximum) => Math.Clamp(value, minimum, maximum);
     public static decimal Clamp(decimal value, decimal minimum, decimal maximum) => Math.Clamp(value, minimum, maximum);
-    public static double Sqrt(double value, string location) => value < 0d ? throw new VelaArithmeticException("square root of a negative value", location) : Math.Sqrt(value);
+    public static double Sqrt(double value, string location)
+    {
+        // The root is not a number when the value is negative, and not finite when the value is not.
+        var root = Math.Sqrt(value);
+        return VelaNumeric.IsFinite(root) ? root : throw SqrtFailure(value, location);
+    }
+
+    private static VelaRuntimeException SqrtFailure(double value, string location) => value < 0d
+        ? new VelaArithmeticException("square root of a negative value", location)
+        : new VelaOverflowException("Double square root", location);
+
     public static double Pow(double left, double right, string location)
     {
         var result = Math.Pow(left, right);

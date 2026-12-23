@@ -152,11 +152,17 @@ public sealed class CheckedArithmeticTests
         Assert.Equal(7U, VelaNumeric.ToUInt(7, Location));
         Assert.Equal(3L, VelaNumeric.ToLong(3.9d, Location));
 
-        var toInt = Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToInt(long.MinValue, Location));
-        Assert.IsType<OverflowException>(toInt.InnerException);
+        Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToInt(long.MinValue, Location));
+        Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToInt(double.NaN, Location));
+        Assert.Equal(int.MinValue, VelaNumeric.ToInt(-2147483648.9d, Location));
+        Assert.Equal(int.MaxValue, VelaNumeric.ToInt(2147483647.9d, Location));
+        Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToInt(2147483648d, Location));
+        Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToLong(9223372036854775808d, Location));
+        Assert.Equal(long.MinValue, VelaNumeric.ToLong(-9223372036854775808d, Location));
         Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToUInt(-1, Location));
         Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToLong(double.MaxValue, Location));
-        Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToDecimal(double.MaxValue, Location));
+        var toDecimal = Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToDecimal(double.MaxValue, Location));
+        Assert.IsType<OverflowException>(toDecimal.InnerException);
         Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToFloat(double.MaxValue, Location));
     }
 
