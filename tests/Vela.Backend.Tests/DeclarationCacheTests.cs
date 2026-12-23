@@ -44,6 +44,32 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
     }
 
+    [Theory]
+    [InlineData("enum Mode { Fast, Slow }", "enum Mode { Fast, Slow(delay: Int) }", 4)]
+    [InlineData("fn key_of(value: Int) -> Int { return -value; }", "fn key_of(value: Int) -> Text { return \"a\"; }", 3)]
+    [InlineData("fn key_of(value: Int) -> Int { return -value; }", "fn key_of(value: Int) -> Item { return Item(value); }", 3)]
+    public void AListIsSortedAgainWhenTheOrderOfItsElementsChanges(string before, string after, int reused)
+    {
+        const string program = """
+            enum Mode { Fast, Slow }
+            record Item { value: Int; }
+            fn modes() -> List<Mode> { return [Mode.Fast]; }
+            fn best() -> Bool { let all = modes(); all.sort(); return all.first().has_value; }
+            fn key_of(value: Int) -> Int { return -value; }
+            fn sorted() -> List<Int> { let all = [1, 2]; all.sort_by(key_of); return all; }
+            fn mapped() -> Int { return sorted().map(key_of).count; }
+            fn main() -> Int { return 0; }
+            """;
+        Assert.Contains(before, program, StringComparison.Ordinal);
+        VelaSourceDocument[] Split(string text) =>
+            text.ReplaceLineEndings("\n").Split('\n').Select((line, index) => Unit($"{index}.vela", line)).ToArray();
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Split(program), cache, 0);
+        AssertSameAsClean(Split(program), cache, 6);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
+    }
+
     [Fact]
     public void GraphqlTypesAreSharedByTheFunctionsThatUseThem()
     {

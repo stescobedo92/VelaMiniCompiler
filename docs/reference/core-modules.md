@@ -42,6 +42,55 @@ Every module reports an expected failure as an exception that `catch VelaRuntime
 - `json.serialize`, `json.quote`, `json.compact` and `json.pretty` keep the letters of every language. They escape `<`, `>`, `&`, `'` and `"`, so the text is safe inside an HTML page. Emoji are escaped too.
 - `print` writes UTF-8 when the output goes to a file or to another program, also on Windows.
 
+## Text functions {#text}
+
+Every comparison is ordinal and every format is the same on all computers. Positions and lengths count UTF-16 units. A wrong argument raises `VelaFormatException`, and a position outside the text raises `VelaIndexOutOfRangeException`.
+
+| Function | Result | Notes |
+| --- | --- | --- |
+| `length(text)` | `Int` | UTF-16 units |
+| `code_at(text, index)` | `Int` | The UTF-16 unit of a position, from 0 to 65535 |
+| `index_of(text, part)`, `last_index_of(text, part)` | `Int?` | Without value when the part is not there |
+| `contains`, `starts_with`, `ends_with` | `Bool` | |
+| `split(text, separator)` | `List<Text>` | Keeps the empty parts. The separator cannot be empty |
+| `lines(text)` | `List<Text>` | Accepts `\n`, `\r\n` and `\r`. The last line break does not add an empty line |
+| `join(parts, separator)` | `Text` | Creates the text once, with its exact length |
+| `replace(text, search, replacement)` | `Text` | Replaces every occurrence |
+| `slice(text, start, count)`, `repeat(text, count)` | `Text` | |
+| `trim`, `trim_start`, `trim_end` | `Text` | |
+| `pad_left(text, width, fill)`, `pad_right(text, width, fill)` | `Text` | `fill` is one character, and a space when it is missing |
+| `format_decimal(value, decimals)`, `format_double(value, decimals)` | `Text` | Always a dot and that many decimals. Halves move away from zero |
+| `from_int`, `from_decimal` | `Text` | `from_decimal` keeps the final zeros |
+| `try_parse_int`, `try_parse_long`, `try_parse_double`, `try_parse_decimal` | `T?` | |
+| `builder()` | `TextBuilder` | See below |
+
+A `TextBuilder` creates a long text from many parts without copying the previous ones. It has `append(text)`, `append_int(number)`, `append_char(code)`, `append_line(text)`, `clear()`, `to_text()` and the value `length`. `append_char` accepts a Unicode code point, and also one UTF-16 unit of `code_at`. `append_line` ends the line with `\n` on every system.
+
+```vela
+let output = text.builder();
+for index in 1..4 {
+    output.append("row ");
+    output.append_int(index);
+    output.append_line("");
+}
+print(output.to_text());
+```
+
+## Math functions {#math}
+
+| Function | Type of the result | Notes |
+| --- | --- | --- |
+| `round(value, decimals)` | Double, Float, Decimal | Halves move away from zero: `round(2.5)` is 3. `decimals` is 0 when it is missing |
+| `round_even(value, decimals)` | Double, Float, Decimal | Halves move to the even number: `round_even(2.5)` is 2 |
+| `floor`, `ceil`, `truncate` | Double, Float, Decimal | The result has the type of the number |
+| `sqrt`, `pow`, `exp`, `log`, `log2`, `log10` | Double | `log` is the natural logarithm |
+| `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)` | Double | Angles in radians |
+| `pi()` | Double | |
+
+A result that is not a finite number raises `VelaOverflowException`. An argument without a real result, such as `log(0.0)` or `asin(2.0)`, raises `VelaArithmeticException`. The functions with a `Double` result accept any number. `round`, `floor`, `ceil` and `truncate` reject a whole number, because the division that comes before has already lost the decimals: write `math.round(Double(total) / 3.0)`.
+
+The [guide to text and numbers](../guides/text-and-numbers) has complete programs.
+
 ## HTTP and Swagger essentials
 
 ```vela

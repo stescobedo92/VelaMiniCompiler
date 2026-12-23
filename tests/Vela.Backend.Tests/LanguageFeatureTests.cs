@@ -274,6 +274,19 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public void AnInterpolatedStringCanContainAFunction() =>
+        Assert.Equal("<6> 7", GeneratedProgram.RunBothWays("""
+            fn apply(value: Int, change: Fn<(Int), Int>) -> Int { return change(value); }
+
+            fn main() -> Void {
+                print($"<{apply(3, fn(value: Int) -> Int {
+                    let twice = value * 2;
+                    return twice;
+                })}> {apply(6, fn(value: Int) -> Int { return value + 1; })}");
+            }
+            """).TrimEnd());
+
+    [Fact]
     public void VoidValuesCannotBeInterpolated()
     {
         var compilation = VelaCompiler.Compile(new SourceText("fn nothing() -> Void { } fn main() -> Void { print($\"{nothing()}\"); }", "interp.vela"));

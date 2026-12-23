@@ -100,7 +100,6 @@ internal sealed partial class CSharpEmitter
     private int _switchIdentifier;
     private int _deferScopeIdentifier;
     private int _deferSnapshotIdentifier;
-    private int _runtimeExceptionMemberIdentifier;
     private int _destructuringIdentifier;
     private int _callArgumentIdentifier;
     private int _compoundIdentifier;
@@ -110,6 +109,7 @@ internal sealed partial class CSharpEmitter
 
     // The file named by the last line directive of the declaration being emitted.
     private string? _lineFile;
+    private int _interpolationDepth;
 
     // Null unless this compilation can reuse bodies. See CSharpEmitter.Reuse.cs.
     private DeclarationFingerprints? _fingerprints;
@@ -1061,11 +1061,10 @@ internal sealed partial class CSharpEmitter
     {
         if (RuntimeExceptionRanks.ContainsKey(receiver.Type.Name))
         {
-            var sourceLocationVariable = "__velaSourceLocation" + (_runtimeExceptionMemberIdentifier++).ToString(CultureInfo.InvariantCulture);
             return member.Member.Text switch
             {
                 "message" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Message"),
-                "source_location" => new ExpressionResult(new VelaType("Option", [VelaType.Text]), $"{receiver.Code}.SourceLocation is {{ }} {sourceLocationVariable} ? Option.Some({sourceLocationVariable}) : Option.None<string>()"),
+                "source_location" => new ExpressionResult(new VelaType("Option", [VelaType.Text]), $"Option.FromNullable({receiver.Code}.SourceLocation)"),
                 "kind" when receiver.Type.Name == "VelaDatabaseException" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Kind"),
                 "code" when receiver.Type.Name == "VelaDatabaseException" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Code"),
                 _ => ReportUnknownRuntimeExceptionMember(member, receiver)
@@ -1166,12 +1165,22 @@ internal sealed partial class CSharpEmitter
             return CountRead(receiver, VelaType.WholeNumber, "Count");
         }
 
+        if (member.Member.Text == "is_empty" && HasCountProperty(receiver.Type))
+        {
+            return new ExpressionResult(VelaType.Bool, $"({receiver.Code}.Count == 0)");
+        }
+
+        if (member.Member.Text == "is_ok" && receiver.Type is { Name: "Result", TypeArguments.Count: 2 })
+        {
+            return new ExpressionResult(VelaType.Bool, $"{receiver.Code}.IsSuccess");
+        }
+
         if (member.Member.Text == "capacity" && HasCapacityProperty(receiver.Type))
         {
             return new ExpressionResult(VelaType.WholeNumber, $"{receiver.Code}.Capacity");
         }
 
-        if (member.Member.Text == "length" && receiver.Type.Name == "Array")
+        if (member.Member.Text == "length" && receiver.Type.Name is "Array" or "TextBuilder")
         {
             return CountRead(receiver, VelaType.Int, "Length");
         }
@@ -1227,7 +1236,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult ReportUnknownOptionalMember(MemberAccessExpressionSyntax member, ExpressionResult receiver)
     {
-        Report("VEL3009", member.Member.Span, $"Option does not contain member '{member.Member.Text}'.", "Use 'has_value' to test the option or 'value' to read the contained value.");
+        Report("VEL3009", member.Member.Span, $"Option does not contain member '{member.Member.Text}'.", "Use 'has_value' to test the option, 'value' to read the contained value, or 'value_or(...)' to give another one when it is empty.");
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}");
     }
 
@@ -2066,7 +2075,9 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
+            _interpolationDepth++;
             var hole = EmitExpression(interpolated.Holes[index], scope);
+            _interpolationDepth--;
             if (hole.Type.IsSameAs(VelaType.Unit))
             {
                 Report("VEL3033", interpolated.Holes[index].Span, "A Void value cannot be interpolated.", "Interpolate an expression that produces a value.");
@@ -2431,7 +2442,7 @@ internal sealed partial class CSharpEmitter
         {
             ConstraintKind.None => true,
             ConstraintKind.Numeric => type.IsNumeric || inner?.Kind == ConstraintKind.Numeric,
-            ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text"
+            ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date"
                 || (_enums.TryGetValue(type.Name, out var comparableEnum) && !comparableEnum.IsAlgebraic)
                 || inner?.Kind is ConstraintKind.Comparable or ConstraintKind.Numeric,
             ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Option" or "Result" or "Tuple"
@@ -2841,16 +2852,13 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void EnsureOrdered(VelaType type, TextSpan span)
+    private void EnsureOrdered(VelaType type, TextSpan span, string help = "Use a number, Bool, Text, Date or an enum without data.")
     {
-        if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text")
+        if (!type.IsUnknown && !Satisfies(type, new GenericConstraint(ConstraintKind.Comparable)))
         {
-            return;
+            Report("VEL3006", span, $"Type '{type}' does not have a defined ordering.", IsGenericParameter(type) ? $"Declare the type parameter as '{type}: Comparable'." : help);
         }
-
-        Report("VEL3006", span, $"Type '{type}' does not have a defined ordering.", "Use a numeric type, Bool, or Text for ordered collections.");
     }
-
 
     /// <summary>Declares a binding and returns the name of its C# variable.</summary>
     private string AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
@@ -3061,6 +3069,12 @@ internal sealed partial class CSharpEmitter
     /// <summary>Maps the next generated line to its source. Only the first directive of a declaration names the file.</summary>
     private void WriteLineDirective(SyntaxNode syntax)
     {
+        // A function inside an interpolated text is part of a C# text, which cannot contain directives.
+        if (_interpolationDepth != 0)
+        {
+            return;
+        }
+
         var location = _getLocation(syntax.Span);
         if (string.Equals(location.FilePath, _lineFile, StringComparison.Ordinal))
         {
@@ -3115,6 +3129,7 @@ internal sealed partial class CSharpEmitter
         "ServiceCollection" => "VelaServiceCollection",
         "ServiceProvider" => "VelaServiceProvider",
         "ServiceScope" => "VelaServiceScope",
+        "TextBuilder" => "global::System.Text.StringBuilder",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Tuple" => $"({string.Join(", ", type.TypeArguments.Select(CSharpType))})",
         "Unit" => "void",

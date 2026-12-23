@@ -9,7 +9,7 @@ namespace Vela.Runtime;
 /// </summary>
 /// <typeparam name="T">The element type.</typeparam>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1710", Justification = "VelaVector is part of the generated program ABI.")]
-public sealed class VelaVector<T> : ICollection<T>
+public sealed partial class VelaVector<T> : ICollection<T>
 {
     // The vector holds its array itself, without a List, so an empty one is a single small object.
     private T[] _array = [];
@@ -59,6 +59,13 @@ public sealed class VelaVector<T> : ICollection<T>
         ArgumentNullException.ThrowIfNull(items);
         _array = [.. items];
         _count = _array.Length;
+    }
+
+    /// <summary>Initializes a vector that keeps an array, which nobody else may use afterwards.</summary>
+    internal VelaVector(T[] items, int count)
+    {
+        _array = items;
+        _count = count;
     }
 
     /// <summary>Gets the number of elements currently stored in the vector.</summary>
@@ -267,7 +274,7 @@ public sealed class VelaVector<T> : ICollection<T>
 
         /// <summary>Advances to the next element.</summary>
         /// <returns><see langword="true"/> while elements remain.</returns>
-        /// <exception cref="InvalidOperationException">The vector changed during the enumeration.</exception>
+        /// <exception cref="VelaConcurrencyException">The vector changed during the enumeration.</exception>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool MoveNext()
         {
@@ -297,6 +304,6 @@ public sealed class VelaVector<T> : ICollection<T>
         }
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        private static void ThrowChanged() => throw new InvalidOperationException("The list changed while a loop was reading it.");
+        private static void ThrowChanged() => throw new VelaConcurrencyException("The list changed while a loop was reading it.");
     }
 }

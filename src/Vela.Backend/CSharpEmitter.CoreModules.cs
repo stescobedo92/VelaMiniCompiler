@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Vela.Backend.Emission;
+using Vela.Backend.Optimization;
 using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -147,7 +148,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitTextCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
-        "length" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.Text], values => $"VelaTextOperations.Length({values[0]})"),
+        "length" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.Text], values => $"VelaTextOperations.Length({values[0]})") with { Range = _optimize ? ValueRange.Count : null },
         "contains" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text, VelaType.Text], values => $"VelaTextOperations.Contains({values[0]}, {values[1]})"),
         "starts_with" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text, VelaType.Text], values => $"VelaTextOperations.StartsWith({values[0]}, {values[1]})"),
         "ends_with" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text, VelaType.Text], values => $"VelaTextOperations.EndsWith({values[0]}, {values[1]})"),
@@ -164,14 +165,43 @@ internal sealed partial class CSharpEmitter
         "try_parse_bool" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Bool]), [VelaType.Text], values => $"VelaTextOperations.TryParseBool({values[0]})"),
         "from_code_point" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Int], values => $"VelaTextOperations.FromCodePoint({values[0]}, {SourceLocationCode(call)})"),
         "slice" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Int], values => $"VelaTextOperations.Slice({values[0]}, {values[1]}, {values[2]}, {SourceLocationCode(call)})"),
+        "code_at" => EmitLocatedFunction(call, operation, arguments, VelaType.Int, [VelaType.Text, VelaType.Int], v => $"VelaTextOperations.CodeAt({v[0]}, {v[1]})") with { Range = _optimize ? new ValueRange(0, char.MaxValue) : null },
+        "index_of" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Int]), [VelaType.Text, VelaType.Text], v => $"VelaTextOperations.IndexOf({v[0]}, {v[1]})"),
+        "last_index_of" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Int]), [VelaType.Text, VelaType.Text], v => $"VelaTextOperations.LastIndexOf({v[0]}, {v[1]})"),
+        "split" => EmitLocatedFunction(call, operation, arguments, new VelaType("List", [VelaType.Text]), [VelaType.Text, VelaType.Text], v => $"VelaTextOperations.Split({v[0]}, {v[1]})"),
+        "lines" => EmitCoreFunction(call, operation, arguments, new VelaType("List", [VelaType.Text]), [VelaType.Text], v => $"VelaTextOperations.Lines({v[0]})"),
+        "join" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [new VelaType("List", [VelaType.Text]), VelaType.Text], v => $"VelaTextOperations.Join({v[0]}, {v[1]})"),
+        "replace" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Text, VelaType.Text], v => $"VelaTextOperations.Replace({v[0]}, {v[1]}, {v[2]})"),
+        "repeat" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int], v => $"VelaTextOperations.Repeat({v[0]}, {v[1]})"),
+        "pad_left" when arguments.Length == 3 => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text], v => $"VelaTextOperations.PadLeft({v[0]}, {v[1]}, {v[2]})"),
+        "pad_left" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int], v => $"VelaTextOperations.PadLeft({v[0]}, {v[1]}, \" \")"),
+        "pad_right" when arguments.Length == 3 => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text], v => $"VelaTextOperations.PadRight({v[0]}, {v[1]}, {v[2]})"),
+        "pad_right" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int], v => $"VelaTextOperations.PadRight({v[0]}, {v[1]}, \" \")"),
+        "trim_start" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], v => $"VelaTextOperations.TrimStart({v[0]})"),
+        "trim_end" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], v => $"VelaTextOperations.TrimEnd({v[0]})"),
+        "from_decimal" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Decimal], v => $"VelaTextOperations.FromDecimal({v[0]})"),
+        "try_parse_decimal" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Decimal]), [VelaType.Text], v => $"VelaTextOperations.TryParseDecimal({v[0]})"),
+        "format_decimal" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Decimal, VelaType.Int], v => $"VelaTextOperations.FormatDecimal({v[0]}, {v[1]})"),
+        "format_double" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Double, VelaType.Int], v => $"VelaTextOperations.FormatDouble({v[0]}, {v[1]})"),
+        "builder" => EmitCoreFunction(call, operation, arguments, VelaType.TextBuilder, [], _ => "new global::System.Text.StringBuilder()"),
         _ => ReportUnknownCoreOperation(operation, "vela.core.text")
     };
 
     private ExpressionResult EmitMathCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
     {
-        if (operation.Text is "sqrt" or "pow")
+        if (operation.Text is "round" or "round_even" or "floor" or "ceil" or "truncate")
         {
-            var count = operation.Text == "sqrt" ? 1 : 2;
+            return EmitRounding(call, operation, arguments);
+        }
+
+        if (operation.Text == "pi")
+        {
+            return EmitCoreFunction(call, operation, arguments, VelaType.Double, [], _ => "global::System.Math.PI") with { IsConstant = true };
+        }
+
+        if (operation.Text is "sqrt" or "pow" or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2" or "exp" or "log" or "log2" or "log10")
+        {
+            var count = operation.Text is "pow" or "atan2" ? 2 : 1;
             if (arguments.Length != count)
             {
                 Report("VEL3006", call.Span, $"Core function 'math.{operation.Text}' expects {count} argument(s), but received {arguments.Length}.");
@@ -192,10 +222,7 @@ internal sealed partial class CSharpEmitter
                 return root;
             }
 
-            var numbers = operands.Select(static value => value.Code).ToArray();
-            return operation.Text == "sqrt"
-                ? new ExpressionResult(VelaType.Double, $"VelaMath.Sqrt({numbers[0]}, {SourceLocationCode(call)})")
-                : new ExpressionResult(VelaType.Double, $"VelaMath.Pow({numbers[0]}, {numbers[1]}, {SourceLocationCode(call)})");
+            return new ExpressionResult(VelaType.Double, $"VelaMath.{MathMethod(operation.Text)}({string.Join(", ", operands.Select(static value => value.Code))}, {SourceLocationCode(call)})");
         }
 
         var expectedCount = operation.Text == "abs" ? 1 : operation.Text is "min" or "max" ? 2 : operation.Text == "clamp" ? 3 : 0;
@@ -243,6 +270,37 @@ internal sealed partial class CSharpEmitter
             Range = _optimize && HasRange(resultType) ? FunctionRange(operation.Text, converted) : null
         };
     }
+
+    /// <summary>Emits a rounding, whose result has the type of the number.</summary>
+    private ExpressionResult EmitRounding(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
+    {
+        var hasDecimals = operation.Text is "round" or "round_even";
+        if (arguments.Length == 0 || arguments.Length > (hasDecimals ? 2 : 1))
+        {
+            Report("VEL3006", call.Span, $"Core function 'math.{operation.Text}' expects {(hasDecimals ? "1 or 2" : "1")} argument(s), but received {arguments.Length}.");
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var value = arguments[0];
+        if (!IsReal(value.Type) && !value.Type.IsSameAs(VelaType.Decimal) && !value.Type.IsUnknown)
+        {
+            Report("VEL3002", call.Arguments[0].Span, $"Core function 'math.{operation.Text}' expects a Double, a Float or a Decimal, but received {value.Type}.",
+                value.Type.IsNumeric ? "A whole number has no decimals. Convert it before the division that gives them, as in 'Double(total) / 3'." : "Pass a number with decimals.");
+        }
+
+        var method = MathMethod(operation.Text);
+        if (arguments.Length == 1)
+        {
+            return EmitRealFunction(operation.Text, value.Type, arguments, SourceLocationCode(call)) ?? new ExpressionResult(value.Type, $"VelaMath.{method}({value.Code})");
+        }
+
+        EnsureAssignable(VelaType.Int, arguments[1].Type, call.Arguments[1].Span);
+        return new ExpressionResult(value.Type, $"VelaMath.{method}({value.Code}, {CoerceCode(VelaType.Int, arguments[1], call.Arguments[1])}, {SourceLocationCode(call)})");
+    }
+
+    /// <summary>Returns the name in the runtime of a function such as <c>round_even</c>.</summary>
+    private static string MathMethod(string function) =>
+        function == "round_even" ? "RoundEven" : char.ToUpperInvariant(function[0]) + function[1..];
 
     private ExpressionResult EmitTimeCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {

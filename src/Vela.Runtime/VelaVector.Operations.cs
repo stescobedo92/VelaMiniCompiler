@@ -1,0 +1,265 @@
+using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+
+namespace Vela.Runtime;
+
+/// <content>The operations that search, order and transform a list.</content>
+public sealed partial class VelaVector<T>
+{
+    /// <summary>Sorts the elements, whose type has an order.</summary>
+    public void Sort()
+    {
+        _version++;
+        VelaSequences.Sort(Items);
+    }
+
+    /// <summary>Sorts by a key, which it computes once for each element. Elements with equal keys keep their order.</summary>
+    public void SortBy<TKey>(Func<T, TKey> key, string sourceLocation)
+    {
+        var count = _count;
+        var version = _version;
+        var items = Items;
+        var entries = ArrayPool<KeyedPosition<TKey>>.Shared.Rent(count);
+        var scratch = VelaSequences.NeedsScratch(count) ? ArrayPool<KeyedPosition<TKey>>.Shared.Rent(count) : [];
+        try
+        {
+            for (var index = 0; index < items.Length; index++)
+            {
+                entries[index] = new KeyedPosition<TKey>(key(items[index]), index);
+                RequireUnchanged(version, "sort_by", sourceLocation);
+            }
+
+            var sorted = entries.AsSpan(0, count);
+            VelaSequences.StableSort(sorted, scratch.AsSpan(0, Math.Min(scratch.Length, count)), default(KeyOrder<TKey>));
+            _version++;
+
+            // The function can have moved the elements to a larger array, which does not count as a change.
+            Arrange(Items, sorted);
+        }
+        finally
+        {
+            VelaSequences.Return(entries, count);
+            if (scratch.Length > 0)
+            {
+                VelaSequences.Return(scratch, count);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sorts with a function that returns a negative number, zero or a positive number. Equal elements keep their order,
+    /// and the list does not change when the function fails.
+    /// </summary>
+    public void SortWith(Func<T, T, int> compare, string sourceLocation)
+    {
+        var count = _count;
+        var version = _version;
+        var sorted = ArrayPool<T>.Shared.Rent(count);
+        var scratch = VelaSequences.NeedsScratch(count) ? ArrayPool<T>.Shared.Rent(count) : [];
+        try
+        {
+            Items.CopyTo(sorted);
+            VelaSequences.StableSort(sorted.AsSpan(0, count), scratch.AsSpan(0, Math.Min(scratch.Length, count)), new FunctionOrder(compare));
+            RequireUnchanged(version, "sort_with", sourceLocation);
+            _version++;
+            sorted.AsSpan(0, count).CopyTo(_array);
+        }
+        finally
+        {
+            VelaSequences.Return(sorted, count);
+            if (scratch.Length > 0)
+            {
+                VelaSequences.Return(scratch, count);
+            }
+        }
+    }
+
+    /// <summary>Reverses the order of the elements.</summary>
+    public void Reverse()
+    {
+        _version++;
+        Items.Reverse();
+    }
+
+    /// <summary>Returns whether an element is equal to the value.</summary>
+    public bool Contains(T value) => Array.IndexOf(_array, value, 0, _count) >= 0;
+
+    /// <summary>Returns the position of the first element that is equal to the value.</summary>
+    public Option<int> IndexOf(T value) => Array.IndexOf(_array, value, 0, _count) is >= 0 and var index ? Option.Some(index) : Option.None<int>();
+
+    /// <summary>Returns the position of the first element that is equal to the value, in a sorted list.</summary>
+    public Option<int> BinarySearch(T value) => VelaSequences.BinarySearch(Items, value);
+
+    /// <summary>Returns the first element when the list is not empty.</summary>
+    public Option<T> First() => _count == 0 ? Option.None<T>() : Option.Some(_array[0]);
+
+    /// <summary>Returns the last element when the list is not empty.</summary>
+    public Option<T> Last() => _count == 0 ? Option.None<T>() : Option.Some(_array[_count - 1]);
+
+    /// <summary>Returns a new list with <paramref name="count"/> elements from a position.</summary>
+    public VelaVector<T> Slice(int start, int count, string sourceLocation)
+    {
+        if (start < 0 || count < 0 || start > _count - count)
+        {
+            // The first position that does not exist, or the count when it is negative.
+            var wrong = start < 0 || start > _count ? start : count < 0 ? count : (int)Math.Min((long)start + count - 1, int.MaxValue);
+            VelaGuards.ThrowIndexOutOfRange(wrong, _count, sourceLocation);
+        }
+
+        var slice = new VelaVector<T>(count) { _count = count };
+        Array.Copy(_array, start, slice._array, 0, count);
+        return slice;
+    }
+
+    /// <summary>Appends the elements of another list, which can be this one.</summary>
+    public void AppendAll(VelaVector<T> values)
+    {
+        var count = values._count;
+        MakeRoom(count);
+        AppendAll(values._array, count);
+    }
+
+    /// <summary>Appends the elements of an array, which must all have a value.</summary>
+    public void AppendAll(VelaArray<T> values, string sourceLocation)
+    {
+        values.RequireValues(sourceLocation);
+        MakeRoom(values.Length);
+        AppendAll(values.Storage, values.Length);
+    }
+
+    /// <summary>Returns a new list with the result of a function for each element.</summary>
+    public VelaVector<TResult> Map<TResult>(Func<T, TResult> convert, string sourceLocation)
+    {
+        var version = _version;
+        var items = Items;
+        var results = items.Length == 0 ? [] : new TResult[items.Length];
+        for (var index = 0; index < items.Length; index++)
+        {
+            results[index] = convert(items[index]);
+            RequireUnchanged(version, "map", sourceLocation);
+        }
+
+        return new VelaVector<TResult>(results, results.Length);
+    }
+
+    /// <summary>Returns a new list with the elements that a function accepts.</summary>
+    public VelaVector<T> Filter(Func<T, bool> accept, string sourceLocation)
+    {
+        var version = _version;
+        var items = Items;
+        var accepted = ArrayPool<T>.Shared.Rent(items.Length);
+        var count = 0;
+        try
+        {
+            foreach (var item in items)
+            {
+                var isAccepted = accept(item);
+                RequireUnchanged(version, "filter", sourceLocation);
+                if (isAccepted)
+                {
+                    accepted[count++] = item;
+                }
+            }
+
+            return new VelaVector<T>(accepted.AsSpan(0, count).ToArray(), count);
+        }
+        finally
+        {
+            VelaSequences.Return(accepted, count);
+        }
+    }
+
+    /// <summary>Returns whether a function accepts an element. It stops at the first one.</summary>
+    public bool Any(Func<T, bool> accept, string sourceLocation) => Find(accept, true, "any", sourceLocation);
+
+    /// <summary>Returns whether a function accepts every element. It stops at the first one that it rejects.</summary>
+    public bool All(Func<T, bool> accept, string sourceLocation) => !Find(accept, false, "all", sourceLocation);
+
+    private bool Find(Func<T, bool> accept, bool answer, string operation, string sourceLocation)
+    {
+        var version = _version;
+        foreach (var item in Items)
+        {
+            var isAccepted = accept(item);
+            RequireUnchanged(version, operation, sourceLocation);
+            if (isAccepted == answer)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Moves each element to its place. Every cycle of positions needs room for only one element.</summary>
+    private static void Arrange<TKey>(Span<T> items, Span<KeyedPosition<TKey>> sorted)
+    {
+        for (var start = 0; start < sorted.Length; start++)
+        {
+            if (sorted[start].Position == start)
+            {
+                continue;
+            }
+
+            var first = items[start];
+            var place = start;
+            while (sorted[place].Position is var next && next != start)
+            {
+                items[place] = items[next];
+                sorted[place].Position = place;
+                place = next;
+            }
+
+            items[place] = first;
+            sorted[place].Position = place;
+        }
+    }
+
+    private void MakeRoom(int count)
+    {
+        if (count > _array.Length - _count)
+        {
+            var needed = (int)Math.Min((long)_count + count, int.MaxValue);
+            Array.Resize(ref _array, Math.Max(needed, (int)Math.Min(_array.Length * 2L, Array.MaxLength)));
+        }
+    }
+
+    private void AppendAll(T[] values, int count)
+    {
+        Array.Copy(values, 0, _array, _count, count);
+        _count += count;
+        _version++;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void RequireUnchanged(int version, string operation, string sourceLocation)
+    {
+        if (version != _version)
+        {
+            ThrowChanged(operation, sourceLocation);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void ThrowChanged(string operation, string sourceLocation) =>
+        throw new VelaConcurrencyException($"The list changed while '{operation}' was reading it.", sourceLocation);
+
+    private struct KeyedPosition<TKey>(TKey key, int position)
+    {
+        public readonly TKey Key = key;
+        public int Position = position;
+    }
+
+    private readonly struct KeyOrder<TKey> : IVelaOrder<KeyedPosition<TKey>>
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Compare(KeyedPosition<TKey> left, KeyedPosition<TKey> right) => VelaCompare.Compare(left.Key, right.Key);
+    }
+
+    private readonly struct FunctionOrder(Func<T, T, int> compare) : IVelaOrder<T>
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int Compare(T left, T right) => compare(left, right);
+    }
+}

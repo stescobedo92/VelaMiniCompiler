@@ -15,11 +15,25 @@ public sealed class FailureFunctionTests
     {
         var functions = typeof(VelaNumeric).Assembly.GetTypes()
             .SelectMany(static type => type.GetMethods(BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            .Where(static method => method.IsDefined(typeof(DoesNotReturnAttribute)))
+            .Where(static method => method.IsDefined(typeof(DoesNotReturnAttribute))
+                || (method.Name.StartsWith("Throw", StringComparison.Ordinal) && !method.Name.StartsWith("ThrowIf", StringComparison.Ordinal)))
             .ToArray();
 
         Assert.NotEmpty(functions);
         Assert.DoesNotContain(functions, static method => method.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining));
+    }
+
+    [Fact]
+    public void ALoopOverAListThatChangesFailsWithAnExceptionOfVela()
+    {
+        var list = new VelaVector<int>([1, 2, 3]);
+        _ = Assert.Throws<VelaConcurrencyException>(() =>
+        {
+            foreach (var item in list)
+            {
+                list.Append(item);
+            }
+        });
     }
 
     [Theory]

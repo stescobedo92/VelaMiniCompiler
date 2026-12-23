@@ -31,6 +31,12 @@ public sealed class VelaArray<T> : IEnumerable<T>
         _items = items.ToArray();
     }
 
+    private VelaArray(T[] items, BitArray? initialized)
+    {
+        _items = items;
+        _initialized = initialized;
+    }
+
     /// <summary>Gets the fixed array length.</summary>
     public int Length => _items.Length;
 
@@ -101,6 +107,48 @@ public sealed class VelaArray<T> : IEnumerable<T>
         }
 
         return (T[])_items.Clone();
+    }
+
+    /// <summary>Sorts the elements, which must all have a value.</summary>
+    public void Sort(string sourceLocation)
+    {
+        RequireValues(sourceLocation);
+        VelaSequences.Sort(_items.AsSpan());
+    }
+
+    /// <summary>Gives every element the same value.</summary>
+    public void Fill(T value)
+    {
+        Array.Fill(_items, value);
+        _initialized?.SetAll(true);
+    }
+
+    /// <summary>Returns another array with the same elements.</summary>
+    public VelaArray<T> Copy() => new((T[])_items.Clone(), _initialized is null ? null : new BitArray(_initialized));
+
+    /// <summary>Reverses the order of the elements.</summary>
+    public void Reverse()
+    {
+        Array.Reverse(_items);
+        for (int start = 0, end = _items.Length - 1; _initialized is not null && start < end; start++, end--)
+        {
+            (_initialized[start], _initialized[end]) = (_initialized[end], _initialized[start]);
+        }
+    }
+
+    /// <summary>Returns whether an element is equal to the value. An element without a value is never equal.</summary>
+    public bool Contains(T value) => Array.IndexOf(_items, value) >= 0;
+
+    /// <summary>Returns the position of the first element that is equal to the value.</summary>
+    public Option<int> IndexOf(T value) => Array.IndexOf(_items, value) is >= 0 and var index ? Option.Some(index) : Option.None<int>();
+
+    /// <summary>Fails at the first element without a value.</summary>
+    internal void RequireValues(string sourceLocation)
+    {
+        for (var index = 0; RuntimeHelpers.IsReferenceOrContainsReferences<T>() && index < _items.Length; index++)
+        {
+            _ = ReadItem(index, sourceLocation);
+        }
     }
 
     /// <summary>Returns an allocation-free enumerator; generated <c>for</c> loops bind to it directly.</summary>
