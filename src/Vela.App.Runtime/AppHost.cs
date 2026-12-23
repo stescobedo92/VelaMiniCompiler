@@ -86,9 +86,26 @@ internal sealed class FileStorage(string directory)
                 return true;
             }
 
-            Directory.CreateDirectory(directory);
+            // On Linux and macOS the other accounts of the computer can read a new file unless its mode says otherwise.
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(directory);
+            }
+            else
+            {
+                Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
             var temporary = path + ".tmp";
-            File.WriteAllText(temporary, text);
+            // A file that a crash left keeps its old mode.
+            File.Delete(temporary);
+            using (var writer = new StreamWriter(temporary, options))
+            {
+                writer.Write(text);
+            }
+
             File.Move(temporary, path, overwrite: true);
             return true;
         }

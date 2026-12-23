@@ -89,6 +89,16 @@ public sealed class AppSessionTests
             Assert.True(storage.Save("../a/ñ:*?", "three\n🎉"));
             Assert.Equal(("one", "two", "three\n🎉"), (storage.Load("a"), storage.Load("A"), storage.Load("../a/ñ:*?")));
             Assert.Equal(3, Directory.GetFiles(directory).Length);
+            if (!OperatingSystem.IsWindows())
+            {
+                // The other accounts of the computer cannot read what an application stores.
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+                foreach (var file in Directory.GetFiles(directory))
+                {
+                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+                }
+            }
+
             Assert.True(storage.Save("a", null));
             Assert.Null(storage.Load("a"));
             Assert.Throws<ArgumentOutOfRangeException>(() => VelaApp.Save(new string('a', 61), ""));
