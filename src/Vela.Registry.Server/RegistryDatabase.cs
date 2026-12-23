@@ -93,12 +93,13 @@ internal sealed class RegistryDatabase : IDisposable
         }, cancellationToken);
 
     /// <summary>Copies a consistent snapshot into a new database file while the server keeps running.</summary>
-    public void BackupTo(string path)
+    public static void Copy(string source, string target)
     {
-        using var session = Open();
-        using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
-        target.Open();
-        session.Connection.BackupDatabase(target);
+        using var from = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = source, Mode = SqliteOpenMode.ReadWrite, Pooling = false }.ToString());
+        using var to = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = target, Pooling = false }.ToString());
+        from.Open();
+        to.Open();
+        from.BackupDatabase(to);
     }
 
     public void Dispose()

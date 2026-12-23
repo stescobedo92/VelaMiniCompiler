@@ -59,7 +59,7 @@ internal static class RegistryCommands
                 case "import" when rest.Length is 1 or 3:
                     return await WithServicesAsync(services => ImportAsync(services, rest[0], rest.Length == 3 ? Option(rest, "--owner") : null, output)).ConfigureAwait(false);
                 case "backup" when rest.Length == 1:
-                    return await WithServicesAsync(services => BackupAsync(services, rest[0], output)).ConfigureAwait(false);
+                    return await BackupAsync(RegistrySettings.ReadDataPath(ReadEnvironment()), rest[0], output).ConfigureAwait(false);
                 case "export-static":
                     StaticFeedExporter.Export(
                         Option(rest, "--packages"), Option(rest, "--out"), Option(rest, "--public-url"),
@@ -135,20 +135,25 @@ internal static class RegistryCommands
     }
 
     /// <summary>Copies the database first: every file it names exists already, because files are written before rows.</summary>
-    internal static async Task<int> BackupAsync(IServiceProvider services, string directory, TextWriter output)
+    internal static async Task<int> BackupAsync(string dataPath, string directory, TextWriter output)
     {
-        var settings = services.GetRequiredService<RegistrySettings>();
+        var database = Path.Combine(dataPath, RegistrySettings.DatabaseFile);
+        if (!File.Exists(database))
+        {
+            throw new InvalidOperationException($"There is no registry in '{dataPath}'. Check Registry__DataPath.");
+        }
+
         directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
         var staged = Path.Combine(directory, "registry.db.tmp");
         File.Delete(staged);
-        services.GetRequiredService<RegistryDatabase>().BackupTo(staged);
+        RegistryDatabase.Copy(database, staged);
         var copied = 0;
-        foreach (var source in new[] { settings.PackagesPath, settings.RootsPath, settings.ProtectionPath }.Where(Directory.Exists))
+        foreach (var source in RegistrySettings.BackupDirectories.Select(name => Path.Combine(dataPath, name)).Where(Directory.Exists))
         {
             foreach (var path in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
             {
-                var target = Path.Combine(directory, Path.GetRelativePath(settings.DataPath, path));
+                var target = Path.Combine(directory, Path.GetRelativePath(dataPath, path));
                 if (new FileInfo(target) is { Exists: true } existing && existing.Length == new FileInfo(path).Length)
                 {
                     continue;
@@ -168,14 +173,15 @@ internal static class RegistryCommands
 
     private static async Task<int> WithServicesAsync(Func<IServiceProvider, Task> action)
     {
-        var configuration = new ConfigurationBuilder().AddEnvironmentVariables().Build();
         var services = new ServiceCollection();
         services.AddLogging();
-        RegistryApplication.AddServices(services, RegistrySettings.FromConfiguration(configuration));
+        RegistryApplication.AddServices(services, RegistrySettings.FromConfiguration(ReadEnvironment()));
         await using var provider = services.BuildServiceProvider();
         await action(provider).ConfigureAwait(false);
         return 0;
     }
+
+    private static IConfigurationRoot ReadEnvironment() => new ConfigurationBuilder().AddEnvironmentVariables().Build();
 
     private static async Task<int> CheckHealthAsync()
     {

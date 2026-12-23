@@ -38,9 +38,9 @@ public sealed class AdministrationTests
         var key = await ana.CreateKeyAsync();
         await registry.PublishAsync(key, "acme.demo");
         var backup = Path.Combine(registry.Root, "backup");
-        await RegistryCommands.BackupAsync(registry.Services, backup, TextWriter.Null);
+        await RegistryCommands.BackupAsync(registry.DataPath, backup, TextWriter.Null);
         await registry.PublishAsync(key, "acme.demo", "1.1.0");
-        await RegistryCommands.BackupAsync(registry.Services, backup, TextWriter.Null);
+        await RegistryCommands.BackupAsync(registry.DataPath, backup, TextWriter.Null);
         Assert.Empty(Directory.GetFiles(backup, "*.pem", SearchOption.AllDirectories));
         Assert.Empty(Directory.GetFiles(backup, "*.tmp", SearchOption.AllDirectories));
 
@@ -53,6 +53,25 @@ public sealed class AdministrationTests
         Assert.Equal(HttpStatusCode.OK, archive.StatusCode);
         Assert.Equal("ana", (await ana.GetJsonAsync("api/v1/auth/me")).GetProperty("handle").GetString());
         await registry.PublishAsync(key, "acme.demo", "1.2.0");
+    }
+
+    [Fact]
+    public async Task BackupRefusesADirectoryWithoutARegistry()
+    {
+        var root = Directory.CreateTempSubdirectory("vela-backup-");
+        try
+        {
+            var (data, backup) = (Path.Combine(root.FullName, "wrong"), Path.Combine(root.FullName, "backup"));
+            Directory.CreateDirectory(data);
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => RegistryCommands.BackupAsync(data, backup, TextWriter.Null));
+            Assert.Contains("Registry__DataPath", exception.Message, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFileSystemEntries(data));
+            Assert.False(Directory.Exists(backup));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
     }
 
     [Fact]

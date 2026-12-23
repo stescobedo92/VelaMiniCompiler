@@ -8,6 +8,13 @@ internal sealed class RegistrySettings
     public const long DefaultMaxPackageBytes = 32L * 1024 * 1024;
     public const long DefaultMaxExpandedBytes = 256L * 1024 * 1024;
     public const int DefaultMaxArchiveEntries = 10_000;
+    public const string DatabaseFile = "registry.db";
+    private const string PackagesDirectory = "packages";
+    private const string RootsDirectory = "tuf";
+    private const string ProtectionDirectory = "protection";
+
+    /// <summary>The directories below the data path that a backup copies beside the database.</summary>
+    public static readonly IReadOnlyList<string> BackupDirectories = [PackagesDirectory, RootsDirectory, ProtectionDirectory];
 
     private RegistrySettings()
     {
@@ -50,15 +57,17 @@ internal sealed class RegistrySettings
 
     public string SourceUrl => PublicUrl + "/v3/index.json";
 
-    public string PackagesPath => Path.Combine(DataPath, "packages");
+    public string PackagesPath => Path.Combine(DataPath, PackagesDirectory);
 
     public string UploadsPath => Path.Combine(DataPath, "uploads");
 
-    public string RootsPath => Path.Combine(DataPath, "tuf");
+    public string RootsPath => Path.Combine(DataPath, RootsDirectory);
 
-    public string ProtectionPath => Path.Combine(DataPath, "protection");
+    public string ProtectionPath => Path.Combine(DataPath, ProtectionDirectory);
 
-    public string DatabasePath => Path.Combine(DataPath, "registry.db");
+    public string DatabasePath => Path.Combine(DataPath, DatabaseFile);
+
+    public static string ReadDataPath(IConfiguration configuration) => Path.GetFullPath(Required(configuration, "DataPath"));
 
     public static RegistrySettings FromConfiguration(IConfiguration configuration)
     {
@@ -79,7 +88,7 @@ internal sealed class RegistrySettings
         {
             Name = configuration["Registry:Name"] is { Length: > 0 } name ? name : "Vela Packages",
             PublicUrl = publicUrl.GetLeftPart(UriPartial.Path).TrimEnd('/'),
-            DataPath = Path.GetFullPath(Required(configuration, "DataPath")),
+            DataPath = ReadDataPath(configuration),
             KeysPath = Path.GetFullPath(Required(configuration, "KeysPath")),
             RegistrationOpen = configuration["Registry:Registration"] switch
             {

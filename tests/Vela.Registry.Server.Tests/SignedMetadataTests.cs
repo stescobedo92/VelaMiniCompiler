@@ -118,7 +118,7 @@ public sealed class SignedMetadataTests
         using var ana = await registry.SignUpAsync("ana");
         var key = await ana.CreateKeyAsync();
         var backup = Path.Combine(registry.Root, "backup");
-        await RegistryCommands.BackupAsync(registry.Services, backup, TextWriter.Null);
+        await RegistryCommands.BackupAsync(registry.DataPath, backup, TextWriter.Null);
         await registry.PublishAsync(key, "acme.demo");
         var seen = registry.Services.GetRequiredService<TargetsPublisher>().Current().Version;
 
