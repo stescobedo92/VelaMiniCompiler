@@ -1,8 +1,34 @@
+using System.Text;
+
 namespace Vela.Runtime;
 
 /// <summary>Provides policy-free console primitives used by source-linked Vela packages.</summary>
 public static class VelaConsole
 {
+    /// <summary>
+    /// Writes UTF-8 to a file or a pipe. On Windows, .NET uses the code page of the terminal there too, which loses
+    /// characters. Changing the encoding of the console would also change it for the other programs of that terminal.
+    /// </summary>
+    internal static void UseUtf8WhenRedirected()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        if (Console.IsOutputRedirected)
+        {
+            Console.SetOut(CreateWriter(Console.OpenStandardOutput()));
+        }
+
+        if (Console.IsErrorRedirected)
+        {
+            Console.SetError(CreateWriter(Console.OpenStandardError()));
+        }
+
+        static StreamWriter CreateWriter(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
+    }
+
     /// <summary>Writes text to the standard output stream without a line terminator.</summary>
     /// <param name="value">The text to write.</param>
     public static void Write(string value) => Console.Write(value);

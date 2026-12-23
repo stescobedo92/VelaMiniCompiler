@@ -428,8 +428,13 @@ public static class VelaEnvironment
 {
     private static string[] _arguments = [];
 
-    /// <summary>Stores the process arguments before user code executes.</summary>
-    public static void Initialize(string[] arguments) => _arguments = arguments ?? [];
+    /// <summary>Stores the process arguments and prepares the console before user code executes.</summary>
+    public static void Initialize(string[] arguments)
+    {
+        _arguments = arguments ?? [];
+        VelaConsole.UseUtf8WhenRedirected();
+    }
+
     public static Option<string> Get(string name) => Environment.GetEnvironmentVariable(name) is { } value ? Option.Some(value) : Option.None<string>();
     public static string GetOr(string name, string fallback) => Environment.GetEnvironmentVariable(name) ?? fallback;
     public static int ArgumentCount() => _arguments.Length;
