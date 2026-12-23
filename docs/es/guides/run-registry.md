@@ -144,4 +144,4 @@ Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes
 
 ### Tamaño y velocidad {#capacity}
 
-Con 5000 paquetes y 10 000 versiones, limitado a 4 CPU en un contenedor Linux y con 16 clientes, el servidor atiende por segundo unas 2100 búsquedas de texto, 27 000 páginas de paquete y 18 000 descargas pequeñas, con 143 MB de memoria. Una publicación tarda unos 90 ms porque firma la lista de todas las versiones. Esa lista ocupa 1,4 MB, o 0,5 MB comprimida, y cada restauración la descarga. `benchmarks/Vela.Registry.Benchmarks` repite las mediciones en tu máquina.
+Con 5000 paquetes y 10 000 versiones, limitado a 4 CPU en un contenedor Linux y con 16 clientes, el servidor atiende por segundo unas 2100 búsquedas de texto, 27 000 páginas de paquete y 18 000 descargas pequeñas, con 143 MB de memoria. Una publicación tarda unos 30 ms. Firma la lista de todas las versiones, así que tarda más cuando el registro crece, pero las demás escrituras no esperan por ello. La lista ocupa 1,4 MB, o 0,5 MB comprimida, y cada restauración la descarga. `benchmarks/Vela.Registry.Benchmarks` repite las mediciones de lectura en tu máquina.

@@ -183,6 +183,7 @@ replaces the targets key: use it when the server may have been compromised.
 With 5,000 packages and 10,000 versions, limited to 4 CPUs in a Linux container
 and with 16 clients, the server answers about 2,100 text searches, 27,000 package
 pages and 18,000 small downloads per second, with 143 MB of memory. A publication
-takes about 90 ms, because it signs the list of all versions. That list is
+takes about 30 ms. It signs the list of all versions, so it takes longer when the
+registry grows, but other writes do not wait for that. The list is
 1.4 MB, or 0.5 MB compressed, and each restore downloads it. `benchmarks/Vela.Registry.Benchmarks`
-repeats the measurements on your machine.
+repeats the measurements of the reads on your machine.
