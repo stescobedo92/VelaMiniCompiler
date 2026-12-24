@@ -1664,7 +1664,7 @@ internal sealed partial class CSharpEmitter
         {
             // The value comes first, because it can make the list grow and move its elements.
             return new ExpressionResult(expected, IsCompactOption(expected)
-                ? $"VelaElements.Put(global::Vela.Runtime.Option.ToNullable({stored.Code}), ref {receiver.Code}.{CompactFieldName(member.Member.Text)})"
+                ? $"VelaElements.Put(global::Vela.Runtime.Option.ToNullable<{CSharpType(expected.TypeArguments[0])}>({stored.Code}), ref {receiver.Code}.{CompactFieldName(member.Member.Text)})"
                 : $"VelaElements.Put({stored.Code}, ref {receiver.Code}.{EscapeIdentifier(member.Member.Text)})");
         }
 
