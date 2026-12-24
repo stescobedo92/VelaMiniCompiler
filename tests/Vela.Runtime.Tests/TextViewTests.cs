@@ -59,6 +59,7 @@ public sealed class TextViewTests
         {
             Assert.Equal(expected.Length, parts.Count);
             Assert.Equal(expected.Length == 0, parts.IsEmpty);
+            Assert.Equal(expected, parts.ToList());
             for (var index = 0; index < expected.Length; index++)
             {
                 Assert.Equal(expected[index], parts.Get(index, Location).ToString());

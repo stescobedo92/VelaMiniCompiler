@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Vela.Runtime;
 
@@ -143,6 +144,10 @@ public sealed class VelaHashMap<TKey, TValue>
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+    /// <summary>Finds the place of a value, or a null reference. The next change of the map makes the place wrong.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref TValue Find(TKey key) => ref CollectionsMarshal.GetValueRefOrNullRef(_items, key);
+
     private Dictionary<TKey, TValue> Writable() => _isShared ? First() : _items;
 
     // Out of line, so that the insertions stay small enough for the compiler to put them in the loops that call them.
@@ -184,6 +189,58 @@ public static class VelaHashMap
     /// can have been chosen to make a map slow, so this one hashes numbers with a secret.
     /// </summary>
     public static VelaHashMap<TKey, TValue> ForInput<TKey, TValue>() where TKey : notnull => new(isShared: true);
+
+    /// <summary>Adds to the value of a key, which starts with <paramref name="first"/> if the map does not have it. A sum that fails changes nothing.</summary>
+    public static int AddOr<TKey>(VelaHashMap<TKey, int> map, TKey key, int first, int amount, string location) where TKey : notnull
+    {
+        ref var value = ref map.Find(key);
+        if (!Unsafe.IsNullRef(ref value))
+        {
+            return value = VelaNumeric.Add(value, amount, location);
+        }
+
+        var added = VelaNumeric.Add(first, amount, location);
+        map.Set(key, added);
+        return added;
+    }
+
+    /// <inheritdoc cref="AddOr{TKey}(VelaHashMap{TKey, int}, TKey, int, int, string)"/>
+    public static long AddOr<TKey>(VelaHashMap<TKey, long> map, TKey key, long first, long amount, string location) where TKey : notnull
+    {
+        ref var value = ref map.Find(key);
+        if (!Unsafe.IsNullRef(ref value))
+        {
+            return value = VelaNumeric.Add(value, amount, location);
+        }
+
+        var added = VelaNumeric.Add(first, amount, location);
+        map.Set(key, added);
+        return added;
+    }
+
+    /// <summary>Adds to the value of a key that the map has.</summary>
+    public static int AddTo<TKey>(VelaHashMap<TKey, int> map, TKey key, int amount, string location, string keyLocation) where TKey : notnull
+    {
+        ref var value = ref map.Find(key);
+        if (Unsafe.IsNullRef(ref value))
+        {
+            VelaGuards.ThrowKeyNotFound(key, keyLocation);
+        }
+
+        return value = VelaNumeric.Add(value, amount, location);
+    }
+
+    /// <inheritdoc cref="AddTo{TKey}(VelaHashMap{TKey, int}, TKey, int, string, string)"/>
+    public static long AddTo<TKey>(VelaHashMap<TKey, long> map, TKey key, long amount, string location, string keyLocation) where TKey : notnull
+    {
+        ref var value = ref map.Find(key);
+        if (Unsafe.IsNullRef(ref value))
+        {
+            VelaGuards.ThrowKeyNotFound(key, keyLocation);
+        }
+
+        return value = VelaNumeric.Add(value, amount, location);
+    }
 }
 
 /// <summary>

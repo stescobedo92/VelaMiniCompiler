@@ -1718,6 +1718,11 @@ internal sealed partial class CSharpEmitter
     {
         var receiver = EmitExpression(index.Receiver, scope);
         var indexValue = EmitExpression(index.Index, scope);
+        if (EmitMapSum(index, valueSyntax, receiver, indexValue, scope) is { } sum)
+        {
+            return sum;
+        }
+
         var value = EmitExpression(valueSyntax, scope);
         switch (receiver.Type.Name)
         {
