@@ -81,6 +81,13 @@ public sealed class SortingTests
                 var expected = list.Order().ToArray();
                 list.SortWith(function, "test");
                 Assert.Equal(expected, list.Order());
+
+                // The positions of references are sorted, and not the references.
+                var rows = new VelaVector<Reference>(expected.Select(static key => new Reference(key)));
+                var every = rows.ToHashSet(ReferenceEqualityComparer.Instance);
+                rows.SortWith((left, right) => function(left.Key, right.Key), "test");
+                Assert.Equal(size, rows.Count);
+                Assert.True(every.SetEquals(rows));
             }
         }
     }
@@ -95,6 +102,12 @@ public sealed class SortingTests
             var left = last;
             Assert.Throws<VelaAssertionException>(() => list.SortWith((a, b) => left-- == 0 ? throw new VelaAssertionException("stop") : a - b, "test"));
             Assert.Equal(original, list);
+
+            var references = original.Select(static key => new Reference(key)).ToArray();
+            var rows = new VelaVector<Reference>(references);
+            left = last;
+            Assert.Throws<VelaAssertionException>(() => rows.SortWith((a, b) => left-- == 0 ? throw new VelaAssertionException("stop") : a.Key - b.Key, "test"));
+            Assert.Equal(references, rows);
         }
     }
 
@@ -105,7 +118,8 @@ public sealed class SortingTests
         foreach (var shape in ShapeNames)
         {
             long comparisons = 0;
-            var list = new VelaVector<int>(Numbers(shape, Size));
+            var numbers = Numbers(shape, Size).ToArray();
+            var list = new VelaVector<int>(numbers);
             list.SortWith(
                 (left, right) =>
                 {
@@ -116,7 +130,24 @@ public sealed class SortingTests
 
             // 1.5 times the least that a list in any order needs.
             Assert.InRange(comparisons, Size - 1, Size * 15 * 3 / 2);
+
+            var expected = comparisons;
+            comparisons = 0;
+            new VelaVector<Reference>(numbers.Select(static key => new Reference(key))).SortWith(
+                (left, right) =>
+                {
+                    comparisons++;
+                    return left.Key.CompareTo(right.Key);
+                },
+                "test");
+            Assert.Equal(expected, comparisons);
         }
+    }
+
+    /// <summary>An element without the equality of a record, so a test sees whether it is the same object.</summary>
+    private sealed class Reference(int key)
+    {
+        public int Key => key;
     }
 
     private static void CheckRows(Row[] expected, Row[] rows, Action<VelaVector<Row>> sort)

@@ -63,6 +63,12 @@ public sealed partial class VelaVector<T>
     {
         var count = _count;
         var version = _version;
+        if (VelaSorting.MovesPositions<T>(count))
+        {
+            SortPositions(compare, sourceLocation);
+            return;
+        }
+
         var sorted = ArrayPool<T>.Shared.Rent(count);
         var scratch = VelaSorting.NeedsScratch(count) ? ArrayPool<T>.Shared.Rent(count) : [];
         try
@@ -80,6 +86,33 @@ public sealed partial class VelaVector<T>
             {
                 VelaSorting.Return(scratch, count);
             }
+        }
+    }
+
+    private void SortPositions<TFunction>(TFunction compare, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, T, int>
+    {
+        // The function can change the list, so the sort reads a copy.
+        var count = _count;
+        var version = _version;
+        var items = ArrayPool<T>.Shared.Rent(count);
+        var positions = ArrayPool<int>.Shared.Rent(count);
+        try
+        {
+            Items.CopyTo(items);
+            VelaSorting.StableSort<T, TFunction>(items.AsSpan(0, count), positions.AsSpan(0, count), compare);
+            RequireUnchanged(version, "sort_with", sourceLocation);
+            _version++;
+            var target = Items;
+            for (var index = 0; index < target.Length; index++)
+            {
+                target[index] = items[positions[index]];
+            }
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(positions);
+            VelaSorting.Return(items, count);
         }
     }
 

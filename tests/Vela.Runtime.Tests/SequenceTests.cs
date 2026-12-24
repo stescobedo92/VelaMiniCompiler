@@ -294,6 +294,8 @@ public sealed class SequenceTests
         CheckAllocation(0, numbers.Reverse);
         CheckAllocation(0, () => numbers.SortBy(itself, "test"));
         CheckAllocation(0, () => numbers.SortWith(compare, "test"));
+        CheckAllocation(0, () => words.SortWith(static (left, right) => left.Length - right.Length, "test"));
+        CheckAllocation(0, () => words.SortBy(static word => word, "test"));
         CheckAllocation(0, () => numbers.Sum("test"));
         CheckAllocation(0, () => numbers.BinarySearch(5));
         CheckAllocation(0, () => numbers.Any(small, "test") && numbers.All(small, "test"));

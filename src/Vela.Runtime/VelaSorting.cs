@@ -12,6 +12,9 @@ namespace Vela.Runtime;
 /// <remarks>
 /// The order is a struct, whose code .NET puts inside the sort. It must not be a generic struct over a type that can be a
 /// class: .NET shares the code of all classes, so it would look for the function in a table before each comparison.
+///
+/// .NET notes each reference that is written in an array, which takes longer than the comparison. So a sort of references moves
+/// their positions, which are numbers, and the references move once, at the end.
 /// </remarks>
 internal static class VelaSorting
 {
@@ -23,6 +26,9 @@ internal static class VelaSorting
 
     /// <summary>Returns whether a sort needs a second array of the same length.</summary>
     internal static bool NeedsScratch(int count) => count > RunLength;
+
+    /// <summary>Returns whether it is faster to sort the positions of the elements than to move them.</summary>
+    internal static bool MovesPositions<T>(int count) => RuntimeHelpers.IsReferenceOrContainsReferences<T>() && count > RunLength;
 
     /// <summary>Gives a shared array back without keeping its references alive.</summary>
     internal static void Return<T>(T[] rented, int used)
@@ -56,7 +62,9 @@ internal static class VelaSorting
         ArrayPool<T>.Shared.Return(scratch);
     }
 
-    /// <summary>Sorts positions by their keys. <paramref name="scratch"/> is the same as in <see cref="StableSort"/>.</summary>
+    /// <summary>Sorts positions by their keys. Only the positions of the result are correct, because nobody needs the keys.</summary>
+    /// <param name="items">The keys and their positions, which go from zero to the last one.</param>
+    /// <param name="scratch">A second array of the same length, or empty for a few elements.</param>
     internal static void SortByKey<TKey>(Span<VelaKeyedPosition<TKey>> items, Span<VelaKeyedPosition<TKey>> scratch)
     {
         if (UsesDigits<TKey>(items.Length))
@@ -65,7 +73,8 @@ internal static class VelaSorting
         }
         else if (typeof(TKey) == typeof(string))
         {
-            StableSort(AsTexts(items), AsTexts(scratch), default(VelaTextKeyOrder));
+            SortTexts(MemoryMarshal.CreateSpan(
+                ref Unsafe.As<VelaKeyedPosition<TKey>, VelaKeyedPosition<string>>(ref MemoryMarshal.GetReference(items)), items.Length));
         }
         else
         {
@@ -73,16 +82,53 @@ internal static class VelaSorting
         }
     }
 
-    private static Span<VelaKeyedPosition<string>> AsTexts<TKey>(Span<VelaKeyedPosition<TKey>> items) => MemoryMarshal.CreateSpan(
-        ref Unsafe.As<VelaKeyedPosition<TKey>, VelaKeyedPosition<string>>(ref MemoryMarshal.GetReference(items)), items.Length);
+    private static void SortTexts(Span<VelaKeyedPosition<string>> items)
+    {
+        if (!MovesPositions<string>(items.Length))
+        {
+            StableSort(items, [], default(VelaTextKeyOrder));
+            return;
+        }
+
+        var positions = ArrayPool<int>.Shared.Rent(items.Length);
+        StableSort<VelaKeyedPosition<string>, VelaTextKeyOrder>(items, positions.AsSpan(0, items.Length), default);
+        for (var index = 0; index < items.Length; index++)
+        {
+            items[index].Position = positions[index];
+        }
+
+        ArrayPool<int>.Shared.Return(positions);
+    }
 
     /// <summary>Sorts without moving equal elements. <paramref name="scratch"/> has the same length, or is empty for a few elements.</summary>
     internal static void StableSort<T, TOrder>(Span<T> items, Span<T> scratch, TOrder order)
+        where TOrder : struct, IVelaFunction<T, T, int> => StableSort<T, T, TOrder, TheElement>(items, items, scratch, order);
+
+    /// <summary>Finds the order of the elements, which do not move. Equal elements keep the order that they have.</summary>
+    /// <param name="items">The elements.</param>
+    /// <param name="positions">Receives the position of the first element of the result, then the one of the second, and so on.</param>
+    /// <param name="order">The function that compares.</param>
+    internal static void StableSort<T, TOrder>(ReadOnlySpan<T> items, Span<int> positions, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
     {
-        if (items.Length <= RunLength)
+        for (var index = 0; index < positions.Length; index++)
         {
-            SortRun(items, order);
+            positions[index] = index;
+        }
+
+        var scratch = ArrayPool<int>.Shared.Rent(positions.Length);
+        StableSort<T, int, TOrder, ItsPosition>(items, positions, scratch.AsSpan(0, positions.Length), order);
+        ArrayPool<int>.Shared.Return(scratch);
+    }
+
+    /// <summary>Sorts what represents each element: the element, or its position in <paramref name="items"/>.</summary>
+    private static void StableSort<T, TEntry, TOrder, TRead>(ReadOnlySpan<T> items, Span<TEntry> entries, Span<TEntry> scratch, TOrder order)
+        where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
+    {
+        if (entries.Length <= RunLength)
+        {
+            SortRun<T, TEntry, TOrder, TRead>(items, entries, order);
             return;
         }
 
@@ -90,18 +136,18 @@ internal static class VelaSorting
         var index = 1;
 
         // The elements of a list that is almost in order are merged. Any other list leaves this loop after a few of them.
-        for (; index < items.Length && descents * 16 <= index + 64; index++)
+        for (; index < entries.Length && descents * 16 <= index + 64; index++)
         {
-            descents += order.Invoke(items[index], items[index - 1]) < 0 ? 1 : 0;
+            descents += order.Invoke(Get<T, TEntry, TRead>(items, entries[index]), Get<T, TEntry, TRead>(items, entries[index - 1])) < 0 ? 1 : 0;
         }
 
-        if (index < items.Length)
+        if (index < entries.Length)
         {
-            Divide(items, scratch, order, 2 * BitOperations.Log2((uint)items.Length));
+            Divide<T, TEntry, TOrder, TRead>(items, entries, scratch, order, 2 * BitOperations.Log2((uint)entries.Length));
         }
         else if (descents > 0)
         {
-            MergeSort(items, scratch, order);
+            MergeSort<T, TEntry, TOrder, TRead>(items, entries, scratch, order);
         }
     }
 
@@ -226,49 +272,52 @@ internal static class VelaSorting
     /// another, so the processor can wait for several of them at the same time, which a merge does not allow. Data that still is
     /// not sorted after <paramref name="depth"/> divisions is merged, which is never slow.
     /// </summary>
-    private static void Divide<T, TOrder>(Span<T> items, Span<T> scratch, TOrder order, int depth)
+    private static void Divide<T, TEntry, TOrder, TRead>(ReadOnlySpan<T> items, Span<TEntry> entries, Span<TEntry> scratch, TOrder order, int depth)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
     {
-        while (items.Length > RunLength)
+        while (entries.Length > RunLength)
         {
             if (depth-- == 0)
             {
-                MergeSort(items, scratch[..items.Length], order);
+                MergeSort<T, TEntry, TOrder, TRead>(items, entries, scratch[..entries.Length], order);
                 return;
             }
 
-            var pivot = ChoosePivot(items, order);
-            var middle = Partition<T, TOrder, SmallerOnes>(items, scratch, pivot, order);
+            var pivot = ChoosePivot<T, TEntry, TOrder, TRead>(items, entries, order);
+            var middle = Partition<T, TEntry, TOrder, TRead, SmallerOnes>(items, entries, scratch, pivot, order);
             if (middle == 0)
             {
                 // None is smaller, so the elements that are equal to this one are already the first ones of the result.
-                middle = Partition<T, TOrder, NotLargerOnes>(items, scratch, pivot, order);
-                items = items[middle..];
+                middle = Partition<T, TEntry, TOrder, TRead, NotLargerOnes>(items, entries, scratch, pivot, order);
+                entries = entries[middle..];
                 continue;
             }
 
-            Divide(items[middle..], scratch, order, depth);
-            items = items[..middle];
+            Divide<T, TEntry, TOrder, TRead>(items, entries[middle..], scratch, order, depth);
+            entries = entries[..middle];
         }
 
-        SortRun(items, order);
+        SortRun<T, TEntry, TOrder, TRead>(items, entries, order);
     }
 
     /// <summary>
     /// Moves the elements that belong to the first part before the other ones and returns how many there are. Both parts keep
     /// their order.
     /// </summary>
-    private static int Partition<T, TOrder, TPart>(Span<T> items, Span<T> scratch, int pivotIndex, TOrder order)
+    private static int Partition<T, TEntry, TOrder, TRead, TPart>(ReadOnlySpan<T> items, Span<TEntry> entries, Span<TEntry> scratch, int pivotIndex, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
         where TPart : struct, IPart
     {
-        var pivot = items[pivotIndex];
-        var target = scratch[..items.Length];
+        var pivot = Get<T, TEntry, TRead>(items, entries[pivotIndex]);
+        var others = scratch[..entries.Length];
         var first = 0;
-        for (var index = 0; index < items.Length; index++)
+        for (var index = 0; index < entries.Length; index++)
         {
-            // The processor cannot guess the part, so the place is a sum and not a jump. The second part grows from the end.
-            var item = items[index];
+            // The processor cannot guess the part, so each element is written in both and only one of the places advances.
+            var entry = entries[index];
+            var item = Get<T, TEntry, TRead>(items, entry);
             int step = Unsafe.BitCast<bool, byte>(TPart.HasPivot ? order.Invoke(pivot, item) >= 0 : order.Invoke(item, pivot) < 0);
             if (index == pivotIndex)
             {
@@ -276,65 +325,66 @@ internal static class VelaSorting
                 step = TPart.HasPivot ? 1 : 0;
             }
 
-            target[first + ((items.Length - 1 - index) & (step - 1))] = item;
+            entries[first] = entry;
+            others[index - first] = entry;
             first += step;
         }
 
-        target[..first].CopyTo(items);
-        var rest = target[first..];
-        var place = items[first..];
-        for (var index = 0; index < place.Length; index++)
-        {
-            place[index] = rest[rest.Length - 1 - index];
-        }
-
+        others[..(entries.Length - first)].CopyTo(entries[first..]);
         return first;
     }
 
-    private static int ChoosePivot<T, TOrder>(ReadOnlySpan<T> items, TOrder order)
+    private static int ChoosePivot<T, TEntry, TOrder, TRead>(ReadOnlySpan<T> items, ReadOnlySpan<TEntry> entries, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
     {
-        var step = items.Length / 8;
-        return items.Length < 128
-            ? Median(items, 0, 4 * step, 7 * step, order)
-            : Median(
+        var step = entries.Length / 8;
+        return entries.Length < 128
+            ? Median<T, TEntry, TOrder, TRead>(items, entries, 0, 4 * step, 7 * step, order)
+            : Median<T, TEntry, TOrder, TRead>(
                 items,
-                Median(items, 0, step, 2 * step, order),
-                Median(items, 3 * step, 4 * step, 5 * step, order),
-                Median(items, 6 * step, 7 * step, items.Length - 1, order),
+                entries,
+                Median<T, TEntry, TOrder, TRead>(items, entries, 0, step, 2 * step, order),
+                Median<T, TEntry, TOrder, TRead>(items, entries, 3 * step, 4 * step, 5 * step, order),
+                Median<T, TEntry, TOrder, TRead>(items, entries, 6 * step, 7 * step, entries.Length - 1, order),
                 order);
     }
 
-    private static int Median<T, TOrder>(ReadOnlySpan<T> items, int first, int second, int third, TOrder order)
+    private static int Median<T, TEntry, TOrder, TRead>(ReadOnlySpan<T> items, ReadOnlySpan<TEntry> entries, int first, int second, int third, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
     {
-        var isBeforeSecond = order.Invoke(items[first], items[second]) < 0;
-        if (isBeforeSecond != (order.Invoke(items[first], items[third]) < 0))
+        var one = Get<T, TEntry, TRead>(items, entries[first]);
+        var two = Get<T, TEntry, TRead>(items, entries[second]);
+        var three = Get<T, TEntry, TRead>(items, entries[third]);
+        var isBeforeSecond = order.Invoke(one, two) < 0;
+        if (isBeforeSecond != (order.Invoke(one, three) < 0))
         {
             return first;
         }
 
-        return (order.Invoke(items[second], items[third]) < 0) == isBeforeSecond ? second : third;
+        return (order.Invoke(two, three) < 0) == isBeforeSecond ? second : third;
     }
 
     /// <summary>Sorts a few elements and merges the results by pairs. Parts that are already in order are only copied.</summary>
-    private static void MergeSort<T, TOrder>(Span<T> items, Span<T> scratch, TOrder order)
+    private static void MergeSort<T, TEntry, TOrder, TRead>(ReadOnlySpan<T> items, Span<TEntry> entries, Span<TEntry> scratch, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
     {
-        for (var start = 0; start < items.Length; start += RunLength)
+        for (var start = 0; start < entries.Length; start += RunLength)
         {
-            SortRun(items.Slice(start, Math.Min(RunLength, items.Length - start)), order);
+            SortRun<T, TEntry, TOrder, TRead>(items, entries.Slice(start, Math.Min(RunLength, entries.Length - start)), order);
         }
 
-        var source = items;
+        var source = entries;
         var target = scratch;
-        for (long width = RunLength; width < items.Length; width *= 2)
+        for (long width = RunLength; width < entries.Length; width *= 2)
         {
-            for (long start = 0; start < items.Length; start += 2 * width)
+            for (long start = 0; start < entries.Length; start += 2 * width)
             {
-                var middle = (int)Math.Min(start + width, items.Length);
-                var end = (int)Math.Min(start + (2 * width), items.Length);
-                Merge(source[(int)start..middle], source[middle..end], target[(int)start..end], order);
+                var middle = (int)Math.Min(start + width, entries.Length);
+                var end = (int)Math.Min(start + (2 * width), entries.Length);
+                Merge<T, TEntry, TOrder, TRead>(items, source[(int)start..middle], source[middle..end], target[(int)start..end], order);
             }
 
             var merged = target;
@@ -342,44 +392,69 @@ internal static class VelaSorting
             source = merged;
         }
 
-        if (source != items)
+        if (source != entries)
         {
-            source.CopyTo(items);
+            source.CopyTo(entries);
         }
     }
 
-    private static void SortRun<T, TOrder>(Span<T> items, TOrder order)
+    private static void SortRun<T, TEntry, TOrder, TRead>(ReadOnlySpan<T> items, Span<TEntry> entries, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
     {
-        for (var index = 1; index < items.Length; index++)
+        for (var index = 1; index < entries.Length; index++)
         {
-            var value = items[index];
+            var entry = entries[index];
+            var item = Get<T, TEntry, TRead>(items, entry);
             var place = index - 1;
-            while (place >= 0 && order.Invoke(value, items[place]) < 0)
+            while (place >= 0 && order.Invoke(item, Get<T, TEntry, TRead>(items, entries[place])) < 0)
             {
-                items[place + 1] = items[place];
+                entries[place + 1] = entries[place];
                 place--;
             }
 
-            items[place + 1] = value;
+            entries[place + 1] = entry;
         }
     }
 
-    private static void Merge<T, TOrder>(ReadOnlySpan<T> left, ReadOnlySpan<T> right, Span<T> target, TOrder order)
+    private static void Merge<T, TEntry, TOrder, TRead>(
+        ReadOnlySpan<T> items, ReadOnlySpan<TEntry> left, ReadOnlySpan<TEntry> right, Span<TEntry> target, TOrder order)
         where TOrder : struct, IVelaFunction<T, T, int>
+        where TRead : struct, IRead
     {
         var first = 0;
         var second = 0;
-        if (right.Length > 0 && order.Invoke(right[0], left[^1]) < 0)
+        if (right.Length > 0 && order.Invoke(Get<T, TEntry, TRead>(items, right[0]), Get<T, TEntry, TRead>(items, left[^1])) < 0)
         {
             while (first < left.Length && second < right.Length)
             {
-                target[first + second] = order.Invoke(right[second], left[first]) < 0 ? right[second++] : left[first++];
+                target[first + second] = order.Invoke(Get<T, TEntry, TRead>(items, right[second]), Get<T, TEntry, TRead>(items, left[first])) < 0 ? right[second++] : left[first++];
             }
         }
 
         left[first..].CopyTo(target[(first + second)..]);
         right[second..].CopyTo(target[(left.Length + second)..]);
+    }
+
+    /// <summary>Gets an element from what represents it in a sort: the element, or its position.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static T Get<T, TEntry, TRead>(ReadOnlySpan<T> items, TEntry entry)
+        where TRead : struct, IRead => TRead.HasPositions ? items[Unsafe.As<TEntry, int>(ref entry)] : Unsafe.As<TEntry, T>(ref entry);
+
+    /// <summary>Says what a sort moves. It is a constant and not a generic method, which .NET would look for in a table.</summary>
+    private interface IRead
+    {
+        static abstract bool HasPositions { get; }
+    }
+
+    private readonly struct TheElement : IRead
+    {
+        public static bool HasPositions => false;
+    }
+
+    private readonly struct ItsPosition : IRead
+    {
+        public static bool HasPositions => true;
     }
 
     /// <summary>Says which elements go to the first part when <see cref="Partition"/> divides them.</summary>
