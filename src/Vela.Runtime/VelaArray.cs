@@ -113,7 +113,7 @@ public sealed class VelaArray<T> : IEnumerable<T>
     public void Sort(string sourceLocation)
     {
         RequireValues(sourceLocation);
-        VelaSequences.Sort(_items.AsSpan());
+        VelaSorting.Sort(_items.AsSpan());
     }
 
     /// <summary>Gives every element the same value.</summary>

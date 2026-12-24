@@ -11,7 +11,7 @@ public sealed partial class VelaVector<T>
     public void Sort()
     {
         _version++;
-        VelaSequences.Sort(Items);
+        VelaSorting.Sort(Items);
     }
 
     /// <summary>Sorts by a key, which it computes once for each element. Elements with equal keys keep their order.</summary>
@@ -24,18 +24,18 @@ public sealed partial class VelaVector<T>
         var count = _count;
         var version = _version;
         var items = Items;
-        var entries = ArrayPool<KeyedPosition<TKey>>.Shared.Rent(count);
-        var scratch = VelaSequences.NeedsScratch(count) ? ArrayPool<KeyedPosition<TKey>>.Shared.Rent(count) : [];
+        var entries = ArrayPool<VelaKeyedPosition<TKey>>.Shared.Rent(count);
+        var scratch = VelaSorting.NeedsScratch(count) ? ArrayPool<VelaKeyedPosition<TKey>>.Shared.Rent(count) : [];
         try
         {
             for (var index = 0; index < items.Length; index++)
             {
-                entries[index] = new KeyedPosition<TKey>(key.Invoke(items[index]), index);
+                entries[index] = new VelaKeyedPosition<TKey>(key.Invoke(items[index]), index);
                 RequireUnchanged(version, "sort_by", sourceLocation);
             }
 
             var sorted = entries.AsSpan(0, count);
-            VelaSequences.StableSort(sorted, scratch.AsSpan(0, Math.Min(scratch.Length, count)), default(KeyOrder<TKey>));
+            VelaSorting.SortByKey(sorted, scratch.AsSpan(0, Math.Min(scratch.Length, count)));
             _version++;
 
             // The function can have moved the elements to a larger array, which does not count as a change.
@@ -43,10 +43,10 @@ public sealed partial class VelaVector<T>
         }
         finally
         {
-            VelaSequences.Return(entries, count);
+            VelaSorting.Return(entries, count);
             if (scratch.Length > 0)
             {
-                VelaSequences.Return(scratch, count);
+                VelaSorting.Return(scratch, count);
             }
         }
     }
@@ -64,21 +64,21 @@ public sealed partial class VelaVector<T>
         var count = _count;
         var version = _version;
         var sorted = ArrayPool<T>.Shared.Rent(count);
-        var scratch = VelaSequences.NeedsScratch(count) ? ArrayPool<T>.Shared.Rent(count) : [];
+        var scratch = VelaSorting.NeedsScratch(count) ? ArrayPool<T>.Shared.Rent(count) : [];
         try
         {
             Items.CopyTo(sorted);
-            VelaSequences.StableSort(sorted.AsSpan(0, count), scratch.AsSpan(0, Math.Min(scratch.Length, count)), new FunctionOrder<TFunction>(compare));
+            VelaSorting.StableSort(sorted.AsSpan(0, count), scratch.AsSpan(0, Math.Min(scratch.Length, count)), compare);
             RequireUnchanged(version, "sort_with", sourceLocation);
             _version++;
             sorted.AsSpan(0, count).CopyTo(_array);
         }
         finally
         {
-            VelaSequences.Return(sorted, count);
+            VelaSorting.Return(sorted, count);
             if (scratch.Length > 0)
             {
-                VelaSequences.Return(scratch, count);
+                VelaSorting.Return(scratch, count);
             }
         }
     }
@@ -192,7 +192,7 @@ public sealed partial class VelaVector<T>
         }
         finally
         {
-            VelaSequences.Return(accepted, count);
+            VelaSorting.Return(accepted, count);
         }
     }
 
@@ -228,7 +228,7 @@ public sealed partial class VelaVector<T>
     }
 
     /// <summary>Moves each element to its place. Every cycle of positions needs room for only one element.</summary>
-    private static void Arrange<TKey>(Span<T> items, Span<KeyedPosition<TKey>> sorted)
+    private static void Arrange<TKey>(Span<T> items, Span<VelaKeyedPosition<TKey>> sorted)
     {
         for (var start = 0; start < sorted.Length; start++)
         {
@@ -279,23 +279,4 @@ public sealed partial class VelaVector<T>
     [DoesNotReturn]
     private static void ThrowChanged(string operation, string sourceLocation) =>
         throw new VelaConcurrencyException($"The list changed while '{operation}' was reading it.", sourceLocation);
-
-    private struct KeyedPosition<TKey>(TKey key, int position)
-    {
-        public readonly TKey Key = key;
-        public int Position = position;
-    }
-
-    private readonly struct KeyOrder<TKey> : IVelaOrder<KeyedPosition<TKey>>
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Compare(KeyedPosition<TKey> left, KeyedPosition<TKey> right) => VelaCompare.Compare(left.Key, right.Key);
-    }
-
-    private readonly struct FunctionOrder<TFunction>(TFunction compare) : IVelaOrder<T>
-        where TFunction : struct, IVelaFunction<T, T, int>
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Compare(T left, T right) => compare.Invoke(left, right);
-    }
 }

@@ -24,6 +24,9 @@ public readonly struct VelaInstant : IEquatable<VelaInstant>, IComparable<VelaIn
 
     private VelaInstant(long microseconds) => _microseconds = microseconds;
 
+    /// <summary>Gets the microseconds since 1970, which have the same order as the moments.</summary>
+    internal long Microseconds => _microseconds;
+
     /// <summary>Gives the moment of the clock of the system.</summary>
     public static VelaInstant Now() => FromUtc(DateTime.UtcNow);
 
