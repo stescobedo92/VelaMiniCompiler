@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.AspNetCore.Builder;
@@ -232,6 +233,13 @@ public sealed class GrpcFailureTests : IAsyncDisposable
                     Interlocked.Increment(ref sent);
                 }
             });
+
+            // The first request can take seconds to arrive on a busy computer.
+            for (var limit = Stopwatch.StartNew(); requests.Count == 0 && limit.Elapsed < TimeSpan.FromSeconds(20);)
+            {
+                await Task.Delay(10);
+            }
+
             await Task.Delay(1000);
             waiting.SetResult(requests.Count);
             await sending;
@@ -247,7 +255,7 @@ public sealed class GrpcFailureTests : IAsyncDisposable
         });
 
         // One request waits for the handler. One reply is on its way, and another one waits.
-        Assert.Equal(1, await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30)));
         Assert.InRange(Volatile.Read(ref sent), 1, 3);
         chat.Dispose();
         await sending.WaitAsync(TimeSpan.FromSeconds(5));

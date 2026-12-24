@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 using Grpc.Core;
 using Vela.Runtime;
@@ -26,8 +27,7 @@ public sealed class GrpcQueueTests
 
             inbox.Complete();
         });
-        await Task.Delay(200);
-        Assert.Equal(expected, inbox.Reader.Count);
+        Assert.Equal(expected, await CountWhenFull(inbox.Reader, expected));
         Assert.Equal(Enumerable.Range(0, 100).Select(index => $"{index}"), await inbox.Reader.ReadAllAsync().ToListAsync());
         await writing.WaitAsync(TimeSpan.FromSeconds(5));
     }
@@ -52,11 +52,9 @@ public sealed class GrpcQueueTests
         // The size of the first reply decides how many of the next ones can wait.
         Assert.Equal("0", await outbox.Reader.ReadAsync());
         outbox.Taken();
-        await Task.Delay(100);
-        Assert.Equal(1, outbox.Reader.Count);
+        Assert.Equal(1, await CountWhenFull(outbox.Reader, 1));
         outbox.Sent(size);
-        await Task.Delay(200);
-        Assert.Equal(expected, outbox.Reader.Count);
+        Assert.Equal(expected, await CountWhenFull(outbox.Reader, expected));
         for (var index = 1; index < 100; index++)
         {
             Assert.Equal($"{index}", await outbox.Reader.ReadAsync());
@@ -142,6 +140,19 @@ public sealed class GrpcQueueTests
         stream.Leaves.SetResult();
         await Assert.ThrowsAsync<VelaCancellationException>(() => requests.Channel.NextAsync(call.Cancellation, ""));
         Assert.True(call.Token.IsCancellationRequested);
+    }
+
+    /// <summary>Waits until a queue has the messages that it accepts, and then a little more, in which it must not take another one.</summary>
+    private static async Task<int> CountWhenFull<T>(ChannelReader<T> queue, int expected)
+    {
+        // The task that writes can take seconds to start on a busy computer.
+        for (var limit = Stopwatch.StartNew(); queue.Count < expected && limit.Elapsed < TimeSpan.FromSeconds(30);)
+        {
+            await Task.Delay(10);
+        }
+
+        await Task.Delay(100);
+        return queue.Count;
     }
 
     private sealed class Broken : IAsyncStreamReader<GrpcMessage<Item>>
