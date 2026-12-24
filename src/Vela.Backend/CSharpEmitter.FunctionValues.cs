@@ -129,7 +129,7 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Returns how to create a struct that does the work of a lambda, or null when only a delegate can do it.</summary>
     /// <remarks>A struct has copies of the variables that the lambda reads, so none of them can change.</remarks>
-    private Func<FunctionStruct>? StructOf(LambdaExpressionSyntax lambda, VelaType type, string parameters, string body, Scope scope)
+    private Func<FunctionStruct>? StructOf(LambdaExpressionSyntax lambda, VelaType type, string parameters, string body, bool isSmall, Scope scope)
     {
         if (!CanBeStruct(type) || UsesName(body, "this"))
         {
@@ -163,7 +163,7 @@ internal sealed partial class CSharpEmitter
 
         var isInlined = !OperationTree.Walk(lambda.Body).Skip(MaximumInlinedNodes).Any();
         FunctionStruct? created = null;
-        return () => created ??= DeclareStruct(type, parameters, body, captured, isInlined);
+        return () => created ??= DeclareStruct(type, parameters, body, captured, isInlined, isSmall);
     }
 
     /// <summary>Returns how to create a struct that calls a function with a name.</summary>
@@ -178,12 +178,13 @@ internal sealed partial class CSharpEmitter
         var parameters = string.Join(", ", names.Select((name, index) => $"{CSharpType(type.TypeArguments[index])} {name}"));
         var result = type.TypeArguments[^1].IsSameAs(VelaType.Unit) ? string.Empty : "return ";
         FunctionStruct? created = null;
-        return () => created ??= DeclareStruct(type, parameters, $"    {result}{function}({string.Join(", ", names)});{Environment.NewLine}", [], isInlined: true);
+        return () => created ??= DeclareStruct(type, parameters, $"    {result}{function}({string.Join(", ", names)});{Environment.NewLine}", [], isInlined: true, isSmall: false);
     }
 
     private bool CanBeStruct(VelaType type) => _functionStructs is not null && type.TypeArguments.Count <= MaximumStructParameters + 1 && !HasUnknown(type);
 
-    private FunctionStruct DeclareStruct(VelaType type, string parameters, string body, List<(string Type, string Name)> captured, bool isInlined)
+    /// <param name="isSmall">Whether every result is a Long that fits in an Int.</param>
+    private FunctionStruct DeclareStruct(VelaType type, string parameters, string body, List<(string Type, string Name)> captured, bool isInlined, bool isSmall)
     {
         var name = _functionStructPrefix + _functionStructs!.Count.ToString(CultureInfo.InvariantCulture);
         var fields = captured.Select(static (variable, index) => (variable.Type, variable.Name, Field: "__velaField" + index.ToString(CultureInfo.InvariantCulture))).ToArray();
@@ -193,6 +194,11 @@ internal sealed partial class CSharpEmitter
         foreach (var field in fields)
         {
             writer.WriteLine($"    private readonly {field.Type} {field.Field} = {field.Field}Value;");
+        }
+
+        if (isSmall)
+        {
+            writer.WriteLine("    public static bool IsSmall => true;");
         }
 
         if (isInlined)
@@ -227,7 +233,12 @@ internal sealed partial class CSharpEmitter
     /// <summary>Creates the symbol of a parameter that receives a struct, which becomes a delegate only where it has to be one.</summary>
     private static VariableSymbol StructParameter(VelaType type, string structType, string name) => new(type, false)
     {
-        Value = new ExpressionResult(type, $"(({CSharpType(type)}){name}.Invoke)") { Callee = name + ".Invoke", Function = () => new FunctionStruct(structType, name) }
+        Value = new ExpressionResult(type, $"(({CSharpType(type)}){name}.Invoke)") 
+        {
+            Callee = name + ".Invoke",
+            Function = () => new FunctionStruct(structType, name),
+            SmallWhen = type.TypeArguments[^1].IsSameAs(VelaType.Long) ? structType + ".IsSmall" : null
+        }
     };
 
     /// <summary>Writes the function that receives delegates, which the program uses as a value and in most calls.</summary>

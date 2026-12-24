@@ -144,7 +144,12 @@ internal sealed partial class CSharpEmitter
             codes[index] = expected is null ? value.Code : ConvertCode(expected, value, argument.Expression);
         }
 
-        return new ExpressionResult(callee.Type.TypeArguments[^1], $"{callee.Callee ?? callee.Code}({string.Join(", ", codes)})");
+        var code = $"{callee.Callee ?? callee.Code}({string.Join(", ", codes)})";
+        return new ExpressionResult(callee.Type.TypeArguments[^1], code)
+        {
+            // The two versions of a sum repeat the call, but C# does not let them declare the same variables.
+            SmallWhen = code.Contains(" is var ", StringComparison.Ordinal) || code.Contains("out ", StringComparison.Ordinal) ? null : callee.SmallWhen
+        };
     }
 
     private static string CallableHint(VelaType type) => type.IsOptional && type.TypeArguments[0].Name == "Fn"

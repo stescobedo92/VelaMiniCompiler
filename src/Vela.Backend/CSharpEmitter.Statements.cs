@@ -345,6 +345,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
+        RecordReturn(expression);
         _writer.WriteLine($"return {ConvertCode(returnType, expression, statement.Expression)};");
     }
 
@@ -520,6 +521,7 @@ internal sealed partial class CSharpEmitter
 
         if (returns)
         {
+            RecordReturn(result);
             _writer.WriteLine($"return {ConvertCode(returnType, result, expression)};");
             return true;
         }
@@ -738,7 +740,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        ForgetAssigned(loop.Syntax, loopScope);
+        var outerSums = EnterLoop(loop.Syntax, loopScope, IterationsOver(collection.Type));
         _loopDepth++;
         try
         {
@@ -748,6 +750,8 @@ internal sealed partial class CSharpEmitter
         {
             _loopDepth--;
         }
+
+        LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
     }
@@ -802,7 +806,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        ForgetAssigned(loop.Syntax, loopScope);
+        var outerSums = EnterLoop(loop.Syntax, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
         var diagnostics = _diagnostics.Items.Count;
         var loopStart = 0;
         string? vectorStart = null;
@@ -827,6 +831,7 @@ internal sealed partial class CSharpEmitter
             // A fresh binding per iteration, so lambdas capture the value of their own iteration.
             binding = $"{elementCSharp} {variable} = {cursor};";
             _writer.WriteLine(binding);
+            WriteListsAhead(loop.Body, loop.Syntax.Identifier.Text, loopScope);
         }
         else if (_optimize && CountedLoopType(range, elementType, stride, last) is { } cursorType)
         {
@@ -888,6 +893,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
         if (!_optimize || vectorStart is null || diagnostics != _diagnostics.Items.Count)
         {
+            LeaveLoop(outerSums, scope);
             return;
         }
 
@@ -913,6 +919,8 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(normalLoop);
             _writer.WriteLine("}");
         }
+
+        LeaveLoop(outerSums, scope);
     }
 
     /// <summary>Chooses the type of the counter of a loop, or null when advancing past the end could overflow a Long.</summary>
@@ -941,7 +949,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
-        ForgetAssigned(loop.Syntax, scope);
+        var outerSums = EnterLoop(loop.Syntax, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         _writer.WriteLine($"while ({condition.Code})");
@@ -949,6 +957,7 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         var bodyScope = new Scope(scope);
         Assume(loop.Condition, true, bodyScope);
+        WriteListsAhead(loop.Body, cursor: null, bodyScope);
         _loopDepth++;
         try
         {
@@ -959,6 +968,7 @@ internal sealed partial class CSharpEmitter
             _loopDepth--;
         }
 
+        LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
     }

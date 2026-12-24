@@ -11,6 +11,9 @@ namespace Vela.Runtime;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface IVelaFunction<TResult>
 {
+    /// <summary>Gets whether every result is a whole number that fits in 32 bits.</summary>
+    static virtual bool IsSmall => false;
+
     /// <summary>Calls the function.</summary>
     TResult Invoke();
 }
@@ -28,6 +31,9 @@ public readonly struct VelaFunction<TResult>(Func<TResult> function) : IVelaFunc
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface IVelaFunction<T1, TResult>
 {
+    /// <summary>Gets whether every result is a whole number that fits in 32 bits.</summary>
+    static virtual bool IsSmall => false;
+
     /// <summary>Calls the function.</summary>
     TResult Invoke(T1 argument1);
 }
@@ -45,6 +51,9 @@ public readonly struct VelaFunction<T1, TResult>(Func<T1, TResult> function) : I
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface IVelaFunction<T1, T2, TResult>
 {
+    /// <summary>Gets whether every result is a whole number that fits in 32 bits.</summary>
+    static virtual bool IsSmall => false;
+
     /// <summary>Calls the function.</summary>
     TResult Invoke(T1 argument1, T2 argument2);
 }
@@ -62,6 +71,9 @@ public readonly struct VelaFunction<T1, T2, TResult>(Func<T1, T2, TResult> funct
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface IVelaFunction<T1, T2, T3, TResult>
 {
+    /// <summary>Gets whether every result is a whole number that fits in 32 bits.</summary>
+    static virtual bool IsSmall => false;
+
     /// <summary>Calls the function.</summary>
     TResult Invoke(T1 argument1, T2 argument2, T3 argument3);
 }

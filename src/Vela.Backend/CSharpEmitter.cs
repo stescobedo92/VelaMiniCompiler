@@ -759,12 +759,15 @@ internal sealed partial class CSharpEmitter
         var previousLoopDepth = _loopDepth;
         var outerWriter = _writer;
         var outerBody = (_body, _hasClosures, _hasHandlers);
+        var outerSums = (_loopSums, _returned);
+        (_loopSums, _returned) = (null, null);
         InspectLambda(lambda, scope);
         _isEmittingAsyncFunction = false;
         _loopDepth = 0;
         _writer = new CodeWriter();
         _writer.Indent();
         string body;
+        bool isSmall;
         try
         {
             var alwaysReturns = EmitBlock(lambda.Body, lambdaScope, returnType, isTailBlock: true);
@@ -779,11 +782,13 @@ internal sealed partial class CSharpEmitter
             }
 
             body = _writer.ToString();
+            isSmall = returnType.IsSameAs(VelaType.Long) && _returned is { } returned && returned.IsInside(ValueRange.Int);
         }
         finally
         {
             _writer = outerWriter;
             (_body, _hasClosures, _hasHandlers) = outerBody;
+            (_loopSums, _returned) = outerSums;
             _isEmittingAsyncFunction = previousAsync;
             _loopDepth = previousLoopDepth;
         }
@@ -794,7 +799,7 @@ internal sealed partial class CSharpEmitter
         var delegateType = VelaCallbackEmitter.CSharpDelegateType(functionType, CSharpType);
         return new ExpressionResult(functionType, $"(({delegateType})(({parameterList}) =>{Environment.NewLine}{{{Environment.NewLine}{body}}}))")
         {
-            Function = StructOf(lambda, functionType, parameterList, body, scope)
+            Function = StructOf(lambda, functionType, parameterList, body, isSmall, scope)
         };
     }
 
@@ -1492,7 +1497,7 @@ internal sealed partial class CSharpEmitter
                 _diagnostics.ReportWarning("VELW004", binary.Span, $"This constant expression always {reason} at run time.", "Use a Long literal (for example 2147483648L) or fix the operands.");
             }
 
-            return EmitArithmetic(binary, type, ConvertNumeric(type, left, binary.Left), ConvertNumeric(type, right, binary.Right),
+            return EmitSum(binary, type, ConvertNumeric(type, left, binary.Left), ConvertNumeric(type, right, binary.Right),
                 firstName..middleName, middleName..(_namesUsed?.Count ?? 0));
         }
 
@@ -1587,6 +1592,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
     {
+        BeginLoopSum(assignment, scope);
         if (assignment.IsCompound)
         {
             Report(
@@ -3368,6 +3374,12 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the code that a call to a function value uses, when it is not the value itself.</summary>
         public string? Callee { get; init; }
+
+        /// <summary>
+        /// Gets the condition, which .NET knows when it compiles, that says that a Long fits in an Int. On a function value, the
+        /// Long is its result.
+        /// </summary>
+        public string? SmallWhen { get; init; }
 
         /// <summary>Gets the declaration of a function that the program uses as a value by its name.</summary>
         public FunctionDeclarationSyntax? Declaration { get; init; }
