@@ -146,7 +146,7 @@ internal sealed partial class CSharpEmitter
                 captured.Add((CSharpType(variable.Type.TypeArguments[0]) + "[]", items));
             }
 
-            var name = variable.CSharpCode;
+            var name = variable.Shared ?? variable.CSharpCode;
             if (!IsCSharpName(name) || !UsesName(body, name))
             {
                 continue;
@@ -158,7 +158,7 @@ internal sealed partial class CSharpEmitter
                 return null;
             }
 
-            captured.Add((CSharpType(variable.Type), name));
+            captured.Add((variable.Shared is null ? CSharpType(variable.Type) : SharedType(variable.Type), name));
         }
 
         var isInlined = !OperationTree.Walk(lambda.Body).Skip(MaximumInlinedNodes).Any();

@@ -235,7 +235,7 @@ internal sealed partial class CSharpEmitter
         var variable = AddVariable(scope, name, symbol, span);
         var value = Coerce(declaredType, initializerResult, initializer);
         SetRange(scope, symbol, value);
-        if (!TryDeclareView(span.Start, symbol, value) && !TryJoinGroup(variable, declaredType, value, initializer))
+        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");

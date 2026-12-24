@@ -3381,6 +3381,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>The C# variable that has a view of a text, or its parts. <see cref="CSharpCode"/> then creates the text.</summary>
         public string? View { get; set; }
 
+        /// <summary>The C# variable that keeps a record in an object, because several tasks can use it.</summary>
+        public string? Shared { get; set; }
+
         /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
         public ExpressionResult? Value { get; init; }
     }

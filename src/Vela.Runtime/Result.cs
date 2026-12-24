@@ -7,10 +7,12 @@ namespace Vela.Runtime;
 /// </summary>
 /// <typeparam name="T">The successful value type.</typeparam>
 /// <typeparam name="TError">The error value type.</typeparam>
-public readonly struct Result<T, TError> : IEquatable<Result<T, TError>>
+public readonly struct Result<T, TError> : IEquatable<Result<T, TError>>, IVelaContent
 {
     private readonly T? _value;
     private readonly TError? _error;
+
+    bool IVelaContent.HasRecord => VelaElementValues.Contain(default(T)) || VelaElementValues.Contain(default(TError));
 
     internal Result(T value)
     {

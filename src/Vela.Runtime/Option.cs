@@ -9,9 +9,11 @@ namespace Vela.Runtime;
 /// Represents an optional value without using <see langword="null"/> as a control-flow signal.
 /// </summary>
 /// <typeparam name="T">The type of the optional value.</typeparam>
-public readonly struct Option<T> : IEquatable<Option<T>>
+public readonly struct Option<T> : IEquatable<Option<T>>, IVelaContent
 {
     private readonly T? _value;
+
+    bool IVelaContent.HasRecord => VelaElementValues.Contain(default(T));
 
     // An empty option holds the default value of its type.
     internal T? ValueOrDefault => _value;

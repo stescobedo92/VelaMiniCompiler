@@ -23,7 +23,7 @@ internal sealed partial class CSharpEmitter
         "InvalidOperationException",
         "LinkedList", "List", "Math", "Object", "Option", "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
         "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
-        "Range", "ReadOnlyMemory", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
+        "Range", "ReadOnlyMemory", "ReadOnlySpan", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
         "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void",
 
         // The generated code discards values with it.
@@ -43,7 +43,7 @@ internal sealed partial class CSharpEmitter
     };
 
     internal static bool IsHostType(string name) =>
-        HostTypes.Contains(name) || name.StartsWith("Vela", StringComparison.Ordinal);
+        HostTypes.Contains(name) || name.StartsWith("Vela", StringComparison.Ordinal) || name.StartsWith("IVela", StringComparison.Ordinal);
 
     /// <summary>Reports the members of a type that repeat a name, or that hide a member that C# gives to every type.</summary>
     private void ValidateMemberNames(StatementSyntax declaration, SyntaxToken type)
