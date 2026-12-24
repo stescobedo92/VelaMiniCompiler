@@ -61,7 +61,12 @@ public static class VelaCalendar
             // Linux and macOS look for a file with this name, so a name with another form must not get there.
             if (IsZoneName(name) && SystemZone(name) is { } id)
             {
-                return Zones.GetOrAdd(name, TimeZoneInfo.FindSystemTimeZoneById(id));
+                // .NET also accepts the names of Windows there, such as UTC-11, and a program would work on one system only.
+                var found = TimeZoneInfo.FindSystemTimeZoneById(id);
+                if (OperatingSystem.IsWindows() || found.HasIanaId)
+                {
+                    return Zones.GetOrAdd(name, found);
+                }
             }
         }
         catch (Exception error) when (error is TimeZoneNotFoundException or InvalidTimeZoneException or System.Security.SecurityException

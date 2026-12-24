@@ -9,6 +9,9 @@ using Xunit;
 namespace Vela.Http.Runtime.Tests;
 
 /// <summary>Checks a server that many clients use, including the ones that leave before their answer.</summary>
+/// <remarks>It runs alone, because it measures the memory of the process and the other tests use a lot of it.</remarks>
+[CollectionDefinition(nameof(LoadTests), DisableParallelization = true)]
+[Collection(nameof(LoadTests))]
 public sealed class LoadTests
 {
     /// <summary>Gets how long the load lasts. Set <c>VELA_LOAD_SECONDS</c> to test a server for longer.</summary>

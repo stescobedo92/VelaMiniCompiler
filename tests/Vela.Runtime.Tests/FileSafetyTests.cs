@@ -165,16 +165,16 @@ public sealed class FileSafetyTests : IDisposable
         var path = Path.Combine(_folder, "state.txt");
         VelaIo.WriteTextAtomic(path, new string('0', 50_000), Line);
         using var stop = new CancellationTokenSource();
-        var reader = Task.Run(() =>
+        var reads = 0;
+        var reader = Task.Factory.StartNew(() =>
         {
-            var reads = 0;
             while (!stop.IsCancellationRequested)
             {
                 try
                 {
                     var text = File.ReadAllText(path);
                     Assert.Equal(new string(text[0], 50_000), text);
-                    reads++;
+                    Interlocked.Increment(ref reads);
                 }
                 catch (Exception error) when (OperatingSystem.IsWindows() && error is IOException or UnauthorizedAccessException)
                 {
@@ -187,13 +187,12 @@ public sealed class FileSafetyTests : IDisposable
                     Thread.Sleep(1);
                 }
             }
-
-            return reads;
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         try
         {
-            for (var write = 0; write < 100; write++)
+            // In a busy computer the reader starts late, and a test without a reader checks nothing.
+            for (var write = 0; (write < 100 || Volatile.Read(ref reads) < 20) && !reader.IsCompleted; write++)
             {
                 VelaIo.WriteTextAtomic(path, new string((char)('0' + (write % 10)), 50_000), Line);
             }
@@ -203,7 +202,8 @@ public sealed class FileSafetyTests : IDisposable
             await stop.CancelAsync();
         }
 
-        Assert.True(await reader > 0);
+        await reader;
+        Assert.True(reads >= 20);
         Assert.Equal([path], Directory.GetFileSystemEntries(_folder));
     }
 
