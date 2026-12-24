@@ -1,0 +1,623 @@
+include vela.core.env as env;
+include vela.core.math as math;
+include vela.core.text as text;
+include vela.core.time as time;
+
+fn fib(n: Int) -> Int {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn t_fib() -> Long {
+    return Long(fib(40));
+}
+
+fn t_sieve() -> Long {
+    let n = 20000000;
+    let a = Array<Bool>(n + 1);
+    var c = 0;
+    for i in 2..=n {
+        if !a[i] {
+            c += 1;
+            if i <= 4472 {
+                for j in i * i..=n step i {
+                    a[j] = true;
+                }
+            }
+        }
+    }
+    return Long(c);
+}
+
+fn t_matrix() -> Long {
+    let n = 512;
+    let a = Array<Double>(n * n);
+    let b = Array<Double>(n * n);
+    let c = Array<Double>(n * n);
+    for i in 0..n * n {
+        a[i] = Double(i % 7);
+        b[i] = Double(i % 5);
+    }
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k];
+            for j in 0..n {
+                c[i * n + j] += x * b[k * n + j];
+            }
+        }
+    }
+    var s = 0.0;
+    for x in c {
+        s += x;
+    }
+    return Long(s);
+}
+
+class Body(px: Double, py: Double, pz: Double, wx: Double, wy: Double, wz: Double, mass: Double) {
+    var x: Double = px;
+    var y: Double = py;
+    var z: Double = pz;
+    var vx: Double = wx;
+    var vy: Double = wy;
+    var vz: Double = wz;
+    var m: Double = mass;
+}
+
+fn t_nbody() -> Long {
+    let b = List<Body>();
+    for i in 0..5 {
+        let f = Double(i);
+        b.append(Body(f * 1.5 + 1.0, f * 0.7, f * 0.3, 0.01 * f, 0.02 * f, 0.03, 1.0 + f));
+    }
+    for _s in 0..2000000 {
+        for i in 0..5 {
+            let p = b[i];
+            for j in i + 1..5 {
+                let q = b[j];
+                let dx = p.x - q.x;
+                let dy = p.y - q.y;
+                let dz = p.z - q.z;
+                let d = dx * dx + dy * dy + dz * dz;
+                let g = 0.001 / (d * math.sqrt(d));
+                p.vx -= dx * q.m * g;
+                p.vy -= dy * q.m * g;
+                p.vz -= dz * q.m * g;
+                q.vx += dx * p.m * g;
+                q.vy += dy * p.m * g;
+                q.vz += dz * p.m * g;
+            }
+        }
+        for p in b {
+            p.x += 0.001 * p.vx;
+            p.y += 0.001 * p.vy;
+            p.z += 0.001 * p.vz;
+        }
+    }
+    return Long(b[0].x * 1000000.0);
+}
+
+fn t_map() -> Long {
+    let m = HashMap<Int, Int>();
+    var k = 1;
+    for i in 0..2000000 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        m[k] = i;
+    }
+    var s = 0L;
+    k = 1;
+    for _i in 0..2000000 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        s += Long(m[k]);
+    }
+    return s;
+}
+
+class Node(a: Node?, b: Node?) {
+    l: Node? = a;
+    r: Node? = b;
+}
+
+fn make(d: Int) -> Node {
+    if d == 0 {
+        return Node(none<Node>(), none<Node>());
+    }
+    return Node(some<Node>(make(d - 1)), some<Node>(make(d - 1)));
+}
+
+fn count(n: Node) -> Int {
+    if !n.l.has_value {
+        return 1;
+    }
+    return 1 + count(n.l.value) + count(n.r.value);
+}
+
+fn t_trees() -> Long {
+    var s = 0L;
+    for _i in 0..20 {
+        s += Long(count(make(17)));
+    }
+    return s;
+}
+
+fn t_fannkuch() -> Long {
+    let n = 10;
+    let perm1 = Array<Int>(n);
+    let perm = Array<Int>(n);
+    let counts = Array<Int>(n);
+    var checksum = 0;
+    var best = 0;
+    var index = 0;
+    var r = n;
+    for i in 0..n {
+        perm1[i] = i;
+    }
+    while true {
+        while r != 1 {
+            counts[r - 1] = r;
+            r -= 1;
+        }
+        for i in 0..n {
+            perm[i] = perm1[i];
+        }
+        var flips = 0;
+        var k = perm[0];
+        while k != 0 {
+            var low = 0;
+            var high = k;
+            while low < high {
+                let t = perm[low];
+                perm[low] = perm[high];
+                perm[high] = t;
+                low += 1;
+                high -= 1;
+            }
+            flips += 1;
+            k = perm[0];
+        }
+        if flips > best {
+            best = flips;
+        }
+        if index % 2 == 0 {
+            checksum += flips;
+        } else {
+            checksum -= flips;
+        }
+        while true {
+            if r == n {
+                return Long(checksum) * 1000L + Long(best);
+            }
+            let first = perm1[0];
+            for i in 0..r {
+                perm1[i] = perm1[i + 1];
+            }
+            perm1[r] = first;
+            counts[r] -= 1;
+            if counts[r] > 0 {
+                break;
+            }
+            r += 1;
+        }
+        index += 1;
+    }
+    return 0L;
+}
+
+fn cell(i: Int, j: Int) -> Double {
+    return 1.0 / Double((i + j) * (i + j + 1) / 2 + i + 1);
+}
+
+fn multiply(n: Int, v: Array<Double>, result: Array<Double>) -> Void {
+    for i in 0..n {
+        var sum = 0.0;
+        for j in 0..n {
+            sum += cell(i, j) * v[j];
+        }
+        result[i] = sum;
+    }
+}
+
+fn multiply_transposed(n: Int, v: Array<Double>, result: Array<Double>) -> Void {
+    for i in 0..n {
+        var sum = 0.0;
+        for j in 0..n {
+            sum += cell(j, i) * v[j];
+        }
+        result[i] = sum;
+    }
+}
+
+fn t_spectral() -> Long {
+    let n = 1000;
+    let u = Array<Double>(n);
+    let v = Array<Double>(n);
+    let t = Array<Double>(n);
+    for i in 0..n {
+        u[i] = 1.0;
+    }
+    for _i in 0..10 {
+        multiply(n, u, t);
+        multiply_transposed(n, t, v);
+        multiply(n, v, t);
+        multiply_transposed(n, t, u);
+    }
+    var a = 0.0;
+    var b = 0.0;
+    for i in 0..n {
+        a += u[i] * v[i];
+        b += v[i] * v[i];
+    }
+    return Long(math.sqrt(a / b) * 1000000000.0);
+}
+
+fn t_mandelbrot() -> Long {
+    let n = 1000;
+    var inside = 0;
+    for y in 0..n {
+        let ci = 2.0 * Double(y) / Double(n) - 1.0;
+        for x in 0..n {
+            let cr = 2.0 * Double(x) / Double(n) - 1.5;
+            var zr = 0.0;
+            var zi = 0.0;
+            var i = 0;
+            while i < 50 && zr * zr + zi * zi <= 4.0 {
+                let t = zr * zr - zi * zi + cr;
+                zi = 2.0 * zr * zi + ci;
+                zr = t;
+                i += 1;
+            }
+            if i == 50 {
+                inside += 1;
+            }
+        }
+    }
+    return Long(inside);
+}
+
+fn place(row: Int, n: Int, columns: Array<Bool>, left: Array<Bool>, right: Array<Bool>) -> Int {
+    if row == n {
+        return 1;
+    }
+    var total = 0;
+    for c in 0..n {
+        if !columns[c] && !left[row + c] && !right[row - c + n] {
+            columns[c] = true;
+            left[row + c] = true;
+            right[row - c + n] = true;
+            total += place(row + 1, n, columns, left, right);
+            columns[c] = false;
+            left[row + c] = false;
+            right[row - c + n] = false;
+        }
+    }
+    return total;
+}
+
+fn t_queens() -> Long {
+    let n = 12;
+    return Long(place(0, n, Array<Bool>(n), Array<Bool>(2 * n), Array<Bool>(2 * n + 1)));
+}
+
+fn quicksort(a: Array<Int>, first: Int, last: Int) -> Void {
+    var low = first;
+    var high = last;
+    let pivot = a[(first + last) / 2];
+    while low <= high {
+        while a[low] < pivot {
+            low += 1;
+        }
+        while a[high] > pivot {
+            high -= 1;
+        }
+        if low <= high {
+            let t = a[low];
+            a[low] = a[high];
+            a[high] = t;
+            low += 1;
+            high -= 1;
+        }
+    }
+    if first < high {
+        quicksort(a, first, high);
+    }
+    if low < last {
+        quicksort(a, low, last);
+    }
+}
+
+fn t_quicksort() -> Long {
+    let n = 1000000;
+    let a = Array<Int>(n);
+    var k = 1;
+    for i in 0..n {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        a[i] = k;
+    }
+    quicksort(a, 0, n - 1);
+    var s = 0L;
+    for i in 0..n step 1000 {
+        s += Long(a[i]);
+    }
+    return s;
+}
+
+fn t_levenshtein() -> Long {
+    let n = 5000;
+    let a = Array<Int>(n);
+    let b = Array<Int>(n);
+    var k = 1;
+    for i in 0..n {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        a[i] = k % 26;
+        k = Int(Long(k) * 48271L % 2147483647L);
+        b[i] = k % 26;
+    }
+    var previous = Array<Int>(n + 1);
+    var current = Array<Int>(n + 1);
+    for j in 0..=n {
+        previous[j] = j;
+    }
+    for i in 1..=n {
+        current[0] = i;
+        for j in 1..=n {
+            var cost = previous[j - 1];
+            if a[i - 1] != b[j - 1] {
+                cost += 1;
+            }
+            if previous[j] + 1 < cost {
+                cost = previous[j] + 1;
+            }
+            if current[j - 1] + 1 < cost {
+                cost = current[j - 1] + 1;
+            }
+            current[j] = cost;
+        }
+        let t = previous;
+        previous = current;
+        current = t;
+    }
+    return Long(previous[n]);
+}
+
+fn t_crc() -> Long {
+    let table = Array<UInt>(256);
+    let one = 1U;
+    let mask = 255U;
+    let zero = 0U;
+    let polynomial = 3988292384U;
+    for i in 0..256 {
+        var c = UInt(i);
+        for _k in 0..8 {
+            if (c & one) != zero {
+                c = (c >> 1) ^ polynomial;
+            } else {
+                c = c >> 1;
+            }
+        }
+        table[i] = c;
+    }
+    let data = Array<UInt>(1000000);
+    for i in 0..data.length {
+        data[i] = UInt(i * 7 % 256);
+    }
+    var crc = 4294967295U;
+    for _round in 0..40 {
+        for i in 0..data.length {
+            crc = (crc >> 8) ^ table[Int((crc ^ data[i]) & mask)];
+        }
+    }
+    return Long(crc);
+}
+
+interface Shape {
+    fn area(scale: Double) -> Double;
+}
+
+class Square(size: Double) implements Shape {
+    side: Double = size;
+    fn area(scale: Double) -> Double {
+        return self.side * self.side * scale;
+    }
+}
+
+class Circle(size: Double) implements Shape {
+    radius: Double = size;
+    fn area(scale: Double) -> Double {
+        return 3.0 * self.radius * self.radius * scale;
+    }
+}
+
+class Triangle(width: Double, size: Double) implements Shape {
+    base_size: Double = width;
+    height: Double = size;
+    fn area(scale: Double) -> Double {
+        return self.base_size * self.height * 0.5 * scale;
+    }
+}
+
+fn t_shapes() -> Long {
+    let shapes = List<Shape>();
+    var k = 1;
+    for _i in 0..1000 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        if k % 3 == 0 {
+            shapes.append(Square(Double(k % 10)));
+        } else if k % 3 == 1 {
+            shapes.append(Circle(Double(k % 10)));
+        } else {
+            shapes.append(Triangle(Double(k % 10), 2.0));
+        }
+    }
+    var total = 0.0;
+    for round in 0..20000 {
+        let scale = Double(round % 4);
+        for shape in shapes {
+            total += shape.area(scale);
+        }
+    }
+    return Long(total);
+}
+
+fn t_graph() -> Long {
+    let n = 200000;
+    let edges = List<List<Int>>();
+    for _i in 0..n {
+        edges.append(List<Int>());
+    }
+    var k = 1;
+    for i in 0..n * 5 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        edges[i % n].append(k % n);
+    }
+    var total = 0L;
+    for round in 0..4 {
+        let distance = Array<Int>(n);
+        for i in 0..n {
+            distance[i] = -1;
+        }
+        let queue = List<Int>();
+        queue.append(round);
+        distance[round] = 0;
+        var head = 0;
+        while head < queue.count {
+            let node = queue[head];
+            head += 1;
+            for next in edges[node] {
+                if distance[next] < 0 {
+                    distance[next] = distance[node] + 1;
+                    queue.append(next);
+                }
+            }
+        }
+        for d in distance {
+            total += Long(d);
+        }
+    }
+    return total;
+}
+
+fn t_words() -> Long {
+    let counts = HashMap<Text, Int>();
+    var k = 1;
+    for _i in 0..1000000 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        let word = $"word{k % 5000}";
+        counts[word] = counts.get_or(word, 0) + 1;
+    }
+    var most = 0;
+    for i in 0..5000 {
+        let c = counts[$"word{i}"];
+        if c > most {
+            most = c;
+        }
+    }
+    return Long(most);
+}
+
+fn apply(values: Array<Long>, work: Fn<(Long), Long>) -> Long {
+    var total = 0L;
+    for value in values {
+        total += work(value);
+    }
+    return total;
+}
+
+fn t_closures() -> Long {
+    let values = Array<Long>(10000);
+    for i in 0..values.length {
+        values[i] = Long(i);
+    }
+    var total = 0L;
+    for round in 0..3000 {
+        let add = Long(round);
+        total += apply(values, fn(x: Long) -> Long { return x % 7L + add; });
+    }
+    return total;
+}
+
+record Sale {
+    id: Int;
+    total: Int;
+}
+
+fn t_sort() -> Long {
+    let sales = List<Sale>();
+    var k = 1;
+    for i in 0..500000 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        sales.append(Sale(i, k % 100000));
+    }
+    sales.sort_with(fn(a: Sale, b: Sale) -> Int {
+        if a.total != b.total {
+            return a.total - b.total;
+        }
+        return a.id - b.id;
+    });
+    var result = 0L;
+    for sale in sales {
+        result = (result * 31L + Long(sale.id)) % 1000000007L;
+    }
+    return result;
+}
+
+fn t_text() -> Long {
+    let output = text.builder();
+    var k = 1;
+    for i in 0..200000 {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        output.append_int(i);
+        output.append(";item ");
+        output.append_int(k % 1000);
+        output.append(";");
+        output.append_int(k);
+        output.append("\n");
+    }
+    var total = 0L;
+    for line in text.lines(output.to_text()) {
+        let fields = text.split(line, ";");
+        total += Long(text.try_parse_int(fields[0]).value_or(0)) + Long(text.length(fields[1]));
+        total += Long(text.try_parse_int(fields[2]).value_or(0));
+    }
+    return total;
+}
+
+fn measure(name: Text, work: Fn<(), Long>) -> Void {
+    let chosen = env.argument(0);
+    if chosen.has_value && chosen.value != name {
+        return;
+    }
+    var best = 9223372036854775807L;
+    var result = 0L;
+    for _i in 0..5 {
+        let start = time.monotonic_ticks();
+        result = work();
+        let elapsed = time.elapsed_microseconds(start, time.monotonic_ticks());
+        if elapsed < best {
+            best = elapsed;
+        }
+    }
+    print($"{name} {Double(best) / 1000.0} {result}");
+}
+
+fn main() -> Void {
+    measure("fib", t_fib);
+    measure("sieve", t_sieve);
+    measure("matrix", t_matrix);
+    measure("nbody", t_nbody);
+    measure("map", t_map);
+    measure("trees", t_trees);
+    measure("fannkuch", t_fannkuch);
+    measure("spectral", t_spectral);
+    measure("mandelbrot", t_mandelbrot);
+    measure("queens", t_queens);
+    measure("quicksort", t_quicksort);
+    measure("levenshtein", t_levenshtein);
+    measure("crc", t_crc);
+    measure("shapes", t_shapes);
+    measure("graph", t_graph);
+    measure("words", t_words);
+    measure("closures", t_closures);
+    measure("sort", t_sort);
+    measure("text", t_text);
+}

@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "benchmarks.http",
+      "Version": "1.0.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "a57b5ae90ff9ac40c90e88760b2712c7aa6e9f1fca0b5c64e254adc46fb798dc"
+    }
+  ]
+}

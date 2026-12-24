@@ -1,0 +1,36 @@
+include vela.core.http as http;
+include vela.core.json as json;
+
+record Item {
+    id: Int;
+    name: Text;
+    price: Double;
+    tags: List<Text>;
+}
+
+fn items() -> List<Item> {
+    let list = List<Item>();
+    for i in 0..10 {
+        list.append(Item(i, $"item {i}", 1.5 * Double(i), ["a", "b"]));
+    }
+    return list;
+}
+
+fn main() -> Int {
+    let server = http.create_server("127.0.0.1", 18090);
+    http.get(server, "/plain", fn() -> Text { return "Hello, World!"; });
+    http.route(server, "GET", "/items", fn(request: HttpRequest) -> HttpResponse {
+        return http.response(200, json.serialize(items()));
+    });
+    http.route(server, "GET", "/items/{id}", fn(request: HttpRequest) -> HttpResponse {
+        return http.response(200, http.param(request, "id"));
+    });
+    http.route(server, "POST", "/items", fn(request: HttpRequest) -> HttpResponse {
+        let item = json.deserialize<Item>(request.body);
+        if !item.has_value {
+            return http.response(400, "{}");
+        }
+        return http.response(200, json.serialize(item.value));
+    });
+    return http.run(server);
+}
