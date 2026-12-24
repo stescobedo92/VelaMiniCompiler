@@ -549,13 +549,18 @@ public static class VelaHttp
         server.SetMaxBodyBytes(maxBodyBytes);
     }
 
+    // A client for each request would leave one closed connection waiting in the system every time.
+    private static readonly HttpClient LocalClient = new(new SocketsHttpHandler { UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
+
     /// <summary>Performs a plaintext HTTP/1.1 GET and returns the response body (not headers).</summary>
     public static string ClientGet(string host, int port, string path, string? sourceLocation = null)
     {
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            return client.GetStringAsync(Address(host, port, path, sourceLocation)).GetAwaiter().GetResult();
+            return LocalClient.GetStringAsync(Address(host, port, path, sourceLocation)).GetAwaiter().GetResult();
         }
         catch (Exception error) when (TranslateClient(error, sourceLocation) is { } failure)
         {
@@ -569,9 +574,8 @@ public static class VelaHttp
         ArgumentNullException.ThrowIfNull(body);
         try
         {
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             using var content = new StringContent(body, Encoding.UTF8, "application/json");
-            using var response = client.PostAsync(Address(host, port, path, sourceLocation), content).GetAwaiter().GetResult();
+            using var response = LocalClient.PostAsync(Address(host, port, path, sourceLocation), content).GetAwaiter().GetResult();
             return response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         }
         catch (Exception error) when (TranslateClient(error, sourceLocation) is { } failure)

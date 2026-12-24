@@ -20,7 +20,7 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
         try
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(path);
-            var settings = path.Contains('=') ? new SqliteConnectionStringBuilder(path) : new SqliteConnectionStringBuilder { DataSource = path };
+            var settings = IsConnectionString(path) ? new SqliteConnectionStringBuilder(path) : new SqliteConnectionStringBuilder { DataSource = path };
             if (!settings.ShouldSerialize("Pooling"))
             {
                 // A pool keeps the file open after the program closes the database, and Windows then does not let anybody delete it.
@@ -36,6 +36,14 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
             connection?.Dispose();
             throw failure;
         }
+    }
+
+    // The name of a file can have an equals sign too, such as "/data/a=1.db". A connection string starts with the name of a
+    // setting, which has no folder. A name such as "a=1.db" alone is still an error, because it can be a setting with a typing mistake.
+    private static bool IsConnectionString(string path)
+    {
+        var end = path.IndexOf('=');
+        return end >= 0 && path.AsSpan(0, end).IndexOfAny('/', '\\') < 0;
     }
 
     /// <summary>Starts one transaction on this connection.</summary>

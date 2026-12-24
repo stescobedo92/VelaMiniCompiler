@@ -50,6 +50,9 @@ public static class VelaHttpClient
         // Redirects are followed manually, because the headers of the request can have keys for its first origin.
         AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.All,
+
+        // Every request of the program shares this handler. The session of one user must not go in the request of another one.
+        UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
     };
 

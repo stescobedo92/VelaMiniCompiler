@@ -38,7 +38,7 @@ class VelaLogger(
             output = "{\"timestamp\":" + text.from_long(time.utc_unix_milliseconds()) + ",\"level\":" + json.quote(level_name) + ",\"logger\":" + json.quote(logger_name) + ",\"message\":" + json.quote(message) + context_json + "}";
         }
         else {
-            output = self.colorize(level, "[" + level_name + "] " + logger_name + ": " + message);
+            output = self.colorize(level, "[" + level_name + "] " + logger_name + ": " + one_line(message));
         }
 
         if level == 4 {
@@ -60,6 +60,13 @@ class VelaLogger(
         }
         return value;
     }
+}
+
+// A message can contain what somebody else wrote. A line break would add a false line to the log, and an escape character
+// would change the terminal of whoever reads it.
+fn one_line(message: Text) -> Text {
+    let lines = text.replace(text.replace(message, "\r", "\\r"), "\n", "\\n");
+    return text.replace(lines, text.from_code_point(27), "\\e");
 }
 
 /// Creates a configurable logger. Levels are Trace=0, Debug=1, Info=2, Warn=3, Error=4.

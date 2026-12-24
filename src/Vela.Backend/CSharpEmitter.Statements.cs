@@ -363,7 +363,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"if (!({condition.Code}))");
         _writer.WriteLine("{");
         _writer.Indent();
-        _writer.WriteLine($"Contract.Fail({messageCode}, {SourceLocationCode(assertion)});");
+        _writer.WriteLine($"global::Vela.Runtime.Contract.Fail({messageCode}, {SourceLocationCode(assertion)});");
         _writer.Unindent();
         _writer.WriteLine("}");
     }

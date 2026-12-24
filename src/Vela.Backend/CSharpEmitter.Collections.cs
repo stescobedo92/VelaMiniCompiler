@@ -577,7 +577,7 @@ internal sealed partial class CSharpEmitter
     private string CapacityCode(CallExpressionSyntax call, ExpressionResult capacity, int minimum) =>
         TryGetIntegerConstant(call.Arguments[0].Expression, out var value) && value is >= 0 and <= int.MaxValue
             ? value.ToString(CultureInfo.InvariantCulture)
-            : $"Contract.Capacity({capacity.Code}, {minimum.ToString(CultureInfo.InvariantCulture)}, {SourceLocationCode(call)})";
+            : $"global::Vela.Runtime.Contract.Capacity({capacity.Code}, {minimum.ToString(CultureInfo.InvariantCulture)}, {SourceLocationCode(call)})";
 
     private VelaType[] ValidateCollectionTypeArguments(CallExpressionSyntax call, string name, VelaType[] explicitTypes, int expectedCount)
     {

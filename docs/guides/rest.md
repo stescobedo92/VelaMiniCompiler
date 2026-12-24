@@ -129,6 +129,8 @@ A busy port, a refused connection, a timeout and a wrong address raise `VelaNetw
 
 ## Client safety defaults
 
+The client does not keep cookies. A program that needs the session of another service reads `Set-Cookie` from the headers of the answer and sends it in the header `Cookie`, so the session of one user never goes in the request of another one.
+
 When a redirect goes to another origin, or from HTTPS to HTTP, only headers that
 cannot be secret follow it: `Accept`, `Accept-Encoding`, `Accept-Language`,
 `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`,

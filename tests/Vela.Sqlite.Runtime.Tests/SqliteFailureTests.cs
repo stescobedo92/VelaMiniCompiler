@@ -8,6 +8,25 @@ public sealed class SqliteFailureTests
 {
     private const string Here = "app.vela:4:9";
 
+    [Fact]
+    public void TheNameOfAFileCanHaveAnEqualsSign()
+    {
+        var folder = Directory.CreateTempSubdirectory("vela-sqlite-names-").FullName;
+        try
+        {
+            var path = Path.Combine(folder, "a=1;Mode=Memory.db");
+            VelaSqliteDatabase.Open(path, Here).Close();
+            VelaSqliteDatabase.Open($"Data Source={Path.Combine(folder, "b.db")}", Here).Close();
+            VelaSqliteDatabase.Open($" datasource = {Path.Combine(folder, "c.db")}; Pooling=False", Here).Close();
+
+            Assert.Equal(["a=1;Mode=Memory.db", "b.db", "c.db"], Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("INSERT INTO parent VALUES (1, 1, 'b')", "unique", "1555")]
     [InlineData("INSERT INTO parent VALUES (2, 1, 'a')", "unique", "2067")]

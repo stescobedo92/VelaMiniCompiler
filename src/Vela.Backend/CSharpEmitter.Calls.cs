@@ -102,7 +102,7 @@ internal sealed partial class CSharpEmitter
             RequireValue(arguments[0], call.Arguments[0].Expression);
         }
 
-        return new ExpressionResult(VelaType.Unit, $"Console.WriteLine({(arguments.Length == 0 ? "string.Empty" : arguments[0].Code)})");
+        return new ExpressionResult(VelaType.Unit, $"global::System.Console.WriteLine({(arguments.Length == 0 ? "string.Empty" : arguments[0].Code)})");
     }
 
     /// <summary>Emits a call to a function that is a value: a variable, a field, an element, or the result of another call.</summary>

@@ -358,9 +358,9 @@ internal sealed partial class CSharpEmitter
                 // Null already means "no value" for a reference, so the field does not need the flag of an Option.
                 var storage = CompactFieldName(field.Identifier.Text);
                 var content = CSharpType(fieldType.TypeArguments[0]);
-                var setter = field.IsMutable ? $" set => {storage} = Option.ToNullable(value);" : string.Empty;
+                var setter = field.IsMutable ? $" set => {storage} = global::Vela.Runtime.Option.ToNullable(value);" : string.Empty;
                 _writer.WriteLine($"private {(field.IsMutable ? string.Empty : "readonly ")}{content} {storage};");
-                _writer.WriteLine($"public {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)} {{ get => Option.FromNullable({storage});{setter} }}");
+                _writer.WriteLine($"public {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)} {{ get => global::Vela.Runtime.Option.FromNullable({storage});{setter} }}");
                 continue;
             }
 
@@ -466,7 +466,7 @@ internal sealed partial class CSharpEmitter
     private static string CompactFieldName(string name) => "__velaField_" + name;
 
     private string FieldInitialization(ObjectFieldSyntax field, VelaType type, string value) => IsCompactOption(type)
-        ? $"this.{CompactFieldName(field.Identifier.Text)} = Option.ToNullable<{CSharpType(type.TypeArguments[0])}>({value})"
+        ? $"this.{CompactFieldName(field.Identifier.Text)} = global::Vela.Runtime.Option.ToNullable<{CSharpType(type.TypeArguments[0])}>({value})"
         : $"this.{EscapeIdentifier(field.Identifier.Text)} = {value}";
 
     private void EmitInterfaceMethod(InterfaceMethodSyntax method, ObjectSymbol symbol)

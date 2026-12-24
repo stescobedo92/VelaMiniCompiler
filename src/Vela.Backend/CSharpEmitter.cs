@@ -1071,7 +1071,7 @@ internal sealed partial class CSharpEmitter
             return member.Member.Text switch
             {
                 "message" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Message"),
-                "source_location" => new ExpressionResult(new VelaType("Option", [VelaType.Text]), $"Option.FromNullable({receiver.Code}.SourceLocation)"),
+                "source_location" => new ExpressionResult(new VelaType("Option", [VelaType.Text]), $"global::Vela.Runtime.Option.FromNullable({receiver.Code}.SourceLocation)"),
                 "kind" when receiver.Type.Name == "VelaDatabaseException" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Kind"),
                 "code" when receiver.Type.Name == "VelaDatabaseException" => new ExpressionResult(VelaType.Text, $"{receiver.Code}.Code"),
                 _ => ReportUnknownRuntimeExceptionMember(member, receiver)
@@ -1839,19 +1839,19 @@ internal sealed partial class CSharpEmitter
         {
             var optionType = new VelaType("Option", [valueType]);
             return factory == "none"
-                ? new ExpressionResult(optionType, $"Option.None<{CSharpType(valueType)}>()")
-                : new ExpressionResult(optionType, $"Option.Some<{CSharpType(valueType)}>({(arguments.Length == 0 ? DefaultValue(valueType) : CoerceCode(valueType, arguments[0], call.Arguments[0].Expression))})");
+                ? new ExpressionResult(optionType, $"global::Vela.Runtime.Option.None<{CSharpType(valueType)}>()")
+                : new ExpressionResult(optionType, $"global::Vela.Runtime.Option.Some<{CSharpType(valueType)}>({(arguments.Length == 0 ? DefaultValue(valueType) : CoerceCode(valueType, arguments[0], call.Arguments[0].Expression))})");
         }
 
         var resultType = new VelaType("Result", [valueType, errorType]);
         if (factory == "err")
         {
             var errorCode = arguments.Length == 0 ? DefaultValue(errorType) : CoerceCode(errorType, arguments[0], call.Arguments[0].Expression);
-            return new ExpressionResult(resultType, $"Result.Fail<{CSharpType(valueType)}, {CSharpType(errorType)}>({errorCode})");
+            return new ExpressionResult(resultType, $"global::Vela.Runtime.Result.Fail<{CSharpType(valueType)}, {CSharpType(errorType)}>({errorCode})");
         }
 
         var valueCode = arguments.Length == 0 ? DefaultValue(valueType) : CoerceCode(valueType, arguments[0], call.Arguments[0].Expression);
-        return new ExpressionResult(resultType, $"Result.Ok<{CSharpType(valueType)}, {CSharpType(errorType)}>({valueCode})");
+        return new ExpressionResult(resultType, $"global::Vela.Runtime.Result.Ok<{CSharpType(valueType)}, {CSharpType(errorType)}>({valueCode})");
     }
 
     private ExpressionResult EmitMemberMethodCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, Scope scope)

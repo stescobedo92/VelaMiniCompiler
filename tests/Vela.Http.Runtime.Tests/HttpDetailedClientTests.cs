@@ -116,6 +116,28 @@ public sealed class HttpDetailedClientTests
     }
 
     /// <summary>Minimal raw HTTP server: the first connection redirects, the second serves the target.</summary>
+    [Fact]
+    public async Task ACookieOfAnAnswerDoesNotGoInAnotherRequest()
+    {
+        const string Answer = "HTTP/1.1 200 OK\r\nSet-Cookie: session=ana; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        Action<int>[] requests =
+        [
+            static port => VelaHttpClient.Send("GET", $"http://127.0.0.1:{port}/", null, string.Empty, timeoutMs: 10000, maxRedirects: 5),
+            static port => VelaHttp.ClientGet("127.0.0.1", port, "/"),
+            static port => VelaHttp.ClientPost("127.0.0.1", port, "/", "{}")
+        ];
+        foreach (var request in requests)
+        {
+            using var first = new RawCaptureServer(Answer);
+            using var second = new RawCaptureServer(Answer);
+            request(first.Port);
+            request(second.Port);
+
+            // A server uses the same client for all of its users.
+            Assert.DoesNotContain("session=ana", await second.Captured.WaitAsync(TimeSpan.FromSeconds(10)), StringComparison.Ordinal);
+        }
+    }
+
     private sealed class RawRedirectServer : IDisposable
     {
         private readonly TcpListener _listener;

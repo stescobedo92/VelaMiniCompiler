@@ -128,6 +128,8 @@ Un puerto ocupado, una conexión rechazada, un tiempo agotado y una dirección i
 
 ## Protección del cliente {#client-safety-defaults}
 
+El cliente no guarda cookies. Un programa que necesita la sesión de otro servicio lee `Set-Cookie` de las cabeceras de la respuesta y la envía en la cabecera `Cookie`, así que la sesión de un usuario nunca va en la petición de otro.
+
 Cuando una redirección cambia de origen o baja de HTTPS a HTTP, solo la siguen las cabeceras que no pueden ser secretas: `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `If-Modified-Since`, `If-None-Match`, `Range` y `User-Agent`. Para enviar una clave al segundo servidor, pasa `0` como último argumento de `request_send`, lee `Location` y envía otra petición.
 
 Las cabeceras de una petición son líneas de texto. Créalas con `http.add_header`, que lanza `VelaNetworkException` si un nombre o un valor contiene un salto de línea:
