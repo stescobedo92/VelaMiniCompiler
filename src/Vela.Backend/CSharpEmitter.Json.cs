@@ -143,24 +143,25 @@ internal sealed partial class CSharpEmitter
 
             var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
             var variable = "__field" + fields.Count.ToString(CultureInfo.InvariantCulture);
+            var content = fieldType.IsOptional ? variable + ".Value" : variable;
             var check = string.Empty;
             foreach (var attribute in field.Attributes ?? [])
             {
                 if (attribute.Name.Text == "required")
                 {
-                    check += Check($"string.IsNullOrWhiteSpace({variable})", "it must not be empty");
+                    check += Check($"string.IsNullOrWhiteSpace({content})", "it must not be empty");
                 }
                 else if (attribute.Name.Text == "max_length" && MaxLength(attribute) is int maximum)
                 {
                     var length = maximum.ToString(CultureInfo.InvariantCulture);
-                    check += Check($"{variable}.Length > {length}", $"it must have at most {length} characters");
+                    check += Check($"{content}.Length > {length}", $"it must have at most {length} characters");
                 }
             }
 
             fields.Add((QuoteString(text), EscapeIdentifier(text), CSharpType(fieldType), JsonFormat(fieldType, field.Type.Span, depth + 1), !fieldType.IsOptional, check));
 
             string Check(string condition, string problem) =>
-                $"\n                        if ({condition}) {{ _ = input.Fail({QuoteString(problem)}); return input.In({QuoteString(text)}); }}";
+                $"\n                        if ({(fieldType.IsOptional ? variable + ".HasValue && " : "")}{condition}) {{ _ = input.Fail({QuoteString(problem)}); return input.In({QuoteString(text)}); }}";
         }
 
         var words = Enumerable.Range(0, (fields.Count + BitsPerWord - 1) / BitsPerWord).ToArray();

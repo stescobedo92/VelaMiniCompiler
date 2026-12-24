@@ -30,6 +30,9 @@ public sealed class VelaRow
             ? i : throw new VelaIoException($"Missing column '{name}'.")).ToArray();
     }
 
+    /// <summary>Read a column that can be null.</summary>
+    public Option<T> ReadOptional<T>(int index) => _reader.IsDBNull(_ordinals[index]) ? default : new Option<T>(Read<T>(index));
+
     /// <summary>Read one scalar with lossless integral range checks. SQLite stores booleans as integers.</summary>
     public T Read<T>(int index)
     {

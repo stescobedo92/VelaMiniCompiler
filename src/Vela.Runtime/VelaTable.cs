@@ -15,9 +15,9 @@ public enum VelaCatalog
 }
 
 /// <summary>Expected database column name and store type.</summary>
-public readonly record struct VelaColumn(string Name, string Type);
+public readonly record struct VelaColumn(string Name, string Type, bool IsOptional = false);
 
-/// <summary>Compiler-generated non-null columns for one table in a checked statement.</summary>
+/// <summary>Compiler-generated columns for one table in a checked statement.</summary>
 public sealed record VelaTable(string Name, VelaColumn[] Columns)
 {
     /// <summary>Check metadata on the caller's connection and in its current transaction.</summary>
@@ -82,9 +82,14 @@ public sealed record VelaTable(string Name, VelaColumn[] Columns)
     {
         var name = reader.GetString(0);
         var actual = Normalize(reader.GetString(1));
-        return seen.Add(name) && Convert.ToBoolean(reader.GetValue(2), CultureInfo.InvariantCulture)
-            && Columns.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && Normalize(c.Type) == actual);
+        var kind = Convert.ToInt32(reader.GetValue(2), CultureInfo.InvariantCulture);
+        return seen.Add(name) && Columns.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+            && Normalize(c.Type) == actual && kind == (c.IsOptional ? AcceptsNull : RefusesNull));
     }
+
+    // The third column of each query. A generated or hidden column has another number, because a program cannot write it.
+    private const int AcceptsNull = 0;
+    private const int RefusesNull = 1;
 
     private static string Normalize(string type) => type.Trim().ToUpperInvariant() switch
     {
@@ -104,18 +109,19 @@ public sealed record VelaTable(string Name, VelaColumn[] Columns)
         var sql = catalog switch
         {
             VelaCatalog.Sqlite => """
-                SELECT name, type, ("notnull" OR (pk = 1 AND upper(type) = 'INTEGER'
-                   AND (SELECT count(*) FROM pragma_table_xinfo($1) WHERE pk > 0) = 1)) AND hidden = 0
+                SELECT name, type, CASE WHEN hidden <> 0 THEN 2 WHEN "notnull" OR (pk = 1 AND upper(type) = 'INTEGER'
+                   AND (SELECT count(*) FROM pragma_table_xinfo($1) WHERE pk > 0) = 1) THEN 1 ELSE 0 END
                 FROM pragma_table_xinfo($1)
                 """,
             VelaCatalog.Postgres => """
-                SELECT a.attname::text, pg_catalog.format_type(a.atttypid, a.atttypmod), a.attnotnull AND a.attgenerated = ''
+                SELECT a.attname::text, pg_catalog.format_type(a.atttypid, a.atttypmod),
+                   CASE WHEN a.attgenerated <> '' THEN 2 WHEN a.attnotnull THEN 1 ELSE 0 END
                 FROM pg_catalog.pg_attribute AS a
                 JOIN pg_catalog.pg_class AS c ON a.attrelid = c.oid
                 WHERE a.attrelid = pg_catalog.to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r','p')
                 """,
             VelaCatalog.DuckDb => """
-                SELECT column_name, data_type, NOT is_nullable
+                SELECT column_name, data_type, CASE WHEN is_nullable THEN 0 ELSE 1 END
                 FROM duckdb_columns()
                 WHERE lower(table_name) = lower($1) AND schema_name = current_schema()
                   AND database_name IN (current_database(), 'temp')

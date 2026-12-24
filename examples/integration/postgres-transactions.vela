@@ -110,3 +110,35 @@ async fn commits_and_rolls_back() -> Void {
     db.execute(database, "ALTER TABLE messages ALTER COLUMN label DROP NOT NULL");
     assert !db.matches_table<Note>(database);
 }
+
+@table("people")
+record Person {
+    id: Int;
+    name: Text?;
+    born: Date?;
+    seen: Instant?;
+    code: Uuid?;
+}
+
+@test
+fn a_column_can_be_null() -> Void {
+    let connection = env.get_or("VELA_TEST_POSTGRES", "");
+    assert connection != "", "Set VELA_TEST_POSTGRES to a test database connection string.";
+    let database = db.open(connection);
+    defer db.close(database);
+    db.execute(database, "SET search_path TO pg_temp");
+    db.create_table<Person>(database);
+    assert db.matches_table<Person>(database);
+
+    let ana = Person(1, some<Text>("Ana"), date.parse("1996-02-29"), time.parse("2026-12-23T10:00:00.25Z"), some<Uuid>(uuid.generate()));
+    let unknown = Person(2, none<Text>(), none<Date>(), none<Instant>(), none<Uuid>());
+    db.execute_checked(database, "INSERT INTO people (id, name, born, seen, code) VALUES ($1, $2, $3, $4, $5)", ana);
+    db.execute_checked(database, "INSERT INTO people (id, name, born, seen, code) VALUES ($1, $2, $3, $4, $5)", unknown);
+    assert db.select_where<Person>(database, "people", Key(1))[0] == ana;
+    assert db.select_where<Person>(database, "people", Key(2))[0] == unknown;
+    assert db.query_checked<Person>(database, "SELECT id, name, born, seen, code FROM people WHERE name IS NULL")[0].id == 2;
+
+    db.execute(database, "UPDATE people SET name = 'Eva' WHERE id = 2");
+    db.execute(database, "ALTER TABLE people ALTER COLUMN name SET NOT NULL");
+    assert !db.matches_table<Person>(database);
+}

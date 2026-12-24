@@ -23,7 +23,7 @@ public sealed class GrpcTests
             lines: List<Line>;
             stock: HashMap<Text, Line>;
             seen: List<Status>;
-            note: Text?;
+            @max_length(4) note: Text?;
             parent: Order?;
             place: Place;
             key: Uuid;
@@ -214,7 +214,7 @@ public sealed class GrpcTests
               repeated Line lines = 5;
               map<string, Line> stock = 6;
               repeated Status seen = 7;
-              optional string note = 8;
+              optional string note = 8; // At most 4 characters.
               optional Order parent = 9;
               Place place = 10;
               string key = 11; // UUID.

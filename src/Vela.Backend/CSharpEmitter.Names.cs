@@ -14,7 +14,7 @@ internal sealed partial class CSharpEmitter
     private static readonly HashSet<string> HostTypes = new(StringComparer.Ordinal)
     {
         "Action", "App", "AppContext", "AppResponse", "AppScope", "AppTest", "Array", "Attribute", "BitSet", "Boolean",
-        "Console", "Contract", "Convert", "DateOnly", "Decimal", "Double", "Enum", "Environment", "EqualityComparer",
+        "Console", "Contract", "Convert", "DateOnly", "DBNull", "Decimal", "Double", "Enum", "Environment", "EqualityComparer",
         "Exception", "FormattableString", "Func", "GraphqlEnum", "GraphqlEnumInput", "GraphqlInputObject",
         "GraphqlNoArguments", "GraphqlObject", "GraphqlOutput", "GraphqlProperty", "GraphqlRoot", "GraphqlScalars",
         "GraphqlSubscription", "GraphqlUnion", "GraphqlVariant", "GrpcCall", "GrpcClient", "GrpcCodec",

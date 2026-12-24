@@ -56,7 +56,7 @@ internal sealed partial class CSharpEmitter
                 case "Bool": case "Date": case "Instant": case "Uuid": case "Bytes": case "Secret":
                     return $"{api}.ReadScalar<{name}, {JsonFormat(current, call.Span)}>({value})";
                 case "Option" when current.TypeArguments is [var inner]:
-                    return $"{api}.Optional<{CSharpType(inner)}>({value}, static {arg} => {Reader(inner, arg, depth + 1)})";
+                    return $"{api}.Optional<{CSharpType(inner)}>({value}, static {arg} => {Reader(inner, arg, depth + 1, member)})";
                 case "List" or "Array" when current.TypeArguments is [var item]:
                     return $"new {name}({api}.Sequence<{CSharpType(item)}>({value}, static {arg} => {Reader(item, arg, depth + 1)}))";
                 case "HashMap" when current.TypeArguments is [{ Name: "Text" }, var mapped]:

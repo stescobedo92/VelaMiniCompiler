@@ -73,3 +73,39 @@ fn main() -> Void {
 Ambos adaptadores devuelven los resultados de consultas convencionales como texto JSON.
 
 `db.query_one<T>` comprueba la conversión a un registro en ejecución y devuelve `None` cuando no hay filas. `db.begin`, `db.commit` y `db.rollback` operan sobre la conexión. Consulta las [pruebas de transacciones con ambos motores](/es/overview/support#transactions).
+
+## Columnas que pueden ser nulas {#null}
+
+Un campo opcional de un registro, como `email: Text?`, es una columna que puede ser `NULL`. Funciona en SQLite, PostgreSQL y DuckDB desde Vela 0.9.0.
+
+```vela
+include vela.core.sqlite as db;
+
+@table("person")
+record Person {
+    id: Int;
+    name: Text;
+    email: Text?;
+}
+
+record NewEmail {
+    email: Text?;
+    id: Int;
+}
+
+fn main() -> Void {
+    let conn = db.open(":memory:");
+    defer db.close(conn);
+    db.create_table<Person>(conn);
+    db.execute_checked(conn, "INSERT INTO person (id, name, email) VALUES ($1, $2, $3)", Person(1, "Ana", none<Text>()));
+    let missing = db.query_checked<Person>(conn, "SELECT id, name, email FROM person WHERE email IS NULL");
+    print($"{missing[0].name}: {missing[0].email.value_or("no email")}");
+    db.execute_checked(conn, "UPDATE person SET email = $1 WHERE id = $2", NewEmail(some<Text>("ana@example.com"), 1));
+}
+```
+
+- `create_table<T>` escribe `NOT NULL` en cada campo que no es opcional. `matches_table<T>` y las funciones comprobadas lo comparan con la tabla.
+- Una consulta comprobada no puede leer una columna que puede ser `NULL` en un campo que no es opcional. El compilador informa `VEL3047`.
+- Una comparación con `NULL` nunca es verdadera en SQL. Una consulta comprobada acepta `IS NULL` e `IS NOT NULL`, y el valor de una comparación no puede ser opcional.
+- En una consulta sin comprobar, un `NULL` para un campo que no es opcional lanza `VelaIoException`.
+- `@max_length` y `@required` solo cuentan cuando hay un valor.
