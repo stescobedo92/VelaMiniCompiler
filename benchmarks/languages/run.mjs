@@ -34,7 +34,8 @@ function findCpp() {
 }
 
 function buildCpp() {
-  const args = ["-std=c++20", "-O2", "main.cpp", "-o", target("cpp")];
+  // Without the alignment, `shapes` takes 20 or 51 ms. It depends on the other functions of the program.
+  const args = ["-std=c++20", "-O2", "-falign-functions=64", "main.cpp", "-o", target("cpp")];
   const folder = join(here, "cpp");
   if (!cpp.setup) {
     return run(cpp.command, args, folder);

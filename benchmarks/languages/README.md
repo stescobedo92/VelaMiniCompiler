@@ -58,6 +58,8 @@ If the server is not the slower of the two, the test measures the generator.
 
 - Each program is what a person would write in that language, with its standard library. There is no `unsafe`, no vector
   instructions by hand and no other allocator.
-- The compilers optimize for speed: `clang++ -O2`, `rustc -O`, `go build`, Native AOT for C# and `vela build` for Vela.
+- The compilers optimize for speed: `clang++ -O2 -falign-functions=64`, `rustc -O`, `go build`, Native AOT for C# and `vela build` for Vela.
 - C++, Go and C# do not detect a whole number that is too large, and neither does Rust with `-O`. Vela always does.
+- C++ aligns its functions because the place of a function in the program changes a result: `shapes` took 20 ms or 51 ms
+  with the same code. The same option makes Rust slower, so Rust does not have it. Go, C# and Vela have no such option.
 - A test stays when Vela is behind in it.
