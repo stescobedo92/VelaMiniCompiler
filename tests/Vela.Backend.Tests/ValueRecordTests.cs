@@ -1,3 +1,4 @@
+using System.Globalization;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -43,6 +44,19 @@ public sealed class ValueRecordTests
         }
 
         """;
+
+    [Fact]
+    public void RandomProgramsGiveTheSameResultsAndFailures()
+    {
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+        _ = Parallel.For(1, 7, options, seed =>
+        {
+            var source = RandomRecords.Create(seed);
+            var expected = GeneratedProgram.Run(source, optimize: false);
+            Assert.True(expected == GeneratedProgram.Run(source, optimize: true), $"Seed {seed.ToString(CultureInfo.InvariantCulture)} gives another result.");
+            Assert.InRange(expected.Split('\n').Length, 100, int.MaxValue);
+        });
+    }
 
     [Theory]
     [InlineData("Pair", true)]
