@@ -65,7 +65,7 @@ internal sealed class RandomRecords(int seed)
     {
         _variables.Clear();
         _identifier = 0;
-        _text.Append(CultureInfo.InvariantCulture, $"fn f{number}(k: Int, p: P) -> Text {{\n    var total = 0;\n    let c = C(P(k, 1), Q(k, 0.5, \"c\"));\n");
+        _text.Append(CultureInfo.InvariantCulture, $"fn f{number}(k: Int, p: P) -> Text {{\n    var total = 0;\n    let c = C(P(k, 1), Q(k, 0.5, \"c\"));\n    let counts = HashMap<P, Int>();\n    let sums = HashMap<Int, Long>();\n");
         _variables.Add(new Variable("p", "P", false));
         _variables.Add(new Variable("c", "C", false));
         WriteStatements(1, _random.Next(6, 14));
@@ -120,8 +120,11 @@ internal sealed class RandomRecords(int seed)
             case 11 when Known("T", isMutable: true) is { } place:
                 Line(margin, Pick([$"{place}.p = {Value("P", 1)};", $"{place}.s = {Value("S", 1)};", $"{place}.n += 1;"]));
                 break;
-            case 12:
+            case 12 when _random.Next(2) == 0:
                 Line(margin, $"total = (total + {Number(2)}) % 100003;");
+                break;
+            case 12:
+                WriteMapSum(margin, Known("P")!);
                 break;
             case 13 when Known($"HashMap<{record}, S>") is { } map:
                 Line(margin, $"{map}[{Value(record, 1)}] = {Value("S", 1)};");
@@ -158,6 +161,21 @@ internal sealed class RandomRecords(int seed)
                 Line(margin, $"total = (total * 3 + {Value(record, 2)}.sum()) % 100003;");
                 break;
         }
+    }
+
+    // Keys that the map does not have, sums that overflow and amounts that fail.
+    private void WriteMapSum(string margin, string key)
+    {
+        var amount = Pick(["1", "k", "2147483647", "k * 1000000000", "7 / k", "k - 3"]);
+        Line(margin, Pick([
+            $"counts[{key}] = counts.get_or({key}, {Pick(["0", "5", "2147483647"])}) + {amount};",
+            $"counts[{key}] += {Pick(["1", "k", "2147483647", "7 / k"])};",
+            $"counts[{key}] = counts[{key}] + {amount};",
+            $"counts[{key}] = {amount};",
+            $"sums[k] = sums.get_or(k, 0) + {amount};",
+            $"sums[k] = sums.get_or(k, 9223372036854775807L) + Long({amount});",
+            $"sums[k] += {Pick(["1", "k", "9223372036854775807L"])};"]));
+        Line(margin, $"total = (total * 3 + counts.count + counts.get_or({key}, 11) % 1009 + Int(sums.get_or(k, 5L) % 1009L)) % 100003;");
     }
 
     private void WriteFunctionValue(string margin, int level, string record)
