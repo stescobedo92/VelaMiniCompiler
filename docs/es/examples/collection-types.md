@@ -5,7 +5,7 @@ description: "Compara el orden, las claves repetidas, la expulsión de entradas,
 
 # Elegir colecciones según su comportamiento
 
-Ejecuta estos programas desde el [directorio del código de 0.11.0](./#setup). Las dos primeras pruebas muestran cómo cambia el orden de lectura con cada estructura.
+Ejecuta estos programas desde el [directorio del código de 0.12.0](./#setup). Las dos primeras pruebas muestran cómo cambia el orden de lectura con cada estructura.
 
 ## Índice, cola o pila {#basic}
 

@@ -5,6 +5,16 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.12.0 {#v0-12-0}
+
+**Faster loops over objects, graphs and functions.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-11), visiting a graph takes 39% less time, a simulation of objects takes 32% less and calling a function that a program receives takes 21% less.
+
+- A loop that changes the `Double` fields of the objects of a list checks the results of 64 iterations at once. A failure has the same message, the same line and the same values in the objects as before.
+- A loop that takes the number of a list from another list, as the visit of a graph does, asks the memory for the next lists before it needs them.
+- A sum in a loop has no check when its largest possible result fits in the type of the variable.
+
+**Fixed:** `vela build` rejected a valid program that assigned a field to itself, such as `p.x = p.x`, with the error `CS1717`.
+
 ## 0.11.0 {#v0-11-0}
 
 **Faster lists of records and texts.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-10), sorting 500,000 records takes 46% less time and reading a text of 200,000 lines takes 53% less.

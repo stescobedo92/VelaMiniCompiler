@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.0 — 2026-12-24
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-12-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-12-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
+
+### Performance
+
+- A loop that changes the `Double` fields of the objects of a list checks the results of 64 iterations at once. If one of them is infinite or undefined, or an index is wrong, the objects get their values back and the iterations are repeated one by one, so the failure is the same. The `nbody` test takes 32% less time.
+- A loop that takes the number of a list from another list asks the memory for the next lists before it needs them. The `graph` test takes 39% less time.
+- A sum in a loop has no check when its largest possible result fits in the type of the variable. The `closures` test takes 21% less time.
+
+### Fixed
+
+- `vela build` rejected a valid program that assigned a field to itself, such as `p.x = p.x`, with the error `CS1717`.
+
 ## 0.11.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-11-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-11-0) · [Compute four numbers at a time](https://stescobedo92.github.io/VelaMiniCompiler/guides/simd.html) · [Performance compared with C++, Rust, Go and C#](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)

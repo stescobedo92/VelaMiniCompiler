@@ -261,8 +261,14 @@ public sealed partial class VelaVector<T> : ICollection<T>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Grow()
     {
-        var capacity = _array.Length == 0 ? 4 : (int)Math.Min(_array.Length * 2L, Array.MaxLength);
-        Array.Resize(ref _array, Math.Max(capacity, checked(_count + 1)));
+        if (_array.Length == 0)
+        {
+            // Four references and eight Ints take the same memory. Most small lists then never leave an array behind.
+            _array = new T[Unsafe.SizeOf<T>() <= sizeof(int) ? 8 : 4];
+            return;
+        }
+
+        Array.Resize(ref _array, Math.Max((int)Math.Min(_array.Length * 2L, Array.MaxLength), checked(_count + 1)));
     }
 
     /// <summary>Enumerates the elements in index order without allocating an enumerator object.</summary>

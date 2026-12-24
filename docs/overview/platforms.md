@@ -5,7 +5,7 @@ description: "Build a shared Vela application, boot a Multiboot guest and test a
 
 # Application and firmware targets
 
-Install [Vela 0.11.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.11.0) and replace `Invoke-VelaLocal` with `vela` in the examples. To reproduce the checks from [the tagged source](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.11.0), run this block at the repository root with PowerShell 7 and the .NET 10 SDK.
+Install [Vela 0.12.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.12.0) and replace `Invoke-VelaLocal` with `vela` in the examples. To reproduce the checks from [the tagged source](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.12.0), run this block at the repository root with PowerShell 7 and the .NET 10 SDK.
 
 ~~~powershell
 dotnet build Vela.slnx -c Release

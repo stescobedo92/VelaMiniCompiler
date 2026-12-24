@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.bytes"
-version = "0.11.0"
+version = "0.12.0"
 kind = "source-library"
 summary = "Binary data: text, hexadecimal, Base64 and slices."
 authors = "Vela"

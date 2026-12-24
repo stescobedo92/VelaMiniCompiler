@@ -89,7 +89,7 @@ vela portable $control --target wasi --output artifacts/wasi
 node eng/tests/portable-control.mjs artifacts/wasm/portable-control.wasm artifacts/wasi/portable-control.wasm
 ~~~
 
-La [prueba de Node](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.11.0/eng/tests/portable-control.mjs) llama a las exportaciones del módulo, inspecciona la memoria y ejecuta el comando WASI. También comprueba punteros de salida inválidos y límites aritméticos. Para una aplicación visible con controles, compila [el inventario con `--target web`](../overview/platforms#web).
+La [prueba de Node](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/eng/tests/portable-control.mjs) llama a las exportaciones del módulo, inspecciona la memoria y ejecuta el comando WASI. También comprueba punteros de salida inválidos y límites aritméticos. Para una aplicación visible con controles, compila [el inventario con `--target web`](../overview/platforms#web).
 
 ## Usar NuGet y el runtime administrado del navegador {#managed}
 
