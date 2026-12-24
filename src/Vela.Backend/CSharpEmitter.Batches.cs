@@ -378,7 +378,7 @@ internal sealed partial class CSharpEmitter
 
             var place = batch.Name("k");
             batch.AddWork($"{list.Code}.Items.Length", null);
-            _writer.WriteLine($"{batch.Work} += {list.Items}.Length;");
+            WriteBatchWork($"{list.Items}.Length", batch);
             _writer.WriteLine($"for (int {place} = 0; {place} < {list.Items}.Length; {place}++)");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -413,7 +413,7 @@ internal sealed partial class CSharpEmitter
         batch.AddWork($"((long){to} - {from})", Int128.Max(0, (Int128)RangeOf(end).Max - RangeOf(start).Min));
         _writer.WriteLine($"int {first} = {from};");
         _writer.WriteLine($"int {last} = {to};");
-        _writer.WriteLine($"{batch.Work} += (long){last} - {first};");
+        WriteBatchWork($"(long){last} - {first}", batch);
         _writer.WriteLine($"for (int {variable} = {first}; {variable} < {last}; {variable}++)");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -427,6 +427,19 @@ internal sealed partial class CSharpEmitter
         _writer.Unindent();
         _writer.WriteLine("}");
         return true;
+    }
+
+    private void WriteBatchWork(string steps, BatchLoop batch)
+    {
+        batch.CanFail = true;
+        _writer.WriteLine($"{batch.Work} += {steps};");
+        _writer.WriteLine($"if ({batch.Work} > VelaBatch.LargestWork)");
+        _writer.WriteLine("{");
+        _writer.Indent();
+        _writer.WriteLine($"goto {batch.Failed};");
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        _writer.WriteLine();
     }
 
     private bool TryWriteBatchVariable(LetStatementSyntax let, Scope scope, BatchLoop batch)

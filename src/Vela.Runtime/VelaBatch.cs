@@ -17,6 +17,12 @@ public static class VelaBatch
     /// <summary>How many steps of its inner loops a batch does before it ends, so that a failure is reported soon.</summary>
     public const long MaximumWork = 1 << 20;
 
+    /// <summary>
+    /// The steps that one iteration can have, as when each one of the most objects that a loop can save uses all of them. With
+    /// more, a failure in the first steps would take seconds to arrive, so the loop checks each result.
+    /// </summary>
+    public const long LargestWork = (long)MaximumObjects * MaximumObjects;
+
     private const int Iterations = 64;
 
     // With fewer iterations, getting the memory costs more than the checks.

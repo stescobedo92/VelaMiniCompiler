@@ -86,24 +86,26 @@ public sealed class ListsAheadTests
     [InlineData("-7")]
     [InlineData("-13")]
     [InlineData("2147483647")]
+    [InlineData("2147483636")]
     [InlineData("-2147483648")]
     public void AWrongPositionFailsInItsPlace(string start)
     {
         var body = $$"""
             for i in 0..60 { queue.append(i % 9); }
-            while head < 5 + n {
+            while head != 5 + n {
                 let node = queue[head];
                 head += 1;
                 print(edges[node].count);
             }
             """;
-        _ = GeneratedProgram.RunBothWays(Visit("List<List<Int>>", body, $"var head = {start};") + """
+        var source = Visit("List<List<Int>>", body, $"var head = {start};") + """
             fn main() -> Void {
                 let edges = List<List<Int>>();
                 for i in 0..5 { edges.append(List<Int>()); edges[i].append(i); }
-                attempt(fn() -> Void { visit(edges, 2147483640); });
                 attempt(fn() -> Void { visit(edges, 9); });
             }
-            """);
+            """;
+        Assert.Contains("VelaAhead.Lists(edges, queue, ", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        Assert.StartsWith($"Index {start} is outside", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 }

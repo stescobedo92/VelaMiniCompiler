@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -164,6 +165,21 @@ public sealed class BatchTests
             """;
         Assert.Contains("VelaBatch.Store(ref ", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
         _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AFailureDoesNotWaitForAVeryLongLoop()
+    {
+        const string Source = Bodies + """
+            fn run(b: List<Body>, steps: Int, n: Int) -> Void { for s in 0..steps { let p = b[1]; p.y += 1.0; for i in 0..n { p.x *= 1.0e200; } } }
+            fn main() -> Void { let b = bodies(3); attempt(b, fn() -> Void { run(b, 100, 2000000000); }); }
+            """;
+        Assert.Contains("VelaBatch.LargestWork", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        var run = GeneratedProgram.Prepare(Source, optimize: true);
+        var started = Stopwatch.GetTimestamp();
+        var output = run();
+        Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(1.5), "The failure arrived after the whole loop.");
+        Assert.Equal(GeneratedProgram.Run(Source, optimize: false), output);
     }
 
     [Fact]
