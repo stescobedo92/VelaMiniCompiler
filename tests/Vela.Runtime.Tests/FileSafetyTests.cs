@@ -208,20 +208,23 @@ public sealed class FileSafetyTests : IDisposable
     }
 
     [Fact]
-    public async Task AWriteWaitsForAReaderThatHasTheFileOpen()
+    public void AWriteWaitsForAReaderThatHasTheFileOpen()
     {
         var path = Path.Combine(_folder, "state.txt");
         File.WriteAllText(path, "old");
         var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var release = Task.Run(async () =>
+
+        // A thread of its own. In a busy computer, a task can start after the second that a write waits.
+        var release = new Thread(() =>
         {
-            await Task.Delay(400);
-            await reader.DisposeAsync();
+            Thread.Sleep(200);
+            reader.Dispose();
         });
+        release.Start();
 
         VelaIo.WriteTextAtomic(path, "new", Line);
 
-        await release;
+        release.Join();
         Assert.Equal("new", File.ReadAllText(path));
     }
 

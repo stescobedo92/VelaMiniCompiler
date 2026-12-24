@@ -80,6 +80,12 @@ public static class VelaFailure
         if (error is ArgumentException { ParamName: { Length: > 0 } name })
         {
             text = text.Split('\n', 2)[0].Replace($" (Parameter '{name}')", "", StringComparison.Ordinal).TrimEnd();
+            if (name == "path" && text == "The value cannot be an empty string.")
+            {
+                // Some functions of .NET say this and others say the next text, and that depends on the system.
+                return "The path is empty.";
+            }
+
             return text.Contains(name, StringComparison.OrdinalIgnoreCase) ? text : $"{name}: {text}";
         }
 

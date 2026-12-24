@@ -103,6 +103,7 @@ public sealed class CoreSecurityTests
             attempt(fn() -> Void { time.format(time.now(), "", "UTC"); });
             attempt(fn() -> Void { encoding.url_decode("%zz"); });
             attempt(fn() -> Void { io.write_text_atomic("", "a"); });
+            attempt(fn() -> Void { io.write_text("", "a"); });
         }
         """,
         "A key is the Base64 text of 32 bytes, such as the one that crypto.key_to_base64 gives. (program.vela:13:28)",
@@ -115,7 +116,8 @@ public sealed class CoreSecurityTests
         "Arithmetic overflow during 'instant outside the years 1 to 9999'. (program.vela:20:28)",
         "'' is not a pattern of a date, such as 'yyyy-MM-dd HH:mm'. (program.vela:21:28)",
         "A percent sign needs two hexadecimal digits after it. (program.vela:22:28)",
-        "The path is empty. (program.vela:23:28)");
+        "The path is empty. (program.vela:23:28)",
+        "The path is empty. (program.vela:24:28)");
 
     [Fact]
     public void InstantsAndDatesCompareSortAndAreKeys() => AssertLines("""
