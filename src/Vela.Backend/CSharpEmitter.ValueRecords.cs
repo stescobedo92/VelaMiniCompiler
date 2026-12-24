@@ -89,6 +89,7 @@ internal sealed partial class CSharpEmitter
             "Int" or "UInt" or "Float" or "Date" => new RecordLayout(1, 4, 0),
             "Long" or "Double" or "Instant" => new RecordLayout(1, 8, 0),
             "Decimal" or "Uuid" => new RecordLayout(1, 16, 0),
+            "Double4" or "Mask4" => new RecordLayout(1, 32, 0),
             "Text" or "List" or "Array" or "HashMap" or "HashSet" => RecordLayout.Reference,
             _ => null
         };

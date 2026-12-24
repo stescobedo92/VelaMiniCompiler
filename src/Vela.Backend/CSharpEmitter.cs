@@ -1319,6 +1319,12 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(operand.Type, $"VelaNumeric.Negate({operand.Code}, {SourceLocationCode(unary)})");
         }
 
+        if ((unary.OperatorToken.Kind == TokenKind.Minus && operand.Type.IsSameAs(VelaType.Double4))
+            || (unary.OperatorToken.Kind == TokenKind.Bang && operand.Type.IsSameAs(VelaType.Mask4)))
+        {
+            return new ExpressionResult(operand.Type, $"({unary.OperatorToken.Text}{operand.Code})");
+        }
+
         if (unary.OperatorToken.Kind == TokenKind.Bang)
         {
             RequireBoolOperand(operand, unary.Operand, "!");
@@ -1440,6 +1446,11 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Bool, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
         }
 
+        if (EmitFourNumbers(binary, left, right) is { } four)
+        {
+            return four;
+        }
+
         if (operation is TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual)
         {
             if (left.Type.IsSameAs(right.Type) && left.Type.Name is "Instant" or "Date")
@@ -1529,6 +1540,11 @@ internal sealed partial class CSharpEmitter
         {
             // Bool &, | and ^ evaluate both operands, unlike the short-circuiting && and ||.
             return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+        }
+
+        if (left.Type.IsSameAs(VelaType.Mask4) && right.Type.IsSameAs(VelaType.Mask4) && operation != TokenKind.Caret)
+        {
+            return new ExpressionResult(VelaType.Mask4, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
         }
 
         if (!IsIntegralType(left.Type) || !IsIntegralType(right.Type))
@@ -2515,7 +2531,7 @@ internal sealed partial class CSharpEmitter
             ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant"
                 || (_enums.TryGetValue(type.Name, out var comparableEnum) && !comparableEnum.IsAlgebraic)
                 || inner?.Kind is ConstraintKind.Comparable or ConstraintKind.Numeric,
-            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" or "Tuple"
+            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" or "Tuple" or "Double4" or "Mask4"
                 || _records.ContainsKey(type.Name)
                 || _enums.ContainsKey(type.Name)
                 || (_objects.TryGetValue(type.Name, out var equatableObject) && equatableObject.Syntax.Kind == ObjectDeclarationKind.Struct)
@@ -3205,6 +3221,8 @@ internal sealed partial class CSharpEmitter
         "ServiceProvider" => "VelaServiceProvider",
         "ServiceScope" => "VelaServiceScope",
         "TextBuilder" => "global::System.Text.StringBuilder",
+        "Double4" => "VelaDouble4",
+        "Mask4" => "VelaMask4",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Tuple" => $"({string.Join(", ", type.TypeArguments.Select(CSharpType))})",
         "Unit" => "void",

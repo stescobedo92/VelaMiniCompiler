@@ -53,9 +53,10 @@ internal sealed partial class CSharpEmitter
         var arguments = EmitCoreArguments(call, scope);
         return module switch
         {
-            "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership" or "vela.core.simd"
+            "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership"
                 or "vela.core.regex" or "vela.core.xml" or "vela.core.yaml"
                 => EmitDataCall(call, member.Member, arguments, module),
+            "vela.core.simd" => EmitSimdCall(call, member.Member, arguments),
             "vela.core.duckdb" => WithSourceLocation(EmitDataCall(call, member.Member, arguments, module), call),
             "vela.core.json" => EmitJsonCall(call, member.Member, arguments),
             "vela.core.crypto" => EmitCryptoCall(call, member.Member, arguments),
