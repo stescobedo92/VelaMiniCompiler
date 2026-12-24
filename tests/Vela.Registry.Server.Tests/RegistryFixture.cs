@@ -22,6 +22,11 @@ internal sealed class RegistryFixture : IAsyncDisposable
 {
     public const string Password = "correct-horse-battery";
 
+    private const int FirstPort = 20_000;
+    private const int PortCount = 10_000;
+
+    private static int _nextPort = Random.Shared.Next(PortCount);
+
     private readonly Dictionary<string, string?> _settings;
     private WebApplication _app;
 
@@ -32,7 +37,7 @@ internal sealed class RegistryFixture : IAsyncDisposable
         _settings = settings;
         Clock = clock;
         _app = null!;
-        Client = new HttpClient { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
+        Client = new HttpClient(CreateHandler()) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(30) };
     }
 
     public string Root { get; }
@@ -56,10 +61,7 @@ internal sealed class RegistryFixture : IAsyncDisposable
     public static async Task<RegistryFixture> CreateAsync(params (string Key, string? Value)[] settings)
     {
         var root = Directory.CreateTempSubdirectory("vela-registry-").FullName;
-        using var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        var address = new Uri($"http://127.0.0.1:{((IPEndPoint)probe.LocalEndpoint).Port}/");
-        probe.Stop();
+        var address = new Uri($"http://127.0.0.1:{FindPort()}/");
         var clock = new TestClock();
         RegistryTrustCommands.Initialize(Path.Combine(root, "trust"), clock, TextWriter.Null);
         var values = new Dictionary<string, string?>
@@ -81,6 +83,33 @@ internal sealed class RegistryFixture : IAsyncDisposable
         var fixture = new RegistryFixture(root, address, values, clock);
         await fixture.StartAsync();
         return fixture;
+    }
+
+    /// <summary>Creates a handler that opens a connection for each request, because a test can restart the server between two of them.</summary>
+    internal static SocketsHttpHandler CreateHandler() => new() { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.Zero };
+
+    /// <summary>
+    /// Finds a free port for a server that must know its address before it starts. The port is below the ones that the
+    /// system gives to outgoing connections. Another test could take one of those before the server starts, or while it restarts.
+    /// </summary>
+    private static int FindPort()
+    {
+        for (var attempt = 0; attempt < PortCount; attempt++)
+        {
+            var port = FirstPort + (int)((uint)Interlocked.Increment(ref _nextPort) % PortCount);
+            using var probe = new TcpListener(IPAddress.Loopback, port);
+            try
+            {
+                probe.Start();
+                return port;
+            }
+            catch (SocketException)
+            {
+                // Another program uses this port, or Windows reserves it.
+            }
+        }
+
+        throw new InvalidOperationException($"No port from {FirstPort} to {FirstPort + PortCount - 1} is free.");
     }
 
     public async Task StartAsync()
@@ -241,7 +270,7 @@ internal sealed class TestClock : TimeProvider
 
 internal sealed class Browser : IDisposable
 {
-    private readonly HttpClientHandler _handler = new() { AllowAutoRedirect = false };
+    private readonly SocketsHttpHandler _handler = RegistryFixture.CreateHandler();
     private readonly HttpClient _client;
 
     public Browser(Uri address)
