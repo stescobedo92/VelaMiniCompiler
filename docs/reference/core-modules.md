@@ -12,6 +12,7 @@ Choose an import and follow its link to a complete program. The [package gallery
 | `vela.core`, `vela.core.console` | [Read output and exit codes](../examples/language-lab#control), and [read what a person writes](#console) |
 | `vela.core.text`, `vela.core.math`, `vela.core.encoding`, `vela.core.env`, `vela.core.random` | [Transform text, read environment settings and measure time](../examples/files-and-processes#message) |
 | `vela.core.crypto`, `vela.core.secret` | [Store passwords, encrypt values and hide secrets](../guides/secrets-and-encryption) |
+| `vela.core.json` | [Write and read records as JSON](../guides/json) |
 | `vela.core.time`, `vela.core.date` | [Work with moments, time zones and dates](../guides/date-and-time) |
 | `vela.core.io`, `vela.core.system` | [Write a report and capture a child process](../examples/files-and-processes#process) |
 | `vela.core.json`, `vela.core.yaml` | [Deserialize nested records and collections](../examples/data-formats) |

@@ -55,7 +55,7 @@ Escribe el manejador específico antes del general. El compilador rechaza el ord
 | `VelaOverflowException`, `VelaArithmeticException`, `VelaInvalidCastException` | La aritmética comprobada y las conversiones, también con fechas e instantes |
 | `VelaCleanupException` | Varios fallos, cuando un `defer` falla mientras otro fallo está en camino |
 
-Algunas funciones devuelven el fallo como un valor y no lo lanzan. Una llamada de un cliente gRPC tipado devuelve `Result<T, GrpcError>`. `json.deserialize`, `yaml.deserialize`, `time.parse`, `crypto.decrypt`, `io.child` y las funciones `try_` devuelven un `Option`.
+Algunas funciones devuelven el fallo como un valor y no lo lanzan. Una llamada de un cliente gRPC tipado devuelve `Result<T, GrpcError>`, y [`json.read`](./json) devuelve `Result<T, Text>` con el motivo. `json.deserialize`, `yaml.deserialize`, `time.parse`, `crypto.decrypt`, `io.child` y las funciones `try_` devuelven un `Option`.
 
 El constructor de un servicio también puede fallar. En ese caso `di.get_required` lanza el fallo del constructor, de modo que un manejador de `VelaDatabaseException` sigue funcionando.
 

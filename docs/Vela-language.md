@@ -508,7 +508,7 @@ them. Their aliases default to the final module name.
 
 | Import | Representative operations |
 | --- | --- |
-| `vela.core.json` | `is_valid`, `compact`, `pretty`, `quote`, `try_get_text/int/bool` |
+| `vela.core.json` | `serialize`, `read`, `read_partial`, `deserialize`, `is_valid`, `compact`, `pretty`, `quote`, `try_get_text/int/bool` |
 | `vela.core.crypto` | passwords, encryption, digests, signatures, random values |
 | `vela.core.secret` | values that never appear in the output, in logs or in JSON |
 | `vela.core.tcp` | bounded synchronous connect, send, receive, close |

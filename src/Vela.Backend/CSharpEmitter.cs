@@ -309,7 +309,7 @@ internal sealed partial class CSharpEmitter
         }
 
         _writer.WriteLine("#line default");
-        EmitJsonContext();
+        EmitJsonFormats();
         EmitManagedCalls();
         EmitGraphqlTypes();
         EmitGrpcTypes();

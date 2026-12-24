@@ -1,12 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Vela.Runtime;
 
 /// <summary>A text that never shows its value by itself: a log, an interpolation, a debugger and JSON receive <c>***</c>.</summary>
-[JsonConverter(typeof(VelaSecretConverter))]
 public sealed class VelaSecret : IEquatable<VelaSecret>
 {
     internal const string Mask = "***";
@@ -105,19 +102,4 @@ public sealed class VelaSecret : IEquatable<VelaSecret>
 
     /// <inheritdoc />
     public override string ToString() => Mask;
-}
-
-/// <summary>Reads a secret from JSON, such as the password of a request, and writes only asterisks.</summary>
-public sealed class VelaSecretConverter : JsonConverter<VelaSecret>
-{
-    /// <inheritdoc />
-    public override VelaSecret Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.String ? new VelaSecret(reader.GetString()!) : throw new JsonException();
-
-    /// <inheritdoc />
-    public override void Write(Utf8JsonWriter writer, VelaSecret value, JsonSerializerOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        writer.WriteStringValue(VelaSecret.Mask);
-    }
 }

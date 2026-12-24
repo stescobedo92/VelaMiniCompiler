@@ -43,6 +43,7 @@ const sections: Section[] = [
     ['/guides/failures', 'Handle failures', 'Controlar los fallos'],
     ['/guides/data', 'Databases', 'Bases de datos'],
     ['/guides/secrets-and-encryption', 'Secrets and encryption', 'Secretos y cifrado'],
+    ['/guides/json', 'JSON', 'JSON'],
     ['/guides/date-and-time', 'Date and time', 'Fecha y hora'],
     ['/guides/rest', 'REST APIs and HTTP client', 'API REST y cliente HTTP'],
     ['/guides/protect-api', 'Protect an API', 'Proteger una API'],

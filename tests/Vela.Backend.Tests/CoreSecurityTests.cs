@@ -223,7 +223,7 @@ public sealed class CoreSecurityTests
 
     [Theory]
     [InlineData("let keys = HashMap<Secret, Int>();", "Type 'Secret' cannot be used as a hash key.")]
-    [InlineData("print(json.serialize(Keys(crypto.create_key())));", "Unsupported or recursive JSON type CryptoKey.")]
+    [InlineData("print(json.serialize(Keys(crypto.create_key())));", "JSON cannot have a value of type CryptoKey.")]
     [InlineData("print(time.now() < date.today(\"UTC\"));", "Operator '<' requires numeric operands.")]
     [InlineData("print(secret.of(\"a\") < secret.of(\"b\"));", "Operator '<' requires numeric operands.")]
     [InlineData("let text: Text = secret.of(\"a\");", "Secret")]

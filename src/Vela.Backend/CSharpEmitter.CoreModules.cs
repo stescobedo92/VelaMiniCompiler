@@ -36,6 +36,7 @@ internal sealed partial class CSharpEmitter
 
         if (call.TypeArguments.Count != 0 &&
             !(module is "vela.core.json" or "vela.core.yaml" && member.Member.Text == "deserialize") &&
+            !(module == "vela.core.json" && member.Member.Text is "read" or "read_partial") &&
             !(module == "vela.core.yaml" && member.Member.Text == "deserialize_all") &&
             !(module == "vela.core.http" && member.Member.Text is "contract" or "describe_query") &&
             module is not ("vela.core.graphql" or "vela.core.grpc") &&
@@ -115,7 +116,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitJsonCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
-        "serialize" or "deserialize" => EmitRecordJson(call, operation, arguments),
+        "serialize" or "deserialize" or "read" or "read_partial" => EmitRecordJson(call, operation, arguments),
         "is_valid" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text], values => $"VelaJson.IsValid({values[0]})"),
         "quote" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Quote({values[0]}, {SourceLocationCode(call)})"),
         "compact" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text], values => $"VelaJson.Compact({values[0]}, {SourceLocationCode(call)})"),

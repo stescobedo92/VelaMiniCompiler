@@ -261,11 +261,11 @@ public sealed partial class SecurityTests : IDisposable
     public void ASecretHidesItsValue()
     {
         var secret = new VelaSecret("hunter2");
-        var json = VelaJson.Serialize(new Login("ana", secret), LoginContext.Default, Line);
+        var json = VelaJson.Serialize<VelaSecret, VelaJsonSecret>(secret, Line);
 
         Assert.Equal("*** ***", $"{secret} {Option.Some(secret).Value}");
         Assert.DoesNotContain("hunter2", new Login("ana", secret).ToString(), StringComparison.Ordinal);
-        Assert.Equal("""{"user":"ana","password":"***"}""", json);
+        Assert.Equal("\"***\"", json);
         Assert.Empty(typeof(VelaSecret).GetProperties());
         Assert.Equal(secret.GetHashCode(), new VelaSecret("other").GetHashCode());
         Assert.Equal("hunter2", secret.Reveal());
@@ -278,11 +278,9 @@ public sealed partial class SecurityTests : IDisposable
     [Fact]
     public void ARequestCanContainASecret()
     {
-        static bool IsValid(Login login) => login.password is not null;
-
-        Assert.Equal("hunter2", VelaJson.Deserialize<Login>("""{"user":"ana","password":"hunter2"}""", LoginContext.Default, IsValid).Value.password.Reveal());
-        Assert.True(VelaJson.Deserialize<Login>("""{"user":"ana","password":7}""", LoginContext.Default, IsValid).IsNone);
-        Assert.True(VelaJson.Deserialize<Login>("""{"user":"ana","password":null}""", LoginContext.Default, IsValid).IsNone);
+        Assert.Equal("hunter2", VelaJson.Deserialize<VelaSecret, VelaJsonSecret>("\"hunter2\"").Value.Reveal());
+        Assert.True(VelaJson.Deserialize<VelaSecret, VelaJsonSecret>("7").IsNone);
+        Assert.True(VelaJson.Deserialize<VelaSecret, VelaJsonSecret>("null").IsNone);
     }
 
     [Fact]
@@ -341,8 +339,4 @@ public sealed partial class SecurityTests : IDisposable
     }
 
     internal sealed record Login(string user, VelaSecret password);
-
-    [JsonSourceGenerationOptions(UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
-    [JsonSerializable(typeof(Login))]
-    internal sealed partial class LoginContext : JsonSerializerContext;
 }

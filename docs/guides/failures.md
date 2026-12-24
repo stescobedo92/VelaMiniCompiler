@@ -55,7 +55,7 @@ Write the specific handler before the general one. The compiler rejects the oppo
 | `VelaOverflowException`, `VelaArithmeticException`, `VelaInvalidCastException` | Checked arithmetic and conversions, also with dates and instants |
 | `VelaCleanupException` | Several failures, when a `defer` fails while another failure is on its way |
 
-Some functions return the failure as a value, and do not raise it. A call of a typed gRPC client returns `Result<T, GrpcError>`. `json.deserialize`, `yaml.deserialize`, `time.parse`, `crypto.decrypt`, `io.child` and the `try_` functions return an `Option`.
+Some functions return the failure as a value, and do not raise it. A call of a typed gRPC client returns `Result<T, GrpcError>`, and [`json.read`](./json) returns `Result<T, Text>` with the reason. `json.deserialize`, `yaml.deserialize`, `time.parse`, `crypto.decrypt`, `io.child` and the `try_` functions return an `Option`.
 
 The constructor of a service can fail too. `di.get_required` then raises the failure of the constructor, so a handler for `VelaDatabaseException` still works.
 

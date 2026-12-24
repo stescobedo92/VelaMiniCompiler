@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using Vela.Runtime;
 
 namespace Vela.Runtime.Tests;
@@ -249,23 +248,17 @@ public sealed partial class CalendarTests
     public void JsonHasInstantsAsText()
     {
         var instant = VelaInstant.Parse("2026-12-23T04:00:00.25-06:00").Value;
-        var json = VelaJson.Serialize(new Visit(instant), VisitContext.Default, Line);
+        var json = VelaJson.Serialize<VelaInstant, VelaJsonInstant>(instant, Line);
 
-        Assert.Equal("""{"at":"2026-12-23T10:00:00.250Z"}""", json);
-        Assert.Equal(instant, Read(json).Value.at);
-        Assert.Equal(instant, Read("""{"at":"2026-12-23T04:00:00.25-06:00"}""").Value.at);
-        Assert.Equal(instant, Read("""{"at":"\u0032026-12-23T10:00:00.25Z"}""").Value.at);
+        Assert.Equal("\"2026-12-23T10:00:00.250Z\"", json);
+        Assert.Equal(instant, Read(json).Value);
+        Assert.Equal(instant, Read("\"2026-12-23T04:00:00.25-06:00\"").Value);
+        Assert.Equal(instant, Read("""  "\u0032026-12-23T10:00:00.25Z" """).Value);
         foreach (var wrong in (string[])["\"2026-12-23T10:00:00\"", "\"\"", "null", "7", "\"" + new string('2', 100) + "\"", "\"\\ud800\""])
         {
-            Assert.True(Read($$"""{"at":{{wrong}}}""").IsNone, wrong);
+            Assert.True(Read(wrong).IsNone, wrong);
         }
 
-        static Option<Visit> Read(string json) => VelaJson.Deserialize<Visit>(json, VisitContext.Default, static _ => true);
+        static Option<VelaInstant> Read(string json) => VelaJson.Deserialize<VelaInstant, VelaJsonInstant>(json);
     }
-
-    internal sealed record Visit(VelaInstant at);
-
-    [JsonSourceGenerationOptions(RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true)]
-    [JsonSerializable(typeof(Visit))]
-    internal sealed partial class VisitContext : JsonSerializerContext;
 }

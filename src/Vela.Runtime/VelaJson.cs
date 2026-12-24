@@ -1,8 +1,8 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
 namespace Vela.Runtime;
@@ -14,18 +14,37 @@ public static class VelaJson
     // text is safe inside a page.
     private static readonly JavaScriptEncoder Letters = JavaScriptEncoder.Create(UnicodeRanges.All);
 
-    /// <summary>Serializes a record using compiler-generated metadata, including when trimmed.</summary>
-    /// <param name="value">The record or list.</param>
-    /// <param name="context">The metadata that the compiler generated for the type.</param>
+    // Like .NET, so that a text that this module writes can also be read.
+    private const int MaximumDepth = 64;
+
+    // Every character of a date or an instant can be written with six bytes. A longer text is neither of them.
+    internal const int ShortTextLength = 64;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>Prepares the names of the fields of a record, or of the cases of an enum.</summary>
+    public static JsonEncodedText[] Names(params ReadOnlySpan<string> names)
+    {
+        var encoded = new JsonEncodedText[names.Length];
+        for (var index = 0; index < names.Length; index++)
+        {
+            encoded[index] = JsonEncodedText.Encode(names[index], Letters);
+        }
+
+        return encoded;
+    }
+
+    /// <summary>Writes a value with the code that the compiler wrote for its type.</summary>
+    /// <param name="value">The value.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <exception cref="VelaFormatException">The value has something that JSON cannot contain, such as an infinite number.</exception>
-    public static string Serialize<T>(T value, JsonSerializerContext context, string? sourceLocation = null)
+    public static string Serialize<T, TFormat>(T value, string? sourceLocation = null)
+        where TFormat : struct, IVelaJson<T>
     {
-        // The generated code is used only with the default options. The encoder is therefore given to the writer.
         var text = JsonText.Take();
         try
         {
-            JsonSerializer.Serialize(text.Writer, value, typeof(T), context);
+            TFormat.Write(text.Writer, value);
             return text.Finish();
         }
         catch (Exception error) when (IsWrongInput(error))
@@ -34,42 +53,106 @@ public static class VelaJson
         }
     }
 
-    /// <summary>Copies the options of a generated context so that the letters of a field name stay as they are too.</summary>
-    /// <param name="options">The options of the generated context.</param>
-    public static JsonSerializerOptions KeepLetters(JsonSerializerOptions options) => new(options) { Encoder = Letters };
-
-    /// <summary>Reads zero or one row. A shape mismatch is an error, distinct from an empty result.</summary>
-    public static Option<T> SingleRow<T>(string rows, JsonSerializerContext context, Func<T, bool> validate)
-        where T : class
+    /// <summary>Returns None for malformed, missing, repeated, unknown or incorrectly typed fields.</summary>
+    public static Option<T> Deserialize<T, TFormat>(string json)
+        where TFormat : struct, IVelaJson<T>
     {
-        using var document = JsonDocument.Parse(rows);
-        var array = document.RootElement;
-        if (array.GetArrayLength() == 0)
-        {
-            return Option.None<T>();
-        }
-
-        if (array.GetArrayLength() != 1 || JsonSerializer.Deserialize(array[0], typeof(T), context) is not T row || !validate(row))
-        {
-            throw new VelaIoException("Expected exactly one row matching the requested record.");
-        }
-
-        return Option.Some(row);
+        var input = new VelaJsonInput(ignoresUnknownFields: false);
+        return TryRead<T, TFormat>(json, ref input, out var value) ? new Option<T>(value) : default;
     }
 
-    /// <summary>Returns None for malformed, missing, duplicate or incorrectly typed fields.</summary>
-    public static Option<T> Deserialize<T>(string json, JsonSerializerContext context, Func<T, bool> validate)
-        where T : class
+    /// <summary>Returns the value, or the first problem with its place, such as <c>items[2].price: expected a Decimal</c>.</summary>
+    /// <param name="json">The text.</param>
+    /// <param name="isPartial">Whether the fields that a record does not have are ignored.</param>
+    public static Result<T, string> Read<T, TFormat>(string json, bool isPartial)
+        where TFormat : struct, IVelaJson<T>
     {
-        ArgumentNullException.ThrowIfNull(validate);
+        var input = new VelaJsonInput(isPartial);
+        return TryRead<T, TFormat>(json, ref input, out var value) ? Result.Ok<T, string>(value) : Result.Fail<T, string>(input.Problem);
+    }
+
+    /// <summary>Reads a value that is alone in some JSON.</summary>
+    public static bool TryRead<T, TFormat>(ReadOnlySpan<byte> json, out T value)
+        where TFormat : struct, IVelaJson<T>
+    {
+        var input = new VelaJsonInput(ignoresUnknownFields: false);
+        return TryRead<T, TFormat>(json, ref input, out value);
+    }
+
+    /// <summary>Reads the name of one of the cases of an enum.</summary>
+    public static bool ReadName(ref Utf8JsonReader reader, ref VelaJsonInput input, JsonEncodedText[] names, out int index)
+    {
+        ArgumentNullException.ThrowIfNull(names);
+        index = reader.TokenType == JsonTokenType.String ? VelaJsonInput.Find(ref reader, names, 0) : -1;
+        const int MaximumNames = 12;
+        return index >= 0 || input.Expected(names.Length > MaximumNames
+            ? "the name of a case"
+            : "one of " + string.Join(", ", names.Select(static name => name.Value)));
+    }
+
+    /// <summary>Fails before a value inside too many other ones uses all the memory of the thread.</summary>
+    /// <exception cref="JsonException">There are too many levels.</exception>
+    public static void RequireDepth(Utf8JsonWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        if (writer.CurrentDepth >= MaximumDepth)
+        {
+            throw new JsonException($"it has more than {MaximumDepth} levels.");
+        }
+    }
+
+    internal static bool TryCopy(ref Utf8JsonReader reader, scoped Span<char> text, out int length)
+    {
+        var isShort = reader.TokenType == JsonTokenType.String && !reader.HasValueSequence && reader.ValueSpan.Length <= text.Length;
+        length = isShort ? reader.CopyString(text) : 0;
+        return isShort;
+    }
+
+    private static bool TryRead<T, TFormat>(string json, ref VelaJsonInput input, out T value)
+        where TFormat : struct, IVelaJson<T>
+    {
+        var bytes = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(json.Length));
+        var length = 0;
         try
         {
-            return JsonSerializer.Deserialize(json, typeof(T), context) is T dto && validate(dto)
-                ? Option.Some(dto) : Option.None<T>();
+            length = StrictUtf8.GetBytes(json, bytes);
+            return TryRead<T, TFormat>(bytes.AsSpan(0, length), ref input, out value);
         }
-        catch (Exception error) when (IsWrongInput(error))
+        catch (EncoderFallbackException)
         {
-            return Option.None<T>();
+            value = default!;
+            return input.Fail("the text is not valid Unicode");
+        }
+        finally
+        {
+            // The next user of the array must not see a password.
+            bytes.AsSpan(0, length).Clear();
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
+    }
+
+    private static bool TryRead<T, TFormat>(ReadOnlySpan<byte> json, ref VelaJsonInput input, out T value)
+        where TFormat : struct, IVelaJson<T>
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = MaximumDepth });
+            _ = reader.Read();
+
+            // Reading again finds anything that is after the value.
+            return TFormat.Read(ref reader, ref input, out value) && !reader.Read();
+        }
+        catch (JsonException error)
+        {
+            value = default!;
+            return input.Fail(string.Create(
+                CultureInfo.InvariantCulture, $"the text is not valid JSON at line {error.LineNumber + 1}, byte {error.BytePositionInLine + 1}"));
+        }
+        catch (InvalidOperationException)
+        {
+            // This is how .NET reports half of a character inside a text.
+            value = default!;
+            return input.Fail("the text is not valid Unicode");
         }
     }
 
@@ -168,16 +251,18 @@ public static class VelaJson
     }
 
     /// <summary>The writer that a thread uses again, so that a text does not need a new buffer.</summary>
-    private sealed class JsonText
+    private sealed class JsonText : IBufferWriter<byte>
     {
+        private const int MinimumBytes = 1024;
         private const int MaximumKeptBytes = 64 * 1024;
 
         [ThreadStatic]
         private static JsonText? _free;
 
-        private readonly ArrayBufferWriter<byte> _buffer = new(256);
+        private byte[] _bytes = [];
+        private int _length;
 
-        private JsonText() => Writer = new Utf8JsonWriter(_buffer, new JsonWriterOptions { Encoder = Letters, SkipValidation = true });
+        private JsonText() => Writer = new Utf8JsonWriter(this, new JsonWriterOptions { Encoder = Letters, SkipValidation = true });
 
         internal Utf8JsonWriter Writer { get; }
 
@@ -188,19 +273,59 @@ public static class VelaJson
             return text;
         }
 
+        public void Advance(int count) => _length += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            Reserve(sizeHint);
+            return _bytes.AsMemory(_length);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            Reserve(sizeHint);
+            return _bytes.AsSpan(_length);
+        }
+
         /// <summary>Gives the text and returns the writer to the thread. After a failure the writer is not used again.</summary>
         internal string Finish()
         {
             Writer.Flush();
-            var text = Encoding.UTF8.GetString(_buffer.WrittenSpan);
-            if (_buffer.Capacity <= MaximumKeptBytes)
+            var written = _bytes.AsSpan(0, _length);
+            var text = Encoding.UTF8.GetString(written);
+
+            // The next user of the array must not see what the text says.
+            written.Clear();
+            _length = 0;
+            if (_bytes.Length > MaximumKeptBytes)
             {
-                _buffer.ResetWrittenCount();
-                Writer.Reset();
-                _free = this;
+                ArrayPool<byte>.Shared.Return(_bytes);
+                _bytes = [];
             }
 
+            Writer.Reset();
+            _free = this;
             return text;
+        }
+
+        private void Reserve(int count)
+        {
+            count = Math.Max(count, 1);
+            if (_bytes.Length - _length >= count)
+            {
+                return;
+            }
+
+            var larger = ArrayPool<byte>.Shared.Rent(checked((int)Math.Max(Math.Min(_bytes.Length * 2L, Array.MaxLength), Math.Max(_length + (long)count, MinimumBytes))));
+            var written = _bytes.AsSpan(0, _length);
+            written.CopyTo(larger);
+            if (_bytes.Length > 0)
+            {
+                written.Clear();
+                ArrayPool<byte>.Shared.Return(_bytes);
+            }
+
+            _bytes = larger;
         }
     }
 }

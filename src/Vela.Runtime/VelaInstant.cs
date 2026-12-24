@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Vela.Runtime;
 
@@ -8,7 +6,6 @@ namespace Vela.Runtime;
 /// An exact moment, as the microseconds since 1970 in UTC. PostgreSQL and DuckDB keep the same precision, so a value that
 /// goes through a database comes back equal. The smaller part that a clock gives is discarded.
 /// </summary>
-[JsonConverter(typeof(VelaInstantConverter))]
 public readonly struct VelaInstant : IEquatable<VelaInstant>, IComparable<VelaInstant>, ISpanFormattable
 {
     /// <summary>The characters of <c>2026-12-23T10:00:00.000000Z</c>.</summary>
@@ -221,28 +218,4 @@ public readonly struct VelaInstant : IEquatable<VelaInstant>, IComparable<VelaIn
 
     /// <summary>Tells whether a moment is after another one or the same.</summary>
     public static bool operator >=(VelaInstant left, VelaInstant right) => left._microseconds >= right._microseconds;
-}
-
-/// <summary>Reads and writes an instant as the text of ISO 8601.</summary>
-public sealed class VelaInstantConverter : JsonConverter<VelaInstant>
-{
-    /// <inheritdoc />
-    public override VelaInstant Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        // Every escaped character has six bytes. A longer text is not an instant.
-        Span<char> text = stackalloc char[64];
-        return reader.TokenType == JsonTokenType.String && !reader.HasValueSequence && reader.ValueSpan.Length <= text.Length
-            && VelaInstant.Parse(text[..reader.CopyString(text)]) is { HasValue: true, Value: var value }
-            ? value
-            : throw new JsonException();
-    }
-
-    /// <inheritdoc />
-    public override void Write(Utf8JsonWriter writer, VelaInstant value, JsonSerializerOptions options)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        Span<char> text = stackalloc char[VelaInstant.MaximumLength];
-        _ = value.TryFormat(text, out var length);
-        writer.WriteStringValue(text[..length]);
-    }
 }

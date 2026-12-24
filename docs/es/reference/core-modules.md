@@ -12,6 +12,7 @@ Elige una importación y sigue el enlace a un programa completo. La [galería de
 | `vela.core`, `vela.core.console` | [Leer resultados y códigos de salida](../examples/language-lab#control), y [leer lo que escribe una persona](#console) |
 | `vela.core.text`, `vela.core.math`, `vela.core.encoding`, `vela.core.env`, `vela.core.random` | [Transformar texto, leer el entorno y medir tiempo](../examples/files-and-processes#message) |
 | `vela.core.crypto`, `vela.core.secret` | [Guardar contraseñas, cifrar valores y ocultar secretos](../guides/secrets-and-encryption) |
+| `vela.core.json` | [Escribir y leer registros como JSON](../guides/json) |
 | `vela.core.time`, `vela.core.date` | [Trabajar con momentos, zonas horarias y fechas](../guides/date-and-time) |
 | `vela.core.io`, `vela.core.system` | [Guardar un informe y capturar la salida de un proceso](../examples/files-and-processes#process) |
 | `vela.core.json`, `vela.core.yaml` | [Deserializar registros anidados y colecciones](../examples/data-formats) |

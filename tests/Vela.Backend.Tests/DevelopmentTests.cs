@@ -60,7 +60,7 @@ public sealed class DevelopmentTests
     }
 
     [Theory]
-    [InlineData("include vela.core.json as j; record Cycle { children: List<Cycle>; } fn main() -> Void { print(j.deserialize<Cycle>(\"{}\").has_value); }")]
+    [InlineData("include vela.core.http as h; record Cycle { children: List<Cycle>; } fn main() -> Void { h.contract<Cycle>(h.create_server(\"127.0.0.1\", 0), \"GET\", \"/\", 200); }")]
     [InlineData("include vela.core.json as j; record Private { private id: Int; } fn main() -> Void { print(j.serialize(Private(3))); }")]
     [InlineData("include vela.core.sqlite as db; record Key { id: Int; } fn main() -> Void { let c = db.open(\":memory:\"); print(db.select_where<Key>(c, \"bad; name\", Key(1)).count); }")]
     public void InvalidContractsFailBeforeCodeGeneration(string source)

@@ -1,6 +1,4 @@
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Vela.Runtime;
 using Vela.Runtime.Interop;
 
@@ -17,9 +15,7 @@ public sealed partial class CoreFailureTests : IDisposable
     [Fact]
     public void JsonKeepsLettersAndEscapesWhatHtmlReads()
     {
-        var json = VelaJson.Serialize(new Note("Añil 漢 <b>'&'</b>", 1.5), NoteContext.Default, Line);
-
-        Assert.Equal("""{"text":"Añil 漢 \u003Cb\u003E\u0027\u0026\u0027\u003C/b\u003E","size":1.5}""", json);
+        Assert.Equal("\"Añil 漢 \\u003Cb\\u003E\\u0027\\u0026\\u0027\\u003C/b\\u003E\"", Write("Añil 漢 <b>'&'</b>"));
         Assert.Equal("\"Añil \\u003C\\u0022\"", VelaJson.Quote("Añil <\"", Line));
         Assert.Equal("""{"a":"ñ\u003C"}""", VelaJson.Compact("""{ "a": "\u00f1<" }""", Line));
         Assert.Contains("ñ", VelaJson.Pretty("""{"a":"ñ"}""", Line), StringComparison.Ordinal);
@@ -28,30 +24,32 @@ public sealed partial class CoreFailureTests : IDisposable
     [Fact]
     public void JsonKeepsTheLettersOfAFieldName()
     {
-        var context = new NoteContext(VelaJson.KeepLetters(NoteContext.Default.Options));
+        var map = new VelaHashMap<string, int>();
+        map.Set("año", 2027);
 
-        Assert.Equal("""{"año":2027}""", VelaJson.Serialize(new Year(2027), context, Line));
+        Assert.Equal("""{"año":2027}""", VelaJson.Serialize<VelaHashMap<string, int>, VelaJsonMap<int, VelaJsonInt>>(map, Line));
+        Assert.Equal("año", VelaJson.Names("año")[0].Value);
     }
 
     [Fact]
     public void ATextOfJsonIsWholeAfterAFailureAndAfterALongText()
     {
-        var failure = Assert.Throws<VelaFormatException>(() => VelaJson.Serialize(new Note("x", double.NaN), NoteContext.Default, Line));
+        var failure = Assert.Throws<VelaFormatException>(() => VelaJson.Serialize<double, VelaJsonDouble>(double.NaN, Line));
         Assert.EndsWith($"({Line})", failure.Message, StringComparison.Ordinal);
         var text = new string('x', 200_000);
 
-        Assert.Equal(text.Length + 20, VelaJson.Serialize(new Note(text, 1), NoteContext.Default, Line).Length);
-        Assert.Equal("""{"text":"y","size":2}""", VelaJson.Serialize(new Note("y", 2), NoteContext.Default, Line));
+        Assert.Equal(text.Length + 2, Write(text).Length);
+        Assert.Equal("\"y\"", Write("y"));
     }
 
     [Fact]
     public void JsonRejectsHalfOfACharacterAsWrongInput()
     {
         Assert.Throws<VelaFormatException>(() => VelaJson.Quote("\ud800", Line));
-        Assert.Contains("\\uFFFD", VelaJson.Serialize(new Note("\ud800", 1), NoteContext.Default, Line), StringComparison.Ordinal);
+        Assert.Contains("\\uFFFD", Write("\ud800"), StringComparison.Ordinal);
         Assert.Throws<VelaFormatException>(() => VelaJson.Compact("\"\ud800\"", Line));
         Assert.False(VelaJson.IsValid("\"\ud800\""));
-        Assert.True(VelaJson.Deserialize<Note>("\"\ud800\"", NoteContext.Default, static _ => true).IsNone);
+        Assert.True(VelaJson.Deserialize<string, VelaJsonText>("\"\ud800\"").IsNone);
     }
 
     [Fact]
@@ -211,13 +209,11 @@ public sealed partial class CoreFailureTests : IDisposable
         Assert.Equal("first", Assert.Single(failure.CleanupExceptions).Message);
     }
 
-    internal sealed record Note(string text, double size);
+    private static string Write(string text) => VelaJson.Serialize<string, VelaJsonText>(text, Line);
 
-    internal sealed record Year(int año);
+    internal sealed record Note;
 
-    [JsonSerializable(typeof(Note))]
-    [JsonSerializable(typeof(Year))]
-    internal sealed partial class NoteContext : JsonSerializerContext;
+    internal sealed record Year;
 
     private sealed class Broken(string message) : IDisposable
     {

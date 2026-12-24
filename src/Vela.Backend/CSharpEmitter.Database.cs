@@ -144,7 +144,7 @@ internal sealed partial class CSharpEmitter
         var names = string.Join(", ", columns.Select(field => QuoteString(field.Identifier.Text)));
         var reads = string.Join(", ", columns.Select((field, i) =>
             $"r.Read<{CSharpType(ResolveType(field.Type, [], field.Span))}>({i.ToString(CultureInfo.InvariantCulture)})"));
-        var validate = JsonContract(result, call.Span).Validate;
+        var validate = RowCheck(columns);
         var method = single ? "One" : async ? "ManyAsync" : "Many";
         var args = $"reader, new string[] {{ {names} }}, static r => new {type}({reads}), static dto => {validate}";
         var map = async ? $"static (reader, token) => VelaRow.{method}<{type}>({args}, token)"
@@ -156,6 +156,28 @@ internal sealed partial class CSharpEmitter
                 return async ? $"{v[0]}.{read}Async({query ?? v[1]}, {values}{tables}, {map}, {v[^1]}.Token)"
                     : $"{v[0]}.{read}({query ?? v[1]}, {values}{tables}, {map})";
             });
+
+        static string RowCheck(RecordFieldSyntax[] fields)
+        {
+            var checks = new List<string>();
+            foreach (var field in fields)
+            {
+                var access = "dto." + EscapeIdentifier(field.Identifier.Text);
+                foreach (var attribute in field.Attributes ?? [])
+                {
+                    if (attribute.Name.Text == "required")
+                    {
+                        checks.Add($"!string.IsNullOrWhiteSpace({access})");
+                    }
+                    else if (attribute.Name.Text == "max_length" && MaxLength(attribute) is int maximum)
+                    {
+                        checks.Add($"{access}.Length <= {maximum.ToString(CultureInfo.InvariantCulture)}");
+                    }
+                }
+            }
+
+            return checks.Count == 0 ? "true" : string.Join(" && ", checks);
+        }
 
         RecordFieldSyntax[] ScalarFields(VelaType type)
         {
