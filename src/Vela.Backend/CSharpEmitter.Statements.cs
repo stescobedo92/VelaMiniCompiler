@@ -807,6 +807,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
+        var wasInBatch = _isInBatch;
         var diagnostics = _diagnostics.Items.Count;
         var loopStart = 0;
         string? vectorStart = null;
@@ -820,6 +821,12 @@ internal sealed partial class CSharpEmitter
             var firstName = "__velaRangeStart" + identifier;
             _writer.WriteLine($"{elementCSharp} {firstName} = {CoerceCode(elementType, start, range.Start)};");
             _writer.WriteLine($"{elementCSharp} {endName} = {CoerceCode(elementType, end, range.End)};");
+            if (BatchLoopText(loop, loopScope, loopVariable, identifier, firstName, endName) is { } batches)
+            {
+                _writer.AppendGenerated(batches);
+                _isInBatch = true;
+            }
+
             loopStart = _writer.Length;
             vectorStart = firstName;
             header = $"for ({elementCSharp} {cursor} = {firstName}; {cursor} < {endName}; {cursor}++)";
@@ -887,6 +894,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _loopDepth--;
+            _isInBatch = wasInBatch;
         }
 
         _writer.Unindent();

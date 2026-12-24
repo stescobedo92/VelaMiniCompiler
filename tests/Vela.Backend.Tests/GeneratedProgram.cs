@@ -24,6 +24,16 @@ internal static class GeneratedProgram
         global using System.Threading.Tasks;
         """;
 
+    // A warning stops the build of a program, so it also has to stop a test.
+    private static readonly CSharpCompilationOptions CSharpOptions = new(
+        OutputKind.ConsoleApplication,
+        optimizationLevel: OptimizationLevel.Release,
+        allowUnsafe: true,
+        generalDiagnosticOption: ReportDiagnostic.Error,
+        nullableContextOptions: NullableContextOptions.Enable,
+        specificDiagnosticOptions: VelaBuildService.AllowedWarnings.Split(';').Append("CS1701").Append("CS1702")
+            .Select(static code => KeyValuePair.Create(code, ReportDiagnostic.Suppress)));
+
     private static readonly ImmutableArray<MetadataReference> References =
     [
         .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
@@ -60,7 +70,7 @@ internal static class GeneratedProgram
             "Generated" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(Usings, options), CSharpSyntaxTree.ParseText(generated, options)],
             References,
-            new CSharpCompilationOptions(OutputKind.ConsoleApplication, optimizationLevel: OptimizationLevel.Release, allowUnsafe: true));
+            CSharpOptions);
         using var image = new MemoryStream();
         var emitted = compilation.Emit(image);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)) + Environment.NewLine + generated);
