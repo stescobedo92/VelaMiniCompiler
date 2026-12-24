@@ -9,6 +9,8 @@ Vela concurrency is built around three pieces: typed `Channel<T>` values for
 communication, task groups that own the lifetime of spawned work, and an
 explicit `Cancellation` token that flows to every await point.
 
+To divide a calculation between the cores of the processor, use a [parallel loop](./parallel). There, the compiler finds the changes that two iterations share.
+
 ```vela
 include vela.core;
 include vela.concurrent as concurrent;
@@ -87,7 +89,7 @@ This program uses all four. The workers add up their own orders, and take the lo
 
 Output: `1000 orders, total 1001000`.
 
-Without the mutex, two workers could read the same total and one result would be lost. The compiler does not detect this error. The [language contracts](/language/specification#memory) list every operation that orders two tasks.
+Without the mutex, two workers could read the same total and one result would be lost. The compiler does not detect this error in a task. It does in a [parallel loop](./parallel#rules), so prefer one when every task does the same calculation. The [language contracts](/language/specification#memory) list every operation that orders two tasks.
 
 See the [concurrent pipeline example](/examples/concurrent-pipeline) for a
 producer/consumer shape built from these pieces.

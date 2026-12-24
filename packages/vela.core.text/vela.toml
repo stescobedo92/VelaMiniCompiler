@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.text"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Search, cut, join and convert text."
 authors = "Vela"

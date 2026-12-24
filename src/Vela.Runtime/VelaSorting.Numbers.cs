@@ -256,7 +256,7 @@ internal static partial class VelaSorting
 
         private ulong Maximum { get; set; }
 
-        public readonly int Bits => BitsOf(Maximum - Minimum);
+        public readonly int Bits => Maximum < Minimum ? 0 : BitsOf(Maximum - Minimum);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ulong Include(long key)
@@ -266,6 +266,16 @@ internal static partial class VelaSorting
             Maximum = Math.Max(Maximum, number);
             return number;
         }
+
+        public void Include(in NumberLimits other)
+        {
+            Minimum = Math.Min(Minimum, other.Minimum);
+            Maximum = Math.Max(Maximum, other.Maximum);
+        }
+
+        /// <summary>Returns how far a number is from the smallest one.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ulong Distance(long key) => (ulong)(key ^ long.MinValue) - Minimum;
 
         /// <summary>
         /// Returns whether the numbers have the order that the function gives to the elements: none of them is a NaN, which

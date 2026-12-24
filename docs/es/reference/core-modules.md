@@ -5,7 +5,7 @@ description: "Consulta los módulos integrados y sus adaptadores."
 
 # Módulos principales
 
-Elige una importación y sigue el enlace a un programa completo. La [galería de paquetes](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) muestra las funciones de cada módulo. Los comandos parten de [Vela 0.9.1](../examples/#setup).
+Elige una importación y sigue el enlace a un programa completo. La [galería de paquetes](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) muestra las funciones de cada módulo. Los comandos parten de [Vela 0.10.0](../examples/#setup).
 
 | Importación | Ejemplo ejecutable |
 | --- | --- |
@@ -30,6 +30,7 @@ Elige una importación y sigue el enlace a un programa completo. La [galería de
 | `vela.core.postgres` | [Confirmar, revertir y reintentar una migración](../examples/sql-engines#postgres) |
 | `vela.core.app` | [Escribir una aplicación para la web, Android y el escritorio](../guides/apps) |
 | `vela.core.gui` | [Componer ventanas, pestañas y eventos de escritorio](../examples/desktop) |
+| `vela.core.parallel` | [Ejecutar bucles, sumas y ordenaciones en varios núcleos](../guides/parallel) |
 | `vela.concurrent` | [Coordinar tareas con un canal, cancelación y un mutex](../examples/concurrent-pipeline) |
 
 El instalador incluye ocho proyectos adaptadores junto al runtime base. Las aplicaciones, GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).

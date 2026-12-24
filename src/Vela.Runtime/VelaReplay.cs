@@ -19,6 +19,10 @@ public static class VelaElements
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Keep<T>(T value, out T kept) => kept = value;
 
+    /// <summary>Changes a field of a struct in the place where it is. The value is computed before the place.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Put<T>(T value, ref T place) => place = value;
+
     /// <summary>Gets an element of an array whose elements are in a variable.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Get<T>(T[] items, int index, string location)

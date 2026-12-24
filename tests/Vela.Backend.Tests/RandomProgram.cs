@@ -175,6 +175,15 @@ internal sealed class RandomProgram(int seed)
         ]);
         Line($"fn f{index}(i: Int, j: Int, l: Long, x: Double, y: Double, f: Float, d: Array<Double>, v: List<Double>, q: List<Int>, g: Array<Float>, p: Box, r: Box, large: Large) -> Double {{");
         _indentation++;
+
+        // The same optimizations work in the body of a function value.
+        var isFunctionValue = _random.Next(3) == 0;
+        if (isFunctionValue)
+        {
+            Line("let work = fn(i: Int, j: Int, x: Double) -> Double {");
+            _indentation++;
+        }
+
         Line("var e = d;");
         if (IsVectorFunction(index))
         {
@@ -192,6 +201,13 @@ internal sealed class RandomProgram(int seed)
         }
 
         Line($"return {Expression("Double", 3)};");
+        if (isFunctionValue)
+        {
+            _indentation--;
+            Line("};");
+            Line("return work(i, j, x);");
+        }
+
         _indentation--;
         Line("}");
         Line(string.Empty);

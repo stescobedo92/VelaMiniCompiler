@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.console"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Read lines and passwords, and write to standard output and standard error."
 authors = "Vela"

@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.stream"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Read and write binary streams in memory or in files."
 authors = "Vela"

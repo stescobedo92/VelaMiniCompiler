@@ -5,9 +5,9 @@ description: "Changes since Vela 0.5.0, implementation limits and acceptance cri
 
 # Compiler roadmap
 
-See [what is new in 0.9.1](../release/changelog#v0-9-1) and [changes since 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.8.1...v0.9.1). The numbered milestones are planning targets.
+See [what is new in 0.10.0](../release/changelog#v0-10-0) and [changes since 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.8.1...v0.10.0). The numbered milestones are planning targets.
 
-## Features in Vela 0.9.1 {#cambios-disponibles-en-el-codigo-de-desarrollo}
+## Features in Vela 0.10.0 {#cambios-disponibles-en-el-codigo-de-desarrollo}
 
 The [development examples](./development) run from the checkout. ✅ indicates a repeatable check for that specific case. 🟡 identifies a current limit. ⬜ marks a remaining acceptance criterion.
 

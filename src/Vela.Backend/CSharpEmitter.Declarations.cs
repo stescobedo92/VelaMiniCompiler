@@ -359,7 +359,10 @@ internal sealed partial class CSharpEmitter
                 var storage = CompactFieldName(field.Identifier.Text);
                 var content = CSharpType(fieldType.TypeArguments[0]);
                 var setter = field.IsMutable ? $" set => {storage} = global::Vela.Runtime.Option.ToNullable(value);" : string.Empty;
-                _writer.WriteLine($"private {(field.IsMutable ? string.Empty : "readonly ")}{content} {storage};");
+
+                // A struct can change in the element of a list, which needs the variable itself.
+                var access = declaration.Kind == ObjectDeclarationKind.Struct ? "internal" : "private";
+                _writer.WriteLine($"{access} {(field.IsMutable ? string.Empty : "readonly ")}{content} {storage};");
                 _writer.WriteLine($"public {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)} {{ get => global::Vela.Runtime.Option.FromNullable({storage});{setter} }}");
                 continue;
             }
@@ -394,7 +397,9 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
+                _isInConstructor = true;
                 var initializer = EmitExpression(field.Initializer, constructorScope, fieldType);
+                _isInConstructor = false;
                 _writer.WriteLine($"{FieldInitialization(field, fieldType, ConvertCode(fieldType, initializer, field.Initializer))};");
             }
 

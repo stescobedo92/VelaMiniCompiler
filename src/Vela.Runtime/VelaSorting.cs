@@ -208,8 +208,21 @@ internal static partial class VelaSorting
         return 0;
     }
 
-    /// <summary>Sorts by the last byte, then by the one before it, and so on. Each step keeps the order of the previous ones.</summary>
     private static void SortByDigits<T, TDigits>(Span<T> items, Span<T> scratch, int digits)
+        where TDigits : struct, IVelaDigits<T>
+    {
+        var sorted = MoveByDigits<T, TDigits>(items, scratch, digits);
+        if (sorted != items)
+        {
+            sorted.CopyTo(items);
+        }
+    }
+
+    /// <summary>
+    /// Sorts by the last byte, then by the one before it, and so on, and returns which of the two spans has the result. Each
+    /// step keeps the order of the previous ones.
+    /// </summary>
+    private static Span<T> MoveByDigits<T, TDigits>(Span<T> items, Span<T> scratch, int digits)
         where TDigits : struct, IVelaDigits<T>
     {
         const int Values = 256;
@@ -231,7 +244,7 @@ internal static partial class VelaSorting
 
         if (isSorted)
         {
-            return;
+            return items;
         }
 
         var source = items;
@@ -262,10 +275,7 @@ internal static partial class VelaSorting
             source = sorted;
         }
 
-        if (source != items)
-        {
-            source.CopyTo(items);
-        }
+        return source;
     }
 
     /// <summary>

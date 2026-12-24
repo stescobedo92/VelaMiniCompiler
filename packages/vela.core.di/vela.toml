@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.di"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Dependency injection with singleton, scoped, transient and keyed services."
 authors = "Vela"

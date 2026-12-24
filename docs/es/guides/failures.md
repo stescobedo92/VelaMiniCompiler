@@ -48,7 +48,7 @@ Escribe el manejador específico antes del general. El compilador rechaza el ord
 | `VelaFormatException` | Texto que no se puede leer o escribir como JSON, hexadecimal, Base64 o UTF-8, una clave que no es válida, una zona horaria o un día que no existe, y un argumento fuera de su intervalo |
 | `VelaAssertionException` | Un `assert` que no se cumple |
 | `VelaProcessException` | `vela.core.system` |
-| `VelaConcurrencyException` | `vela.concurrent` y los canales: un bloqueo liberado dos veces o un valor enviado a un canal cerrado. También una lista que cambia mientras uno de sus métodos la lee |
+| `VelaConcurrencyException` | `vela.concurrent` y los canales: un bloqueo liberado dos veces o un valor enviado a un canal cerrado. También una lista que cambia mientras uno de sus métodos la lee, y un [bucle paralelo](./parallel#same-object) que cambia dos veces un objeto |
 | `VelaCancellationException` | Cualquier operación que se detiene porque el programa la canceló |
 | `VelaDependencyInjectionException` | `vela.core.di`: un servicio sin registrar, un ciclo o un proveedor cerrado |
 | `VelaIndexOutOfRangeException`, `VelaKeyNotFoundException`, `VelaNullReferenceException` | Un índice, una clave o un valor opcional que no existe |

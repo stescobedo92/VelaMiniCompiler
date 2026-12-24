@@ -7,6 +7,24 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.10.0 {#v0-10-0}
+
+**Usa todos los núcleos.** [`vela.core.parallel`](../guides/parallel) reparte bucles, sumas y ordenaciones entre los núcleos del procesador. En el [programa de prueba](../guides/parallel#speed), cinco pruebas son de 4 a 13 veces más rápidas en un procesador con 24 hilos.
+
+```vela
+let income = parallel.sum(sales, fn(sale: Sale) -> Long { return sale.cents; });
+```
+
+El compilador rechaza un bucle cuyas iteraciones cambian la misma variable, colección u objeto (`VEL3054`). Antes de la primera iteración, el programa comprueba que los objetos que cambia el bucle son distintos.
+
+**Estructuras dentro de listas.** `points[0].x = 4`, `points[0].x += 1` y `points[0].move(4)` cambian el elemento de una lista o de un array.
+
+**Revisa tus programas que llaman a un método de una estructura guardada en una lista.** Hasta la 0.9.1, `points[0].move(4)` cambiaba una copia sin avisar. Ahora cambia el elemento. Un cambio que solo recibiría una copia, como el de la variable de un `for`, es un error (`VEL3031`).
+
+**Correcciones.** El valor de un campo de una clase puede llamar a una función del programa. Antes, la compilación terminaba con un error de C#.
+
+Los programas de un núcleo tardan lo mismo que con la 0.9.1.
+
 ## 0.9.1 {#v0-9-1}
 
 **Ordenaciones y bucles más rápidos.** Compila otra vez tu programa. El lenguaje y las bibliotecas no cambian.

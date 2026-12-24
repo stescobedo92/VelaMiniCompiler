@@ -12,7 +12,7 @@ const site = "https://stescobedo92.github.io/VelaMiniCompiler";
 const version = read("VERSION").trim();
 
 // The first version of the compiler with a module that is newer than these packages.
-const since = { secret: "0.9.0" };
+const since = { parallel: "0.10.0", secret: "0.9.0" };
 
 // summary, tags, page of the documentation, example
 const modules = {
@@ -195,6 +195,13 @@ fn main() -> Void {
     let view = ownership.borrow(snapshot);
     print(view.units);
 }`],
+  parallel: ["Loops, sums and sorts on all the cores of the processor.", "parallel, performance, concurrency", "guides/parallel", `
+fn main() -> Void {
+    let squares = parallel.map(0..1000, fn(i: Int) -> Int { return i * i; });
+    print(parallel.sum(squares, fn(value: Int) -> Int { return value; }));
+}`, [["for_each", "(items, fn(T) -> Void) -> Void"], ["map", ["(range or Array<T>, fn(T) -> R) -> Array<R>", "(List<T>, fn(T) -> R) -> List<R>"]], ["sum", "(items, fn(T) -> Number) -> Number"],
+    ["reduce", "(items, R, fn(T) -> R, fn(R, R) -> R) -> R"], ["sort", ["(List<T>) -> Void", "(Array<T>) -> Void"]], ["sort_by", "(List<T>, fn(T) -> Key) -> Void"],
+    ["sort_with", "(List<T>, fn(T, T) -> Int) -> Void"], ["cores", "() -> Int"]]],
   postgres: ["PostgreSQL with typed rows, transactions and migrations.", "database, sql, postgresql", "examples/sql-engines#postgres", `
 fn main() -> Void {
     let db = postgres.open("Host=localhost;Database=shop;Username=shop");

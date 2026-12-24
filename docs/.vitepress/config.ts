@@ -58,6 +58,7 @@ const sections: Section[] = [
     ['/guides/testing', 'Testing and coverage', 'Pruebas y cobertura'],
     ['/guides/debugging', 'Debugging with vela-dap', 'Depuración con vela-dap'],
     ['/guides/concurrency', 'Structured concurrency', 'Concurrencia estructurada'],
+    ['/guides/parallel', 'Use several cores', 'Usar varios núcleos'],
     ['/guides/native-interop', 'Native interop (FFI/ABI)', 'Interoperabilidad nativa'],
     ['/guides/targets', 'Targets and publishing', 'Destinos y publicación'],
   ]],

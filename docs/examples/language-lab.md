@@ -5,7 +5,7 @@ description: "Run complete Vela programs and observe what happens at compile tim
 
 # Functions, types and failures
 
-Use [the 0.9.1 examples](./#setup) from the repository root. Each tab is a separate file. Run one command at a time and compare the program output below the compiler messages.
+Use [the 0.10.0 examples](./#setup) from the repository root. Each tab is a separate file. Run one command at a time and compare the program output below the compiler messages.
 
 ## Read the return value {#control}
 

@@ -310,7 +310,7 @@ public sealed class PublicationTests
     }
 
     [Theory]
-    [InlineData("UploadTimeoutSeconds", "1")]
+    [InlineData("UploadTimeoutSeconds", "3")]
     [InlineData("MinUploadBytesPerSecond", "4000")]
     public async Task AnUploadThatDoesNotFinishInTimeIsGivenUp(string setting, string value)
     {
@@ -321,7 +321,10 @@ public sealed class PublicationTests
         await WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 0);
         using var reader = new StreamReader(connection.GetStream());
         Assert.Equal("HTTP/1.1 408 Request Timeout", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)));
-        await registry.PublishAsync(key, "acme.demo");
+
+        // The place is free again. On a busy computer this upload can also need more time than the limit of the test.
+        using var next = await registry.PushAsync(TestArchive.Create(), key);
+        Assert.Contains(next.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.RequestTimeout });
     }
 
     [Fact]

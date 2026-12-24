@@ -170,14 +170,13 @@ internal sealed partial class CSharpEmitter
             return expanded;
         }
 
-        var qualifier = CurrentOwner is null ? string.Empty : "Program.";
         var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(_modules.FunctionKey(syntax.Identifier));
         var types = structs is not { Types.Count: > 0 }
             ? FormatTypeArguments(syntax.GenericParameters, typeArguments)
             : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{qualifier}{target}{types}({arguments})");
+            $"{FunctionQualifier}{target}{types}({arguments})");
     }
 
     /// <summary>Emits a call to a method of a record, class, or struct.</summary>

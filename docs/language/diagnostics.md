@@ -34,7 +34,8 @@ name that starts with `_` is never reported. Recent additions:
 | `P019` | More than 500 [nested levels](./grammar#rules); use a list or a loop |
 | `VEL3000` | A name is declared twice, or a member uses a name that every type already has, such as `ToString` |
 | `VEL3006` | The compiler cannot infer a type: write the type of the variable for `nil` and `[]`, or the type arguments of the call |
-| `VEL3031` | Compound assignment used as a value, or through a struct copy |
+| `VEL3004` | A change to a constant, a `let` binding or a field that is not `var`, also inside a struct that such a field has |
+| `VEL3031` | Compound assignment used as a value, or a change that only the copy of a struct would receive |
 | `VEL3032` | Range outside a `for` header, non-integer bound, or zero step |
 | `VEL3033` | A `Void` value inside an interpolated string |
 | `VEL3034` | Constant initializer is not a compile-time constant, or is cyclic |
@@ -45,6 +46,7 @@ name that starts with `_` is never reported. Recent additions:
 | `VEL3051` | A type, name or field that a [GraphQL schema](../guides/graphql#types) cannot represent |
 | `VEL3052` | A type, name, number or error code that [gRPC](../guides/grpc#types) cannot represent |
 | `VEL3053` | A statement computes a value that nobody uses, or an `async fn` calls another one without `await` |
+| `VEL3054` | A [parallel loop](../guides/parallel#rules) changes something that its iterations share |
 | `VELW004` | Warning: a constant `Int` expression always overflows or divides by zero |
 | `VELW005` | Warning: a local variable or constant is never used; prefix it with `_` to keep it |
 | `VELW006` | Warning: a `var` binding is never reassigned; declare it with `let` |
