@@ -5,7 +5,7 @@ description: Reproduce the supported Vela workflows with the stock CLI, the Task
 
 # End-to-end checks
 
-Start at the [repository root](../examples/#setup) with Vela 0.11.0. Use `vela` for the installed CLI or [build the CLI](./modulos#preparar-la-cli) to define `$vela` and use `dotnet $vela`. Each check covers the stated case and environment.
+Start at the [repository root](../examples/#setup) with Vela 0.12.0. Use `vela` for the installed CLI or [build the CLI](./modulos#preparar-la-cli) to define `$vela` and use `dotnet $vela`. Each check covers the stated case and environment.
 
 | Verified feature | What to reproduce |
 | --- | --- |

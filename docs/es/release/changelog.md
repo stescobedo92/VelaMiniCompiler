@@ -7,6 +7,16 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.12.0 {#v0-12-0}
+
+**Bucles más rápidos sobre objetos, grafos y funciones.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-11), visitar un grafo tarda un 39 % menos, una simulación de objetos, un 32 % menos, y llamar a una función que el programa recibe, un 21 % menos.
+
+- Un bucle que cambia los campos `Double` de los objetos de una lista comprueba juntos los resultados de 64 vueltas. Un fallo tiene el mismo mensaje, la misma línea y los mismos valores en los objetos que antes.
+- Un bucle que saca de una lista el número de otra lista, como la visita de un grafo, pide a la memoria las listas siguientes antes de necesitarlas.
+- Una suma en un bucle no lleva comprobación cuando su mayor resultado posible cabe en el tipo de la variable.
+
+**Corregido:** `vela build` rechazaba un programa válido que asignaba un campo a sí mismo, como `p.x = p.x`, con el error `CS1717`.
+
 ## 0.11.0 {#v0-11-0}
 
 **Listas de registros y textos más rápidos.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-10), ordenar 500 000 registros tarda un 46 % menos y leer un texto de 200 000 líneas, un 53 % menos.

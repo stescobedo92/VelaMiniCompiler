@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.duckdb"
-version = "0.11.0"
+version = "0.12.0"
 kind = "source-library"
 summary = "Analyze data with DuckDB, in memory or in a file."
 authors = "Vela"

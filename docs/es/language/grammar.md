@@ -8,7 +8,7 @@ description: "La gramática completa de Vela: tokens, palabras contextuales, pro
 Esta página es la referencia de la sintaxis de Vela. [Contratos del lenguaje](./specification) define qué significa cada construcción y el [recorrido](./tour) explica el lenguaje con ejemplos.
 
 ::: info Desde Vela 0.8.0
-Esta página describe Vela 0.11.0. La versión 0.7.0 no acepta un salto de línea en medio de una expresión, ni una tupla o un tipo de función en los argumentos de tipo de una llamada.
+Esta página describe Vela 0.12.0. La versión 0.7.0 no acepta un salto de línea en medio de una expresión, ni una tupla o un tipo de función en los argumentos de tipo de una llamada.
 :::
 
 ## Tokens {#tokens}

@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.gui"
-version = "0.11.0"
+version = "0.12.0"
 kind = "source-library"
 summary = "Desktop windows, controls and dialogs."
 authors = "Vela"

@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.nuget"
-version = "0.11.0"
+version = "0.12.0"
 kind = "source-library"
 summary = "Call a static method of a .NET package."
 authors = "Vela"
