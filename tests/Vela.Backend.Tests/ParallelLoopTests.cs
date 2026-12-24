@@ -291,13 +291,20 @@ public sealed class ParallelLoopTests
     }
 
     [Theory]
-    [InlineData("for_each(0..5000000, fn(i: Int) -> Void { if i == 20 { concurrent.cancel(stop); } }, stop)")]
-    [InlineData("map(0..5000000, fn(i: Int) -> Int { if i == 20 { concurrent.cancel(stop); } return i; }, stop)")]
-    [InlineData("sum(0..5000000, fn(i: Int) -> Int { if i == 20 { concurrent.cancel(stop); } return 0; }, stop)")]
-    [InlineData("reduce(0..5000000, 0, fn(i: Int) -> Int { if i == 20 { concurrent.cancel(stop); } return 0; }, fn(a: Int, b: Int) -> Int { return a + b; }, stop)")]
+    [InlineData("for_each(0..500000, fn(i: Int) -> Void { wait_or_cancel(i, stop); }, stop)")]
+    [InlineData("map(0..500000, fn(i: Int) -> Int { wait_or_cancel(i, stop); return i; }, stop)")]
+    [InlineData("sum(0..500000, fn(i: Int) -> Int { wait_or_cancel(i, stop); return 0; }, stop)")]
+    [InlineData("reduce(0..500000, 0, fn(i: Int) -> Int { wait_or_cancel(i, stop); return 0; }, fn(a: Int, b: Int) -> Int { return a + b; }, stop)")]
     public void ACancelledLoopFails(string loop) => Assert.Equal("cancelled", GeneratedProgram.RunBothWays($$"""
         include vela.core.parallel as parallel;
         include vela.concurrent as concurrent;
+
+        // The other threads wait, so the loop cannot end before the first part cancels it.
+        fn wait_or_cancel(i: Int, stop: Cancellation) -> Void {
+            if i == 20 { concurrent.cancel(stop); }
+            while i > 20 && !concurrent.is_cancelled(stop) { }
+        }
+
         fn main() -> Void {
             let stop = concurrent.create();
             try { let _result = parallel.{{loop}}; print("ended"); } catch VelaCancellationException error { print("cancelled"); }

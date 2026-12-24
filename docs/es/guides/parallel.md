@@ -101,7 +101,7 @@ Compara todos los objetos en colecciones de hasta 1.024 elementos. En una más l
 ## Fallos y cancelación {#failures}
 
 - Cuando falla una iteración, el bucle lanza el fallo de la **primera** en el orden de los elementos, como un bucle normal. Algunas iteraciones posteriores pueden haberse ejecutado.
-- El último argumento de `for_each`, `map`, `sum` y `reduce` puede ser una `Cancellation` de [`vela.concurrent`](./concurrency). Después de `cancel` no empieza ninguna otra parte del bucle, que lanza `VelaCancellationException`.
+- El último argumento de `for_each`, `map`, `sum` y `reduce` puede ser una `Cancellation` de [`vela.concurrent`](./concurrency). Después de `cancel` no empieza ninguna otra parte del bucle. Si quedaba alguna, el bucle lanza `VelaCancellationException`.
 
 ## Orden y números reales {#order}
 

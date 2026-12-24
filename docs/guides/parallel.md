@@ -101,7 +101,7 @@ It compares every object in collections of up to 1,024 elements. In a longer one
 ## Failures and cancellation {#failures}
 
 - When an iteration fails, the loop raises the failure of the **first** one in the order of the items, as a normal loop does. Some of the later iterations can have run.
-- The last argument of `for_each`, `map`, `sum` and `reduce` can be a `Cancellation` of [`vela.concurrent`](./concurrency). After `cancel`, no other part of the loop starts, and the loop raises `VelaCancellationException`.
+- The last argument of `for_each`, `map`, `sum` and `reduce` can be a `Cancellation` of [`vela.concurrent`](./concurrency). After `cancel`, no other part of the loop starts. If one was left, the loop raises `VelaCancellationException`.
 
 ## Order and real numbers {#order}
 
