@@ -5,15 +5,15 @@ description: "Build a multi-file inventory CLI, enforce visibility, run tests on
 
 # Projects, modules and tests
 
-::: info Vela 0.9.0
-Use the [tagged examples](../examples/#setup) to keep the packages and compiler in sync. With an installed 0.9.0 CLI, replace `dotnet $vela` with `vela`. The steps below also work from a local build.
+::: info Vela 0.9.1
+Use the [tagged examples](../examples/#setup) to keep the packages and compiler in sync. With an installed 0.9.1 CLI, replace `dotnet $vela` with `vela`. The steps below also work from a local build.
 :::
 
 ## Set up the CLI {#preparar-la-cli}
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) that matches the repository's `global.json`. Run the following in PowerShell. If you already have a checkout, start in the repository root and skip the first two commands.
 
 ~~~powershell
-git clone --branch v0.9.0 https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.9.1 https://github.com/stescobedo92/VelaMiniCompiler.git
 Set-Location VelaMiniCompiler
 dotnet build Vela.slnx -c Release
 $vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
@@ -23,7 +23,7 @@ dotnet $vela doctor
 In Bash, set `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/vela.dll"` and use `dotnet "$vela"`. The diagnostic command locates the SDK, signed catalog and runtime projects. For [Native AOT](/guides/targets), also verify the linker and native tools on the build host.
 
 ## Reserve inventory {#construir-una-reserva-de-inventario}
-The [stock package](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.0/examples/packages/stock) accepts a reservation up to the current quantity. Reserving every available unit returns `Some(0)`. An invalid reservation returns `None`. Callers can distinguish an empty warehouse from a rejected request.
+The [stock package](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.1/examples/packages/stock) accepts a reservation up to the current quantity. Reserving every available unit returns `Some(0)`. An invalid reservation returns `None`. Callers can distinguish an empty warehouse from a rejected request.
 
 ### 1. Declare the package {#_1-declarar-el-paquete}
 The `examples/packages/stock/vela.toml` manifest specifies the entry point.

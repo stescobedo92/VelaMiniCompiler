@@ -5,7 +5,7 @@ description: "Consulta los módulos integrados y sus adaptadores."
 
 # Módulos principales
 
-Elige una importación y sigue el enlace a un programa completo. La [galería de paquetes](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) muestra las funciones de cada módulo. Los comandos parten de [Vela 0.9.0](../examples/#setup).
+Elige una importación y sigue el enlace a un programa completo. La [galería de paquetes](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) muestra las funciones de cada módulo. Los comandos parten de [Vela 0.9.1](../examples/#setup).
 
 | Importación | Ejemplo ejecutable |
 | --- | --- |

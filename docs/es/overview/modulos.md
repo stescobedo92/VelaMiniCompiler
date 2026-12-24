@@ -6,8 +6,8 @@ lang: es-MX
 
 # Proyectos, módulos y pruebas
 
-::: info Vela 0.9.0
-Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.9.0 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
+::: info Vela 0.9.1
+Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes y el compilador sincronizados. Con la CLI 0.9.1 instalada, sustituye `dotnet $vela` por `vela`. También puedes usar la compilación local de los pasos siguientes.
 :::
 
 ## Preparar la CLI
@@ -15,7 +15,7 @@ Usa los [ejemplos de la etiqueta](../examples/#setup) para mantener los paquetes
 Instala el [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) compatible con el `global.json` del repositorio. En una consola de PowerShell, ejecuta lo siguiente. Si ya tienes el repositorio, empieza en su raíz y omite la clonación.
 
 ~~~powershell
-git clone --branch v0.9.0 https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.9.1 https://github.com/stescobedo92/VelaMiniCompiler.git
 Set-Location VelaMiniCompiler
 dotnet build Vela.slnx -c Release
 $vela = (Resolve-Path 'src/Vela.Cli/bin/Release/net10.0/vela.dll').Path
@@ -26,7 +26,7 @@ En Bash puedes guardar la ruta con `vela="$PWD/src/Vela.Cli/bin/Release/net10.0/
 
 ## Construir una reserva de inventario
 
-El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.0/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
+El paquete [stock](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.1/examples/packages/stock) acepta una reserva que no supere las existencias. Reservar exactamente lo disponible devuelve `Some(0)`. Una reserva inválida devuelve `None`. Así el consumidor puede distinguir entre un almacén que acaba de quedarse vacío y una operación rechazada.
 
 ### 1. Declarar el paquete
 

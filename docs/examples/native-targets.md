@@ -89,7 +89,7 @@ vela portable $control --target wasi --output artifacts/wasi
 node eng/tests/portable-control.mjs artifacts/wasm/portable-control.wasm artifacts/wasi/portable-control.wasm
 ~~~
 
-The [Node test](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.9.0/eng/tests/portable-control.mjs) calls the reactor exports, inspects memory and runs the WASI command. It checks invalid output pointers and arithmetic boundaries too. For a visible app with controls, build [Stockroom with `--target web`](../overview/platforms#web).
+The [Node test](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.9.1/eng/tests/portable-control.mjs) calls the reactor exports, inspects memory and runs the WASI command. It checks invalid output pointers and arithmetic boundaries too. For a visible app with controls, build [Stockroom with `--target web`](../overview/platforms#web).
 
 ## Use NuGet and the managed browser runtime {#managed}
 

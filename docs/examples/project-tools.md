@@ -5,7 +5,7 @@ description: "Pass arguments, load configuration, capture logs, consume a native
 
 # From a CLI to a tested package
 
-Keep the [0.9.0 repository layout](./#setup). These manifests use relative paths to `packages/`. Copying `main.vela` alone leaves those dependencies unresolved.
+Keep the [0.9.1 repository layout](./#setup). These manifests use relative paths to `packages/`. Copying `main.vela` alone leaves those dependencies unresolved.
 
 ## Parse arguments and log a request {#cli}
 

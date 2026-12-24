@@ -70,7 +70,7 @@ vela nuget-lock managed --target win-x64
 vela publish managed --target win-x64 --mode framework-dependent
 ~~~
 
-Ejecuta el primer y el tercer comando al aprobar cambios en el grafo. Guarda en el repositorio `vela.nuget.lock.json` y un `vela.nuget.<rid>.lock.json` por destino. El SDK comprueba versiones y huellas de contenido de paquetes directos y transitivos. Desde la versión 0.9.0, el primer `run`, `test` o `build` de un destino crea el bloqueo que falta y lo indica. Con `--locked`, adecuado para CI, el comando falla en su lugar. Un bloqueo que existe se aplica siempre: una versión desactualizada genera `NU1004`. Revisa los cambios antes de regenerar el bloqueo. El archivo independiente `vela.lock` corresponde a paquetes de Vela.
+Ejecuta el primer y el tercer comando al aprobar cambios en el grafo. Guarda en el repositorio `vela.nuget.lock.json` y un `vela.nuget.<rid>.lock.json` por destino. El SDK comprueba versiones y huellas de contenido de paquetes directos y transitivos. Desde la versión 0.9.1, el primer `run`, `test` o `build` de un destino crea el bloqueo que falta y lo indica. Con `--locked`, adecuado para CI, el comando falla en su lugar. Un bloqueo que existe se aplica siempre: una versión desactualizada genera `NU1004`. Revisa los cambios antes de regenerar el bloqueo. El archivo independiente `vela.lock` corresponde a paquetes de Vela.
 
 ## LLVM, C y C++ {#portable}
 
