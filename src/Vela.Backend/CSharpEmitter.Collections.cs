@@ -37,7 +37,7 @@ internal sealed partial class CSharpEmitter
     {
         EnsureAssignable(VelaType.WholeNumber, indexValue.Type, index.Index.Span);
         var elementType = receiver.Type.TypeArguments.Count == 1 ? receiver.Type.TypeArguments[0] : VelaType.Unknown;
-        return ElementRead(receiver, indexValue, elementType, index);
+        return receiver.View is { } parts ? PartRead(parts, indexValue, index) : ElementRead(receiver, indexValue, elementType, index);
     }
 
     private ExpressionResult EmitArrayIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)

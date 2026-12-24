@@ -159,7 +159,7 @@ public static partial class VelaTextOperations
 
     private static string Invariant(int value) => value.ToString(CultureInfo.InvariantCulture);
 
-    private static void RequireSearch(string search, string role, string sourceLocation)
+    internal static void RequireSearch(string search, string role, string sourceLocation)
     {
         if (search.Length == 0)
         {
@@ -198,8 +198,22 @@ public static class VelaTextBuilder
         _ = builder.Append(value);
     }
 
+    /// <summary>Adds a part of a text.</summary>
+    public static void AddText(this StringBuilder builder, ReadOnlySpan<char> value, string sourceLocation)
+    {
+        RequireRoom(builder, value.Length, sourceLocation);
+        _ = builder.Append(value);
+    }
+
     /// <summary>Adds a text and <c>\n</c>, on every system.</summary>
     public static void AddLine(this StringBuilder builder, string value, string sourceLocation)
+    {
+        RequireRoom(builder, value.Length + 1, sourceLocation);
+        _ = builder.Append(value).Append('\n');
+    }
+
+    /// <summary>Adds a part of a text and <c>\n</c>.</summary>
+    public static void AddLine(this StringBuilder builder, ReadOnlySpan<char> value, string sourceLocation)
     {
         RequireRoom(builder, value.Length + 1, sourceLocation);
         _ = builder.Append(value).Append('\n');

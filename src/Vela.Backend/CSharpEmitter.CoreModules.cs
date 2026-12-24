@@ -178,7 +178,10 @@ internal sealed partial class CSharpEmitter
         _ => ReportUnknownCoreOperation(operation, "vela.core.tcp")
     };
 
-    private ExpressionResult EmitTextCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
+    private ExpressionResult EmitTextCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) =>
+        WithView(call, operation.Text, arguments, EmitTextOperation(call, operation, arguments));
+
+    private ExpressionResult EmitTextOperation(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
         "length" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.Text], values => $"VelaTextOperations.Length({values[0]})") with { Range = _optimize ? ValueRange.Count : null },
         "contains" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text, VelaType.Text], values => $"VelaTextOperations.Contains({values[0]}, {values[1]})"),

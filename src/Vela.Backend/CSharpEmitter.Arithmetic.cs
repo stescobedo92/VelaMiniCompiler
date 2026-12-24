@@ -551,7 +551,7 @@ internal sealed partial class CSharpEmitter
     /// <summary>Adds what the optimizer needs to know about the number of elements of a collection.</summary>
     private ExpressionResult CountRead(ExpressionResult receiver, VelaType type, string property)
     {
-        var result = new ExpressionResult(type, $"{receiver.Items ?? receiver.Code}.{property}");
+        var result = new ExpressionResult(type, $"{receiver.Items ?? receiver.View ?? receiver.Code}.{property}");
         return !_optimize || !IsBuiltInCollection(receiver.Type) ? result : result with
         {
             Range = HasRange(type) ? ValueRange.Count : null,
