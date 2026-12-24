@@ -528,6 +528,7 @@ them. Their aliases default to the final module name.
 | `vela.concurrent` | cancellation, `sleep_async`, mutex/RwLock operations, and task-group create/spawn/join |
 | `vela.core.http` | hosted HTTP/REST, Swagger/OpenAPI, simple and detailed TLS client requests, redirect limits, and streamed bodies |
 | `vela.core.parallel` | loops, sums and sorts on several cores, without shared changes |
+| `vela.core.simd` | `Double4` and `Mask4`, which compute four numbers at a time, and fast sums of lists and bytes |
 | `vela.core.di` | Microsoft DI-style service collection/provider, automatic primary-constructor injection, lifetimes, scopes, keyed and multi-resolution |
 
 ```vela

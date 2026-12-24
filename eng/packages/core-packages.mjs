@@ -11,8 +11,8 @@ const read = (...path) => readFileSync(join(root, ...path), "utf8").replaceAll("
 const site = "https://stescobedo92.github.io/VelaMiniCompiler";
 const version = read("VERSION").trim();
 
-// The first version of the compiler with a module that is newer than these packages.
-const since = { parallel: "0.10.0", secret: "0.9.0" };
+// The first version of the compiler with all the functions of a module, when it is not 0.8.0.
+const since = { parallel: "0.10.0", secret: "0.9.0", simd: "0.11.0" };
 
 // summary, tags, page of the documentation, example
 const modules = {
@@ -223,11 +223,11 @@ fn main() -> Void {
     print(password);
     print(secret.reveal(password) != "");
 }`],
-  simd: ["Fast sums and dot products of bytes.", "simd, performance", "examples/data-formats#streams", `
-include vela.core.bytes as bytes;
-
+  simd: ["Compute four numbers at a time in images, statistics and simulations.", "simd, vector, performance, math", "guides/simd", `
 fn main() -> Void {
-    print(simd.sum_bytes(bytes.encode("1234")));
+    let prices = simd.of(10.0, 20.0, 30.0, 40.0);
+    print(simd.sum(prices * 1.16 + 5.0));
+    print(simd.largest([3.5, 8.0, 1.25]).value);
 }`],
   sqlite: ["SQLite with typed rows, transactions and migrations.", "database, sql, sqlite", "examples/sql-engines#sqlite", `
 record Note {

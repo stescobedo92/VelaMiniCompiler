@@ -17,7 +17,7 @@ Choose an import and follow its link to a complete program. The [package gallery
 | `vela.core.io`, `vela.core.system` | [Write a report and capture a child process](../examples/files-and-processes#process) |
 | `vela.core.json`, `vela.core.yaml` | [Deserialize nested records and collections](../examples/data-formats) |
 | `vela.core.uuid` | [Round-trip identifiers](../examples/data-formats#streams) |
-| `vela.core.bytes`, `vela.core.stream`, `vela.core.simd` | [Read binary data and compute a dot product](../examples/data-formats#streams) |
+| `vela.core.bytes`, `vela.core.stream` | [Read binary data](../examples/data-formats#streams) |
 | `vela.core.xml`, `vela.core.regex` | [Extract fields and handle a failed pattern](../examples/data-formats#streams) |
 | `vela.core.ownership` | [Transfer a resource and borrow it for a limited scope](../examples/native-targets#ownership) |
 | `vela.core.nuget` | [Call a static .NET method with a pinned dependency](../examples/native-targets#managed) |
@@ -31,6 +31,7 @@ Choose an import and follow its link to a complete program. The [package gallery
 | `vela.core.app` | [Write one application for the web, Android and the desktop](../guides/apps) |
 | `vela.core.gui` | [Compose desktop windows, tabs and event handlers](../examples/desktop) |
 | `vela.core.parallel` | [Run loops, sums and sorts on several cores](../guides/parallel) |
+| `vela.core.simd` | [Compute four numbers at a time in images, statistics and simulations](../guides/simd) |
 | `vela.concurrent` | [Coordinate tasks with a channel, cancellation and a mutex](../examples/concurrent-pipeline) |
 
 The installer includes eight adapter projects beside the base runtime. Applications, GUI, HTTP (including GraphQL), gRPC, SQLite, PostgreSQL, DuckDB and YAML activate through imports. Dependency injection uses generated factories in the core runtime. See the [standard library](./standard-library) for source packages.

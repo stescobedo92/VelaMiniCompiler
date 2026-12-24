@@ -17,7 +17,7 @@ Elige una importación y sigue el enlace a un programa completo. La [galería de
 | `vela.core.io`, `vela.core.system` | [Guardar un informe y capturar la salida de un proceso](../examples/files-and-processes#process) |
 | `vela.core.json`, `vela.core.yaml` | [Deserializar registros anidados y colecciones](../examples/data-formats) |
 | `vela.core.uuid` | [Recuperar identificadores](../examples/data-formats#streams) |
-| `vela.core.bytes`, `vela.core.stream`, `vela.core.simd` | [Leer datos binarios y calcular un producto escalar](../examples/data-formats#streams) |
+| `vela.core.bytes`, `vela.core.stream` | [Leer datos binarios](../examples/data-formats#streams) |
 | `vela.core.xml`, `vela.core.regex` | [Extraer campos y controlar un patrón inválido](../examples/data-formats#streams) |
 | `vela.core.ownership` | [Transferir un recurso y prestarlo en un ámbito limitado](../examples/native-targets#ownership) |
 | `vela.core.nuget` | [Llamar a un método estático .NET con una dependencia fijada](../examples/native-targets#managed) |
@@ -31,6 +31,7 @@ Elige una importación y sigue el enlace a un programa completo. La [galería de
 | `vela.core.app` | [Escribir una aplicación para la web, Android y el escritorio](../guides/apps) |
 | `vela.core.gui` | [Componer ventanas, pestañas y eventos de escritorio](../examples/desktop) |
 | `vela.core.parallel` | [Ejecutar bucles, sumas y ordenaciones en varios núcleos](../guides/parallel) |
+| `vela.core.simd` | [Calcular cuatro números a la vez en imágenes, estadística y simulaciones](../guides/simd) |
 | `vela.concurrent` | [Coordinar tareas con un canal, cancelación y un mutex](../examples/concurrent-pipeline) |
 
 El instalador incluye ocho proyectos adaptadores junto al runtime base. Las aplicaciones, GUI, HTTP (incluido GraphQL), gRPC, SQLite, PostgreSQL, DuckDB y YAML se activan mediante importaciones. La inyección de dependencias usa fábricas generadas en el runtime base. Consulta los paquetes de código fuente en la [biblioteca estándar](./standard-library).
