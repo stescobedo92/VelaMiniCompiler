@@ -1,0 +1,277 @@
+include vela.core.env;
+include vela.core.math;
+include vela.core.parallel;
+include vela.core.time;
+
+record Sale {
+    id: Int;
+    total: Int;
+}
+
+fn inside(y: Int, n: Int) -> Int {
+    let ci = 2.0 * Double(y) / Double(n) - 1.0;
+    var inside = 0;
+    for x in 0..n {
+        let cr = 2.0 * Double(x) / Double(n) - 1.5;
+        var zr = 0.0;
+        var zi = 0.0;
+        var i = 0;
+        while i < 50 && zr * zr + zi * zi <= 4.0 {
+            let t = zr * zr - zi * zi + cr;
+            zi = 2.0 * zr * zi + ci;
+            zr = t;
+            i += 1;
+        }
+        if i == 50 {
+            inside += 1;
+        }
+    }
+    return inside;
+}
+
+fn mandelbrot_loop() -> Long {
+    var total = 0;
+    for y in 0..1000 {
+        total += inside(y, 1000);
+    }
+    return Long(total);
+}
+
+fn mandelbrot_parallel() -> Long {
+    return Long(parallel.sum(0..1000, fn(y: Int) -> Int { return inside(y, 1000); }));
+}
+
+fn matrix(n: Int, factor: Int) -> Array<Double> {
+    let result = Array<Double>(n * n);
+    for i in 0..n * n {
+        result[i] = Double(i % factor);
+    }
+    return result;
+}
+
+fn total(values: Array<Double>) -> Long {
+    var sum = 0.0;
+    for value in values {
+        sum += value;
+    }
+    return Long(sum);
+}
+
+fn matrix_loop() -> Long {
+    let n = 512;
+    let a = matrix(n, 7);
+    let b = matrix(n, 5);
+    let c = Array<Double>(n * n);
+    for i in 0..n {
+        for k in 0..n {
+            let x = a[i * n + k];
+            for j in 0..n {
+                c[i * n + j] += x * b[k * n + j];
+            }
+        }
+    }
+    return total(c);
+}
+
+fn matrix_parallel() -> Long {
+    let n = 512;
+    let a = matrix(n, 7);
+    let b = matrix(n, 5);
+    let c = Array<Double>(n * n);
+    parallel.for_each(0..n, fn(i: Int) -> Void {
+        for k in 0..n {
+            let x = a[i * n + k];
+            for j in 0..n {
+                c[i * n + j] += x * b[k * n + j];
+            }
+        }
+    });
+    return total(c);
+}
+
+fn cell(i: Int, j: Int) -> Double {
+    return 1.0 / Double((i + j) * (i + j + 1) / 2 + i + 1);
+}
+
+fn row(i: Int, v: Array<Double>) -> Double {
+    var sum = 0.0;
+    for j in 0..v.length {
+        sum += cell(i, j) * v[j];
+    }
+    return sum;
+}
+
+fn column(i: Int, v: Array<Double>) -> Double {
+    var sum = 0.0;
+    for j in 0..v.length {
+        sum += cell(j, i) * v[j];
+    }
+    return sum;
+}
+
+fn norm(u: Array<Double>, v: Array<Double>) -> Long {
+    var a = 0.0;
+    var b = 0.0;
+    for i in 0..u.length {
+        a += u[i] * v[i];
+        b += v[i] * v[i];
+    }
+    return Long(math.sqrt(a / b) * 1000000000.0);
+}
+
+fn spectral_loop() -> Long {
+    let n = 1000;
+    let u = Array<Double>(n);
+    let v = Array<Double>(n);
+    let t = Array<Double>(n);
+    for i in 0..n {
+        u[i] = 1.0;
+    }
+    for _i in 0..10 {
+        for i in 0..n { t[i] = row(i, u); }
+        for i in 0..n { v[i] = column(i, t); }
+        for i in 0..n { t[i] = row(i, v); }
+        for i in 0..n { u[i] = column(i, t); }
+    }
+    return norm(u, v);
+}
+
+fn spectral_parallel() -> Long {
+    let n = 1000;
+    let u = Array<Double>(n);
+    let v = Array<Double>(n);
+    let t = Array<Double>(n);
+    for i in 0..n {
+        u[i] = 1.0;
+    }
+    for _i in 0..10 {
+        parallel.for_each(0..n, fn(i: Int) -> Void { t[i] = row(i, u); });
+        parallel.for_each(0..n, fn(i: Int) -> Void { v[i] = column(i, t); });
+        parallel.for_each(0..n, fn(i: Int) -> Void { t[i] = row(i, v); });
+        parallel.for_each(0..n, fn(i: Int) -> Void { u[i] = column(i, t); });
+    }
+    return norm(u, v);
+}
+
+fn numbers(count: Int) -> List<Int> {
+    let result = List<Int>();
+    var k = 1;
+    for _i in 0..count {
+        k = Int(Long(k) * 48271L % 2147483647L);
+        result.append(k);
+    }
+    return result;
+}
+
+fn check(values: List<Int>) -> Long {
+    var result = 0L;
+    for value in values {
+        result = (result * 31L + Long(value)) % 1000000007L;
+    }
+    return result;
+}
+
+fn numbers_loop() -> Long {
+    let values = numbers(2000000);
+    let start = time.monotonic_ticks();
+    values.sort();
+    print_part("numbers", "loop", start);
+    return check(values);
+}
+
+fn numbers_parallel() -> Long {
+    let values = numbers(2000000);
+    let start = time.monotonic_ticks();
+    parallel.sort(values);
+    print_part("numbers", "parallel", start);
+    return check(values);
+}
+
+fn sales(count: Int) -> List<Sale> {
+    let result = List<Sale>();
+    for number in numbers(count) {
+        result.append(Sale(result.count, number % 100000));
+    }
+    return result;
+}
+
+fn compare(a: Sale, b: Sale) -> Int {
+    return if a.total != b.total { a.total - b.total } else { a.id - b.id };
+}
+
+fn check_sales(values: List<Sale>) -> Long {
+    var result = 0L;
+    for value in values {
+        result = (result * 31L + Long(value.id)) % 1000000007L;
+    }
+    return result;
+}
+
+fn records_loop() -> Long {
+    let values = sales(500000);
+    let start = time.monotonic_ticks();
+    values.sort_with(compare);
+    print_part("records", "loop", start);
+    return check_sales(values);
+}
+
+fn records_parallel() -> Long {
+    let values = sales(500000);
+    let start = time.monotonic_ticks();
+    parallel.sort_with(values, compare);
+    print_part("records", "parallel", start);
+    return check_sales(values);
+}
+
+/// Writes the time of a sort without the one of its preparation.
+fn print_part(name: Text, way: Text, start: Long) -> Void {
+    print($"part {name} {way} {Double(time.elapsed_microseconds(start, time.monotonic_ticks())) / 1000.0}");
+}
+
+fn small_loop() -> Long {
+    var result = 0L;
+    for i in 0..1000000 {
+        result += Long(i % 8);
+    }
+    return result;
+}
+
+fn small_parallel() -> Long {
+    // A loop with little work, which one thread does alone.
+    var result = 0L;
+    for _i in 0..125000 {
+        result += parallel.sum(0..8, fn(i: Int) -> Long { return Long(i); });
+    }
+    return result;
+}
+
+fn measure(name: Text, way: Text, work: Fn<(), Long>) -> Void {
+    let chosen = env.argument(0);
+    if chosen.has_value && chosen.value != name {
+        return;
+    }
+    var best = 9223372036854775807L;
+    var result = 0L;
+    for _i in 0..7 {
+        let start = time.monotonic_ticks();
+        result = work();
+        best = math.min(best, time.elapsed_microseconds(start, time.monotonic_ticks()));
+    }
+    print($"total {name} {way} {Double(best) / 1000.0} {result}");
+}
+
+fn main() -> Void {
+    print($"cores {parallel.cores()}");
+    measure("mandelbrot", "loop", mandelbrot_loop);
+    measure("mandelbrot", "parallel", mandelbrot_parallel);
+    measure("matrix", "loop", matrix_loop);
+    measure("matrix", "parallel", matrix_parallel);
+    measure("spectral", "loop", spectral_loop);
+    measure("spectral", "parallel", spectral_parallel);
+    measure("numbers", "loop", numbers_loop);
+    measure("numbers", "parallel", numbers_parallel);
+    measure("records", "loop", records_loop);
+    measure("records", "parallel", records_parallel);
+    measure("small", "loop", small_loop);
+    measure("small", "parallel", small_parallel);
+}

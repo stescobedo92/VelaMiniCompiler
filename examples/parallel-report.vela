@@ -1,0 +1,74 @@
+include vela.core.parallel;
+include vela.core.text;
+
+/// One sale of a shop.
+record Sale {
+    shop: Int;
+    cents: Long;
+}
+
+/// The sales of one shop.
+record Total {
+    shop: Int;
+    sales: Int;
+    cents: Long;
+}
+
+/// Creates the same sales in every run.
+fn create_sale(index: Int) -> Sale {
+    let mixed = (Long(index) * 7919L + 104729L) % 1000003L;
+    return Sale(Int(mixed % 6L), 100L + mixed % 9900L);
+}
+
+/// Adds the sales of one shop.
+fn total_of(shop: Int, sales: Array<Sale>) -> Total {
+    var count = 0;
+    var cents = 0L;
+    for sale in sales {
+        if sale.shop == shop {
+            count += 1;
+            cents += sale.cents;
+        }
+    }
+    return Total(shop, count, cents);
+}
+
+/// Smooths each row of an image. Every iteration writes the row with its own number.
+fn smooth(image: Array<Int>, width: Int, height: Int) -> Array<Int> {
+    let result = Array<Int>(image.length);
+    parallel.for_each(0..height, fn(y: Int) -> Void {
+        for x in 0..width {
+            let left = if x > 0 { image[y * width + x - 1] } else { 0 };
+            let right = if x < width - 1 { image[y * width + x + 1] } else { 0 };
+            result[y * width + x] = (left + image[y * width + x] + right) / 3;
+        }
+    });
+    return result;
+}
+
+fn main() -> Void {
+    let sales = parallel.map(0..200000, create_sale);
+    let income = parallel.sum(sales, fn(sale: Sale) -> Long { return sale.cents; });
+    let largest = parallel.reduce(sales, 0L, fn(sale: Sale) -> Long { return sale.cents; }, fn(
+        left: Long,
+        right: Long
+    ) -> Long {
+        return if left > right { left } else { right };
+    });
+    print($"{sales.length} sales, {income} cents, the largest one is {largest}");
+
+    let totals = List<Total>();
+    for total in parallel.map(0..6, fn(shop: Int) -> Total { return total_of(shop, sales); }) {
+        totals.append(total);
+    }
+    parallel.sort_with(
+        totals,
+        fn(left: Total, right: Total) -> Int { return right.sales - left.sales; }
+    );
+    for total in totals {
+        print($"shop {total.shop}: {total.sales} sales, {total.cents} cents");
+    }
+
+    let image = parallel.map(0..64 * 48, fn(i: Int) -> Int { return i * 31 % 256; });
+    print(parallel.sum(smooth(image, 64, 48), fn(value: Int) -> Int { return value; }));
+}

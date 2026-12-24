@@ -5,8 +5,8 @@ using System.Runtime.CompilerServices;
 namespace Vela.Runtime;
 
 /// <content>
-/// The sorts on several cores. Each core sorts a part of the elements, and then all of them merge the parts by pairs. The
-/// result is the one of the sorts on one core, because every step keeps the order of equal elements.
+/// The sorts on several cores that compare the elements. Each core sorts a part of them, and then all of them merge the parts
+/// by pairs. The result is the one of the sorts on one core, because every step keeps the order of equal elements.
 /// </content>
 internal static partial class VelaSorting
 {
@@ -37,6 +37,10 @@ internal static partial class VelaSorting
             {
                 MergeInto((string[])(object)items, (string[])(object)scratch, count, default(TextSorter), sourceLocation);
             }
+            else if (DigitsOf<T>() > 0)
+            {
+                SortNumbers(items, scratch, count, default(DigitNumbers<T, ValueDigits<T>, ShortValues<T>>), sourceLocation);
+            }
             else
             {
                 MergeInto(items, scratch, count, default(ValueSorter<T>), sourceLocation);
@@ -60,6 +64,10 @@ internal static partial class VelaSorting
             if (typeof(TKey) == typeof(string))
             {
                 SortRuns((VelaKeyedPosition<string>[])(object)entries, (VelaKeyedPosition<string>[])(object)scratch, count, default(TextKeySorter), sourceLocation);
+            }
+            else if (DigitsOf<TKey>() > 0)
+            {
+                SortNumbers(entries, scratch, count, default(DigitNumbers<VelaKeyedPosition<TKey>, VelaKeyOrder<TKey>, ShortKeys<TKey>>), sourceLocation);
             }
             else
             {
@@ -126,7 +134,7 @@ internal static partial class VelaSorting
             }
 
             VelaParallelWork.Run(count, new PackKeys<T, TKeys>(items, numbers, all, positionBits), null, sourceLocation);
-            SortRuns(numbers, scratch, count, new NumberSorter(positionBits, all.Bits(TKeys.Count)), sourceLocation);
+            SortNumbers(numbers, scratch, count, new PackedNumbers(positionBits, all.Bits(TKeys.Count)), sourceLocation);
             Arrange(items, count, new PackedPositions(numbers, positionBits), sourceLocation);
             return true;
         }
@@ -247,7 +255,7 @@ internal static partial class VelaSorting
         public void Sort(Span<T> run, Span<T> scratch) => VelaSorting.Sort(run);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool IsBefore(T left, T right) => DigitsOf<T>() > 0 ? ToDigits(left) < ToDigits(right) : VelaCompare.Compare(left, right) < 0;
+        public bool IsBefore(T left, T right) => VelaCompare.Compare(left, right) < 0;
     }
 
     private readonly struct TextSorter : ISorter<string>
@@ -259,21 +267,10 @@ internal static partial class VelaSorting
 
     private readonly struct KeySorter<TKey> : ISorter<VelaKeyedPosition<TKey>>
     {
-        public void Sort(Span<VelaKeyedPosition<TKey>> run, Span<VelaKeyedPosition<TKey>> scratch)
-        {
-            if (UsesDigits<TKey>(run.Length))
-            {
-                SortByDigits<VelaKeyedPosition<TKey>, VelaKeyOrder<TKey>>(run, scratch, DigitsOf<TKey>());
-            }
-            else
-            {
-                StableSort(run, scratch, default(VelaKeyOrder<TKey>));
-            }
-        }
+        public void Sort(Span<VelaKeyedPosition<TKey>> run, Span<VelaKeyedPosition<TKey>> scratch) => StableSort(run, scratch, default(VelaKeyOrder<TKey>));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool IsBefore(VelaKeyedPosition<TKey> left, VelaKeyedPosition<TKey> right) =>
-            DigitsOf<TKey>() > 0 ? ToDigits(left.Key) < ToDigits(right.Key) : VelaCompare.Compare(left.Key, right.Key) < 0;
+        public bool IsBefore(VelaKeyedPosition<TKey> left, VelaKeyedPosition<TKey> right) => VelaCompare.Compare(left.Key, right.Key) < 0;
     }
 
     private readonly struct TextKeySorter : ISorter<VelaKeyedPosition<string>>
@@ -290,27 +287,6 @@ internal static partial class VelaSorting
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsBefore(int left, int right) => order.Invoke(items[left], items[right]) < 0;
-    }
-
-    /// <summary>Sorts numbers whose last bits are the position of the element, so all of them are different.</summary>
-    private readonly struct NumberSorter(int positionBits, int bits) : ISorter<ulong>
-    {
-        public void Sort(Span<ulong> run, Span<ulong> scratch)
-        {
-            if (bits == 0)
-            {
-                return;
-            }
-
-            var sorted = SortBits(run, scratch, positionBits, bits);
-            if (sorted != run)
-            {
-                sorted.CopyTo(run);
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public bool IsBefore(ulong left, ulong right) => left < right;
     }
 
     /// <summary>The elements that a thread merges: a part of the left side and one of the right side.</summary>

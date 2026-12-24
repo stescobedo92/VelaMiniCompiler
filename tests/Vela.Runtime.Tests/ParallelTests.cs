@@ -215,6 +215,35 @@ public sealed class ParallelTests
     }
 
     [Fact]
+    public void NumbersFarFromTheOtherOnesDoNotChangeTheOrder()
+    {
+        // Almost all the numbers go to one group, once or several times.
+        foreach (var size in new[] { 32_767, 32_768, 200_000, 900_001 })
+        {
+            foreach (var spread in new Func<int, long>[]
+            {
+                index => index % 1000 == 0 ? long.MaxValue - index : _random.Next(5000),
+                index => 1L << _random.Next(63),
+                index => (index % 3 == 0 ? -1 : 1) * (_random.NextInt64(1L << 40) >> _random.Next(40)),
+                index => size - index,
+                index => index == size / 2 ? long.MinValue + 1 : index,
+                index => _random.Next(2) * (long.MaxValue / 2)
+            })
+            {
+                var numbers = Enumerable.Range(0, size).Select(spread).ToArray();
+                CheckValues(numbers);
+                CheckValues(numbers.Select(static number => (int)number));
+                CheckValues(numbers.Select(static number => number / 3d));
+                var rows = numbers.Select(static (number, index) => new Row((int)(number >> 20), index)).ToArray();
+                var expected = rows.OrderBy(static row => row.Key).ToArray();
+                CheckRows(expected, rows, static list => VelaParallel.SortBy<Row, int, VelaFunction<Row, int>>(list, new(static row => row.Key), Line));
+                CheckRows(expected, rows, static list => VelaParallel.SortBy<Row, long, VelaFunction<Row, long>>(list, new(static row => row.Key * 3L), Line));
+                CheckRows(expected, rows, static list => VelaParallel.SortWith<Row, VelaFunction<Row, Row, int>, Keys>(list, new(static (left, right) => left.Key.CompareTo(right.Key)), Line));
+            }
+        }
+    }
+
+    [Fact]
     public void ASortWithAFunctionThatFailsChangesNothing()
     {
         var rows = Enumerable.Range(0, 40_000).Select(index => new Row(_random.Next(), index)).ToArray();
