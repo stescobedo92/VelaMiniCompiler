@@ -70,6 +70,16 @@ fn main() -> Void {
 }
 ```
 
+### Cifrar la conexión {#postgres-tls}
+
+Si la cadena no dice nada, la conexión usa cifrado solo cuando el servidor lo ofrece, y no comprueba con quién habla. Fuera de tu propia máquina o de una red privada, pide las dos cosas:
+
+```text
+Host=db.example.com;Database=store;Username=app;Password=…;SSL Mode=VerifyFull
+```
+
+`VerifyFull` comprueba el certificado y el nombre del servidor. Si una entidad propia firmó el certificado, añade `Root Certificate=/ruta/ca.pem`. Consulta los [modos de cifrado de Npgsql](https://www.npgsql.org/doc/security.html).
+
 Ambos adaptadores devuelven los resultados de consultas convencionales como texto JSON.
 
 `db.query_one<T>` comprueba la conversión a un registro en ejecución y devuelve `None` cuando no hay filas. `db.begin`, `db.commit` y `db.rollback` operan sobre la conexión. Consulta las [pruebas de transacciones con ambos motores](/es/overview/support#transactions).

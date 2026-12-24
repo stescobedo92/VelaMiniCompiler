@@ -76,6 +76,16 @@ fn main() -> Void {
 }
 ```
 
+### Encrypt the connection {#postgres-tls}
+
+When the connection string says nothing, the connection is encrypted only if the server offers it, and it does not check who answers. Outside your own computer or a private network, ask for both:
+
+```text
+Host=db.example.com;Database=store;Username=app;Password=…;SSL Mode=VerifyFull
+```
+
+`VerifyFull` checks the certificate and the name of the server. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. See the [encryption modes of Npgsql](https://www.npgsql.org/doc/security.html).
+
 Both adapters return query results as JSON text for a simple AOT-friendly surface.
 
 ## Columns that can be null {#null}
