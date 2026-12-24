@@ -117,7 +117,7 @@ public sealed class TestModeTests
             Assert.Contains("test adds_small_numbers ... ok", all.StandardOutput, StringComparison.Ordinal);
             Assert.Contains("test detects_a_wrong_sum ... FAILED", all.StandardOutput, StringComparison.Ordinal);
             Assert.Contains("test runs_async_tests ... ok", all.StandardOutput, StringComparison.Ordinal);
-            Assert.Contains("expected 5, got 4 (at tests.vela:17:5)", all.StandardOutput, StringComparison.Ordinal);
+            Assert.Contains("expected 5, got 4 (tests.vela:17:5)", all.StandardOutput, StringComparison.Ordinal);
             Assert.Contains("test result: FAILED. 2 passed; 1 failed; 0 filtered out;", all.StandardOutput, StringComparison.Ordinal);
             Assert.DoesNotContain("main must not run", all.StandardOutput, StringComparison.Ordinal);
 

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Vela.Http;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Http.Runtime.Tests;
@@ -86,12 +87,13 @@ public sealed class HttpDetailedClientTests
         using var target = new RawCaptureServer("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         using var redirector = new RawCaptureServer($"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target.Port}/landing\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         var response = await Task.Run(() => VelaHttpClient.Send(
-            "GET", $"http://127.0.0.1:{redirector.Port}/start", null, "Authorization: Bearer s3cret\nX-Test: keep-me", timeoutMs: 10000, maxRedirects: 3));
+            "GET", $"http://127.0.0.1:{redirector.Port}/start", null, "Authorization: Bearer s3cret\nX-Test: remove-me\nAccept-Language: es", timeoutMs: 10000, maxRedirects: 3));
         Assert.Equal(200, response.StatusCode);
         var targetRequest = await target.Captured.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.DoesNotContain("Authorization", targetRequest, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("s3cret", targetRequest, StringComparison.Ordinal);
-        Assert.Contains("X-Test: keep-me", targetRequest, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("remove-me", targetRequest, StringComparison.Ordinal);
+        Assert.Contains("Accept-Language: es", targetRequest, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -108,12 +110,34 @@ public sealed class HttpDetailedClientTests
     [Fact]
     public void Send_RejectsUnsupportedMethodsAndMalformedHeaders()
     {
-        Assert.Throws<ArgumentException>(() => VelaHttpClient.Send("TRACE", "http://127.0.0.1/", null, string.Empty));
-        Assert.Throws<ArgumentException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, "not-a-header"));
-        Assert.Throws<ArgumentOutOfRangeException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, string.Empty, timeoutMs: 1000, maxRedirects: 99));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("TRACE", "http://127.0.0.1/", null, string.Empty));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, "not-a-header"));
+        Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, string.Empty, timeoutMs: 1000, maxRedirects: 99));
     }
 
     /// <summary>Minimal raw HTTP server: the first connection redirects, the second serves the target.</summary>
+    [Fact]
+    public async Task ACookieOfAnAnswerDoesNotGoInAnotherRequest()
+    {
+        const string Answer = "HTTP/1.1 200 OK\r\nSet-Cookie: session=ana; Path=/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+        Action<int>[] requests =
+        [
+            static port => VelaHttpClient.Send("GET", $"http://127.0.0.1:{port}/", null, string.Empty, timeoutMs: 10000, maxRedirects: 5),
+            static port => VelaHttp.ClientGet("127.0.0.1", port, "/"),
+            static port => VelaHttp.ClientPost("127.0.0.1", port, "/", "{}")
+        ];
+        foreach (var request in requests)
+        {
+            using var first = new RawCaptureServer(Answer);
+            using var second = new RawCaptureServer(Answer);
+            request(first.Port);
+            request(second.Port);
+
+            // A server uses the same client for all of its users.
+            Assert.DoesNotContain("session=ana", await second.Captured.WaitAsync(TimeSpan.FromSeconds(10)), StringComparison.Ordinal);
+        }
+    }
+
     private sealed class RawRedirectServer : IDisposable
     {
         private readonly TcpListener _listener;

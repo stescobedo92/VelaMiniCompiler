@@ -52,10 +52,25 @@ internal sealed class SqlContracts
         return fields;
     }
 
-    private static string FieldType(RecordFieldSyntax f) => f.Type is NamedTypeSyntax
-        { Qualifier: null, TypeArguments.Count: 0, QuestionToken: null, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or
-            "Float" or "Double" or "Decimal" or "Text" or "Uuid" or "Date" or "Bytes" } type
-        ? type.Identifier.Text : throw new FormatException($"Unsupported SQL field '{f.Identifier.Text}'.");
+    private static string FieldType(RecordFieldSyntax f) =>
+        ScalarType(f.Type) ?? throw new FormatException($"Unsupported SQL field '{f.Identifier.Text}'.");
+
+    /// <summary>Returns the name of a type that a column can have, with a question mark when the column can be null.</summary>
+    internal static string? ScalarType(TypeSyntax type) => type switch
+    {
+        NamedTypeSyntax { Qualifier: null, Identifier.Text: "Option", QuestionToken: null, TypeArguments: [NamedTypeSyntax { QuestionToken: null } content] }
+            when ScalarType(content) is { } name && !IsNullable(name) => name + "?",
+        NamedTypeSyntax
+        {
+            Qualifier: null, TypeArguments.Count: 0, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or
+            "Float" or "Double" or "Decimal" or "Text" or "Uuid" or "Date" or "Instant" or "Bytes"
+        } scalar => scalar.Identifier.Text + (scalar.QuestionToken is null ? "" : "?"),
+        _ => null
+    };
+
+    internal static bool IsNullable(string type) => type.EndsWith('?');
+
+    private static string WithoutNull(string type) => type.TrimEnd('?');
 
     internal static bool Identifier(string text) => text.Length is > 0 and <= 63 &&
         (char.IsAsciiLetter(text[0]) || text[0] == '_') && text.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
@@ -64,18 +79,18 @@ internal sealed class SqlContracts
 
     internal string Create(string table, bool postgres, bool sqlite)
     {
-        var columns = Columns(table, postgres, sqlite).Select(f => $"{Quote(f.Key)} {f.Value} NOT NULL");
+        var columns = Columns(table, postgres, sqlite).Select(f => $"{Quote(f.Name)} {f.Type}{(f.IsOptional ? "" : " NOT NULL")}");
         return $"CREATE TABLE IF NOT EXISTS {Quote(table)} ({string.Join(", ", columns)})";
     }
 
-    internal IEnumerable<KeyValuePair<string, string>> Columns(string table, bool postgres, bool sqlite)
+    internal IEnumerable<(string Name, string Type, bool IsOptional)> Columns(string table, bool postgres, bool sqlite)
     {
         if (!_tables.TryGetValue(table, out var fields))
         {
             throw new FormatException($"Missing @table declaration for '{table}'.");
         }
 
-        return fields.Select(f => KeyValuePair.Create(f.Key, SqlType(f.Value)));
+        return fields.Select(f => (f.Key, SqlType(WithoutNull(f.Value)), IsNullable(f.Value)));
 
         string SqlType(string type) => type switch
         {
@@ -83,6 +98,7 @@ internal sealed class SqlContracts
             "Float" => "REAL", "Double" => "DOUBLE PRECISION", "Text" => "TEXT",
             "Decimal" when sqlite => "TEXT", "Decimal" when postgres => "NUMERIC",
             "Uuid" => sqlite ? "TEXT" : "UUID", "Date" => sqlite ? "TEXT" : "DATE",
+            "Instant" => sqlite ? "TEXT" : "TIMESTAMPTZ",
             "Bytes" => postgres ? "BYTEA" : "BLOB",
             _ => throw new FormatException($"Use an explicit migration for {type} with this provider.")
         };
@@ -145,7 +161,7 @@ internal sealed class SqlContracts
             var left = Reference();
             Expect("=");
             var right = Reference();
-            if (Column(left) != Column(right) ||
+            if (WithoutNull(Column(left)) != WithoutNull(Column(right)) ||
                 left.StartsWith(joined + ".", StringComparison.Ordinal) == right.StartsWith(joined + ".", StringComparison.Ordinal))
             {
                 throw new FormatException("A join must match compatible columns on different tables.");
@@ -175,7 +191,7 @@ internal sealed class SqlContracts
                 throw new FormatException($"Missing GROUP BY for '{item.Column}'.");
             }
 
-            if (!seen.Add(item.Name) || !_result.TryGetValue(item.Name, out var expected) || type != expected)
+            if (!seen.Add(item.Name) || !_result.TryGetValue(item.Name, out var expected) || (type != expected && type + "?" != expected))
             {
                 throw new FormatException($"Projection '{item.Name}' ({type}) does not match the result record.");
             }
@@ -287,14 +303,28 @@ internal sealed class SqlContracts
 
         do
         {
-            var type = Column(Reference());
+            var reference = Reference();
+            var type = Column(reference);
+            if (Take("IS"))
+            {
+                Take("NOT");
+                Expect("NULL");
+                if (!IsNullable(type))
+                {
+                    throw new FormatException($"The column '{reference}' is never null.");
+                }
+
+                continue;
+            }
+
             if (Peek is not ("=" or "<" or ">" or "<>" or ">=" or "<=" or "!="))
             {
                 throw new FormatException("Expected a comparison operator.");
             }
 
+            // A comparison with null is never true, so its value cannot be optional.
             _index++;
-            Parameter(type);
+            Parameter(WithoutNull(type));
         } while (Take("AND"));
         return true;
     }
@@ -330,7 +360,8 @@ internal sealed class SqlContracts
     {
         var text = Peek;
         if (!text.StartsWith('$') || !int.TryParse(text.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var position)
-            || position <= 0 || position > _parameters.Length || text[1] == '0' || _parameters[position - 1] != type)
+            || position <= 0 || position > _parameters.Length || text[1] == '0'
+            || (_parameters[position - 1] != type && _parameters[position - 1] + "?" != type))
         {
             throw new FormatException($"Expected a positional parameter of type {type}, got '{text}'.");
         }

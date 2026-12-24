@@ -30,6 +30,9 @@ public sealed class VelaRow
             ? i : throw new VelaIoException($"Missing column '{name}'.")).ToArray();
     }
 
+    /// <summary>Read a column that can be null.</summary>
+    public Option<T> ReadOptional<T>(int index) => _reader.IsDBNull(_ordinals[index]) ? default : new Option<T>(Read<T>(index));
+
     /// <summary>Read one scalar with lossless integral range checks. SQLite stores booleans as integers.</summary>
     public T Read<T>(int index)
     {
@@ -52,8 +55,21 @@ public sealed class VelaRow
             return (T)(object)DateOnly.FromDateTime(dateTime);
         }
 
+        // A column without time zone has the same .NET type, but it does not say which moment it is. PostgreSQL marks the
+        // moments as UTC, and DuckDB only has the name of the type.
+        if (typeof(T) == typeof(VelaInstant) && value is DateTime moment &&
+            (moment.Kind == DateTimeKind.Utc || _reader.GetDataTypeName(_ordinals[index]) == "TimestampTz"))
+        {
+            return (T)(object)VelaInstant.FromUtc(moment);
+        }
+
         if (value is string text)
         {
+            if (typeof(T) == typeof(VelaInstant) && VelaInstant.Parse(text) is { HasValue: true, Value: var instant })
+            {
+                return (T)(object)instant;
+            }
+
             if (typeof(T) == typeof(Guid) && Guid.TryParseExact(text, "D", out var guid))
             {
                 return (T)(object)guid;

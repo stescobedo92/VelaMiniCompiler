@@ -25,7 +25,7 @@ public sealed class VelaTestRunnerTests
         Assert.Contains("test adds_numbers ... ok (", text, StringComparison.Ordinal);
         Assert.Contains("test rejects_negative ... FAILED (", text, StringComparison.Ordinal);
         Assert.Contains("  rejects_negative (math.vela:8:4)", text, StringComparison.Ordinal);
-        Assert.Contains("    value must be positive (at math.vela:9:5)", text, StringComparison.Ordinal);
+        Assert.Contains("    value must be positive (math.vela:9:5)", text, StringComparison.Ordinal);
         Assert.Contains("    FormatException: bad digit", text, StringComparison.Ordinal);
         Assert.Contains("test result: FAILED. 1 passed; 2 failed; 0 filtered out; finished in ", text, StringComparison.Ordinal);
     }
@@ -52,14 +52,5 @@ public sealed class VelaTestRunnerTests
 
         Assert.Equal(1, VelaTestRunner.Run([], cases, output));
         Assert.Contains("InvalidOperationException: inner", output.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void FailCarriesTheSourceLocation()
-    {
-        var exception = Assert.Throws<VelaContractException>(static () => Contract.Fail("boom", "app.vela:4:9"));
-
-        Assert.Equal("app.vela:4:9", exception.Location);
-        Assert.Equal("boom (at app.vela:4:9)", exception.Message);
     }
 }

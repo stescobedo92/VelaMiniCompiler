@@ -49,7 +49,7 @@ internal sealed partial class CSharpEmitter
         var check = new VelaType("Option", [VelaType.GrpcError]);
         return operation.Text switch
         {
-            "create_server" => EmitCoreFunction(call, operation, arguments, VelaType.GrpcServer, [VelaType.Text, VelaType.Int], values => $"VelaGrpc.CreateServer({values[0]}, {values[1]})"),
+            "create_server" => EmitLocatedFunction(call, operation, arguments, VelaType.GrpcServer, [VelaType.Text, VelaType.Int], values => $"VelaGrpc.CreateServer({values[0]}, {values[1]})"),
             "map" => EmitGrpcMapCallback(call, arguments),
             "unary" or "server_stream" or "client_stream" or "duplex" => EmitGrpcMethod(call, operation, arguments),
             "before" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcServer, CreateFunctionType([VelaType.GrpcCall], check)], values => $"{values[0]}.Before({values[1]})"),
@@ -64,13 +64,13 @@ internal sealed partial class CSharpEmitter
             "run" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.GrpcServer], values => $"VelaGrpc.Run({values[0]})"),
             "stop" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcServer], values => $"VelaGrpc.Stop({values[0]})"),
             "header" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.GrpcCall, VelaType.Text], values => $"{values[0]}.Header({values[1]})"),
-            "trailer" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcCall, VelaType.Text, VelaType.Text], values => $"{values[0]}.Trailer({values[1]}, {values[2]})"),
+            "trailer" => EmitLocatedFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcCall, VelaType.Text, VelaType.Text], values => $"{values[0]}.Trailer({values[1]}, {values[2]})"),
             "error" => EmitGrpcError(call, operation, arguments),
-            "connect" => EmitCoreFunction(call, operation, arguments, VelaType.GrpcClient, [VelaType.Text], values => $"GrpcClient.Connect({values[0]})"),
-            "connect_tls" => EmitCoreFunction(call, operation, arguments, VelaType.GrpcClient, [VelaType.Text, VelaType.Text], values => $"GrpcClient.ConnectTls({values[0]}, {values[1]})"),
+            "connect" => EmitLocatedFunction(call, operation, arguments, VelaType.GrpcClient, [VelaType.Text], values => $"GrpcClient.Connect({values[0]})"),
+            "connect_tls" => EmitLocatedFunction(call, operation, arguments, VelaType.GrpcClient, [VelaType.Text, VelaType.Text], values => $"GrpcClient.ConnectTls({values[0]}, {values[1]})"),
             "close" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.GrpcClient], values => $"{values[0]}.Dispose()"),
             "call_async" or "read" or "open" => EmitGrpcClientCall(call, operation, arguments),
-            "client_call" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaGrpc.ClientCall({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
+            "client_call" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Text, VelaType.Int, VelaType.Text, VelaType.Text], values => $"VelaGrpc.ClientCall({values[0]}, {values[1]}, {values[2]}, {values[3]})"),
             _ => ReportUnknownCoreOperation(operation, "vela.core.grpc")
         };
     }
@@ -82,7 +82,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3052", call.Arguments[0].Span, $"'{code}' is not an error code of gRPC.", $"Use one of {string.Join(", ", GrpcCodes)}.");
         }
 
-        return EmitCoreFunction(call, operation, arguments, VelaType.GrpcError, [VelaType.Text, VelaType.Text], values => $"GrpcError.Create({values[0]}, {values[1]})");
+        return EmitLocatedFunction(call, operation, arguments, VelaType.GrpcError, [VelaType.Text, VelaType.Text], values => $"GrpcError.Create({values[0]}, {values[1]})");
     }
 
     /// <summary>Emits <c>grpc.unary&lt;Request, Response&gt;(server, method, handler)</c> and the methods with streams.</summary>
@@ -207,7 +207,7 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        var types = call.TypeArguments.Select(type => ResolveType(type, CurrentGenericNames, type.Span)).ToArray();
+        var types = call.TypeArguments.Select(type => ResolveWrittenType(type, type.Span)).ToArray();
         if (types.Any(static type => type.IsUnknown))
         {
             return null;

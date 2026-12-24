@@ -6,13 +6,17 @@ Files and directories.
 include vela.core.io as io;
 
 fn main() -> Void {
-    let path = io.combine(io.temporary_directory(), "note.txt");
-    io.write_text(path, "first line");
-    print(io.read_text(path));
+    let folder = io.temporary_directory();
+    let path = io.child(folder, "note.txt");
+    if path.has_value {
+        io.write_text_atomic(path.value, "first line");
+        print(io.read_text(path.value));
+    }
+    print(io.child(folder, "../note.txt").has_value);
 }
 ```
 
-The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.8.1 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
+The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.9.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
 
 ## Functions
 
@@ -39,5 +43,12 @@ The compiler contains this module, so a program can use it **without installing 
 | `io.full_path(Text) -> Text` |
 | `io.temporary_file() -> Text` |
 | `io.temporary_directory() -> Text` |
+| `io.read_bytes(Text) -> Bytes` |
+| `io.write_bytes(Text, Bytes) -> Void` |
+| `io.write_text_atomic(Text, Text) -> Void` |
+| `io.write_bytes_atomic(Text, Bytes) -> Void` |
+| `io.child(Text, Text) -> Option<Text>` |
+| `io.modified_at(Text) -> Instant` |
+| `io.list_all_files(Text) -> Array<Text>` |
 
 Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/files-and-processes.html#process).

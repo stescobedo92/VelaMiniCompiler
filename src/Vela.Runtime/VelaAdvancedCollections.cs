@@ -67,6 +67,33 @@ public sealed class VelaOrderedMap<TKey, TValue> : IEnumerable<(TKey Key, TValue
     /// <returns>The associated value, or an empty option.</returns>
     public Option<TValue> TryGet(TKey key) => _nodes.TryGetValue(key, out var node) ? Option.Some(node.Value.Value) : Option.None<TValue>();
 
+    /// <summary>Returns the value of <paramref name="key"/>, or <paramref name="fallback"/> when it is absent.</summary>
+    public TValue GetOr(TKey key, TValue fallback) => _nodes.TryGetValue(key, out var node) ? node.Value.Value : fallback;
+
+    /// <summary>Returns a new list with the keys, in the order of their first insertion.</summary>
+    public VelaVector<TKey> Keys()
+    {
+        var keys = new VelaVector<TKey>(Count);
+        foreach (var entry in this)
+        {
+            keys.Append(entry.Key);
+        }
+
+        return keys;
+    }
+
+    /// <summary>Returns a new list with the values, in the order of their keys.</summary>
+    public VelaVector<TValue> Values()
+    {
+        var values = new VelaVector<TValue>(Count);
+        foreach (var entry in this)
+        {
+            values.Append(entry.Value);
+        }
+
+        return values;
+    }
+
     /// <summary>Determines whether a key is present.</summary>
     /// <param name="key">The key to test.</param>
     /// <returns><see langword="true"/> when present.</returns>

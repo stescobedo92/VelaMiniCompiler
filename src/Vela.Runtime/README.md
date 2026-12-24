@@ -13,7 +13,7 @@ Result<int, string> parsed = Result.Ok<int, string>(42);
 
 ## Contracts
 
-Generated bounds checks and language contracts can call `Contract.Require` or `Contract.RequireIndex`. A failed contract produces a `VelaContractException` with the compiler-provided diagnostic text.
+Generated bounds checks and language contracts can call `Contract.Require` or `Contract.RequireIndex`. A failed contract produces a `VelaAssertionException` with the compiler-provided diagnostic text.
 
 ## Deterministic disposal
 

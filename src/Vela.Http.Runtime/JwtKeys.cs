@@ -53,9 +53,8 @@ internal sealed class JwtKeys
         _lastRead = _lastSuccess = clock.GetTimestamp();
     }
 
-    /// <summary>Gets the key that signs new tokens.</summary>
-    public SymmetricSecurityKey Signing => Current(Refresh) is [var first, ..] ? first
-        : throw new InvalidOperationException("The server has no JWT keys, so it cannot give tokens.");
+    /// <summary>Gets the key that signs new tokens, or null when the server has none.</summary>
+    public SymmetricSecurityKey? Signing => Current(Refresh) is [var first, ..] ? first : null;
 
     /// <summary>Returns the keys that can have signed a token.</summary>
     /// <param name="id">The key that the token names. A token without a name is checked with all of them.</param>

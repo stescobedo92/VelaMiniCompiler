@@ -283,6 +283,24 @@ public static class ProtoFields
         }
     }
 
+    /// <summary>Rejects blank text when there is one.</summary>
+    public static void Required(string name, Option<string> value)
+    {
+        if (value.TryGetValue(out var present))
+        {
+            Required(name, present);
+        }
+    }
+
+    /// <summary>Rejects long text when there is one.</summary>
+    public static void MaxLength(string name, Option<string> value, int maximum)
+    {
+        if (value.TryGetValue(out var present))
+        {
+            MaxLength(name, present, maximum);
+        }
+    }
+
     /// <summary>Rejects long text.</summary>
     public static void MaxLength(string name, string value, int maximum)
     {

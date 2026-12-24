@@ -276,14 +276,22 @@ public sealed class ProtobufTests
         var item = Item.Named("coffee", 7);
         var context = new Buffered();
         Shop.Item.Write(item, context);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var round = 0; round < 1000; round++)
+
+        // Memory that a message needs shows in every batch. The runtime itself can allocate once in one of them.
+        var least = long.MaxValue;
+        for (var batch = 0; batch < 5; batch++)
         {
-            context.Clear();
-            Shop.Item.Write(item, context);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var round = 0; round < 1000; round++)
+            {
+                context.Clear();
+                Shop.Item.Write(item, context);
+            }
+
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
         }
 
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, least);
     }
 
     private static bool HasNoMaps(Expected item) =>

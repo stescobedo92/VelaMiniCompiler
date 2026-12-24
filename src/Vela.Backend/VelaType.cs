@@ -17,9 +17,13 @@ public sealed class VelaType
     public static readonly VelaType Bool = new("Bool");
     public static readonly VelaType Text = new("Text");
     public static readonly VelaType Date = new("Date");
+    public static readonly VelaType Instant = new("Instant");
     public static readonly VelaType Uuid = new("Uuid");
     public static readonly VelaType Bytes = new("Bytes");
     public static readonly VelaType ByteStream = new("ByteStream");
+    public static readonly VelaType Secret = new("Secret");
+    public static readonly VelaType CryptoKey = new("CryptoKey");
+    public static readonly VelaType PasswordCheck = new("PasswordCheck");
     public static readonly VelaType DuckDatabase = new("DuckDatabase");
     public static readonly VelaType Any = new("Any");
     public static readonly VelaType TcpConnection = new("TcpConnection");
@@ -46,8 +50,12 @@ public sealed class VelaType
     public static readonly VelaType ServiceCollection = new("ServiceCollection");
     public static readonly VelaType ServiceProvider = new("ServiceProvider");
     public static readonly VelaType ServiceScope = new("ServiceScope");
+    public static readonly VelaType TextBuilder = new("TextBuilder");
     public static readonly VelaType Unit = new("Unit");
     public static readonly VelaType Nil = new("Nil");
+
+    /// <summary>The type of <c>[]</c> until its place says which list it is.</summary>
+    internal static readonly VelaType EmptyList = new("[]", displayName: "an empty list");
 #pragma warning restore CA1720
 
     /// <summary>Compatibility alias for Vela's default signed whole number type.</summary>
@@ -69,9 +77,13 @@ public sealed class VelaType
         ["Text"] = Text,
         ["String"] = Text,
         ["Date"] = Date,
+        ["Instant"] = Instant,
         ["Uuid"] = Uuid,
         ["Bytes"] = Bytes,
         ["ByteStream"] = ByteStream,
+        ["Secret"] = Secret,
+        ["CryptoKey"] = CryptoKey,
+        ["PasswordCheck"] = PasswordCheck,
         ["DuckDatabase"] = DuckDatabase,
         ["Any"] = Any,
         ["TcpConnection"] = TcpConnection,
@@ -97,6 +109,7 @@ public sealed class VelaType
         ["ServiceCollection"] = ServiceCollection,
         ["ServiceProvider"] = ServiceProvider,
         ["ServiceScope"] = ServiceScope,
+        ["TextBuilder"] = TextBuilder,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     public VelaType(string name, IReadOnlyList<VelaType>? typeArguments = null, string? displayName = null)

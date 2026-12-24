@@ -41,6 +41,10 @@ user.name        -> "Ana" (Text)
 user.reset()     -> rejected: calls and operators are not executed
 ```
 
+## Un fallo sin depurador {#backtrace}
+
+Un programa que falla escribe una línea con el mensaje y la ubicación. Asigna `1` a `VELA_BACKTRACE` para añadir la traza de .NET. Consulta [Controlar los fallos](./failures#uncaught).
+
 ## Seguridad de la sesión {#session-safety}
 Cada inicio genera un token `VELA_DEBUG_TOKEN` que el programa debe presentar al conectarse. La conexión y la negociación tienen límites de tiempo. El adaptador rechaza tramas DAP mayores de 16 MiB antes de asignar memoria. Si se interrumpe el protocolo durante la sesión, el runtime desactiva la depuración para que el programa continúe.
 

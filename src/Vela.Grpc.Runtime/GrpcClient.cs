@@ -42,17 +42,42 @@ public sealed class GrpcClient : IDisposable
     }
 
     /// <summary>Prepares a connection to an address such as <c>https://orders.example.com</c>. The first call opens it.</summary>
-    public static GrpcClient Connect(string address) => new(address, null);
+    /// <param name="address">The address of the server.</param>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
+    /// <exception cref="VelaNetworkException">The address is not valid. A server that does not answer is an error of the call.</exception>
+    public static GrpcClient Connect(string address, string? sourceLocation = null)
+    {
+        try
+        {
+            return new GrpcClient(address, null);
+        }
+        catch (Exception error) when (VelaNetworkFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+    }
 
     /// <summary>Prepares a connection that trusts only the servers with a certificate from one authority.</summary>
     /// <param name="address">An address that starts with <c>https://</c>.</param>
     /// <param name="authority">The path of the certificate of the authority, in PEM format.</param>
-    public static GrpcClient ConnectTls(string address, string authority)
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
+    /// <exception cref="VelaNetworkException">The address is not valid, or the certificate cannot be read.</exception>
+    public static GrpcClient ConnectTls(string address, string authority, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(address);
-        return address.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            ? new GrpcClient(address, X509CertificateLoader.LoadCertificateFromFile(authority))
-            : throw new ArgumentException("grpc.connect_tls needs an address that starts with https://.", nameof(address));
+        if (!address.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new VelaNetworkException("grpc.connect_tls needs an address that starts with https://.", sourceLocation);
+        }
+
+        try
+        {
+            return new GrpcClient(address, X509CertificateLoader.LoadCertificateFromFile(authority));
+        }
+        catch (Exception error) when (VelaNetworkFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Sends one request and waits for its response.</summary>

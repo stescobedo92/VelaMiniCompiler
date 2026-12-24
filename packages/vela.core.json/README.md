@@ -19,7 +19,7 @@ fn main() -> Void {
 }
 ```
 
-The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.8.1 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
+The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.9.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
 
 ## Functions
 
@@ -33,6 +33,6 @@ The compiler contains this module, so a program can use it **without installing 
 | `json.try_get_int(Text, Text) -> Option<Int>` |
 | `json.try_get_bool(Text, Text) -> Option<Bool>` |
 
-The guide explains the arguments of these functions: `json.serialize`, `json.deserialize`.
+The guide explains the arguments of these functions: `json.serialize`, `json.deserialize`, `json.read`, `json.read_partial`.
 
 Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html).

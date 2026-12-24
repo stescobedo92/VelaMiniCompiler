@@ -37,7 +37,7 @@ internal sealed partial class CSharpEmitter
         // SQL text names a table, and the record behind it is found by its @table attribute.
         _sharedUses++;
         var declarations = _records.Values.Select(r => r.Syntax);
-        var result = execute ? VelaType.Int : ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var result = execute ? VelaType.Int : ResolveWrittenType(call.TypeArguments[0], call.Span);
         var columns = execute ? [] : ScalarFields(result);
         if (!execute && columns.Length == 0)
         {
@@ -48,7 +48,7 @@ internal sealed partial class CSharpEmitter
         var sqlite = database == VelaType.SqliteDatabase;
         string Describe(SqlContracts contract, string table)
         {
-            var metadata = contract.Columns(table, pg, sqlite).Select(c => $"new VelaColumn({QuoteString(c.Key)}, {QuoteString(c.Value)})");
+            var metadata = contract.Columns(table, pg, sqlite).Select(c => $"new VelaColumn({QuoteString(c.Name)}, {QuoteString(c.Type)}{(c.IsOptional ? ", IsOptional: true" : "")})");
             return $"new VelaTable({QuoteString(table)}, [{string.Join(", ", metadata)}])";
         }
 
@@ -78,6 +78,13 @@ internal sealed partial class CSharpEmitter
             fields = ScalarFields(parameters);
             if (fields.Length == 0)
             {
+                return new(VelaType.Unknown, "default");
+            }
+
+            if (builder && Array.Find(fields, static field => SqlContracts.IsNullable(SqlContracts.ScalarType(field.Type)!)) is { } filter)
+            {
+                Report("VEL3045", call.Arguments[2].Span, $"The filter '{filter.Identifier.Text}' cannot be optional, because a comparison with null is never true.",
+                    "Write the query with IS NULL, or use another record for the filter.");
                 return new(VelaType.Unknown, "default");
             }
         }
@@ -111,12 +118,17 @@ internal sealed partial class CSharpEmitter
         var binding = string.Join(", ", fields.Select(field =>
         {
             var access = $"p.{EscapeIdentifier(field.Identifier.Text)}";
-            return field.Type switch
+            var scalar = SqlContracts.ScalarType(field.Type)!;
+            var isOptional = SqlContracts.IsNullable(scalar);
+            var content = isOptional ? access + ".Value" : access;
+            var value = scalar.TrimEnd('?') switch
             {
-                NamedTypeSyntax { Qualifier: null, Identifier.Text: "UInt" } => "(long)" + access,
-                NamedTypeSyntax { Qualifier: null, Identifier.Text: "Bytes" } => access + ".ToArray()",
-                _ => access
+                "UInt" => "(long)" + content,
+                "Bytes" => content + ".ToArray()",
+                "Instant" => content + (pg ? ".ToUtc()" : ".ToSortableText()"),
+                _ => content
             };
+            return isOptional ? $"{access}.HasValue ? (object){value} : global::System.DBNull.Value" : value;
         }));
         string Bind(string expression) => fields.Length == 0 ? expression
             : $"VelaRow.Bind({expression}, static p => new object[] {{ {binding} }})";
@@ -142,8 +154,10 @@ internal sealed partial class CSharpEmitter
         var type = CSharpType(result);
         var names = string.Join(", ", columns.Select(field => QuoteString(field.Identifier.Text)));
         var reads = string.Join(", ", columns.Select((field, i) =>
-            $"r.Read<{CSharpType(ResolveType(field.Type, [], field.Span))}>({i.ToString(CultureInfo.InvariantCulture)})"));
-        var validate = JsonContract(result, call.Span).Validate;
+            ResolveType(field.Type, [], field.Span) is { Name: "Option", TypeArguments: [var content] }
+                ? $"r.ReadOptional<{CSharpType(content)}>({i.ToString(CultureInfo.InvariantCulture)})"
+                : $"r.Read<{CSharpType(ResolveType(field.Type, [], field.Span))}>({i.ToString(CultureInfo.InvariantCulture)})"));
+        var validate = RowCheck(columns);
         var method = single ? "One" : async ? "ManyAsync" : "Many";
         var args = $"reader, new string[] {{ {names} }}, static r => new {type}({reads}), static dto => {validate}";
         var map = async ? $"static (reader, token) => VelaRow.{method}<{type}>({args}, token)"
@@ -156,13 +170,41 @@ internal sealed partial class CSharpEmitter
                     : $"{v[0]}.{read}({query ?? v[1]}, {values}{tables}, {map})";
             });
 
+        static string RowCheck(RecordFieldSyntax[] fields)
+        {
+            var checks = new List<string>();
+            foreach (var field in fields)
+            {
+                var access = "dto." + EscapeIdentifier(field.Identifier.Text);
+                var absent = "";
+                if (SqlContracts.IsNullable(SqlContracts.ScalarType(field.Type)!))
+                {
+                    (absent, access) = ($"{access}.IsNone || ", access + ".Value");
+                }
+
+                foreach (var attribute in field.Attributes ?? [])
+                {
+                    if (attribute.Name.Text == "required")
+                    {
+                        checks.Add($"({absent}!string.IsNullOrWhiteSpace({access}))");
+                    }
+                    else if (attribute.Name.Text == "max_length" && MaxLength(attribute) is int maximum)
+                    {
+                        checks.Add($"({absent}{access}.Length <= {maximum.ToString(CultureInfo.InvariantCulture)})");
+                    }
+                }
+            }
+
+            return checks.Count == 0 ? "true" : string.Join(" && ", checks);
+        }
+
         RecordFieldSyntax[] ScalarFields(VelaType type)
         {
             if (_records.TryGetValue(type.Name, out var record) && record.GenericNames.Length == 0)
             {
                 var members = record.Syntax.Members.OfType<RecordFieldSyntax>().ToArray();
-                if (members.Length != 0 && members.All(static f => f.Visibility?.Text is not ("private" or "internal") && f.Type is NamedTypeSyntax
-                    { Qualifier: null, Identifier.Text: "Bool" or "Int" or "UInt" or "Long" or "Text" or "Float" or "Double" or "Decimal" or "Uuid" or "Date" or "Bytes", QuestionToken: null, TypeArguments.Count: 0 }))
+                if (members.Length != 0 && members.All(static f => f.Visibility?.Text is not ("private" or "internal")
+                    && SqlContracts.ScalarType(f.Type) is not null))
                 {
                     return members;
                 }

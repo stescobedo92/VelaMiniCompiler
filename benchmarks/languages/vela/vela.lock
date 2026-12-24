@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "benchmarks.languages",
+      "Version": "1.0.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "f6293dd3b29e7362fa0f836810e6765e741a104793fbd457f7133abb203134ac"
+    }
+  ]
+}

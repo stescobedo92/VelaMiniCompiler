@@ -9,7 +9,7 @@ namespace Vela.Runtime;
 /// </summary>
 /// <typeparam name="T">The element type.</typeparam>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Naming", "CA1710", Justification = "VelaVector is part of the generated program ABI.")]
-public sealed class VelaVector<T> : ICollection<T>
+public sealed partial class VelaVector<T> : ICollection<T>
 {
     // The vector holds its array itself, without a List, so an empty one is a single small object.
     private T[] _array = [];
@@ -61,6 +61,13 @@ public sealed class VelaVector<T> : ICollection<T>
         _count = _array.Length;
     }
 
+    /// <summary>Initializes a vector that keeps an array, which nobody else may use afterwards.</summary>
+    internal VelaVector(T[] items, int count)
+    {
+        _array = items;
+        _count = count;
+    }
+
     /// <summary>Gets the number of elements currently stored in the vector.</summary>
     public int Count => _count;
 
@@ -87,18 +94,42 @@ public sealed class VelaVector<T> : ICollection<T>
     }
 
     /// <summary>Gets an element and preserves the originating Vela source location on a bounds failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Get(int index, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        if ((uint)index >= (uint)_count)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, _count, sourceLocation);
+        }
+
         return _array[index];
     }
 
     /// <summary>Sets an element and preserves the originating Vela source location on a bounds failure.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Set(int index, T value, string sourceLocation)
     {
-        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        if ((uint)index >= (uint)_count)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, _count, sourceLocation);
+        }
+
         _array[index] = value;
         _version++;
+    }
+
+    // A field read costs less in a loop than creating a span. The elements after Count are not part of the list.
+    internal T[] Storage
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _array;
+    }
+
+    /// <summary>Gets the elements for arithmetic that the compiler generated, which checks its indexes itself.</summary>
+    public Span<T> Items
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => new(_array, 0, _count);
     }
 
     /// <summary>Appends <paramref name="value"/> to the end of the vector.</summary>
@@ -243,7 +274,8 @@ public sealed class VelaVector<T> : ICollection<T>
 
         /// <summary>Advances to the next element.</summary>
         /// <returns><see langword="true"/> while elements remain.</returns>
-        /// <exception cref="InvalidOperationException">The vector changed during the enumeration.</exception>
+        /// <exception cref="VelaConcurrencyException">The vector changed during the enumeration.</exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool MoveNext()
         {
             var vector = _vector;
@@ -271,6 +303,7 @@ public sealed class VelaVector<T> : ICollection<T>
         {
         }
 
-        private static void ThrowChanged() => throw new InvalidOperationException("The list changed while a loop was reading it.");
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        private static void ThrowChanged() => throw new VelaConcurrencyException("The list changed while a loop was reading it.");
     }
 }

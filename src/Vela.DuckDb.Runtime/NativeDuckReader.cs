@@ -114,6 +114,7 @@ internal sealed class NativeDuckReader : DbDataReader
         DuckDBType.Blob => typeof(byte[]),
         DuckDBType.Uuid => typeof(Guid),
         DuckDBType.Date => typeof(DateOnly),
+        DuckDBType.TimestampTz => typeof(DateTime),
         DuckDBType.Decimal => typeof(decimal),
         _ => typeof(string)
     };
@@ -141,6 +142,8 @@ internal sealed class NativeDuckReader : DbDataReader
                 DuckDBType.Blob => Bytes(data).ToArray(),
                 DuckDBType.Varchar => Encoding.UTF8.GetString(Bytes(data)),
                 DuckDBType.Date => DateOnly.FromDayNumber(checked(((DuckDBDate*)data)[_row].Days + DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber)),
+                DuckDBType.TimestampTz => VelaInstant.FromMicroseconds(((long*)data)[_row]) is { HasValue: true, Value: var instant }
+                    ? instant.ToUtc() : throw new VelaIoException("Instant outside the years 1 to 9999."),
                 DuckDBType.Uuid => ReadUuid(((DuckDBHugeInt*)data)[_row]),
                 DuckDBType.Decimal => ReadDecimal(vector, data),
                 _ => throw new VelaIoException($"Unsupported DuckDB column type '{GetDataTypeName(ordinal)}'.")

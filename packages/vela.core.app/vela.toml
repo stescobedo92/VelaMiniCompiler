@@ -1,9 +1,10 @@
 [package]
 name = "vela.core.app"
-version = "0.8.1"
+version = "0.9.0"
 kind = "source-library"
 summary = "One application for the web, Android and the desktop."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "core, app, web, android, desktop"
 documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/apps.html"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"

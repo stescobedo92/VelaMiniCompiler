@@ -37,14 +37,36 @@ findings SEC-01 through SEC-12.
 
 - **SQL:** prefer `execute_params`/`query_params`; values bind through the
   driver and never become SQL text.
-- **HTTP client:** redirects drop credential headers across origins and on
-  HTTPS-to-HTTP downgrades; buffered bodies cap at 32 MiB; streamed reads are
-  individually time-bounded.
-- **HTTP server:** handler errors return a generic `internal_error`, bodies
-  over the limit answer 413, and `*_with_headers` routes exist so handlers
-  can authenticate callers.
+- **HTTP client:** only headers that cannot be secret follow a redirect to
+  another origin or from HTTPS to HTTP; `http.add_header` rejects line breaks;
+  buffered bodies cap at 32 MiB; streamed reads are individually time-bounded.
+- **HTTP server:** [filters](/guides/rest#filters) run before every answer except
+  health checks; handler errors return a generic `internal_error` and the reason
+  goes to the log; bodies over the limit answer 413; TLS starts at 1.2, also in gRPC. Every
+  answer has `X-Content-Type-Options: nosniff`, and none names the server.
+- **Processes:** `system.exec` starts the program that `system.which` finds in
+  `PATH`, never one of the current folder, and uses no shell. Windows runs `.cmd`
+  and `.bat` files with `cmd.exe`, so their arguments cannot have quotation
+  marks, percent signs or line breaks.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
   requires a per-session token with a time-bounded handshake.
+
+## Functions for your program {#functions}
+
+- **Passwords:** `crypto.hash_password` uses PBKDF2 with HMAC-SHA-256 and 600 000
+  iterations. The stored text names the algorithm and its cost. Argon2id is not
+  included.
+- **Encryption:** `crypto.encrypt` uses AES-256-GCM and chooses the nonce. The
+  context ties a value to its place. A program cannot select a mode or a nonce,
+  and the [format](/guides/secrets-and-encryption#format) will not change.
+- **Secrets:** a `Secret` and a `CryptoKey` write `***` in the output, in logs and
+  in JSON. The message of a failure never contains a password, a key or a secret.
+  The memory of the program is not erased.
+- **Signatures:** `crypto.verify_hmac_sha256` compares in constant time.
+- **Files:** `io.child` rejects a name that leaves its folder, and temporary files
+  are private to the current user on Linux and macOS.
+
+See [Secrets and encryption](/guides/secrets-and-encryption) for the limits of each one.
 
 ## Supply chain
 

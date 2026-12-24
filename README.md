@@ -1,14 +1,14 @@
 # Vela
 
-Vela is an experimental, statically checked language and compiler written in C#.
+Vela is a statically checked language and compiler written in C#.
 It produces a native executable for the current operating system by default and
 uses a compact, source-aware runtime. Its syntax deliberately follows the
 familiar C#/Java model: braces delimit blocks and semicolons terminate simple
 statements.
 
-## Vela 0.8.1
+## Vela 0.9.0
 
-[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.1) and run `vela --version` and `vela doctor`. See [what is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-8-1) or the [novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-8-1). The [0.7.0 guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) covers typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
+[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.0) and run `vela --version` and `vela doctor`. See [what is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-0) or the [novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-0). The same programs written in Vela, C++, Rust, Go and C# are compared in [performance](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html), also where Vela is slower. The [0.7.0 guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) covers typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
 
 ## Why Vela
 
@@ -64,7 +64,9 @@ statements.
   `@returns` where applicable.
 - Deterministic `defer` with lexical scope, last-in-first-out execution, and
   argument snapshots. `try`/`catch`/`finally` handles source-aware Vela runtime
-  exceptions and exposes `error.message` plus `error.source_location`.
+  exceptions and exposes `error.message` plus `error.source_location`. Files,
+  databases, the network and `assert` all report their failures this way, and an
+  uncaught one ends the program with one line and exit code 1.
 - `async fn`, `await`, `Future<T>`, and explicit `Cancellation`. Async TCP keeps
   sync programs unchanged and emits .NET async state machines only when used.
   Structured concurrency adds typed `Channel<T>` plus `vela.concurrent`
@@ -306,6 +308,7 @@ dotnet run --project .\src\Vela.Cli -- run .\examples\secure-message.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\file-json-report.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\language-foundations.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\match-option-result.vela
+dotnet run --project .\src\Vela.Cli -- run .\examples\runtime-failures.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\system-exec.vela
 dotnet run --project .\src\Vela.Cli -- run .\examples\io-workspace.vela
 dotnet run --project .\src\Vela.Cli -- check .\examples\tcp-echo-client.vela
@@ -361,9 +364,17 @@ npm run docs:dev
 Legacy DocFX materials are under `docs/_archive/`; design plans live in
 `design/superpowers/`.
 
+## License
+
+Vela is available under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) name the authors of its parts. The programs that you write and compile
+with Vela are yours. See [CONTRIBUTING.md](CONTRIBUTING.md) to take part and [SECURITY.md](SECURITY.md) to report a
+vulnerability.
+
 ## Status
 
-Vela is an educational compiler project with a deliberately small, testable
-surface. Remote registries, cross-library object/collection ABI handles, and
-imported `Text`/`Decimal` call marshalling are planned rather than represented as
-completed features.
+Version 0.9 is meant for command-line programs, internal tools and small or medium
+HTTP services that you test with your own load. The language can still change
+before 1.0, and the [changelog](CHANGELOG.md) names each change that breaks a
+program. Read [production readiness](https://stescobedo92.github.io/VelaMiniCompiler/overview/produccion.html)
+for what was checked and what was not.

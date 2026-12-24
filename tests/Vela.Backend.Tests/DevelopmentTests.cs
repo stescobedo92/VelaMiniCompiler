@@ -36,7 +36,7 @@ public sealed class DevelopmentTests
         var options = new VelaCompileOptions { SyntaxCache = cache };
         VelaSourceDocument[] inputs =
         [
-            Unit("f.vela", "fn f() -> Int { return 1; }"),
+            Unit("f.vela", "fn f() -> Int { let value = 1; return value; }"),
             Unit("g.vela", "fn g() -> Int { return f(); }"),
             Unit("unrelated.vela", "fn unrelated() -> Int { return 8; }"),
             Unit("main.vela", "fn main() -> Int { return g(); }")
@@ -44,9 +44,9 @@ public sealed class DevelopmentTests
         Assert.False(VelaCompiler.Compile(inputs, options: options).HasErrors);
 
         // A new body leaves every caller as it was. A new signature affects the function that names it, but not main.
-        inputs[0] = Unit("f.vela", "fn f() -> Int { return 2; }");
+        inputs[0] = Unit("f.vela", "fn f() -> Int { let value = 2; return value; }");
         AssertReused(3);
-        inputs[0] = Unit("f.vela", "fn f(extra: Int = 1) -> Int { return extra; }");
+        inputs[0] = Unit("f.vela", "fn f(extra: Int = 1) -> Int { let value = extra; return value; }");
         AssertReused(2);
         inputs[0] = Unit("f.vela", "fn z() -> Int { return 2; }");
         Assert.True(VelaCompiler.Compile(inputs, options: options).HasErrors);
@@ -60,7 +60,7 @@ public sealed class DevelopmentTests
     }
 
     [Theory]
-    [InlineData("include vela.core.json as j; record Cycle { children: List<Cycle>; } fn main() -> Void { print(j.deserialize<Cycle>(\"{}\").has_value); }")]
+    [InlineData("include vela.core.http as h; record Cycle { children: List<Cycle>; } fn main() -> Void { h.contract<Cycle>(h.create_server(\"127.0.0.1\", 0), \"GET\", \"/\", 200); }")]
     [InlineData("include vela.core.json as j; record Private { private id: Int; } fn main() -> Void { print(j.serialize(Private(3))); }")]
     [InlineData("include vela.core.sqlite as db; record Key { id: Int; } fn main() -> Void { let c = db.open(\":memory:\"); print(db.select_where<Key>(c, \"bad; name\", Key(1)).count); }")]
     public void InvalidContractsFailBeforeCodeGeneration(string source)
@@ -103,6 +103,27 @@ public sealed class DevelopmentTests
             """));
         Assert.Contains(result.Diagnostics, d => d.Code == "VEL3026");
         Assert.Null(result.GeneratedSource);
+    }
+
+    [Theory]
+    [InlineData("/api/items", "", "/api/items")]
+    [InlineData("/api/items/", "", "/api/items")]
+    [InlineData("/api/items", "/{id}", "/api/items/{id}")]
+    [InlineData("", "", "/")]
+    [InlineData("/", "", "/")]
+    public void AnEmptyRouteIsThePathOfTheController(string prefix, string path, string expected)
+    {
+        var result = VelaCompiler.Compile(new SourceText($$"""
+            include vela.core.http as http;
+            @controller("{{prefix}}")
+            class Items() {
+                @route("GET", "{{path}}")
+                fn index(req: HttpRequest) -> HttpResponse { return http.response(200, "[]"); }
+            }
+            fn main() -> Void { http.controller(http.create_server("127.0.0.1", 0), Items()); }
+            """));
+        Assert.Empty(result.Diagnostics);
+        Assert.Contains($"s.Route(\"GET\", \"{expected}\", c.index);", result.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

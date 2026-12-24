@@ -32,7 +32,8 @@ vela watch . --test
 ## Coverage
 
 `--coverage` builds an instrumented test program in its own cached workspace,
-prints per-file statement coverage with uncovered lines, and writes
+prints the statement coverage and uncovered lines of each file, with its path in
+the project, and writes
 `coverage.json` under `coverage/` (or `--output`). The exit code is still the
 test run's exit code, so CI can gate on tests first and report coverage from
 the same invocation.
@@ -59,7 +60,7 @@ test suma_negativos ... FAILED (0.06 ms)
 
 failures:
   suma_negativos (suma.vela:15:4)
-    assertion failed: suma(-2, -3) == -4 (at suma.vela:16:5)
+    assertion failed: suma(-2, -3) == -4 (suma.vela:16:5)
 
 test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 ```

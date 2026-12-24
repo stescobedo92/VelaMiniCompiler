@@ -53,6 +53,13 @@ public readonly struct Result<T, TError> : IEquatable<Result<T, TError>>
         : throw new InvalidOperationException("Result does not contain an error value.");
 
     /// <summary>
+    /// Returns the successful value or <paramref name="defaultValue"/> when this result contains an error.
+    /// </summary>
+    /// <param name="defaultValue">The value to return for an error.</param>
+    /// <returns>The successful value or <paramref name="defaultValue"/>.</returns>
+    public T GetValueOrDefault(T defaultValue) => IsSuccess ? _value! : defaultValue;
+
+    /// <summary>
     /// Attempts to get the successful value.
     /// </summary>
     /// <param name="value">The successful value when this method returns <see langword="true"/>.</param>

@@ -5,6 +5,32 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.9.0 {#v0-9-0}
+
+**Read this if you have an HTTP server with filters.** `http.middleware` runs before every answer. In 0.8 it did not run for `http.get`, `http.post`, `http.put`, `http.delete`, Swagger, WebSockets or paths without a route, so a filter that refused everybody still let `/admin` answer. A filter that asks for a session now also asks for it in `/swagger`:
+
+```vela
+if request.path == "/swagger" || text.starts_with(request.path, "/swagger/") {
+    return none<HttpResponse>();
+}
+```
+
+Vela has the **Apache 2.0** licence.
+
+**Faster programs.** The compiler has an optimizer, and every check of the language stays. In 17 programs that 0.8.1 also compiles, the time is 58% shorter on average. Lists of numbers are sorted up to 10 times faster, JSON is read in about half the time, and an HTTP server answers 9% to 35% more requests each second. [Compare Vela with C++, Rust, Go and C#](../overview/performance), also where it is slower. Native programs are up to 25% larger, and `vela build --optimize size` prefers size.
+
+**Failures that you can catch.** A file that does not exist, a refused connection and a wrong argument are [Vela exceptions](../guides/failures). `VelaContractException` is now `VelaAssertionException`, and a database error is a `VelaDatabaseException` with the same kinds in the three engines. A failure that nobody catches prints one line and ends with exit code 1.
+
+**A larger core library.** [Text, numbers and rounding](../guides/text-and-numbers), [dates, moments and time zones](../guides/date-and-time), lists with `sort_by`, `map`, `filter` and `sum`, maps with `get_or`, sets with `union`, binary files, atomic writes, and `console.read_line`.
+
+**JSON and databases.** Records can have [optional fields, enums, maps and themselves](../guides/json), and `json.read<T>` says what is wrong and where. An optional field is a [column that can be null](../guides/data#null) in SQLite, PostgreSQL and DuckDB.
+
+**Security.** [Passwords, encryption and secrets](../guides/secrets-and-encryption) are in the core library. A server can [limit each client by path, run behind a proxy and protect browsers](../guides/protect-api#limits). `/health/live` and `/health/ready` answer without a token. The HTTP client does not keep cookies, because it could send the session of one user in the request of another one.
+
+**Language.** Methods can be generic, function and tuple types can be optional, and `Date`, `Instant` and enums without data have an order.
+
+The [complete list](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/CHANGELOG.md) has the other changes and corrections.
+
 ## 0.8.1 {#v0-8-1}
 
 **Replace 0.8.0 with this version.** The language and the libraries are the same. The installers of 0.8.0 lacked files, so programs with `vela.core.http`, `vela.core.graphql` or `vela.core.grpc` failed to build. The Windows installers also lacked a project that desktop programs and `vela.core.app` need. A release is now published only after the archive and the MSI, PKG or DEB of each platform build a program with every core module.

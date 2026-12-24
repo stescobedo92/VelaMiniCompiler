@@ -51,6 +51,10 @@ user.name        -> "Ana" (Text)
 user.reset()     -> rejected: calls and operators are not executed
 ```
 
+## A failure without a debugger {#backtrace}
+
+A program that fails writes one line with the message and the source location. Set `VELA_BACKTRACE` to `1` to add the stack trace of .NET. See [Handle failures](./failures#uncaught).
+
 ## Session safety
 
 Each launch generates a per-session token (`VELA_DEBUG_TOKEN`) that the

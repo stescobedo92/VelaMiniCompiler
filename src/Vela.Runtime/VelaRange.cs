@@ -37,7 +37,6 @@ public static class VelaRange
     }
 
     [DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowZeroStep(string location) =>
         throw new VelaArithmeticException("range with a zero step", location);
 }

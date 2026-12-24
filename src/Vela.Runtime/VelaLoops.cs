@@ -1,0 +1,83 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace Vela.Runtime;
+
+/// <summary>Supports loops that compute several elements at the same time.</summary>
+/// <remarks>
+/// Such a loop runs before the normal one and does part of its work. It checks the first and the last index of each
+/// collection once, and it stores a block of results only if all of them are finite. Otherwise it stops, and the normal
+/// loop continues from there and reports the failure.
+/// </remarks>
+public static class VelaLoops
+{
+    /// <summary>Tells whether a loop has at least one block of <paramref name="vectors"/> vectors.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsLong<T>(long count, int vectors) where T : struct => Vector.IsHardwareAccelerated && count >= (long)vectors * Vector<T>.Count;
+
+    /// <summary>Gets the elements that a loop uses, or nothing if one of its indexes is wrong.</summary>
+    /// <param name="array">The array, or null when it was not found.</param>
+    /// <param name="first">The index of the first iteration.</param>
+    /// <param name="last">The index of the last iteration.</param>
+    /// <param name="count">The number of iterations.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Span<T> Window<T>(VelaArray<T>? array, long first, long last, long count) where T : struct =>
+        array is null ? default : Window(array.Items, first, last, count);
+
+    /// <inheritdoc cref="Window{T}(VelaArray{T}, long, long, long)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Span<T> Window<T>(VelaVector<T>? array, long first, long last, long count) where T : struct =>
+        array is null ? default : Window(array.Items, first, last, count);
+
+    /// <summary>Gets a collection that is an element of another one, or null if the index is wrong.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T? Row<T>(VelaArray<T> rows, long index) where T : class
+    {
+        var items = rows.Items;
+        return (ulong)index < (ulong)items.Length ? items[(int)index] : null;
+    }
+
+    /// <inheritdoc cref="Row{T}(VelaArray{T}, long)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T? Row<T>(VelaVector<T> rows, long index) where T : class
+    {
+        var items = rows.Items;
+        return (ulong)index < (ulong)items.Length ? items[(int)index] : null;
+    }
+
+    /// <summary>
+    /// Tells whether no iteration reads what an earlier one wrote: the two collections are different, or each iteration
+    /// reads and writes the same element.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool AreIndependent<T>(Span<T> written, Span<T> read) where T : struct => !written.Overlaps(read, out var offset) || offset == 0;
+
+    /// <summary>Tells whether no iteration writes the element that all of them read.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool AreApart<T>(Span<T> written, Span<T> read) where T : struct => !written.Overlaps(read);
+
+    /// <summary>Gets the first element of a window, which is not empty.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref T Start<T>(Span<T> window) where T : struct => ref MemoryMarshal.GetReference(window);
+
+    /// <summary>Reads a vector of a block.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<T> Load<T>(ref T start, nint position, int vector) where T : struct =>
+        Vector.LoadUnsafe(ref start, (nuint)(position + (vector * Vector<T>.Count)));
+
+    /// <summary>Writes a vector of a block.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Store<T>(Vector<T> value, ref T start, nint position, int vector) where T : struct =>
+        value.StoreUnsafe(ref start, (nuint)(position + (vector * Vector<T>.Count)));
+
+    /// <summary>Gives zero for each finite number, and NaN for the others.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector<T> Test<T>(Vector<T> value) where T : struct => value - value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Span<T> Window<T>(Span<T> items, long first, long last, long count) where T : struct =>
+        (ulong)first < (ulong)items.Length && (ulong)last < (ulong)items.Length && last - first == count - 1
+            ? MemoryMarshal.CreateSpan(ref Unsafe.Add(ref MemoryMarshal.GetReference(items), (nint)first), (int)count)
+            : default;
+}

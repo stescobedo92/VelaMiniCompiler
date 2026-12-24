@@ -21,4 +21,4 @@ replay and counter-example shrinking.
 | `vela.std.log` | [Attach fields and emit JSON logs](../examples/project-tools#config) |
 | `vela.std.test` | [Assert configuration values](../examples/project-tools#config) |
 | `vela.std.http` | [Call a local plaintext server](../examples/network-services#tcp) |
-| `vela.std.db.sqlite` | Documentation stub. Use [`vela.core.sqlite`](../examples/sql-engines#sqlite) for database access. |
+| `vela.std.db.sqlite` | Short names for the basic functions of [`vela.core.sqlite`](../examples/sql-engines#sqlite), which also has typed queries. |

@@ -28,6 +28,25 @@ Vela collections are concrete runtime types. Their iteration order and failure b
 | Producer/consumer handoff | `Channel<T>` | Delivery order | Bounded or unbounded sends |
 | Dense integer membership | `BitSet` | Ascending set indexes | O(1) word operations |
 
+The key of a map and the element of a set need equality: a number, `Text`, `Bool`, `Date`, `Instant`, `Uuid`, a record, an enum, a struct, an optional value, a `Result`, or a tuple of them. In generic code, declare the type parameter as `K: Equatable`. Without it the compiler reports `VEL3006`.
+
+```vela
+class Cache<K: Equatable, V>(load: Fn<(K), V>) {
+    private values: HashMap<K, V> = HashMap<K, V>();
+
+    fn get(key: K) -> V {
+        if !self.values.contains(key) {
+            self.values.set(key, load(key));
+        }
+        return self.values[key];
+    }
+}
+```
+
+## Types with an order {#order}
+
+`sort`, `binary_search`, the key of `sort_by`, `SortedMap`, `SortedSet` and `PriorityQueue` need a type with an order: a number, `Text`, `Bool`, `Date`, `Instant`, or an enum without data. Text is compared by its UTF-16 codes, so `"Z"` comes before `"a"` on every computer. An enum follows the order of its declaration. In generic code, declare the type parameter as `T: Comparable`. Without an order the compiler reports `VEL3006`.
+
 ## List
 
 `list.copy()` returns a list with the same elements. `list.insert(index, value)` moves the elements from that position one place to the right, and an index equal to `count` adds the value at the end. `list.remove_at(index)` returns the element that it removes. Both cost O(n) because they move the elements that follow, and an invalid index fails with the location of the call.
@@ -43,6 +62,101 @@ print(steps.count);          // 2
 ::: info Since Vela 0.8.0
 These three operations need Vela 0.8.0 or later.
 :::
+
+### Sort, search and transform {#list-operations}
+
+```vela
+fn amount_of(order: Order) -> Int {
+    return order.amount;
+}
+
+fn main() -> Void {
+    let orders = [Order("Eva", 30), Order("Ana", 10), Order("Leo", 30)];
+
+    orders.sort_by(amount_of);                      // Ana, Eva, Leo
+    orders.sort_with(fn(left: Order, right: Order) -> Int {
+        return right.amount - left.amount;          // Eva, Leo, Ana
+    });
+
+    print(orders.map(amount_of).sum());             // 70
+    print(orders.any(fn(order: Order) -> Bool { return order.amount > 20; })); // True
+
+    let numbers = [5, 3, 8];
+    numbers.sort();
+    print(numbers.first().value);                   // 3
+    print(numbers.index_of(8).value_or(-1));        // 2
+    print(numbers.slice(1, 2).sum());               // 13
+}
+```
+
+| Method | Result | Notes |
+| --- | --- | --- |
+| `sort()` | | Smallest first. The type needs an [order](#order) |
+| `sort_by(key)` | | Calls `key` once for each element. Equal keys keep their order |
+| `sort_with(compare)` | | `compare` returns a negative number, 0 or a positive number. Equal elements keep their order |
+| `reverse()` | | |
+| `append_all(other)` | | Adds the elements of a `List` or an `Array` |
+| `contains(value)` | `Bool` | Compares like `==` |
+| `index_of(value)` | `Int?` | The first equal element |
+| `binary_search(value)` | `Int?` | The first equal element of a list that is already sorted, in O(log n) |
+| `first()`, `last()` | `T?` | Without value when the list is empty |
+| `is_empty` | `Bool` | A value like `count`, without parentheses. Every collection with `count` has it |
+| `slice(start, count)` | `List<T>` | A copy of a part |
+| `map(function)` | `List<R>` | The results of the function |
+| `filter(function)` | `List<T>` | The elements for which the function returns `true` |
+| `any(function)`, `all(function)` | `Bool` | Stop at the first element that decides the result. For an empty list, `any` is `false` and `all` is `true` |
+| `sum()` | `T` | Only for numbers. The sum of an empty list is 0 |
+
+A part outside the list, a sum that does not fit in its type and a failure of your function reach `catch VelaRuntimeException`. `sort_by` and `sort_with` leave the list as it was when the function fails.
+
+A function that receives the elements cannot change the list. The method then fails with `VelaConcurrencyException`. A `for` loop has the same rule: `sort`, `reverse` and `append_all` change the list, so do not call them on the list that the loop walks.
+
+::: info Since Vela 0.9.0
+The methods of this section and the next two need Vela 0.9.0 or later.
+:::
+
+## Array
+
+`array.sort()`, `array.fill(value)`, `array.reverse()`, `array.contains(value)` and `array.index_of(value)` work like the ones of a list. `array.copy()` returns an array of the same length. `sort` fails when an element of `Text`, or of another type without a default value, was never assigned.
+
+```vela
+let slots = Array<Int>(4);
+slots.fill(7);
+slots[2] = 1;
+slots.sort();
+print(slots[0]); // 1
+```
+
+## Maps and sets {#maps-and-sets}
+
+`HashMap`, `SortedMap` and `OrderedMap` have `keys()`, `values()` and `get_or(key, fallback)`. The two lists are copies in the iteration order of the map. `HashSet` has `union`, `intersect` and `except`, which return a new set.
+
+```vela
+let ages = HashMap<Text, Int>();
+ages.set("Eva", 41);
+ages.set("Ana", 30);
+
+let names = ages.keys();
+names.sort();
+print(names.first().value);    // Ana
+print(ages.get_or("Leo", 0));  // 0
+
+let morning = HashSet<Text>();
+morning.add("Eva");
+let evening = HashSet<Text>();
+evening.add("Eva");
+evening.add("Ana");
+print(morning.union(evening).count);         // 2
+print(evening.except(morning).contains("Ana")); // True
+```
+
+## Values that can be missing {#value-or}
+
+An optional value has `value_or(fallback)`. A `Result` has `value_or(fallback)` and `is_ok`. The program computes the fallback always, also when it is not needed. When it is expensive, test `has_value` or `is_ok` first.
+
+```vela
+let port = text.try_parse_int(env.get_or("PORT", "")).value_or(8080);
+```
 
 ## OrderedMap
 

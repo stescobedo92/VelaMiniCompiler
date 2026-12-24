@@ -1,20 +1,18 @@
 # vela.std.db.sqlite
 
-Source-library stub documenting the Vela SQLite database API.
+Short names for the basic SQLite functions of Vela.
 
-## Runtime wiring
+## Functions
 
-Vela apps should declare the **`vela.core.sqlite`** capability (or `include vela.core.sqlite` in generated projects). The compiler emitter links **`Vela.Sqlite.Runtime`**, which provides:
-
-| Vela surface | C# runtime |
+| Function | The same as |
 |--------------|------------|
-| `sqlite_open(path)` | `VelaSqlite.Open(path)` |
-| `sqlite_execute(db, sql)` | `VelaSqlite.Execute(db, sql)` |
-| `sqlite_query(db, sql)` | `VelaSqlite.Query(db, sql)` |
-| `sqlite_migrate(db, dir)` | `VelaSqlite.Migrate(db, dir)` |
-| `sqlite_close(db)` | `VelaSqlite.Close(db)` |
+| `sqlite_open(path)` | `sqlite.open(path)` |
+| `sqlite_execute(db, sql)` | `sqlite.execute(db, sql)` |
+| `sqlite_query(db, sql)` | `sqlite.query(db, sql)` |
+| `sqlite_migrate(db, dir)` | `sqlite.migrate(db, dir)` |
+| `sqlite_close(db)` | `sqlite.close(db)` |
 
-This package (`vela.std.db.sqlite`) is a **documentation stub** only. It does not ship the native adapter; capability selection pulls in `src/Vela.Sqlite.Runtime` at build time.
+Use `vela.core.sqlite` directly for queries with parameters, typed rows and transactions. Never build SQL with a text that comes from outside.
 
 ## Migrations
 

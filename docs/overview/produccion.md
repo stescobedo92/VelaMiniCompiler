@@ -7,12 +7,22 @@ description: "Interpret Vela test coverage, check deployment requirements and as
 
 **No certification covers every Vela application in production.** The checks below show which operations worked on a specific platform with specific inputs. Use them to decide how much of your application they cover.
 
+## Where 0.9 fits {#where-0-9-fits}
+
+| Program | Our advice |
+| --- | --- |
+| Command-line programs, internal tools, data jobs | Use it, with tests of your own. |
+| Small and medium HTTP services | Use it after a test with your own load, and read [the open limits](#open-limits). |
+| Payments, medical data, systems that must not stop | Wait for 1.0. Nobody outside the project has reviewed the security of Vela yet. |
+
+The language can still change before 1.0. The [changelog](../release/changelog) names each change that breaks a program.
+
 ## Evidence from this review {#evidencia-de-esta-revision}
-Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Release configuration and the [development examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
+Local baseline on Windows x64 in the Release configuration, with the [development examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
 
 | Component | Verification | Limits |
 | --- | --- | --- |
-| Solution | 1,231 tests passed, 0 failed and 1 skipped across 13 test projects | The skipped test depends on the external service `httpbin.org`. |
+| Solution, December 23, 2026 | 3,137 tests passed, 0 failed and 1 skipped across 15 test projects, with .NET SDK 10.0.405 | The skipped test depends on the external service `httpbin.org`. |
 | Examples | Ten integration tests and five workspace tests. PostgreSQL runs separately. | [Reproduce the examples](./development) with the compiler at the same revision. |
 | Compiler and CLI | Solution build, catalog signature verification, SDK discovery and eight adapters | Discovery alone leaves connections and per-platform distribution untested. |
 | Packages | Two workspace members, cross-file imports, visibility, cycles, error locations and syntax reuse | Type names must still be unique within a compilation. |
@@ -23,6 +33,10 @@ Local baseline on December 20, 2026, using Windows x64, .NET SDK 10.0.403, Relea
 | Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
 | Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
 | PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
+| Optimizer of 0.9 | 351 random programs gave the same 9,531 results and 179,134 failures with the optimizer and without it | Random programs use numbers, arrays, functions and loops. They do not use the network or databases. |
+| HTTP server under load | 4.6 million requests in one minute on Linux, while the keys changed and clients left. The memory grew 4.6 MB. | Client and server on the same computer. |
+| Programs of 0.8.1 | A REST API with 32 tests and a library with 51 tests pass with 0.9 | The API needed [one change in its filter](../release/changelog#v0-9-0). |
+| [Performance](./performance) | Nineteen programs and an HTTP server, compared with C++, Rust, Go and C# | One Windows computer. |
 | [Vela 0.8.0](../release/changelog#v0-8-0) | [One application for the web, Android and the desktop](../guides/apps), typed [GraphQL](../guides/graphql) and [gRPC](../guides/grpc), [access policies](../guides/protect-api) and a [signed package registry](../guides/publish-packages) | The macOS desktop with a real window, a physical phone and iOS remain unverified. |
 | [Vela 0.7.0](./next) | [Apps and firmware](./platforms), ABI checks, typed YAML and live schema comparisons | Android ARM64 execution and hardware timing remain unverified. |
 | [Vela 0.6.0](./release-06) | Native YAML, checked SQL, C17, C++17, Chrome, Node and WASI Preview 1 | Six scalar types and flat record inputs on the portable path. |
@@ -74,12 +88,35 @@ Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. S
 | Area | Suggested acceptance criteria |
 | --- | --- |
 | Access | Define who can read and change each resource. Test anonymous callers and users without permission. A Bearer description in Swagger only supplies metadata. |
-| Transport | Configure TLS and the proxy for your environment. Limit Swagger exposure, allowed origins, request size, frequency and duration. |
-| Data | Use SQL parameters. Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
+| Transport | Configure TLS and [the proxy](../guides/protect-api#proxy) for your environment. [Limit the requests of each client](../guides/protect-api#limits), and turn on [the headers that protect browsers](../guides/protect-api#browser-headers). Decide who can open Swagger. |
+| Data | Use SQL parameters. [Encrypt the connection to PostgreSQL](../guides/data#postgres-tls). Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
 | Operations | Measure latency, errors, saturation and memory under expected load. Separate liveness from database readiness. Keep credentials and sensitive bodies out of logs. |
 | Distribution | Test on a clean machine. Keep the previous version, configuration and a tested rollback procedure. |
 
 Review [ASP.NET Core security](https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-10.0), [SQLite backups](https://www.sqlite.org/backup.html) and [Vela security](/reference/security) for further guidance.
 
+## Open limits {#open-limits}
+
+A review of the core library for 0.9 found 27 weaknesses, and 19 are closed. These are the others, with what to do meanwhile.
+
+| Limit | What to do |
+| --- | --- |
+| A connection to PostgreSQL uses encryption only if the server offers it, and does not check the certificate | Write [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) in the connection string. |
+| Tokens are signed with HS256 only, so whoever can check a token can also create one | Do not share the key with another service. |
+| `use_tls` reads the certificate once | Restart the server after you renew it, or let a proxy handle TLS. |
+| A gRPC client does not ask whether a certificate was revoked | Use certificates that last a short time. |
+| `request_get` and `client_post` return the body of an error as if it were an answer | Use the functions that return an `HttpResponse`, and check `status`. |
+| `vela.core.random` and the identifiers of `vela.core.uuid` are not secrets | Create tokens with `crypto.random_token`. |
+| GraphQL introspection is on unless you turn it off | Call [`gql.introspection(schema, false)`](../guides/graphql) if the schema is private. |
+| A WebSocket handler does not receive the user, and there is no limit of connections | Limit the connections in the proxy. |
+
 ## Open questions {#que-sigue-pendiente}
-To compare Vela to .NET, C++ or Rust for a specific project, measure the same program in the same environment with identical inputs. Record cold and warm builds, startup, distribution size, memory and latency under load. Performance parity and memory ownership guarantees remain unproven. See the [compiler roadmap](./evolucion).
+
+These points have no evidence yet:
+
+- **Weeks of continuous work.** The load tests lasted seconds or minutes.
+- **An external security review.**
+- **HTTP performance on Linux and macOS.** The comparison ran on Windows.
+- **The installers are not signed**, so Windows and macOS warn about an unknown publisher.
+
+For your own project, measure the same program in the same environment with identical inputs. Record startup, distribution size, memory and latency under load. See the [compiler roadmap](./evolucion).

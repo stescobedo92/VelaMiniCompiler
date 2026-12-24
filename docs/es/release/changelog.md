@@ -7,6 +7,32 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.9.0 {#v0-9-0}
+
+**Léelo si tienes un servidor HTTP con filtros.** `http.middleware` se ejecuta antes de cada respuesta. En la 0.8 no se ejecutaba para `http.get`, `http.post`, `http.put`, `http.delete`, Swagger, WebSocket ni las direcciones sin ruta, así que un filtro que rechazaba a todos dejaba responder a `/admin`. Un filtro que pide una sesión ahora también la pide en `/swagger`:
+
+```vela
+if request.path == "/swagger" || text.starts_with(request.path, "/swagger/") {
+    return none<HttpResponse>();
+}
+```
+
+Vela tiene la licencia **Apache 2.0**.
+
+**Programas más rápidos.** El compilador tiene un optimizador y conserva todas las comprobaciones del lenguaje. En 17 programas que la 0.8.1 también compila, el tiempo es un 58 % menor de media. Las listas de números se ordenan hasta 10 veces más rápido, leer JSON tarda cerca de la mitad y un servidor HTTP responde entre un 9 % y un 35 % más de peticiones por segundo. [Compara Vela con C++, Rust, Go y C#](../overview/performance), también donde es más lento. Los programas nativos ocupan hasta un 25 % más, y `vela build --optimize size` da prioridad al tamaño.
+
+**Fallos que puedes capturar.** Un archivo que no existe, una conexión rechazada y un argumento incorrecto son [excepciones de Vela](../guides/failures). `VelaContractException` se llama ahora `VelaAssertionException`, y un error de base de datos es una `VelaDatabaseException` con las mismas clases en los tres motores. Un fallo que nadie captura escribe una línea y termina con el código 1.
+
+**Una biblioteca más completa.** [Texto, números y redondeo](../guides/text-and-numbers), [fechas, instantes y zonas horarias](../guides/date-and-time), listas con `sort_by`, `map`, `filter` y `sum`, mapas con `get_or`, conjuntos con `union`, archivos binarios, escrituras atómicas y `console.read_line`.
+
+**JSON y bases de datos.** Los registros pueden tener [campos opcionales, enumeraciones, mapas y a sí mismos](../guides/json), y `json.read<T>` dice qué está mal y dónde. Un campo opcional es una [columna que puede ser nula](../guides/data#null) en SQLite, PostgreSQL y DuckDB.
+
+**Seguridad.** La biblioteca incluye [contraseñas, cifrado y secretos](../guides/secrets-and-encryption). Un servidor puede [limitar a cada cliente por ruta, funcionar detrás de un proxy y proteger a los navegadores](../guides/protect-api#limits). `/health/live` y `/health/ready` responden sin token. El cliente HTTP no guarda cookies, porque podía enviar la sesión de un usuario en la petición de otro.
+
+**Lenguaje.** Los métodos pueden ser genéricos, los tipos de función y de tupla pueden ser opcionales, y `Date`, `Instant` y las enumeraciones sin datos tienen orden.
+
+La [lista completa](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/CHANGELOG.md) contiene los demás cambios y correcciones.
+
 ## 0.8.1 {#v0-8-1}
 
 **Sustituye la 0.8.0 por esta versión.** El lenguaje y las bibliotecas son los mismos. A los instaladores de la 0.8.0 les faltaban archivos, así que los programas con `vela.core.http`, `vela.core.graphql` o `vela.core.grpc` no compilaban. A los instaladores de Windows también les faltaba un proyecto que necesitan los programas de escritorio y `vela.core.app`. Ahora una versión solo se publica cuando el archivo portátil y el MSI, el PKG o el DEB de cada plataforma compilan un programa con todos los módulos.

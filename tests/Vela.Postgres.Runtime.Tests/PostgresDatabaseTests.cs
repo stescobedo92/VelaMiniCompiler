@@ -9,8 +9,7 @@ public sealed class PostgresDatabaseTests
     [Fact]
     public void Open_RejectsEmptyConnectionString()
     {
-        var exception = Assert.Throws<ArgumentException>(() => VelaPostgres.Open(string.Empty));
-        Assert.Equal("connectionString", exception.ParamName);
+        Assert.Equal("unavailable", Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Open(string.Empty)).Kind);
     }
 
     [Fact]
@@ -49,7 +48,7 @@ public sealed class PostgresDatabaseTests
         }
 
         using var database = VelaPostgres.Open(connectionString);
-        VelaPostgres.Execute(database, "CREATE TABLE IF NOT EXISTS vela_pg_smoke(id INTEGER PRIMARY KEY, label TEXT NOT NULL);");
+        VelaPostgres.Execute(database, "CREATE TABLE IF NOT EXISTS vela_pg_smoke(id SERIAL PRIMARY KEY, label TEXT NOT NULL);");
         VelaPostgres.Execute(database, "DELETE FROM vela_pg_smoke;");
         Assert.Equal(1, VelaPostgres.Execute(database, "INSERT INTO vela_pg_smoke(label) VALUES ('ok');"));
 
@@ -72,9 +71,9 @@ public sealed class PostgresDatabaseTests
         }
 
         VelaPostgres.Close(database);
-        Assert.Throws<VelaIoException>(() => VelaPostgres.Query(database, "SELECT 1;"));
-        Assert.Throws<VelaIoException>(() => VelaPostgres.Execute(database, "SELECT 1;"));
-        Assert.Throws<VelaIoException>(() => VelaPostgres.Migrate(database, Path.GetTempPath()));
+        Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Query(database, "SELECT 1;"));
+        Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Execute(database, "SELECT 1;"));
+        Assert.Throws<VelaDatabaseException>(() => VelaPostgres.Migrate(database, Path.GetTempPath()));
         database.Dispose();
         VelaPostgres.Close(database);
     }

@@ -1,0 +1,81 @@
+// Run with: vela run examples/runtime-failures.vela
+include vela.core;
+include vela.core.http as http;
+include vela.core.io as io;
+include vela.core.sqlite as db;
+
+// The kind of the failure is the same for SQLite, PostgreSQL and DuckDB.
+fn add_customer(database: SqliteDatabase, email: Text) -> Text {
+    try {
+        db.execute_params(database, "insert into customers(email) values ($1);", [email]);
+        return $"{email}: added";
+    }
+    catch VelaDatabaseException error {
+        switch error.kind {
+            case "unique" { return $"{email}: already there"; }
+            case "check" { return $"{email}: not an address"; }
+            default { return $"{email}: {error.kind} {error.code}"; }
+        }
+    }
+}
+
+fn settings(path: Text) -> Text {
+    try {
+        return io.read_text(path);
+    }
+    catch VelaIoException error {
+        return "default settings";
+    }
+}
+
+// The answer has a header, and the program that asks also handles a server that is not there.
+fn show_report() -> Void {
+    let server = http.create_server("127.0.0.1", 0);
+    http.route(server, "GET", "/report.csv", fn(request: HttpRequest) -> HttpResponse {
+        let report = http.with_header(
+            http.response(200, "email\nana@example.com"),
+            "Content-Type",
+            "text/csv"
+        );
+        return http.with_header(
+            report,
+            "Content-Disposition",
+            "attachment; filename=\"report.csv\""
+        );
+    });
+    let port = http.start(server);
+    print(http.client_get("127.0.0.1", port, "/report.csv"));
+    http.stop(server);
+    try {
+        print(http.client_get("127.0.0.1", port, "/report.csv"));
+    }
+    catch VelaNetworkException error {
+        print("the server does not answer");
+    }
+}
+
+fn main() -> Void {
+    let database = db.open(":memory:");
+    defer db.close(database);
+    db.execute(
+        database,
+        "create table customers(email text not null unique check (email like '%@%'));"
+    );
+    print(add_customer(database, "ana@example.com"));
+    print(add_customer(database, "ana@example.com"));
+    print(add_customer(database, "ana"));
+    print(settings("missing.toml"));
+    show_report();
+
+    // The broadest handler comes last. It also receives a failed assert.
+    try {
+        assert db.query(
+            database,
+            "select email from customers;"
+        ) == "[]", "the table has customers";
+    }
+    catch VelaRuntimeException error {
+        print(error.message);
+    }
+    print("done");
+}

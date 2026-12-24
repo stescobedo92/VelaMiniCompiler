@@ -11,6 +11,9 @@ const read = (...path) => readFileSync(join(root, ...path), "utf8").replaceAll("
 const site = "https://stescobedo92.github.io/VelaMiniCompiler";
 const version = read("VERSION").trim();
 
+// The first version of the compiler with a module that is newer than these packages.
+const since = { secret: "0.9.0" };
+
 // summary, tags, page of the documentation, example
 const modules = {
   app: ["One application for the web, Android and the desktop.", "app, web, android, desktop", "guides/apps", `
@@ -31,30 +34,33 @@ fn view(count: Int) -> View<Action> {
 fn main() -> Int {
     return app.run(0, update, view);
 }`],
-  bytes: ["Binary data: text, hexadecimal and slices.", "binary, hex", "examples/data-formats#streams", `
+  bytes: ["Binary data: text, hexadecimal, Base64 and slices.", "binary, hex, base64", "examples/data-formats#streams", `
 fn main() -> Void {
     let data = bytes.encode("café");
     print(bytes.length(data));
     print(bytes.hex(bytes.slice(data, 0, 3)));
 }`],
-  console: ["Write to standard output and standard error.", "console, output", "examples/language-lab#control", `
+  console: ["Read lines and passwords, and write to standard output and standard error.", "console, input, output", "reference/core-modules#console", `
 fn main() -> Void {
-    console.write("Loading... ");
-    console.write_line("done");
-    console.write_error_line("one warning");
-}`],
-  crypto: ["SHA-256, HMAC, random values and comparison in constant time.", "crypto, hash, security", "examples/files-and-processes#message", `
-fn main() -> Void {
-    let signature = crypto.hmac_sha256("secret", "message");
-    print(crypto.constant_time_equals(signature, crypto.hmac_sha256("secret", "message")));
-    print(crypto.random_hex(16));
-}`],
-  date: ["Calendar dates without a time.", "date, calendar", "examples/data-formats#streams", `
-fn main() -> Void {
-    let start = date.parse("2028-02-28");
-    if start.has_value {
-        print(date.to_text(date.add_days(start.value, 1)));
+    let name = console.read_line("Name: ");
+    if name.has_value {
+        console.write_line($"Hello, {name.value}");
     }
+}`],
+  crypto: ["Passwords, encryption, digests, signatures and random values.", "crypto, password, encryption, hash", "guides/secrets-and-encryption", `
+fn main() -> Void {
+    let stored = crypto.hash_password("correct horse");
+    print(crypto.verify_password("correct horse", stored).valid);
+
+    let key = crypto.create_key();
+    let sealed = crypto.encrypt(key, "+52 55 1234 5678", "account.phone:7");
+    print(crypto.decrypt(key, sealed, "account.phone:7").has_value);
+}`],
+  date: ["Calendar dates without a time.", "date, calendar", "guides/date-and-time", `
+fn main() -> Void {
+    let today = date.today("America/Mexico_City");
+    print(date.to_text(date.add_months(today, 1)));
+    print(date.days_between(today, date.from_parts(2030, 1, 1)));
 }`],
   di: ["Dependency injection with singleton, scoped, transient and keyed services.", "di, architecture", "guides/dependency-injection", `
 interface IClock {
@@ -81,10 +87,11 @@ fn main() -> Void {
     duckdb.execute(db, "CREATE TABLE sale(amount INTEGER)");
     duckdb.execute(db, "INSERT INTO sale VALUES (3), (4)");
 }`],
-  encoding: ["Base64, hexadecimal and UTF-8 sizes.", "encoding, base64, hex", "examples/files-and-processes#message", `
+  encoding: ["Base64, hexadecimal, URL and HTML text.", "encoding, base64, url, html", "reference/core-modules#encoding", `
 fn main() -> Void {
     print(encoding.base64_encode("hello"));
-    print(encoding.utf8_byte_count("café"));
+    print(encoding.url_encode("café & té"));
+    print(encoding.html_encode("<b>hello</b>"));
 }`],
   env: ["Environment variables, arguments and the current directory.", "environment, arguments", "examples/files-and-processes#message", `
 fn main() -> Void {
@@ -143,9 +150,13 @@ fn main() -> Int {
 }`],
   io: ["Files and directories.", "files, directories", "examples/files-and-processes#process", `
 fn main() -> Void {
-    let path = io.combine(io.temporary_directory(), "note.txt");
-    io.write_text(path, "first line");
-    print(io.read_text(path));
+    let folder = io.temporary_directory();
+    let path = io.child(folder, "note.txt");
+    if path.has_value {
+        io.write_text_atomic(path.value, "first line");
+        print(io.read_text(path.value));
+    }
+    print(io.child(folder, "../note.txt").has_value);
 }`],
   json: ["Read, write and check JSON.", "json, serialization", "examples/data-formats", `
 record Point {
@@ -160,13 +171,17 @@ fn main() -> Void {
         print(point.value.y);
     }
 }`],
-  math: ["Checked arithmetic functions.", "math", "examples/files-and-processes#message", `
+  math: ["Rounding, roots, logarithms and trigonometry with checked results.", "math", "guides/text-and-numbers#rounding", `
 fn main() -> Void {
     print(math.clamp(12, 0, 10));
+    print(math.round(2.345m, 2));
     print(math.sqrt(2.0));
-}`, [["abs", "(T) -> T"], ["min", "(T, T) -> T"], ["max", "(T, T) -> T"], ["clamp", "(T, T, T) -> T"], ["sqrt", "(Double) -> Double"], ["pow", "(Double, Double) -> Double"]]],
+}`, [["abs", "(T) -> T"], ["min", "(T, T) -> T"], ["max", "(T, T) -> T"], ["clamp", "(T, T, T) -> T"], ["sqrt", "(Double) -> Double"], ["pow", "(Double, Double) -> Double"],
+    ["round", ["(T) -> T", "(T, Int) -> T"]], ["round_even", ["(T) -> T", "(T, Int) -> T"]], ["floor", "(T) -> T"], ["ceil", "(T) -> T"], ["truncate", "(T) -> T"],
+    ["sin", "(Double) -> Double"], ["cos", "(Double) -> Double"], ["tan", "(Double) -> Double"], ["asin", "(Double) -> Double"], ["acos", "(Double) -> Double"], ["atan", "(Double) -> Double"],
+    ["atan2", "(Double, Double) -> Double"], ["exp", "(Double) -> Double"], ["log", "(Double) -> Double"], ["log2", "(Double) -> Double"], ["log10", "(Double) -> Double"], ["pi", "() -> Double"]]],
   nuget: ["Call a static method of a .NET package.", "nuget, dotnet, interop", "examples/native-targets#managed", `
-// vela.toml needs the package under [nuget], and "vela nuget-lock" fixes its version.
+// vela.toml needs the package under [nuget], and the first build writes a lock file.
 fn plural(word: Text) -> Text {
     return nuget.call<Text>("Humanizer.Core", "Humanizer.InflectorExtensions.Pluralize", word, true);
 }`, [["call", "<T>(package: Text, method: Text, arguments...) -> T"]]],
@@ -194,6 +209,12 @@ fn main() -> Void {
 fn main() -> Void {
     let result = regex.matches("INV-42", "^INV-[0-9]+$");
     print(result.has_value && result.value);
+}`],
+  secret: ["Values that never appear in the output, in logs or in JSON.", "secret, configuration, security", "guides/secrets-and-encryption", `
+fn main() -> Void {
+    let password = secret.from_env("DATABASE_PASSWORD");
+    print(password);
+    print(secret.reveal(password) != "");
 }`],
   simd: ["Fast sums and dot products of bytes.", "simd, performance", "examples/data-formats#streams", `
 include vela.core.bytes as bytes;
@@ -243,18 +264,21 @@ fn main() -> Void {
     tcp.send_text(connection, "ping");
     print(tcp.receive_text(connection, 1024));
 }`],
-  text: ["Search, cut and convert text.", "text, strings", "examples/files-and-processes#message", `
+  text: ["Search, cut, join and convert text.", "text, strings", "guides/text-and-numbers", `
 fn main() -> Void {
     print(text.trim("  Vela  "));
-    let number = text.try_parse_int("42");
-    if number.has_value {
-        print(number.value + 1);
-    }
+    print(text.try_parse_int("42").value_or(0) + 1);
+    let names = text.split("Eva,Ana", ",");
+    names.sort();
+    print(text.join(names, " and "));
 }`],
-  time: ["The current time and measurements of elapsed time.", "time, clock", "examples/files-and-processes#message", `
+  time: ["Exact moments, time zones and measurements of elapsed time.", "time, clock, time-zone", "guides/date-and-time", `
 fn main() -> Void {
+    let now = time.now();
+    print(time.format(now, "yyyy-MM-dd HH:mm", "America/Mexico_City"));
+    print(now < time.add_days(now, 1));
+
     let start = time.monotonic_ticks();
-    print(time.utc_unix_milliseconds());
     print(time.elapsed_milliseconds(start, time.monotonic_ticks()));
 }`],
   uuid: ["Create and read unique identifiers.", "uuid, identifiers", "examples/data-formats#streams", `
@@ -331,7 +355,7 @@ function listAt(code, at, locals) {
 
 function signature(body, locals) {
   const text = body.slice(0, 2000).replace(/\s+/g, " ");
-  const code = text.replace(/^(?:EmitCoreFunction\(call, operation, arguments|EmitDiSimple\(call, operation, scope), /, "");
+  const code = text.replace(/^(?:Emit(?:Core|Located)Function\(call, operation, arguments|EmitDiSimple\(call, operation, scope), /, "");
   if (code === text) return null;
   try {
     const [result, end] = typeAt(code, 0, locals);
@@ -375,8 +399,9 @@ const all = functions();
 const files = new Map();
 for (const name of known.filter((item) => modules[item])) {
   const [summary, tags, page, example, fixed] = modules[name];
-  const operations = fixed ? new Map(fixed.map(([key, value]) => [key, [value]])) : all[name];
+  const operations = fixed ? new Map(fixed.map(([key, value]) => [key, [value].flat()])) : all[name];
   if (operations.size === 0) problems.push(`No functions found for vela.core.${name}.`);
+  if (!/^[\w.+#-]+(, [\w.+#-]+)*$/.test(tags)) problems.push(`vela package pack refuses the tags of vela.core.${name}: ${tags}.`);
   const code = (text) => "`" + text.replaceAll("|", "\\|") + "`";
   const typed = [...operations].flatMap(([key, list]) => list.filter(Boolean).map((value) => `| ${code(name + "." + key + value)} |`));
   const other = [...operations].filter(([, list]) => list.includes(null)).map(([key]) => code(`${name}.${key}`));
@@ -388,6 +413,7 @@ version = "${version}"
 kind = "source-library"
 summary = "${summary}"
 authors = "Vela"
+license = "Apache-2.0"
 tags = "core, ${tags}"
 documentation_url = "${site}/${page.replace(/^([^#]*[^#/])(#|$)/, "$1.html$2")}"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
@@ -403,7 +429,7 @@ include vela.core.${name} as ${name};
 ${extra}${body}
 \`\`\`
 
-The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela ${version} and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
+The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela ${version} and no code. Installing it changes nothing in your program. It needs Vela ${since[name] ?? "0.8.0"} or later.
 
 ## Functions
 

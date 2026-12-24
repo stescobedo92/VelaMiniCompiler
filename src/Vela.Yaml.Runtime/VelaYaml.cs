@@ -1,6 +1,6 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Vela.Runtime;
 
 namespace Vela.Yaml;
@@ -56,17 +56,11 @@ public static class VelaYaml
         return values;
     }
 
-    public static T ReadScalar<T>(JsonElement element, JsonSerializerContext context)
-    {
-        if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ||
-            JsonSerializer.Deserialize(element, typeof(T), context) is not T value ||
-            value is double d && !double.IsFinite(d) || value is float f && !float.IsFinite(f))
-        {
-            throw new JsonException();
-        }
-
-        return value;
-    }
+    public static T ReadScalar<T, TFormat>(JsonElement element)
+        where TFormat : struct, IVelaJson<T> =>
+        element.ValueKind != JsonValueKind.Undefined && VelaJson.TryRead<T, TFormat>(JsonMarshal.GetRawUtf8Value(element), out var value)
+            ? value
+            : throw new JsonException();
 
     public static string Text(JsonElement element, bool required, int maxLength)
     {

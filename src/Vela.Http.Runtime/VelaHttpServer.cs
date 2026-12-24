@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Authentication;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -9,14 +10,15 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
+using Vela.Runtime;
 
 namespace Vela.Http;
 
 /// <summary>Bounded Kestrel HTTP server for Vela REST and GraphQL hosting.</summary>
 public sealed partial class HttpServer : IAsyncDisposable
 {
-    // Handlers receive (body, request headers as "Name: Value" lines) so routes can authenticate callers.
-    private readonly ConcurrentDictionary<string, Func<string, string, string>> _routes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TextRoute> _routes = new(StringComparer.Ordinal);
     private readonly List<(string Path, VelaGraphqlSchema Schema)> _graphqlMounts = [];
     private WebApplication? _app;
     private int _port;
@@ -24,18 +26,40 @@ public sealed partial class HttpServer : IAsyncDisposable
     private readonly int _requestedPort;
     private int _maxBodyBytes = 1_048_576;
 
-    internal HttpServer(string host, int port)
+    // Where the program made its last call, which a mistake in the configuration names.
+    private string? _location;
+
+    /// <summary>A route whose handler receives the body, and the headers as lines <c>Name: Value</c> if it reads them.</summary>
+    private readonly record struct TextRoute(string Path, Func<string, string, string> Handler, bool ReadsHeaders);
+
+    internal HttpServer(string host, int port, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        _location = sourceLocation;
+        RequireText(host, "address of the server");
         _host = host;
         _requestedPort = port;
     }
 
     /// <summary>Creates a server bound to <paramref name="host"/>:<paramref name="port"/> (0 = ephemeral).</summary>
-    public static HttpServer Create(string host, int port) => new(host, port);
+    public static HttpServer Create(string host, int port, string? sourceLocation = null) => new(host, port, sourceLocation);
 
     /// <summary>Creates a server with another clock for its keys.</summary>
     internal static HttpServer Create(string host, int port, TimeProvider clock) => new(host, port) { Clock = clock };
+
+    /// <summary>
+    /// Remembers where the program configures the server. The generated code calls it before each operation, so a mistake
+    /// names its line, and an operation that has none only writes one field.
+    /// </summary>
+    /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>.</param>
+    public HttpServer At(string sourceLocation)
+    {
+        _location = sourceLocation;
+        return this;
+    }
+
+    private VelaNetworkException Mistake(string message, Exception? reason = null) => new(message, _location, reason);
+
+    private void RequireText(string? value, string name) => VelaNetworkFailure.RequireText(value, name, _location);
 
     /// <summary>Sets the maximum request body size in bytes.</summary>
     public void SetMaxBodyBytes(int maxBodyBytes) =>
@@ -45,17 +69,19 @@ public sealed partial class HttpServer : IAsyncDisposable
     public void Map(string method, string path, Func<string, string> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        Map(method, path, (body, _) => handler(body));
+        Map(method, path, (body, _) => handler(body), readsHeaders: false);
     }
 
     /// <summary>
     /// Maps a route whose handler also receives the request headers (one <c>Name: Value</c> pair per line),
     /// so it can check credentials such as <c>Authorization</c> before answering.
     /// </summary>
-    public void Map(string method, string path, Func<string, string, string> handler)
+    public void Map(string method, string path, Func<string, string, string> handler) => Map(method, path, handler, readsHeaders: true);
+
+    private void Map(string method, string path, Func<string, string, string> handler, bool readsHeaders)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        RequireText(method, "method of the route");
+        RequireText(path, "path of the route");
         ArgumentNullException.ThrowIfNull(handler);
         if (!path.StartsWith('/'))
         {
@@ -66,10 +92,10 @@ public sealed partial class HttpServer : IAsyncDisposable
         var key = RouteKey(method.ToUpperInvariant(), path);
         if (_endpoints.ContainsKey(key))
         {
-            throw new ArgumentException("The route is already registered.", nameof(path));
+            throw Mistake($"The route '{key}' is already registered.");
         }
 
-        _routes[key] = handler;
+        _routes[key] = new TextRoute(path, handler, readsHeaders);
         RegisterDefaultSwaggerDescription(method, path);
     }
 
@@ -114,7 +140,7 @@ public sealed partial class HttpServer : IAsyncDisposable
     /// <summary>Mounts a GraphQL schema at <paramref name="path"/>.</summary>
     public void MountGraphql(string path, VelaGraphqlSchema schema)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        RequireText(path, "path of the route");
         ArgumentNullException.ThrowIfNull(schema);
         if (!path.StartsWith('/'))
         {
@@ -134,26 +160,41 @@ public sealed partial class HttpServer : IAsyncDisposable
 
         if (_bearer is null && _endpoints.Values.Any(static handler => handler.Access is { NeedsUser: true }))
         {
-            throw new InvalidOperationException("A route with a role or a policy requires JWT authentication.");
+            throw Mistake("A route with a role or a policy requires JWT authentication.");
         }
 
-        foreach (var (_, schema) in _graphqlMounts)
+        try
         {
-            // Reports a mistake in the schema when the program starts instead of in the first request.
-            _ = schema.Model;
-        }
+            foreach (var (_, schema) in _graphqlMounts)
+            {
+                // Reports a mistake in the schema when the program starts instead of in the first request.
+                _ = schema.Model;
+            }
 
+            return Listen();
+        }
+        catch (Exception error) when (VelaNetworkFailure.Translate(error, _location) is { } failure)
+        {
+            // For example a port that another program uses, or a certificate that cannot be read.
+            throw failure;
+        }
+    }
+
+    private int Listen()
+    {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         ConfigureServices(builder);
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.Limits.MaxRequestBodySize = _maxBodyBytes;
+            options.AddServerHeader = false;
             options.Listen(IPAddress.Parse(NormalizeHost(_host)), _requestedPort, listener =>
             {
                 if (_tls is { } tls)
                 {
-                    listener.UseHttps(tls.Certificate, tls.Password);
+                    // Windows still accepts TLS 1.0 and 1.1 when the program does not choose.
+                    listener.UseHttps(tls.Certificate, tls.Password, static https => https.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13);
                 }
             });
         });
@@ -171,47 +212,7 @@ public sealed partial class HttpServer : IAsyncDisposable
 
         MapSwaggerEndpoints(app);
         MapRequestHandlers(app);
-        app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], AsRequestDelegate(async context =>
-        {
-            var request = context.Request;
-            var key = $"{request.Method.ToUpperInvariant()} {request.Path.Value ?? "/"}";
-            if (!_routes.TryGetValue(key, out var handler))
-            {
-                // Also try without trailing slash normalization
-                if (key.EndsWith('/') && key.Length > ("GET /").Length)
-                {
-                    _routes.TryGetValue(key.TrimEnd('/'), out handler);
-                }
-            }
-
-            if (handler is null)
-            {
-                return Results.Content("{\"error\":\"not_found\"}", "application/json", statusCode: 404);
-            }
-
-            string body;
-            try
-            {
-                body = await ReadBodyAsync(request, _maxBodyBytes, context.RequestAborted);
-            }
-            catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
-            {
-                return Results.Content("{\"error\":\"payload_too_large\"}", "application/json", statusCode: StatusCodes.Status413PayloadTooLarge);
-            }
-
-            string responseBody;
-            try
-            {
-                responseBody = handler(body, FormatHeaders(request));
-            }
-            catch (Exception)
-            {
-                // Exception messages can expose file paths, SQL, and other internals; clients get a generic error.
-                return Results.Content("{\"error\":\"internal_error\"}", "application/json", statusCode: StatusCodes.Status500InternalServerError);
-            }
-
-            return Results.Content(responseBody ?? string.Empty, "application/json", Encoding.UTF8);
-        }));
+        app.MapMethods("/{**path}", ["GET", "POST", "PUT", "DELETE", "PATCH"], AnswerAsync);
 
         try
         {
@@ -235,14 +236,69 @@ public sealed partial class HttpServer : IAsyncDisposable
         return _port;
     }
 
-    // Route patterns are provided by Vela at runtime. Binding HttpContext directly avoids
-    // RequestDelegateFactory reflection and keeps results explicit in Native AOT binaries.
-    private static RequestDelegate AsRequestDelegate(Func<HttpContext, Task<IResult>> handler) =>
-        async context =>
+    /// <summary>Answers a request whose route only receives texts, or that has no route.</summary>
+    private async Task AnswerAsync(HttpContext context)
+    {
+        var path = context.Request.Path.Value ?? "/";
+        var hasRoute = TryFindRoute(context.Request.Method, path, out var route);
+        if (!hasRoute && _filters.Count == 0)
         {
-            var result = await handler(context);
-            await result.ExecuteAsync(context);
-        };
+            await Write(context.Response, StatusCodes.Status404NotFound, NotFoundBody);
+            return;
+        }
+
+        if (hasRoute && _logging)
+        {
+            context.Items[RouteItem] = route.Path;
+        }
+
+        try
+        {
+            if (await TryReadBodyAsync(context) is not { } body)
+            {
+                return;
+            }
+
+            // A filter compares the path that the program wrote.
+            if (_filters.Count > 0 && await FilterAsync(context, new VelaHttpRequest(context.Request, body, hasRoute ? route.Path : path)) is { HasValue: true } filtered)
+            {
+                await Respond(context, filtered.Value);
+                return;
+            }
+
+            await (hasRoute
+                ? Write(context.Response, StatusCodes.Status200OK, route.Handler(body, route.ReadsHeaders ? FormatHeaders(context.Request) : "") ?? "")
+                : Write(context.Response, StatusCodes.Status404NotFound, NotFoundBody));
+        }
+        catch when (hasRoute)
+        {
+            // Only a failure or a log needs the name of the route.
+            context.Items[RouteItem] = route.Path;
+            throw;
+        }
+    }
+
+    private const string NotFoundBody = "{\"error\":\"not_found\"}";
+
+    /// <summary>Finds a route by its method and its path, without the slashes at the end that the program did not write.</summary>
+    private bool TryFindRoute(string method, string path, out TextRoute route)
+    {
+        // The key is only for the search, so it is not a new text for each request.
+        Span<char> small = stackalloc char[256];
+        var length = method.Length + 1 + path.Length;
+        var key = length <= small.Length ? small[..length] : new char[length];
+        var routes = _routes.GetAlternateLookup<ReadOnlySpan<char>>();
+        method.AsSpan().ToUpperInvariant(key);
+        key[method.Length] = ' ';
+        path.CopyTo(key[(method.Length + 1)..]);
+        if (routes.TryGetValue(key, out route))
+        {
+            return true;
+        }
+
+        var shorter = path.AsSpan().TrimEnd('/').Length;
+        return shorter > 0 && shorter < path.Length && routes.TryGetValue(key[..(method.Length + 1 + shorter)], out route);
+    }
 
     /// <summary>Runs until the process is stopped (blocking).</summary>
     public int Run()
@@ -278,7 +334,7 @@ public sealed partial class HttpServer : IAsyncDisposable
 
     private static string FormatHeaders(HttpRequest request)
     {
-        var builder = new StringBuilder();
+        var builder = new StringBuilder(256);
         foreach (var (name, values) in request.Headers)
         {
             foreach (var value in values)
@@ -293,13 +349,59 @@ public sealed partial class HttpServer : IAsyncDisposable
     private static string NormalizeHost(string host) =>
         string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ? "127.0.0.1" : host;
 
-    private static async Task<string> ReadBodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
+    /// <summary>Reads the body of a request. When it is too large, answers with 413 and returns null.</summary>
+    private ValueTask<string?> TryReadBodyAsync(HttpContext context) =>
+        context.Request.ContentLength == 0 || context.Features.Get<IHttpRequestBodyDetectionFeature>() is { CanHaveBody: false }
+            ? new ValueTask<string?>("")
+            : TryReadBodyAsync(context, _maxBodyBytes);
+
+    private static async ValueTask<string?> TryReadBodyAsync(HttpContext context, int maxBytes)
     {
-        if (request.ContentLength == 0 || request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>() is { CanHaveBody: false })
+        try
         {
-            return string.Empty;
+            return await ReadBodyAsync(context.Request, maxBytes, context.RequestAborted);
+        }
+        catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
+        {
+            await Write(context.Response, StatusCodes.Status413PayloadTooLarge, "{\"error\":\"payload_too_large\"}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Writes a response with a body in the buffer of the connection. The server sends it when the request ends. The charset
+    /// is always UTF-8, and without a media type the body is JSON.
+    /// </summary>
+    private static Task Write(HttpResponse response, int status, string body, string? type = null)
+    {
+        response.StatusCode = status;
+        response.ContentType = type is null ? "application/json; charset=utf-8" : WithUtf8(type);
+        response.ContentLength = Encoding.UTF8.GetByteCount(body);
+        var start = response.StartAsync();
+        if (!start.IsCompletedSuccessfully)
+        {
+            return WriteLaterAsync(start, response, body);
         }
 
+        Encoding.UTF8.GetBytes(body, response.BodyWriter);
+        return Task.CompletedTask;
+
+        static async Task WriteLaterAsync(Task start, HttpResponse response, string body)
+        {
+            await start;
+            Encoding.UTF8.GetBytes(body, response.BodyWriter);
+        }
+    }
+
+    private static string WithUtf8(string type)
+    {
+        var value = MediaTypeHeaderValue.Parse(type);
+        value.Encoding = Encoding.UTF8;
+        return value.ToString();
+    }
+
+    private static async Task<string> ReadBodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
+    {
         // The first buffer has the size that the client says, up to a page, so it cannot reserve memory that it does not send.
         var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(request.ContentLength ?? 4096, 4096) + 1);
         try
@@ -338,7 +440,7 @@ public sealed partial class HttpServer : IAsyncDisposable
 public static class VelaHttp
 {
     /// <summary>Creates an HTTP server.</summary>
-    public static HttpServer CreateServer(string host, int port) => HttpServer.Create(host, port);
+    public static HttpServer CreateServer(string host, int port, string? sourceLocation = null) => HttpServer.Create(host, port, sourceLocation);
 
     /// <summary>Maps GET with a no-arg handler.</summary>
     public static void Get(HttpServer server, string path, Func<string> handler)
@@ -447,36 +549,50 @@ public static class VelaHttp
         server.SetMaxBodyBytes(maxBodyBytes);
     }
 
-    /// <summary>Performs a plaintext HTTP/1.1 GET and returns the response body (not headers).</summary>
-    public static string ClientGet(string host, int port, string path)
+    // A client for each request would leave one closed connection waiting in the system every time.
+    private static readonly HttpClient LocalClient = new(new SocketsHttpHandler { UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(host);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (!path.StartsWith('/'))
-        {
-            path = "/" + path;
-        }
+        Timeout = TimeSpan.FromSeconds(15)
+    };
 
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        var url = $"http://{host}:{port}{path}";
-        return client.GetStringAsync(url).GetAwaiter().GetResult();
+    /// <summary>Performs a plaintext HTTP/1.1 GET and returns the response body (not headers).</summary>
+    public static string ClientGet(string host, int port, string path, string? sourceLocation = null)
+    {
+        try
+        {
+            return LocalClient.GetStringAsync(Address(host, port, path, sourceLocation)).GetAwaiter().GetResult();
+        }
+        catch (Exception error) when (TranslateClient(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
 
     /// <summary>Performs a plaintext HTTP/1.1 POST with a text body and returns the response body.</summary>
-    public static string ClientPost(string host, int port, string path, string body)
+    public static string ClientPost(string host, int port, string path, string body, string? sourceLocation = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(host);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(body);
-        if (!path.StartsWith('/'))
+        try
         {
-            path = "/" + path;
+            using var content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = LocalClient.PostAsync(Address(host, port, path, sourceLocation), content).GetAwaiter().GetResult();
+            return response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         }
-
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        using var content = new StringContent(body, Encoding.UTF8, "application/json");
-        var url = $"http://{host}:{port}{path}";
-        using var response = client.PostAsync(url, content).GetAwaiter().GetResult();
-        return response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        catch (Exception error) when (TranslateClient(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
     }
+
+    private static string Address(string host, int port, string path, string? sourceLocation)
+    {
+        VelaNetworkFailure.RequireText(host, "address of the server", sourceLocation);
+        VelaNetworkFailure.RequireText(path, "path", sourceLocation);
+        return $"http://{host}:{port}{(path.StartsWith('/') ? "" : "/")}{path}";
+    }
+
+    // The program cannot cancel these requests, so a cancellation is always the time limit of the client.
+    private static VelaRuntimeException? TranslateClient(Exception error, string? sourceLocation) => error is OperationCanceledException
+        ? new VelaNetworkException("The server did not answer in 15 seconds.", sourceLocation, error)
+        : VelaNetworkFailure.Translate(error, sourceLocation);
 }

@@ -16,4 +16,4 @@ Elige `vela.core.http` para servidores, TLS, redirecciones, cabeceras y descarga
 | `vela.std.log` | [Añadir campos y emitir registros JSON](../examples/project-tools#config) |
 | `vela.std.test` | [Verificar valores de configuración](../examples/project-tools#config) |
 | `vela.std.http` | [Consultar un servidor local sin cifrado](../examples/network-services#tcp) |
-| `vela.std.db.sqlite` | Paquete de documentación. Usa [`vela.core.sqlite`](../examples/sql-engines#sqlite) para acceder a la base de datos. |
+| `vela.std.db.sqlite` | Nombres cortos para las funciones básicas de [`vela.core.sqlite`](../examples/sql-engines#sqlite), que además tiene consultas tipadas. |

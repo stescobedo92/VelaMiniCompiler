@@ -84,7 +84,7 @@ internal sealed class ValueLoans(VelaIntermediate program, Dictionary<string, st
 
     private void Reject(SyntaxNode node, string message) => diagnostics.ReportError("VEL3049", node.Span, message);
 
-    private static bool Copy(VelaType? type) => type is { IsNumeric: true } or { Name: "Bool" or "Text" or "Date" or "Uuid" };
+    private static bool Copy(VelaType? type) => type is { IsNumeric: true } or { Name: "Bool" or "Text" or "Date" or "Instant" or "Uuid" };
 
     // Existing aliases cannot be 'upgraded' to owners, even inside a nested constructor.
     private bool Fresh(ExpressionSyntax value) => value switch

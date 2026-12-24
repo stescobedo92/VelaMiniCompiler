@@ -260,7 +260,7 @@ public sealed class GrpcFailureTests : IAsyncDisposable
         var app = (WebApplication)typeof(GrpcServer).GetField("_app", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_server)!;
         var limits = app.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.Limits.Http2;
         Assert.Equal((TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(20)), (limits.KeepAlivePingDelay, limits.KeepAlivePingTimeout));
-        Assert.Throws<InvalidOperationException>(() => _server.Map("old.Service/Call", static body => body));
+        Assert.Throws<VelaNetworkException>(() => _server.Map("old.Service/Call", static body => body));
     }
 
     public async ValueTask DisposeAsync()

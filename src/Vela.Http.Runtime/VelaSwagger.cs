@@ -23,19 +23,19 @@ public sealed partial class HttpServer
     /// <param name="description">An optional API description.</param>
     public void UseSwagger(string title, string version, string description)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(title);
-        ArgumentException.ThrowIfNullOrWhiteSpace(version);
+        RequireText(title, "title of the API");
+        RequireText(version, "version of the API");
         ArgumentNullException.ThrowIfNull(description);
         if (_app is not null)
         {
-            throw new InvalidOperationException("Swagger must be enabled before the HTTP server starts.");
+            throw Mistake("Swagger must be enabled before the HTTP server starts.");
         }
 
         foreach (var path in SwaggerPaths)
         {
             if (_routes.ContainsKey($"GET {path}") || _endpoints.ContainsKey($"GET {path}"))
             {
-                throw new InvalidOperationException($"Route 'GET {path}' conflicts with the reserved Swagger endpoint.");
+                throw Mistake($"Route 'GET {path}' conflicts with the reserved Swagger endpoint.");
             }
         }
 
@@ -64,8 +64,8 @@ public sealed partial class HttpServer
         string responseExample,
         bool requiresBearerAuthorization)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        RequireText(method, "method of the route");
+        RequireText(path, "path of the route");
         ArgumentNullException.ThrowIfNull(summary);
         ArgumentNullException.ThrowIfNull(description);
         ArgumentNullException.ThrowIfNull(tag);
@@ -91,15 +91,18 @@ public sealed partial class HttpServer
     /// <summary>Associates compiler-generated record schemas and an expected success status with a route.</summary>
     public void Contract(string method, string path, int status, string? requestSchema, string responseSchema)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        RequireText(method, "method of the route");
+        RequireText(path, "path of the route");
         ArgumentException.ThrowIfNullOrWhiteSpace(responseSchema);
-        ArgumentOutOfRangeException.ThrowIfLessThan(status, 200);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(status, 299);
+        if (status is < 200 or > 299)
+        {
+            throw Mistake($"The status of a contract goes from 200 to 299, but received {status}.");
+        }
+
         var key = RouteKey(method.ToUpperInvariant(), path);
         if (!_endpoints.ContainsKey(key) || _app is not null || !_routeDescriptions.ContainsKey(key))
         {
-            throw new InvalidOperationException("Describe the exact route after registration and before starting the server.");
+            throw Mistake("Describe the exact route after registration and before starting the server.");
         }
 
         _contracts[key] = new VelaHttpContract(status, requestSchema, responseSchema);
@@ -108,16 +111,38 @@ public sealed partial class HttpServer
     /// <summary>Documents an optional integer query parameter. The handler must validate its range.</summary>
     public void DescribeQueryInt(string method, string path, string name, int minimum, int maximum, int defaultValue)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(method);
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentOutOfRangeException.ThrowIfLessThan(defaultValue, minimum);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(defaultValue, maximum);
-        if (_app is not null || !_contracts.TryGetValue(RouteKey(method.ToUpperInvariant(), path), out var contract))
+        if (defaultValue < minimum || defaultValue > maximum)
         {
-            throw new InvalidOperationException("Register a contract before documenting query parameters.");
+            throw Mistake($"The default value {defaultValue} is not between {minimum} and {maximum}.");
         }
 
-        contract.Query[name] = (minimum, maximum, defaultValue);
+        AddQuery(method, path, name, new VelaQueryParameter("integer", "int32", "", false, (minimum, maximum, defaultValue)));
+    }
+
+    /// <summary>Documents a query parameter of any scalar type. The handler must check that it arrives and that it is valid.</summary>
+    /// <param name="method">The HTTP method of a route that has a contract.</param>
+    /// <param name="path">The exact path of the route.</param>
+    /// <param name="name">The name of the parameter.</param>
+    /// <param name="description">What the parameter does. It can be empty.</param>
+    /// <param name="isRequired">Whether the route needs the parameter.</param>
+    /// <param name="type">The type in OpenAPI, such as <c>string</c>.</param>
+    /// <param name="format">The format in OpenAPI, such as <c>date</c>, or an empty text.</param>
+    public void DescribeQuery(string method, string path, string name, string description, bool isRequired, string type, string format)
+    {
+        ArgumentNullException.ThrowIfNull(description);
+        AddQuery(method, path, name, new VelaQueryParameter(type, format, description.Trim(), isRequired, null));
+    }
+
+    private void AddQuery(string method, string path, string name, VelaQueryParameter parameter)
+    {
+        RequireText(method, "method of the route");
+        RequireText(name, "name of the query parameter");
+        if (_app is not null || !_contracts.TryGetValue(RouteKey(method.ToUpperInvariant(), path), out var contract))
+        {
+            throw Mistake("Register a contract before documenting query parameters.");
+        }
+
+        contract.Query[name] = parameter;
     }
 
     /// <summary>Builds the current OpenAPI 3.0.3 JSON document from mapped routes and descriptions.</summary>
@@ -143,7 +168,7 @@ public sealed partial class HttpServer
             && string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase)
             && SwaggerPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException($"Route 'GET {path}' is reserved by Swagger.");
+            throw Mistake($"Route 'GET {path}' is reserved by Swagger.");
         }
     }
 
@@ -154,15 +179,15 @@ public sealed partial class HttpServer
             return;
         }
 
-        app.MapGet("/swagger/v1/swagger.json", (HttpContext context) =>
+        app.MapGet("/swagger/v1/swagger.json", Filtered(context =>
         {
             var response = context.Response;
             response.Headers.CacheControl = "no-store";
             response.Headers["X-Content-Type-Options"] = "nosniff";
             return Results.Content(BuildOpenApiDocument(), "application/json", Encoding.UTF8).ExecuteAsync(context);
-        });
-        app.MapGet("/swagger", (HttpContext context) => SwaggerUi(context.Response).ExecuteAsync(context));
-        app.MapGet("/swagger/index.html", (HttpContext context) => SwaggerUi(context.Response).ExecuteAsync(context));
+        }));
+        app.MapGet("/swagger", Filtered(static context => SwaggerUi(context.Response).ExecuteAsync(context)));
+        app.MapGet("/swagger/index.html", Filtered(static context => SwaggerUi(context.Response).ExecuteAsync(context)));
     }
 
     private static IResult SwaggerUi(HttpResponse response)
@@ -185,7 +210,33 @@ public sealed partial class HttpServer
 
 internal sealed record VelaHttpContract(int Status, string? Request, string Response)
 {
-    public SortedDictionary<string, (int Minimum, int Maximum, int Default)> Query { get; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, VelaQueryParameter> Query { get; } = new(StringComparer.Ordinal);
+}
+
+internal sealed record VelaQueryParameter(
+    string Type, string Format, string Description, bool IsRequired, (int Minimum, int Maximum, int Default)? Limits)
+{
+    public JsonObject ToJson(string name)
+    {
+        var schema = new JsonObject { ["type"] = Type };
+        if (Format.Length > 0)
+        {
+            schema["format"] = Format;
+        }
+
+        if (Limits is var (minimum, maximum, value))
+        {
+            (schema["minimum"], schema["maximum"], schema["default"]) = (minimum, maximum, value);
+        }
+
+        var parameter = new JsonObject { ["name"] = name, ["in"] = "query", ["required"] = IsRequired, ["schema"] = schema };
+        if (Description.Length > 0)
+        {
+            parameter["description"] = Description;
+        }
+
+        return parameter;
+    }
 }
 
 internal sealed record VelaSwaggerOperation(
@@ -322,17 +373,9 @@ internal static partial class VelaSwagger
         var hasPath = parameters.Count != 0;
         if (contract is not null)
         {
-            foreach (var (name, limits) in contract.Query)
+            foreach (var (name, parameter) in contract.Query)
             {
-                parameters.Add((JsonNode)new JsonObject
-                {
-                    ["name"] = name, ["in"] = "query", ["required"] = false,
-                    ["schema"] = new JsonObject
-                    {
-                        ["type"] = "integer", ["format"] = "int32", ["minimum"] = limits.Minimum,
-                        ["maximum"] = limits.Maximum, ["default"] = limits.Default
-                    }
-                });
+                parameters.Add((JsonNode)parameter.ToJson(name));
             }
         }
 

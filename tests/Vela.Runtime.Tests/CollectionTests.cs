@@ -79,7 +79,7 @@ public sealed class CollectionTests
     public void Vector_ALoopNoticesEveryChange(int change)
     {
         var vector = new VelaVector<int>([1, 2, 3]);
-        Assert.Throws<InvalidOperationException>(() =>
+        Assert.Throws<VelaConcurrencyException>(() =>
         {
             foreach (var value in vector)
             {

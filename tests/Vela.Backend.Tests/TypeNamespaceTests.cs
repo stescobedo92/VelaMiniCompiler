@@ -298,6 +298,38 @@ public sealed class TypeNamespaceTests
     }
 
     [Fact]
+    public void AMemberCanHaveTheNameOfATypeThatTheGeneratedCodeUses() => Assert.Equal(
+        "shown 4 Err(small) row 1",
+        string.Join(' ', GeneratedProgram.RunBothWays("""
+            class Screen(start: Int) {
+                Console: Int = start;
+                Option: Text = "a";
+                Result: Int = 1;
+                Contract: Int = 2;
+                fn show(value: Int) -> Int? {
+                    print("shown");
+                    assert value > 0, "positive";
+                    return some<Int>(value);
+                }
+                fn check(value: Int) -> Result<Int, Text> {
+                    if value > 0 { return ok<Int, Text>(value); }
+                    return err<Int, Text>("small");
+                }
+            }
+            record Row {
+                Console: Int;
+                Option: Int;
+                fn show() -> Int? { print("row"); return some<Int>(1); }
+            }
+            fn main() -> Void {
+                let screen = Screen(3);
+                print(screen.show(1).value + screen.Console);
+                print(screen.check(0));
+                print(Row(1, 2).show().value);
+            }
+            """).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n')));
+
+    [Fact]
     public void AMessageShowsTheNameThatTheSourceUses()
     {
         var compilation = Compile("record Task { id: Int; } fn main() -> Void { let task: Task = 1; print(task.name); }");

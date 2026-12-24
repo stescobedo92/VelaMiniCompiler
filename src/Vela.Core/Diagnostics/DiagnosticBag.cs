@@ -27,6 +27,13 @@ public sealed class DiagnosticBag
         }
     }
 
+    /// <summary>Forgets every diagnostic after the first <paramref name="count"/>, which belong to work that was given up.</summary>
+    public void Truncate(int count)
+    {
+        _errorCount -= _items.Skip(count).Count(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        _items.RemoveRange(count, _items.Count - count);
+    }
+
     private void Add(Diagnostic diagnostic)
     {
         _items.Add(diagnostic);

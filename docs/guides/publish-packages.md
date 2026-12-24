@@ -187,7 +187,7 @@ application with a version that both accept.
 export VELA_REGISTRY_SOURCE=https://packages.example/v3/index.json
 vela package trust --fingerprint "$REGISTRY_FINGERPRINT"
 vela package restore --locked
-vela build
+vela build --locked
 ```
 
 `--locked` fails instead of changing `vela.lock`: when the file is missing, when it

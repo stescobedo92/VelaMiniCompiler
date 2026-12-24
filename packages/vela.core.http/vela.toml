@@ -1,9 +1,10 @@
 [package]
 name = "vela.core.http"
-version = "0.8.1"
+version = "0.9.0"
 kind = "source-library"
 summary = "REST servers with JWT, roles, CORS, OpenAPI, TLS and WebSockets."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "core, http, rest, api, web"
 documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/rest.html"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"

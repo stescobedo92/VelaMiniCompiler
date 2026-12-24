@@ -71,9 +71,9 @@ La prueba escucha en un puerto aleatorio de la interfaz local. El filtro síncro
 
 <<< @/../examples/integration/web-pipeline.vela
 
-Para `GET /private/profile` en el puerto 8093, un token ausente o inválido produce 401. Un usuario autenticado sin el rol `admin` recibe 403. Un token HS256 válido con emisor `vela-demo`, audiencia `admin-api`, caducidad y `role` igual a `admin` recibe 200. Usa un emisor de confianza. JWT protege todo el servidor configurado, incluidas las rutas de salud y documentación. Separa los servidores si necesitan políticas distintas. Desde la versión 0.8.0, [cada ruta puede tener su propia política](../guides/protect-api) o responder sin token.
+Para `GET /private/profile` en el puerto 8093, un token ausente o inválido produce 401. Un usuario autenticado sin el rol `admin` recibe 403. Un token HS256 válido con emisor `vela-demo`, audiencia `admin-api`, caducidad y `role` igual a `admin` recibe 200. Usa un emisor de confianza. JWT protege todo el servidor configurado, también la documentación. Las rutas de salud responden sin token. Separa los servidores si necesitan políticas distintas. Desde la versión 0.8.0, [cada ruta puede tener su propia política](../guides/protect-api) o responder sin token.
 
-Configura `http.use_tls(server, pfxPath, password)` antes de iniciar. Usa HTTPS fuera de las pruebas locales. CORS admite un origen exacto. Los límites usan ventanas fijas por IP remota y devuelven 429. `http.middleware` y `http.middleware_async` se ejecutan en orden de registro en las rutas tipadas y antes de cada petición GraphQL. La primera respuesta detiene la cadena. WebSockets procesa mensajes de texto UTF-8 con tamaño limitado. Las [pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren TLS, autorización, orígenes, límites y tramas fragmentadas.
+Configura `http.use_tls(server, pfxPath, password)` antes de iniciar. Usa HTTPS fuera de las pruebas locales. CORS admite un origen exacto. Los [límites](../guides/protect-api#limits) usan ventanas fijas por cliente y devuelven 429. `http.middleware` y `http.middleware_async` se ejecutan en orden de registro en las rutas tipadas y antes de cada petición GraphQL. La primera respuesta detiene la cadena. WebSockets procesa mensajes de texto UTF-8 con tamaño limitado. Las [pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren TLS, autorización, orígenes, límites y tramas fragmentadas.
 
 ## JSON anidado y SQL tipado {#data}
 
@@ -95,7 +95,7 @@ DuckDB admite consultas tipadas locales y transacciones. El ejemplo lee un mapa 
 
 ## Fechas, identificadores y entrada acotada {#language}
 
-`Date` representa un día del calendario sin zona horaria. `Uuid` admite el formato con guiones. `Bytes` ofrece vistas inmutables, conversión UTF-8 estricta y JSON en Base64. Cada lectura del stream devuelve hasta 16 MiB y puede ser parcial. Un bloque vacío indica el final. `simd.sum_bytes` usa instrucciones vectoriales cuando están disponibles y procesa el resto de forma escalar. Las expresiones regulares se ejecutan sin retroceso con un límite de 250 ms. El lector XML desactiva las DTD.
+`Date` representa un día del calendario sin zona horaria, e [`Instant`](../guides/date-and-time) un momento exacto. `Uuid` admite el formato con guiones. `Bytes` ofrece vistas inmutables, conversión UTF-8 estricta y JSON en Base64. Cada lectura del stream devuelve hasta 16 MiB y puede ser parcial. Un bloque vacío indica el final. `simd.sum_bytes` usa instrucciones vectoriales cuando están disponibles y procesa el resto de forma escalar. Las expresiones regulares se ejecutan sin retroceso con un límite de 250 ms. El lector XML desactiva las DTD.
 
 <<< @/../examples/integration/standard-data.vela
 

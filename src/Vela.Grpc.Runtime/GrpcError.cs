@@ -1,4 +1,5 @@
 using Grpc.Core;
+using Vela.Runtime;
 
 namespace Vela.Grpc;
 
@@ -20,10 +21,10 @@ public sealed record GrpcError(string Code, string Message)
     ];
 
     /// <summary>Creates an error with a code such as <c>NOT_FOUND</c>.</summary>
-    public static GrpcError Create(string code, string message)
+    public static GrpcError Create(string code, string message, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        return IsCode(code) ? new GrpcError(code, message) : throw new ArgumentException($"'{code}' is not an error code of gRPC.", nameof(code));
+        return IsCode(code) ? new GrpcError(code, message) : throw new VelaNetworkException($"'{code}' is not an error code of gRPC.", sourceLocation);
     }
 
     /// <summary>Returns whether a text is the code of an error.</summary>

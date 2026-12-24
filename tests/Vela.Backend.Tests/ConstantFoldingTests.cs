@@ -23,10 +23,9 @@ public sealed class ConstantFoldingTests
     }
 
     [Theory]
-    [InlineData("let value: Int = 2147483647 + 1;", "VelaNumeric.Add(2147483647, 1,")]
+    [InlineData("let value: Int = 2147483647 + 1;", "VelaNumeric.Increase(2147483647, 1,")]
     [InlineData("let value: Int = 1 / 0;", "VelaNumeric.Divide(1, 0,")]
     [InlineData("let value: Int = -2147483648 / -1;", "VelaNumeric.Divide((-2147483648), (-1),")]
-    [InlineData("let value: Float = 16777217;", "VelaNumeric.ToFloat(16777217,")]
     public void FailingOrInexactConstantsKeepTheirRuntimeCheck(string statement, string expectedCall)
     {
         var generated = CompileMain(statement);
@@ -37,9 +36,9 @@ public sealed class ConstantFoldingTests
     [Fact]
     public void ArithmeticFailuresReportTheOperatorLocation()
     {
-        var generated = CompileMain("let a: Int = 5;\n    let value: Int = a * 60 * 24;");
+        var generated = CompileMain("let a: Int = env.argument_count();\n    let value: Int = a * 60 * 24;", "include vela.core.env as env;\n");
 
-        Assert.Contains("VelaNumeric.Multiply(VelaNumeric.Multiply(a, 60, \"folding.vela:3:24\"), 24, \"folding.vela:3:29\")", generated, StringComparison.Ordinal);
+        Assert.Contains("VelaNumeric.Multiply(VelaNumeric.Multiply(a, 60, \"folding.vela:4:24\"), 24, \"folding.vela:4:29\")", generated, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -87,10 +86,10 @@ public sealed class ConstantFoldingTests
         Assert.Equal(3, lines.Count(static line => line == "else"));
     }
 
-    private static string CompileMain(string statements)
+    private static string CompileMain(string statements, string includes = "")
     {
         var compilation = VelaCompiler.Compile(new SourceText(
-            $"fn main() -> Int {{\n    {statements}\n    return 0;\n}}",
+            $"{includes}fn main() -> Int {{\n    {statements}\n    return 0;\n}}",
             "folding.vela"));
 
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));

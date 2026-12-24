@@ -4,6 +4,7 @@ include vela.core.postgres as db;
 include vela.core.uuid as uuid;
 include vela.core.date as date;
 include vela.core.bytes as bytes;
+include vela.core.time as time;
 
 record Attachment {
     id: Uuid;
@@ -23,6 +24,46 @@ record Note {
 
 record Key {
     id: Int;
+}
+
+@table("visits")
+record Visit {
+    id: Int;
+    starts_at: Instant;
+}
+
+record Since {
+    starts_at: Instant;
+}
+
+@test
+fn instants_are_exact_in_any_time_zone() -> Void {
+    let connection = env.get_or("VELA_TEST_POSTGRES", "");
+    assert connection != "", "Set VELA_TEST_POSTGRES to a test database connection string.";
+    let database = db.open(connection);
+    defer db.close(database);
+    db.execute(database, "CREATE TEMP TABLE visits(id integer NOT NULL, starts_at timestamp with time zone NOT NULL)");
+    db.execute(database, "SET search_path TO pg_temp");
+    db.execute(database, "SET TIME ZONE 'Asia/Tokyo'");
+    let first = time.parse("2026-12-23T04:00:00-06:00").value;
+    let second = time.parse("2026-12-23T10:00:00.000001Z").value;
+    assert db.matches_table<Visit>(database);
+    db.execute_typed(database, "INSERT INTO visits VALUES ($1, $2)", Visit(2, second));
+    db.execute_checked(database, "INSERT INTO visits (id, starts_at) VALUES ($1, $2)", Visit(1, first));
+    let later = db.query_many<Visit>(database, "SELECT id, starts_at FROM visits WHERE starts_at > $1", Since(first));
+    assert later.count == 1;
+    assert later[0].starts_at == second;
+    assert db.select_where<Visit>(database, "visits", Since(first))[0].id == 1;
+
+    // A time without zone is not a moment.
+    db.execute(database, "CREATE TEMP TABLE local_visits AS SELECT id, starts_at::timestamp FROM visits");
+    try {
+        db.query_many<Visit>(database, "SELECT id, starts_at FROM local_visits WHERE $1 IS NOT NULL", Since(first));
+        assert false, "a column without time zone was read as an instant";
+    }
+    catch VelaIoException error {
+        assert error.message != "";
+    }
 }
 
 @test
@@ -68,4 +109,36 @@ async fn commits_and_rolls_back() -> Void {
     assert db.matches_table<Note>(database);
     db.execute(database, "ALTER TABLE messages ALTER COLUMN label DROP NOT NULL");
     assert !db.matches_table<Note>(database);
+}
+
+@table("people")
+record Person {
+    id: Int;
+    name: Text?;
+    born: Date?;
+    seen: Instant?;
+    code: Uuid?;
+}
+
+@test
+fn a_column_can_be_null() -> Void {
+    let connection = env.get_or("VELA_TEST_POSTGRES", "");
+    assert connection != "", "Set VELA_TEST_POSTGRES to a test database connection string.";
+    let database = db.open(connection);
+    defer db.close(database);
+    db.execute(database, "SET search_path TO pg_temp");
+    db.create_table<Person>(database);
+    assert db.matches_table<Person>(database);
+
+    let ana = Person(1, some<Text>("Ana"), date.parse("1996-02-29"), time.parse("2026-12-23T10:00:00.25Z"), some<Uuid>(uuid.generate()));
+    let unknown = Person(2, none<Text>(), none<Date>(), none<Instant>(), none<Uuid>());
+    db.execute_checked(database, "INSERT INTO people (id, name, born, seen, code) VALUES ($1, $2, $3, $4, $5)", ana);
+    db.execute_checked(database, "INSERT INTO people (id, name, born, seen, code) VALUES ($1, $2, $3, $4, $5)", unknown);
+    assert db.select_where<Person>(database, "people", Key(1))[0] == ana;
+    assert db.select_where<Person>(database, "people", Key(2))[0] == unknown;
+    assert db.query_checked<Person>(database, "SELECT id, name, born, seen, code FROM people WHERE name IS NULL")[0].id == 2;
+
+    db.execute(database, "UPDATE people SET name = 'Eva' WHERE id = 2");
+    db.execute(database, "ALTER TABLE people ALTER COLUMN name SET NOT NULL");
+    assert !db.matches_table<Person>(database);
 }

@@ -28,7 +28,7 @@ vela watch . --test
 ```
 
 ## Cobertura {#coverage}
-`--coverage` instrumenta el programa en su propia caché. Informa de sentencias por archivo y líneas pendientes y escribe `coverage.json` en `coverage/` o en `--output`. El código de salida conserva el resultado de las pruebas para la integración continua.
+`--coverage` instrumenta el programa en su propia caché. Informa de sentencias por archivo, con su ruta en el proyecto, y de líneas pendientes y escribe `coverage.json` en `coverage/` o en `--output`. El código de salida conserva el resultado de las pruebas para la integración continua.
 
 ## Pruebas basadas en propiedades {#property-based-tests}
 `vela.std.test` genera casos deterministas, permite repetir una semilla y reduce el caso que falla. La salida contiene los datos necesarios para reproducirlo.
@@ -48,7 +48,7 @@ test suma_negativos ... FAILED (0.06 ms)
 
 failures:
   suma_negativos (suma.vela:15:4)
-    assertion failed: suma(-2, -3) == -4 (at suma.vela:16:5)
+    assertion failed: suma(-2, -3) == -4 (suma.vela:16:5)
 
 test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 ```

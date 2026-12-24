@@ -1,0 +1,55 @@
+// Run with: vela run examples/json-records.vela
+include vela.core.json as json;
+
+enum Status {
+    Pending,
+    Paid,
+}
+
+record Line {
+    product: Text;
+    amount: Int;
+    note: Text?;
+}
+
+record Order {
+    id: Int;
+    @required
+    @max_length(40)
+    customer: Text;
+    email: Text?;
+    status: Status;
+    lines: List<Line>;
+    labels: HashMap<Text, Text>;
+}
+
+fn check(request: Text) -> Void {
+    match json.read<Order>(request) {
+        case Ok(order) {
+            print($"order {order.id} of {order.customer}, email: {order.email.value_or("none")}");
+        }
+        case Err(problem) {
+            print("wrong request: " + problem);
+        }
+    }
+}
+
+fn main() -> Void {
+    let labels = HashMap<Text, Text>();
+    labels.set("source", "web");
+    let order = Order(7, "Ana", none<Text>(), Status.Paid, [Line("Tea", 2, some<Text>("no sugar"))], labels);
+    let text = json.serialize(order);
+    print(text);
+    check(text);
+
+    // A field that is optional can be absent. Every other one is needed.
+    check("{\"id\":8,\"customer\":\"Eva\",\"status\":\"Pending\",\"lines\":[],\"labels\":{}}");
+    check("{\"id\":8,\"customer\":\"Eva\",\"status\":\"Pending\",\"lines\":[]}");
+    check("{\"id\":8,\"customer\":\" \",\"status\":\"Pending\",\"lines\":[],\"labels\":{}}");
+    check("{\"id\":8,\"customer\":\"Eva\",\"status\":\"Lost\"}");
+    check("{\"id\":8,\"lines\":[{\"product\":\"Tea\",\"amount\":\"two\"}]}");
+    check("{\"id\":8,\"admin\":true}");
+
+    // The answer of another service can have more fields than the ones that the program needs.
+    print(json.read_partial<Line>("{\"product\":\"Tea\",\"amount\":2,\"weight\":0.5}").is_ok);
+}

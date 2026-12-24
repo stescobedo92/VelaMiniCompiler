@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
@@ -11,6 +12,9 @@ namespace Vela.Runtime;
 public readonly struct Option<T> : IEquatable<Option<T>>
 {
     private readonly T? _value;
+
+    // An empty option holds the default value of its type.
+    internal T? ValueOrDefault => _value;
 
     internal Option(T value)
     {
@@ -144,8 +148,19 @@ public static class Option
     /// <typeparam name="T">The reference type.</typeparam>
     /// <param name="value">The nullable reference to convert.</param>
     /// <returns>An empty option when <paramref name="value"/> is null; otherwise, an option that contains it.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Option<T> FromNullable<T>(T? value)
         where T : class => value is null ? default : new Option<T>(value);
+
+    /// <summary>
+    /// Converts an option to a nullable reference, giving null for an empty option.
+    /// </summary>
+    /// <typeparam name="T">The reference type.</typeparam>
+    /// <param name="option">The option to convert.</param>
+    /// <returns>The contained value, or null when <paramref name="option"/> is empty.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T? ToNullable<T>(Option<T> option)
+        where T : class => option.ValueOrDefault;
 }
 
 #pragma warning restore CA1716

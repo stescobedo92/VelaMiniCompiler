@@ -274,6 +274,19 @@ public sealed class LanguageFeatureTests
     }
 
     [Fact]
+    public void AnInterpolatedStringCanContainAFunction() =>
+        Assert.Equal("<6> 7", GeneratedProgram.RunBothWays("""
+            fn apply(value: Int, change: Fn<(Int), Int>) -> Int { return change(value); }
+
+            fn main() -> Void {
+                print($"<{apply(3, fn(value: Int) -> Int {
+                    let twice = value * 2;
+                    return twice;
+                })}> {apply(6, fn(value: Int) -> Int { return value + 1; })}");
+            }
+            """).TrimEnd());
+
+    [Fact]
     public void VoidValuesCannotBeInterpolated()
     {
         var compilation = VelaCompiler.Compile(new SourceText("fn nothing() -> Void { } fn main() -> Void { print($\"{nothing()}\"); }", "interp.vela"));
@@ -807,14 +820,19 @@ public sealed class LanguageFeatureTests
         var compilation = VelaCompiler.Compile(new SourceText("""
             fn main() -> Void {
                 var total: Int = 17 % 5;
-                total %= 2;
                 print(total);
+            }
+
+            fn reduce(start: Int, divisor: Int) -> Int {
+                var total = start;
+                total %= divisor;
+                return total;
             }
             """, "remainder.vela"));
 
         Assert.False(compilation.HasErrors);
         Assert.Contains("int total = 2;", compilation.GeneratedSource, StringComparison.Ordinal);
-        Assert.Contains("total = VelaNumeric.Remainder(total, 2, \"remainder.vela:3:11\");", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("total = VelaNumeric.Remainder(total, divisor, \"remainder.vela:8:11\");", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

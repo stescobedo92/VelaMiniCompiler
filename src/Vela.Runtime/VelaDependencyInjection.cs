@@ -14,22 +14,14 @@ public enum VelaServiceLifetime
 }
 
 /// <summary>Thrown when dependency registrations or resolutions are invalid.</summary>
-public sealed class VelaDependencyInjectionException : InvalidOperationException
+/// <param name="message">The dependency-injection failure.</param>
+/// <param name="innerException">The factory or constructor failure.</param>
+/// <param name="sourceLocation">The originating Vela source location.</param>
+public sealed class VelaDependencyInjectionException(string message, Exception? innerException = null, string? sourceLocation = null)
+    : VelaRuntimeException(message, sourceLocation, innerException)
 {
-    /// <summary>Initializes the exception with a diagnostic message.</summary>
-    /// <param name="message">The dependency-injection failure.</param>
-    public VelaDependencyInjectionException(string message)
-        : base(message)
-    {
-    }
-
-    /// <summary>Initializes the exception with a diagnostic message and inner failure.</summary>
-    /// <param name="message">The dependency-injection failure.</param>
-    /// <param name="innerException">The factory or constructor failure.</param>
-    public VelaDependencyInjectionException(string message, Exception innerException)
-        : base(message, innerException)
-    {
-    }
+    /// <summary>Gives the same failure with the line of the program that asked for the service.</summary>
+    internal VelaDependencyInjectionException At(string sourceLocation) => new(Message, InnerException, sourceLocation);
 }
 
 /// <summary>Describes one constructor dependency declared by the compiler for build-time graph validation.</summary>
@@ -291,9 +283,19 @@ public sealed class VelaServiceCollection
     /// <summary>Builds an immutable root provider from a snapshot of this collection.</summary>
     /// <param name="validateScopes">Whether scoped resolution from root and captive scoped dependencies are rejected.</param>
     /// <param name="validateOnBuild">Whether declared constructor graphs are checked for missing services, cycles, and captive dependencies.</param>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The root service provider.</returns>
-    public VelaServiceProvider BuildServiceProvider(bool validateScopes = true, bool validateOnBuild = false) =>
-        new([.. _descriptors], validateScopes, validateOnBuild);
+    public VelaServiceProvider BuildServiceProvider(bool validateScopes = true, bool validateOnBuild = false, string? sourceLocation = null)
+    {
+        try
+        {
+            return new([.. _descriptors], validateScopes, validateOnBuild);
+        }
+        catch (VelaDependencyInjectionException failure) when (failure.SourceLocation is null && sourceLocation is not null)
+        {
+            throw failure.At(sourceLocation);
+        }
+    }
 
     private VelaServiceCollection AddInstance<TService>(object? key, TService instance)
     {

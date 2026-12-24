@@ -6,6 +6,18 @@ include vela.core.json as json;
 include vela.core.text as text;
 include vela.core.encoding as encoding;
 
+/// Checks a value that fills one line of a request. A line break would let its author write more headers or another request.
+fn http_checked_line(value: Text, name: Text) -> Text {
+    assert !text.contains(value, "\r") && !text.contains(value, "\n"), "The " + name + " of a request cannot have line breaks.";
+    return value;
+}
+
+/// Checks the path of a request, which ends at the first space.
+fn http_checked_path(path: Text) -> Text {
+    assert !text.contains(path, " "), "The path of a request cannot have spaces. Write them as %20.";
+    return http_checked_line(path, "path");
+}
+
 /// Performs a bounded plaintext HTTP/1.1 GET request.
 /// @param host Remote host name.
 /// @param port Remote plaintext HTTP port.
@@ -13,11 +25,12 @@ include vela.core.encoding as encoding;
 /// @param cancellation Cooperative cancellation handle.
 /// @returns The raw HTTP response bytes decoded as UTF-8 text.
 /// @throws VelaNetworkException When the TCP request fails.
+/// @throws VelaAssertionException Before connecting, when a value has a line break or the path has a space.
 /// @throws VelaCancellationException When cancellation is requested.
 async fn http_get(host: Text, port: Int, path: Text, cancellation: Cancellation) -> Text {
+    let request = "GET " + http_checked_path(path) + " HTTP/1.1\r\nHost: " + http_checked_line(host, "host") + "\r\nConnection: close\r\n\r\n";
     let connection = await tcp.connect_async(host, port, 5000, cancellation);
     defer tcp.close(connection);
-    let request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n";
     await tcp.send_text_async(connection, request, cancellation);
     return await tcp.receive_text_async(connection, 1048576, cancellation);
 }
@@ -26,10 +39,11 @@ async fn http_get(host: Text, port: Int, path: Text, cancellation: Cancellation)
 /// @param host Remote host name.
 /// @param port Remote plaintext HTTP port.
 /// @param path Absolute request path.
-/// @param headers Extra request headers as "Name: Value" lines separated by CRLF, or empty.
+/// @param headers Extra request headers as "Name: Value" lines separated by CRLF, or empty. Do not join values that somebody else writes.
 /// @param cancellation Cooperative cancellation handle.
 /// @returns The raw HTTP response bytes decoded as UTF-8 text.
 /// @throws VelaNetworkException When the TCP request fails.
+/// @throws VelaAssertionException Before connecting, when a value has a line break or the path has a space.
 /// @throws VelaCancellationException When cancellation is requested.
 async fn http_get_with_headers(
     host: Text,
@@ -38,10 +52,10 @@ async fn http_get_with_headers(
     headers: Text,
     cancellation: Cancellation
 ) -> Text {
+    let extra = if headers == "" { "" } else { headers + "\r\n" };
+    let request = "GET " + http_checked_path(path) + " HTTP/1.1\r\nHost: " + http_checked_line(host, "host") + "\r\n" + extra + "Connection: close\r\n\r\n";
     let connection = await tcp.connect_async(host, port, 5000, cancellation);
     defer tcp.close(connection);
-    let extra = if headers == "" { "" } else { headers + "\r\n" };
-    let request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" + extra + "Connection: close\r\n\r\n";
     await tcp.send_text_async(connection, request, cancellation);
     return await tcp.receive_text_async(connection, 1048576, cancellation);
 }
@@ -55,6 +69,7 @@ async fn http_get_with_headers(
 /// @param cancellation Cooperative cancellation handle.
 /// @returns The raw HTTP response bytes decoded as UTF-8 text.
 /// @throws VelaNetworkException When the TCP request fails.
+/// @throws VelaAssertionException Before connecting, when a value has a line break or the path has a space.
 /// @throws VelaCancellationException When cancellation is requested.
 async fn http_post(
     host: Text,
@@ -64,11 +79,11 @@ async fn http_post(
     content_type: Text,
     cancellation: Cancellation
 ) -> Text {
+    let length = text.from_int(encoding.utf8_byte_count(body));
+    let head = "POST " + http_checked_path(path) + " HTTP/1.1\r\nHost: " + http_checked_line(host, "host") + "\r\nContent-Type: " + http_checked_line(content_type, "content type");
+    let request = head + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n" + body;
     let connection = await tcp.connect_async(host, port, 5000, cancellation);
     defer tcp.close(connection);
-    let length = text.from_int(encoding.utf8_byte_count(body));
-    let head = "POST " + path + " HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: " + content_type;
-    let request = head + "\r\nContent-Length: " + length + "\r\nConnection: close\r\n\r\n" + body;
     await tcp.send_text_async(connection, request, cancellation);
     return await tcp.receive_text_async(connection, 1048576, cancellation);
 }

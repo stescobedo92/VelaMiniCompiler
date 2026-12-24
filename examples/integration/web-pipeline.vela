@@ -37,6 +37,9 @@ fn pipeline() -> Void {
     let server = http.create_server("127.0.0.1", 0);
     http.allow_origin(server, "https://client.example");
     http.rate_limit(server, 10, 60);
+    http.rate_limit(server, 1, 60, "/api/login");
+    http.trust_proxy(server, "10.0.0.1");
+    http.use_security_headers(server);
     http.health(server, fn() -> Bool { return true; });
     http.controller(server, StatusController());
     http.middleware(server, fn(req: HttpRequest) -> Option<HttpResponse> {
@@ -53,6 +56,11 @@ fn pipeline() -> Void {
     assert http.request_get_detailed(url + "/api/items/0", "", 5000).status == 403;
     assert http.request_get_detailed(url + "/api/items/1", "", 5000).status == 403;
     assert http.request_get_detailed(url + "/health/ready", "", 5000).status == 204;
+    http.request_get_detailed(url + "/api/login", "", 5000);
+    let refused = http.request_get_detailed(url + "/api/login", "", 5000);
+    assert refused.status == 429;
+    assert text.contains(refused.headers, "Retry-After: ");
+    assert text.contains(refused.headers, "Content-Security-Policy: default-src 'none'");
 }
 
 fn main() -> Int {

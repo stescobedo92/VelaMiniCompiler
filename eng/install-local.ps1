@@ -21,32 +21,38 @@ if (-not (Test-Path -LiteralPath $cliProject -PathType Leaf)) {
     throw "Vela CLI project not found at '$cliProject'."
 }
 
-Write-Host "Publishing vela to $publishDirectory ($RuntimeIdentifier)..."
-New-Item -ItemType Directory -Force -Path $publishDirectory | Out-Null
-
-& $dotnetPath publish $cliProject `
-    --configuration Release `
-    --runtime $RuntimeIdentifier `
-    --self-contained true `
-    "-p:PublishAot=true" `
-    "-p:InvariantGlobalization=true" `
-    --output $publishDirectory `
-    --nologo
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE."
+$tools = if ($RuntimeIdentifier -eq 'win-arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
+$installer = Join-Path ([Environment]::GetFolderPath("ProgramFilesX86")) 'Microsoft Visual Studio\Installer'
+$vswhere = Join-Path $installer 'vswhere.exe'
+if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf) -or
+    -not (& $vswhere -latest -prerelease -products '*' -requires $tools -property installationPath)) {
+    throw "Native AOT needs a C++ linker. Install 'Build Tools for Visual Studio' from https://visualstudio.microsoft.com/downloads/ with the workload 'Desktop development with C++' (component $tools)."
 }
 
-Write-Host "Publishing vela-lsp to $publishDirectory ($RuntimeIdentifier)..."
-& $dotnetPath publish $languageServerProject `
-    --configuration Release `
-    --runtime $RuntimeIdentifier `
-    --self-contained true `
-    "-p:PublishAot=true" `
-    "-p:InvariantGlobalization=true" `
-    --output $publishDirectory `
-    --nologo
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish of vela-lsp failed with exit code $LASTEXITCODE."
+New-Item -ItemType Directory -Force -Path $publishDirectory | Out-Null
+
+# A script of Visual Studio starts vswhere.exe by name. Without its folder on the PATH that can fail, and the .NET SDK then
+# uses the error message as the path to the linker. Only these two commands need it.
+$savedPath = $env:Path
+$env:Path = "$savedPath;$installer"
+try {
+    foreach ($project in $cliProject, $languageServerProject) {
+        $name = [System.IO.Path]::GetFileNameWithoutExtension($project)
+        Write-Host "Publishing $name to $publishDirectory ($RuntimeIdentifier)..."
+        & $dotnetPath publish $project `
+            --configuration Release `
+            --runtime $RuntimeIdentifier `
+            --self-contained true `
+            "-p:PublishAot=true" `
+            "-p:InvariantGlobalization=true" `
+            --output $publishDirectory `
+            --nologo
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish of $name failed with exit code $LASTEXITCODE."
+        }
+    }
+} finally {
+    $env:Path = $savedPath
 }
 
 $stageScript = Join-Path $repositoryRoot 'eng\release\stage-runtime.ps1'

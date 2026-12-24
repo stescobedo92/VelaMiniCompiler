@@ -15,7 +15,7 @@ internal sealed partial class CSharpEmitter
         }
 
         const string api = "global::Vela.Yaml.VelaYaml";
-        var type = ResolveType(call.TypeArguments[0], CurrentGenericNames, call.Span);
+        var type = ResolveWrittenType(call.TypeArguments[0], call.Span);
         var nodes = 0;
         var active = new HashSet<string>(StringComparer.Ordinal);
         var read = Reader(type, "__root", 0);
@@ -53,11 +53,10 @@ internal sealed partial class CSharpEmitter
                     var max = member?.Attributes?.Where(a => a.Name.Text == "max_length").Select(MaxLength).Min();
                     return $"{api}.Text({value}, {(required ? "true" : "false")}, {(max ?? int.MaxValue).ToString(CultureInfo.InvariantCulture)})";
                 case "Int": case "Long": case "UInt": case "Double": case "Float": case "Decimal":
-                case "Bool": case "Date": case "Uuid": case "Bytes":
-                    AddJsonContract(name);
-                    return $"{api}.ReadScalar<{name}>({value}, __VelaJsonContext.Default)";
+                case "Bool": case "Date": case "Instant": case "Uuid": case "Bytes": case "Secret":
+                    return $"{api}.ReadScalar<{name}, {JsonFormat(current, call.Span)}>({value})";
                 case "Option" when current.TypeArguments is [var inner]:
-                    return $"{api}.Optional<{CSharpType(inner)}>({value}, static {arg} => {Reader(inner, arg, depth + 1)})";
+                    return $"{api}.Optional<{CSharpType(inner)}>({value}, static {arg} => {Reader(inner, arg, depth + 1, member)})";
                 case "List" or "Array" when current.TypeArguments is [var item]:
                     return $"new {name}({api}.Sequence<{CSharpType(item)}>({value}, static {arg} => {Reader(item, arg, depth + 1)}))";
                 case "HashMap" when current.TypeArguments is [{ Name: "Text" }, var mapped]:

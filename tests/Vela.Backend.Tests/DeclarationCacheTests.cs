@@ -44,6 +44,32 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
     }
 
+    [Theory]
+    [InlineData("enum Mode { Fast, Slow }", "enum Mode { Fast, Slow(delay: Int) }", 4)]
+    [InlineData("fn key_of(value: Int) -> Int { return -value; }", "fn key_of(value: Int) -> Text { return \"a\"; }", 3)]
+    [InlineData("fn key_of(value: Int) -> Int { return -value; }", "fn key_of(value: Int) -> Item { return Item(value); }", 3)]
+    public void AListIsSortedAgainWhenTheOrderOfItsElementsChanges(string before, string after, int reused)
+    {
+        const string program = """
+            enum Mode { Fast, Slow }
+            record Item { value: Int; }
+            fn modes() -> List<Mode> { return [Mode.Fast]; }
+            fn best() -> Bool { let all = modes(); all.sort(); return all.first().has_value; }
+            fn key_of(value: Int) -> Int { return -value; }
+            fn sorted() -> List<Int> { let all = [1, 2]; all.sort_by(key_of); return all; }
+            fn mapped() -> Int { return sorted().map(key_of).count; }
+            fn main() -> Int { return 0; }
+            """;
+        Assert.Contains(before, program, StringComparison.Ordinal);
+        VelaSourceDocument[] Split(string text) =>
+            text.ReplaceLineEndings("\n").Split('\n').Select((line, index) => Unit($"{index}.vela", line)).ToArray();
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Split(program), cache, 0);
+        AssertSameAsClean(Split(program), cache, 6);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
+    }
+
     [Fact]
     public void GraphqlTypesAreSharedByTheFunctionsThatUseThem()
     {
@@ -52,7 +78,7 @@ public sealed class DeclarationCacheTests : IDisposable
             Unit("types.vela", $"record Book {{ id: Int; {field} }}\nrecord Author {{ name: Text; }}\nenum Match {{ Title(book: Book), Writer(author: Author) }}"),
             Unit("books.vela", "include vela.core.graphql as gql;\nfn books(schema: GraphqlSchema) { gql.query<List<Book>>(schema, \"books\", fn() -> List<Book> { return Vector<Book>(); }); }"),
             Unit("search.vela", "include vela.core.graphql as gql;\nfn search(schema: GraphqlSchema) { gql.query<Match>(schema, \"search\", fn() -> Match { return Match.Writer(Author(\"Ada\")); }); }"),
-            Unit("main.vela", $$"""fn one() -> Int { return {{body}}; } fn main() -> Int { return one(); }""")
+            Unit("main.vela", $$"""fn one() -> Int { let value = {{body}}; return value; } fn main() -> Int { return one(); }""")
         ];
 
         var cache = new VelaSyntaxCache();
@@ -73,7 +99,7 @@ public sealed class DeclarationCacheTests : IDisposable
             Unit("client.vela", "include vela.core.grpc as grpc;\nfn ask(client: GrpcClient) -> Future<Result<Book, GrpcError>> { return grpc.call_async<BookId, Book>(client, \"shop.Books/Get\", BookId(1)); }"),
             Unit("get.vela", "fn get(id: BookId) -> Result<Book, GrpcError> { return err<Book, GrpcError>(missing()); }"),
             Unit("error.vela", "include vela.core.grpc as grpc;\nfn missing() -> GrpcError { return grpc.error(\"NOT_FOUND\", \"\"); }"),
-            Unit("main.vela", $$"""fn one() -> Int { return {{body}}; } fn main() -> Int { return one(); }""")
+            Unit("main.vela", $$"""fn one() -> Int { let value = {{body}}; return value; } fn main() -> Int { return one(); }""")
         ];
 
         var cache = new VelaSyntaxCache();
@@ -102,6 +128,74 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program("Int", "1"), cache, 0);
         AssertSameAsClean(Program("Int", "2"), cache, 3);
         AssertSameAsClean(Program("Long", "2"), cache, 0);
+    }
+
+    [Fact]
+    public void ACallDependsOnTheDefaultsTypeParametersAndMembersThatItReaches()
+    {
+        static VelaSourceDocument[] Program(string parameter, string member, string body) =>
+        [
+            Unit("box.vela", $$"""
+                record Token { {{member}}: Int; }
+                class Box<T>(value: T) {
+                    fn map<R>(change: Fn<(T), R>{{parameter}}) -> R { return change(value); }
+                    fn token() -> Token { return Token(1); }
+                }
+                """),
+            Unit("other.vela", $$"""fn other() -> Int { let value = {{body}}; return value; }"""),
+            Unit("main.vela", """
+                fn text(x: Int) -> Text { return $"{x}"; }
+                fn main() -> Void { let box = Box(2); print(box.map(text)); let token = box.token(); print(token); print(other()); }
+                """)
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "size", "1"), cache, 0);
+        AssertSameAsClean(Program("", "size", "2"), cache, 4);
+        AssertSameAsClean(Program(", extra: Int? = nil", "size", "2"), cache, 2);
+        AssertSameAsClean(Program(", extra: Int? = nil", "Token", "2"), cache, 2);
+    }
+
+    [Fact]
+    public void ACallDependsOnTheBodyAndThePlaceOfAShortFunction()
+    {
+        static VelaSourceDocument[] Program(string space, string factor, string divisor) =>
+        [
+            Unit("scale.vela", $"{space}fn scale(a: Int) -> Int {{ return a * {factor} + 1; }}"),
+            Unit("ratio.vela", $"{space}fn ratio(a: Int, b: Int = 6 / {divisor}) -> Int {{ let c = a - b; return c; }}"),
+            Unit("grow.vela", "fn grow(a: Int) -> Int { return scale(a) - 2; }"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return grow(n) + ratio(n); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "3", "2"), cache, 0);
+        AssertSameAsClean(Program("", "3", "2"), cache, 5);
+        AssertSameAsClean(Program("", "5", "2"), cache, 2);
+        AssertSameAsClean(Program("", "5", "a"), cache, 3);
+        AssertSameAsClean(Program("\n\n", "5", "a"), cache, 1);
+    }
+
+    [Fact]
+    public void ACallDependsOnTheFunctionsThatItsTargetReceivesAsStructs()
+    {
+        static VelaSourceDocument[] Program(string body, string step) =>
+        [
+            Unit("each.vela", $"fn each(count: Int, work: Fn<(Int), Int>) -> Int {{ var sum = 0; for i in 0..count {{ sum += work(i); }} {body} return sum; }}"),
+            Unit("total.vela", "fn total(count: Int, work: Fn<(Int), Int>) -> Int { let sum = each(count, work); return sum; }"),
+            Unit("use.vela", $"fn use(factor: Int) -> Int {{ let sum = total(3, fn(i: Int) -> Int {{ return i * factor + {step}; }}); return sum; }}"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return use(n); }")
+        ];
+
+        const string AsValue = "let same = work; sum += same(1);";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("", "1"), cache, 0);
+        AssertSameAsClean(Program("", "1"), cache, 5);
+        AssertSameAsClean(Program("sum += 1;", "1"), cache, 4);
+        AssertSameAsClean(Program(AsValue, "1"), cache, 2);
+        AssertSameAsClean(Program(AsValue, "2"), cache, 4);
+        AssertSameAsClean(Program("sum += 1;", "2"), cache, 2);
     }
 
     [Fact]

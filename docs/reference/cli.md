@@ -12,7 +12,7 @@ vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-See [what is new in 0.8.0](/release/changelog#v0-8-0). Use the examples from tag `v0.8.0`.
+See [what is new in 0.9.0](/release/changelog#v0-9-0). Use the examples from tag `v0.9.0`.
 
 For practical measurements, see the [development examples and their limits](/overview/development#metrics).
 
@@ -38,8 +38,8 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.8.0
-Use `vela doctor` to verify the runtime. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
+::: info Vela 0.9.0
+Use `vela doctor` to verify the runtime and the [C++ linker](/getting-started/install#native-linker) of native builds. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 
 ```text
@@ -51,6 +51,7 @@ vela vet <file|package> [--deny-warnings]
 vela repl
 vela doc [file|directory] [--output directory | file.md]
 vela build <file|package> [--output dir] [--target rid] [--mode native-aot|single-file|framework-dependent]
+           [--optimize speed|size] [--cpu x86-64-v2|x86-64-v3|x86-64-v4|native]
 vela targets
 vela clean
 vela new <console|api|library|gui|package> <name> [--output dir]
@@ -84,6 +85,10 @@ published outputs are all unchanged the .NET SDK is not invoked at all.
 input, and runs the program in the current directory. Ctrl+C cancels any
 command, kills the SDK or program process tree, and exits with code 130.
 
+A program that ends with a [failure that nobody caught](../guides/failures#uncaught) writes one
+line to standard error, and `run` returns 1. Set `VELA_BACKTRACE` to `1` to add the
+stack trace of .NET.
+
 Vela supports Native AOT for SQLite. HTTP applications
 use the framework by default. To [publish an HTTP application natively](/overview/development#aot)
 pass `--mode native-aot`. Explicit Native AOT builds natively or reports failure. See the [tested adapters](/overview/next#adapters). `--target` accepts .NET runtime identifiers plus the
@@ -95,8 +100,31 @@ early and should use a matching host or a portable publish mode. See [the browse
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and
 `--trusted-root`/`--allow-unsigned` only by `package restore` (and never
-together), and `--locked` only by `package restore` of a project; any other use is
-rejected while parsing the command line.
+together), and `--locked` only by `package restore` of a project and by the
+commands that compile one; any other use is rejected while parsing the command line.
+
+## Lock files {#locks}
+
+A project has a `vela.lock` for its Vela packages, and one more file for each target
+when it has a `[nuget]` section. Commit all of them. Vela creates the missing ones:
+
+| Command | NuGet lock |
+| --- | --- |
+| `vela run`, `vela test` | `vela.nuget.lock.json` |
+| `vela build --target win-x64` | `vela.nuget.win-x64.lock.json` |
+| `vela build --target win-x64 --mode native-aot` | `vela.nuget.win-x64.aot.lock.json` |
+
+An existing NuGet lock is never changed by these commands. After a change in
+`[nuget]`, or a new .NET SDK for the native lock, run `vela nuget-lock` with the same
+`--target` and `--mode`.
+
+In CI, add `--locked` to `check`, `vet`, `run`, `test`, `build` or `workspace`. The
+command then fails instead of creating or changing a lock file:
+
+```sh
+vela test . --locked
+vela build . --locked
+```
 
 ## Scaffolding and watch
 
@@ -125,7 +153,7 @@ test suma_negativos ... FAILED (0.06 ms)
 
 failures:
   suma_negativos (suma.vela:15:4)
-    assertion failed: suma(-2, -3) == -4 (at suma.vela:16:5)
+    assertion failed: suma(-2, -3) == -4 (suma.vela:16:5)
 
 test result: FAILED. 1 passed; 1 failed; 0 filtered out; finished in 0.97 ms
 ```

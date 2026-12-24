@@ -1,10 +1,11 @@
 [package]
 name = "vela.core.date"
-version = "0.8.1"
+version = "0.9.0"
 kind = "source-library"
 summary = "Calendar dates without a time."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "core, date, calendar"
-documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html#streams"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/date-and-time.html"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
 readme = "README.md"

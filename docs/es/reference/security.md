@@ -16,9 +16,20 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 ## Adaptadores de ejecución {#runtime-adapters}
 
 - **SQL.** Usa `execute_params` y `query_params` para vincular los valores en el controlador.
-- **Cliente HTTP.** Las redirecciones eliminan las credenciales al cambiar de origen o pasar de HTTPS a HTTP. El búfer se limita a 32 MiB. Cada lectura por bloques tiene su propio tiempo máximo.
-- **Servidor HTTP.** Los fallos del manejador producen `internal_error`. Si el cuerpo excede el límite se devuelve 413. Las rutas `*_with_headers` permiten autenticar al solicitante.
+- **Cliente HTTP.** Solo las cabeceras que no pueden ser secretas siguen una redirección a otro origen o de HTTPS a HTTP. `http.add_header` rechaza los saltos de línea. El búfer se limita a 32 MiB. Cada lectura por bloques tiene su propio tiempo máximo.
+- **Servidor HTTP.** Los [filtros](/es/guides/rest#filters) se ejecutan antes de cualquier respuesta, salvo las comprobaciones de salud. Los fallos de una ruta producen `internal_error` y el motivo va al registro. Si el cuerpo excede el límite se devuelve 413. TLS empieza en la versión 1.2, también en gRPC. Todas las respuestas llevan `X-Content-Type-Options: nosniff` y ninguna dice qué servidor las envía.
+- **Procesos.** `system.exec` inicia el programa que `system.which` encuentra en `PATH`, nunca uno de la carpeta actual, y no usa un intérprete de órdenes. Windows ejecuta los archivos `.cmd` y `.bat` con `cmd.exe`, por lo que sus argumentos no pueden contener comillas dobles, signos de porcentaje ni saltos de línea.
 - **Depuración.** Las tramas DAP se limitan a 16 MiB. El canal local requiere un token de sesión y limita la duración de la negociación.
+
+## Funciones para tu programa {#functions}
+
+- **Contraseñas.** `crypto.hash_password` usa PBKDF2 con HMAC-SHA-256 y 600 000 iteraciones. El texto guardado nombra el algoritmo y su coste. Argon2id no está incluido.
+- **Cifrado.** `crypto.encrypt` usa AES-256-GCM y elige el nonce. El contexto une un valor a su lugar. Un programa no puede seleccionar un modo ni un nonce, y el [formato](/es/guides/secrets-and-encryption#format) no cambiará.
+- **Secretos.** Un `Secret` y un `CryptoKey` escriben `***` en la salida, en los logs y en JSON. El mensaje de un fallo nunca contiene una contraseña, una clave ni un secreto. La memoria del programa no se borra.
+- **Firmas.** `crypto.verify_hmac_sha256` compara en tiempo constante.
+- **Archivos.** `io.child` rechaza un nombre que sale de su carpeta, y los archivos temporales son privados del usuario actual en Linux y macOS.
+
+Consulta los límites de cada una en [Secretos y cifrado](/es/guides/secrets-and-encryption).
 
 ## Cadena de suministro {#supply-chain}
 La restauración y compilación convierten las advertencias NU190x en errores con `NuGetAuditMode=all`. La integración continua ejecuta pruebas en varias plataformas, revisa paquetes vulnerables y utiliza CodeQL. Dependabot revisa NuGet y GitHub Actions. `global.json` fija el SDK y permite `latestFeature` dentro de la versión seleccionada.

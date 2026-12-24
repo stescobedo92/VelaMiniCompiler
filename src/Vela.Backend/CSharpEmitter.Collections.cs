@@ -28,14 +28,14 @@ internal sealed partial class CSharpEmitter
     {
         EnsureAssignable(VelaType.WholeNumber, indexValue.Type, index.Index.Span);
         var elementType = receiver.Type.TypeArguments.Count == 1 ? receiver.Type.TypeArguments[0] : VelaType.Unknown;
-        return new ExpressionResult(elementType, $"{receiver.Code}.Get({indexValue.Code}, {SourceLocationCode(index)})");
+        return ElementRead(receiver, indexValue, elementType, index);
     }
 
     private ExpressionResult EmitArrayIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
     {
         EnsureAssignable(VelaType.Int, indexValue.Type, index.Index.Span);
         var elementType = receiver.Type.TypeArguments.Count == 1 ? receiver.Type.TypeArguments[0] : VelaType.Unknown;
-        return new ExpressionResult(elementType, $"{receiver.Code}.Get({indexValue.Code}, {SourceLocationCode(index)})");
+        return ElementRead(receiver, indexValue, elementType, index);
     }
 
     private ExpressionResult EmitHashMapIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
@@ -66,7 +66,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult ReportUnsupportedIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
     {
-        Report("VEL3009", index.Span, $"Type '{receiver.Type}' does not support indexing.", "Use Vector or HashMap indexing, or call a supported collection method.");
+        ReportMissingMember(receiver.Type, index.Span, $"Type '{receiver.Type}' does not support indexing.", "Use Vector or HashMap indexing, or call a supported collection method.");
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}[{indexValue.Code}]");
     }
     private ExpressionResult EmitCollectionMethodCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, Scope scope, ExpressionResult? knownReceiver = null)
@@ -77,7 +77,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var receiver = knownReceiver ?? EmitExpression(member.Receiver, scope);
-        var arguments = call.Arguments.Select(argument => EmitExpression(argument.Expression, scope)).ToArray();
+        var arguments = call.Arguments.Select((argument, index) => EmitExpression(argument.Expression, scope, ExpectedArgument(receiver.Type, member.Member.Text, index))).ToArray();
         return receiver.Type.Name switch
         {
             "List" when receiver.Type.TypeArguments.Count == 1 => EmitVectorMethod(call, receiver, member.Member, arguments),
@@ -102,7 +102,10 @@ internal sealed partial class CSharpEmitter
             "LruCache" when receiver.Type.TypeArguments.Count == 2 => EmitLruCacheMethod(call, receiver, member.Member, arguments),
             "Trie" when receiver.Type.TypeArguments.Count == 1 => EmitTrieMethod(call, receiver, member.Member, arguments),
             "UnionFind" when receiver.Type.TypeArguments.Count == 1 => EmitUnionFindMethod(call, receiver, member.Member, arguments),
-            "Array" when receiver.Type.TypeArguments.Count == 1 => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments),
+            "Array" when receiver.Type.TypeArguments.Count == 1 => EmitArrayMethod(call, receiver, member.Member, arguments),
+            "Option" when receiver.Type.TypeArguments.Count == 1 => EmitFallbackMethod(call, receiver, member.Member, arguments),
+            "Result" when receiver.Type.TypeArguments.Count == 2 => EmitFallbackMethod(call, receiver, member.Member, arguments),
+            "TextBuilder" => EmitTextBuilderMethod(call, receiver, member.Member, arguments),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments)
         };
     }
@@ -114,22 +117,19 @@ internal sealed partial class CSharpEmitter
         {
             "append" => EmitCollectionOperation(call, receiver, member, "Append", VelaType.Unit, arguments, [element]),
             "copy" => EmitCollectionOperation(call, receiver, member, "Copy", receiver.Type, arguments, []),
-            "insert" => EmitVectorPosition(call, receiver, member, "Insert", VelaType.Unit, arguments, [VelaType.Int, element]),
-            "remove_at" => EmitVectorPosition(call, receiver, member, "RemoveAt", element, arguments, [VelaType.Int]),
+            "insert" => EmitLocatedOperation(call, receiver, member, "Insert", VelaType.Unit, arguments, [VelaType.Int, element]),
+            "remove_at" => EmitLocatedOperation(call, receiver, member, "RemoveAt", element, arguments, [VelaType.Int]),
             "pop" => EmitCollectionOperation(call, receiver, member, "Pop", new VelaType("Option", [element]), arguments, []),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
-            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+            _ => EmitSequenceMethod(call, receiver, member, arguments, element)
         };
     }
 
-    /// <summary>Emits an operation on a position, which reports the source location when the position does not exist.</summary>
-    private ExpressionResult EmitVectorPosition(
-        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType[] parameters)
-    {
-        var operation = EmitCollectionOperation(call, receiver, member, name, result, arguments, parameters);
-        return operation with { Code = $"{operation.Code[..^1]}, {SourceLocationCode(call)})" };
-    }
+    /// <summary>Emits an operation whose last parameter is the source location, which a failure then names.</summary>
+    private ExpressionResult EmitLocatedOperation(
+        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType[] parameters) =>
+        WithSourceLocation(EmitCollectionOperation(call, receiver, member, name, result, arguments, parameters), call);
 
     private ExpressionResult EmitHashMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
     {
@@ -144,7 +144,7 @@ internal sealed partial class CSharpEmitter
             "remove" => EmitCollectionOperation(call, receiver, member, "Remove", VelaType.Bool, arguments, [key]),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
-            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+            _ => EmitMapMethod(call, receiver, member, arguments)
         };
     }
 
@@ -157,6 +157,9 @@ internal sealed partial class CSharpEmitter
             "add" => EmitCollectionOperation(call, receiver, member, "Add", VelaType.Bool, arguments, [element]),
             "contains" => EmitCollectionOperation(call, receiver, member, "Contains", VelaType.Bool, arguments, [element]),
             "remove" => EmitCollectionOperation(call, receiver, member, "Remove", VelaType.Bool, arguments, [element]),
+            "union" => EmitCollectionOperation(call, receiver, member, "Union", receiver.Type, arguments, [receiver.Type]),
+            "intersect" => EmitCollectionOperation(call, receiver, member, "Intersect", receiver.Type, arguments, [receiver.Type]),
+            "except" => EmitCollectionOperation(call, receiver, member, "Except", receiver.Type, arguments, [receiver.Type]),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
@@ -217,7 +220,7 @@ internal sealed partial class CSharpEmitter
             "first_key" => EmitCollectionOperation(call, receiver, member, "FirstKey", new VelaType("Option", [key]), arguments, []),
             "last_key" => EmitCollectionOperation(call, receiver, member, "LastKey", new VelaType("Option", [key]), arguments, []),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
-            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+            _ => EmitMapMethod(call, receiver, member, arguments)
         };
     }
 
@@ -317,7 +320,7 @@ internal sealed partial class CSharpEmitter
             "last_key" => EmitCollectionOperation(call, receiver, member, "LastKey", new VelaType("Option", [key]), arguments, []),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
-            _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
+            _ => EmitMapMethod(call, receiver, member, arguments)
         };
     }
 
@@ -483,7 +486,17 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult ReportUnsupportedCollectionMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
     {
-        Report("VEL3009", member.Span, $"Type '{receiver.Type}' does not contain method '{member.Text}'.", "Use a supported collection operation or correct the method name.");
+        var isProperty = member.Text switch
+        {
+            "count" or "is_empty" => HasCountProperty(receiver.Type),
+            "capacity" => HasCapacityProperty(receiver.Type),
+            "length" => receiver.Type.Name is "Array" or "TextBuilder",
+            "has_value" => receiver.Type.IsOptional,
+            "is_ok" => receiver.Type.Name == "Result",
+            _ => false
+        };
+        ReportMissingMember(receiver.Type, member.Span, $"Type '{receiver.Type}' does not contain method '{member.Text}'.",
+            isProperty ? $"'{member.Text}' is a value. Write it without parentheses." : "Use a supported collection operation or correct the method name.");
         return new ExpressionResult(VelaType.Unknown, $"{receiver.Code}.{EscapeIdentifier(member.Text)}({string.Join(", ", arguments.Select(static argument => argument.Code))})");
     }
 
@@ -547,7 +560,7 @@ internal sealed partial class CSharpEmitter
         }
 
         ValidateCapacityConstructorArguments(call, sourceName, arguments, capacityRequired);
-        var capacity = arguments.Length == 0 ? string.Empty : arguments[0].Code;
+        var capacity = arguments.Length == 0 ? string.Empty : CapacityCode(call, arguments[0], canonicalName is "RingBuffer" or "LruCache" ? 1 : 0);
         var genericSuffix = $"<{string.Join(", ", typeArguments.Select(CSharpType))}>";
         return new ExpressionResult(new VelaType(canonicalName, typeArguments), $"new {runtimeName}{genericSuffix}({capacity})");
     }
@@ -556,9 +569,15 @@ internal sealed partial class CSharpEmitter
     {
         _ = ValidateCollectionTypeArguments(call, "BitSet", explicitTypes, 0);
         ValidateCapacityConstructorArguments(call, "BitSet", arguments, capacityRequired: true);
-        var capacity = arguments.Length == 0 ? "0L" : arguments[0].Code;
-        return new ExpressionResult(new VelaType("BitSet"), $"new BitSet(checked((int){capacity}))");
+        var capacity = arguments.Length == 0 ? "0" : CapacityCode(call, arguments[0], 0);
+        return new ExpressionResult(new VelaType("BitSet"), $"new BitSet({capacity})");
     }
+
+    /// <summary>Checks a capacity that is only known when the program runs.</summary>
+    private string CapacityCode(CallExpressionSyntax call, ExpressionResult capacity, int minimum) =>
+        TryGetIntegerConstant(call.Arguments[0].Expression, out var value) && value is >= 0 and <= int.MaxValue
+            ? value.ToString(CultureInfo.InvariantCulture)
+            : $"global::Vela.Runtime.Contract.Capacity({capacity.Code}, {minimum.ToString(CultureInfo.InvariantCulture)}, {SourceLocationCode(call)})";
 
     private VelaType[] ValidateCollectionTypeArguments(CallExpressionSyntax call, string name, VelaType[] explicitTypes, int expectedCount)
     {
@@ -619,25 +638,44 @@ internal sealed partial class CSharpEmitter
         value = default;
         return false;
     }
-    private ExpressionResult EmitList(ListExpressionSyntax list, Scope scope)
+    private ExpressionResult EmitList(ListExpressionSyntax list, Scope scope, VelaType? expected)
     {
-        var elements = list.Elements.Select(element => EmitExpression(element, scope)).ToArray();
-        var elementType = elements.Length == 0 ? VelaType.Unknown : elements[0].Type;
-        foreach (var element in elements.Skip(1))
+        if (list.Elements.Count == 0)
         {
-            elementType = UnifyViews(elementType, element.Type);
-            EnsureAssignable(elementType, element.Type, list.Span);
+            return new ExpressionResult(VelaType.EmptyList, "null");
         }
 
-        if (elementType.IsUnknown)
-        {
-            Report("VEL3006", list.Span, "Cannot infer the type of an empty list.", "Add at least one element or use an explicitly typed variable.");
-        }
-
+        var expectedElement = expected is { Name: "List", TypeArguments: [var argument] } ? argument : null;
+        var elements = list.Elements.Select(element => EmitExpression(element, scope, expectedElement)).ToArray();
+        var elementType = expectedElement is not null && elements.All(element => IsAssignable(expectedElement, element.Type))
+            ? expectedElement
+            : InferElementType(list, elements);
         return new ExpressionResult(
             new VelaType("List", [elementType]),
-            $"new VelaVector<{CSharpType(elementType)}>(new {CSharpType(elementType)}[] {{ {string.Join(", ", elements.Select(static element => element.Code))} }})");
+            $"new VelaVector<{CSharpType(elementType)}>(new {CSharpType(elementType)}[] {{ {string.Join(", ", elements.Select((element, index) => CoerceCode(elementType, element, list.Elements[index])))} }})");
     }
+
+    /// <summary>Returns the type of the first element that has one. The other elements must convert to it.</summary>
+    private VelaType InferElementType(ListExpressionSyntax list, ExpressionResult[] elements)
+    {
+        var first = Array.FindIndex(elements, static element => !IsUntyped(element.Type));
+        if (first < 0 || elements[first].Type.IsSameAs(VelaType.Unit))
+        {
+            var unknown = Math.Max(first, 0);
+            _ = RequireValue(elements[unknown], list.Elements[unknown]);
+            return VelaType.Unknown;
+        }
+
+        var type = elements[first].Type;
+        for (var index = 0; index < elements.Length; index++)
+        {
+            type = UnifyViews(type, elements[index].Type);
+            EnsureAssignable(type, elements[index].Type, list.Elements[index].Span);
+        }
+
+        return type;
+    }
+
     private VelaType GetIterationElementType(VelaType collectionType, TextSpan span)
     {
         if (collectionType.Name == "Trie" && collectionType.TypeArguments.Count == 1)
@@ -661,6 +699,11 @@ internal sealed partial class CSharpEmitter
         {
             // A bit set iterates the indexes of its set bits in ascending order.
             return VelaType.Int;
+        }
+
+        if (collectionType.IsUnknown)
+        {
+            return VelaType.Unknown;
         }
 
         Report("VEL3006", span, $"Type '{collectionType}' cannot be iterated.", "Use Vector, HashSet, SortedSet, Queue, Stack, RingBuffer, Deque, LinkedList, PriorityQueue, HashMap, SortedMap, or BitSet in a for loop.");

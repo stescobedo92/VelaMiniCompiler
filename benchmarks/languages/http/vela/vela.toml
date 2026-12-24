@@ -1,0 +1,4 @@
+[package]
+name = "benchmarks.http"
+version = "1.0.0"
+kind = "application"

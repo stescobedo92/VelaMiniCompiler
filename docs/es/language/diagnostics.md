@@ -20,6 +20,8 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `P017` | Expresión `if` sin `else` |
 | `P018` | Campo de variante con valor predeterminado |
 | `P019` | Más de 500 [niveles anidados](./grammar#rules). Usa una lista o un bucle. |
+| `VEL3000` | Un nombre se declara dos veces, o un miembro usa un nombre que ya tienen todos los tipos, como `ToString` |
+| `VEL3006` | El compilador no puede deducir un tipo: escribe el tipo de la variable para `nil` y `[]`, o los argumentos de tipo de la llamada |
 | `VEL3031` | Asignación compuesta usada como valor o mediante una copia de estructura |
 | `VEL3032` | Rango fuera del encabezado `for`, límite no entero o paso cero |
 | `VEL3033` | Interpolación de `Void` |
@@ -30,10 +32,12 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `VEL3038` | Firma de `@test` inválida o prueba sobre `main` |
 | `VEL3051` | Tipo, nombre o campo que un [esquema GraphQL](../guides/graphql#types) no puede representar |
 | `VEL3052` | Tipo, nombre, número o código de error que [gRPC](../guides/grpc#types) no puede representar |
+| `VEL3053` | Una sentencia calcula un valor que nadie usa, o una `async fn` llama a otra sin `await` |
 | `VELW004` | Expresión constante `Int` que siempre desborda o divide por cero |
 | `VELW005` | Variable local o constante sin usar. Para conservarla, antepón `_`. |
 | `VELW006` | Variable `var` que nunca se reasigna. Usa `let`. |
 | `VELW007` | No se encontraron funciones `@test` |
+| `VELW008` | Una sentencia fuera de una función no se ejecuta nunca, porque el programa tiene una función `main` |
 | `VEL9001` | Comando cancelado con Ctrl+C, salida 130 |
 | `VEL9002` | `vela fmt` conserva un archivo con errores de sintaxis |
 | `VEL9003` | `vela fmt --check` encontró archivos pendientes de formato, salida 1 |

@@ -5,10 +5,10 @@ description: "Build and test an HTTP API with typed JSON, dependency injection, 
 
 # A complete Tasks REST API
 
-This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.0/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
+This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.0/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
 
-::: info Vela 0.8.0
-Start in the [0.8.0 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
+::: info Vela 0.9.0
+Start in the [0.9.0 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
 :::
 
 ## Run locally {#ejecutar-en-local}
@@ -82,9 +82,9 @@ Expect `400`. For creation, the error body is `{"error":"titulo_invalido"}`. Ove
 ## Implementation {#como-esta-construido}
 
 ### Input and output records {#contratos-de-entrada-y-salida}
-`json.deserialize<T>` returns `Option<T>`. It requires the record's fields and rejects malformed JSON, nulls, incompatible types, unknown properties and duplicate keys. `@required` also rejects empty or whitespace-only text. `@max_length(120)` counts UTF-16 code units before trimming. `json.serialize` uses the declared field names.
+`json.deserialize<T>` returns `Option<T>`. It requires the record's fields and rejects malformed JSON, nulls in fields that are not optional, incompatible types, unknown properties and duplicate keys. `@required` also rejects empty or whitespace-only text. `@max_length(120)` counts UTF-16 code units before trimming. `json.serialize` uses the declared field names.
 
-The compiler generates System.Text.Json metadata for non-generic records and nested lists. The repository binds typed parameters and returns `List<Tarea>` from `db.query_many<Tarea>`. The route calls `json.serialize` and declares the same type in OpenAPI. See the [nested record example](./development#data).
+The compiler generates the code that reads and writes each record. The [JSON guide](../guides/json) has every type and `json.read`, which also gives the reason of a refusal. The repository binds typed parameters and returns `List<Tarea>` from `db.query_many<Tarea>`. The route calls `json.serialize` and declares the same type in OpenAPI. See the [nested record example](./development#data).
 
 <<< @/../examples/packages/tasks-api/vela.toml
 
@@ -107,7 +107,7 @@ The composition root registers the repository by interface and enables provider 
 ### Routes and OpenAPI {#rutas-y-contrato-openapi}
 `http.route` takes an `HttpRequest → HttpResponse` handler. Read the body, path and method from `req.body`, `req.path` and `req.method`. `http.param_int` and `http.query_int` return `Option<Int>`. Check the range after parsing.
 
-`http.describe` adds examples and text. `http.contract` publishes schemas and the expected success status. `http.describe_query_int` documents the filter range. The handler enforces these rules and returns the actual status. The contract alone does not validate responses.
+`http.describe` adds examples and text. `http.contract` publishes schemas and the expected success status. `http.describe_query_int` documents the filter range, and `http.describe_query<T>` any other [parameter of the query](../guides/swagger#query-parameters). The handler enforces these rules and returns the actual status. The contract alone does not validate responses.
 
 <<< @/../examples/packages/tasks-api/src/web/routes.vela
 

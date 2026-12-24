@@ -215,7 +215,7 @@ public sealed class VelaBackendTests
         Assert.NotNull(compilation.GeneratedSource);
         Assert.Contains("class Counter", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("VelaAny.Unbox<int>", compilation.GeneratedSource, StringComparison.Ordinal);
-        Assert.Contains("VelaNumeric.Add", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("VelaNumeric.Increase", compilation.GeneratedSource, StringComparison.Ordinal);
 
         var outputDirectory = CreateTemporaryDirectory();
         try
@@ -1060,7 +1060,7 @@ public sealed class VelaBackendTests
 
         Assert.False(compilation.HasErrors);
         Assert.Contains("catch (VelaIoException error)", compilation.GeneratedSource, StringComparison.Ordinal);
-        Assert.Contains("SourceLocation is", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("Option.FromNullable(error.SourceLocation)", compilation.GeneratedSource, StringComparison.Ordinal);
 
         var outputDirectory = CreateTemporaryDirectory();
         try

@@ -172,7 +172,7 @@ internal sealed partial class CSharpEmitter
             new("state", state), new("update", update), new("view", view), new("start", action, "")
         ]);
         var handler = takesContext ? values[1] : $"{AppNamespace}VelaApp.Update{types}({values[1]})";
-        var start = values[3].Length == 0 ? "default" : $"Option.Some<{CSharpType(action)}>({values[3]})";
+        var start = values[3].Length == 0 ? "default" : $"global::Vela.Runtime.Option.Some<{CSharpType(action)}>({values[3]})";
         return new ExpressionResult(
             isRun ? VelaType.Int : new VelaType("AppTest", [state, action]),
             $"{AppNamespace}VelaApp.{(isRun ? "Run" : "Test")}{types}({values[0]}, {handler}, {values[2]}, {start})");

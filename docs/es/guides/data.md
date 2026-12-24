@@ -29,6 +29,30 @@ fn main() -> Void {
 `execute_params` y `query_params` enlazan cada valor de `List<Text>` con un marcador `$1…$n` a través del controlador. Reserva `execute` y `query` para SQL fijo y migraciones. En el ejemplo de [notas con SQLite](/es/examples/sqlite-notes) una cadena que parece SQL se conserva como dato.
 :::
 
+### Una conexión por petición {#pooling}
+
+`db.close` cierra el archivo, de modo que otro programa puede moverlo o borrarlo. Volver a abrirlo cuesta unos 0,4 ms. Un programa que abre la base de datos en cada petición puede añadir `Pooling=True` a la cadena de conexión, por ejemplo `db.open("Data Source=app.db;Pooling=True")`. En ese caso el archivo queda abierto después de `db.close`, hasta que termina el programa.
+
+## Fallos {#failures}
+
+Todo error de SQLite, PostgreSQL y DuckDB lanza `VelaDatabaseException`. Su `kind` es igual en los tres motores y `code` es el código del motor.
+
+```vela
+try {
+    db.execute_params(database, "insert into items(name) values ($1);", [name]);
+}
+catch VelaDatabaseException error {
+    if error.kind == "unique" {
+        print("This name already exists.");
+    }
+    else {
+        print($"{error.kind} {error.code}: {error.message}");
+    }
+}
+```
+
+Consulta la [tabla de clases](./failures#database).
+
 ## PostgreSQL
 
 Usa una base de pruebas y define la variable de entorno `VELA_TEST_POSTGRES` con la cadena de conexión. La migración aplica los archivos de `migrations/` a esa base.
@@ -46,6 +70,52 @@ fn main() -> Void {
 }
 ```
 
+### Cifrar la conexión {#postgres-tls}
+
+Si la cadena no dice nada, la conexión usa cifrado solo cuando el servidor lo ofrece, y no comprueba con quién habla. Fuera de tu propia máquina o de una red privada, pide las dos cosas:
+
+```text
+Host=db.example.com;Database=store;Username=app;Password=…;SSL Mode=VerifyFull
+```
+
+`VerifyFull` comprueba el certificado y el nombre del servidor. Si una entidad propia firmó el certificado, añade `Root Certificate=/ruta/ca.pem`. Consulta los [modos de cifrado de Npgsql](https://www.npgsql.org/doc/security.html).
+
 Ambos adaptadores devuelven los resultados de consultas convencionales como texto JSON.
 
 `db.query_one<T>` comprueba la conversión a un registro en ejecución y devuelve `None` cuando no hay filas. `db.begin`, `db.commit` y `db.rollback` operan sobre la conexión. Consulta las [pruebas de transacciones con ambos motores](/es/overview/support#transactions).
+
+## Columnas que pueden ser nulas {#null}
+
+Un campo opcional de un registro, como `email: Text?`, es una columna que puede ser `NULL`. Funciona en SQLite, PostgreSQL y DuckDB desde Vela 0.9.0.
+
+```vela
+include vela.core.sqlite as db;
+
+@table("person")
+record Person {
+    id: Int;
+    name: Text;
+    email: Text?;
+}
+
+record NewEmail {
+    email: Text?;
+    id: Int;
+}
+
+fn main() -> Void {
+    let conn = db.open(":memory:");
+    defer db.close(conn);
+    db.create_table<Person>(conn);
+    db.execute_checked(conn, "INSERT INTO person (id, name, email) VALUES ($1, $2, $3)", Person(1, "Ana", none<Text>()));
+    let missing = db.query_checked<Person>(conn, "SELECT id, name, email FROM person WHERE email IS NULL");
+    print($"{missing[0].name}: {missing[0].email.value_or("no email")}");
+    db.execute_checked(conn, "UPDATE person SET email = $1 WHERE id = $2", NewEmail(some<Text>("ana@example.com"), 1));
+}
+```
+
+- `create_table<T>` escribe `NOT NULL` en cada campo que no es opcional. `matches_table<T>` y las funciones comprobadas lo comparan con la tabla.
+- Una consulta comprobada no puede leer una columna que puede ser `NULL` en un campo que no es opcional. El compilador informa `VEL3047`.
+- Una comparación con `NULL` nunca es verdadera en SQL. Una consulta comprobada acepta `IS NULL` e `IS NOT NULL`, y el valor de una comparación no puede ser opcional.
+- En una consulta sin comprobar, un `NULL` para un campo que no es opcional lanza `VelaIoException`.
+- `@max_length` y `@required` solo cuentan cuando hay un valor.

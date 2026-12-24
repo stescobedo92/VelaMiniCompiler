@@ -8,6 +8,7 @@ using System.Text;
 using DuckDB.NET.Data;
 using DuckDB.NET.Native;
 using Vela.Runtime;
+using static DuckDB.NET.Native.NativeMethods.Configuration;
 using static DuckDB.NET.Native.NativeMethods.PreparedStatements;
 using static DuckDB.NET.Native.NativeMethods.Query;
 using static DuckDB.NET.Native.NativeMethods.Startup;
@@ -20,7 +21,7 @@ internal sealed class NativeDuckConnection(string path) : DbConnection
 {
     private DuckDBDatabase? _database;
     private DuckDBNativeConnection? _handle;
-    internal DuckDBNativeConnection Handle => _handle ?? throw new VelaIoException("DuckDB is closed.");
+    internal DuckDBNativeConnection Handle => _handle ?? throw VelaDatabaseFailure.Closed("DuckDB");
 
     [AllowNull]
     public override string ConnectionString { get => path; set => throw new NotSupportedException(); }
@@ -33,15 +34,20 @@ internal sealed class NativeDuckConnection(string path) : DbConnection
     {
         if (path.Contains('\0', StringComparison.Ordinal) || _handle is not null)
         {
-            throw new VelaIoException("Invalid DuckDB path or connection state.");
+            throw new ArgumentException("The path of the DuckDB database is not valid.");
         }
 
-        if (DuckDBOpen(path, out _database) != DuckDBState.Success ||
+        string? reason = null;
+        using var settings = CreateSettings();
+        if (DuckDBOpen(path, out _database, settings, out reason) != DuckDBState.Success ||
             DuckDBConnect(_database, out _handle) != DuckDBState.Success)
         {
             Close();
-            throw new VelaIoException("Could not open the embedded DuckDB database.");
+            throw new VelaDatabaseException(string.IsNullOrWhiteSpace(reason) ? "DuckDB could not open the database." : reason.TrimEnd(), VelaDatabaseException.Unavailable, "IO");
         }
+
+        static DuckDBConfig CreateSettings() => DuckDBCreateConfig(out var settings) == DuckDBState.Success
+            ? settings : throw new InvalidOperationException("DuckDB could not create its settings.");
     }
 
     public override void Close()
@@ -132,7 +138,7 @@ internal sealed partial class NativeDuckCommand(NativeDuckConnection connection)
         {
             return run();
         }
-        catch (VelaIoException) when (token.IsCancellationRequested)
+        catch (VelaDatabaseException failure) when (token.IsCancellationRequested && DuckFailure.IsInterruption(failure.Message))
         {
             throw new OperationCanceledException(token);
         }
@@ -141,7 +147,7 @@ internal sealed partial class NativeDuckCommand(NativeDuckConnection connection)
     private NativeDuckReader Execute()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(CommandText);
-        if (CommandText.Contains('\0', StringComparison.Ordinal)) throw new VelaIoException("Invalid SQL text.");
+        if (CommandText.Contains('\0', StringComparison.Ordinal)) throw new ArgumentException("SQL text cannot contain a zero character.");
         DuckDBResult result = default;
         try
         {
@@ -155,13 +161,13 @@ internal sealed partial class NativeDuckCommand(NativeDuckConnection connection)
                 status = DuckDBPrepare(connection.Handle, CommandText, out var statement);
                 using (statement)
                 {
-                    if (status != DuckDBState.Success) throw new VelaIoException(DuckDBPrepareError(statement));
-                    if (DuckDBParams(statement) != Parameters.Count) throw new VelaIoException("DuckDB parameter count mismatch.");
+                    if (status != DuckDBState.Success) throw DuckFailure.Create(DuckDBPrepareError(statement));
+                    if (DuckDBParams(statement) != Parameters.Count) throw new InvalidOperationException($"The statement needs {DuckDBParams(statement)} parameters, but received {Parameters.Count}.");
                     for (var i = 0; i < Parameters.Count; ++i)
                     {
                         if (Bind(statement, i + 1, Parameters[i].Value) != DuckDBState.Success)
                         {
-                            throw new VelaIoException("DuckDB parameter binding failed.");
+                            throw new InvalidOperationException($"DuckDB did not accept the parameter ${i + 1}.");
                         }
                     }
 
@@ -169,7 +175,7 @@ internal sealed partial class NativeDuckCommand(NativeDuckConnection connection)
                 }
             }
 
-            if (status != DuckDBState.Success) throw new VelaIoException(DuckDBResultError(ref result));
+            if (status != DuckDBState.Success) throw DuckFailure.Create(DuckDBResultError(ref result));
             return new NativeDuckReader(result);
         }
         catch
@@ -197,7 +203,7 @@ internal sealed partial class NativeDuckCommand(NativeDuckConnection connection)
         DateOnly v => DuckDBBindVarchar(statement, index, v.ToString("O", CultureInfo.InvariantCulture)),
         Guid v => DuckDBBindVarchar(statement, index, v.ToString("D")),
         decimal v => DuckDBBindVarchar(statement, index, v.ToString(CultureInfo.InvariantCulture)),
-        _ => throw new VelaIoException("Unsupported DuckDB parameter type.")
+        _ => throw new NotSupportedException("DuckDB does not support this type of parameter.")
     };
 }
 #endif

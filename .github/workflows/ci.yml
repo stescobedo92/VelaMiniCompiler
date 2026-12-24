@@ -232,10 +232,14 @@ jobs:
             'examples/line-breaks.vela',
             'examples/shared-state.vela',
             'examples/db-sqlite.vela',
+            'examples/runtime-failures.vela',
+            'examples/sales-report.vela',
+            'examples/word-count.vela',
             'examples/packages/vela-cli-app',
             'examples/packages/vela-logging-app',
-            'examples/packages/vela-server-tool'
-          )
+            'examples/packages/vela-server-tool',
+            'examples/registry-dogfood/package'
+          ) + (Get-ChildItem packages -Directory | ForEach-Object { "packages/$($_.Name)" })
           foreach ($example in $examples) {
             dotnet run --project src/Vela.Cli --configuration Release --no-build -- check $example --color never
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

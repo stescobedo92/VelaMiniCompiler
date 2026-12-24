@@ -1,0 +1,98 @@
+using System.Runtime.Versioning;
+
+namespace Vela.Runtime.Tests;
+
+/// <summary>Neither an argument nor the current folder can make a program start another one.</summary>
+public sealed class ProcessTests : IDisposable
+{
+    private const string Here = "app.vela:2:5";
+
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("vela process ");
+
+    public void Dispose() => _folder.Delete(recursive: true);
+
+    [Theory]
+    [InlineData("a&echo INJECTED")]
+    [InlineData("a|echo INJECTED")]
+    [InlineData("a & echo INJECTED")]
+    [InlineData("^&echo INJECTED")]
+    [InlineData("(a) <b> !USERNAME! ^c")]
+    [InlineData("a,b;c=d")]
+    [InlineData("C:\\folder with spaces\\")]
+    [InlineData("")]
+    [InlineData("ñ €")]
+    public void ABatchFileReceivesEachArgumentAsItIs(string argument)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var batch = Write("show me.cmd", "@chcp 65001 >nul\r\n@set \"value=%~1\"\r\n@set value\r\n@echo [%~2]\r\n");
+
+        var result = VelaSystem.Exec(batch, [argument, "second"], 10_000, 4096, Here);
+
+        // cmd.exe has no variables without a value.
+        var last = argument.EndsWith('\\') ? argument + "\\" : argument;
+        Assert.Equal(argument.Length == 0 ? "[second]\r\n" : $"value={last}\r\n[second]\r\n", result.StandardOutput);
+    }
+
+    [Theory]
+    [InlineData("\"&echo INJECTED&rem ")]
+    [InlineData("%USERNAME%")]
+    [InlineData("a\r\necho INJECTED")]
+    public void ABatchFileRefusesTheArgumentsThatItWouldRun(string argument)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (var name in new[] { "show.cmd", "show.BAT" })
+        {
+            var batch = Write(name, "@echo RAN %1\r\n");
+            foreach (var path in new[] { batch, batch + ".", batch + " " })
+            {
+                var failure = Assert.Throws<VelaProcessException>(() => VelaSystem.Exec(path, [argument], 10_000, 4096, Here));
+                Assert.Equal(Here, failure.SourceLocation);
+            }
+        }
+    }
+
+    [Fact]
+    public void ANameOnlyStartsAProgramOfThePath()
+    {
+        var name = $"vela-{Guid.NewGuid():N}";
+        var path = Write(OperatingSystem.IsWindows() ? name + ".cmd" : name, OperatingSystem.IsWindows() ? "@echo STARTED" : "#!/bin/sh\necho STARTED\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            MakeExecutable(path);
+        }
+
+        Assert.False(VelaSystem.Which(name).HasValue);
+        var failure = Assert.Throws<VelaProcessException>(() => VelaSystem.Exec(name, [], 10_000, 4096, Here));
+        Assert.Contains(name, failure.Message, StringComparison.Ordinal);
+        Assert.Contains("STARTED", VelaSystem.Exec(path, [], 10_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AProgramReceivesItsArgumentsAsTheyAre()
+    {
+        var shell = OperatingSystem.IsWindows() ? "powershell" : "sh";
+        string[] arguments = OperatingSystem.IsWindows()
+            ? ["-NoProfile", "-Command", "Write-Output 'a%b & \"c\"'"]
+            : ["-c", "printf '%s\\n' \"$1\"", "sh", "a%b & \"c\""];
+
+        Assert.Contains("a%b &", VelaSystem.Exec(shell, arguments, 30_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static void MakeExecutable(string path) => File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+    private string Write(string name, string text)
+    {
+        var path = Path.Combine(_folder.FullName, name);
+        File.WriteAllText(path, text);
+        return path;
+    }
+}

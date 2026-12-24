@@ -108,9 +108,9 @@ public sealed class NewRuntimeFeaturesTests
     {
         using var rwLock = VelaRwLock.Create();
 
-        rwLock.ReadLock();
+        rwLock.ReadLock("test:1:1");
         rwLock.ReadUnlock("test:1:1");
-        rwLock.WriteLock();
+        rwLock.WriteLock("test:1:1");
         rwLock.WriteUnlock("test:1:1");
         Assert.Throws<VelaConcurrencyException>(() => rwLock.ReadUnlock("test:1:1"));
     }

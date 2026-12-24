@@ -1,9 +1,10 @@
 [package]
 name = "vela.core.uuid"
-version = "0.8.1"
+version = "0.9.0"
 kind = "source-library"
 summary = "Create and read unique identifiers."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "core, uuid, identifiers"
 documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html#streams"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"

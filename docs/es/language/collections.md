@@ -28,6 +28,25 @@ Las colecciones de Vela son tipos concretos del runtime. El orden de recorrido y
 | Productores y consumidores | `Channel<T>` | Entrega | Envíos con capacidad acotada o ilimitada |
 | Pertenencia para índices enteros | `BitSet` | Índices activos ascendentes | Operaciones de palabra O(1) |
 
+La clave de un mapa y el elemento de un conjunto necesitan igualdad: un número, `Text`, `Bool`, `Date`, `Instant`, `Uuid`, un registro, una enumeración, una estructura, un valor opcional, un `Result` o una tupla de ellos. En código genérico, declara el parámetro de tipo como `K: Equatable`. Sin esa restricción, el compilador produce `VEL3006`.
+
+```vela
+class Cache<K: Equatable, V>(load: Fn<(K), V>) {
+    private values: HashMap<K, V> = HashMap<K, V>();
+
+    fn get(key: K) -> V {
+        if !self.values.contains(key) {
+            self.values.set(key, load(key));
+        }
+        return self.values[key];
+    }
+}
+```
+
+## Tipos con orden {#order}
+
+`sort`, `binary_search`, la clave de `sort_by`, `SortedMap`, `SortedSet` y `PriorityQueue` necesitan un tipo con orden: un número, `Text`, `Bool`, `Date`, `Instant` o una enumeración sin datos. El texto se compara por sus códigos UTF-16, así que `"Z"` va antes que `"a"` en todos los equipos. Una enumeración sigue el orden de su declaración. En código genérico, declara el parámetro de tipo como `T: Comparable`. Sin un orden, el compilador produce `VEL3006`.
+
 ## List
 
 `list.copy()` devuelve una lista con los mismos elementos. `list.insert(index, value)` mueve los elementos desde esa posición un lugar a la derecha, y un índice igual a `count` añade el valor al final. `list.remove_at(index)` devuelve el elemento que quita. Ambas cuestan O(n) porque mueven los elementos siguientes, y un índice no válido falla con la ubicación de la llamada.
@@ -43,6 +62,101 @@ print(steps.count);          // 2
 ::: info Desde Vela 0.8.0
 Estas tres operaciones necesitan Vela 0.8.0 o posterior.
 :::
+
+### Ordenar, buscar y transformar {#list-operations}
+
+```vela
+fn amount_of(order: Order) -> Int {
+    return order.amount;
+}
+
+fn main() -> Void {
+    let orders = [Order("Eva", 30), Order("Ana", 10), Order("Leo", 30)];
+
+    orders.sort_by(amount_of);                      // Ana, Eva, Leo
+    orders.sort_with(fn(left: Order, right: Order) -> Int {
+        return right.amount - left.amount;          // Eva, Leo, Ana
+    });
+
+    print(orders.map(amount_of).sum());             // 70
+    print(orders.any(fn(order: Order) -> Bool { return order.amount > 20; })); // True
+
+    let numbers = [5, 3, 8];
+    numbers.sort();
+    print(numbers.first().value);                   // 3
+    print(numbers.index_of(8).value_or(-1));        // 2
+    print(numbers.slice(1, 2).sum());               // 13
+}
+```
+
+| Método | Resultado | Notas |
+| --- | --- | --- |
+| `sort()` | | El menor primero. El tipo necesita un [orden](#order) |
+| `sort_by(key)` | | Llama a `key` una vez por elemento. Las claves iguales conservan su orden |
+| `sort_with(compare)` | | `compare` devuelve un número negativo, 0 o un número positivo. Los elementos iguales conservan su orden |
+| `reverse()` | | |
+| `append_all(other)` | | Añade los elementos de una `List` o un `Array` |
+| `contains(value)` | `Bool` | Compara como `==` |
+| `index_of(value)` | `Int?` | El primer elemento igual |
+| `binary_search(value)` | `Int?` | El primer elemento igual de una lista ya ordenada, en O(log n) |
+| `first()`, `last()` | `T?` | Sin valor cuando la lista está vacía |
+| `is_empty` | `Bool` | Un valor como `count`, sin paréntesis. Lo tienen todas las colecciones con `count` |
+| `slice(start, count)` | `List<T>` | Una copia de una parte |
+| `map(function)` | `List<R>` | Los resultados de la función |
+| `filter(function)` | `List<T>` | Los elementos para los que la función devuelve `true` |
+| `any(function)`, `all(function)` | `Bool` | Terminan en el primer elemento que decide el resultado. Con una lista vacía, `any` es `false` y `all` es `true` |
+| `sum()` | `T` | Solo para números. La suma de una lista vacía es 0 |
+
+Una parte fuera de la lista, una suma que no cabe en su tipo y un fallo de tu función llegan a `catch VelaRuntimeException`. `sort_by` y `sort_with` dejan la lista como estaba cuando la función falla.
+
+Una función que recibe los elementos no puede cambiar la lista. El método falla entonces con `VelaConcurrencyException`. Un bucle `for` tiene la misma regla: `sort`, `reverse` y `append_all` cambian la lista, así que no los uses sobre la lista que recorre el bucle.
+
+::: info Desde Vela 0.9.0
+Los métodos de esta sección y de las dos siguientes necesitan Vela 0.9.0 o posterior.
+:::
+
+## Array
+
+`array.sort()`, `array.fill(value)`, `array.reverse()`, `array.contains(value)` y `array.index_of(value)` funcionan como los de una lista. `array.copy()` devuelve un arreglo de la misma longitud. `sort` falla cuando un elemento de `Text`, o de otro tipo sin valor predeterminado, nunca se asignó.
+
+```vela
+let slots = Array<Int>(4);
+slots.fill(7);
+slots[2] = 1;
+slots.sort();
+print(slots[0]); // 1
+```
+
+## Mapas y conjuntos {#maps-and-sets}
+
+`HashMap`, `SortedMap` y `OrderedMap` tienen `keys()`, `values()` y `get_or(key, fallback)`. Las dos listas son copias en el orden de recorrido del mapa. `HashSet` tiene `union`, `intersect` y `except`, que devuelven un conjunto nuevo.
+
+```vela
+let ages = HashMap<Text, Int>();
+ages.set("Eva", 41);
+ages.set("Ana", 30);
+
+let names = ages.keys();
+names.sort();
+print(names.first().value);    // Ana
+print(ages.get_or("Leo", 0));  // 0
+
+let morning = HashSet<Text>();
+morning.add("Eva");
+let evening = HashSet<Text>();
+evening.add("Eva");
+evening.add("Ana");
+print(morning.union(evening).count);         // 2
+print(evening.except(morning).contains("Ana")); // True
+```
+
+## Valores que pueden faltar {#value-or}
+
+Un valor opcional tiene `value_or(fallback)`. Un `Result` tiene `value_or(fallback)` e `is_ok`. El programa calcula siempre el valor alternativo, también cuando no hace falta. Si es costoso, comprueba antes `has_value` o `is_ok`.
+
+```vela
+let port = text.try_parse_int(env.get_or("PORT", "")).value_or(8080);
+```
 
 ## OrderedMap
 Actualizar una clave conserva su posición. Borrarla y volver a insertarla la coloca al final.

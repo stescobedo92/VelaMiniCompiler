@@ -37,12 +37,13 @@ internal sealed partial class CSharpEmitter
             if (route?.Arguments is not [LiteralExpressionSyntax { LiteralToken.Value: string verb },
                     LiteralExpressionSyntax { LiteralToken.Value: string path }]
                 || attributes.Count(a => a.Name.Text == "route") != 1
-                || path.IndexOfAny(['?', '#']) >= 0 || verb is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") || !path.StartsWith('/')
+                || path.IndexOfAny(['?', '#']) >= 0 || verb is not ("GET" or "POST" or "PUT" or "PATCH" or "DELETE") || (path.Length > 0 && !path.StartsWith('/'))
                 || method.Parameters is not [{ Type: NamedTypeSyntax { Qualifier: null, Identifier.Text: "HttpRequest", QuestionToken: null, TypeArguments.Count: 0 } }]
                 || method.ReturnType is not NamedTypeSyntax { Qualifier: null, Identifier.Text: "HttpResponse", QuestionToken: null, TypeArguments.Count: 0 }
                 || method.GenericParameters.Count != 0 || method.Visibility?.Text is "private" or "internal")
             {
-                Report("VEL3026", method.Identifier.Span, "Expected @route(\"GET\", \"/path\") on a public (HttpRequest) -> HttpResponse method.");
+                Report("VEL3026", method.Identifier.Span, "Expected @route(\"GET\", \"/path\") on a public (HttpRequest) -> HttpResponse method.",
+                    "Start the path with '/', or write \"\" for the path of the controller itself.");
                 continue;
             }
 
@@ -52,7 +53,8 @@ internal sealed partial class CSharpEmitter
             }
 
             var register = method.AsyncKeyword is null ? "Route" : "RouteAsync";
-            registrations.Add($"s.{register}({QuoteString(verb)}, {QuoteString(prefix.TrimEnd('/') + path)}, c.{EscapeIdentifier(method.Identifier.Text)}{authorization});");
+            var fullPath = prefix.TrimEnd('/') + path;
+            registrations.Add($"s.{register}({QuoteString(verb)}, {QuoteString(fullPath.Length == 0 ? "/" : fullPath)}, c.{EscapeIdentifier(method.Identifier.Text)}{authorization});");
         }
 
         if (registrations.Count == 0)

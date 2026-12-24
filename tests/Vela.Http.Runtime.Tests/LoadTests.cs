@@ -9,6 +9,9 @@ using Xunit;
 namespace Vela.Http.Runtime.Tests;
 
 /// <summary>Checks a server that many clients use, including the ones that leave before their answer.</summary>
+/// <remarks>It runs alone, because it measures the memory of the process and the other tests use a lot of it.</remarks>
+[CollectionDefinition(nameof(LoadTests), DisableParallelization = true)]
+[Collection(nameof(LoadTests))]
 public sealed class LoadTests
 {
     /// <summary>Gets how long the load lasts. Set <c>VELA_LOAD_SECONDS</c> to test a server for longer.</summary>
@@ -91,11 +94,13 @@ public sealed class LoadTests
 
         async Task Rotate(TimeSpan time)
         {
-            // Every key signs, checks for a while and leaves, as in a rotation of a real server.
+            // Every key signs, checks for a while and leaves, as in a rotation of a real server. With this clock the server
+            // reads the keys each 0.3 seconds, so a key signs for 0.3 seconds and has to check for longer than a request takes.
+            const int Kept = 15;
             var number = 0;
             for (var watch = Stopwatch.StartNew(); watch.Elapsed < time; await Task.Delay(100))
             {
-                Volatile.Write(ref keys, string.Join('\n', keys.Split('\n').Prepend(Key($"k{++number}")).Take(4)));
+                Volatile.Write(ref keys, string.Join('\n', keys.Split('\n').Prepend(Key($"k{++number}")).Take(Kept)));
             }
         }
 

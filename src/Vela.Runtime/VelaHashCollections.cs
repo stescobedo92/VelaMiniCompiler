@@ -58,6 +58,7 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <param name="key">The key to read.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The value associated with <paramref name="key"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TValue Get(TKey key, string sourceLocation)
     {
         if (!_items.TryGetValue(key, out var value))
@@ -79,6 +80,33 @@ public sealed class VelaHashMap<TKey, TValue>
     public Option<TValue> TryGet(TKey key) => _items.TryGetValue(key, out var value)
         ? Option.Some(value)
         : Option.None<TValue>();
+
+    /// <summary>Returns the value of <paramref name="key"/>, or <paramref name="fallback"/> when it is absent.</summary>
+    public TValue GetOr(TKey key, TValue fallback) => _items.TryGetValue(key, out var value) ? value : fallback;
+
+    /// <summary>Returns a new list with the keys, in no particular order.</summary>
+    public VelaVector<TKey> Keys()
+    {
+        var keys = new VelaVector<TKey>(_items.Count);
+        foreach (var entry in _items)
+        {
+            keys.Append(entry.Key);
+        }
+
+        return keys;
+    }
+
+    /// <summary>Returns a new list with the values, in the order of <see cref="Keys"/>.</summary>
+    public VelaVector<TValue> Values()
+    {
+        var values = new VelaVector<TValue>(_items.Count);
+        foreach (var entry in _items)
+        {
+            values.Append(entry.Value);
+        }
+
+        return values;
+    }
 
     /// <summary>Determines whether <paramref name="key"/> is present.</summary>
     /// <param name="key">The key to test.</param>
@@ -182,6 +210,8 @@ public sealed class VelaHashSet<T>
         _items = new HashSet<T>(capacity, EqualityComparer<T>.Default);
     }
 
+    private VelaHashSet(HashSet<T> items) => _items = items;
+
     /// <summary>Gets the number of elements stored in the set.</summary>
     public int Count => _items.Count;
 
@@ -206,6 +236,51 @@ public sealed class VelaHashSet<T>
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
         _ = _items.EnsureCapacity(capacity);
+    }
+
+    /// <summary>Returns a new set with the elements of both sets.</summary>
+    public VelaHashSet<T> Union(VelaHashSet<T> other)
+    {
+        // The larger set is copied without computing its hashes again.
+        var (larger, smaller) = Count >= other.Count ? (_items, other._items) : (other._items, _items);
+        var result = new HashSet<T>(larger, EqualityComparer<T>.Default);
+        foreach (var item in smaller)
+        {
+            _ = result.Add(item);
+        }
+
+        return new VelaHashSet<T>(result);
+    }
+
+    /// <summary>Returns a new set with the elements that are in both sets.</summary>
+    public VelaHashSet<T> Intersect(VelaHashSet<T> other)
+    {
+        var (larger, smaller) = Count >= other.Count ? (_items, other._items) : (other._items, _items);
+        var result = new VelaHashSet<T>();
+        foreach (var item in smaller)
+        {
+            if (larger.Contains(item))
+            {
+                _ = result.Add(item);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Returns a new set with the elements that are not in <paramref name="other"/>.</summary>
+    public VelaHashSet<T> Except(VelaHashSet<T> other)
+    {
+        var result = new VelaHashSet<T>();
+        foreach (var item in _items)
+        {
+            if (!other._items.Contains(item))
+            {
+                _ = result.Add(item);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Removes all values from the set.</summary>

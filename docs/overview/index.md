@@ -5,7 +5,7 @@ description: "What Vela can build, what ships in the current release, and how to
 
 # Overview
 
-Find a [complete example by task](../examples/) or read [what is new in Vela 0.8.0](../release/changelog#v0-8-0) and [application and firmware examples](./platforms).
+Find a [complete example by task](../examples/) or read [what is new in Vela 0.9.0](../release/changelog#v0-9-0) and [application and firmware examples](./platforms).
 
 Vela compiles `.vela` files to C# and uses the .NET SDK to produce executables and libraries. The same language can drive a command-line tool, a desktop application or an HTTP service. Each application needs a different set of components at deployment.
 
@@ -14,14 +14,14 @@ Run the [integration examples](./development) for controllers, nested JSON, type
 With the local compiler, follow [a record from Vela to C and C++](./next#ffi), try [ownership checks on inventory](./next#loans) and compare [the same package on Native AOT and WebAssembly](./next#adapters). Each example lists prerequisites and a way to verify the result.
 
 ::: tip Choose the right compiler
-Install [Vela 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.1) and use the [matching examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.1/examples). See the walkthroughs of [0.7.0](./next) and [0.6.0](./release-06) and [compatibility checks](./support) for earlier releases. Review the [current limits](./evolucion).
+Install [Vela 0.9.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.0) and use the [matching examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.0/examples). See the walkthroughs of [0.7.0](./next) and [0.6.0](./release-06) and [compatibility checks](./support) for earlier releases. Review the [current limits](./evolucion).
 :::
 
 ## What we verified {#estado-de-la-verificacion}
 On Windows x64, the inventory CLI ran as a Native AOT executable and the HTTP API with SQLite ran both as a framework-dependent application and as a [native executable](./development#aot). Tests executed **100% of the statements in the routes and repository** of the API. The [coverage report and its limits](./produccion#como-interpretar-el-100) explain how to interpret that result.
 
 ## What you can build {#que-puedes-construir}
-| Application | Examples in 0.8.0 | Check before deployment |
+| Application | Examples in 0.9.0 | Check before deployment |
 | --- | --- | --- |
 | CLI tools, batch jobs and utilities | [Files, JSON, collections and processes](/reference/core-modules), arguments and tests | File permissions, input limits and native publishing on each platform |
 | Internal services and REST APIs | [HTTP](/guides/rest), [Swagger](/guides/swagger), [dependency injection](/guides/dependency-injection), GraphQL and gRPC | .NET runtime, authentication, transport security, limits, logs and load |
@@ -33,7 +33,7 @@ On Windows x64, the inventory CLI ran as a Native AOT executable and the HTTP AP
 | Android applications | [Stockroom APK](./platforms#android) | Tested on an API 35 x86-64 emulator. ARM64 was cross-compiled only. Use your own signing key for distribution. |
 | Experimental systems | [Multiboot terminal](./platforms#kernel) and [periodic filters](./platforms#time) | QEMU and simavr. Hardware deadlines, general operating systems and host drivers are outside this scope. |
 
-For a first project, choose a CLI with bounded input or an internal service. Before exposing an endpoint, use the [production checklist](./produccion). Vela 0.8.0 includes [desktop, WebAssembly and Android apps, an x86 kernel and ATmega2560 firmware](./platforms). Simulator tests cover the listed configurations. Physical timing remains unverified.
+For a first project, choose a CLI with bounded input or an internal service. Before exposing an endpoint, use the [production checklist](./produccion). Vela 0.9.0 includes [desktop, WebAssembly and Android apps, an x86 kernel and ATmega2560 firmware](./platforms). Simulator tests cover the listed configurations. Physical timing remains unverified.
 
 ## Compiler scope {#alcance-del-compilador}
 - The [language](/language/tour) provides types, functions, generics, records, interfaces, patterns, `Option` and `Result`. Some arithmetic and index checks run at execution time.
