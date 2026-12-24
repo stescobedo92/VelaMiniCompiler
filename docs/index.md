@@ -4,7 +4,7 @@ layout: home
 hero:
   name: Vela
   text: Native-first language and compiler.
-  tagline: Build a CLI, a REST API, a desktop tool or a browser app. Try the complete projects with Vela 0.10.0.
+  tagline: Build a CLI, a REST API, a desktop tool or a browser app. Try the complete projects with Vela 0.11.0.
   actions:
     - theme: brand
       text: Explore examples
@@ -90,5 +90,5 @@ publishing a package, composed GUI workspaces, calling Vela from C, and a full
 debug session.
 
 ::: info
-See [what is new in Vela 0.10.0](/release/changelog#v0-10-0) and try the [application and firmware targets](/overview/platforms).
+See [what is new in Vela 0.11.0](/release/changelog#v0-11-0) and try the [application and firmware targets](/overview/platforms).
 :::

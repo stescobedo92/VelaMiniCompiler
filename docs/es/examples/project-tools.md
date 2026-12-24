@@ -5,7 +5,7 @@ description: "Pasa argumentos, carga configuración, registra eventos, consume u
 
 # De una CLI a un paquete probado
 
-Conserva la [estructura del repositorio 0.10.0](./#setup). Los manifiestos usan rutas relativas a `packages/`. Si copias solo `main.vela` faltarán las dependencias.
+Conserva la [estructura del repositorio 0.11.0](./#setup). Los manifiestos usan rutas relativas a `packages/`. Si copias solo `main.vela` faltarán las dependencias.
 
 ## Leer argumentos y registrar una petición {#cli}
 

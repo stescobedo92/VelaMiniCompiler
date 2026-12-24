@@ -5,7 +5,7 @@ description: "Validate nested JSON, read service configuration from YAML and tes
 
 # Typed documents and binary streams
 
-Open the [0.10.0 sources](./#setup). Run this page from `examples/integration`. The first program reads the `migrations` folder relative to that directory.
+Open the [0.11.0 sources](./#setup). Run this page from `examples/integration`. The first program reads the `migrations` folder relative to that directory.
 
 ~~~sh
 cd examples/integration
