@@ -564,6 +564,11 @@ internal sealed partial class CSharpEmitter
 
         var operatorToken = new SyntaxToken(assignment.BinaryOperatorKind, assignment.EqualsToken.Span, assignment.EqualsToken.Text[..^1]);
         var equalsToken = new SyntaxToken(TokenKind.Equals, assignment.EqualsToken.Span, "=");
+        if (assignment.Target is IndexExpressionSyntax original)
+        {
+            _keptLoop?.Elements.Replace(original, (IndexExpressionSyntax)target);
+        }
+
         var lowered = new AssignmentExpressionSyntax(target, equalsToken, new BinaryExpressionSyntax(target, operatorToken, assignment.Value));
         WriteAssignment(EmitAssignment(lowered, statementScope), assignment, scope);
     }
@@ -622,6 +627,11 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitIf(HirBranch conditional, Scope scope, VelaType returnType, bool isTail)
     {
+        if (TryEmitChoice(conditional, scope))
+        {
+            return false;
+        }
+
         var condition = EmitExpression(conditional.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
         _writer.WriteLine($"if ({condition.Code})");
@@ -790,6 +800,9 @@ internal sealed partial class CSharpEmitter
         var diagnostics = _diagnostics.Items.Count;
         var loopStart = 0;
         string? vectorStart = null;
+        var header = string.Empty;
+        var condition = string.Empty;
+        var binding = string.Empty;
         var isLongCursor = false;
         if (step is null && !range.IsInclusive)
         {
@@ -799,12 +812,15 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"{elementCSharp} {endName} = {CoerceCode(elementType, end, range.End)};");
             loopStart = _writer.Length;
             vectorStart = firstName;
-            _writer.WriteLine($"for ({elementCSharp} {cursor} = {firstName}; {cursor} < {endName}; {cursor}++)");
+            header = $"for ({elementCSharp} {cursor} = {firstName}; {cursor} < {endName}; {cursor}++)";
+            condition = $"{firstName} < {endName}";
+            _writer.WriteLine(header);
             _writer.WriteLine("{");
             _writer.Indent();
 
             // A fresh binding per iteration, so lambdas capture the value of their own iteration.
-            _writer.WriteLine($"{elementCSharp} {variable} = {cursor};");
+            binding = $"{elementCSharp} {variable} = {cursor};";
+            _writer.WriteLine(binding);
         }
         else if (_optimize && CountedLoopType(range, elementType, stride, last) is { } cursorType)
         {
@@ -825,10 +841,13 @@ internal sealed partial class CSharpEmitter
             loopStart = _writer.Length;
             vectorStart = firstName;
             isLongCursor = cursorType.IsSameAs(VelaType.Long);
-            _writer.WriteLine($"for ({cursorCSharp} {cursor} = {firstName}; {cursor} {comparison} {endName}; {advance})");
+            header = $"for ({cursorCSharp} {cursor} = {firstName}; {cursor} {comparison} {endName}; {advance})";
+            condition = $"{firstName} {comparison} {endName}";
+            _writer.WriteLine(header);
             _writer.WriteLine("{");
             _writer.Indent();
-            _writer.WriteLine($"{elementCSharp} {variable} = {(cursorType.IsSameAs(elementType) ? string.Empty : "(int)")}{cursor};");
+            binding = $"{elementCSharp} {variable} = {(cursorType.IsSameAs(elementType) ? string.Empty : "(int)")}{cursor};";
+            _writer.WriteLine(binding);
         }
         else
         {
@@ -861,8 +880,12 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (_optimize && vectorStart is not null && diagnostics == _diagnostics.Items.Count
-            && VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) is { } lines)
+        if (!_optimize || vectorStart is null || diagnostics != _diagnostics.Items.Count)
+        {
+            return;
+        }
+
+        if (VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) is { } lines)
         {
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
@@ -873,6 +896,16 @@ internal sealed partial class CSharpEmitter
 
             _writer.WriteLine();
             _writer.AppendGenerated(normalLoop);
+        }
+        else if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding) is { } keptLoop)
+        {
+            var normalLoop = _writer.Since(loopStart);
+            _writer.Truncate(loopStart);
+            _writer.AppendGenerated(keptLoop);
+            _writer.WriteLine("else");
+            _writer.WriteLine("{");
+            _writer.AppendGenerated(normalLoop);
+            _writer.WriteLine("}");
         }
     }
 
@@ -1465,7 +1498,10 @@ internal sealed partial class CSharpEmitter
         return new ExpressionResult(
             type,
             $"({condition.Code} ? {BranchCode(type, whenTrue, conditional.WhenTrue)} : {BranchCode(type, whenFalse, conditional.WhenFalse)})",
-            IsConstant: condition.IsConstant && whenTrue.IsConstant && whenFalse.IsConstant);
+            IsConstant: condition.IsConstant && whenTrue.IsConstant && whenFalse.IsConstant)
+        {
+            Range = _optimize && HasRange(type) && HasRange(whenTrue.Type) && HasRange(whenFalse.Type) ? RangeOf(whenTrue).Union(RangeOf(whenFalse)) : null
+        };
     }
 
     /// <summary>

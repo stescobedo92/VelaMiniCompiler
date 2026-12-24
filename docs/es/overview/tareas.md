@@ -6,10 +6,10 @@ lang: es-MX
 
 # Una API REST de tareas completa
 
-Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.0/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
+Este [proyecto ejecutable](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.1/examples/packages/tasks-api) conecta contratos de entrada, un repositorio SQLite y rutas HTTP. Puedes recorrer las cinco operaciones desde Swagger y repetirlas en pruebas con una base aislada.
 
-::: info Vela 0.9.0
-Empieza en la [copia de 0.9.0](../examples/#setup). Usa `vela` en lugar de `dotnet $vela` con la distribución instalada o [compila la CLI](./modulos#preparar-la-cli) primero. Ejecuta las pruebas **dentro del directorio del paquete** para que SQLite encuentre `migrations/`.
+::: info Vela 0.9.1
+Empieza en la [copia de 0.9.1](../examples/#setup). Usa `vela` en lugar de `dotnet $vela` con la distribución instalada o [compila la CLI](./modulos#preparar-la-cli) primero. Ejecuta las pruebas **dentro del directorio del paquete** para que SQLite encuentre `migrations/`.
 :::
 
 ## Ejecutar en local

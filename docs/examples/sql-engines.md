@@ -5,7 +5,7 @@ description: "Compare parameter binding, typed results, schema drift and rollbac
 
 # SQL on three database engines
 
-Start at the [0.9.0 repository root](./#setup). SQLite and DuckDB use in-memory databases here. PostgreSQL needs an isolated test environment.
+Start at the [0.9.1 repository root](./#setup). SQLite and DuckDB use in-memory databases here. PostgreSQL needs an isolated test environment.
 
 | Goal | Start with | What to verify |
 | --- | --- | --- |

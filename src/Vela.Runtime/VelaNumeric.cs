@@ -789,6 +789,23 @@ public static class VelaNumeric
         return result;
     }
 
+    /// <summary>Returns the smaller of two numbers without a jump, for a choice that the processor cannot guess.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Smaller(int left, int right)
+    {
+        // All the bits of the sign are ones when the difference is negative.
+        var difference = (long)left - right;
+        return unchecked(right + (int)(difference & (difference >> 63)));
+    }
+
+    /// <summary>Returns the larger of two numbers without a jump, for a choice that the processor cannot guess.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Larger(int left, int right)
+    {
+        var difference = (long)left - right;
+        return unchecked(left - (int)(difference & (difference >> 63)));
+    }
+
     /// <summary>Subtracts a number that the compiler knows is not negative.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Decrease(int left, int right, string location)

@@ -5,7 +5,7 @@ description: Reproduce los flujos de Vela con el inventario, la API de tareas y 
 
 # Pruebas de extremo a extremo
 
-Empieza en la [raíz del repositorio](../examples/#setup) con Vela 0.9.0. Usa `vela` con la CLI instalada o [compila la CLI](./modulos#preparar-la-cli) para definir `$vela` y usar `dotnet $vela`. Cada prueba cubre el caso y el entorno indicados.
+Empieza en la [raíz del repositorio](../examples/#setup) con Vela 0.9.1. Usa `vela` con la CLI instalada o [compila la CLI](./modulos#preparar-la-cli) para definir `$vela` y usar `dotnet $vela`. Cada prueba cubre el caso y el entorno indicados.
 
 | Funcionalidad verificada | Qué puedes reproducir |
 | --- | --- |

@@ -16,7 +16,7 @@ namespace Vela.Runtime;
 /// .NET notes each reference that is written in an array, which takes longer than the comparison. So a sort of references moves
 /// their positions, which are numbers, and the references move once, at the end.
 /// </remarks>
-internal static class VelaSorting
+internal static partial class VelaSorting
 {
     // An insertion sort is faster than the other ones for so few elements.
     private const int RunLength = 20;
@@ -62,16 +62,12 @@ internal static class VelaSorting
         ArrayPool<T>.Shared.Return(scratch);
     }
 
-    /// <summary>Sorts positions by their keys. Only the positions of the result are correct, because nobody needs the keys.</summary>
+    /// <summary>Sorts positions by their keys, which are not numbers. Only the positions of the result are correct, because nobody needs the keys.</summary>
     /// <param name="items">The keys and their positions, which go from zero to the last one.</param>
     /// <param name="scratch">A second array of the same length, or empty for a few elements.</param>
     internal static void SortByKey<TKey>(Span<VelaKeyedPosition<TKey>> items, Span<VelaKeyedPosition<TKey>> scratch)
     {
-        if (UsesDigits<TKey>(items.Length))
-        {
-            SortByDigits<VelaKeyedPosition<TKey>, VelaKeyOrder<TKey>>(items, scratch, DigitsOf<TKey>());
-        }
-        else if (typeof(TKey) == typeof(string))
+        if (typeof(TKey) == typeof(string))
         {
             SortTexts(MemoryMarshal.CreateSpan(
                 ref Unsafe.As<VelaKeyedPosition<TKey>, VelaKeyedPosition<string>>(ref MemoryMarshal.GetReference(items)), items.Length));
@@ -184,6 +180,11 @@ internal static class VelaSorting
         if (typeof(T) == typeof(long))
         {
             return (ulong)((long)(object)value! ^ long.MinValue);
+        }
+
+        if (typeof(T) == typeof(ulong))
+        {
+            return (ulong)(object)value!;
         }
 
         if (typeof(T) == typeof(VelaInstant))

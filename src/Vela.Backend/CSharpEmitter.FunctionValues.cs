@@ -1,5 +1,6 @@
 using System.Globalization;
 using Vela.Backend.Emission;
+using Vela.Backend.Optimization;
 using Vela.Backend.Semantics;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -260,7 +261,11 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Emits an operation of a list that calls a function for its elements.</summary>
     private ExpressionResult EmitFunctionOperation(
-        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType function, params VelaType[] typeArguments)
+        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType function, params VelaType[] typeArguments) =>
+        EmitFunctionOperation(call, receiver, member, name, result, arguments, function, keys: null, typeArguments);
+
+    private ExpressionResult EmitFunctionOperation(
+        CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType function, string? keys, params VelaType[] typeArguments)
     {
         var operation = EmitLocatedOperation(call, receiver, member, name, result, arguments, [function]);
         if (arguments is not [{ Function: { } create } argument] || HasUnknown(function) || !argument.Type.IsSameAs(function))
@@ -269,11 +274,82 @@ internal sealed partial class CSharpEmitter
         }
 
         var value = create();
+        List<string> types = [.. typeArguments.Select(CSharpType), value.Type];
+        if (keys is not null)
+        {
+            types.Add(keys);
+        }
+
         return operation with
         {
-            Code = $"{receiver.Code}.{name}<{string.Join(", ", typeArguments.Select(CSharpType).Append(value.Type))}>({value.Code}, {SourceLocationCode(call)})"
+            Code = $"{receiver.Code}.{name}<{string.Join(", ", types)}>({value.Code}, {SourceLocationCode(call)})"
         };
     }
+
+    /// <summary>
+    /// Declares a struct that reads the numbers that decide the order of a function that compares two elements, and returns
+    /// its name. Returns null when the function has to run for each comparison.
+    /// </summary>
+    private string? DeclareKeys(CallExpressionSyntax call, ExpressionResult[] arguments, VelaType element)
+    {
+        if (_functionStructs is null || call.Arguments is not [var argument] || HasUnknown(element))
+        {
+            return null;
+        }
+
+        var (parameters, body) = argument.Expression switch
+        {
+            LambdaExpressionSyntax lambda => (lambda.Parameters, lambda.Body),
+            _ when arguments[0].Declaration is { GenericParameters.Count: 0, AsyncKeyword: null, FfiKeyword: null } function => (function.Parameters, function.Body),
+            _ => ([], null)
+        };
+        if (body is null || parameters is not [var first, var second] || ComparisonOrder.Of(body, first.Identifier.Text, second.Identifier.Text) is not { } order)
+        {
+            return null;
+        }
+
+        const string item = "item";
+        var scope = new Scope(null);
+        foreach (var parameter in parameters)
+        {
+            _ = scope.TryAdd(parameter.Identifier.Text, new VariableSymbol(element, false, item)
+            {
+                Name = parameter.Identifier.Text,
+                Kind = BindingKind.Argument,
+                Value = new ExpressionResult(element, item) { Pure = new PureValue(item) }
+            });
+        }
+
+        var reads = new List<string>();
+        var diagnostics = _diagnostics.Items.Count;
+        foreach (var key in order)
+        {
+            var value = EmitExpression(key.Read, scope);
+            if (_diagnostics.Items.Count != diagnostics || PureOf(value) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0 } pure || !HasKey(value.Type, key.IsSubtracted))
+            {
+                _diagnostics.Truncate(diagnostics);
+                return null;
+            }
+
+            reads.Add($"{(key.IsDescending ? "~" : string.Empty)}global::Vela.Runtime.VelaKeys.Of({pure.Code})");
+        }
+
+        var name = _functionStructPrefix + _functionStructs.Count.ToString(CultureInfo.InvariantCulture);
+        var writer = new CodeWriter();
+        writer.WriteLine($"internal readonly struct {name} : global::Vela.Runtime.IVelaKeys<{CSharpType(element)}>");
+        writer.WriteLine("{");
+        writer.WriteLine($"    public static int Count => {reads.Count.ToString(CultureInfo.InvariantCulture)};");
+        writer.WriteLine($"    public static int Subtracted => {order.Index().Sum(static key => key.Item.IsSubtracted ? 1 << key.Index : 0).ToString(CultureInfo.InvariantCulture)};");
+        writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+        writer.WriteLine($"    public long ReadKey({CSharpType(element)} {item}, int key) => {string.Concat(reads.SkipLast(1).Select(static (read, index) => $"key == {index.ToString(CultureInfo.InvariantCulture)} ? {read} : "))}{reads[^1]};");
+        writer.WriteLine("}");
+        _functionStructs.Add(writer.ToString());
+        return name;
+    }
+
+    /// <summary>Whether <c>VelaKeys</c> gives a number to the values of a type. Only the difference of two whole numbers with sign says which one is smaller.</summary>
+    private static bool HasKey(VelaType type, bool isSubtracted) => type.IsSameAs(VelaType.Int) || type.IsSameAs(VelaType.Long)
+        || (!isSubtracted && (type.IsSameAs(VelaType.UInt) || IsReal(type) || type.IsSameAs(VelaType.Date) || type.IsSameAs(VelaType.Instant)));
 
     /// <summary>Whether generated code reads a variable. The name of a member does not count.</summary>
     private static bool UsesName(string code, string name)

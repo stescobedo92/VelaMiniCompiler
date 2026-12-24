@@ -1019,7 +1019,7 @@ internal sealed partial class CSharpEmitter
         }
 
         return VelaCallbackEmitter.IsSupportedSignature(type)
-            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})") { Function = StructOf(type, code) }
+            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})") { Function = StructOf(type, code), Declaration = syntax }
             : new ExpressionResult(VelaType.Unknown, code);
     }
 
@@ -1575,7 +1575,10 @@ internal sealed partial class CSharpEmitter
         }
 
         var isLocal = scope.TryLookup(target.Identifier.Text, out var variable);
+        var wasOuter = _assignsOuterVariable;
+        _assignsOuterVariable = variable is not null && variable.LoopDepth < _loopDepth;
         var value = EmitExpression(assignment.Value, scope, variable?.Type);
+        _assignsOuterVariable = wasOuter;
         if (!isLocal && _constants.ContainsKey(_modules.ConstantKey(target.Identifier)))
         {
             Report("VEL3004", target.Span, $"Cannot assign to constant '{target.Identifier.Text}'.", "Declare a 'var' binding if the value must change.");
@@ -1670,6 +1673,11 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], value.Type, valueSyntax.Span);
                 var element = Coerce(receiver.Type.TypeArguments[0], value, valueSyntax);
                 var location = SourceLocationCode(index);
+                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var written))
+                {
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location));
+                }
+
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
                     Build = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
@@ -2886,6 +2894,7 @@ internal sealed partial class CSharpEmitter
         symbol.Name = name;
         symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, IsHostType(name) || (kind == BindingKind.Local && _functions.ContainsKey(name))));
         symbol.Kind = kind;
+        symbol.LoopDepth = _loopDepth;
         symbol.Declaration = span;
         if (_semantic is not null && kind != BindingKind.Synthetic)
         {
@@ -3288,6 +3297,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the code that a call to a function value uses, when it is not the value itself.</summary>
         public string? Callee { get; init; }
+
+        /// <summary>Gets the declaration of a function that the program uses as a value by its name.</summary>
+        public FunctionDeclarationSyntax? Declaration { get; init; }
     }
 
     private sealed record CoreParameter(string Name, VelaType Type, string? DefaultCode = null);
@@ -3300,6 +3312,9 @@ internal sealed partial class CSharpEmitter
         public string CSharpCode { get; set; } = Code ?? string.Empty;
 
         public BindingKind Kind { get; set; }
+
+        /// <summary>Gets or sets how many loops of its function are around the declaration.</summary>
+        public int LoopDepth { get; set; }
 
         public TextSpan Declaration { get; set; }
 

@@ -5,7 +5,7 @@ description: Ejecuta una prueba de consola, inicia una API y elige entre ocho pl
 
 # Primeros proyectos con Vela
 
-Para estos dos ejercicios basta con la [distribución 0.9.0 instalada](./install). Abre un directorio vacío. Para proyectos con varios archivos, migraciones, clientes nativos y pruebas automatizadas, usa la [colección completa de ejemplos](../examples/).
+Para estos dos ejercicios basta con la [distribución 0.9.1 instalada](./install). Abre un directorio vacío. Para proyectos con varios archivos, migraciones, clientes nativos y pruebas automatizadas, usa la [colección completa de ejemplos](../examples/).
 
 ## Probar una aplicación de consola {#console}
 

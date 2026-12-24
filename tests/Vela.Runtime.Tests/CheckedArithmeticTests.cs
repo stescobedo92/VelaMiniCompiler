@@ -189,4 +189,17 @@ public sealed class CheckedArithmeticTests
         Assert.Contains(expectedOperation, failure.Message, StringComparison.Ordinal);
         Assert.Contains(Location, failure.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void AChoiceWithoutAJumpIsExactForAllNumbers()
+    {
+        foreach (var left in IntEdges)
+        {
+            foreach (var right in IntEdges)
+            {
+                Assert.Equal(Math.Min(left, right), VelaNumeric.Smaller(left, right));
+                Assert.Equal(Math.Max(left, right), VelaNumeric.Larger(left, right));
+            }
+        }
+    }
 }

@@ -10,7 +10,10 @@ namespace Vela.Backend;
 
 internal sealed partial class CSharpEmitter
 {
-    private ExpressionResult EmitIndex(IndexExpressionSyntax index, Scope scope)
+    private ExpressionResult EmitIndex(IndexExpressionSyntax index, Scope scope) =>
+        _keptLoop is { } loop && KeptRead(loop, index, scope) is { } kept ? kept : EmitElement(index, scope);
+
+    private ExpressionResult EmitElement(IndexExpressionSyntax index, Scope scope)
     {
         var receiver = EmitExpression(index.Receiver, scope);
         var indexValue = EmitExpression(index.Index, scope);

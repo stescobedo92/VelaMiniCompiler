@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.random"
-version = "0.9.0"
+version = "0.9.1"
 kind = "source-library"
 summary = "Random numbers. Use vela.core.crypto for secrets."
 authors = "Vela"

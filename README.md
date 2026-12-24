@@ -6,9 +6,9 @@ uses a compact, source-aware runtime. Its syntax deliberately follows the
 familiar C#/Java model: braces delimit blocks and semicolons terminate simple
 statements.
 
-## Vela 0.9.0
+## Vela 0.9.1
 
-[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.0) and run `vela --version` and `vela doctor`. See [what is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-0) or the [novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-0). The same programs written in Vela, C++, Rust, Go and C# are compared in [performance](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html), also where Vela is slower. The [0.7.0 guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) covers typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
+[Install the distribution](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.1) and run `vela --version` and `vela doctor`. See [what is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-1) or the [novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-1). The same programs written in Vela, C++, Rust, Go and C# are compared in [performance](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html), also where Vela is slower. The [0.7.0 guide](https://stescobedo92.github.io/VelaMiniCompiler/overview/next.html) covers typed YAML, database schemas, native interoperability, resource ownership and Native AOT. Use `vela new app Stock` to try the [desktop, WebAssembly and Android examples](https://stescobedo92.github.io/VelaMiniCompiler/overview/platforms.html). The same guide covers experimental Multiboot and AVR firmware targets and their hardware limits.
 
 ## Why Vela
 

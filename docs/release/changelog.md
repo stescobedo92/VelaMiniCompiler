@@ -5,6 +5,16 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.9.1 {#v0-9-1}
+
+**Faster sorts and loops.** Compile your program again. The language and the libraries do not change.
+
+- `sort_with` reads the numbers that your function compares once, and sorts those numbers. 500,000 records take 38% less time in the [comparison with other languages](../overview/performance#patch).
+- `sort_by` does the same with numbers, dates and moments.
+- A loop over an array of whole numbers that reads the element before, such as `row[j - 1]`, takes up to 41% less time in the same comparison.
+
+If you come from 0.8, read first the changes of 0.9.0.
+
 ## 0.9.0 {#v0-9-0}
 
 **Read this if you have an HTTP server with filters.** `http.middleware` runs before every answer. In 0.8 it did not run for `http.get`, `http.post`, `http.put`, `http.delete`, Swagger, WebSockets or paths without a route, so a filter that refused everybody still let `/admin` answer. A filter that asks for a session now also asks for it in `/swagger`:

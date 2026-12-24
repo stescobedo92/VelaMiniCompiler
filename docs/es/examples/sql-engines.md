@@ -5,7 +5,7 @@ description: "Compara parámetros, resultados tipados, cambios de esquema y reve
 
 # SQL en tres motores de bases de datos
 
-Empieza en la [raíz del repositorio 0.9.0](./#setup). Estos ejemplos de SQLite y DuckDB usan bases de datos en memoria. PostgreSQL requiere un entorno de prueba aislado.
+Empieza en la [raíz del repositorio 0.9.1](./#setup). Estos ejemplos de SQLite y DuckDB usan bases de datos en memoria. PostgreSQL requiere un entorno de prueba aislado.
 
 | Objetivo | Punto de partida | Qué verificar |
 | --- | --- | --- |

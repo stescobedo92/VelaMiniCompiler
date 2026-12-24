@@ -69,7 +69,7 @@ vela nuget-lock managed --target win-x64
 vela publish managed --target win-x64 --mode framework-dependent
 ~~~
 
-Run the first and third commands when approving a graph change. Commit `vela.nuget.lock.json` and a `vela.nuget.<rid>.lock.json` for each publish target. The SDK checks direct and transitive package versions and content hashes. Since version 0.9.0 the first `run`, `test` or `build` of a target creates its missing lock and says so. With `--locked`, which suits CI, the command fails instead. An existing lock is always enforced: a stale version produces `NU1004`. Review changes before refreshing the lock. The separate `vela.lock` tracks Vela packages.
+Run the first and third commands when approving a graph change. Commit `vela.nuget.lock.json` and a `vela.nuget.<rid>.lock.json` for each publish target. The SDK checks direct and transitive package versions and content hashes. Since version 0.9.1 the first `run`, `test` or `build` of a target creates its missing lock and says so. With `--locked`, which suits CI, the command fails instead. An existing lock is always enforced: a stale version produces `NU1004`. Review changes before refreshing the lock. The separate `vela.lock` tracks Vela packages.
 
 ## LLVM, C and C++ {#portable}
 

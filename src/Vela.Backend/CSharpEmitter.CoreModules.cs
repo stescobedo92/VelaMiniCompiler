@@ -282,6 +282,11 @@ internal sealed partial class CSharpEmitter
         }
 
         var codes = converted.Select(static value => value.Code).ToArray();
+        if (operation.Text is "min" or "max" && resultType.IsSameAs(VelaType.Int) && ChoosesWithoutJump)
+        {
+            return ChosenNumber(operation.Text == "min", converted[0], converted[1]);
+        }
+
         var method = operation.Text switch
         {
             "abs" => "Abs",

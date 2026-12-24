@@ -6,9 +6,9 @@ lang: es-MX
 
 # Evolución del compilador
 
-Consulta las [novedades de 0.9.0](../release/changelog#v0-9-0) y los [cambios desde 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.8.1...v0.9.0). Los números de bloque son objetivos de planificación.
+Consulta las [novedades de 0.9.1](../release/changelog#v0-9-1) y los [cambios desde 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/compare/v0.8.1...v0.9.1). Los números de bloque son objetivos de planificación.
 
-## Funcionalidades de Vela 0.9.0 {#cambios-disponibles-en-el-codigo-de-desarrollo}
+## Funcionalidades de Vela 0.9.1 {#cambios-disponibles-en-el-codigo-de-desarrollo}
 
 Los [ejemplos de desarrollo](./development) se ejecutan desde el repositorio. ✅ indica una prueba reproducible para ese caso concreto. 🟡 identifica un límite del soporte actual. ⬜ marca el criterio que aún debe cumplirse para cerrar el bloque.
 

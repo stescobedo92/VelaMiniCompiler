@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.1 — 2026-12-24
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-1) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-1) · [Performance compared with C++, Rust, Go and C#](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)
+
+Compile your program again to make it faster. The language and the libraries are the ones of 0.9.0.
+
+- `sort_with` finds which numbers, dates or moments the function compares, reads them once and sorts them as whole numbers. The `sort` test takes 38% less time and is now faster than C++, Go and C#. Short lists, a subtraction that could overflow and a `NaN` still use the function.
+- `sort_by` uses the same sort for numbers, dates and moments.
+- A loop over an array of `Int` or `Long` that reads an element and the one before keeps it for the next iteration. The `levenshtein` test takes 41% less time and is now faster than Go and C#.
+- `math.min`, `math.max` and `if x < best { best = x; }` have no jump inside a loop where each iteration has its own result.
+
+See the [notes of 0.9.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.0) before you update from 0.8.
+
 ## 0.9.0 — 2026-12-23
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-0) · [Performance compared with C++, Rust, Go and C#](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)

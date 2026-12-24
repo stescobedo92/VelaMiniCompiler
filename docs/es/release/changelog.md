@@ -7,6 +7,16 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.9.1 {#v0-9-1}
+
+**Ordenaciones y bucles más rápidos.** Compila otra vez tu programa. El lenguaje y las bibliotecas no cambian.
+
+- `sort_with` lee una sola vez los números que compara tu función, y ordena esos números. 500 000 registros tardan un 38 % menos en la [comparación con otros lenguajes](../overview/performance#patch).
+- `sort_by` hace lo mismo con números, fechas e instantes.
+- Un bucle sobre un arreglo de números enteros que lee el elemento anterior, como `row[j - 1]`, tarda hasta un 41 % menos en la misma comparación.
+
+Si vienes de la 0.8, lee antes los cambios de la 0.9.0.
+
 ## 0.9.0 {#v0-9-0}
 
 **Léelo si tienes un servidor HTTP con filtros.** `http.middleware` se ejecuta antes de cada respuesta. En la 0.8 no se ejecutaba para `http.get`, `http.post`, `http.put`, `http.delete`, Swagger, WebSocket ni las direcciones sin ruta, así que un filtro que rechazaba a todos dejaba responder a `/admin`. Un filtro que pide una sesión ahora también la pide en `/swagger`:
