@@ -92,6 +92,10 @@ internal sealed partial class CSharpEmitter
     private ObjectSymbol? _currentObject;
     private string? _currentRecord;
     private string? CurrentOwner => _currentRecord ?? _currentObject?.Key;
+    private bool _isInConstructor;
+
+    // The functions of the program belong to a class of their own.
+    private string FunctionQualifier => CurrentOwner is null && !_isInConstructor ? string.Empty : "Program.";
     private bool _libraryMode;
     private string _libraryPackageName = string.Empty;
     private readonly List<VelaFfiExport> _ffiExports = [];
@@ -1003,7 +1007,7 @@ internal sealed partial class CSharpEmitter
         ReferenceTopLevel(name, key);
         var syntax = function.Syntax;
         ReportAttributeUse(syntax.Attributes ?? [], name.Span, $"function '{syntax.Identifier.Text}'");
-        var code = (CurrentOwner is null ? "" : "Program.") + EscapeIdentifier(key);
+        var code = FunctionQualifier + EscapeIdentifier(key);
         var returnType = ResolveType(syntax.ReturnType, function.GenericNames, syntax.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
         var type = CreateFunctionType(
             [.. syntax.Parameters.Select(parameter => ResolveType(parameter.Type, function.GenericNames, parameter.Type.Span))],
@@ -1627,7 +1631,7 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitMemberAssignment(MemberAccessExpressionSyntax member, ExpressionSyntax valueSyntax, Scope scope)
     {
-        var receiver = EmitExpression(member.Receiver, scope);
+        var receiver = EmitPlace(member.Receiver, scope);
         if (!_objects.TryGetValue(receiver.Type.Name, out var objectSymbol))
         {
             _ = EmitExpression(valueSyntax, scope);
@@ -1650,11 +1654,20 @@ internal sealed partial class CSharpEmitter
             Report("VEL3004", member.Member.Span, $"Cannot assign to immutable field '{member.Member.Text}'.", "Prefix the field declaration with 'var' to make it mutable.");
         }
 
+        _ = CheckPlace(member.Receiver, scope);
         var substitutions = CreateGenericSubstitutions(objectSymbol.GenericNames, receiver.Type.TypeArguments.ToArray());
         var expected = ResolveType(field.Type, objectSymbol.GenericNames, field.Type.Span).Substitute(substitutions);
         var value = EmitExpression(valueSyntax, scope, expected);
         EnsureAssignable(expected, value.Type, valueSyntax.Span);
         var stored = Coerce(expected, value, valueSyntax);
+        if (objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct && UsesPlace(member.Receiver))
+        {
+            // The value comes first, because it can make the list grow and move its elements.
+            return new ExpressionResult(expected, IsCompactOption(expected)
+                ? $"VelaElements.Put(global::Vela.Runtime.Option.ToNullable({stored.Code}), ref {receiver.Code}.{CompactFieldName(member.Member.Text)})"
+                : $"VelaElements.Put({stored.Code}, ref {receiver.Code}.{EscapeIdentifier(member.Member.Text)})");
+        }
+
         var place = $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}";
         return new ExpressionResult(expected, null!)
         {
@@ -1915,7 +1928,7 @@ internal sealed partial class CSharpEmitter
             return EmitVariantConstruction(call, enumName, member.Member, algebraic, scope);
         }
 
-        var receiver = EmitExpression(member.Receiver, scope);
+        var receiver = EmitPlace(member.Receiver, scope);
         if (_records.TryGetValue(receiver.Type.Name, out var record))
         {
             var method = record.Syntax.Members.OfType<RecordMethodSyntax>()
@@ -1936,6 +1949,11 @@ internal sealed partial class CSharpEmitter
             var method = objectSymbol.Syntax.Members.OfType<ObjectMethodSyntax>()
                 .Select(static candidate => candidate.Function)
                 .FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
+            if (method is not null && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct && OnlyChangesItself(method))
+            {
+                _ = CheckPlace(member.Receiver, scope);
+            }
+
             return method is null && EmitField(member.Member, receiver) is { } field
                 ? EmitValueCall(call, field, scope)
                 : EmitInstanceCall(call, receiver, objectSymbol.GenericNames, method, member.Member, scope);

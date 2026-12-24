@@ -65,6 +65,24 @@ public sealed class VelaArray<T> : IEnumerable<T>
         return RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? ReadItem(index, sourceLocation) : items[index];
     }
 
+    /// <summary>Gets the place of an element, where a struct can change.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref T At(int index, string sourceLocation)
+    {
+        var items = _items;
+        if ((uint)index >= (uint)items.Length)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, items.Length, sourceLocation);
+        }
+
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            _ = ReadItem(index, sourceLocation);
+        }
+
+        return ref items[index];
+    }
+
     /// <summary>Sets an element and attaches the originating Vela source location on failure.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Set(int index, T value, string sourceLocation)

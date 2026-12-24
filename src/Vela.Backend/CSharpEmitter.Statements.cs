@@ -553,7 +553,7 @@ internal sealed partial class CSharpEmitter
         var statementScope = new Scope(scope);
         var target = assignment.Target switch
         {
-            MemberAccessExpressionSyntax member => member with { Receiver = StabilizeOperand(member.Receiver, scope, statementScope, isFieldReceiver: true) },
+            MemberAccessExpressionSyntax member => member with { Receiver = StabilizePlace(member.Receiver, scope, statementScope) },
             IndexExpressionSyntax index => index with
             {
                 Receiver = StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),

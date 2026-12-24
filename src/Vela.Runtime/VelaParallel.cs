@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 
@@ -36,6 +37,37 @@ public readonly struct VelaIndexes : IVelaItems<int>
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int ValueAt(long index) => (int)(_start + (index * _step));
+
+    /// <summary>Returns the objects whose positions are in the range.</summary>
+    public VelaObjects<T> Within<T>(Span<T> objects)
+        where T : class
+    {
+        if (Count == 0)
+        {
+            return default;
+        }
+
+        var last = _start + ((Count - 1) * _step);
+        return new(objects, Math.Min(_start, last), Math.Abs(last - _start) + 1);
+    }
+}
+
+/// <summary>Some objects of a collection that a parallel loop uses, for generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public readonly ref struct VelaObjects<T>
+    where T : class
+{
+    internal VelaObjects(Span<T> all, long first, long count)
+    {
+        var start = Math.Clamp(first, 0, all.Length);
+        First = (int)start;
+        Items = all[First..(int)Math.Clamp(first + count, start, all.Length)];
+    }
+
+    internal Span<T> Items { get; }
+
+    /// <summary>Gets the position of the first object in its collection.</summary>
+    internal int First { get; }
 }
 
 /// <summary>The elements of a list or of an array, for generated code.</summary>
@@ -82,6 +114,109 @@ public static class VelaParallel
         where T : class => ReferenceEquals(changed, used)
             ? throw new VelaConcurrencyException($"'{changedName}' and '{usedName}' are the same collection. The loop changes its elements while other iterations read them.", sourceLocation)
             : sourceLocation;
+
+    /// <summary>Returns the location of a loop after one of its checks, which fails or does nothing.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static string After(string? check, string sourceLocation)
+    {
+        _ = check;
+        return sourceLocation;
+    }
+
+    /// <summary>Returns the objects of a whole collection.</summary>
+    public static VelaObjects<T> All<T>(Span<T> objects)
+        where T : class => new(objects, 0, objects.Length);
+
+    /// <summary>Returns one object of a collection, or none when the index is wrong. The loop reports that failure if it happens.</summary>
+    public static VelaObjects<T> One<T>(Span<T> objects, int index)
+        where T : class => new(objects, index, 1);
+
+    /// <summary>Returns the location of a loop that changes some objects, which must be different ones.</summary>
+    /// <remarks>The program looks for them in small collections. In a large one it only compares each object with the next.</remarks>
+    public static string Distinct<T>(VelaObjects<T> objects, string name, string sourceLocation)
+        where T : class
+    {
+        var items = objects.Items;
+        for (var index = 1; index < items.Length; index++)
+        {
+            if (items[index] is { } item && ReferenceEquals(item, items[index - 1]))
+            {
+                ThrowRepeated(objects.First + index - 1, objects.First + index);
+            }
+        }
+
+        if (items.Length is > 2 and <= VelaParallelWork.MaximumParts)
+        {
+            var known = new VelaObjectSet(items.Length, stackalloc int[VelaObjectSet.SizeFor(items.Length)]);
+            for (var index = 0; index < items.Length; index++)
+            {
+                if (known.Add(items, index) is >= 0 and var other)
+                {
+                    ThrowRepeated(objects.First + other, objects.First + index);
+                }
+            }
+        }
+
+        return sourceLocation;
+
+        void ThrowRepeated(int first, int second) => throw new VelaConcurrencyException(
+            string.Create(CultureInfo.InvariantCulture, $"The elements {first} and {second} of '{name}' are the same object. Two iterations of the loop change it at the same time."), sourceLocation);
+    }
+
+    /// <summary>Returns the location of a loop that uses some objects and another one, which must not be one of them because the loop changes it or them.</summary>
+    public static string Outside<T>(VelaObjects<T> objects, T other, string name, string otherName, string sourceLocation)
+        where T : class
+    {
+        var items = objects.Items;
+        for (var index = 0; index < items.Length; index++)
+        {
+            if (ReferenceEquals(items[index], other))
+            {
+                throw new VelaConcurrencyException(
+                    string.Create(CultureInfo.InvariantCulture, $"'{otherName}' and the element {objects.First + index} of '{name}' are the same object. The loop changes it while other iterations use it."), sourceLocation);
+            }
+        }
+
+        return sourceLocation;
+    }
+
+    /// <summary>Returns the location of a loop that changes some objects and uses others, which must not be the same.</summary>
+    /// <remarks>In large collections, the program only compares the objects with the same position.</remarks>
+    public static string Apart<T>(VelaObjects<T> objects, VelaObjects<T> others, string name, string otherName, string sourceLocation)
+        where T : class
+    {
+        var items = objects.Items;
+        var used = others.Items;
+        for (var index = 0; index < Math.Min(items.Length, used.Length); index++)
+        {
+            if (items[index] is { } item && ReferenceEquals(item, used[index]))
+            {
+                ThrowCommon(objects.First + index, others.First + index);
+            }
+        }
+
+        if (items.Length <= VelaParallelWork.MaximumParts && used.Length <= VelaParallelWork.MaximumParts)
+        {
+            var known = new VelaObjectSet(items.Length, stackalloc int[VelaObjectSet.SizeFor(items.Length)]);
+            for (var index = 0; index < items.Length; index++)
+            {
+                _ = known.Add(items, index);
+            }
+
+            for (var index = 0; index < used.Length; index++)
+            {
+                if (used[index] is { } item && known.Find(items, item) is >= 0 and var other)
+                {
+                    ThrowCommon(objects.First + other, others.First + index);
+                }
+            }
+        }
+
+        return sourceLocation;
+
+        void ThrowCommon(int first, int second) => throw new VelaConcurrencyException(
+            string.Create(CultureInfo.InvariantCulture, $"The element {first} of '{name}' and the element {second} of '{otherName}' are the same object. The loop changes it while other iterations use it."), sourceLocation);
+    }
 
     /// <summary>Calls the function with each value.</summary>
     public static void ForEach<T, TItems, TFunction>(TItems items, TFunction function, VelaCancellation? cancellation, string sourceLocation)

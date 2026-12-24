@@ -246,6 +246,18 @@ public sealed class ParallelLoopTests
     [InlineData("print(parallel.sum(0..5000, fn(i: Int) -> Int { return 2147483; }));", "Arithmetic overflow during 'sum'")]
     [InlineData("print(parallel.sum(0..10, fn(i: Int) -> Int { return if i < 5 { 2147483647 } else { -2147483647 }; }));", "0")]
     [InlineData("let same_data = data; parallel.for_each(0..11, fn(i: Int) -> Void { data[i] = same_data[i + 1]; });", "'data' and 'same_data' are the same collection")]
+    [InlineData("rows[5] = data; parallel.for_each(0..n, fn(i: Int) -> Void { rows[i][0] = data[i]; });", "'data' and the element 5 of 'rows' are the same object")]
+    [InlineData("rows[7] = rows[2]; parallel.for_each(0..n, fn(i: Int) -> Void { rows[i][0] += 1; });", "The elements 2 and 7 of 'rows' are the same object")]
+    [InlineData("rows.fill(data); parallel.for_each(rows, fn(row: Array<Int>) -> Void { fill(row, 2); });", "The elements 0 and 1 of 'rows' are the same object")]
+    [InlineData("let more = rows.copy(); parallel.for_each(0..11, fn(i: Int) -> Void { rows[i][0] = more[i + 1][0]; });", "The element 0 of 'rows' and the element 0 of 'more' are the same object")]
+    [InlineData("rows[7] = rows[2]; parallel.for_each(0..n, fn(i: Int) -> Void { rows[i] = Array<Int>(i); }); print(rows[7].length);", "7")]
+    [InlineData("rows[7] = rows[2]; parallel.for_each(3..n, fn(i: Int) -> Void { rows[i][0] = 5; }); print(rows[2][0]);", "5")]
+    [InlineData("let first = rows[0]; parallel.for_each(1..n, fn(i: Int) -> Void { rows[i][0] -= first[1]; }); print(rows[3][0]);", "3")]
+    [InlineData("let row = rows[3]; parallel.for_each(1..n step 2, fn(i: Int) -> Void { rows[i][0] = row[1]; });", "'row' and the element 3 of 'rows' are the same object")]
+    [InlineData("let row = rows[3]; let k = 4; parallel.for_each(0..4, fn(i: Int) -> Void { row[i] += rows[k - 2][3 - i]; }); print(row[0]);", "5")]
+    [InlineData("let row = rows[3]; let k = 4; parallel.for_each(0..4, fn(i: Int) -> Void { row[i] += rows[k - 1][3 - i]; });", "'row' and the element 3 of 'rows' are the same object")]
+    [InlineData("let first = boxes[5]; parallel.for_each(0..n, fn(i: Int) -> Void { boxes[i].value += first.value; });", "'first' and the element 5 of 'boxes' are the same object")]
+    [InlineData("let row = rows[3]; parallel.for_each(0..4, fn(i: Int) -> Void { row[i] = rows[i][2]; });", "'row' and the element 3 of 'rows' are the same object")]
     [InlineData("parallel.for_each(0..11, fn(i: Int) -> Void { data[i] = other[i + 1]; }); print(data[3]);", "2")]
     [InlineData("let copy = data; parallel.for_each(0..12, fn(i: Int) -> Void { data[i] = copy[i] + 4; }); print(data[3]);", "5")]
     [InlineData("parallel.for_each(0..10 step n - n, fn(i: Int) -> Void { });", "step")]
@@ -276,6 +288,20 @@ public sealed class ParallelLoopTests
             var output = GeneratedProgram.Run(RandomIterations.Comparison(accepted), optimize: true);
             Assert.StartsWith("stopped ", output, StringComparison.Ordinal);
         });
+    }
+
+    [Fact]
+    public void TheChecksOfALoopDoNotMultiplyItsCode()
+    {
+        var names = Enumerable.Range(0, 30).Select(static index => $"a{index}").ToArray();
+        var source = $$"""
+            include vela.core.parallel as parallel;
+            fn add({{string.Join(", ", names.Select(static name => name + ": Array<Int>"))}}) -> Void {
+                parallel.for_each(0..a0.length, fn(i: Int) -> Void { a0[i] = {{string.Join(" + ", names.Select(static name => name + "[0]").Skip(1))}}; });
+            }
+            fn main() -> Void { }
+            """;
+        Assert.InRange(GeneratedProgram.Generate(source, optimize: true).Length, 1000, 30_000);
     }
 
     internal static string[] Accepted(IReadOnlyList<string> bodies)

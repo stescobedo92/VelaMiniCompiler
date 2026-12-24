@@ -17,6 +17,12 @@ internal sealed partial class CSharpEmitter
     {
         var receiver = EmitExpression(index.Receiver, scope);
         var indexValue = EmitExpression(index.Index, scope);
+        if (ReferenceEquals(index, _placeTarget) && HasStructs(receiver.Type))
+        {
+            EnsureAssignable(VelaType.Int, indexValue.Type, index.Index.Span);
+            return new ExpressionResult(receiver.Type.TypeArguments[0], $"{receiver.Code}.At({indexValue.Code}, {SourceLocationCode(index)})");
+        }
+
         return receiver.Type.Name switch
         {
             "List" => EmitVectorIndex(index, receiver, indexValue),

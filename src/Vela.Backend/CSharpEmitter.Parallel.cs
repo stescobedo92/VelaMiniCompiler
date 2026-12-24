@@ -105,7 +105,12 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
         }
 
         codes.Add(EmitCancellation(call, operation.Text == "reduce" ? 4 : 2, scope));
-        codes.Add(CheckedLocation(call, function, scope));
+        codes.Add(CheckedLocation(call, function, items, scope, out var range));
+        if (range is not null)
+        {
+            codes[0] = $"VelaElements.Keep({items.Code}, out var {range})";
+        }
+
         return new ExpressionResult(type, $"VelaParallel.{name}<{string.Join(", ", types)}>({string.Join(", ", codes)})");
     }
 
@@ -244,9 +249,11 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
     /// Returns the location of a loop. The code checks first that the arrays that the loop changes are not the same as other
     /// ones that it uses, which depends on the values that the variables have there.
     /// </summary>
-    private string CheckedLocation(CallExpressionSyntax call, ExpressionSyntax function, Scope scope)
+    private string CheckedLocation(CallExpressionSyntax call, ExpressionSyntax function, ParallelItems items, Scope scope, out string? range)
     {
-        var code = SourceLocationCode(call);
+        range = null;
+        var location = SourceLocationCode(call);
+        var code = location;
         while (function is ParenthesizedExpressionSyntax group)
         {
             function = group.Expression;
@@ -261,12 +268,38 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
         {
             // Only the types and functions of the whole program tell whether the check is necessary.
             var name = "IsNeeded" + _parallelChecks.Count.ToString(CultureInfo.InvariantCulture);
-            _parallelChecks.Add(new ParallelCheck(name, lambda, call.Arguments[0].Expression, alias.Changed, alias.Used));
-            var places = $"{EmitExpression(alias.ChangedPlace, scope).Code}, {EmitExpression(alias.UsedPlace, scope).Code}";
-            code = $"({ParallelChecks}.{name} ? VelaParallel.Different({places}, {QuoteString(alias.Changed)}, {QuoteString(alias.Used)}, {code}) : {code})";
+            _parallelChecks.Add(new ParallelCheck(name, lambda, call.Arguments[0].Expression, alias));
+            var (changed, used) = (EmitExpression(alias.Changed.Place, scope).Code, EmitExpression(alias.Used.Place, scope).Code);
+            var names = $"{QuoteString(alias.Changed.Name)}, {QuoteString(alias.Used.Name)}, {location}";
+            var check = alias.Kind switch
+            {
+                SharedWrites.AliasKind.Same => $"Different({changed}, {used}, {names})",
+                SharedWrites.AliasKind.Repeated => $"Distinct({Objects(alias.Changed, changed, items.Type == "VelaIndexes", scope, ref range)}, {QuoteString(alias.Changed.Name)}, {location})",
+                SharedWrites.AliasKind.Inside => $"Outside({Objects(alias.Changed, changed, items.Type == "VelaIndexes", scope, ref range)}, {used}, {names})",
+                SharedWrites.AliasKind.Common => $"Apart({Objects(alias.Changed, changed, items.Type == "VelaIndexes", scope, ref range)}, {Objects(alias.Used, used, items.Type == "VelaIndexes", scope, ref range)}, {names})",
+                _ => $"Outside({Objects(alias.Used, used, items.Type == "VelaIndexes", scope, ref range)}, {changed}, {QuoteString(alias.Used.Name)}, {QuoteString(alias.Changed.Name)}, {location})"
+            };
+            code = $"VelaParallel.After({ParallelChecks}.{name} ? VelaParallel.{check} : null, {code})";
         }
 
         return code;
+    }
+
+    /// <summary>Returns the code of the objects of a collection that the iterations use.</summary>
+    private string Objects(SharedWrites.AliasPlace place, string code, bool isRange, Scope scope, ref string? range)
+    {
+        if (place.Index is not null)
+        {
+            return $"VelaParallel.One({code}.Items, {EmitExpression(place.Index, scope).Code})";
+        }
+
+        if (!place.IsOwn || !isRange)
+        {
+            return $"VelaParallel.All({code}.Items)";
+        }
+
+        range ??= NextValueName();
+        return $"{range}.Within({code}.Items)";
     }
 
     /// <summary>Checks the parallel loops of the program, and writes which of them have to compare their arrays.</summary>
@@ -287,7 +320,7 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
         _writer.WriteLine("{");
         foreach (var check in _parallelChecks)
         {
-            var isNeeded = Shared.PossibleAliases(check.Function, check.Items, isComplete: true).Any(alias => alias.Changed == check.Changed && alias.Used == check.Used);
+            var isNeeded = Shared.PossibleAliases(check.Function, check.Items, isComplete: true).Any(check.Alias.IsSameAs);
             _writer.WriteLine($"    internal const bool {check.Name} = {(isNeeded ? "true" : "false")};");
         }
 
@@ -332,7 +365,10 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
         return fields.All(field => IsPlain(ResolveType(field.Type, genericNames, field.Type.Span).Substitute(substitutions)));
     }
 
-    bool ISharedWritesProgram.IsStruct(VelaType type) => _objects.TryGetValue(type.Name, out var symbol) && symbol.Syntax.Kind == ObjectDeclarationKind.Struct;
+    bool ISharedWritesProgram.IsStruct(VelaType type) => IsStruct(type);
+
+    bool ISharedWritesProgram.IsObject(VelaType type) => type.Name is "List" or "Array" or "HashMap" or "HashSet" or "SortedMap" or "OrderedMap" or "Deque"
+        || (_objects.TryGetValue(type.Name, out var symbol) && symbol.Syntax.Kind != ObjectDeclarationKind.Struct);
 
     IReadOnlyList<FunctionDeclarationSyntax>? ISharedWritesProgram.MethodsOf(VelaType type, string method)
     {
@@ -377,7 +413,8 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
     private sealed record ParallelFunction(string Type, string Code, VelaType Result, FunctionDeclarationSyntax? Declaration);
 
     /// <summary>Two arrays that have to be different objects when a loop starts, if the constant with this name is true.</summary>
-    private sealed record ParallelCheck(string Name, LambdaExpressionSyntax Function, ExpressionSyntax Items, string Changed, string Used);
+    private sealed record ParallelCheck(
+        string Name, LambdaExpressionSyntax Function, ExpressionSyntax Items, SharedWrites.PossibleAlias Alias);
 
     private sealed class PlainTypeComparer : IEqualityComparer<VelaType>
     {

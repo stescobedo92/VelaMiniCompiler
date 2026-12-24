@@ -105,6 +105,18 @@ public sealed partial class VelaVector<T> : ICollection<T>
         return _array[index];
     }
 
+    /// <summary>Gets the place of an element, where a struct can change. It is only right until the vector grows.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ref T At(int index, string sourceLocation)
+    {
+        if ((uint)index >= (uint)_count)
+        {
+            VelaGuards.ThrowIndexOutOfRange(index, _count, sourceLocation);
+        }
+
+        return ref _array[index];
+    }
+
     /// <summary>Sets an element and preserves the originating Vela source location on a bounds failure.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Set(int index, T value, string sourceLocation)

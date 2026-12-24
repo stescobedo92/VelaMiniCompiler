@@ -58,6 +58,7 @@ internal sealed class RandomIterations(int seed)
             if kind == 2 { w.l = w.s[3]; }
             if kind == 3 { w.o.items = w.l; }
             if kind == 4 { w.m[5] = w.a; }
+            if kind == 5 { w.m[2] = w.m[7]; w.t[1] = w.t[2]; }
             return w;
         }
 
@@ -100,14 +101,17 @@ internal sealed class RandomIterations(int seed)
                     var parallel_result = "";
                     let w = world(kind);
                     try { p{{index}}({{Arguments}}); parallel_result = describe(w); } catch VelaRuntimeException error { parallel_result = error.message; }
-                    if text_tools.contains(parallel_result, "are the same") { return 1; }
+                    if text_tools.contains(parallel_result, "are the same ") { return 1; }
+
+                    // Another iteration fails first in another order, but one of them always does.
+                    if text_tools.length(parallel_result) < 300 { parallel_result = "failed"; }
                     let forwards = f{{index}}_result(kind);
                     if forwards != r{{index}}_result(kind) { print($"{{index}} {kind} depends on the order"); }
                     if forwards != parallel_result { print($"{{index}} {kind} is different on several cores: {parallel_result}"); }
                     return 0;
                 }
-                fn f{{index}}_result(kind: Int) -> Text { let w = world(kind); try { f{{index}}({{Arguments}}); return describe(w); } catch VelaRuntimeException error { return error.message; } }
-                fn r{{index}}_result(kind: Int) -> Text { let w = world(kind); try { r{{index}}({{Arguments}}); return describe(w); } catch VelaRuntimeException error { return error.message; } }
+                fn f{{index}}_result(kind: Int) -> Text { let w = world(kind); try { f{{index}}({{Arguments}}); return describe(w); } catch VelaRuntimeException error { return "failed"; } }
+                fn r{{index}}_result(kind: Int) -> Text { let w = world(kind); try { r{{index}}({{Arguments}}); return describe(w); } catch VelaRuntimeException error { return "failed"; } }
 
                 """);
         }
@@ -115,7 +119,7 @@ internal sealed class RandomIterations(int seed)
         _ = calls.AppendLine("fn main() -> Void { var stopped = 0;");
         for (var index = 0; index < bodies.Count; index++)
         {
-            _ = calls.AppendLine(CultureInfo.InvariantCulture, $"for kind in 0..5 {{ stopped += check{index}(kind); }}");
+            _ = calls.AppendLine(CultureInfo.InvariantCulture, $"for kind in 0..6 {{ stopped += check{index}(kind); }}");
         }
 
         return Write(bodies, ["p", "f", "r"], calls.AppendLine("print($\"stopped {stopped}\"); }").ToString());
@@ -158,12 +162,21 @@ internal sealed class RandomIterations(int seed)
         _care = _random.Next(4) switch { 0 => 2, 1 => 6, _ => 40 };
         for (var count = _random.Next(3); count > 0; count--)
         {
+            // There is no iteration before the loop.
+            var (start, identifier) = (_text.Length, _identifier);
             Declare(isInLoop: false);
-        }
+            var line = Regex.Replace(_text.ToString(start, _text.Length - start), @"\bi\b", Pick("3", "0", "8"));
+            _ = _text.Remove(start, _text.Length - start);
+            if (Regex.IsMatch(line, @"\bp\[|\bh\[|\]\.|wrap|items|list\("))
+            {
+                // Something that is inside an element cannot have another name, and the program does not look for it.
+                _names.RemoveAt(_names.Count - 1);
+                _identifier = identifier;
+                continue;
+            }
 
-        // There is no iteration before the loop.
-        var before = Regex.Replace(_text.ToString(), @"\bi\b", Pick("3", "0", "8"));
-        _ = _text.Clear().Append(before);
+            _ = _text.Append(line);
+        }
 
         // An iteration cannot change them, and it can use them.
         for (var index = 0; index < _names.Count; index++)

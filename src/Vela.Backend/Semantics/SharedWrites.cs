@@ -16,6 +16,9 @@ internal interface ISharedWritesProgram
     /// <summary>Whether the values of the type are copied when they are assigned.</summary>
     bool IsStruct(VelaType type);
 
+    /// <summary>Whether two variables with the type can have the same object, whose changes both of them see.</summary>
+    bool IsObject(VelaType type);
+
     /// <summary>Returns the methods that a call can run, or null when the type is not declared in the program.</summary>
     IReadOnlyList<FunctionDeclarationSyntax>? MethodsOf(VelaType type, string method);
 
@@ -36,6 +39,8 @@ internal interface ISharedWritesProgram
 /// </remarks>
 internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram program, DiagnosticBag diagnostics)
 {
+    private const string Iteration = "i";
+    private const string Owner = ".";
     private const string OwnData = "Give each iteration its own data, or get a result from each one with 'parallel.map'.";
     private const string OwnTotal = "Return a value from each iteration, and join them with 'parallel.sum' or 'parallel.reduce'.";
 
@@ -125,8 +130,40 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
         return body.PossibleAliases();
     }
 
-    /// <summary>Two arrays that a loop uses. It changes the first one.</summary>
-    internal sealed record PossibleAlias(string Changed, string Used, ExpressionSyntax ChangedPlace, ExpressionSyntax UsedPlace);
+    /// <summary>What the program compares before a loop, because the compiler cannot know whether two names mean the same object.</summary>
+    internal enum AliasKind
+    {
+        /// <summary>The loop changes one collection and uses another.</summary>
+        Same,
+
+        /// <summary>The loop changes the objects inside a collection, which can have one of them twice.</summary>
+        Repeated,
+
+        /// <summary>The loop changes the objects inside a collection and uses one that has a name.</summary>
+        Inside,
+
+        /// <summary>The loop changes the objects inside a collection and uses the ones inside another.</summary>
+        Common,
+
+        /// <summary>The loop changes a collection and uses the ones inside another.</summary>
+        Element
+    }
+
+    /// <summary>Something that a loop uses and that also exists outside it.</summary>
+    /// <param name="Element">Which elements of the collection each iteration uses, or null for all of them.</param>
+    /// <param name="Index">The index of the only element that the loop uses, if it is always the same one.</param>
+    internal sealed record AliasPlace(string Name, ExpressionSyntax Place, string? Element, ExpressionSyntax? Index)
+    {
+        /// <summary>Gets whether each iteration uses the element with its own number.</summary>
+        public bool IsOwn => Element == Iteration;
+    }
+
+    /// <summary>Two things that a loop uses. It changes the first one.</summary>
+    internal sealed record PossibleAlias(AliasKind Kind, AliasPlace Changed, AliasPlace Used)
+    {
+        public bool IsSameAs(PossibleAlias other) => (Kind, Changed.Name, Changed.Element, Used.Name, Used.Element)
+            == (other.Kind, other.Changed.Name, other.Changed.Element, other.Used.Name, other.Used.Element);
+    }
 
     /// <summary>Checks a function that runs on several cores, and returns whether nothing else can reach what it returns.</summary>
     private bool CheckFunction(ExpressionSyntax function, FunctionDeclarationSyntax? owner, ExpressionSyntax? items, bool ownsArguments)
@@ -320,12 +357,19 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
     /// <param name="Element">Which elements it uses, when no other iteration uses the same ones.</param>
     /// <param name="Place">The expression that means the array outside the loop.</param>
     /// <param name="Type">The type of the array.</param>
-    private sealed record Use(string Path, string? Element, ExpressionSyntax? Place, VelaType? Type)
+    /// <param name="Element">Which element, or null for all of them. <see cref="Owner"/> is the object of a field.</param>
+    /// <param name="Index">The index of an element that is the same one in every iteration.</param>
+    private sealed record Use(string Path, string? Element, ExpressionSyntax? Place, VelaType? Type, ExpressionSyntax? Index)
     {
         public SyntaxNode? Change { get; set; }
 
-        /// <summary>Gets or sets something shared that the iteration stored in the element.</summary>
-        public string? Holds { get; set; }
+        /// <summary>Gets or sets whether the change is in the object of the element, and not only in which object it is.</summary>
+        public bool IsChangedInside { get; set; }
+
+        /// <summary>Gets or sets where the objects come from that the iteration stored in the element.</summary>
+        public Origin Holds { get; set; }
+
+        public AliasPlace AsPlace() => new(Path, Place!, Element, Index);
     }
 
     /// <summary>Examines the body of a function, or the one of the function of a loop.</summary>
@@ -367,7 +411,7 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
             _isLoop = true;
             Repeat(lambda, () =>
             {
-                var facts = items is RangeExpressionSyntax ? new Facts { Element = "i" } : Facts.None;
+                var facts = items is RangeExpressionSyntax ? new Facts { Element = Iteration } : Facts.None;
                 var reach = items is null or RangeExpressionSyntax ? default : ItemsOf(items);
                 foreach (var parameter in lambda.Parameters)
                 {
@@ -403,15 +447,58 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
 
         public IReadOnlyList<PossibleAlias> PossibleAliases() =>
         [
-            .. _uses.Where(static use => use is { Change: not null, Place: not null, Type.Name: "Array" or "List" })
-                .SelectMany(use => _uses.Where(other => other.Path != use.Path && other.Element != use.Element && other is { Place: not null, Type: not null } && other.Type.IsSameAs(use.Type!))
-                    .Select(other => new PossibleAlias(use.Path, other.Path, use.Place!, other.Place!)))
-                .DistinctBy(static alias => (alias.Changed, alias.Used))
+            .. _uses.Where(static use => use is { Change: not null, Place: not null, Type: { Name: "Array" or "List", TypeArguments.Count: 1 } })
+                .SelectMany(use => _uses.Where(static other => other is { Place: not null, Type: not null })
+                    .SelectMany(other => KindsOf(use, other).Select(kind => new PossibleAlias(kind, use.AsPlace(), other.AsPlace()))))
+                .DistinctBy(static alias => (alias.Kind, alias.Changed.Name, alias.Changed.Element, alias.Used.Name, alias.Used.Element))
         ];
 
-        private static bool IsConflict(Use change, Use other) => change.Path == other.Path
+        private IEnumerable<AliasKind> KindsOf(Use change, Use other)
+        {
+            var element = change.Type!.TypeArguments[0];
+            var hasObjects = change.IsChangedInside && check.Program.IsObject(element);
+            if (change.Path == other.Path)
+            {
+                if (hasObjects)
+                {
+                    yield return AliasKind.Repeated;
+                }
+
+                yield break;
+            }
+
+            if (hasObjects && other.Type!.IsSameAs(element))
+            {
+                yield return AliasKind.Inside;
+            }
+
+            if (other.Element == Owner)
+            {
+                yield break;
+            }
+
+            if (other.Element != change.Element && other.Type!.IsSameAs(change.Type))
+            {
+                yield return AliasKind.Same;
+            }
+
+            if (other.Type is { Name: "Array" or "List", TypeArguments: [var used] })
+            {
+                if (hasObjects && used.IsSameAs(element))
+                {
+                    yield return AliasKind.Common;
+                }
+
+                if (used.IsSameAs(change.Type))
+                {
+                    yield return AliasKind.Element;
+                }
+            }
+        }
+
+        private static bool IsConflict(Use change, Use other) => other.Element != Owner && (change.Path == other.Path
             ? change.Element != other.Element
-            : change.Path.StartsWith(other.Path + ".", StringComparison.Ordinal) || other.Path.StartsWith(change.Path + ".", StringComparison.Ordinal);
+            : change.Path.StartsWith(other.Path + ".", StringComparison.Ordinal) || other.Path.StartsWith(change.Path + ".", StringComparison.Ordinal));
 
         /// <summary>Visits a body until the origins of its variables do not grow any more, and then once more to report.</summary>
         private void Repeat(SyntaxNode root, Action visit)
@@ -733,11 +820,12 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
                 case IndexExpressionSyntax index:
                     _ = Evaluate(index.Index);
                     return FactsOf(index.Receiver).Path is null ? Evaluate(index.Receiver).Part : new Reach(ElementOf(index));
-                case MemberAccessExpressionSyntax { Member.Text: "length" or "count" } member when PathOf(member.Receiver) is not null && IsPlain(member):
-                    // The number of elements of what the loop changes stays the same.
+                case MemberAccessExpressionSyntax member when PathOf(member) is not null && IsPlain(member):
+                    // A field that all the iterations share does not change, unless its object has another name.
+                    NoteOwners(member);
                     return default;
                 case MemberAccessExpressionSyntax member when PathOf(member) is not null:
-                    return IsPlain(member) ? default : new Reach(Whole(member));
+                    return new Reach(Whole(member));
                 case MemberAccessExpressionSyntax member:
                     return Evaluate(member.Receiver).Part;
                 case NameExpressionSyntax name when Find(name.Identifier.Text) is { } local:
@@ -762,7 +850,22 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
             var facts = FactsOf(node);
             var name = facts.Path ?? DescribeUnknown(node);
             _ = UseOf(facts with { Path = name }, null, check.TypeOf(node));
+            NoteOwners(node);
             return new Origin(name, 0, 0);
+        }
+
+        /// <summary>
+        /// Notes that a loop reads a field of some objects, which can change through another name of the object. An array
+        /// always has the same length.
+        /// </summary>
+        private void NoteOwners(ExpressionSyntax node)
+        {
+            var part = Ungroup(node);
+            while (part is MemberAccessExpressionSyntax { Receiver: var owner } && FactsOf(owner) is { Path: not null } known && check.TypeOf(owner) is { Name: not "Array" } type)
+            {
+                _ = UseOf(known, Owner, type);
+                part = Ungroup(owner);
+            }
         }
 
         private static string DescribeUnknown(ExpressionSyntax node) => node is NameExpressionSyntax name ? name.Identifier.Text : "this value";
@@ -772,19 +875,25 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
         {
             var array = FactsOf(index.Receiver);
             var type = check.TypeOf(index.Receiver);
-            var element = type is { Name: "Array" or "List" } ? FactsOf(index.Index).Element : null;
-            var use = UseOf(array, element, type);
-            return element is null || use == 0 ? new Origin(array.Path, 0, 0) : new Origin(_uses[BitOperations.TrailingZeroCount(use)].Holds, 0, use);
+            var place = type is { Name: "Array" or "List" } ? FactsOf(index.Index) : Facts.None;
+            var use = place is { Element: null, Fixed: { } always, Place: not null } ? UseOf(array, "=" + always, type, place.Place) : UseOf(array, place.Element, type);
+            if (place.Element is null || use == 0)
+            {
+                return new Origin(array.Path, 0, 0);
+            }
+
+            var held = _uses[BitOperations.TrailingZeroCount(use)].Holds;
+            return new Origin(held.Shared, 0, use | held.Own);
         }
 
         /// <summary>Notes a use of something that existed before the loop, and returns its bit.</summary>
-        private ulong UseOf(Facts array, string? element, VelaType? type)
+        private ulong UseOf(Facts array, string? element, VelaType? type, ExpressionSyntax? always = null)
         {
             var index = _uses.FindIndex(use => use.Path == array.Path && use.Element == element);
             if (index < 0)
             {
                 index = _uses.Count;
-                _uses.Add(new Use(array.Path!, element, array.Place, type));
+                _uses.Add(new Use(array.Path!, element, array.Place, type, always));
                 _hasChanged = true;
             }
 
@@ -804,7 +913,7 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
                 case ParenthesizedExpressionSyntax group:
                     return FactsOf(group.Expression);
                 case LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral } token }:
-                    return long.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? new Facts { Number = number, Fixed = token.Text } : Facts.None;
+                    return long.TryParse(token.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? new Facts { Number = number, Fixed = token.Text, Place = expression } : Facts.None;
                 case NameExpressionSyntax name when Find(name.Identifier.Text) is { } local:
                     return local.Facts;
                 case NameExpressionSyntax name when _isLoop && check.TypeOf(name) is { Name: not "Fn" } type:
@@ -812,7 +921,9 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
                 case MemberAccessExpressionSyntax member when check.TypeOf(member) is { } type && FactsOf(member.Receiver) is { Path: { } path, Place: { } place }:
                     return new Facts { Path = $"{path}.{member.Member.Text}", Place = member with { Receiver = place }, Fixed = IsWhole(type) ? $"{path}.{member.Member.Text}" : null };
                 case BinaryExpressionSyntax binary when _isLoop:
-                    return Combine(binary.OperatorToken.Kind, FactsOf(binary.Left), FactsOf(binary.Right));
+                    var (left, right) = (FactsOf(binary.Left), FactsOf(binary.Right));
+                    var result = Combine(binary.OperatorToken.Kind, left, right);
+                    return result.Fixed is null || left.Place is null || right.Place is null ? result : result with { Place = binary with { Left = left.Place, Right = right.Place } };
                 default:
                     return Facts.None;
             }
@@ -894,7 +1005,7 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
                 return value;
             }
 
-            Change(PlaceOf(assignment.Target), assignment.Target);
+            Change(PlaceOf(assignment.Target), assignment.Target, isElement: Ungroup(assignment.Target) is IndexExpressionSyntax { Receiver: var collection } && PathOf(collection) is not null);
             Store(assignment.Target, value.All);
             return value;
         }
@@ -936,9 +1047,9 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
                     case IndexExpressionSyntax index when PathOf(index.Receiver) is { } path:
                         var element = FactsOf(index.Index).Element;
                         var use = _uses.Find(use => use.Path == path && use.Element == element);
-                        if (use is { Holds: null } && value.Shared is not null)
+                        if (use?.Holds.Join(value) is { } joined && joined != use.Holds)
                         {
-                            use.Holds = value.Shared;
+                            use.Holds = joined;
                             _hasChanged = true;
                         }
 
@@ -959,7 +1070,8 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
             }
         }
 
-        private void Change(Origin origin, SyntaxNode node, string? by = null)
+        /// <param name="isElement">Whether an element becomes another object, which leaves the old one as it was.</param>
+        private void Change(Origin origin, SyntaxNode node, string? by = null, bool isElement = false)
         {
             if (origin.Shared is { } shared)
             {
@@ -980,8 +1092,9 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
             for (var bits = origin.Own; bits != 0; bits &= bits - 1)
             {
                 var use = _uses[BitOperations.TrailingZeroCount(bits)];
-                _hasChanged |= use.Change is null;
+                _hasChanged |= use.Change is null || (!isElement && !use.IsChangedInside);
                 use.Change ??= node;
+                use.IsChangedInside |= !isElement;
             }
         }
 
