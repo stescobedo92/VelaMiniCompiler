@@ -290,6 +290,20 @@ public sealed class ParallelLoopTests
         });
     }
 
+    [Theory]
+    [InlineData("for_each(0..5000000, fn(i: Int) -> Void { if i == 20 { concurrent.cancel(stop); } }, stop)")]
+    [InlineData("map(0..5000000, fn(i: Int) -> Int { if i == 20 { concurrent.cancel(stop); } return i; }, stop)")]
+    [InlineData("sum(0..5000000, fn(i: Int) -> Int { if i == 20 { concurrent.cancel(stop); } return 0; }, stop)")]
+    [InlineData("reduce(0..5000000, 0, fn(i: Int) -> Int { if i == 20 { concurrent.cancel(stop); } return 0; }, fn(a: Int, b: Int) -> Int { return a + b; }, stop)")]
+    public void ACancelledLoopFails(string loop) => Assert.Equal("cancelled", GeneratedProgram.RunBothWays($$"""
+        include vela.core.parallel as parallel;
+        include vela.concurrent as concurrent;
+        fn main() -> Void {
+            let stop = concurrent.create();
+            try { let _result = parallel.{{loop}}; print("ended"); } catch VelaCancellationException error { print("cancelled"); }
+        }
+        """.Replace(loop.StartsWith("for_each", StringComparison.Ordinal) ? "let _result = " : "\0", string.Empty, StringComparison.Ordinal)).Trim());
+
     [Fact]
     public void TheChecksOfALoopDoNotMultiplyItsCode()
     {

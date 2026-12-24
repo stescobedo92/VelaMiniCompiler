@@ -358,7 +358,9 @@ class Counter(start: Int) implements Printable, Resettable {
 Every class declares its constructor list at class level (`class Empty()`) and
 every class field is initialized. Constructor parameters remain available to
 field initializers and methods. The compiler merges and verifies every listed
-interface contract. Struct construction remains field-based. Classes and structs
+interface contract. Struct construction remains field-based. Assigning a struct
+copies it: `points[0].x = 4` and `points[0].move(4)` change the element of the
+list, and a change that only a copy would receive reports `VEL3031`. Classes and structs
 convert implicitly to the interfaces they implement, and interface methods can
 be called on interface-typed values.
 
@@ -525,6 +527,7 @@ them. Their aliases default to the final module name.
 | `vela.core.gui` | Cross-platform Avalonia UI: forms, layout panels, tabs, trees, dialogs, clipboard, timers, callbacks, and UI-thread dispatch |
 | `vela.concurrent` | cancellation, `sleep_async`, mutex/RwLock operations, and task-group create/spawn/join |
 | `vela.core.http` | hosted HTTP/REST, Swagger/OpenAPI, simple and detailed TLS client requests, redirect limits, and streamed bodies |
+| `vela.core.parallel` | loops, sums and sorts on several cores, without shared changes |
 | `vela.core.di` | Microsoft DI-style service collection/provider, automatic primary-constructor injection, lifetimes, scopes, keyed and multi-resolution |
 
 ```vela

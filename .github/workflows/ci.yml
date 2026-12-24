@@ -231,6 +231,7 @@ jobs:
             'examples/lambda-capture.vela',
             'examples/line-breaks.vela',
             'examples/shared-state.vela',
+            'examples/parallel-report.vela',
             'examples/db-sqlite.vela',
             'examples/runtime-failures.vela',
             'examples/sales-report.vela',

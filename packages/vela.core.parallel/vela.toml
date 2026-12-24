@@ -1,0 +1,11 @@
+[package]
+name = "vela.core.parallel"
+version = "0.9.1"
+kind = "source-library"
+summary = "Loops, sums and sorts on all the cores of the processor."
+authors = "Vela"
+license = "Apache-2.0"
+tags = "core, parallel, performance, concurrency"
+documentation_url = "https://stescobedo92.github.io/VelaMiniCompiler/guides/parallel.html"
+repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
+readme = "README.md"

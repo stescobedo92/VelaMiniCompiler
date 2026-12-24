@@ -22,7 +22,8 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `P019` | Más de 500 [niveles anidados](./grammar#rules). Usa una lista o un bucle. |
 | `VEL3000` | Un nombre se declara dos veces, o un miembro usa un nombre que ya tienen todos los tipos, como `ToString` |
 | `VEL3006` | El compilador no puede deducir un tipo: escribe el tipo de la variable para `nil` y `[]`, o los argumentos de tipo de la llamada |
-| `VEL3031` | Asignación compuesta usada como valor o mediante una copia de estructura |
+| `VEL3004` | Cambio de una constante, de un enlace `let` o de un campo que no es `var`, también dentro de una estructura guardada en ese campo |
+| `VEL3031` | Asignación compuesta usada como valor, o un cambio que solo recibiría la copia de una estructura |
 | `VEL3032` | Rango fuera del encabezado `for`, límite no entero o paso cero |
 | `VEL3033` | Interpolación de `Void` |
 | `VEL3034` | Constante cíclica o expresión no constante en compilación |
@@ -33,6 +34,7 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `VEL3051` | Tipo, nombre o campo que un [esquema GraphQL](../guides/graphql#types) no puede representar |
 | `VEL3052` | Tipo, nombre, número o código de error que [gRPC](../guides/grpc#types) no puede representar |
 | `VEL3053` | Una sentencia calcula un valor que nadie usa, o una `async fn` llama a otra sin `await` |
+| `VEL3054` | Un [bucle paralelo](../guides/parallel#rules) cambia algo que comparten sus iteraciones |
 | `VELW004` | Expresión constante `Int` que siempre desborda o divide por cero |
 | `VELW005` | Variable local o constante sin usar. Para conservarla, antepón `_`. |
 | `VELW006` | Variable `var` que nunca se reasigna. Usa `let`. |

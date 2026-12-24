@@ -48,7 +48,7 @@ Write the specific handler before the general one. The compiler rejects the oppo
 | `VelaFormatException` | Text that cannot be read or written as JSON, hexadecimal, Base64 or UTF-8, a key that is not valid, a time zone or a day that does not exist, and an argument outside its range |
 | `VelaAssertionException` | A failed `assert` |
 | `VelaProcessException` | `vela.core.system` |
-| `VelaConcurrencyException` | `vela.concurrent` and channels: a lock released twice, or a value sent to a closed channel. Also a list that changes while one of its methods reads it |
+| `VelaConcurrencyException` | `vela.concurrent` and channels: a lock released twice, or a value sent to a closed channel. Also a list that changes while one of its methods reads it, and a [parallel loop](./parallel#same-object) that changes one object twice |
 | `VelaCancellationException` | Any operation that stops because the program cancelled it |
 | `VelaDependencyInjectionException` | `vela.core.di`: a service that is not registered, a cycle, or a closed provider |
 | `VelaIndexOutOfRangeException`, `VelaKeyNotFoundException`, `VelaNullReferenceException` | An index, a key or an optional value that is not there |

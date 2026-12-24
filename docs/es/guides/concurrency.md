@@ -7,6 +7,8 @@ description: "Comunica tareas mediante canales tipados y controla su ciclo de vi
 
 Vela combina canales `Channel<T>`, grupos que controlan la duración de las tareas y una señal `Cancellation` explícita para cada punto de espera.
 
+Para repartir un cálculo entre los núcleos del procesador, usa un [bucle paralelo](./parallel). En él, el compilador encuentra los cambios que comparten dos iteraciones.
+
 ```vela
 include vela.core;
 include vela.concurrent as concurrent;
@@ -73,6 +75,6 @@ Este programa usa las cuatro. Los trabajadores suman sus propios pedidos y toman
 
 Salida: `1000 orders, total 1001000`.
 
-Sin el mutex, dos trabajadores podrían leer el mismo total y se perdería un resultado. El compilador no detecta este error. Los [contratos del lenguaje](/es/language/specification#memory) enumeran todas las operaciones que ordenan dos tareas.
+Sin el mutex, dos trabajadores podrían leer el mismo total y se perdería un resultado. El compilador no detecta este error en una tarea. Sí lo hace en un [bucle paralelo](./parallel#rules), así que elige uno cuando todas las tareas hacen el mismo cálculo. Los [contratos del lenguaje](/es/language/specification#memory) enumeran todas las operaciones que ordenan dos tareas.
 
 Consulta el [ejemplo de productores y consumidores](/es/examples/concurrent-pipeline).

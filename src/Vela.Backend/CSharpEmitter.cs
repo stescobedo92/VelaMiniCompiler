@@ -39,7 +39,7 @@ internal sealed partial class CSharpEmitter
         "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http", "vela.core.di",
         "vela.core.graphql", "vela.core.grpc", "vela.core.app", "vela.core.sqlite", "vela.core.postgres",
         "vela.core.secret", "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.ownership", "vela.core.simd",
-        "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", ParallelModule, "vela.concurrent"
+        "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", "vela.core.parallel", "vela.concurrent"
     };
     private static readonly Dictionary<string, int> RuntimeExceptionRanks = new(StringComparer.Ordinal)
     {
