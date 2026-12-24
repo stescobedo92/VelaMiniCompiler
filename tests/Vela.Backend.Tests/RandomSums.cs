@@ -75,7 +75,8 @@ internal sealed class RandomSums(int seed)
     {
         var name = "x" + (_identifier++).ToString(CultureInfo.InvariantCulture);
         var number = $"{name}";
-        switch (_random.Next(5))
+        var end = "}\n";
+        switch (_random.Next(7))
         {
             case 0:
                 _text.Append(CultureInfo.InvariantCulture, $"{margin}for {name} in a {{\n");
@@ -89,6 +90,14 @@ internal sealed class RandomSums(int seed)
                 break;
             case 3:
                 _text.Append(CultureInfo.InvariantCulture, $"{margin}for {name} in 0..n {{\n{margin}    if {name} == 3 {{ {Pick(["break", "continue"])}; }}\n");
+                break;
+            case 4 when type == "Int":
+                // The loop often has no iterations, and then the variable keeps a value that its body never sees.
+                _text.Append(CultureInfo.InvariantCulture, $"{margin}if s > -20 {{ for {name} in s..{Pick(["5", "9", "n"])} {{\n");
+                end = "} }\n";
+                break;
+            case 5:
+                _text.Append(CultureInfo.InvariantCulture, $"{margin}for {name}l in Long(n) - 2L..Long(n) {{\n{margin}    let {name} = Int({name}l);\n");
                 break;
             default:
                 _text.Append(CultureInfo.InvariantCulture, $"{margin}var {name} = 0;\n{margin}while {name} < n {{\n{margin}    {name} += 1;\n");
@@ -112,7 +121,7 @@ internal sealed class RandomSums(int seed)
             }
         }
 
-        _text.Append(margin).Append("}\n");
+        _text.Append(margin).Append(end);
     }
 
     private string Change(string type, string number) => type == "Int"

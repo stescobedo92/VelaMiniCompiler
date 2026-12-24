@@ -138,6 +138,57 @@ public sealed class LoopSumTests
         Assert.Contains("2147483647", output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void LoopsWithoutLimitsProveNothing()
+    {
+        const string source = Header + """
+            fn nested(from: Long, to: Long) -> Long {
+                var total = 0L;
+                for i in from..to { for j in from..to { total += 4611686018427387904L; } }
+                return total;
+            }
+            fn once(from: Long, to: Long) -> Long {
+                var total = 0L;
+                for i in from..to { total += 4611686018427387904L; }
+                return total;
+            }
+            fn main() -> Void {
+                attempt(fn() -> Void { print(nested(0L, 1L)); });
+                attempt(fn() -> Void { print(nested(0L, 2L)); });
+                attempt(fn() -> Void { print(once(0L, 2L)); });
+            }
+            """;
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(2, output.Split("overflow", StringSplitOptions.None).Length - 1);
+    }
+
+    [Fact]
+    public void ALoopWithoutIterationsLeavesTheVariableAsItWas()
+    {
+        const string source = Header + """
+            fn move(start: Int, end: Int) -> Int {
+                var pos = start;
+                if pos < 0 { return 0; }
+                for i in pos..100 { pos += 1; }
+                return pos + 1000;
+            }
+            fn back(start: Int) -> Int {
+                var limit = start;
+                if limit > 200 { return 0; }
+                for i in 100..limit { limit -= 1; }
+                return limit - 1000;
+            }
+            fn main() -> Void {
+                attempt(fn() -> Void { print(move(2147483647, 100)); });
+                attempt(fn() -> Void { print(move(-5, 100)); });
+                attempt(fn() -> Void { print(back(-2147483648)); });
+                attempt(fn() -> Void { print(back(107)); });
+            }
+            """;
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(2, output.Split("overflow", StringSplitOptions.None).Length - 1);
+    }
+
     [Theory]
     [InlineData("return x % 7L + add;", true)]
     [InlineData("if x > 5L { return 1L; } return -2147483648L;", true)]

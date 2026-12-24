@@ -740,7 +740,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        var outerSums = EnterLoop(loop.Syntax, loopScope, IterationsOver(collection.Type));
+        var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(collection.Type));
         _loopDepth++;
         try
         {
@@ -806,7 +806,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        var outerSums = EnterLoop(loop.Syntax, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
+        var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
         var diagnostics = _diagnostics.Items.Count;
         var loopStart = 0;
         string? vectorStart = null;
@@ -949,7 +949,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
-        var outerSums = EnterLoop(loop.Syntax, scope, iterations: null);
+        var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         _writer.WriteLine($"while ({condition.Code})");

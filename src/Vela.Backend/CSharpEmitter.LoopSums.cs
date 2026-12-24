@@ -11,8 +11,8 @@ namespace Vela.Backend;
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
-    // No product of iterations that is larger than this can prove anything.
-    private static readonly Int128 MaximumIterations = (Int128)1 << 64;
+    // More iterations than this prove nothing, not even with changes of one, and their product would not fit in 128 bits.
+    private static readonly Int128 MaximumIterations = (Int128)1 << 62;
 
     // The sums of the loops around the statement that is being written.
     private Dictionary<VariableSymbol, LoopSum>? _loopSums;
@@ -34,14 +34,13 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets or sets whether the statement was written with its check, because the variable can have any value.</summary>
         public bool IsChecked { get; set; }
 
+        /// <summary>Returns the same sum in a loop inside this one, or null when it runs too many times to prove anything.</summary>
+        public LoopSum? Inside(Int128 iterations) =>
+            iterations > 0 && iterations <= MaximumIterations / Iterations ? new LoopSum(Start, Iterations * iterations) : null;
+
         /// <summary>Returns the values that the variable can have when the statement runs.</summary>
         public ValueRange? Before(TokenKind operation, ValueRange change)
         {
-            if (Iterations <= 0)
-            {
-                return Start;
-            }
-
             var (least, most) = operation == TokenKind.Plus ? ((Int128)change.Min, (Int128)change.Max) : (-(Int128)change.Max, -(Int128)change.Min);
             var min = Start.Min + ((Iterations - 1) * Int128.Min(least, 0));
             var max = Start.Max + ((Iterations - 1) * Int128.Max(most, 0));
@@ -53,12 +52,17 @@ internal sealed partial class CSharpEmitter
     /// Starts a loop: discards what is known about the variables that it changes, and finds the sums that it makes. Returns
     /// the sums of the loops around it, which the caller restores when the loop ends.
     /// </summary>
+    /// <param name="before">
+    /// The scope of the loop itself. What the scope of its body knows, such as that the start comes before the end, is false after
+    /// a loop without iterations.
+    /// </param>
+    /// <param name="body">The scope of the body.</param>
     /// <param name="iterations">The most iterations that the loop can have, or null when nothing limits them.</param>
-    private Dictionary<VariableSymbol, LoopSum>? EnterLoop(StatementSyntax loop, Scope scope, Int128? iterations)
+    private Dictionary<VariableSymbol, LoopSum>? EnterLoop(StatementSyntax loop, Scope before, Scope body, Int128? iterations)
     {
         var outer = _loopSums;
-        _loopSums = iterations is { } count ? SumsOf(loop, scope, count) : null;
-        ForgetAssigned(loop, scope);
+        _loopSums = iterations is { } count ? SumsOf(loop, before, count) : null;
+        ForgetAssigned(loop, body);
         return outer;
     }
 
@@ -110,10 +114,10 @@ internal sealed partial class CSharpEmitter
             }
 
             // Inside another loop, the variable starts where the outer one began and changes in every iteration of both.
-            var sum = _loopSums is not null && _loopSums.TryGetValue(variable, out var known) ? new LoopSum(known.Start, known.Iterations * iterations)
-                : scope.TryGetFact(variable, out var start) ? new LoopSum(start, iterations)
+            var sum = _loopSums is not null && _loopSums.TryGetValue(variable, out var known) ? known.Inside(iterations)
+                : scope.TryGetFact(variable, out var start) ? new LoopSum(start, 1).Inside(iterations)
                 : null;
-            if (sum is not null && sum.Iterations <= MaximumIterations)
+            if (sum is not null)
             {
                 (sums ??= new(ReferenceEqualityComparer.Instance))[variable] = sum;
             }
