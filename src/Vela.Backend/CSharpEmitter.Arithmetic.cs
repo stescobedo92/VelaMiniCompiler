@@ -684,6 +684,12 @@ internal sealed partial class CSharpEmitter
     /// <summary>Opens a group, or continues the current one if no assignment that waits can change what the value reads.</summary>
     private ArithmeticGroup JoinGroup(PureValue value, SyntaxNode source)
     {
+        if (_keptLoop is { } loop)
+        {
+            // The repetition of a group reads its elements again, and by then their variables can have other ones.
+            loop.IsAbandoned = true;
+        }
+
         if (_group is { } current && (value.Kept.Count > 0 || current.Tests.Count + value.Steps.Count >= MaximumGroupTests || value.Reads.Any(current.Stores.ContainsKey)))
         {
             // The names of the values that waited still exist, so the code of this value stays correct. A call cannot run

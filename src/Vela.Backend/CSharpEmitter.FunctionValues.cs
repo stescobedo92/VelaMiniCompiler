@@ -274,9 +274,15 @@ internal sealed partial class CSharpEmitter
         }
 
         var value = create();
+        List<string> types = [.. typeArguments.Select(CSharpType), value.Type];
+        if (keys is not null)
+        {
+            types.Add(keys);
+        }
+
         return operation with
         {
-            Code = $"{receiver.Code}.{name}<{string.Join(", ", (IEnumerable<string>)[.. typeArguments.Select(CSharpType), value.Type, .. keys is null ? [] : (string[])[keys]])}>({value.Code}, {SourceLocationCode(call)})"
+            Code = $"{receiver.Code}.{name}<{string.Join(", ", types)}>({value.Code}, {SourceLocationCode(call)})"
         };
     }
 
