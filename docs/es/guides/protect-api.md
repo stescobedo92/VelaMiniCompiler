@@ -69,7 +69,7 @@ La primera respuesta es 200 con la factura. La segunda es 403, porque esa factur
 
 Una petición sin un token válido recibe 401, y un usuario sin permiso recibe 403. El servidor no se inicia si una ruta tiene un rol o una política y no hay claves configuradas.
 
-Estos atributos pertenecen a los controladores. Las rutas añadidas con `http.route`, las comprobaciones de estado y Swagger necesitan un token válido cuando el servidor tiene claves. Para una comprobación de estado sin token, usa otro servidor en otro puerto.
+Estos atributos pertenecen a los controladores. Las rutas añadidas con `http.route` y Swagger necesitan un token válido cuando el servidor tiene claves. `/health/live` y `/health/ready` responden sin token, porque un balanceador de carga no tiene ninguno. Solo devuelven un estado.
 
 ## Escribir una política {#policies}
 
@@ -125,6 +125,39 @@ Si las claves no se pueden leer o una línea no es válida, el servidor usa las 
 - Solo el usuario del servidor debería poder leer el archivo. No lo añadas al repositorio.
 - Sustituye el archivo en un solo paso, como hace el ejemplo. Un servidor que lea medio archivo podría tomar un secreto incompleto.
 - La función también puede consultar un gestor de secretos. Las peticiones la esperan, así que debe responder rápido.
+
+## Limitar las peticiones de cada cliente {#limits}
+
+```vela
+http.rate_limit(server, 300, 60);
+http.rate_limit(server, 5, 60, "/api/login");
+```
+
+La primera línea permite 300 peticiones por minuto a cada cliente en todo el servidor. La segunda permite 5 en `/api/login` y en las rutas que están debajo, lo que frena a quien prueba contraseñas. Una petición cuenta en todos los límites que incluyen su ruta.
+
+Un cliente es una dirección IPv4 o una red IPv6 de 64 bits, que es lo que recibe una casa o una empresa. El que supera el límite recibe 429, `{"error":"too_many_requests"}` y la cabecera `Retry-After` con los segundos que debe esperar como máximo. Las cuentas están en la memoria del proceso: con dos servidores, cada uno aplica su propio límite.
+
+## Funcionar detrás de un proxy {#proxy}
+
+Detrás de nginx o de un balanceador, todas las peticiones llegan desde la dirección del proxy, y todos los clientes comparten un solo límite. Indica cuál es el proxy:
+
+```vela
+http.trust_proxy(server, "10.0.0.1");
+```
+
+El servidor lee entonces la dirección y el protocolo del cliente de `X-Forwarded-For` y `X-Forwarded-Proto`, solo si la petición llega desde esa dirección. Los ignora en las demás, porque cualquiera puede escribirlos. Usa una red, como `172.18.0.0/16`, cuando la dirección del proxy cambia, y comprueba que ningún cliente está en ella. Si hay varios proxies en cadena, llama a la función una vez por cada uno. El proxy debe añadir la dirección a la cabecera, como hace `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` en nginx.
+
+## Proteger a los navegadores {#browser-headers}
+
+Todas las respuestas llevan `X-Content-Type-Options: nosniff`. `http.use_security_headers(server)` añade las siguientes:
+
+| Cabecera | Efecto |
+| --- | --- |
+| `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` | Una respuesta no puede cargar scripts ni aparecer dentro de otra página |
+| `Referrer-Policy: no-referrer` | El navegador no envía la dirección de la página a otros sitios |
+| `Strict-Transport-Security: max-age=31536000` | Solo con HTTPS: el navegador no vuelve a usar HTTP con ese dominio durante un año |
+
+Una ruta que devuelve una página elige su política con `http.with_header(response, "Content-Security-Policy", "default-src 'self'")`. Swagger ya tiene la suya. Llama a la función cuando todo el dominio funcione con HTTPS, porque un navegador no olvida la última cabecera hasta que termina el año.
 
 ## Detener el trabajo que nadie espera {#cancellation}
 

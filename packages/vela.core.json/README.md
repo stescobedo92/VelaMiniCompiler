@@ -33,6 +33,6 @@ The compiler contains this module, so a program can use it **without installing 
 | `json.try_get_int(Text, Text) -> Option<Int>` |
 | `json.try_get_bool(Text, Text) -> Option<Bool>` |
 
-The guide explains the arguments of these functions: `json.serialize`, `json.deserialize`.
+The guide explains the arguments of these functions: `json.serialize`, `json.deserialize`, `json.read`, `json.read_partial`.
 
 Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/examples/data-formats.html).

@@ -25,7 +25,10 @@ The compiler contains this module, so a program can use it **without installing 
 | `http.claim(HttpRequest, Text) -> Text` |
 | `http.has_role(HttpRequest, Text) -> Bool` |
 | `http.allow_origin(HttpServer, Text) -> Void` |
+| `http.rate_limit(HttpServer, Int, Int, Text) -> Void` |
 | `http.rate_limit(HttpServer, Int, Int) -> Void` |
+| `http.trust_proxy(HttpServer, Text) -> Void` |
+| `http.use_security_headers(HttpServer) -> Void` |
 | `http.use_tls(HttpServer, Text, Text) -> Void` |
 | `http.use_logging(HttpServer) -> Void` |
 | `http.health(HttpServer, fn() -> Bool) -> Void` |

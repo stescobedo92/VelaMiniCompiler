@@ -69,7 +69,7 @@ The first answer is 200 with the invoice. The second is 403, because that invoic
 
 A request without a valid token gets 401, and a user who is not allowed gets 403. The server does not start when a route has a role or a policy and no keys are configured.
 
-These attributes belong to controllers. Routes added with `http.route`, health checks and Swagger need a valid token when the server has keys. Use another server on another port for a health check without a token.
+These attributes belong to controllers. Routes added with `http.route` and Swagger need a valid token when the server has keys. `/health/live` and `/health/ready` answer without a token, because a load balancer has none. They only return a status.
 
 ## Write a policy {#policies}
 
@@ -125,6 +125,39 @@ If the keys cannot be read or a line is not valid, the server uses the previous 
 - Only the user of the server should be able to read the file. Do not add it to the repository.
 - Replace the file in one step, as the example does. A server that reads half of a file could take an incomplete secret.
 - The function can also read a secret manager. Requests wait for it, so it must answer quickly.
+
+## Limit the requests of each client {#limits}
+
+```vela
+http.rate_limit(server, 300, 60);
+http.rate_limit(server, 5, 60, "/api/login");
+```
+
+The first line lets each client send 300 requests a minute to the complete server. The second one allows 5 to `/api/login` and the paths below it, which slows down somebody who guesses passwords. A request counts in every limit that includes its path.
+
+A client is an IPv4 address or an IPv6 network of 64 bits, which is what a home or a company receives. A client over the limit gets 429, `{"error":"too_many_requests"}` and the header `Retry-After` with the longest time to wait in seconds. The counts are in the memory of the process: with two servers, each one applies its own limit.
+
+## Run behind a proxy {#proxy}
+
+Behind nginx or a load balancer, every request arrives from the address of the proxy, and all the clients share one limit. Say which one is the proxy:
+
+```vela
+http.trust_proxy(server, "10.0.0.1");
+```
+
+The server then reads the address and the protocol of the client from `X-Forwarded-For` and `X-Forwarded-Proto`, only when the request arrives from that address. It ignores them in the others, because everybody can write them. Use a network, such as `172.18.0.0/16`, when the address of the proxy changes, and check that no client is in it. For several proxies in a chain, call the function once for each one. The proxy must add the address to the header, as `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` does in nginx.
+
+## Protect browsers {#browser-headers}
+
+Every answer has `X-Content-Type-Options: nosniff`. `http.use_security_headers(server)` adds these:
+
+| Header | Effect |
+| --- | --- |
+| `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` | An answer cannot load scripts or appear inside another page |
+| `Referrer-Policy: no-referrer` | The browser does not send the address of the page to other sites |
+| `Strict-Transport-Security: max-age=31536000` | Only with HTTPS: the browser does not use HTTP with that domain again for one year |
+
+A route that returns a page chooses its policy with `http.with_header(response, "Content-Security-Policy", "default-src 'self'")`. Swagger already has its own. Call the function when the complete domain works with HTTPS, because a browser does not forget the last header until the year ends.
 
 ## Stop work that nobody waits for {#cancellation}
 

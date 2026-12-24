@@ -43,6 +43,7 @@ fn main() -> Int {
 | `set_max_body` | Limitar el cuerpo y devolver 413 si se excede |
 | `middleware`, `middleware_async` | Añadir una función que ve cada petición antes que su ruta y puede responderla |
 | `use_logging` | Escribir una línea JSON por cada petición y cada fallo |
+| `rate_limit`, `trust_proxy`, `use_security_headers` | [Limitar a cada cliente, funcionar detrás de un proxy y proteger a los navegadores](./protect-api#limits) |
 | `route`, `response`, `created`, `with_header` | Elegir el estado y las cabeceras de la respuesta |
 | `use_swagger`, `describe` | Servir Swagger en `/swagger` y OpenAPI 3.0.3 en `/swagger/v1/swagger.json` |
 

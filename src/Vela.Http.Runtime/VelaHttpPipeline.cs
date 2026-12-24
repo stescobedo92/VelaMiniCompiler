@@ -1,6 +1,9 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +14,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,16 +22,23 @@ using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Vela.Runtime;
+using IPNetwork = System.Net.IPNetwork;
 
 namespace Vela.Http;
 
 public sealed partial class HttpServer
 {
     private sealed record BearerSettings(string Issuer, string Audience, JwtKeys Keys);
+
+    /// <summary>How many requests one client can send to a path, or to the complete server when the path is null.</summary>
+    private sealed record RequestLimit(string? Path, int Count, int Seconds);
+
     private BearerSettings? _bearer;
     private string? _origin;
     private (string Certificate, string Password)? _tls;
-    private (int Limit, int Seconds)? _window;
+    private readonly List<RequestLimit> _limits = [];
+    private readonly List<IPNetwork> _proxies = [];
+    private bool _protectBrowsers;
     private readonly List<Func<VelaHttpRequest, ValueTask<Option<VelaHttpDetailedResponse>>>> _filters = [];
     private readonly Dictionary<string, Func<string, string>> _sockets = new(StringComparer.OrdinalIgnoreCase);
     private Func<bool>? _ready;
@@ -200,8 +211,14 @@ public sealed partial class HttpServer
         _origin = origin;
     }
 
-    /// <summary>Limit requests per remote IP in each fixed time window.</summary>
-    public void LimitRequests(int count, int seconds)
+    /// <summary>
+    /// Limits the requests of each client in a fixed window of time. A client is an IPv4 address or an IPv6 network of 64 bits.
+    /// A request counts in every limit that includes its path.
+    /// </summary>
+    /// <param name="count">The requests that each client can send.</param>
+    /// <param name="seconds">The length of the window.</param>
+    /// <param name="path">Limits only this path and the ones below it. A later call with the same path replaces the limit.</param>
+    public void LimitRequests(int count, int seconds, string? path = null)
     {
         BeforeStart();
         if (count <= 0 || seconds <= 0)
@@ -209,7 +226,47 @@ public sealed partial class HttpServer
             throw Mistake("A limit needs a positive number of requests and of seconds.");
         }
 
-        _window = (count, seconds);
+        if (path is not null && (path is not ['/', _, ..] || path.EndsWith('/') || path.IndexOfAny(['{', '}', '?', '#', '%']) != -1))
+        {
+            throw Mistake("The path of a limit starts with '/', does not end with it and has no variables, such as /api/login.");
+        }
+
+        _limits.RemoveAll(limit => string.Equals(limit.Path, path, StringComparison.OrdinalIgnoreCase));
+        _limits.Add(new(path, count, seconds));
+    }
+
+    /// <summary>
+    /// Reads the address and the protocol of the client from the <c>X-Forwarded</c> headers when a request arrives from this
+    /// proxy. Any other sender could write them, so without this call the server ignores them. Each call accepts one more proxy
+    /// in the way of a request.
+    /// </summary>
+    /// <param name="address">The address of the proxy, or its network such as <c>10.0.0.0/8</c>.</param>
+    public void TrustProxy(string address)
+    {
+        BeforeStart();
+        if (IPAddress.TryParse(address, out var single))
+        {
+            _proxies.Add(new(single, single.AddressFamily == AddressFamily.InterNetwork ? 32 : 128));
+            return;
+        }
+
+        // A prefix of zero bits is everybody, and then any client could choose its address.
+        if (!IPNetwork.TryParse(address, out var network) || network.PrefixLength == 0)
+        {
+            throw Mistake("A trusted proxy is an IP address or a network, such as 10.0.0.1 or 10.0.0.0/8.");
+        }
+
+        _proxies.Add(network);
+    }
+
+    /// <summary>
+    /// Adds the headers that protect a browser to each answer that does not choose them: nothing can load or show the answer as
+    /// a page, it sends no address to other sites, and a server with HTTPS is only used with HTTPS during one year.
+    /// </summary>
+    public void UseSecurityHeaders()
+    {
+        BeforeStart();
+        _protectBrowsers = true;
     }
 
     /// <summary>Serve the listener exclusively over TLS with a PKCS#12 certificate.</summary>
@@ -281,17 +338,14 @@ public sealed partial class HttpServer
                     .WithHeaders("Authorization", "Content-Type")));
         }
 
-        if (_window is { } window)
+        if (_limits.Count > 0)
         {
+            // The limits of a path go first, so a request that they refuse does not count for the complete server.
+            PartitionedRateLimiter<HttpContext>[] limiters = [.. _limits.OrderBy(static limit => limit.Path is null).Select(CreateLimiter)];
             builder.Services.AddRateLimiter(options =>
             {
-                options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-                options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, IPAddress>(context =>
-                    RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress ?? IPAddress.None,
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = window.Limit, Window = TimeSpan.FromSeconds(window.Seconds), QueueLimit = 0
-                        }));
+                options.GlobalLimiter = limiters is [var only] ? only : PartitionedRateLimiter.CreateChained(limiters);
+                options.OnRejected = (rejected, _) => new ValueTask(RefuseAsync(rejected));
             });
         }
 
@@ -318,6 +372,35 @@ public sealed partial class HttpServer
         }
     }
 
+    private static PartitionedRateLimiter<HttpContext> CreateLimiter(RequestLimit limit)
+    {
+        var settings = new FixedWindowRateLimiterOptions { PermitLimit = limit.Count, Window = TimeSpan.FromSeconds(limit.Seconds), QueueLimit = 0 };
+        return PartitionedRateLimiter.Create<HttpContext, ulong>(context =>
+            limit.Path is null || context.Request.Path.StartsWithSegments(limit.Path)
+                ? RateLimitPartition.GetFixedWindowLimiter(ClientOf(context), _ => settings)
+                : RateLimitPartition.GetNoLimiter(0UL));
+    }
+
+    /// <summary>Gets what counts as one client: an IPv4 address, or the network of 64 bits that a subscriber of IPv6 controls.</summary>
+    private static ulong ClientOf(HttpContext context)
+    {
+        if (context.Connection.RemoteIpAddress is not { } address)
+        {
+            return 0;
+        }
+
+        address = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        Span<byte> bytes = stackalloc byte[16];
+        address.TryWriteBytes(bytes, out _);
+        return address.AddressFamily == AddressFamily.InterNetwork ? BinaryPrimitives.ReadUInt32BigEndian(bytes) : BinaryPrimitives.ReadUInt64BigEndian(bytes);
+    }
+
+    private Task RefuseAsync(OnRejectedContext rejected)
+    {
+        var wait = rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var time) ? (long)Math.Ceiling(time.TotalSeconds) : 1;
+        return RejectAsync(rejected.HttpContext, StatusCodes.Status429TooManyRequests, "{\"error\":\"too_many_requests\"}", Math.Max(wait, 1));
+    }
+
     private static readonly Action<ILogger, string, string, int, long, Exception?> LogResponse =
         LoggerMessage.Define<string, string, int, long>(LogLevel.Information, new EventId(1, "Request"), "{Method} {Route} returned {StatusCode} in {Milliseconds} ms");
 
@@ -329,10 +412,27 @@ public sealed partial class HttpServer
 
     private void ConfigurePipeline(WebApplication app)
     {
+        if (_proxies.Count > 0)
+        {
+            var forwarded = new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+                ForwardLimit = _proxies.Count
+            };
+            forwarded.KnownProxies.Clear();
+            forwarded.KnownIPNetworks.Clear();
+            foreach (var network in _proxies)
+            {
+                forwarded.KnownIPNetworks.Add(network);
+            }
+
+            app.UseForwardedHeaders(forwarded);
+        }
+
         app.Use(async (context, next) =>
         {
             var start = _logging ? Stopwatch.GetTimestamp() : 0;
-            ForbidGuessing(context.Response);
+            Protect(context);
             try
             {
                 await next(context);
@@ -374,7 +474,7 @@ public sealed partial class HttpServer
             app.UseCors();
         }
 
-        if (_window.HasValue)
+        if (_limits.Count > 0)
         {
             app.UseRateLimiter();
         }
@@ -387,8 +487,9 @@ public sealed partial class HttpServer
 
         if (_ready is { } ready)
         {
-            app.MapGet("/health/live", (HttpContext context) => Results.NoContent().ExecuteAsync(context));
-            app.MapGet("/health/ready", (HttpContext context) => Results.StatusCode(ready() ? 204 : 503).ExecuteAsync(context));
+            // A load balancer has no token, and the answers have no data.
+            app.MapGet("/health/live", (HttpContext context) => Results.NoContent().ExecuteAsync(context)).AllowAnonymous();
+            app.MapGet("/health/ready", (HttpContext context) => Results.StatusCode(ready() ? 204 : 503).ExecuteAsync(context)).AllowAnonymous();
         }
 
         if (_sockets.Count > 0)
@@ -407,10 +508,27 @@ public sealed partial class HttpServer
         }
     }
 
-    /// <summary>Tells a browser to use the type of the response. If it guesses, a text of a user can become a page with scripts.</summary>
-    private static void ForbidGuessing(HttpResponse response) => response.Headers.XContentTypeOptions = "nosniff";
+    /// <summary>Writes the headers that protect a browser. The route runs later, so it can replace them.</summary>
+    private void Protect(HttpContext context)
+    {
+        var headers = context.Response.Headers;
 
-    private static async Task RejectAsync(HttpContext context, int status, string body)
+        // Without it a browser can guess the type of the answer, and a text of a user can become a page with scripts.
+        headers.XContentTypeOptions = "nosniff";
+        if (!_protectBrowsers)
+        {
+            return;
+        }
+
+        headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
+        headers["Referrer-Policy"] = "no-referrer";
+        if (context.Request.IsHttps)
+        {
+            headers.StrictTransportSecurity = "max-age=31536000";
+        }
+    }
+
+    private async Task RejectAsync(HttpContext context, int status, string body, long retryAfter = 0)
     {
         if (context.Response.HasStarted)
         {
@@ -419,7 +537,12 @@ public sealed partial class HttpServer
         }
 
         context.Response.Clear();
-        ForbidGuessing(context.Response);
+        Protect(context);
+        if (retryAfter > 0)
+        {
+            context.Response.Headers.RetryAfter = retryAfter.ToString(CultureInfo.InvariantCulture);
+        }
+
         await Write(context.Response, status, body);
     }
 

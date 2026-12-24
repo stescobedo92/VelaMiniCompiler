@@ -46,6 +46,7 @@ fn main() -> Int {
 | `set_max_body` | Body size limit (oversized bodies answer 413) |
 | `middleware` / `middleware_async` | A function that sees each request before its route, and can answer it |
 | `use_logging` | One line of JSON for each request and each failure |
+| `rate_limit` / `trust_proxy` / `use_security_headers` | [Limit each client, run behind a proxy and protect browsers](./protect-api#limits) |
 | `route` / `response` / `created` / `with_header` | Handlers that choose the status and the headers of the answer |
 | `use_swagger` / `describe` | Offline Swagger UI at `/swagger` and OpenAPI 3.0.3 JSON at `/swagger/v1/swagger.json` |
 
