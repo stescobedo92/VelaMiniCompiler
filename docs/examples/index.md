@@ -1,6 +1,6 @@
 ---
 title: Vela examples
-description: Find complete programs by task and run them with Vela 0.8.0. Compare output, expected diagnostics and platform requirements.
+description: Find complete programs by task and run them with Vela 0.9.0. Compare output, expected diagnostics and platform requirements.
 ---
 
 <script setup>

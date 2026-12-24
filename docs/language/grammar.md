@@ -8,7 +8,7 @@ description: "The complete grammar of Vela: tokens, contextual words, production
 This page is the reference for the syntax of Vela. [Language contracts](./specification) defines what each construct means, and the [tour](./tour) explains the language by example.
 
 ::: info Since Vela 0.8.0
-This page describes Vela 0.8.0. Version 0.7.0 does not accept a line break in the middle of an expression, or a tuple or function type in the type arguments of a call.
+This page describes Vela 0.9.0. Version 0.7.0 does not accept a line break in the middle of an expression, or a tuple or function type in the type arguments of a call.
 :::
 
 ## Tokens {#tokens}

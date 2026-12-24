@@ -1,6 +1,6 @@
 ---
 title: Ejemplos de Vela
-description: Encuentra programas completos por tarea y ejecútalos con Vela 0.8.0. Compara salidas, diagnósticos previstos y requisitos de cada plataforma.
+description: Encuentra programas completos por tarea y ejecútalos con Vela 0.9.0. Compara salidas, diagnósticos previstos y requisitos de cada plataforma.
 ---
 
 <script setup>

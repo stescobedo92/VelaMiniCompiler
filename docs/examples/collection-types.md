@@ -5,7 +5,7 @@ description: "Compare ordering, duplicate keys, eviction, prefix lookup and conn
 
 # Choosing collections by behavior
 
-Run these programs from the [0.8.0 source directory](./#setup). The first two checks below distinguish how data is stored from how it is retrieved.
+Run these programs from the [0.9.0 source directory](./#setup). The first two checks below distinguish how data is stored from how it is retrieved.
 
 ## Index, queue or stack {#basic}
 

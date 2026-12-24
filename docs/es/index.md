@@ -3,7 +3,7 @@ layout: home
 hero:
   name: Vela
   text: Lenguaje y compilador nativo
-  tagline: Crea una CLI, una API REST, una herramienta de escritorio o una aplicación web. Prueba los proyectos completos con Vela 0.8.0.
+  tagline: Crea una CLI, una API REST, una herramienta de escritorio o una aplicación web. Prueba los proyectos completos con Vela 0.9.0.
   actions:
     - theme: brand
       text: Explorar ejemplos
@@ -78,5 +78,5 @@ vela run .
 Los [tutoriales](/es/examples/) van desde un saludo hasta colecciones avanzadas, SQLite, rutas REST con Swagger, inyección de dependencias, procesos concurrentes, publicación de paquetes, ventanas, llamadas desde C y depuración.
 
 ::: info Estado del proyecto
-Consulta las [novedades de Vela 0.8.0](/es/release/changelog#v0-8-0) y prueba los [destinos de aplicaciones y firmware](/es/overview/platforms).
+Consulta las [novedades de Vela 0.9.0](/es/release/changelog#v0-9-0) y prueba los [destinos de aplicaciones y firmware](/es/overview/platforms).
 :::

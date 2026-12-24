@@ -5,7 +5,7 @@ description: "Prueba una cadena de middleware, comprueba la disponibilidad y con
 
 # Controladores y políticas de petición
 
-Usa el [código de 0.8.0](./#setup). El mismo archivo contiene **dos servidores**. `vela test` inicia una API temporal en un puerto libre. `vela run` inicia otro servidor en `8093` con un perfil protegido por JWT.
+Usa el [código de 0.9.0](./#setup). El mismo archivo contiene **dos servidores**. `vela test` inicia una API temporal en un puerto libre. `vela run` inicia otro servidor en `8093` con un perfil protegido por JWT.
 
 ## Seguir una petición por los filtros {#filters}
 
@@ -56,7 +56,7 @@ Sin token se espera `401`. Para una integración autenticada configura el mismo 
 dotnet test tests/Vela.Http.Runtime.Tests/Vela.Http.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~PipelineTests
 ~~~
 
-Las [cinco pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.8.0/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren el arranque sin política de autenticación, roles Bearer, preflight CORS y límites de peticiones, mensajes WebSocket fragmentados y un servidor HTTPS con certificado propio.
+Las [cinco pruebas de transporte](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.9.0/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cubren el arranque sin política de autenticación, roles Bearer, preflight CORS y límites de peticiones, mensajes WebSocket fragmentados y un servidor HTTPS con certificado propio.
 
 - `allow_origin` espera un origen exacto. El ejemplo permite `https://client.example`. El límite es de 10 peticiones por IP remota en una ventana de 60 segundos. Las solicitudes adicionales reciben `429`.
 - El servidor de pruebas asigna `/chat` a un manejador de texto que responde con `ack:` seguido del mensaje. El servidor administrativo registra solo el controlador protegido.
