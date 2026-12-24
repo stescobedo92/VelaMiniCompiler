@@ -90,11 +90,11 @@ Así un número puede terminar antes que los otros tres, como en una imagen de M
 
 ## Cuándo es más rápido {#speed}
 
-Tiempo en microsegundos del [programa de prueba](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/benchmarks/simd/simd.vela), en un núcleo de un Intel i9-12900K con Windows 11. Las listas tienen 10 000 números. Cada cifra es la menor de 21 ejecuciones.
+Tiempo en microsegundos del [programa de prueba](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/benchmarks/simd/simd.vela), en un núcleo de un Intel i9-12900K con Windows 11. Las listas tienen 10 000 números. Cada cifra es la menor de 21 ejecuciones.
 
 | Prueba | Bucle normal | `simd` | `simd` con `--cpu x86-64-v3` |
 | --- | ---: | ---: | ---: |
-| Mandelbrot de 1000 × 1000 | 46 214 | 14 988 | 11 864 |
+| Mandelbrot de 1000 × 1000 | 46 214 | 14 988 | 11 864 |
 | `sum` | 3,86 | 0,67 | 0,69 |
 | `dot` | 5,78 | 1,13 | 1,31 |
 | `largest` | 3,08 | 1,02 | 0,99 |
