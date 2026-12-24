@@ -91,11 +91,13 @@ public sealed class LoadTests
 
         async Task Rotate(TimeSpan time)
         {
-            // Every key signs, checks for a while and leaves, as in a rotation of a real server.
+            // Every key signs, checks for a while and leaves, as in a rotation of a real server. With this clock the server
+            // reads the keys each 0.3 seconds, so a key signs for 0.3 seconds and has to check for longer than a request takes.
+            const int Kept = 15;
             var number = 0;
             for (var watch = Stopwatch.StartNew(); watch.Elapsed < time; await Task.Delay(100))
             {
-                Volatile.Write(ref keys, string.Join('\n', keys.Split('\n').Prepend(Key($"k{++number}")).Take(4)));
+                Volatile.Write(ref keys, string.Join('\n', keys.Split('\n').Prepend(Key($"k{++number}")).Take(Kept)));
             }
         }
 

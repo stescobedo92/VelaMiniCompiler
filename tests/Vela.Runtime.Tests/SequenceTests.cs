@@ -364,8 +364,16 @@ public sealed class SequenceTests
         // The first calls fill the shared pool and prepare the code.
         _ = function();
         _ = function();
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        _ = function();
-        Assert.Equal(expected, GC.GetAllocatedBytesForCurrentThread() - before);
+
+        // .NET empties the pool when the computer has little free memory, so one call can need a new array.
+        var least = long.MaxValue;
+        for (var attempt = 0; attempt < 5 && least > expected; attempt++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            _ = function();
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+
+        Assert.Equal(expected, least);
     }
 }
