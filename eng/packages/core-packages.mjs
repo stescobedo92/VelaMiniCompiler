@@ -272,7 +272,7 @@ fn main() -> Void {
     names.sort();
     print(text.join(names, " and "));
 }`],
-  time: ["Exact moments, time zones and measurements of elapsed time.", "time, clock, time zone", "guides/date-and-time", `
+  time: ["Exact moments, time zones and measurements of elapsed time.", "time, clock, time-zone", "guides/date-and-time", `
 fn main() -> Void {
     let now = time.now();
     print(time.format(now, "yyyy-MM-dd HH:mm", "America/Mexico_City"));
@@ -401,6 +401,7 @@ for (const name of known.filter((item) => modules[item])) {
   const [summary, tags, page, example, fixed] = modules[name];
   const operations = fixed ? new Map(fixed.map(([key, value]) => [key, [value].flat()])) : all[name];
   if (operations.size === 0) problems.push(`No functions found for vela.core.${name}.`);
+  if (!/^[\w.+#-]+(, [\w.+#-]+)*$/.test(tags)) problems.push(`vela package pack refuses the tags of vela.core.${name}: ${tags}.`);
   const code = (text) => "`" + text.replaceAll("|", "\\|") + "`";
   const typed = [...operations].flatMap(([key, list]) => list.filter(Boolean).map((value) => `| ${code(name + "." + key + value)} |`));
   const other = [...operations].filter(([, list]) => list.includes(null)).map(([key]) => code(`${name}.${key}`));
