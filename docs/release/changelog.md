@@ -5,6 +5,25 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.11.0 {#v0-11-0}
+
+**Faster lists of records and texts.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-10), sorting 500,000 records takes 46% less time and reading a text of 200,000 lines takes 53% less.
+
+- A list, an array or a map contains the fields of a small record, and not a reference to an object. A small record has up to four fields and 32 bytes.
+- `text.split`, `text.lines`, `text.slice` and `text.trim` do not copy the text when your program only reads the part.
+- `counts[word] = counts.get_or(word, 0) + 1` and `counts[word] += 1` search the key once.
+
+**Four numbers at a time.** [`vela.core.simd`](../guides/simd) uses the vector instructions of the processor in images, statistics and simulations.
+
+```vela
+let total = simd.of(10.0, 20.0, 30.0, 40.0) * 1.16 + 5.0;
+let highest = simd.largest(temperatures);
+```
+
+A Mandelbrot image takes 3 times less with `Double4`, and 21 times less if 8 cores also divide it. The result is the same on every computer.
+
+**Check your programs that change the same list from several tasks.** This was already a mistake, but until 0.10 a record that you read from the list was always complete. Now it can have fields of two writes. Use a [`Mutex` or a `Channel`](../language/specification#memory). A record in a variable or in a field of a class is still complete.
+
 ## 0.10.0 {#v0-10-0}
 
 **Use all the cores.** [`vela.core.parallel`](../guides/parallel) divides loops, sums and sorts between the cores of the processor. In the [test program](../guides/parallel#speed), five tests are from 4 to 13 times faster on a processor with 24 threads.

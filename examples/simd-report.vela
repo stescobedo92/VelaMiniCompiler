@@ -1,0 +1,63 @@
+// Statistics, an image and a simulation that compute four numbers at a time.
+include vela.core.simd;
+include vela.core.text;
+
+record Summary { mean: Double; variance: Double; smallest: Double; largest: Double; }
+
+fn summary(values: Array<Double>) -> Summary {
+    let count = Double(values.length);
+    let mean = simd.sum(values) / count;
+    let squares = simd.dot(values, values) / count;
+    return Summary(
+        mean,
+        squares - mean * mean,
+        simd.smallest(values).value_or(0.0),
+        simd.largest(values).value_or(0.0)
+    );
+}
+
+// Changes the contrast and the brightness of an image, and keeps each pixel from 0 to 255.
+fn adjust(image: Array<Double>, contrast: Double, brightness: Double) -> Void {
+    let whole = image.length - image.length % 4;
+    for i in 0..whole step 4 {
+        let pixels = simd.read(image, i) * contrast + brightness;
+        simd.write(image, i, simd.floor(simd.min(simd.max(pixels, 0.0), 255.0)));
+    }
+    for i in whole..image.length {
+        // The last pixels do not fill a group of four.
+        let pixel = simd.repeat(image[i] * contrast + brightness);
+        image[i] = simd.get(simd.floor(simd.min(simd.max(pixel, 0.0), 255.0)), 0);
+    }
+}
+
+// Four balls that fall and bounce.
+record Balls { height: Double4; speed: Double4; }
+
+fn fall(balls: Balls, seconds: Double) -> Balls {
+    let speed = balls.speed - 9.81 * seconds;
+    let height = balls.height + speed * seconds;
+    let under = simd.less(height, 0.0);
+    return Balls(simd.select(under, -height, height), simd.select(under, speed * -0.8, speed));
+}
+
+fn main() -> Void {
+    let image = Array<Double>(1003);
+    for i in 0..image.length {
+        image[i] = Double(i * 37 % 256);
+    }
+
+    let before = summary(image);
+    print($"before: from {before.smallest} to {before.largest}, mean {text.format_double(before.mean, 2)}, variance {text.format_double(before.variance, 1)}");
+    adjust(image, 1.5, -40.0);
+    let after = summary(image);
+    print($"after:  from {after.smallest} to {after.largest}, mean {text.format_double(after.mean, 2)}, variance {text.format_double(after.variance, 1)}");
+
+    var balls = Balls(simd.of(1.0, 2.0, 5.0, 10.0), simd.repeat(0.0));
+    var bounces = 0;
+    for _step in 0..3000 {
+        let next = fall(balls, 0.001);
+        bounces += simd.count(simd.less(balls.speed, 0.0) & simd.less(0.0, next.speed));
+        balls = next;
+    }
+    print($"after 3 seconds the balls bounced {bounces} times and are at {simd.floor(balls.height * 100.0)} centimeters");
+}

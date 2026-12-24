@@ -1,0 +1,154 @@
+// The times of docs/guides/simd.md: each calculation with a normal loop and with vela.core.simd.
+//
+//   vela build benchmarks/simd/simd.vela --output out && out/simd
+//   vela build benchmarks/simd/simd.vela --output out --cpu x86-64-v3 && out/simd
+include vela.core.math;
+include vela.core.parallel;
+include vela.core.simd;
+include vela.core.text;
+include vela.core.time;
+
+fn row_one(y: Int, n: Int) -> Int {
+    let ci = 2.0 * Double(y) / Double(n) - 1.0;
+    var total = 0;
+    for x in 0..n {
+        let cr = 2.0 * Double(x) / Double(n) - 1.5;
+        var zr = 0.0;
+        var zi = 0.0;
+        var i = 0;
+        while i < 50 && zr * zr + zi * zi <= 4.0 {
+            let t = zr * zr - zi * zi + cr;
+            zi = 2.0 * zr * zi + ci;
+            zr = t;
+            i += 1;
+        }
+        if i == 50 {
+            total += 1;
+        }
+    }
+    return total;
+}
+
+fn row_four(y: Int, n: Int) -> Int {
+    let ci = simd.repeat(2.0 * Double(y) / Double(n) - 1.0);
+    let steps = simd.of(0.0, 1.0, 2.0, 3.0);
+    let limit = simd.repeat(4.0);
+    var total = 0;
+    for x in 0..n step 4 {
+        let cr = (steps + Double(x)) * 2.0 / Double(n) - 1.5;
+        var zr = simd.repeat(0.0);
+        var zi = zr;
+        var inside = simd.less(zr, limit);
+        for _i in 0..50 {
+            inside = simd.less_or_equal(zr * zr + zi * zi, limit);
+            if !simd.any(inside) {
+                break;
+            }
+            let t = zr * zr - zi * zi + cr;
+            zi = (zr + zr) * zi + ci;
+            zr = t;
+        }
+        total += simd.count(inside);
+    }
+    return total;
+}
+
+fn all_rows(n: Int, row: Fn<(Int, Int), Int>) -> Double {
+    var total = 0;
+    for y in 0..n {
+        total += row(y, n);
+    }
+    return Double(total);
+}
+
+fn sum_one(values: Array<Double>) -> Double {
+    var total = 0.0;
+    for value in values {
+        total += value;
+    }
+    return total;
+}
+
+fn dot_one(left: Array<Double>, right: Array<Double>) -> Double {
+    var total = 0.0;
+    for i in 0..left.length {
+        total += left[i] * right[i];
+    }
+    return total;
+}
+
+fn largest_one(values: Array<Double>) -> Double {
+    var largest = values[0];
+    for value in values {
+        if value > largest {
+            largest = value;
+        }
+    }
+    return largest;
+}
+
+fn pixels_one(image: Array<Double>, result: Array<Double>) -> Void {
+    for i in 0..image.length {
+        let pixel = image[i] * 1.2 - 20.0;
+        result[i] = if pixel < 0.0 { 0.0 } else { math.sqrt(pixel) };
+    }
+}
+
+fn pixels_four(image: Array<Double>, result: Array<Double>) -> Void {
+    for i in 0..image.length step 4 {
+        simd.write(result, i, simd.sqrt(simd.max(simd.read(image, i) * 1.2 - 20.0, 0.0)));
+    }
+}
+
+fn measure(name: Text, repeat: Int, work: Fn<(), Double>) -> Void {
+    var best = 1000000000L;
+    var result = 0.0;
+    for _round in 0..21 {
+        let start = time.monotonic_ticks();
+        for _again in 0..repeat {
+            result = work();
+        }
+        let used = time.elapsed_microseconds(start, time.monotonic_ticks());
+        if used < best {
+            best = used;
+        }
+    }
+    print($"{name} {text.format_double(Double(best) / Double(repeat), 2)} us, result {result}");
+}
+
+fn main() -> Void {
+    let n = 1000;
+    let values = Array<Double>(10000);
+    let result = Array<Double>(10000);
+    for i in 0..values.length {
+        values[i] = Double(i * 37 % 256);
+    }
+
+    measure("mandelbrot, normal loop   ", 1, fn() -> Double { return all_rows(n, row_one); });
+    measure("mandelbrot, simd          ", 1, fn() -> Double { return all_rows(n, row_four); });
+    measure(
+        "mandelbrot, simd and cores",
+        1,
+        fn() -> Double { return Double(parallel.sum(0..n, fn(y: Int) -> Int { return row_four(y, n); })); }
+    );
+    measure("sum, normal loop          ", 200, fn() -> Double { return sum_one(values); });
+    measure("sum, simd                 ", 200, fn() -> Double { return simd.sum(values); });
+    measure("dot, normal loop          ", 200, fn() -> Double { return dot_one(values, values); });
+    measure("dot, simd                 ", 200, fn() -> Double { return simd.dot(values, values); });
+    measure("largest, normal loop      ", 200, fn() -> Double { return largest_one(values); });
+    measure(
+        "largest, simd             ",
+        200,
+        fn() -> Double { return simd.largest(values).value; }
+    );
+    measure(
+        "pixels, normal loop       ",
+        200,
+        fn() -> Double { pixels_one(values, result); return result[77]; }
+    );
+    measure(
+        "pixels, simd              ",
+        200,
+        fn() -> Double { pixels_four(values, result); return result[77]; }
+    );
+}

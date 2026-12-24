@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.11.0 — 2026-12-24
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-11-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-11-0) · [Compute four numbers at a time](https://stescobedo92.github.io/VelaMiniCompiler/guides/simd.html) · [Performance compared with C++, Rust, Go and C#](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)
+
+### Upgrading
+
+- **Changed, data races:** a record that a task reads from a collection, a tuple, a struct or an optional value while another task writes it without a `Mutex` can have fields of both writes. Until 0.10 it was complete. The specification already forbids such programs. A record in a variable or in a field of a class is still complete.
+
+### Performance
+
+- A record with up to four fields, 32 bytes and two references is a value: a list contains its fields and not a reference to an object. The `sort` test takes 46% less time.
+- `text.slice`, `text.trim`, `text.split` and `text.lines` do not create a text when the program only reads the part, compares it, searches in it or converts it to a number. The `text` test takes 53% less time.
+- A sum in a `HashMap`, such as `counts[word] = counts.get_or(word, 0) + 1`, searches the key once. The `words` test takes 17% less time.
+
+### `vela.core.simd`
+
+- `Double4` has four numbers and the operators `+`, `-`, `*`, `/`, `==` and `!=`. `Mask4` has the four answers of a comparison.
+- `read`, `write`, `get`, `min`, `max`, `abs`, `sqrt`, `floor`, `less`, `less_or_equal`, `equal`, `select`, `any`, `all` and `count` work on them. `sum`, `dot`, `smallest` and `largest` also accept a whole `Array<Double>` or `List<Double>`.
+- A number that is infinite or undefined raises a failure when it leaves the four, and no operation hides it.
+- On an i9-12900K, a Mandelbrot image takes 15.0 ms instead of 46.2, and 2.2 ms with 8 cores. `benchmarks/simd` has the program.
+
 ## 0.10.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-10-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-10-0) · [Use several cores](https://stescobedo92.github.io/VelaMiniCompiler/guides/parallel.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)

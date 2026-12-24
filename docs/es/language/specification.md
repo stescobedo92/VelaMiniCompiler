@@ -134,8 +134,8 @@ Las instrucciones de una tarea conservan su orden, también cuando continúa en 
 Dos accesos al mismo lugar son una **carrera de datos** cuando al menos uno escribe y ninguna de estas operaciones los ordena. Un programa no debe tener carreras de datos. Sin ellas, su resultado es el de algún orden de sus instrucciones. Con una:
 
 - Un programa que espera a que cambie una variable puede esperar para siempre.
-- La lectura de un `Bool`, `Int`, `UInt`, `Float` o `Text`, o de un registro, clase, función o colección, devuelve un valor que alguna tarea escribió. Los campos del registro están completos.
-- La lectura de un `Long`, `Double`, `Decimal`, tupla, struct, valor opcional, `Result` o variante de enum puede mezclar dos escrituras.
+- La lectura de un `Bool`, `Int`, `UInt`, `Float` o `Text`, o de una clase, función o colección, devuelve un valor que alguna tarea escribió. También la de un registro desde una variable o desde un campo de una clase, y sus campos están completos.
+- La lectura de un `Long`, `Double`, `Decimal`, `Double4`, tupla, struct, valor opcional, `Result` o variante de enum puede mezclar dos escrituras. También la de un registro desde una colección, una tupla, una struct, un valor opcional, o una variable o un campo cuyo tipo es un parámetro de tipo.
 - Una colección que una tarea cambia mientras otra la usa puede perder elementos o producir una excepción. Lo mismo ocurre con un archivo, una conexión o un formulario.
 - Un valor mezclado puede causar una excepción más tarde. El programa conserva todas sus comprobaciones, como la de un índice, y nunca lee memoria de otros objetos.
 

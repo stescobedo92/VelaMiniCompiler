@@ -133,8 +133,8 @@ The statements of one task stay in order, also when it continues on another thre
 Two accesses to the same place are a **data race** when at least one of them writes and none of these operations orders them. A program must not have data races. Without them, its result is that of some order of its statements. With one:
 
 - A program that waits for a variable to change may wait forever.
-- A read of a `Bool`, `Int`, `UInt`, `Float` or `Text`, or of a record, class, function or collection, returns a value that some task wrote. The fields of the record are complete.
-- A read of a `Long`, `Double`, `Decimal`, tuple, struct, optional value, `Result` or enum variant may mix two writes.
+- A read of a `Bool`, `Int`, `UInt`, `Float` or `Text`, or of a class, function or collection, returns a value that some task wrote. So does a read of a record from a variable or from a field of a class, and its fields are complete.
+- A read of a `Long`, `Double`, `Decimal`, `Double4`, tuple, struct, optional value, `Result` or enum variant may mix two writes. So may a read of a record from a collection, a tuple, a struct, an optional value, or a variable or field whose type is a type parameter.
 - A collection that one task changes while another uses it may lose elements or raise an exception. The same applies to a file, a connection or a form.
 - A mixed value can cause an exception later. The program keeps all its checks, such as the one of an index, and never reads memory of other objects.
 

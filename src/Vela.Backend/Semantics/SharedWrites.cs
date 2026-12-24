@@ -1369,8 +1369,9 @@ internal sealed class SharedWrites(VelaIntermediate types, ISharedWritesProgram 
                 items = index == 0 ? reach : items;
                 all = all.Join(reach.All);
 
-                // A module only reads the collections and the objects of the program. A database or a file is for one thread.
+                // Only simd.write changes a collection. A database or a file is for one thread.
                 var isChanged = isParallel ? index == 0 && operation is ("sort" or "sort_by" or "sort_with")
+                    : module == "vela.core.simd" ? index == 0 && operation == "write"
                     : check.TypeOf(argument.Expression) is { } type && !IsCollection(type.Name) && check.Program.MethodsOf(type, string.Empty) is null;
                 if (isChanged)
                 {

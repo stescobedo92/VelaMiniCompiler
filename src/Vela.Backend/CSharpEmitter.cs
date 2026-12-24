@@ -966,6 +966,11 @@ internal sealed partial class CSharpEmitter
                 return known;
             }
 
+            if (variable.View is { } view)
+            {
+                return new ExpressionResult(variable.Type, variable.CSharpCode) { View = view };
+            }
+
             var read = new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant);
             return !_optimize || variable.Kind == BindingKind.Synthetic ? read : read with
             {
@@ -1197,7 +1202,7 @@ internal sealed partial class CSharpEmitter
 
         if (member.Member.Text == "is_empty" && HasCountProperty(receiver.Type))
         {
-            return new ExpressionResult(VelaType.Bool, $"({receiver.Code}.Count == 0)");
+            return new ExpressionResult(VelaType.Bool, $"({receiver.View ?? receiver.Code}.Count == 0)");
         }
 
         if (member.Member.Text == "is_ok" && receiver.Type is { Name: "Result", TypeArguments.Count: 2 })
@@ -1314,6 +1319,12 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(operand.Type, $"VelaNumeric.Negate({operand.Code}, {SourceLocationCode(unary)})");
         }
 
+        if ((unary.OperatorToken.Kind == TokenKind.Minus && operand.Type.IsSameAs(VelaType.Double4))
+            || (unary.OperatorToken.Kind == TokenKind.Bang && operand.Type.IsSameAs(VelaType.Mask4)))
+        {
+            return new ExpressionResult(operand.Type, $"({unary.OperatorToken.Text}{operand.Code})");
+        }
+
         if (unary.OperatorToken.Kind == TokenKind.Bang)
         {
             RequireBoolOperand(operand, unary.Operand, "!");
@@ -1401,6 +1412,11 @@ internal sealed partial class CSharpEmitter
         if (operation is TokenKind.EqualsEquals or TokenKind.BangEquals)
         {
             EnsureComparable(left.Type, right.Type, binary.Span);
+            if (ViewComparison(left, right) is { } viewComparison)
+            {
+                return new ExpressionResult(VelaType.Bool, operation == TokenKind.EqualsEquals ? viewComparison : "!" + viewComparison);
+            }
+
             var optionComparedWithNil = left.Type.IsOptional && right.Type.IsSameAs(VelaType.Nil) ? left
                 : right.Type.IsOptional && left.Type.IsSameAs(VelaType.Nil) ? right
                 : null;
@@ -1428,6 +1444,11 @@ internal sealed partial class CSharpEmitter
             }
 
             return new ExpressionResult(VelaType.Bool, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
+        }
+
+        if (EmitFourNumbers(binary, left, right) is { } four)
+        {
+            return four;
         }
 
         if (operation is TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual)
@@ -1519,6 +1540,11 @@ internal sealed partial class CSharpEmitter
         {
             // Bool &, | and ^ evaluate both operands, unlike the short-circuiting && and ||.
             return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+        }
+
+        if (left.Type.IsSameAs(VelaType.Mask4) && right.Type.IsSameAs(VelaType.Mask4) && operation != TokenKind.Caret)
+        {
+            return new ExpressionResult(VelaType.Mask4, $"({left.Code} {binary.OperatorToken.Text} {right.Code})");
         }
 
         if (!IsIntegralType(left.Type) || !IsIntegralType(right.Type))
@@ -1614,6 +1640,11 @@ internal sealed partial class CSharpEmitter
         EnsureAssignable(variable.Type, value.Type, assignment.Value.Span);
         scope.Forget(variable);
         var stored = Coerce(variable.Type, value, assignment.Value);
+        if (variable.View is { } view)
+        {
+            return new ExpressionResult(variable.Type, $"{view} = {stored.View ?? stored.Code}");
+        }
+
         return new ExpressionResult(variable.Type, null!)
         {
             Build = () => variable.Items is { } items
@@ -1687,6 +1718,11 @@ internal sealed partial class CSharpEmitter
     {
         var receiver = EmitExpression(index.Receiver, scope);
         var indexValue = EmitExpression(index.Index, scope);
+        if (EmitMapSum(index, valueSyntax, receiver, indexValue, scope) is { } sum)
+        {
+            return sum;
+        }
+
         var value = EmitExpression(valueSyntax, scope);
         switch (receiver.Type.Name)
         {
@@ -1736,7 +1772,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitParenthesized(ParenthesizedExpressionSyntax expression, Scope scope, VelaType? expected)
     {
         var inner = EmitExpression(expression.Expression, scope, expected);
-        if (inner.IntConstant is not null || (_optimize && inner.Build is not null))
+        if (inner.IntConstant is not null || inner.View is not null || (_optimize && inner.Build is not null))
         {
             return inner;
         }
@@ -2500,7 +2536,7 @@ internal sealed partial class CSharpEmitter
             ConstraintKind.Comparable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant"
                 || (_enums.TryGetValue(type.Name, out var comparableEnum) && !comparableEnum.IsAlgebraic)
                 || inner?.Kind is ConstraintKind.Comparable or ConstraintKind.Numeric,
-            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" or "Tuple"
+            ConstraintKind.Equatable => type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" or "Tuple" or "Double4" or "Mask4"
                 || _records.ContainsKey(type.Name)
                 || _enums.ContainsKey(type.Name)
                 || (_objects.TryGetValue(type.Name, out var equatableObject) && equatableObject.Syntax.Kind == ObjectDeclarationKind.Struct)
@@ -3190,6 +3226,8 @@ internal sealed partial class CSharpEmitter
         "ServiceProvider" => "VelaServiceProvider",
         "ServiceScope" => "VelaServiceScope",
         "TextBuilder" => "global::System.Text.StringBuilder",
+        "Double4" => "VelaDouble4",
+        "Mask4" => "VelaMask4",
         "Fn" => VelaCallbackEmitter.CSharpDelegateType(type, CSharpType),
         "Tuple" => $"({string.Join(", ", type.TypeArguments.Select(CSharpType))})",
         "Unit" => "void",
@@ -3307,6 +3345,12 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the value of an Int with 64 bits, when one test can replace the ones of its operations.</summary>
         public WholeValue? Whole { get; init; }
 
+        /// <summary>Gets the code that reads a part of a text, or the parts of a <c>split</c>, without creating a text.</summary>
+        public string? View { get; init; }
+
+        /// <summary>Gets the code that finds the parts of a <c>split</c> one after another, for a loop.</summary>
+        public string? EachPart { get; init; }
+
         /// <summary>Gets whether a real number is zero, positive, infinity or NaN.</summary>
         public bool IsNotNegative { get; init; }
 
@@ -3356,6 +3400,12 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>The C# variable that has the elements of an array.</summary>
         public string? Items { get; set; }
+
+        /// <summary>The C# variable that has a view of a text, or its parts. <see cref="CSharpCode"/> then creates the text.</summary>
+        public string? View { get; set; }
+
+        /// <summary>The C# variable that keeps a record in an object, because several tasks can use it.</summary>
+        public string? Shared { get; set; }
 
         /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
         public ExpressionResult? Value { get; init; }

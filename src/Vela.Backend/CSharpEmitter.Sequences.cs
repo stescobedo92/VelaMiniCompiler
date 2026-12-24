@@ -122,14 +122,18 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitTextBuilderMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments) => member.Text switch
     {
-        "append" => EmitLocatedOperation(call, receiver, member, "AddText", VelaType.Unit, arguments, [VelaType.Text]),
+        "append" => EmitLocatedOperation(call, receiver, member, "AddText", VelaType.Unit, Views(arguments), [VelaType.Text]),
         "append_int" => EmitLocatedOperation(call, receiver, member, "AddInt", VelaType.Unit, arguments, [VelaType.Int]),
         "append_char" => EmitLocatedOperation(call, receiver, member, "AddChar", VelaType.Unit, arguments, [VelaType.Int]),
-        "append_line" => EmitLocatedOperation(call, receiver, member, "AddLine", VelaType.Unit, arguments, [VelaType.Text]),
+        "append_line" => EmitLocatedOperation(call, receiver, member, "AddLine", VelaType.Unit, Views(arguments), [VelaType.Text]),
         "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
         "to_text" => EmitCollectionOperation(call, receiver, member, "ToString", VelaType.Text, arguments, []),
         _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
     };
+
+    /// <summary>Returns the arguments of an operation that also accepts a part of a text.</summary>
+    private static ExpressionResult[] Views(ExpressionResult[] arguments) =>
+        [.. arguments.Select(static argument => argument.View is { } view && argument.Type.IsSameAs(VelaType.Text) ? argument with { Code = view } : argument)];
 
     /// <summary>Returns the type of the values that a function argument gives.</summary>
     private VelaType ResultOfFunction(CallExpressionSyntax call, SyntaxToken member, ExpressionResult[] arguments, VelaType element)

@@ -16,10 +16,9 @@ public sealed class VelaArray<T> : IEnumerable<T>
     {
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         _items = new T[length];
-        // References can be checked directly. Structs can hide null fields in
-        // their default value; Option<T> is the exception because default is None.
-        if (typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>()
-            && !(typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(Option<>)))
+        // References can be checked directly. A struct can hide null fields in its default value, and a record of numbers
+        // looks like one that the program created.
+        if (typeof(T).IsValueType && !typeof(T).IsPrimitive && VelaElementValues<T>.AreNeeded)
         {
             _initialized = new bool[length];
         }
@@ -41,6 +40,13 @@ public sealed class VelaArray<T> : IEnumerable<T>
     /// <summary>Creates an array that keeps the elements, which nobody else may use afterwards and which all have a value.</summary>
     internal static VelaArray<T> Keep(T[] items) => new(items, null);
 
+    // The compiler of .NET knows the answer for numbers and references, and otherwise it is the read of one field.
+    private bool ChecksValues
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => RuntimeHelpers.IsReferenceOrContainsReferences<T>() || (!typeof(T).IsPrimitive && _initialized is not null);
+    }
+
     /// <summary>Gets the fixed array length.</summary>
     public int Length => _items.Length;
 
@@ -61,8 +67,7 @@ public sealed class VelaArray<T> : IEnumerable<T>
             VelaGuards.ThrowIndexOutOfRange(index, items.Length, sourceLocation);
         }
 
-        // The compiler of .NET removes this branch for numbers and other values without references.
-        return RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? ReadItem(index, sourceLocation) : items[index];
+        return ChecksValues ? ReadItem(index, sourceLocation) : items[index];
     }
 
     /// <summary>Gets the place of an element, where a struct can change.</summary>
@@ -75,7 +80,7 @@ public sealed class VelaArray<T> : IEnumerable<T>
             VelaGuards.ThrowIndexOutOfRange(index, items.Length, sourceLocation);
         }
 
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        if (ChecksValues)
         {
             _ = ReadItem(index, sourceLocation);
         }
@@ -94,7 +99,7 @@ public sealed class VelaArray<T> : IEnumerable<T>
         }
 
         items[index] = value;
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        if (ChecksValues)
         {
             MarkInitialized(index);
         }
@@ -162,15 +167,15 @@ public sealed class VelaArray<T> : IEnumerable<T>
     }
 
     /// <summary>Returns whether an element is equal to the value. An element without a value is never equal.</summary>
-    public bool Contains(T value) => Array.IndexOf(_items, value) >= 0;
+    public bool Contains(T value) => Find(value) >= 0;
 
     /// <summary>Returns the position of the first element that is equal to the value.</summary>
-    public Option<int> IndexOf(T value) => Array.IndexOf(_items, value) is >= 0 and var index ? Option.Some(index) : Option.None<int>();
+    public Option<int> IndexOf(T value) => Find(value) is >= 0 and var index ? Option.Some(index) : Option.None<int>();
 
     /// <summary>Fails at the first element without a value.</summary>
     internal void RequireValues(string sourceLocation)
     {
-        for (var index = 0; RuntimeHelpers.IsReferenceOrContainsReferences<T>() && index < _items.Length; index++)
+        for (var index = 0; ChecksValues && index < _items.Length; index++)
         {
             _ = ReadItem(index, sourceLocation);
         }
@@ -195,6 +200,17 @@ public sealed class VelaArray<T> : IEnumerable<T>
         }
 
         return value;
+    }
+
+    private int Find(T value)
+    {
+        var index = Array.IndexOf(_items, value);
+        while (index >= 0 && _initialized is not null && !_initialized[index])
+        {
+            index = Array.IndexOf(_items, value, index + 1);
+        }
+
+        return index;
     }
 
     private void WriteItem(int index, T value)
@@ -227,7 +243,7 @@ public sealed class VelaArray<T> : IEnumerable<T>
         public readonly T Current
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? _array.ReadItem(_index, null) : _array._items[_index];
+            get => _array.ChecksValues ? _array.ReadItem(_index, null) : _array._items[_index];
         }
 
         readonly object? IEnumerator.Current => Current;

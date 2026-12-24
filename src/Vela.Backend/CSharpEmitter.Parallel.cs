@@ -333,7 +333,7 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
     private bool IsPlain(VelaType type)
     {
         if (type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Bytes" or "Unit" or "Nil" or "Secret" or "CryptoKey" or "PasswordCheck"
-            or "Cancellation" or "Mutex" or "RwLock" or "TaskGroup" or "Channel" or "ProcessResult")
+            or "Cancellation" or "Mutex" or "RwLock" or "TaskGroup" or "Channel" or "ProcessResult" or "Double4" or "Mask4")
         {
             return true;
         }

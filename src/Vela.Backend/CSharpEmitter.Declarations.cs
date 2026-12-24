@@ -50,7 +50,7 @@ internal sealed partial class CSharpEmitter
         var name = EscapeIdentifier(symbol.Key);
         var tagType = declaration.Members.Count <= 256 ? "byte" : "int";
         WriteLineDirective(declaration);
-        _writer.WriteLine($"public readonly struct {name} : IEquatable<{name}>");
+        _writer.WriteLine($"public readonly struct {name} : IEquatable<{name}>{(declaration.Members.Any(member => ContainsValueRecord(member.Fields ?? [], [])) ? ", IVelaNeedsValue" : string.Empty)}");
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine($"internal enum __VelaCase : {tagType}");
@@ -218,7 +218,8 @@ internal sealed partial class CSharpEmitter
             SetMemberType(symbol.Key, field.Identifier.Text, fieldType);
             return $"{CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)}";
         }));
-        var header = $"public sealed record {EscapeIdentifier(symbol.Key)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)}";
+        var isValue = IsValueRecord(symbol.ToType([]));
+        var header = $"public {(isValue ? "readonly record struct" : "sealed record")} {EscapeIdentifier(symbol.Key)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)}{(isValue ? " : IVelaNeedsValue" : string.Empty)}";
         var isRenamed = symbol.Key != record.Identifier.Text;
         if (methods.Length == 0 && !isRenamed)
         {
@@ -237,7 +238,9 @@ internal sealed partial class CSharpEmitter
 
         var instance = new Scope(null);
         var type = symbol.ToType(genericNames.Select(n => new VelaType(n)).ToArray());
-        instance.TryAdd("self", new VariableSymbol(type, false, "this"));
+
+        // C# does not let the functions inside a method use the struct itself, so they use a copy.
+        instance.TryAdd("self", new VariableSymbol(type, false, isValue ? SelfCopy : "this"));
         _currentRecord = symbol.Key;
         try
         {
@@ -307,6 +310,11 @@ internal sealed partial class CSharpEmitter
 
         ValidateImplementedInterfaces(symbol);
         var kind = declaration.Kind == ObjectDeclarationKind.Struct ? "struct" : "class";
+        if (declaration.Kind == ObjectDeclarationKind.Struct && ContainsValueRecord(symbol.Parameters, genericNames))
+        {
+            implementedTypes = [.. implementedTypes, "IVelaNeedsValue"];
+        }
+
         var suffix = implementedTypes.Length == 0 ? string.Empty : " : " + string.Join(", ", implementedTypes);
         _writer.WriteLine($"public {kind} {EscapeIdentifier(symbol.Key)}{genericSuffix}{suffix}{whereClauses}");
         _writer.WriteLine("{");
@@ -364,6 +372,14 @@ internal sealed partial class CSharpEmitter
                 var access = declaration.Kind == ObjectDeclarationKind.Struct ? "internal" : "private";
                 _writer.WriteLine($"{access} {(field.IsMutable ? string.Empty : "readonly ")}{content} {storage};");
                 _writer.WriteLine($"public {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)} {{ get => global::Vela.Runtime.Option.FromNullable({storage});{setter} }}");
+                continue;
+            }
+
+            if (IsSharedField(field, declaration, fieldType))
+            {
+                var storage = CompactFieldName(field.Identifier.Text);
+                _writer.WriteLine($"private {SharedType(fieldType)} {storage};");
+                _writer.WriteLine($"public {CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)} {{ get => {storage}.Value; set => {storage}.Value = value; }}");
                 continue;
             }
 
@@ -465,7 +481,7 @@ internal sealed partial class CSharpEmitter
     private bool IsCompactOption(VelaType type) => type is { IsOptional: true, TypeArguments: [var content] }
         && (content.IsSameAs(VelaType.Text)
             || (content.Name is "List" or "Array" or "HashMap" or "HashSet" && !content.IsUnknown)
-            || _records.ContainsKey(content.Name)
+            || (_records.ContainsKey(content.Name) && !IsValueRecord(content))
             || (_objects.TryGetValue(content.Name, out var declared) && declared.Syntax.Kind != ObjectDeclarationKind.Struct));
 
     private static string CompactFieldName(string name) => "__velaField_" + name;
@@ -542,6 +558,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
+        FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
 
         foreach (var parameter in function.Parameters)
         {
@@ -568,6 +585,11 @@ internal sealed partial class CSharpEmitter
         if (_options.Profile)
         {
             _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(container.DisplayName + "." + function.Identifier.Text)});");
+        }
+
+        if (container is RecordSymbol && IsValueRecord(container.ToType([])) && Mentions(function.Body.Span, "self"))
+        {
+            _writer.WriteLine($"var {SelfCopy} = this;");
         }
 
         foreach (var parameter in scope.Declared)
@@ -744,6 +766,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
+        FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();
         var structParameters = new List<string>();

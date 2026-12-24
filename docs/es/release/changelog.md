@@ -7,6 +7,25 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.11.0 {#v0-11-0}
+
+**Listas de registros y textos más rápidos.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-10), ordenar 500 000 registros tarda un 46 % menos y leer un texto de 200 000 líneas, un 53 % menos.
+
+- Una lista, un array o un mapa contiene los campos de un registro pequeño, y no una referencia a un objeto. Un registro pequeño tiene hasta cuatro campos y 32 bytes.
+- `text.split`, `text.lines`, `text.slice` y `text.trim` no copian el texto cuando tu programa solo lee la parte.
+- `counts[word] = counts.get_or(word, 0) + 1` y `counts[word] += 1` buscan la clave una sola vez.
+
+**Cuatro números a la vez.** [`vela.core.simd`](../guides/simd) usa las instrucciones vectoriales del procesador en imágenes, estadística y simulaciones.
+
+```vela
+let total = simd.of(10.0, 20.0, 30.0, 40.0) * 1.16 + 5.0;
+let highest = simd.largest(temperatures);
+```
+
+Una imagen de Mandelbrot tarda 3 veces menos con `Double4`, y 21 veces menos si además se reparte entre 8 núcleos. El resultado es el mismo en todos los equipos.
+
+**Revisa tus programas que cambian la misma lista desde varias tareas.** Ya era un error, pero hasta la 0.10 un registro leído de la lista siempre estaba completo. Ahora puede tener campos de dos escrituras. Usa un [`Mutex` o un `Channel`](../language/specification#memory). Un registro en una variable o en un campo de una clase sigue estando completo.
+
 ## 0.10.0 {#v0-10-0}
 
 **Usa todos los núcleos.** [`vela.core.parallel`](../guides/parallel) reparte bucles, sumas y ordenaciones entre los núcleos del procesador. En el [programa de prueba](../guides/parallel#speed), cinco pruebas son de 4 a 13 veces más rápidas en un procesador con 24 hilos.

@@ -53,9 +53,10 @@ internal sealed partial class CSharpEmitter
         var arguments = EmitCoreArguments(call, scope);
         return module switch
         {
-            "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership" or "vela.core.simd"
+            "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership"
                 or "vela.core.regex" or "vela.core.xml" or "vela.core.yaml"
                 => EmitDataCall(call, member.Member, arguments, module),
+            "vela.core.simd" => EmitSimdCall(call, member.Member, arguments),
             "vela.core.duckdb" => WithSourceLocation(EmitDataCall(call, member.Member, arguments, module), call),
             "vela.core.json" => EmitJsonCall(call, member.Member, arguments),
             "vela.core.crypto" => EmitCryptoCall(call, member.Member, arguments),
@@ -178,7 +179,10 @@ internal sealed partial class CSharpEmitter
         _ => ReportUnknownCoreOperation(operation, "vela.core.tcp")
     };
 
-    private ExpressionResult EmitTextCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
+    private ExpressionResult EmitTextCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) =>
+        WithView(call, operation.Text, arguments, EmitTextOperation(call, operation, arguments));
+
+    private ExpressionResult EmitTextOperation(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
         "length" => EmitCoreFunction(call, operation, arguments, VelaType.Int, [VelaType.Text], values => $"VelaTextOperations.Length({values[0]})") with { Range = _optimize ? ValueRange.Count : null },
         "contains" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [VelaType.Text, VelaType.Text], values => $"VelaTextOperations.Contains({values[0]}, {values[1]})"),

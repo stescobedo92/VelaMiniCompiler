@@ -51,6 +51,8 @@ public sealed class VelaType
     public static readonly VelaType ServiceProvider = new("ServiceProvider");
     public static readonly VelaType ServiceScope = new("ServiceScope");
     public static readonly VelaType TextBuilder = new("TextBuilder");
+    public static readonly VelaType Double4 = new("Double4");
+    public static readonly VelaType Mask4 = new("Mask4");
     public static readonly VelaType Unit = new("Unit");
     public static readonly VelaType Nil = new("Nil");
 
@@ -110,6 +112,8 @@ public sealed class VelaType
         ["ServiceProvider"] = ServiceProvider,
         ["ServiceScope"] = ServiceScope,
         ["TextBuilder"] = TextBuilder,
+        ["Double4"] = Double4,
+        ["Mask4"] = Mask4,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     public VelaType(string name, IReadOnlyList<VelaType>? typeArguments = null, string? displayName = null)

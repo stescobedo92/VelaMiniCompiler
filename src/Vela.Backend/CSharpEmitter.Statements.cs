@@ -23,6 +23,7 @@ internal sealed partial class CSharpEmitter
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
         InspectBody(script);
+        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
         BeginFunctionStructs("script", script, isGeneric: false);
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         ReportUnusedBindings(scope);
@@ -234,7 +235,7 @@ internal sealed partial class CSharpEmitter
         var variable = AddVariable(scope, name, symbol, span);
         var value = Coerce(declaredType, initializerResult, initializer);
         SetRange(scope, symbol, value);
-        if (!TryJoinGroup(variable, declaredType, value, initializer))
+        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
@@ -691,6 +692,7 @@ internal sealed partial class CSharpEmitter
         var collection = EmitExpression(loop.Collection, scope);
         var elementType = GetIterationElementType(collection.Type, loop.Collection.Span);
         var loopScope = new Scope(scope);
+        var element = new VariableSymbol(elementType, false);
         string entryName;
         if (loop.Syntax.DestructuringBindings is { } bindings)
         {
@@ -707,12 +709,16 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            entryName = AddVariable(loopScope, loop.Syntax.Identifier.Text, new VariableSymbol(elementType, false), loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
+            entryName = AddVariable(loopScope, loop.Syntax.Identifier.Text, element, loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
         }
 
-        _writer.WriteLine($"foreach (var {entryName} in {LoopSource(collection)})");
-        _writer.WriteLine("{");
-        _writer.Indent();
+        if (loop.Syntax.IsDestructuring || !TryStartPartLoop(collection, loop.Syntax.Identifier.Span.Start, element))
+        {
+            _writer.WriteLine($"foreach (var {entryName} in {LoopSource(collection)})");
+            _writer.WriteLine("{");
+            _writer.Indent();
+        }
+
         if (loop.Syntax.DestructuringBindings is { } destructured)
         {
             // Fresh bindings per iteration, matching tuple destructuring of a let statement.
