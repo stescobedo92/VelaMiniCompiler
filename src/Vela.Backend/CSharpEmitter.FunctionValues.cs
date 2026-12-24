@@ -136,6 +136,8 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
+        // Nothing changes the variables while the cores work.
+        var isParallel = _parallelFunctions.Contains(lambda);
         var captured = new List<(string Type, string Name)>();
         foreach (var variable in scope.VisibleVariables())
         {
@@ -150,8 +152,8 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            if (variable.Mutable || variable.Value is not null || !_functionSpan.Contains(variable.Declaration.Start) || HasUnknown(variable.Type)
-                || (_objects.TryGetValue(variable.Type.Name, out var declared) && declared.Syntax.Kind == ObjectDeclarationKind.Struct))
+            if ((variable.Mutable && !isParallel) || variable.Value is not null || !_functionSpan.Contains(variable.Declaration.Start) || HasUnknown(variable.Type)
+                || (!isParallel && _objects.TryGetValue(variable.Type.Name, out var declared) && declared.Syntax.Kind == ObjectDeclarationKind.Struct))
             {
                 return null;
             }
@@ -290,17 +292,17 @@ internal sealed partial class CSharpEmitter
     /// Declares a struct that reads the numbers that decide the order of a function that compares two elements, and returns
     /// its name. Returns null when the function has to run for each comparison.
     /// </summary>
-    private string? DeclareKeys(CallExpressionSyntax call, ExpressionResult[] arguments, VelaType element)
+    private string? DeclareKeys(ExpressionSyntax? argument, FunctionDeclarationSyntax? declaration, VelaType element)
     {
-        if (_functionStructs is null || call.Arguments is not [var argument] || HasUnknown(element))
+        if (_functionStructs is null || argument is null || HasUnknown(element))
         {
             return null;
         }
 
-        var (parameters, body) = argument.Expression switch
+        var (parameters, body) = argument switch
         {
             LambdaExpressionSyntax lambda => (lambda.Parameters, lambda.Body),
-            _ when arguments[0].Declaration is { GenericParameters.Count: 0, AsyncKeyword: null, FfiKeyword: null } function => (function.Parameters, function.Body),
+            _ when declaration is { GenericParameters.Count: 0, AsyncKeyword: null, FfiKeyword: null } function => (function.Parameters, function.Body),
             _ => ([], null)
         };
         if (body is null || parameters is not [var first, var second] || ComparisonOrder.Of(body, first.Identifier.Text, second.Identifier.Text) is not { } order)

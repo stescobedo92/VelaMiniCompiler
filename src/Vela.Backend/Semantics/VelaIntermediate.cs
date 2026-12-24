@@ -88,6 +88,10 @@ public sealed class VelaIntermediate
     internal FunctionDeclarationSyntax? CallTarget(CallExpressionSyntax call) =>
         _values.GetValueOrDefault(call)?.CallTarget;
 
+    /// <summary>Returns the function that an expression names where the program uses it as a value.</summary>
+    internal FunctionDeclarationSyntax? FunctionOf(ExpressionSyntax name) =>
+        name is CallExpressionSyntax ? null : _values.GetValueOrDefault(name)?.CallTarget;
+
     internal MirValue Instruction(ExpressionSyntax expression)
     {
         if (!_values.TryGetValue(expression, out var instruction))

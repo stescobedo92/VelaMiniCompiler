@@ -45,6 +45,11 @@ internal sealed partial class CSharpEmitter
             Report("VEL3006", call.Span, $"Core module function '{member.Member.Text}' does not accept type arguments.");
         }
 
+        if (module == ParallelModule)
+        {
+            return EmitParallelCall(call, member.Member, scope);
+        }
+
         var arguments = EmitCoreArguments(call, scope);
         return module switch
         {

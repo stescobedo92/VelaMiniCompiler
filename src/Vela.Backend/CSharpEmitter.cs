@@ -39,7 +39,7 @@ internal sealed partial class CSharpEmitter
         "vela.core.system", "vela.core.console", "vela.core.gui", "vela.core.http", "vela.core.di",
         "vela.core.graphql", "vela.core.grpc", "vela.core.app", "vela.core.sqlite", "vela.core.postgres",
         "vela.core.secret", "vela.core.uuid", "vela.core.date", "vela.core.bytes", "vela.core.stream", "vela.core.ownership", "vela.core.simd",
-        "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", "vela.concurrent"
+        "vela.core.regex", "vela.core.xml", "vela.core.yaml", "vela.core.duckdb", "vela.core.nuget", ParallelModule, "vela.concurrent"
     };
     private static readonly Dictionary<string, int> RuntimeExceptionRanks = new(StringComparer.Ordinal)
     {
@@ -316,6 +316,7 @@ internal sealed partial class CSharpEmitter
         // Resolve actual call targets before propagating loan requirements across functions and modules.
         new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
         new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
+        CheckParallelLoops(root);
         _semantic?.Freeze();
         return _writer.ToString();
     }
@@ -656,6 +657,11 @@ internal sealed partial class CSharpEmitter
             _ => UnsupportedExpression(expression)
         };
         op.Type = result.Type;
+        if (result.Declaration is { } declaration && expression is not CallExpressionSyntax)
+        {
+            op.CallTarget = declaration;
+        }
+
         if (result.Type.IsUnknown && !_diagnostics.HasErrors)
         {
             // Without this message the program would only fail when the generated C# is built.
@@ -748,6 +754,8 @@ internal sealed partial class CSharpEmitter
         var previousAsync = _isEmittingAsyncFunction;
         var previousLoopDepth = _loopDepth;
         var outerWriter = _writer;
+        var outerBody = (_body, _hasClosures, _hasHandlers);
+        InspectLambda(lambda, scope);
         _isEmittingAsyncFunction = false;
         _loopDepth = 0;
         _writer = new CodeWriter();
@@ -771,6 +779,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _writer = outerWriter;
+            (_body, _hasClosures, _hasHandlers) = outerBody;
             _isEmittingAsyncFunction = previousAsync;
             _loopDepth = previousLoopDepth;
         }

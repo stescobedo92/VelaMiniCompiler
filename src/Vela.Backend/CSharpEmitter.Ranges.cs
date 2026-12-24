@@ -243,6 +243,17 @@ internal sealed partial class CSharpEmitter
         _hasHandlers = Mentions(body, "try");
     }
 
+    /// <summary>
+    /// Finds what the body of a lambda can do. Its variables are only its own, so it has the optimizations of a function
+    /// unless it uses one from outside that can change at any time.
+    /// </summary>
+    private void InspectLambda(LambdaExpressionSyntax lambda, Scope scope)
+    {
+        InspectBody(lambda.Body.Span);
+        _hasClosures = _hasClosures
+            || (!_parallelFunctions.Contains(lambda) && scope.VisibleVariables().Any(variable => variable.Mutable && Mentions(_body, variable.Name)));
+    }
+
     /// <summary>Whether a text contains a word. It may be part of a text or a comment, which only loses an optimization.</summary>
     private bool Mentions(TextSpan span, string word)
     {

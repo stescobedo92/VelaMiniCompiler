@@ -8,7 +8,8 @@ namespace Vela.Runtime;
 public sealed class VelaArray<T> : IEnumerable<T>
 {
     private readonly T[] _items;
-    private readonly BitArray? _initialized;
+    // A Bool for each element and not a bit, because two threads can write elements that are next to each other.
+    private readonly bool[]? _initialized;
 
     /// <summary>Creates an array with exactly <paramref name="length"/> elements.</summary>
     public VelaArray(int length)
@@ -20,7 +21,7 @@ public sealed class VelaArray<T> : IEnumerable<T>
         if (typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>()
             && !(typeof(T).IsGenericType && typeof(T).GetGenericTypeDefinition() == typeof(Option<>)))
         {
-            _initialized = new BitArray(length);
+            _initialized = new bool[length];
         }
     }
 
@@ -31,11 +32,14 @@ public sealed class VelaArray<T> : IEnumerable<T>
         _items = items.ToArray();
     }
 
-    private VelaArray(T[] items, BitArray? initialized)
+    private VelaArray(T[] items, bool[]? initialized)
     {
         _items = items;
         _initialized = initialized;
     }
+
+    /// <summary>Creates an array that keeps the elements, which nobody else may use afterwards and which all have a value.</summary>
+    internal static VelaArray<T> Keep(T[] items) => new(items, null);
 
     /// <summary>Gets the fixed array length.</summary>
     public int Length => _items.Length;
@@ -120,19 +124,22 @@ public sealed class VelaArray<T> : IEnumerable<T>
     public void Fill(T value)
     {
         Array.Fill(_items, value);
-        _initialized?.SetAll(true);
+        if (_initialized is not null)
+        {
+            Array.Fill(_initialized, true);
+        }
     }
 
     /// <summary>Returns another array with the same elements.</summary>
-    public VelaArray<T> Copy() => new((T[])_items.Clone(), _initialized is null ? null : new BitArray(_initialized));
+    public VelaArray<T> Copy() => new((T[])_items.Clone(), (bool[]?)_initialized?.Clone());
 
     /// <summary>Reverses the order of the elements.</summary>
     public void Reverse()
     {
         Array.Reverse(_items);
-        for (int start = 0, end = _items.Length - 1; _initialized is not null && start < end; start++, end--)
+        if (_initialized is not null)
         {
-            (_initialized[start], _initialized[end]) = (_initialized[end], _initialized[start]);
+            Array.Reverse(_initialized);
         }
     }
 

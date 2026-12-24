@@ -7,6 +7,9 @@ namespace Vela.Runtime;
 /// <content>The operations that search, order and transform a list.</content>
 public sealed partial class VelaVector<T>
 {
+    /// <summary>Notes that somebody changed the elements, so that a loop over the list fails.</summary>
+    internal void NoteChange() => _version++;
+
     /// <summary>Sorts the elements, whose type has an order.</summary>
     public void Sort()
     {
