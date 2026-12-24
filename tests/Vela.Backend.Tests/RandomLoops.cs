@@ -113,6 +113,12 @@ internal sealed class RandomLoops(int seed)
         _names.Clear();
         _names.AddRange([("k", false, false), ("total", false, true), ("big", true, true)]);
         Line(0, $"fn l{index}(a: Array<Int>, b: Array<Int>, c: Array<Int>, u: Array<Long>, w: Array<Long>, from: Int, to: Int, k: Int) -> Text {{");
+        var isFunctionValue = _random.Next(3) == 0;
+        if (isFunctionValue)
+        {
+            Line(1, "let work = fn(from: Int, to: Int) -> Text {");
+        }
+
         Line(1, "var total = 1;");
         Line(1, "var big = 1L;");
         var isGuarded = _random.Next(4) == 0;
@@ -132,6 +138,12 @@ internal sealed class RandomLoops(int seed)
         }
 
         Line(1, "return $\"{total} {big}\";");
+        if (isFunctionValue)
+        {
+            Line(1, "};");
+            Line(1, "return work(from, to);");
+        }
+
         Line(0, "}");
         Line(0, string.Empty);
     }

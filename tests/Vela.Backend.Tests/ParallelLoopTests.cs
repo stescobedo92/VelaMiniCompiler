@@ -263,6 +263,30 @@ public sealed class ParallelLoopTests
         Assert.Contains(expected, output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheOrderOfTheIterationsOfAnAcceptedLoopDoesNotMatter()
+    {
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 4) };
+        _ = Parallel.For(1, 5, options, seed =>
+        {
+            var random = new RandomIterations(seed);
+            var bodies = Enumerable.Range(0, 60).Select(_ => random.Body()).ToArray();
+            var accepted = Accepted(bodies);
+            Assert.InRange(accepted.Length, 5, bodies.Length - 5);
+            var output = GeneratedProgram.Run(RandomIterations.Comparison(accepted), optimize: true);
+            Assert.StartsWith("stopped ", output, StringComparison.Ordinal);
+        });
+    }
+
+    internal static string[] Accepted(IReadOnlyList<string> bodies)
+    {
+        var program = RandomIterations.Program(bodies);
+        var errors = VelaCompiler.Compile(new SourceText(program, "loops.vela")).Diagnostics.Where(static item => item.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.All(errors, error => Assert.True(error.Code == "VEL3054", $"{error} in {bodies[RandomIterations.BodyAt(program, error.Span.Start)]}"));
+        var rejected = errors.Select(error => RandomIterations.BodyAt(program, error.Span.Start)).ToHashSet();
+        return [.. bodies.Where((_, index) => !rejected.Contains(index))];
+    }
+
     private static Diagnostic[] Errors(string loop) =>
         [.. VelaCompiler.Compile(new SourceText($"{Declarations}fn main() -> Void {{\n{Values}{loop}\n}}\n", "loop.vela")).Diagnostics.Where(static item => item.Severity == DiagnosticSeverity.Error)];
 }
