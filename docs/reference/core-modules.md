@@ -5,7 +5,7 @@ description: Opt-in vela.core.* surfaces and the runtime adapter each import pul
 
 # Core modules
 
-Choose an import and follow its link to a complete program. The [package gallery](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) lists the functions of each module. The command examples assume [Vela 0.9.1](../examples/#setup).
+Choose an import and follow its link to a complete program. The [package gallery](https://stescobedo92.github.io/vela-packages-io/packages?q=vela.core) lists the functions of each module. The command examples assume [Vela 0.10.0](../examples/#setup).
 
 | Import | Runnable example |
 | --- | --- |

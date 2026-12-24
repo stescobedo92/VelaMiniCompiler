@@ -7,6 +7,8 @@ description: Vela compared with C++, Rust, Go and C# in nineteen programs and an
 
 In these tests Vela 0.9.1 is a little faster than Go and C#, close to C++ and slower than Rust. It checks every whole number, index and real result while it runs, and it uses more memory than C++, Rust and Go. This page has all the results, also those in which Vela loses.
 
+These tests use one core. Vela 0.10.0 can also [divide a loop between several cores](../guides/parallel#speed). C++, Rust, Go and C# can do it too, so those times are not in this comparison.
+
 | Time of Vela compared with | The 19 tests | Without `map` and `trees` |
 | --- | ---: | ---: |
 | C++ | 7% less | 8% more |

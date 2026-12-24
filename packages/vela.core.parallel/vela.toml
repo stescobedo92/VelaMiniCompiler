@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.parallel"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Loops, sums and sorts on all the cores of the processor."
 authors = "Vela"

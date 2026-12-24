@@ -5,6 +5,24 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.10.0 {#v0-10-0}
+
+**Use all the cores.** [`vela.core.parallel`](../guides/parallel) divides loops, sums and sorts between the cores of the processor. In the [test program](../guides/parallel#speed), five tests are from 4 to 13 times faster on a processor with 24 threads.
+
+```vela
+let income = parallel.sum(sales, fn(sale: Sale) -> Long { return sale.cents; });
+```
+
+The compiler rejects a loop whose iterations change the same variable, collection or object (`VEL3054`). Before the first iteration, the program checks that the objects that the loop changes are different ones.
+
+**Structs inside lists.** `points[0].x = 4`, `points[0].x += 1` and `points[0].move(4)` change the element of a list or an array.
+
+**Check your programs that call a method of a struct in a list.** Until 0.9.1, `points[0].move(4)` changed a copy without a warning. Now it changes the element. A change that only a copy would receive, such as the one of the variable of a `for`, is an error (`VEL3031`).
+
+**Corrections.** The value of a class field can call a function of the program. Before, the build ended with a C# error.
+
+Programs of one core take the same time as with 0.9.1.
+
 ## 0.9.1 {#v0-9-1}
 
 **Faster sorts and loops.** Compile your program again. The language and the libraries do not change.

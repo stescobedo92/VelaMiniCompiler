@@ -5,7 +5,7 @@ description: "Compila una aplicación Vela compartida, arranca un kernel Multibo
 
 # Destinos para aplicaciones y firmware
 
-Instala [Vela 0.9.1](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.1) y usa `vela` en lugar de `Invoke-VelaLocal` en los ejemplos. Para reproducir las pruebas desde el [código de la versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.1), abre PowerShell 7 en la raíz del repositorio con el SDK de .NET 10 y ejecuta este bloque.
+Instala [Vela 0.10.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.10.0) y usa `vela` en lugar de `Invoke-VelaLocal` en los ejemplos. Para reproducir las pruebas desde el [código de la versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.10.0), abre PowerShell 7 en la raíz del repositorio con el SDK de .NET 10 y ejecuta este bloque.
 
 ~~~powershell
 dotnet build Vela.slnx -c Release

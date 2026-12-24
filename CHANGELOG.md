@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.10.0 — 2026-12-24
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-10-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-10-0) · [Use several cores](https://stescobedo92.github.io/VelaMiniCompiler/guides/parallel.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)
+
+### Upgrading
+
+- **Changed, structs:** `items[i].method()` changes the struct in the list or the array. Until 0.9.1 it changed a copy without a warning. A change that only a copy would receive is an error: `VEL3031` for the variable of a `for`, an element of a map or the result of a call, and `VEL3004` for a field that is not `var`.
+
+### Several cores
+
+- `vela.core.parallel` has `for_each`, `map`, `sum`, `reduce`, `sort`, `sort_by`, `sort_with` and `cores`. The results have the order of the items and are the same with any number of cores.
+- The compiler rejects a loop whose iterations change something that they share (`VEL3054`). It follows the functions that the loop calls.
+- The program checks, before the first iteration, that the objects that the loop changes are different ones. It raises `VelaConcurrencyException` when one of them is twice in a list or has another name.
+- A failure is the one of the first iteration that fails, and a `Cancellation` stops the loop.
+- On an i9-12900K, `mandelbrot` takes 3.6 ms instead of 45.8, and `sort` of two million `Int` takes 2.5 ms instead of 11.4. `benchmarks/parallel` has the program.
+
+### Corrections
+
+- `items[i].field = value` on a struct, and a class field whose value calls a function of the program, ended the build with a C# error.
+- The optimizer also works inside function values.
+
 ## 0.9.1 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-1) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-1) · [Performance compared with C++, Rust, Go and C#](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)

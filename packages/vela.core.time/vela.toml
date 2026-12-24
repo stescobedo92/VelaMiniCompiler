@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.time"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Exact moments, time zones and measurements of elapsed time."
 authors = "Vela"

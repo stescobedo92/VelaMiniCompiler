@@ -5,10 +5,10 @@ description: "Build and test an HTTP API with typed JSON, dependency injection, 
 
 # A complete Tasks REST API
 
-This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.1/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
+This [runnable project](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.10.0/examples/packages/tasks-api) connects input records, a SQLite repository and HTTP routes. Try the five task operations in Swagger and repeat them in tests with an isolated database.
 
-::: info Vela 0.9.1
-Start in the [0.9.1 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
+::: info Vela 0.10.0
+Start in the [0.10.0 checkout](../examples/#setup). Use `vela` in place of `dotnet $vela` with the installed distribution, or [build the CLI](./modulos#preparar-la-cli) first. Run the tests **inside the package directory** so SQLite can find `migrations/`.
 :::
 
 ## Run locally {#ejecutar-en-local}

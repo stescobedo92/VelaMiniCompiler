@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.xml"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Read elements and attributes of XML."
 authors = "Vela"

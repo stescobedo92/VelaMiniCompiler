@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.math"
-version = "0.9.1"
+version = "0.10.0"
 kind = "source-library"
 summary = "Rounding, roots, logarithms and trigonometry with checked results."
 authors = "Vela"
