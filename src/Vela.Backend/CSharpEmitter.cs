@@ -1019,7 +1019,7 @@ internal sealed partial class CSharpEmitter
         }
 
         return VelaCallbackEmitter.IsSupportedSignature(type)
-            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})") { Function = StructOf(type, code) }
+            ? new ExpressionResult(type, $"(({CSharpType(type)}){code})") { Function = StructOf(type, code), Declaration = syntax }
             : new ExpressionResult(VelaType.Unknown, code);
     }
 
@@ -3288,6 +3288,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the code that a call to a function value uses, when it is not the value itself.</summary>
         public string? Callee { get; init; }
+
+        /// <summary>Gets the declaration of a function that the program uses as a value by its name.</summary>
+        public FunctionDeclarationSyntax? Declaration { get; init; }
     }
 
     private sealed record CoreParameter(string Name, VelaType Type, string? DefaultCode = null);

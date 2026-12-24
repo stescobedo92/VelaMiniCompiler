@@ -33,7 +33,7 @@ internal sealed partial class CSharpEmitter
                 EnsureOrdered(key, call.Arguments.Count == 0 ? call.Span : call.Arguments[0].Span, "Return a number, Bool, Text, Date, Instant or an enum without data.");
                 return EmitFunctionOperation(call, receiver, member, "SortBy", VelaType.Unit, arguments, CreateFunctionType([element], key), key);
             case "sort_with":
-                return EmitFunctionOperation(call, receiver, member, "SortWith", VelaType.Unit, arguments, CreateFunctionType([element, element], VelaType.Int));
+                return EmitFunctionOperation(call, receiver, member, "SortWith", VelaType.Unit, arguments, CreateFunctionType([element, element], VelaType.Int), DeclareKeys(call, arguments, element));
             case "binary_search":
                 EnsureOrdered(element, member.Span);
                 return EmitCollectionOperation(call, receiver, member, "BinarySearch", new VelaType("Option", [VelaType.Int]), arguments, [element]);

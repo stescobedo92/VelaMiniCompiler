@@ -24,6 +24,12 @@ public sealed partial class VelaVector<T>
         var count = _count;
         var version = _version;
         var items = Items;
+        if (VelaSorting.IsNumber<TKey>() && VelaSorting.UsesNumbers(count))
+        {
+            SortByNumber<TKey, TFunction>(key, sourceLocation);
+            return;
+        }
+
         var entries = ArrayPool<VelaKeyedPosition<TKey>>.Shared.Rent(count);
         var scratch = VelaSorting.NeedsScratch(count) ? ArrayPool<VelaKeyedPosition<TKey>>.Shared.Rent(count) : [];
         try
@@ -48,6 +54,32 @@ public sealed partial class VelaVector<T>
             {
                 VelaSorting.Return(scratch, count);
             }
+        }
+    }
+
+    private void SortByNumber<TKey, TFunction>(TFunction key, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, TKey>
+    {
+        var count = _count;
+        var version = _version;
+        var items = Items;
+        var numbers = ArrayPool<ulong>.Shared.Rent(count);
+        var scratch = ArrayPool<ulong>.Shared.Rent(count);
+        try
+        {
+            for (var index = 0; index < items.Length; index++)
+            {
+                numbers[index] = VelaSorting.ToDigits(key.Invoke(items[index]));
+                RequireUnchanged(version, "sort_by", sourceLocation);
+            }
+
+            _version++;
+            VelaSorting.SortByNumbers(Items, numbers.AsSpan(0, count), scratch.AsSpan(0, count));
+        }
+        finally
+        {
+            ArrayPool<ulong>.Shared.Return(numbers);
+            ArrayPool<ulong>.Shared.Return(scratch);
         }
     }
 
@@ -87,6 +119,23 @@ public sealed partial class VelaVector<T>
                 VelaSorting.Return(scratch, count);
             }
         }
+    }
+
+    /// <summary>
+    /// Sorts with a function whose answers depend only on some numbers of the elements, which <typeparamref name="TKeys"/>
+    /// reads. The result is the one of the function.
+    /// </summary>
+    public void SortWith<TFunction, TKeys>(TFunction compare, string sourceLocation)
+        where TFunction : struct, IVelaFunction<T, T, int>
+        where TKeys : struct, IVelaKeys<T>
+    {
+        if (VelaSorting.UsesNumbers(_count) && VelaSorting.TrySortByKeys<T, TKeys>(Items))
+        {
+            _version++;
+            return;
+        }
+
+        SortWith(compare, sourceLocation);
     }
 
     private void SortPositions<TFunction>(TFunction compare, string sourceLocation)
