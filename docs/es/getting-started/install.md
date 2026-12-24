@@ -5,7 +5,7 @@ description: Agrega vela al PATH mediante el código fuente o una versión de Gi
 
 # Instalar Vela
 
-Descarga [Vela 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.1). Elige el instalador o el archivo portátil completo para tu plataforma. Conserva las carpetas del runtime junto al compilador. Comprueba la versión antes de ejecutar los [proyectos de ejemplo](../examples/#setup).
+Descarga [Vela 0.9.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.0). Elige el instalador o el archivo portátil completo para tu plataforma. Conserva las carpetas del runtime junto al compilador. Comprueba la versión antes de ejecutar los [proyectos de ejemplo](../examples/#setup).
 
 ~~~sh
 vela --version

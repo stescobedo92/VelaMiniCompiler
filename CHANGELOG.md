@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.9.0 — 2026-12-23
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-9-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-9-0) · [Performance compared with C++, Rust, Go and C#](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)
+
+Vela has the **Apache 2.0** licence from this version. Read **Upgrading** before you update a server.
+
+### Upgrading
+
+- **Breaking, HTTP filters:** `http.middleware` runs before every answer. In 0.8 it did not run for routes of `http.get`, `http.post`, `http.put` and `http.delete`, Swagger, WebSockets or paths without a route, so a filter that refused everybody still let `/admin` answer. A filter that asks for a session now also asks for it in `/swagger`. Let that path pass if your documentation is public. Only `/health/live` and `/health/ready` skip the filters.
+- **Breaking, failures:** the expected failures of the core modules (a file that does not exist, a refused connection, a wrong argument) are Vela exceptions that `catch` receives. `VelaContractException` is now `VelaAssertionException`. The errors of a database are `VelaDatabaseException` with the same `kind` in SQLite, PostgreSQL and DuckDB. A failure that nobody catches prints one line and ends with exit code 1; `VELA_BACKTRACE=1` shows the rest.
+- **Changed, HTTP:** `/health/live` and `/health/ready` answer without a token. TLS 1.0 and 1.1 are refused. Only public headers follow a redirect to another origin. The client does not keep cookies. Answers have `X-Content-Type-Options: nosniff` and no `Server`.
+- **Changed, databases:** `matches_table` compares which columns can be null, in both directions. A SQLite connection is not pooled unless the connection string has `Pooling`.
+- **Changed, processes:** `system.exec` never looks for a program in the current folder, and refuses dangerous arguments for batch files.
+- **Changed, compiler:** native programs prefer speed and are up to 25% larger. `vela build --optimize size` prefers size. A generic type or a member with a repeated name reports `VEL3000`, and a value that needs a type reports `VEL3053`. Redirected output is not cut at 80 columns.
+
+### Performance
+
+- The compiler has an optimizer. It writes short functions in the functions that call them, tests several whole-number operations at once, leaves out the tests that cannot fail, and compiles a function that receives another function once for each function that it receives. Every check of the language stays. In 17 programs that 0.8.1 also compiles, the time is 58% shorter on average, from 11% to 95%.
+- Whole numbers, real numbers, dates and moments are sorted by their digits, up to 10 times faster. Records and texts are sorted by their positions.
+- The compiler writes the code that reads and writes the JSON of each type. Reading takes about half the time.
+- An HTTP server answers 9% to 35% more requests each second than one of 0.8.1.
+- `benchmarks/languages` has the same nineteen programs in Vela, C++, Rust, Go and C#, and an HTTP server in four of them. In these tests Vela is as fast as Go and C#, close to C++ and slower than Rust.
+
+### Language
+
+- Methods can be generic. Function and tuple types can be optional. Every expression whose type is a function can be called. `[]` and `nil` take the type of their place. A `match` over a `Bool` with both cases needs no default.
+- `Date`, `Instant` and enums without data have an order. Tuples and `K: Equatable` types can be keys of a map.
+- `Option` and `Result` have `value_or`, and `Result` has `is_ok`.
+
+### Core library
+
+- **Text:** `split`, `join`, `lines`, `replace`, `repeat`, `index_of`, `pad_left`, `trim_start`, `try_parse_decimal`, `format_decimal`, `text.builder()` and more. **Math:** rounding, exponentials, logarithms and trigonometry. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/text-and-numbers.html).
+- **Collections:** lists have `sort`, `sort_by`, `sort_with`, `map`, `filter`, `any`, `all`, `sum`, `slice`, `contains`, `binary_search` and more. Maps have `keys`, `values` and `get_or`, and sets have `union`, `intersect` and `except`.
+- **Date and time:** the type `Instant`, IANA time zones also in native Windows programs, and the arithmetic of dates. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/date-and-time.html).
+- **JSON:** `json.read<T>` says what is wrong and where, and `json.read_partial<T>` accepts missing fields. Records can have optional fields, enums, maps and themselves. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/json.html).
+- **Databases:** an optional field of a record is a column that can be null in SQLite, PostgreSQL and DuckDB. Checked SQL accepts `IS NULL` and `IS NOT NULL`. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#null).
+- **Files and console:** atomic writes, binary files, `io.child` for a path that cannot leave its folder, `console.read_line` and `console.read_password`.
+- **Encoding:** `url_encode`, `url_decode`, `html_encode`, Base64 and Base64url.
+
+### Security
+
+- `crypto.hash_password` and `crypto.verify_password` keep passwords with PBKDF2 and 600,000 iterations. `crypto.encrypt` and `crypto.decrypt` use AES-256-GCM. A value of `vela.core.secret` writes `***` in a log. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/secrets-and-encryption.html).
+- `http.rate_limit` accepts a path with its own limit and answers with `Retry-After`. `http.trust_proxy` tells the clients behind a proxy apart. `http.use_security_headers` protects browsers. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#limits).
+- The HTTP client could send the cookies of one answer in the request of another user, because the whole program shares it.
+- A value with a line break cannot add a header to a request or a line to the log of `vela.std.log`.
+- 19 of the 27 weaknesses that a review of the core found are closed. The [production page](https://stescobedo92.github.io/VelaMiniCompiler/overview/produccion.html) lists the open ones.
+
+### Fixed
+
+- Native builds on Windows find the linker of Visual Studio, and `vela doctor` reports a missing one.
+- `--mode single-file` works with NuGet packages. `vela run` and `vela build` create a missing NuGet lock file, and `--locked` forbids it.
+- `db.close` releases the SQLite file on Windows. The name of a SQLite file in a folder can have an equals sign.
+- JSON keeps letters such as `é`, files are written without a byte order mark, and redirected output on Windows is UTF-8.
+- `@required` and `@max_length` work on optional fields in JSON, YAML and gRPC.
+- The name of a program, class or member can be one that the generated C# uses, such as `Console` or `Option`.
+- `time.elapsed_milliseconds` does not overflow in a long run. A function inside an interpolated text builds.
+
 ## 0.8.1 — 2026-12-23
 
 [What is new in 0.8](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-8-1) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-8-1) · [Package gallery](https://stescobedo92.github.io/vela-packages-io/)

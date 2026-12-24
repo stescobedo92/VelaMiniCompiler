@@ -8,13 +8,23 @@ lang: es-MX
 
 **No hay una certificación de que Vela sea 100 % apto para producción en todos los entornos.** Lo que sí se puede comprobar es que un conjunto concreto de operaciones funciona en una plataforma y con unas entradas determinadas. Usa las siguientes comprobaciones para decidir si ese conjunto cubre tu aplicación.
 
+## Para qué sirve la 0.9 {#where-0-9-fits}
+
+| Programa | Qué aconsejamos |
+| --- | --- |
+| Programas de consola, herramientas internas y procesos de datos | Úsala, con pruebas propias. |
+| Servicios HTTP pequeños y medianos | Úsala después de una prueba con tu propia carga, y lee [los límites abiertos](#open-limits). |
+| Pagos, datos médicos y sistemas que no pueden detenerse | Espera a la 1.0. Nadie ajeno al proyecto ha revisado todavía la seguridad de Vela. |
+
+El lenguaje aún puede cambiar antes de la 1.0. El [historial de cambios](../release/changelog) nombra cada cambio que rompe un programa.
+
 ## Evidencia de esta revisión
 
-Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NET 10.0.403, configuración Release y ejemplos del [árbol de desarrollo](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
+Entorno local de referencia en Windows x64, con la configuración Release y los ejemplos del [árbol de desarrollo](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).
 
 | Componente | Comprobación realizada | Límite del resultado |
 | --- | --- | --- |
-| Suite de la solución | 1 231 pruebas aprobadas, 0 fallidas y 1 omitida en 13 proyectos de pruebas | La prueba omitida depende del servicio externo `httpbin.org`. |
+| Suite de la solución, 23 de diciembre de 2026 | 3 137 pruebas aprobadas, 0 fallidas y 1 omitida en 15 proyectos de pruebas, con el SDK de .NET 10.0.405 | La prueba omitida depende del servicio externo `httpbin.org`. |
 | Ejemplos | Diez pruebas de integración y cinco del workspace. PostgreSQL se prueba aparte. | [Reproducir los ejemplos](./development) con el compilador de la misma revisión. |
 | Compilador y CLI | Compilación de la solución, comprobación de firma del catálogo, localización de SDK y ocho adaptadores | Detectar un adaptador no comprueba una conexión ni la distribución en cada sistema operativo. |
 | Paquetes | Dos miembros del workspace, importaciones entre archivos, visibilidad, ciclos, ubicaciones de errores y reutilización de sintaxis | No implica paridad entre compilación y navegación del editor. |
@@ -25,6 +35,9 @@ Entorno local de referencia del 20 de diciembre de 2026, Windows x64, SDK de .NE
 | Editor | Definiciones, referencias y renombrado entre archivos con cambios sin guardar | Los símbolos homónimos de otros módulos conservan su nombre en la prueba. |
 | Autorización | Controlador compilado en Vela con JWT. Sin token devolvió 401, con rol de lectura 403 y con rol de administración 200. | Emisor y claves temporales en la máquina de prueba. |
 | PostgreSQL | [Prueba de integración en PostgreSQL 17.12](./support#transactions) con tablas temporales, parámetros tipados, varias filas, reversión, confirmación y migraciones inversas | Una conexión local. Quedan por comprobar el pool, la conmutación por error y las cargas concurrentes. |
+| Optimizador de la 0.9 | 351 programas al azar dieron los mismos 9 531 resultados y 179 134 fallos con el optimizador y sin él | Los programas al azar usan números, arreglos, funciones y bucles. No usan la red ni bases de datos. |
+| Programas de la 0.8.1 | Una API REST con 32 pruebas y una biblioteca con 51 pasan con la 0.9 | La API necesitó [un cambio en su filtro](../release/changelog#v0-9-0). |
+| [Rendimiento](./performance) | Diecinueve programas y un servidor HTTP, comparados con C++, Rust, Go y C# | Un solo equipo con Windows. |
 | [Vela 0.8.0](../release/changelog#v0-8-0) | [Una aplicación para la web, Android y el escritorio](../guides/apps), [GraphQL](../guides/graphql) y [gRPC](../guides/grpc) con tipos, [políticas de acceso](../guides/protect-api) y un [registro de paquetes firmado](../guides/publish-packages) | Quedan sin comprobar el escritorio de macOS con una ventana real, un teléfono físico e iOS. |
 | [Vela 0.7.0](./next) | [Aplicaciones y firmware](./platforms), comprobación de ABI, YAML tipado y detección de cambios de esquema | La ejecución en ARM64 de Android y la temporización de hardware siguen pendientes. |
 | [Vela 0.6.0](./release-06) | YAML nativo, SQL verificado, C17, C++17, Chrome, Node y WASI Preview 1 | Seis tipos escalares y entradas de registros planos en la ruta portable. |
@@ -80,13 +93,35 @@ En Vela 0.6.0 algunos adaptadores usan el runtime compartido aunque solicites AO
 | Área | Criterio de aceptación propuesto |
 | --- | --- |
 | Acceso | Define quién puede leer y cambiar cada recurso. Prueba usuarios sin sesión y usuarios sin permisos. Documentar Bearer en Swagger solo publica metadatos. |
-| Transporte | Configura TLS y el proxy según tu entorno. Limita la exposición de Swagger, los orígenes autorizados y el tamaño, frecuencia y tiempo de las solicitudes. |
-| Datos | Usa parámetros SQL. Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
+| Transporte | Configura TLS y [el proxy](../guides/protect-api#proxy) según tu entorno. [Limita las peticiones de cada cliente](../guides/protect-api#limits) y activa [las cabeceras que protegen a los navegadores](../guides/protect-api#browser-headers). Decide quién puede abrir Swagger. |
+| Datos | Usa parámetros SQL. [Cifra la conexión con PostgreSQL](../guides/data#postgres-tls). Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
 | Operación | Mide latencia, errores, saturación y consumo de memoria con la carga prevista. Separa la comprobación de vida de la disponibilidad de la base de datos. Evita registrar credenciales y cuerpos sensibles. |
 | Distribución | Prueba el artefacto en un equipo limpio. Conserva la versión anterior, la configuración y un procedimiento de reversión probado. |
 
 Las guías de [seguridad de ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/?view=aspnetcore-10.0), [copias de SQLite](https://www.sqlite.org/backup.html) y [seguridad de Vela](/es/reference/security) permiten profundizar en esos controles.
 
-## Qué sigue pendiente
+## Límites abiertos {#open-limits}
 
-Para comparar Vela con .NET, C++ o Rust en un proyecto concreto, mide el mismo programa en el mismo entorno y con el mismo conjunto de datos. Registra compilación en frío y en caliente, arranque, tamaño distribuido, memoria y latencias bajo carga. Esta revisión no demuestra equivalencia de rendimiento ni garantías de propiedad de memoria. Consulta la [evolución del compilador](./evolucion).
+Una revisión de la biblioteca base para la 0.9 encontró 27 debilidades, y 19 están cerradas. Estas son las demás, con lo que puedes hacer mientras tanto.
+
+| Límite | Qué hacer |
+| --- | --- |
+| Una conexión con PostgreSQL solo se cifra si el servidor lo ofrece, y no comprueba el certificado | Escribe [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) en la cadena de conexión. |
+| Los tokens solo se firman con HS256, así que quien puede comprobar un token también puede crearlo | No compartas la clave con otro servicio. |
+| `use_tls` lee el certificado una sola vez | Reinicia el servidor después de renovarlo, o deja TLS en manos de un proxy. |
+| Un cliente gRPC no pregunta si un certificado fue revocado | Usa certificados de corta duración. |
+| `request_get` y `client_post` devuelven el cuerpo de un error como si fuera una respuesta | Usa las funciones que devuelven un `HttpResponse` y comprueba `status`. |
+| `vela.core.random` y los identificadores de `vela.core.uuid` no son secretos | Crea los tokens con `crypto.random_token`. |
+| La introspección de GraphQL está activada mientras no la apagues | Llama a [`gql.introspection(schema, false)`](../guides/graphql) si el esquema es privado. |
+| Una función de WebSocket no recibe al usuario, y no hay límite de conexiones | Limita las conexiones en el proxy. |
+
+## Qué sigue pendiente {#que-sigue-pendiente}
+
+De estos puntos aún no hay evidencia:
+
+- **Semanas de funcionamiento continuo.** Las pruebas de carga duraron segundos o minutos.
+- **Una revisión de seguridad externa.**
+- **El rendimiento HTTP en Linux y macOS.** La comparación se hizo en Windows.
+- **Los instaladores no están firmados**, así que Windows y macOS avisan de que no conocen al autor.
+
+En tu proyecto, mide el mismo programa en el mismo entorno y con los mismos datos. Anota el arranque, el tamaño distribuido, la memoria y la latencia bajo carga. Consulta la [evolución del compilador](./evolucion).

@@ -17,6 +17,7 @@ const sections: Section[] = [
     ['/overview/platforms', 'Application and firmware targets', 'Destinos para aplicaciones y firmware'],
     ['/overview/release-06', 'Vela 0.6.0 in practice', 'Vela 0.6.0 en la práctica'],
     ['/overview/development', 'Development examples', 'Ejemplos de desarrollo'],
+    ['/overview/performance', 'Performance', 'Rendimiento'],
     ['/overview/produccion', 'Production readiness', 'Preparación para producción'],
     ['/overview/modulos', 'Projects and modules', 'Proyectos y módulos'],
     ['/overview/tareas', 'Tasks API', 'API de tareas'],

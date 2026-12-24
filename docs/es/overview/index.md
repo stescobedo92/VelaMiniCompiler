@@ -15,7 +15,7 @@ Consulta los [ejemplos de integración](./development) para probar controladores
 En el compilador local puedes seguir el recorrido de un [registro desde Vela hasta C y C++](./next#ffi), probar la [propiedad de un inventario](./next#loans) y comparar [el mismo paquete en Native AOT y WebAssembly](./next#adapters). Cada ejemplo indica los requisitos y cómo verificar el resultado.
 
 ::: tip Cómo leer esta sección
-Instala [Vela 0.8.1](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.8.1) y usa los [ejemplos de esa versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.8.1/examples). Conservamos las guías de [0.7.0](./next) y [0.6.0](./release-06) y las [pruebas de compatibilidad](./support) para comparar versiones. Consulta los [límites actuales](./evolucion).
+Instala [Vela 0.9.0](https://github.com/stescobedo92/VelaMiniCompiler/releases/tag/v0.9.0) y usa los [ejemplos de esa versión](https://github.com/stescobedo92/VelaMiniCompiler/tree/v0.9.0/examples). Conservamos las guías de [0.7.0](./next) y [0.6.0](./release-06) y las [pruebas de compatibilidad](./support) para comparar versiones. Consulta los [límites actuales](./evolucion).
 :::
 
 ## Estado de la verificación
