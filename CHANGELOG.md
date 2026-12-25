@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0 — unreleased
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-14-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-14-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
+
+### Performance
+
+- A loop that follows a table with the low byte of a number, as a CRC does, does eight steps at a time when the entries of the table can be mixed. The `crc` test takes 72% less time.
+- A sum of whole numbers, or of the results of a function value, computes two at a time while none of its operations can fail. The `closures` test takes 50% less time.
+- A list of lists that only one variable can reach contains the elements of the inner lists, and not a reference to each one. The `graph` test takes 29% less time.
+- An array or a list of numbers that each iteration of a loop creates, and that nothing else can reach, uses the memory of the iteration before.
+- A product of matrices of up to 7 × 7 takes about 18% less time than in 0.13.0, which was slower than 0.12.0 with them.
+
 ## 0.13.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-13-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-13-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)

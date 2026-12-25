@@ -7,6 +7,18 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.14.0 {#v0-14-0}
+
+**Sumas de comprobación, grafos y funciones más rápidos.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-13), calcular un CRC-32 tarda un 72 % menos, llamar a una función que el programa recibe, un 50 % menos, y visitar un grafo, un 29 % menos.
+
+- Un bucle que calcula un CRC con una tabla da ocho pasos a la vez.
+- Una suma de números enteros, o de lo que devuelve una función, calcula dos resultados a la vez.
+- Una lista de listas que no sale de su función contiene los elementos de las listas interiores, y no una referencia a cada una.
+- Un arreglo o una lista de números que cada vuelta de un bucle crea otra vez usa la memoria de la vuelta anterior.
+- Multiplicar matrices muy pequeñas, de hasta 7 × 7, tarda alrededor de un 18 % menos que en la 0.13. En la 0.13 tardaba más que en la 0.12.
+
+Un fallo tiene el mismo mensaje y la misma línea que antes.
+
 ## 0.13.0 {#v0-13-0}
 
 **Bucles más rápidos sobre números.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-12), comparar dos secuencias tarda un 56 % menos, multiplicar dos matrices, un 38 % menos, una imagen del conjunto de Mandelbrot, un 36 % menos, y una suma de divisiones, un 30 % menos.
