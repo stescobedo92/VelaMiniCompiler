@@ -5,6 +5,23 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.13.0 {#v0-13-0}
+
+**Faster loops over numbers.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-12), comparing two sequences takes 56% less time, multiplying two matrices takes 38% less, an image of the Mandelbrot set takes 36% less and a sum of divisions takes 30% less.
+
+- A loop that adds rows to the same result does four iterations at once.
+- A sum of divisions or square roots computes them two at a time and adds them in the order of your code, so the result has the same digits.
+- A loop that takes the smallest or largest of several `Int`, and uses the result of the iteration before, computes four at a time.
+- A `while` of `Double` operations inside a `for` advances two iterations of the `for` together.
+
+A failure has the same message, the same line and the same values in the arrays as before.
+
+**Fixed:**
+
+- A program could continue after an `Int` that was too large. It happened in a loop that changes an array, when no index used the `let` with that number, as in `let _k = i + 2147483600;`. Now the program raises the overflow in that iteration.
+- `vela build` rejected a valid program with the error `CS0128`. It happened when an element changed with the result of a short function, and both used the same computed index, as in `c[i * w + j] *= price(b, i * w + j)`.
+- A warning inside a loop, such as the one of an unused variable, made that loop slower.
+
 ## 0.12.0 {#v0-12-0}
 
 **Faster loops over objects, graphs and functions.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-11), visiting a graph takes 39% less time, a simulation of objects takes 32% less and calling a function that a program receives takes 21% less.

@@ -7,6 +7,23 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.13.0 {#v0-13-0}
+
+**Bucles más rápidos sobre números.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-12), comparar dos secuencias tarda un 56 % menos, multiplicar dos matrices, un 38 % menos, una imagen del conjunto de Mandelbrot, un 36 % menos, y una suma de divisiones, un 30 % menos.
+
+- Un bucle que suma filas al mismo resultado da cuatro vueltas a la vez.
+- Una suma de divisiones o raíces cuadradas las calcula de dos en dos y las suma en el orden de tu código, así que el resultado tiene los mismos dígitos.
+- Un bucle que toma el menor o el mayor de varios `Int`, y usa el resultado de la vuelta anterior, calcula cuatro a la vez.
+- Un `while` de operaciones `Double` dentro de un `for` avanza dos vueltas del `for` juntas.
+
+Un fallo tiene el mismo mensaje, la misma línea y los mismos valores en los arreglos que antes.
+
+**Corregido:**
+
+- Un programa podía continuar después de un `Int` demasiado grande. Ocurría en un bucle que cambia un arreglo, cuando ningún índice usaba el `let` con ese número, como en `let _k = i + 2147483600;`. Ahora el programa da el fallo de desbordamiento en esa vuelta.
+- `vela build` rechazaba un programa válido con el error `CS0128`. Ocurría cuando un elemento cambiaba con el resultado de una función corta y los dos usaban el mismo índice calculado, como en `c[i * w + j] *= price(b, i * w + j)`.
+- Un aviso dentro de un bucle, como el de una variable sin usar, hacía más lento ese bucle.
+
 ## 0.12.0 {#v0-12-0}
 
 **Bucles más rápidos sobre objetos, grafos y funciones.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-11), visitar un grafo tarda un 39 % menos, una simulación de objetos, un 32 % menos, y llamar a una función que el programa recibe, un 21 % menos.

@@ -86,12 +86,24 @@ internal sealed record WholeValue(string Code, ValueRange Range)
     {
         var value = Settle(nextName);
         var steps = string.Concat(value.Steps.Select(static step => $"{step.Code} is var {step.Name} && "));
-        var tested = value.Steps.Where(step => !value.Steps.Any(other => other.Covered.Contains(step.Code))).ToArray();
+        var tested = value.Steps.Where(value.IsTested).ToArray();
         var test = tested.Any(static step => step.CanBeNegative)
             ? $"(ulong)({string.Join(" | ", tested.Select(static step => $"({step.Name} + 2147483648L)"))}) <= uint.MaxValue"
             : $"(ulong)({string.Join(" | ", tested.Select(static step => step.Name))}) <= int.MaxValue";
         return $"({steps}{test} ? (int){value.Code} : throw {failure})";
     }
+
+    /// <summary>
+    /// Returns the code of the value without tests, and the results that it uses, in order, with whether each one has to be
+    /// tested and whether it can be negative.
+    /// </summary>
+    internal (string Code, IReadOnlyList<(string Name, string Code, bool IsTested, bool CanBeNegative)> Steps) Split(Func<string> nextName)
+    {
+        var value = Settle(nextName);
+        return (value.Code, [.. value.Steps.Select(step => (step.Name, step.Code, value.IsTested(step), step.CanBeNegative))]);
+    }
+
+    private bool IsTested(Step step) => !Steps.Any(other => other.Covered.Contains(step.Code));
 
     /// <summary>Gives a name to a result that may be outside an Int, so that the test includes it.</summary>
     /// <remarks>

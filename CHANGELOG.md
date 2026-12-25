@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.13.0 — 2026-12-24
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-13-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-13-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
+
+### Performance
+
+- A loop that adds rows of `Double` to the same result does four iterations at once. The `matrix` test takes 38% less time.
+- A sum of divisions or square roots computes them two at a time and adds them in the order of the code. The `spectral` test takes 30% less time.
+- A loop over `Int` that takes the smallest or largest of several numbers, and uses the result of the iteration before, computes four at a time. The `levenshtein` test takes 56% less time.
+- A `while` of `Double` operations inside a `for` advances two iterations of the `for` together. The `mandelbrot` test takes 36% less time.
+- When one of these results is infinite, undefined or too large, the program repeats that part one iteration at a time, so the failure and the values in the arrays are the same.
+
+### Fixed
+
+- A loop that changes an array lost the overflow of an `Int` in a `let` that no index used, such as `let _k = i + 2147483600;`, or reported it some iterations late.
+- `vela build` rejected a valid program with the error `CS0128` when an element changed with the result of a short function and both used the same computed index, such as `c[i * w + j] *= price(b, i * w + j)`.
+- A warning inside a loop, such as the one of an unused variable, made the loop slower.
+
 ## 0.12.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-12-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-12-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)

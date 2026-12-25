@@ -94,12 +94,12 @@ Time in microseconds of the [test program](https://github.com/stescobedo92/VelaM
 
 | Test | Normal loop | `simd` | `simd` with `--cpu x86-64-v3` |
 | --- | ---: | ---: | ---: |
-| Mandelbrot of 1000 × 1000 | 46,214 | 14,988 | 11,864 |
-| `sum` | 3.86 | 0.67 | 0.69 |
-| `dot` | 5.78 | 1.13 | 1.31 |
-| `largest` | 3.08 | 1.02 | 0.99 |
-| Contrast and square root of each pixel | 11.39 | 6.11 | 6.00 |
+| Mandelbrot of 1000 × 1000 | 30,422 | 14,877 | 11,572 |
+| `sum` | 3.86 | 0.78 | 0.67 |
+| `dot` | 5.81 | 1.19 | 0.98 |
+| `largest` | 3.07 | 1.00 | 0.99 |
+| Contrast and square root of each pixel | 10.95 | 6.13 | 6.26 |
 
-- **Add the cores.** The same Mandelbrot takes 2,159 microseconds when `parallel.sum` divides its rows between 8 cores, 21 times less than the normal loop. In a parallel loop, `write` accepts the row of the iteration, such as `rows[y]`. It rejects an array that all the iterations share.
+- **Add the cores.** The same Mandelbrot takes 2,133 microseconds when `parallel.sum` divides its rows between 8 cores, 14 times less than the normal loop. In a parallel loop, `write` accepts the row of the iteration, such as `rows[y]`. It rejects an array that all the iterations share.
 - **The compiler already does the simple loops.** A loop such as `c[i] += x * b[i]` uses the vector instructions without this module. Measure before you change a loop.
 - **Use [`--cpu`](./targets) when you know the computer.** Without it, the program runs on any x64 processor and does each operation in two halves.

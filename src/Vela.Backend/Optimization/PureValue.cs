@@ -112,6 +112,11 @@ internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, bool
     // The number that replaces an overflow is 2^40, so its product with this factor still fits in 64 bits.
     private const int MaximumFactor = 1 << 22;
 
+    /// <summary>Returns the code of the Int that an index with a name has, which uses the name any number of times.</summary>
+    /// <param name="checkedCode">The code that computes the Int with a check in each operation, for an index outside any collection.</param>
+    internal static string Exact(string name, string checkedCode) =>
+        $"((ulong){name} < {(1L << 31) - UnusedIndexes}UL ? (int){name} : {checkedCode})";
+
     /// <summary>Combines two indexes, or returns null when an overflow could end in a valid index.</summary>
     internal static WideIndex? Combine(Vela.Core.Lexing.TokenKind operation, string symbol, WideIndex left, WideIndex right)
     {

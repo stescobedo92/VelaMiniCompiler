@@ -154,6 +154,11 @@ internal sealed partial class CSharpEmitter
 
         switch (operation)
         {
+            case HirBinding local when _reachedValues is not null && _reachedValues.TryGetValue(local.Syntax, out var reached):
+                var reachedName = AddVariable(scope, local.Name.Text, new VariableSymbol(reached.Type, local.Mutable), local.Name.Span);
+                FlushGroup();
+                _writer.WriteLine($"{CSharpType(reached.Type)} {reachedName} = {reached.Code};");
+                return false;
             case HirBinding local:
                 EmitVariable(local.Name.Text, local.Annotation, local.Initializer, local.Mutable, scope, local.Name.Span);
                 return false;
@@ -602,7 +607,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"long {name} = {wide.Code};");
             _ = statementScope.TryAdd(name, symbol with
             {
-                Value = value with { Wide = wide with { Code = name }, IsReadBefore = true }
+                Value = value with { Code = WideIndex.Exact(name, value.CheckedCode), Wide = wide with { Code = name }, IsReadBefore = true }
             });
             return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
         }
@@ -808,7 +813,6 @@ internal sealed partial class CSharpEmitter
 
         var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
         var wasInBatch = _isInBatch;
-        var diagnostics = _diagnostics.Items.Count;
         var loopStart = 0;
         string? vectorStart = null;
         var header = string.Empty;
@@ -899,13 +903,15 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (!_optimize || vectorStart is null || diagnostics != _diagnostics.Items.Count)
+        if (!_optimize || vectorStart is null || _diagnostics.HasErrors)
         {
             LeaveLoop(outerSums, scope);
             return;
         }
 
-        if (VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) is { } lines)
+        if ((VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+            ?? JoinedLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
+            ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)) is { } lines)
         {
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
@@ -921,11 +927,23 @@ internal sealed partial class CSharpEmitter
         {
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
+            foreach (var line in RowLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) ?? [])
+            {
+                _writer.WriteLine(line);
+            }
+
             _writer.AppendGenerated(keptLoop);
             _writer.WriteLine("else");
             _writer.WriteLine("{");
             _writer.AppendGenerated(normalLoop);
             _writer.WriteLine("}");
+        }
+        else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
+        {
+            var normalLoop = _writer.Since(loopStart);
+            _writer.Truncate(loopStart);
+            _writer.AppendGenerated(twinLoop);
+            _writer.AppendGenerated(normalLoop);
         }
 
         LeaveLoop(outerSums, scope);

@@ -94,12 +94,12 @@ Tiempo en microsegundos del [programa de prueba](https://github.com/stescobedo92
 
 | Prueba | Bucle normal | `simd` | `simd` con `--cpu x86-64-v3` |
 | --- | ---: | ---: | ---: |
-| Mandelbrot de 1000 × 1000 | 46 214 | 14 988 | 11 864 |
-| `sum` | 3,86 | 0,67 | 0,69 |
-| `dot` | 5,78 | 1,13 | 1,31 |
-| `largest` | 3,08 | 1,02 | 0,99 |
-| Contraste y raíz cuadrada de cada píxel | 11,39 | 6,11 | 6,00 |
+| Mandelbrot de 1000 × 1000 | 30 422 | 14 877 | 11 572 |
+| `sum` | 3,86 | 0,78 | 0,67 |
+| `dot` | 5,81 | 1,19 | 0,98 |
+| `largest` | 3,07 | 1,00 | 0,99 |
+| Contraste y raíz cuadrada de cada píxel | 10,95 | 6,13 | 6,26 |
 
-- **Añade los núcleos.** El mismo Mandelbrot tarda 2159 microsegundos cuando `parallel.sum` reparte sus filas entre 8 núcleos, 21 veces menos que el bucle normal. En un bucle paralelo, `write` acepta la fila de la iteración, como `rows[y]`. Rechaza un array que comparten todas las iteraciones.
+- **Añade los núcleos.** El mismo Mandelbrot tarda 2133 microsegundos cuando `parallel.sum` reparte sus filas entre 8 núcleos, 14 veces menos que el bucle normal. En un bucle paralelo, `write` acepta la fila de la iteración, como `rows[y]`. Rechaza un array que comparten todas las iteraciones.
 - **El compilador ya se ocupa de los bucles sencillos.** Un bucle como `c[i] += x * b[i]` usa las instrucciones vectoriales sin este módulo. Mide antes de cambiar un bucle.
 - **Usa [`--cpu`](./targets) cuando conozcas el equipo.** Sin esa opción, el programa funciona en cualquier procesador x64 y hace cada operación en dos mitades.

@@ -5,7 +5,7 @@ description: Run a console test, start an API and select one of eight templates.
 
 # First projects with Vela
 
-These two exercises use the [installed 0.12.0 distribution](./install). Open an empty directory. For multi-file projects with migrations, native clients and automated checks, use [the complete example collection](../examples/).
+These two exercises use the [installed 0.13.0 distribution](./install). Open an empty directory. For multi-file projects with migrations, native clients and automated checks, use [the complete example collection](../examples/).
 
 ## Test a console application {#console}
 
