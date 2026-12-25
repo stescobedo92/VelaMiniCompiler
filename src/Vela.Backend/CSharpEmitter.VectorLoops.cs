@@ -63,6 +63,9 @@ internal sealed partial class CSharpEmitter
 
         public int Operations { get; set; }
 
+        /// <summary>Gets or sets whether the loop calls a function that only works with vectors.</summary>
+        public bool HasFunctions { get; set; }
+
         public string Name(string kind) => $"__vela{kind}{identifier}_{(_names++).ToString(CultureInfo.InvariantCulture)}";
 
         public bool Varies(ExpressionSyntax expression) => OperationTree.Walk(expression)
@@ -230,7 +233,9 @@ internal sealed partial class CSharpEmitter
         }
 
         var stored = NameValue(result, vector);
-        vector.Body.Add(lane => $"VelaLoops.Store({stored.Code(lane)}, ref {written}, {vector.Position}, {lane});");
+        vector.Body.Add(lane => lane == SingleElement
+            ? $"VelaLoops.At(ref {written}, {vector.Position}) = {stored.Code(lane)};"
+            : $"VelaLoops.Store({stored.Code(lane)}, ref {written}, {vector.Position}, {lane});");
         return true;
     }
 
@@ -238,7 +243,7 @@ internal sealed partial class CSharpEmitter
     private static VectorValue NameValue(VectorValue value, VectorLoop vector)
     {
         var name = vector.Name("Vector");
-        string Named(int lane) => $"{name}_{lane.ToString(CultureInfo.InvariantCulture)}";
+        string Named(int lane) => $"{name}_{(lane == SingleElement ? "One" : lane.ToString(CultureInfo.InvariantCulture))}";
         vector.Body.Add(lane => $"var {Named(lane)} = {value.Code(lane)};");
         if (value.IsComputed)
         {
@@ -294,6 +299,7 @@ internal sealed partial class CSharpEmitter
     {
         const string vectors = "System.Numerics.Vector";
         vector.Operations++;
+        vector.HasFunctions = true;
         switch (function, arguments)
         {
             case ("sqrt", [{ } operand]) when vector.Element.IsSameAs(VelaType.Double):
@@ -390,12 +396,8 @@ internal sealed partial class CSharpEmitter
         var name = vector.Name("Elements");
         if (slope == 0)
         {
-            var value = vector.IsJoined ? name + "Value" : window + "[0]";
-            if (vector.IsJoined)
-            {
-                vector.References.Add($"{type} {value} = {window}[0];");
-            }
-
+            var value = name + "Value";
+            vector.References.Add($"{type} {value} = {window}[0];");
             vector.References.Add($"var {name} = new System.Numerics.Vector<{type}>({value});");
         }
         else
@@ -461,6 +463,26 @@ internal sealed partial class CSharpEmitter
         lines.AddRange(lanes.Select(lane => "            " + vector.Body[^1](lane)));
         lines.Add("        }");
         lines.Add(string.Empty);
+        if (!vector.HasFunctions)
+        {
+            // The elements after the last block, or before a failure, need no other test of their indexes.
+            lines.Add($"        for (; {vector.Position} < (nint){vector.Count}; {vector.Position}++)");
+            lines.Add("        {");
+            lines.AddRange(vector.Body.SkipLast(1).Select(static line => "            " + line(SingleElement)));
+            if (vector.Tests.Count > 0)
+            {
+                lines.Add($"            if ({string.Join(" || ", vector.Tests.Select(static test => $"!VelaNumeric.IsFinite({test(SingleElement)})"))})");
+                lines.Add("            {");
+                lines.Add("                break;");
+                lines.Add("            }");
+                lines.Add(string.Empty);
+            }
+
+            lines.Add("            " + vector.Body[^1](SingleElement));
+            lines.Add("        }");
+            lines.Add(string.Empty);
+        }
+
         lines.Add($"        {start} += {(isLongCursor ? string.Empty : "(int)")}{vector.Position};");
         lines.Add("    }");
         lines.Add("}");

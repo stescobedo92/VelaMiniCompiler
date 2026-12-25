@@ -592,6 +592,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"var {SelfCopy} = this;");
         }
 
+        BeginReused();
         foreach (var parameter in scope.Declared)
         {
             DeclareItems(parameter);
@@ -607,6 +608,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _isEmittingAsyncFunction = previousAsyncContext;
+            WriteReused();
         }
         if (!alwaysReturns && !returnType.IsSameAs(VelaType.Unit))
         {
@@ -820,6 +822,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(_modules.FunctionKey(function.Identifier))});");
         }
 
+        BeginReused();
         foreach (var parameter in scope.Declared)
         {
             DeclareItems(parameter);
@@ -835,6 +838,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _isEmittingAsyncFunction = previousAsyncContext;
+            WriteReused();
         }
         if (!alwaysReturns && !returnType.IsSameAs(VelaType.Unit))
         {

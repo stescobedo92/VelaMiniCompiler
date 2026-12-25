@@ -29,7 +29,7 @@ public readonly struct VelaFunction<TResult>(Func<TResult> function) : IVelaFunc
 
 /// <summary>A function value with one argument, for generated code.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public interface IVelaFunction<T1, TResult>
+public interface IVelaFunction<T1, TResult> : IVelaWholes
 {
     /// <summary>Gets whether every result is a whole number that fits in 32 bits.</summary>
     static virtual bool IsSmall => false;

@@ -23,6 +23,7 @@ internal sealed partial class CSharpEmitter
     private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync)
     {
         InspectStatements(statements);
+        _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements) : OwnedCollections.None;
         _textViews = _optimize && !isAsync && !_options.DebugHooks && _coreModuleAliases.ContainsValue(TextModule)
             ? TextViews.Of(parameters, statements, TextOperation)
             : new HashSet<int>();

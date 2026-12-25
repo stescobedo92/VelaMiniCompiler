@@ -25,7 +25,9 @@ internal sealed partial class CSharpEmitter
         InspectBody(script);
         FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
         BeginFunctionStructs("script", script, isGeneric: false);
+        BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
+        WriteReused();
         ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
         _writer.Unindent();
@@ -240,7 +242,7 @@ internal sealed partial class CSharpEmitter
         var variable = AddVariable(scope, name, symbol, span);
         var value = Coerce(declaredType, initializerResult, initializer);
         SetRange(scope, symbol, value);
-        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
+        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareOwned(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
@@ -719,7 +721,9 @@ internal sealed partial class CSharpEmitter
             entryName = AddVariable(loopScope, loop.Syntax.Identifier.Text, element, loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
         }
 
-        if (loop.Syntax.IsDestructuring || !TryStartPartLoop(collection, loop.Syntax.Identifier.Span.Start, element))
+        var loopStart = _writer.Length;
+        if (loop.Syntax.IsDestructuring
+            || (!TryStartPartLoop(collection, loop.Syntax.Identifier.Span.Start, element) && !TryStartRowLoop(collection, loop.Syntax.Identifier.Span.Start, element)))
         {
             _writer.WriteLine($"foreach (var {entryName} in {LoopSource(collection)})");
             _writer.WriteLine("{");
@@ -759,6 +763,26 @@ internal sealed partial class CSharpEmitter
         LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (TableLoopOver(loop, scope, element) is var (before, after))
+        {
+            var normalLoop = _writer.Since(loopStart);
+            _writer.Truncate(loopStart);
+            foreach (var line in before)
+            {
+                _writer.WriteLine(line);
+            }
+
+            _writer.AppendGenerated(normalLoop);
+            foreach (var line in after)
+            {
+                _writer.WriteLine(line);
+            }
+        }
+        else if (WholeSumOver(loop, scope, elementType, _writer.Since(loopStart)) is { } sum)
+        {
+            _writer.Truncate(loopStart);
+            _writer.AppendGenerated(sum);
+        }
     }
 
     /// <summary>
@@ -903,15 +927,22 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (!_optimize || vectorStart is null || _diagnostics.HasErrors)
+        if (!_optimize || vectorStart is null || _hasShortRows || _diagnostics.HasErrors)
+        {
+            LeaveLoop(outerSums, scope);
+            return;
+        }
+
+        if (TryJoinIterations(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, loopStart, header, binding))
         {
             LeaveLoop(outerSums, scope);
             return;
         }
 
         if ((VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
-            ?? JoinedLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
-            ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)) is { } lines)
+            ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+            ?? TableLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
+            ?? WholeSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)) is { } lines)
         {
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);

@@ -162,8 +162,9 @@ internal sealed partial class CSharpEmitter
         }
 
         var isInlined = !OperationTree.Walk(lambda.Body).Skip(MaximumInlinedNodes).Any();
+        var pair = WholePairOf(lambda, type, scope);
         FunctionStruct? created = null;
-        return () => created ??= DeclareStruct(type, parameters, body, captured, isInlined, isSmall);
+        return () => created ??= DeclareStruct(type, parameters, body, captured, isInlined, isSmall, pair);
     }
 
     /// <summary>Returns how to create a struct that calls a function with a name.</summary>
@@ -184,7 +185,8 @@ internal sealed partial class CSharpEmitter
     private bool CanBeStruct(VelaType type) => _functionStructs is not null && type.TypeArguments.Count <= MaximumStructParameters + 1 && !HasUnknown(type);
 
     /// <param name="isSmall">Whether every result is a Long that fits in an Int.</param>
-    private FunctionStruct DeclareStruct(VelaType type, string parameters, string body, List<(string Type, string Name)> captured, bool isInlined, bool isSmall)
+    /// <param name="pair">The version of the function for two numbers, if it has one.</param>
+    private FunctionStruct DeclareStruct(VelaType type, string parameters, string body, List<(string Type, string Name)> captured, bool isInlined, bool isSmall, WholePair? pair = null)
     {
         var name = _functionStructPrefix + _functionStructs!.Count.ToString(CultureInfo.InvariantCulture);
         var fields = captured.Select(static (variable, index) => (variable.Type, variable.Name, Field: "__velaField" + index.ToString(CultureInfo.InvariantCulture))).ToArray();
@@ -217,6 +219,11 @@ internal sealed partial class CSharpEmitter
 
         writer.AppendGenerated(body);
         writer.WriteLine("    }");
+        if (pair is not null)
+        {
+            WriteWholePair(writer, pair, [.. fields.Select(static field => $"{field.Type} {field.Name} = {field.Field};")]);
+        }
+
         writer.WriteLine("}");
         _functionStructs.Add(writer.ToString());
         return new FunctionStruct(name, fields.Length == 0 ? $"default({name})" : $"new {name}({string.Join(", ", fields.Select(static field => field.Name))})");

@@ -37,7 +37,9 @@ internal sealed partial class CSharpEmitter
     {
         EnsureAssignable(VelaType.WholeNumber, indexValue.Type, index.Index.Span);
         var elementType = receiver.Type.TypeArguments.Count == 1 ? receiver.Type.TypeArguments[0] : VelaType.Unknown;
-        return receiver.View is { } parts ? PartRead(parts, indexValue, index) : ElementRead(receiver, indexValue, elementType, index);
+        return receiver.View is { } parts ? PartRead(parts, indexValue, index)
+            : receiver.Place == ListPlace.Table ? new ExpressionResult(elementType, $"{receiver.Code}.Get({indexValue.Code}, {SourceLocationCode(index)})") { Place = ListPlace.Row }
+            : ElementRead(receiver, indexValue, elementType, index);
     }
 
     private ExpressionResult EmitArrayIndex(IndexExpressionSyntax index, ExpressionResult receiver, ExpressionResult indexValue)
@@ -124,7 +126,7 @@ internal sealed partial class CSharpEmitter
         var element = receiver.Type.TypeArguments[0];
         return member.Text switch
         {
-            "append" => EmitCollectionOperation(call, receiver, member, "Append", VelaType.Unit, arguments, [element]),
+            "append" => WithoutEmptyList(EmitCollectionOperation(call, receiver, member, "Append", VelaType.Unit, arguments, [element]), receiver, arguments),
             "copy" => EmitCollectionOperation(call, receiver, member, "Copy", receiver.Type, arguments, []),
             "insert" => EmitLocatedOperation(call, receiver, member, "Insert", VelaType.Unit, arguments, [VelaType.Int, element]),
             "remove_at" => EmitLocatedOperation(call, receiver, member, "RemoveAt", element, arguments, [VelaType.Int]),

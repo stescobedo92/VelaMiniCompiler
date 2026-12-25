@@ -760,7 +760,9 @@ internal sealed partial class CSharpEmitter
         var outerWriter = _writer;
         var outerBody = (_body, _hasClosures, _hasHandlers);
         var outerSums = (_loopSums, _returned);
+        var outerStart = _functionStart;
         (_loopSums, _returned) = (null, null);
+        _functionStart = 0;
         InspectLambda(lambda, scope);
         _isEmittingAsyncFunction = false;
         _loopDepth = 0;
@@ -789,6 +791,7 @@ internal sealed partial class CSharpEmitter
             _writer = outerWriter;
             (_body, _hasClosures, _hasHandlers) = outerBody;
             (_loopSums, _returned) = outerSums;
+            _functionStart = outerStart;
             _isEmittingAsyncFunction = previousAsync;
             _loopDepth = previousLoopDepth;
         }
@@ -974,6 +977,11 @@ internal sealed partial class CSharpEmitter
             if (variable.View is { } view)
             {
                 return new ExpressionResult(variable.Type, variable.CSharpCode) { View = view };
+            }
+
+            if (variable.Place != ListPlace.Own)
+            {
+                return new ExpressionResult(variable.Type, variable.CSharpCode) { Place = variable.Place };
             }
 
             var read = new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant);
@@ -3357,6 +3365,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the code that finds the parts of a <c>split</c> one after another, for a loop.</summary>
         public string? EachPart { get; init; }
 
+        /// <summary>Gets how the list of the value is kept, when it is not an object of its own.</summary>
+        public ListPlace Place { get; init; }
+
         /// <summary>Gets whether a real number is zero, positive, infinity or NaN.</summary>
         public bool IsNotNegative { get; init; }
 
@@ -3418,6 +3429,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>The C# variable that keeps a record in an object, because several tasks can use it.</summary>
         public string? Shared { get; set; }
+
+        /// <summary>How the variable has its list, when it is not an object of its own.</summary>
+        public ListPlace Place { get; set; }
 
         /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
         public ExpressionResult? Value { get; init; }

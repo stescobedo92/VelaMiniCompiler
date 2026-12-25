@@ -542,7 +542,8 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Returns the code of what a loop reads, which is the elements themselves when nothing has to test them.</summary>
     private string LoopSource(ExpressionResult collection) =>
-        collection.Items ?? (PlainElement(collection.Type) is null ? collection.Code : $"({collection.Code}).Storage");
+        collection.Place == ListPlace.Row ? collection.Code + ".Each()"
+        : collection.Items ?? (PlainElement(collection.Type) is null ? collection.Code : $"({collection.Code}).Storage");
 
     /// <summary>Returns the index of an element that is about to change, which is known to exist if it was read before.</summary>
     private static string VerifiedIndex(ExpressionResult index) => PureOf(index)?.Code
