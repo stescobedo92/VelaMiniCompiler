@@ -114,11 +114,11 @@ Tiempo en milisegundos del [programa de prueba](https://github.com/stescobedo92/
 
 | Prueba | Bucle normal | 8 núcleos rápidos | Todos los núcleos |
 | --- | ---: | ---: | ---: |
-| Mandelbrot de 1000 × 1000 | 45,8 | 6,2 | 3,6 |
-| Dos matrices de 512 × 512 | 26,0 | 5,7 | 4,5 |
-| Norma espectral, 40 bucles de 1000 filas | 61,8 | 9,3 | 8,0 |
-| `sort` de 2.000.000 de `Int` | 11,4 | 2,5 | 2,5 |
-| `sort_with` de 500.000 registros | 11,6 | 3,0 | 2,7 |
+| Mandelbrot de 1000 × 1000 | 31,4 | 4,2 | 2,5 |
+| Dos matrices de 512 × 512 | 16,6 | 3,8 | 3,2 |
+| Norma espectral, 40 bucles de 1000 filas | 58,8 | 8,9 | 7,6 |
+| `sort` de 2.000.000 de `Int` | 11,3 | 2,7 | 2,3 |
+| `sort_with` de 500.000 registros | 9,9 | 1,6 | 1,3 |
 
 - **Úsalo en el bucle exterior.** Empezar un bucle cuesta alrededor de un microsegundo. Un bucle de ocho sumas es mucho más lento de esta forma.
 - **No pide más núcleos de los que necesita.** Un bucle que tarda menos de unos 10 microsegundos se queda en uno o dos hilos, y `sort` usa un núcleo para menos de 32.768 números.

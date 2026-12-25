@@ -5,16 +5,16 @@ description: Vela compared with C++, Rust, Go and C# in nineteen programs and an
 
 # Performance
 
-On average in these tests, Vela 0.12.0 is faster than C++, Go and C#, and as fast as Rust. It checks every whole number, index and real result while it runs, and it uses more memory than C++, Rust and Go. This page has all the results, also those in which Vela loses.
+On average in these tests, Vela 0.13.0 is faster than C++, Rust, Go and C#. It checks every whole number, index and real result while it runs, and it uses more memory than C++, Rust and Go. This page has all the results, also those in which Vela loses.
 
 These tests use one core and normal loops. Vela can also [divide a loop between several cores](../guides/parallel#speed) and [compute four numbers at a time](../guides/simd#speed). The other languages can do it too, so those times are not in this comparison.
 
 | Time of Vela compared with | The 19 tests | Without `map` and `trees` |
 | --- | ---: | ---: |
-| C++ | 20% less | 9% less |
-| Rust | 8% less | The same |
-| Go | 18% less | 19% less |
-| C# | 21% less | 23% less |
+| C++ | 28% less | 19% less |
+| Rust | 17% less | 11% less |
+| Go | 27% less | 28% less |
+| C# | 28% less | 31% less |
 
 Each number is the geometric mean, so every test counts the same. `map` and `trees` measure the hash map of the standard library and the allocator more than the compiler, and C++ and Rust can use faster ones. That is why the second column leaves them out.
 
@@ -24,25 +24,25 @@ Milliseconds, so less is better. The fastest one is in bold.
 
 | Test | Vela | C++ | Rust | Go | C# |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `fib` | **191.9** | 219.4 | 225.6 | 318.2 | 235.0 |
-| `sieve` | 58.5 | 60.1 | 58.0 | **57.3** | 61.9 |
-| `matrix` | 26.5 | **19.5** | 19.8 | 42.1 | 67.6 |
-| `nbody` | 65.8 | 75.9 | **63.8** | 105.0 | 69.9 |
-| `map` | 127.7 | 495.8 | 177.0 | 158.2 | **127.2** |
-| `trees` | 59.1 | 207.8 | 216.5 | **58.6** | 62.3 |
-| `fannkuch` | **132.6** | 133.4 | 138.2 | 141.5 | 136.7 |
-| `spectral` | 40.5 | 32.3 | 32.3 | **31.9** | 32.2 |
-| `mandelbrot` | 48.3 | 42.0 | **41.4** | **41.4** | 45.2 |
-| `queens` | 35.9 | 37.1 | 33.1 | **32.0** | 34.4 |
-| `quicksort` | 66.5 | 59.7 | 63.6 | **58.8** | 62.7 |
-| `levenshtein` | 35.3 | 29.8 | **27.8** | 49.1 | 49.5 |
-| `crc` | 65.4 | 61.3 | 65.2 | **57.1** | 63.2 |
-| `shapes` | 18.1 | 21.8 | 23.3 | 53.1 | **16.0** |
-| `graph` | 41.7 | 49.2 | 39.7 | **31.2** | 62.0 |
-| `words` | **34.7** | 35.1 | 55.0 | 43.6 | 40.6 |
-| `closures` | 17.6 | **15.6** | 15.7 | 19.6 | 29.8 |
-| `sort` | 14.6 | 37.7 | **14.3** | 46.8 | 63.4 |
-| `text` | **16.2** | 47.0 | 21.4 | 20.6 | 33.1 |
+| `fib` | **186.0** | 202.9 | 203.5 | 307.2 | 225.4 |
+| `sieve` | 56.2 | 58.2 | 55.7 | **51.8** | 58.9 |
+| `matrix` | **16.8** | 19.2 | 19.2 | 40.2 | 65.0 |
+| `nbody` | 63.4 | 73.6 | **60.6** | 105.3 | 67.9 |
+| `map` | **114.4** | 460.1 | 148.1 | 153.6 | 115.4 |
+| `trees` | **54.8** | 193.6 | 196.3 | 58.6 | 56.5 |
+| `fannkuch` | **123.8** | 127.9 | 132.1 | 138.4 | 131.5 |
+| `spectral` | **27.5** | 31.1 | 31.0 | 30.5 | 31.7 |
+| `mandelbrot` | **31.0** | 40.2 | 40.0 | 41.0 | 43.8 |
+| `queens` | 34.3 | 35.8 | 32.6 | **31.0** | 33.7 |
+| `quicksort` | 64.3 | 58.4 | 62.4 | **57.3** | 60.5 |
+| `levenshtein` | **15.2** | 29.0 | 27.1 | 49.5 | 47.6 |
+| `crc` | 64.1 | 59.2 | 63.4 | **55.6** | 62.8 |
+| `shapes` | 18.1 | 21.1 | 22.6 | 51.5 | **16.1** |
+| `graph` | 37.0 | 47.8 | 38.0 | **28.7** | 56.2 |
+| `words` | **32.7** | 33.9 | 53.2 | 42.7 | 37.7 |
+| `closures` | 17.4 | 15.3 | **15.1** | 19.0 | 30.0 |
+| `sort` | 14.5 | 37.0 | **13.9** | 45.7 | 60.1 |
+| `text` | **15.7** | 46.1 | 20.9 | 20.0 | 29.9 |
 
 Each program has the same algorithm in the five languages, without `unsafe`, vector instructions written by hand or another allocator. The table has the least time of 70 runs, and the test fails if two languages give different results.
 
@@ -54,15 +54,13 @@ These are the tests in which another language is at least 15% faster.
 
 | Test | Vela | The fastest | Times |
 | --- | ---: | ---: | ---: |
-| `matrix` | 26.5 | 19.5 (C++) | 1.4 |
-| `graph` | 41.7 | 31.2 (Go) | 1.3 |
-| `spectral` | 40.5 | 31.9 (Go) | 1.3 |
-| `levenshtein` | 35.3 | 27.8 (Rust) | 1.3 |
-| `mandelbrot` | 48.3 | 41.4 (Rust) | 1.2 |
+| `graph` | 37.0 | 28.7 (Go) | 1.3 |
+| `closures` | 17.4 | 15.1 (Rust) | 1.2 |
+| `crc` | 64.1 | 55.6 (Go) | 1.2 |
 
-- `spectral` and `mandelbrot`: the other languages do not check real results. Part of the difference is the price of those checks.
-- `matrix` and `levenshtein`: Vela is faster than Go and C#. C++ and Rust do not check the results.
-- `graph`: Vela is faster than C++ and C#, and takes 5% more than Rust.
+- `graph`: Vela is faster than C++ and C#, and as fast as Rust.
+- `closures`: Vela is faster than Go and C#, and takes 14% more than C++.
+- `crc`: Vela is as fast as Rust and C#, and takes 8% more than C++.
 
 ### Memory {#memory}
 
@@ -71,24 +69,24 @@ Megabytes, the most that each program had. A Vela program starts at about 8 MB b
 | Test | Vela | C++ | Rust | Go | C# |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `fib` | 8 | **4** | 5 | 6 | 8 |
-| `sieve` | 50 | **24** | 24 | 48 | 49 |
+| `sieve` | 49 | **24** | 24 | 48 | 68 |
 | `matrix` | 33 | **10** | 10 | 18 | 33 |
 | `nbody` | 8 | **4** | 5 | 6 | 8 |
-| `map` | 346 | 102 | **62** | 79 | 346 |
+| `map` | 395 | 102 | **62** | 82 | 375 |
 | `trees` | 37 | **12** | 13 | 19 | 37 |
 | `fannkuch` | 8 | **4** | 5 | 6 | 8 |
-| `spectral` | 8 | **4** | 5 | 6 | 8 |
+| `spectral` | 9 | **4** | 5 | 6 | 9 |
 | `mandelbrot` | 8 | **4** | 5 | 6 | 8 |
 | `queens` | 8 | **4** | 5 | 6 | 8 |
 | `quicksort` | 13 | **8** | 8 | 20 | 12 |
 | `levenshtein` | 9 | **4** | 5 | 7 | 9 |
-| `crc` | 13 | **8** | 8 | 20 | 13 |
-| `shapes` | 9 | **4** | 5 | 7 | 8 |
-| `graph` | 65 | **18** | 22 | 41 | 74 |
+| `crc` | 13 | **8** | 8 | 20 | 12 |
+| `shapes` | 9 | **4** | 5 | 7 | 9 |
+| `graph` | 71 | **18** | 22 | 40 | 71 |
 | `words` | 30 | **4** | 5 | 13 | 30 |
 | `closures` | 9 | **4** | 5 | 7 | 10 |
-| `sort` | 58 | **13** | 13 | 22 | 34 |
-| `text` | 53 | 25 | **14** | 31 | 100 |
+| `sort` | 58 | **13** | 13 | 23 | 34 |
+| `text` | 52 | 25 | **14** | 30 | 92 |
 
 The collector decides when it works, so `map`, `sieve` and `matrix` can use a third more or less in another run. It also waits before it returns memory. If a server has little memory, set a limit with [`DOTNET_GCHeapHardLimit`](https://learn.microsoft.com/en-us/dotnet/core/runtime-config/garbage-collector#heap-limit), whose value is hexadecimal: `10000000` is 256 MB. The program collects more often, and fails if it needs more.
 
@@ -96,25 +94,25 @@ The collector decides when it works, so `map`, `sieve` and `matrix` can use a th
 
 | Test | What it does | Code |
 | --- | --- | --- |
-| `fib` | Calls a recursive function 331 million times | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L13) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L24) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L12) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L21) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L8) |
-| `sieve` | Finds the primes up to 20 million | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L17) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L28) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L15) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L22) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L10) |
-| `matrix` | Multiplies two matrices of 512 × 512 | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L34) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L43) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L31) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L37) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L25) |
-| `nbody` | Moves five objects that attract each other | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L68) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L69) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L60) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L63) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L54) |
-| `map` | Writes and reads numbers in a hash map | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L101) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L99) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L102) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L95) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L86) |
-| `trees` | Creates and visits many small objects | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L136) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L132) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L137) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L127) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L113) |
-| `fannkuch` | Reverses the permutations of 10 numbers | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L144) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L140) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L144) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L135) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L121) |
-| `spectral` | Computes a norm with many divisions | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L231) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L219) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L220) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L215) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L199) |
-| `mandelbrot` | Repeats a short loop of real numbers | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L254) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L236) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L238) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L237) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L220) |
-| `queens` | Places 12 queens on a chessboard | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L297) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L272) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L278) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L279) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L259) |
-| `quicksort` | Sorts an array with code of the program | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L329) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L303) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L313) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L310) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L285) |
-| `levenshtein` | Compares two sequences of 5000 numbers | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L345) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L319) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L328) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L326) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L302) |
-| `crc` | Computes CRC-32, one byte at a time | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L383) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L352) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L360) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L362) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L335) |
-| `shapes` | Calls methods of an interface | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L439) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L409) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L410) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L396) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L354) |
-| `graph` | Visits a graph made of lists | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L462) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L432) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L433) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L420) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L374) |
-| `words` | Counts texts in a hash map | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L500) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L462) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L463) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L452) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L409) |
-| `closures` | Calls a function that it receives | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L526) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L541) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L486) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L477) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L472) |
-| `sort` | Sorts 500,000 records by two fields | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L544) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L484) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L512) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L506) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L429) |
-| `text` | Creates and reads a text of 200,000 lines | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/vela/src/main.vela#L564) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/cpp/main.cpp#L510) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/rust/main.rs#L522) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/go/main.go#L526) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/csharp/Program.cs#L445) |
+| `fib` | Calls a recursive function 331 million times | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L13) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L24) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L12) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L21) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L8) |
+| `sieve` | Finds the primes up to 20 million | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L17) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L28) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L15) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L22) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L10) |
+| `matrix` | Multiplies two matrices of 512 × 512 | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L34) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L43) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L31) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L37) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L25) |
+| `nbody` | Moves five objects that attract each other | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L68) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L69) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L60) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L63) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L54) |
+| `map` | Writes and reads numbers in a hash map | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L101) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L99) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L102) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L95) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L86) |
+| `trees` | Creates and visits many small objects | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L136) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L132) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L137) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L127) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L113) |
+| `fannkuch` | Reverses the permutations of 10 numbers | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L144) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L140) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L144) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L135) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L121) |
+| `spectral` | Computes a norm with many divisions | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L231) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L219) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L220) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L215) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L199) |
+| `mandelbrot` | Repeats a short loop of real numbers | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L254) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L236) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L238) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L237) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L220) |
+| `queens` | Places 12 queens on a chessboard | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L297) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L272) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L278) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L279) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L259) |
+| `quicksort` | Sorts an array with code of the program | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L329) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L303) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L313) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L310) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L285) |
+| `levenshtein` | Compares two sequences of 5000 numbers | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L345) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L319) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L328) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L326) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L302) |
+| `crc` | Computes CRC-32, one byte at a time | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L383) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L352) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L360) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L362) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L335) |
+| `shapes` | Calls methods of an interface | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L439) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L409) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L410) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L396) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L354) |
+| `graph` | Visits a graph made of lists | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L462) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L432) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L433) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L420) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L374) |
+| `words` | Counts texts in a hash map | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L500) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L462) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L463) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L452) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L409) |
+| `closures` | Calls a function that it receives | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L526) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L541) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L486) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L477) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L472) |
+| `sort` | Sorts 500,000 records by two fields | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L544) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L484) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L512) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L506) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L429) |
+| `text` | Creates and reads a text of 200,000 lines | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/vela/src/main.vela#L564) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/cpp/main.cpp#L510) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/rust/main.rs#L522) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/go/main.go#L526) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/csharp/Program.cs#L445) |
 
 ## An HTTP server {#http}
 
@@ -128,6 +126,27 @@ Requests per second, and below them the time in which 99% of the requests had an
 | JSON in and out | **168,447**<br>1.00 ms | 122,202<br>2.60 ms | 115,472<br>4.21 ms | 154,506<br>1.05 ms |
 
 Go uses `net/http`, Rust uses axum and C# uses ASP.NET Core. Vela runs on the same server as C#, so a difference between those two is in the code around it. The test ran on Windows only, and Go and Rust are usually compared on Linux. Measure on your own system before you decide.
+
+## From 0.12 to 0.13 {#from-0-12}
+
+Four programs changed. The other tests differ by 10% or less, which is what the place of a function or the garbage collector can change. The code of the programs is the same.
+
+| Test | 0.12.0 | 0.13.0 | Time |
+| --- | ---: | ---: | ---: |
+| `levenshtein` | 34.6 | 15.2 | -56% |
+| `matrix` | 25.8 | 16.1 | -38% |
+| `mandelbrot` | 47.2 | 30.3 | -36% |
+| `spectral` | 39.0 | 27.3 | -30% |
+
+- **Four rows in one pass.** `matrix` adds a row of numbers to the same result once per iteration. Now four iterations go together, so the program reads and writes the result once instead of four times.
+- **Two divisions at once.** `spectral` adds many divisions. The program computes them two at a time and adds them in the order of your code, so the sum has the same digits.
+- **Rows that use the element before.** `levenshtein` takes the smallest of three numbers, and one of them is the result of the iteration before. The program computes four results at a time.
+- **Two pixels at once.** `mandelbrot` repeats a short `while` for each pixel. Two iterations of the outer loop advance together until one of them ends, and then each one finishes alone.
+
+Every check is still there. If one of those results is infinite, undefined or too large, the program repeats that part one iteration at a time. The failure has the same message and the same line as before, and the arrays have the same values.
+
+These changes need simple loops: numbers, operations and functions that only return an expression. The first two work with `Array` and `List`, and the third one with `Array`. `matrix` needs rows of at least eight `Double`. On a processor without vector instructions, or with fewer iterations, the loop works as before. A product of matrices of 4 × 4 takes up to 9% more time, and one of 8 × 8 takes 14% less.
+
 
 ## From 0.11 to 0.12 {#from-0-11}
 
@@ -231,9 +250,9 @@ You do not need to change your code. Compile the program again with 0.9, and the
 Install the compilers that you want to compare. A language without its compiler is left out.
 
 ```console
-git clone --branch v0.12.0 https://github.com/stescobedo92/VelaMiniCompiler.git
+git clone --branch v0.13.0 https://github.com/stescobedo92/VelaMiniCompiler.git
 cd VelaMiniCompiler
 node benchmarks/languages/run.mjs --rounds 7 --memory yes
 ```
 
-These results come from an Intel Core i9-12900K with Windows 11, on its fast cores and with the computer almost idle. The compilers were clang 22.1.3, rustc 1.99.1, Go 1.27.5 and the .NET SDK 10.0.405, all of them optimizing for speed. The [instructions](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/benchmarks/languages/README.md) explain the options and the HTTP test.
+These results come from an Intel Core i9-12900K with Windows 11, on its fast cores and with the computer almost idle. The compilers were clang 22.1.3, rustc 1.99.1, Go 1.27.5 and the .NET SDK 10.0.405, all of them optimizing for speed. The [instructions](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/benchmarks/languages/README.md) explain the options and the HTTP test.

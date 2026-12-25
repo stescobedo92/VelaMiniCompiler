@@ -114,11 +114,11 @@ Time in milliseconds of the [test program](https://github.com/stescobedo92/VelaM
 
 | Test | Normal loop | 8 fast cores | All the cores |
 | --- | ---: | ---: | ---: |
-| Mandelbrot of 1000 × 1000 | 45.8 | 6.2 | 3.6 |
-| Two matrices of 512 × 512 | 26.0 | 5.7 | 4.5 |
-| Spectral norm, 40 loops of 1000 rows | 61.8 | 9.3 | 8.0 |
-| `sort` of 2,000,000 `Int` | 11.4 | 2.5 | 2.5 |
-| `sort_with` of 500,000 records | 11.6 | 3.0 | 2.7 |
+| Mandelbrot of 1000 × 1000 | 31.4 | 4.2 | 2.5 |
+| Two matrices of 512 × 512 | 16.6 | 3.8 | 3.2 |
+| Spectral norm, 40 loops of 1000 rows | 58.8 | 8.9 | 7.6 |
+| `sort` of 2,000,000 `Int` | 11.3 | 2.7 | 2.3 |
+| `sort_with` of 500,000 records | 9.9 | 1.6 | 1.3 |
 
 - **Use it for the outer loop.** Starting a loop costs about one microsecond. A loop of eight additions is much slower this way.
 - **It does not ask for more cores than it needs.** A loop that takes less than about 10 microseconds stays on one or two threads, and `sort` uses one core for fewer than 32,768 numbers.
