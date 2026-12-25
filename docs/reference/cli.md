@@ -12,7 +12,7 @@ vela new console|api|library|gui|package|app|kernel|realtime <name>
 vela build <file-or-package> --target desktop|web|android|kernel-x86|realtime-x86|realtime-avr
 ~~~
 
-See [what is new in 0.12.0](/release/changelog#v0-12-0). Use the examples from tag `v0.12.0`.
+See [what is new in 0.13.0](/release/changelog#v0-13-0). Use the examples from tag `v0.13.0`.
 
 For practical measurements, see the [development examples and their limits](/overview/development#metrics).
 
@@ -38,7 +38,7 @@ vela profile [file.vela | package] [-- arguments...]
 vela portable file.vela --target llvm|object|native|wasm32|wasi [--output directory]
 ~~~
 
-::: info Vela 0.12.0
+::: info Vela 0.13.0
 Use `vela doctor` to verify the runtime and the [C++ linker](/getting-started/install#native-linker) of native builds. Run `vela workspace check examples/packages` and `vela workspace test examples/packages` from the [example checkout](../examples/#setup). See the [tested command sequence](../examples/project-tools#checks).
 :::
 

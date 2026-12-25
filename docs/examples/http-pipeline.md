@@ -5,7 +5,7 @@ description: "Test a middleware chain, check readiness and exercise an authentic
 
 # Controllers and request policies
 
-Use the [0.12.0 source tree](./#setup). The same file contains **two servers**. `vela test` starts a short-lived API on a free port. `vela run` starts a different server on `8093` with a JWT-protected profile.
+Use the [0.13.0 source tree](./#setup). The same file contains **two servers**. `vela test` starts a short-lived API on a free port. `vela run` starts a different server on `8093` with a JWT-protected profile.
 
 ## Follow a request through the filters {#filters}
 
@@ -56,7 +56,7 @@ Expect `401` without a token. For an authenticated integration, configure the sa
 dotnet test tests/Vela.Http.Runtime.Tests/Vela.Http.Runtime.Tests.csproj -c Release --filter FullyQualifiedName~PipelineTests
 ~~~
 
-The [five transport tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.12.0/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cover startup with a missing authentication policy, bearer roles, CORS preflight and rate limiting, fragmented WebSocket messages and an HTTPS listener with its own certificate.
+The [five transport tests](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.13.0/tests/Vela.Http.Runtime.Tests/PipelineTests.cs) cover startup with a missing authentication policy, bearer roles, CORS preflight and rate limiting, fragmented WebSocket messages and an HTTPS listener with its own certificate.
 
 - `allow_origin` expects an exact origin. The sample permits `https://client.example`. The limit is 10 requests per remote IP in a 60-second window. Excess requests get `429`.
 - The test server maps `/chat` to a text handler that replies with `ack:` followed by the message. The administrator server registers only the protected controller.

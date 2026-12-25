@@ -1,6 +1,6 @@
 [package]
 name = "vela.core.secret"
-version = "0.12.0"
+version = "0.13.0"
 kind = "source-library"
 summary = "Values that never appear in the output, in logs or in JSON."
 authors = "Vela"

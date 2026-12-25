@@ -5,7 +5,7 @@ description: "Valida JSON anidado, lee la configuración YAML de un servicio y p
 
 # Documentos tipados y flujos binarios
 
-Abre el [código de 0.12.0](./#setup). Ejecuta esta página desde `examples/integration`. El primer programa busca la carpeta `migrations` en ese directorio.
+Abre el [código de 0.13.0](./#setup). Ejecuta esta página desde `examples/integration`. El primer programa busca la carpeta `migrations` en ese directorio.
 
 ~~~sh
 cd examples/integration
