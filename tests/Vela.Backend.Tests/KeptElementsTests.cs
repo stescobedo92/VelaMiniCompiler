@@ -63,6 +63,7 @@ public sealed class KeptElementsTests
     [Theory]
     [InlineData("a[i] += a[i - 1];", true)]
     [InlineData("a[i] = a[i - 1] + 1;", true)]
+    [InlineData("let unused = 1; a[i] = a[i - 1] + 1;", true)]
     [InlineData("b[i] = a[i - 1] + a[i] + a[i + 1];", true)]
     [InlineData("let x = a[i]; if x > 3 { b[i] = a[i - 1]; } else { b[i] = 0 - a[i - 1]; }", true)]
     [InlineData("let x = a[i]; if x > 3 && a[i - 1] > 2 { total += 1; }", true)]

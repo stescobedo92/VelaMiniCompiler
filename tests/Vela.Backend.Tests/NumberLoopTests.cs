@@ -1,0 +1,388 @@
+using System.Diagnostics;
+using Vela.Core.Source;
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+/// <summary>Loops over numbers that compute several iterations at a time.</summary>
+public sealed class NumberLoopTests
+{
+    private const string Functions = """
+        include vela.core.math as math;
+        fn pick(v: Array<Double>, i: Int) -> Double { return v[i]; }
+        fn square(x: Double) -> Double { return x * x; }
+        fn cell(i: Int, j: Int) -> Double { return 1.0 / Double((i + j) * (i + j + 1) / 2 + i + 1); }
+        fn reals(count: Int, scale: Double) -> Array<Double> {
+            let result = Array<Double>(count);
+            for i in 0..count { result[i] = Double(i * 7 % 11 - 3) * scale; }
+            return result;
+        }
+        fn show(a: Array<Double>) -> Void { for x in a { print(x); } }
+
+        """;
+
+    [Fact]
+    public void AProductOfMatricesGivesTheSameNumbers()
+    {
+        const string Source = Functions + """
+            fn product(a: Array<Double>, b: Array<Double>, c: Array<Double>, n: Int) -> Void {
+                for i in 0..n {
+                    for k in 0..n {
+                        let x = a[i * n + k];
+                        for j in 0..n { c[i * n + j] += x * b[k * n + j]; }
+                    }
+                }
+            }
+            fn attempt(n: Int, place: Int, value: Double, inFirst: Bool) -> Void {
+                let a = reals(n * n, 0.5);
+                let b = reals(n * n, 0.25);
+                let c = Array<Double>(n * n);
+                if place >= 0 && inFirst { a[place] = value; }
+                if place >= 0 && !inFirst { b[place] = value; }
+                try { product(a, b, c, n); } catch VelaRuntimeException error { print(error.message); }
+                show(c);
+            }
+            fn main() -> Void {
+                for n in [1, 4, 7, 8, 9, 11, 16, 17, 23] { attempt(n, -1, 0.0, true); }
+                for place in 0..81 { attempt(17, place * 3, 1.7e308, place % 2 == 0); }
+                attempt(70, 4000, 1.7e308, false);
+                let same = reals(400, 1.0e-3);
+                product(same, same, same, 20);
+                show(same);
+            }
+            """;
+        Assert.Contains("VelaLoops.CanJoin", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        Assert.Contains("Double ", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("let x = a[i * w + k];", "c[i * w + j] += x * b[k * w + j]", true)]
+    [InlineData("let x = a[i * w + k];", "c[i * w + j] -= b[k * w + j] / x", true)]
+    [InlineData("let x = 1.0 / a[i * w + k]; let r = k + 1;", "c[i * w + j] += x * b[(r - 1) * w + j]", true)]
+    [InlineData("let x = Double(k) * y;", "c[i * w + j] += (x + a[k * w + j]) * 0.5", true)]
+    [InlineData("let x = a[i * w + k] * 1.0e10;", "c[i * w + j] += b[k * w + j] / x", true)]
+    [InlineData("let x = 1.0 / (a[i * w + k] * 1.0e10);", "c[i * w + j] += b[k * w + j] * x", true)]
+    [InlineData("let x = a[i * w + k] * 1.0e10; let _r = k + 2147483640;", "c[i * w + j] += b[k * w + j]", true)]
+    [InlineData("let x = 0.1 * Double(k);", "c[i * w + j] += x * pick(b, k * w + j)", false)]
+    [InlineData("let x = pick(c, i * w + k);", "c[i * w + j] += x * b[k * w + j]", false)]
+    [InlineData("let x = pick(a, k);", "c[i * w + j] += x * b[k * w + j]", false)]
+    [InlineData("let x = a[i * w + k];", "c[k * w + j] += x * b[i * w + j]", false)]
+    [InlineData("let x = a[i * w + k];", "c[i * w + j] *= x + b[k * w + j]", false)]
+    [InlineData("let x = a[i * w + k];", "c[i * w + j] = x * b[k * w + j]", false)]
+    public void LoopsThatAddToTheSameElementsJoinTheirIterations(string declarations, string statement, bool expected)
+    {
+        var source = Functions + $$"""
+            fn work(a: Array<Double>, b: Array<Double>, c: Array<Double>, w: Int, h: Int, y: Double) -> Void {
+                for i in 0..h {
+                    for k in 0..h {
+                        {{declarations}}
+                        for j in 0..w { {{statement}}; }
+                    }
+                }
+            }
+            fn attempt(a: Array<Double>, b: Array<Double>, c: Array<Double>, w: Int, h: Int, y: Double) -> Void {
+                try { work(a, b, c, w, h, y); } catch VelaRuntimeException error { print(error.message); }
+                show(c);
+            }
+            fn main() -> Void {
+                let large = Array<Double>(230);
+                for i in 0..230 { large[i] = 1.0e307; }
+                // Eight iterations leave none for the normal loop, which would report the failure too.
+                attempt(large, reals(230, 0.5), reals(230, 1.0), 23, 8, 0.5);
+                for scale in [0.1, 1.0e153, 1.0e307] {
+                    // The fast loop needs rows of 16 numbers when a vector has four.
+                    for length in [230, 229, 130] {
+                        attempt(reals(230, scale), reals(length, scale), reals(230, 1.0), 23, 10, 0.5);
+                        attempt(reals(length, scale), reals(230, scale), reals(230, 1.0), 23, 10, 0.5);
+                        attempt(reals(230, scale), reals(230, scale), reals(length, 1.0), 23, 10, 1.0e308);
+                    }
+                    let same = reals(230, scale);
+                    attempt(same, reals(230, scale), same, 23, 10, 0.5);
+                    attempt(reals(230, scale), same, same, 23, 10, 0.5);
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("VelaLoops.CanJoin", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("sum += v[j] / Double(j + 1)", true)]
+    [InlineData("sum = sum - 1.0 / Double(j * j * m + 1)", true)]
+    [InlineData("sum += cell(m, j) * v[j]", true)]
+    [InlineData("sum += math.sqrt(v[j + m]) * 2.0", true)]
+    [InlineData("let x = Double(j) + 0.5; sum += 4.0 / (1.0 + x * x)", true)]
+    [InlineData("let k = j - m; let x = v[k] * v[k]; sum -= y / (x + 1.0)", true)]
+    [InlineData("let x = v[j]; sum += 1.0 / square(x)", true)]
+    [InlineData("sum += v[j * 2] / y", true)]
+    [InlineData("sum += v[j] / (y * y)", true)]
+    [InlineData("sum += v[j] * v[j]", false)]
+    [InlineData("sum *= 1.0 / v[j]", false)]
+    [InlineData("sum += sum / Double(j + 1)", false)]
+    [InlineData("sum += v[j * 2] * y", false)]
+    public void SumsOfDivisionsComputeTwoAtATime(string statements, bool expected)
+    {
+        foreach (var limit in new[] { "from..to", "from..=to" })
+        {
+            var source = Functions + $$"""
+                fn work(v: Array<Double>, from: Int, to: Int, m: Int, y: Double) -> Double {
+                    var sum = 0.0;
+                    for j in {{limit}} { {{statements}}; }
+                    return sum;
+                }
+                fn attempt(v: Array<Double>, from: Int, to: Int, m: Int, y: Double) -> Void {
+                    try { print(work(v, from, to, m, y)); } catch VelaRuntimeException error { print(error.message); }
+                }
+                fn main() -> Void {
+                    for scale in [1.0, 0.1, 1.0e154, 1.0e307] {
+                        for to in [0, 7, 8, 9, 20, 39] { attempt(reals(40, scale), 0, to, 1, scale); }
+                    }
+                    for place in 0..12 {
+                        for value in [0.0, -1.0, 1.7e308] {
+                            let v = Array<Double>(20);
+                            for i in 0..20 { v[i] = 1.5 + Double(i); }
+                            v[place] = value;
+                            attempt(v, 0, 12, 0, 1.0e10);
+                        }
+                    }
+                    let v = reals(40, 0.5);
+                    attempt(v, -1, 20, 1, 2.0);
+                    attempt(v, 0, 20, 46341, 2.0);
+                    attempt(v, 46320, 46360, 1, 2.0);
+                    attempt(v, 2147483600, 2147483647, 1, 2.0);
+                }
+                """;
+            _ = GeneratedProgram.RunBothWays(source);
+            Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("VelaPairs.Next", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void ASumThatFailsAfterManyIterationsFailsInTheSamePlace()
+    {
+        const string Source = Functions + """
+            fn work(n: Int, y: Double) -> Double {
+                var sum = 0.0;
+                for j in 0..n { sum += 1.0e303 / (y - Double(j)); }
+                return sum;
+            }
+            fn main() -> Void {
+                for y in [0.5, 65535.0, 65536.0, 65537.0, 150000.0, 150001.0, 300000.5] {
+                    try { print(work(200000, y)); } catch VelaRuntimeException error { print(error.message); }
+                }
+            }
+            """;
+        Assert.Contains("VelaPairs.Next", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        Assert.Contains("Double division by zero", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("var x = p[j - 1] + cost[j]; if p[j] + 1 < x { x = p[j] + 1; } if c[j - 1] + 1 < x { x = c[j - 1] + 1; } c[j] = x", true)]
+    [InlineData("let k = if cost[j] == 2 { 0 } else { 1 }; c[j] = math.min(math.min(p[j] + 1, c[j - 1] + 1), p[j - 1] + k)", true)]
+    [InlineData("var x = p[j]; if cost[j] != 1 && p[j - 1] >= 2 { x = math.max(x, p[j - 1] + 5); } c[j] = math.max(x, c[j - 1] - gap)", true)]
+    [InlineData("var x = p[j]; if cost[j] > 1 { x += cost[j]; } else { x -= gap; } c[j] = math.min(x, c[j - 1] + gap)", true)]
+    [InlineData("var x = p[j]; if x > cost[j] + 1 { x = cost[j] + 1; } c[j] = math.min(c[j - 1] + 1, x)", true)]
+    [InlineData("var x = p[j]; if x <= cost[j] { x = cost[j]; } if c[j - 1] - 1 >= x { x = c[j - 1] - 1; } c[j] = x", true)]
+    [InlineData("let a = p[j] + p[j]; let b = a + a; let d = b + b; let e = d + d; c[j] = math.min(e, c[j - 1] + 1)", false)]
+    [InlineData("c[j] = c[j - 1] + p[j]", false)]
+    [InlineData("c[j] = math.min(p[j] * 2, c[j - 1] + 1)", false)]
+    [InlineData("c[j] = math.min(p[j], c[j - 2] + 1)", false)]
+    [InlineData("c[j] = math.min(p[j], c[j - 1] + cost[j])", false)]
+    public void RowsThatUseTheElementBeforeComputeFourAtATime(string statements, bool expected)
+    {
+        var source = $$"""
+            include vela.core.math as math;
+            fn work(p: Array<Int>, c: Array<Int>, cost: Array<Int>, n: Int, gap: Int) -> Void {
+                for j in 1..n { {{statements}}; }
+            }
+            fn ints(count: Int, first: Int) -> Array<Int> {
+                let result = Array<Int>(count);
+                for i in 0..count { result[i] = first + i * 7919 % 13; }
+                return result;
+            }
+            fn attempt(p: Array<Int>, c: Array<Int>, cost: Array<Int>, n: Int, gap: Int) -> Void {
+                try { work(p, c, cost, n, gap); } catch VelaRuntimeException error { print(error.message); }
+                for x in c { print(x); }
+            }
+            fn main() -> Void {
+                for n in [2, 16, 17, 18, 21, 40, 41] { attempt(ints(40, 0), ints(40, 3), ints(40, -5), n, 1); }
+                for first in [268435440, -268435460, 2147483630, -2147483640] {
+                    attempt(ints(40, first), ints(40, 0), ints(40, 0), 40, 1);
+                    attempt(ints(40, 0), ints(40, first), ints(40, 0), 40, 1);
+                    attempt(ints(40, 0), ints(40, 0), ints(40, first), 40, 1);
+                }
+                for gap in [0, -1, 1048576, 1048577, -1048577, 2147483647] { attempt(ints(40, 0), ints(40, 0), ints(40, 0), 40, gap); }
+                for place in 0..40 {
+                    let p = ints(40, 0);
+                    p[place] = if place % 2 == 0 { 2147483647 } else { -2147483647 };
+                    attempt(p, ints(40, 0), ints(40, 0), 40, 1);
+                }
+                let same = ints(40, 0);
+                attempt(same, same, ints(40, 0), 40, 1);
+                attempt(ints(40, 0), same, same, 40, 1);
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("VelaRowLoops.IsLong", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("i < limit && a * a + b * b <= 4.0", "let t = a * a - b * b + c; b = 2.0 * a * b + y; a = t; i += 1;", "steps += i;", true)]
+    [InlineData("i < limit && math.abs(a * a - c) > 0.001", "a = 0.5 * (a + c / a); i += 1;", "v[x] = a;", true)]
+    [InlineData("limit > i", "a = a * c; i = i + 1;", "if i > 3 { continue; } steps += 1;", true)]
+    [InlineData("i < limit && b < 1.0e100", "i += 1; a += b; b *= c;", "if a > 1.0e9 { return a; }", true)]
+    [InlineData("i < limit && a < 1.0e10", "a = square(a) + c; i += 1;", "steps += i;", true)]
+    [InlineData("i < limit", "a = 1.0 / (a + c); b = b + Double(i * 200000000); i += 1;", "steps += i;", true)]
+    [InlineData("i < limit && a * a > 0.001", "a = 0.5 / (a + c) + y; i += 1;", "steps += i;", true)]
+    [InlineData("i < limit && a * a - b > -50.0", "a = a / (b + 1.0e200); i += 1;", "steps += i;", true)]
+    [InlineData("i < limit && a < 1.0e10", "a = a * a + pick(v, 0); i += 1;", "v[0] = a * 0.5;", false)]
+    [InlineData("i < limit && a < 1.0e10", "a = a * a + v[0]; i += 1;", "v[0] = a * 0.5;", false)]
+    [InlineData("i < limit && a < 1.0e10", "a = a * a + Double(steps); i += 1;", "steps += i;", false)]
+    [InlineData("i < limit && a < 1.0e10", "a = a * a + c; i += 1;", "if i == 5 { break; }", false)]
+    [InlineData("a < 1.0e10", "a = a * 2.0 + 1.0; i += 1;", "steps += i;", false)]
+    [InlineData("i < limit", "if a > 2.0 { a = 0.5; } a = a * c; i += 1;", "steps += i;", false)]
+    public void RepeatedOperationsAdvanceTwoIterations(string condition, string operations, string rest, bool expected)
+    {
+        var source = Functions + $$"""
+            fn work(v: Array<Double>, n: Int, limit: Int, y: Double) -> Double {
+                var total = 0.0;
+                var steps = 0;
+                for x in 0..n {
+                    let c = Double(x) * y + 0.5;
+                    var a = 1.0;
+                    var b = 0.25;
+                    var i = 0;
+                    while {{condition}} { {{operations}} }
+                    v[x + 1] = b;
+                    total += a;
+                    {{rest}}
+                }
+                return total + Double(steps);
+            }
+            fn attempt(n: Int, limit: Int, y: Double) -> Void {
+                let v = reals(20, 0.1);
+                try { print(work(v, n, limit, y)); } catch VelaRuntimeException error { print(error.message); }
+                show(v);
+            }
+            fn main() -> Void {
+                for y in [0.1, -0.1, 0.0, 3.0, -0.25, 1.0e10, 1.0e200, 1.0e307] {
+                    for n in [0, 1, 7, 8, 9, 15, 25] { for limit in [0, 1, 8, 30] { attempt(n, limit, y); } }
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("Lane = 0;", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("0", true)]
+    [InlineData("limit", true)]
+    [InlineData("x", false)]
+    [InlineData("limit - x", false)]
+    public void IterationsThatAdvanceTogetherCountFromTheSameNumber(string first, bool expected)
+    {
+        var source = $$"""
+            fn work(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n {
+                    var a = Double(x);
+                    var i = {{first}};
+                    while i < 30 { a = a * 0.75 + 1.0; i += 1; }
+                    total += a * Double(i);
+                }
+                return total;
+            }
+            fn main() -> Void { for limit in [0, 3, 29, 40] { for n in [8, 9, 40] { print(work(n, limit)); } } }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("Lane = 0;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ALongRepetitionReportsAFailureSoon()
+    {
+        const string Source = """
+            fn work(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n {
+                    var a = Double(x) + 1.0;
+                    var i = 0;
+                    while i < limit { a = a * 2.0; i += 1; }
+                    total += a;
+                }
+                return total;
+            }
+            fn main() -> Void { try { print(work(10, 2147483647)); } catch VelaRuntimeException error { print(error.message); } }
+            """;
+        Assert.Contains("Lane = 0;", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        var program = GeneratedProgram.Prepare(Source, optimize: true);
+        var start = Stopwatch.GetTimestamp();
+        Assert.Contains("(program.vela:6:33)", program(), StringComparison.Ordinal);
+        Assert.InRange(Stopwatch.GetElapsedTime(start), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+    }
+
+    [Theory]
+    [InlineData("let _k = i + big;", "Int addition")]
+    [InlineData("let k = i + big; let _m = k - 1;", "Int addition")]
+    public void AVectorLoopReportsTheOverflowOfAnIntThatNothingUses(string declarations, string operation)
+    {
+        var source = $$"""
+            fn work(a: Array<Double>, b: Array<Double>, big: Int) -> Void { for i in 0..96 { {{declarations}} a[i] = b[i] * 2.0; } }
+            fn main() -> Void {
+                let a = Array<Double>(96);
+                let b = Array<Double>(96);
+                for i in 0..96 { b[i] = Double(i); }
+                for big in [1, 2147483600] {
+                    try { work(a, b, big); } catch VelaRuntimeException error { print(error.message); }
+                    for x in a { print(x); }
+                }
+            }
+            """;
+        Assert.Contains("VelaLoops.Window", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        Assert.Contains($"Arithmetic overflow during '{operation}'", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("for j in 0..n { let unused = j; a[j] += b[j] * 2.0; }", "VelaLoops.Window")]
+    [InlineData("for j in 0..n { var same = 2.0; var x = 1.0; var i = 0; while i < n { x = x * 0.5 + same; i += 1; } a[j] = x; }", "Lane = 0;")]
+    public void AWarningInALoopDoesNotMakeItSlow(string loop, string expected)
+    {
+        var source = $$"""
+            fn work(a: Array<Double>, b: Array<Double>, n: Int) -> Void { {{loop}} }
+            fn main() -> Void { let a = Array<Double>(30); work(a, a, 20); for x in a { print(x); } }
+            """;
+        Assert.Contains(expected, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+        _ = Assert.Single(VelaCompiler.Compile(new SourceText(source, "program.vela")).Diagnostics);
+    }
+
+    [Fact]
+    public void AnElementWithAComputedIndexCanChangeWithTheResultOfAFunction()
+    {
+        const string Source = """
+            fn pick(v: Array<Double>, i: Int) -> Double { return v[i]; }
+            fn work(b: Array<Double>, c: Array<Double>, w: Int, from: Int, n: Int) -> Void {
+                for i in from..n {
+                    for j in 1..10 { c[i * w + j] *= pick(b, i * w + j); c[i * w - j + w] += pick(b, j) + 1.0; }
+                }
+            }
+            fn main() -> Void {
+                for (w, from) in [(10, 0), (60, 0), (1073741824, 0), (1073741824, 2), (2147483647, 1), (-2147483647, 1)] {
+                    let b = Array<Double>(100);
+                    let c = Array<Double>(100);
+                    for i in 0..100 { b[i] = Double(i); c[i] = 1.0; }
+                    try { work(b, c, w, from, 3); } catch VelaRuntimeException error { print(error.message); }
+                    for x in c { print(x); }
+                }
+            }
+            """;
+        Assert.Contains("Arithmetic overflow during 'Int addition'", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void RandomProgramsGiveTheSameResults(int seed) => _ = GeneratedProgram.RunBothWays(RandomNumberLoops.Create(seed));
+}

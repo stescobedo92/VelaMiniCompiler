@@ -113,7 +113,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine("}");
             _writer.Unindent();
             _writer.WriteLine("}");
-            return kept.IsAbandoned || _diagnostics.Items.Count != diagnostics ? null : _writer.Since(start);
+            return kept.IsAbandoned || _diagnostics.HasErrors ? null : _writer.Since(start);
         }
         finally
         {

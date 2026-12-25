@@ -12,9 +12,22 @@ namespace Vela.Runtime;
 /// </remarks>
 public static class VelaLoops
 {
+    // How many iterations run between two tests of the elements that all of them change.
+    private const int JoinedIterations = 64;
+
+    // How many additions there are at most between two tests, unless four iterations have more.
+    private const int JoinedWork = 1 << 22;
+
+    // A loop that joins iterations keeps a copy of the elements that it changes, which should not use much memory.
+    private const int MaximumJoinedElements = 1 << 20;
+
     /// <summary>Tells whether a loop has at least one block of <paramref name="vectors"/> vectors.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsLong<T>(long count, int vectors) where T : struct => Vector.IsHardwareAccelerated && count >= (long)vectors * Vector<T>.Count;
+
+    /// <summary>Tells whether a number computed with 64 bits can be an index. One that overflowed an Int cannot.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsIndex(long value) => (ulong)value < (ulong)Array.MaxLength;
 
     /// <summary>Gets the elements that a loop uses, or nothing if one of its indexes is wrong.</summary>
     /// <param name="array">The array, or null when it was not found.</param>
@@ -71,9 +84,69 @@ public static class VelaLoops
     public static void Store<T>(Vector<T> value, ref T start, nint position, int vector) where T : struct =>
         value.StoreUnsafe(ref start, (nuint)(position + (vector * Vector<T>.Count)));
 
+    /// <summary>Tells whether a loop has iterations to join, and each one has enough elements.</summary>
+    /// <param name="start">The first value of the loop.</param>
+    /// <param name="end">The end of the loop, which is not part of it.</param>
+    /// <param name="count">The number of elements that each iteration changes.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool CanJoin<T>(int start, int end, long count) where T : struct => IsLong<T>(count, 4) && count <= MaximumJoinedElements && (long)end - start >= 4;
+
+    /// <summary>Gets the end of the next iterations that run in groups of four before a test.</summary>
+    /// <param name="start">The first value, which is at least four iterations before <paramref name="end"/>.</param>
+    /// <param name="end">The end of the loop, which is not part of it.</param>
+    /// <param name="count">The number of elements that each iteration changes.</param>
+    public static int JoinedEnd(int start, int end, long count) =>
+        start + (int)(Math.Min((long)end - start, Math.Clamp(JoinedWork / count, 4, JoinedIterations)) & ~3L);
+
+    /// <summary>Tells whether all the elements of a window are finite numbers.</summary>
+    public static bool AreFinite<T>(Span<T> window) where T : struct, INumberBase<T>
+    {
+        ref var start = ref MemoryMarshal.GetReference(window);
+        var tests = Vector<T>.Zero;
+        nint position = 0;
+        for (; position <= window.Length - (2 * Vector<T>.Count); position += 2 * Vector<T>.Count)
+        {
+            tests |= Test(Load(ref start, position, 0)) | Test(Load(ref start, position, 1));
+        }
+
+        for (; position < window.Length; position++)
+        {
+            if (!T.IsFinite(Unsafe.Add(ref start, position)))
+            {
+                return false;
+            }
+        }
+
+        return tests == Vector<T>.Zero;
+    }
+
+    /// <summary>Gets all the elements of a collection, or nothing when there is no collection.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Span<T> All<T>(VelaArray<T>? array) where T : struct => array is null ? default : array.Items;
+
+    /// <inheritdoc cref="All{T}(VelaArray{T})"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Span<T> All<T>(VelaVector<T>? array) where T : struct => array is null ? default : array.Items;
+
+    /// <summary>Reads an element, or gives NaN when there is no element or no collection.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Read<T>(VelaArray<T>? array, long index) where T : struct, IFloatingPointIeee754<T> => Read(All(array), index);
+
+    /// <inheritdoc cref="Read{T}(VelaArray{T}, long)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Read<T>(VelaVector<T>? array, long index) where T : struct, IFloatingPointIeee754<T> => Read(All(array), index);
+
+    /// <summary>Gets one of the elements of a window that no block has.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref T At<T>(ref T start, nint position) where T : struct => ref Unsafe.Add(ref start, position);
+
     /// <summary>Gives zero for each finite number, and NaN for the others.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector<T> Test<T>(Vector<T> value) where T : struct => value - value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static T Read<T>(Span<T> items, long index) where T : struct, IFloatingPointIeee754<T> =>
+        (ulong)index < (ulong)items.Length ? items[(int)index] : T.NaN;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Span<T> Window<T>(Span<T> items, long first, long last, long count) where T : struct =>

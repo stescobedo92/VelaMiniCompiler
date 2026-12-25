@@ -20,7 +20,7 @@ internal sealed partial class CSharpEmitter
     /// <param name="IsComputed">Whether an operation produced the value, so it may not be finite.</param>
     private readonly record struct VectorValue(Func<int, string> Code, bool IsComputed);
 
-    private sealed class VectorLoop(string identifier, string variable, Scope first, Scope last)
+    private sealed class VectorLoop(string identifier, string variable, Scope first, Scope last, string? count = null, string? position = null)
     {
         private int _names;
 
@@ -30,9 +30,14 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the scope where the loop variable has the value of the last iteration.</summary>
         public Scope Last { get; } = last;
 
-        public string Count { get; } = "__velaCount" + identifier;
+        public string Count { get; } = count ?? "__velaCount" + identifier;
 
-        public string Position { get; } = "__velaPosition" + identifier;
+        public string Position { get; } = position ?? "__velaPosition" + identifier;
+
+        /// <summary>
+        /// Gets or sets whether several iterations of the loop around this one run together, so none can read what the loop writes.
+        /// </summary>
+        public bool IsJoined { get; set; }
 
         public VelaType Element { get; set; } = VelaType.Double;
 
@@ -149,6 +154,8 @@ internal sealed partial class CSharpEmitter
             else
             {
                 vector.Slopes[name] = slope!.Value;
+                RequireNoOverflow(first, vector.Conditions);
+                RequireNoOverflow(last, vector.Conditions);
             }
 
             if (!vector.First.TryAdd(name, new VariableSymbol(first.Type, false, name) { Name = name, Value = isReal ? null : first })
@@ -159,6 +166,18 @@ internal sealed partial class CSharpEmitter
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Adds the condition that the operations of an Int are exact. The value may not be the index of any element, so no
+    /// other condition would find the overflow. One that grows by the same amount each time is exact between two exact ends.
+    /// </summary>
+    private static void RequireNoOverflow(ExpressionResult value, List<string> conditions)
+    {
+        if (PureOf(value) is null)
+        {
+            conditions.Add($"VelaLoops.IsIndex({ElementIndex(value)})");
+        }
     }
 
     /// <summary>Returns how much an Int grows in each iteration, or null if it does not grow by a constant amount.</summary>
@@ -244,7 +263,7 @@ internal sealed partial class CSharpEmitter
                 return vector.Values.GetValueOrDefault(name.Identifier.Text);
             case IndexExpressionSyntax index:
                 return VectorWindow(index, vector) is { } window
-                    ? new VectorValue(vector.Varies(index) ? WindowVector(window, vector) : _ => window, false)
+                    ? new VectorValue(vector.Varies(index) ? WindowVector(window, vector) : lane => lane == SingleElement ? window + "Value" : window, false)
                     : null;
             case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation:
                 return VectorOf(negation.Operand, vector) is { } operand ? operand with { Code = lane => $"(-{operand.Code(lane)})" } : null;
@@ -252,7 +271,7 @@ internal sealed partial class CSharpEmitter
                 return VectorOf(binary.Left, vector) is { } left && VectorOf(binary.Right, vector) is { } right
                     ? CombineVectors(binary.OperatorToken.Text, left, right, vector)
                     : null;
-            case CallExpressionSyntax { Callee: MemberAccessExpressionSyntax function } call when IsMathFunction(call):
+            case CallExpressionSyntax { Callee: MemberAccessExpressionSyntax function } call when !vector.IsJoined && IsMathFunction(call):
                 return VectorFunction(function.Member.Text, call.Arguments.Select(argument => VectorOf(argument.Expression, vector)).ToArray(), vector);
             default:
                 return null;
@@ -328,10 +347,12 @@ internal sealed partial class CSharpEmitter
 
         var repeated = vector.Name("Repeated");
         vector.References.Add($"var {repeated} = new System.Numerics.Vector<{type}>({name});");
-        return new VectorValue(_ => repeated, false);
+        return new VectorValue(lane => lane == SingleElement ? name : repeated, false);
     }
 
-    private static Func<int, string> WindowVector(string window, VectorLoop vector) => lane => $"VelaLoops.Load(ref {window}, {vector.Position}, {lane})";
+    private static Func<int, string> WindowVector(string window, VectorLoop vector) => lane => lane == SingleElement
+        ? $"VelaLoops.At(ref {window}, {vector.Position})"
+        : $"VelaLoops.Load(ref {window}, {vector.Position}, {lane})";
 
     /// <summary>
     /// Returns the name of a reference to the elements that the loop reads or writes, or the name of a vector if all
@@ -362,14 +383,26 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            vector.Conditions.Add($"VelaLoops.{(slope == 0 ? "AreApart" : "AreIndependent")}({vector.Target}, {window})");
+            vector.Conditions.Add($"VelaLoops.{(slope == 0 || vector.IsJoined ? "AreApart" : "AreIndependent")}({vector.Target}, {window})");
         }
 
         var type = CSharpType(vector.Element);
         var name = vector.Name("Elements");
-        vector.References.Add(slope == 0
-            ? $"var {name} = new System.Numerics.Vector<{type}>({window}[0]);"
-            : $"ref {type} {name} = ref VelaLoops.Start({window});");
+        if (slope == 0)
+        {
+            var value = vector.IsJoined ? name + "Value" : window + "[0]";
+            if (vector.IsJoined)
+            {
+                vector.References.Add($"{type} {value} = {window}[0];");
+            }
+
+            vector.References.Add($"var {name} = new System.Numerics.Vector<{type}>({value});");
+        }
+        else
+        {
+            vector.References.Add($"ref {type} {name} = ref VelaLoops.Start({window});");
+        }
+
         return vector.Windows[key] = name;
     }
 
