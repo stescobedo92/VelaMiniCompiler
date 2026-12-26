@@ -21,6 +21,24 @@ languages give different results. A language whose compiler is not installed is 
 | `--cores 5555` | A mask of the processor cores. Use it in a computer that has fast and slow cores |
 | `--vela "dotnet vela.dll"` | The Vela compiler, when it is not the one that is installed |
 | `--json results.json` | Writes the results |
+| `--baseline path/to/main` | Also run a previously built Vela benchmark executable, alternating the order each round |
+| `--regression 10` | With `--baseline`, fail if any median time increases by more than 10% or cannot be compared |
+
+### Compare two Vela builds
+
+Build the same benchmark sources with the previous compiler first. Save that executable outside the benchmark
+output directory, then run the new compiler on the same machine. On Windows use `before/main.exe`.
+
+```console
+vela build benchmarks/languages/vela --output before
+node benchmarks/languages/run.mjs --only vela --vela path/to/new/vela --baseline before/main --rounds 7 --memory yes --json results.json
+```
+
+The first table and `languages[].times` contain the minima in milliseconds. The comparison and `summary` use
+the median and nearest-rank p95 of the recorded `samples`, one best-of-five time per process. With seven rounds
+the p95 is the slowest of those seven values. `timeSavedPercent` gives every test equal weight:
+`100 × (1 − geometric mean of new median / old median)`. A negative result means a slowdown. The overall figure
+is unavailable if results disagree or a median is zero. `memory` records the peak in bytes from one additional run.
 
 | Test | What it does |
 | --- | --- |

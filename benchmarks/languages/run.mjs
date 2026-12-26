@@ -8,10 +8,16 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { exe, here, isWindows, onCores, output, printTable, readOptions, run } from "./tools.mjs";
+import { summarize, improvement, overallImprovement } from "./statistics.mjs";
 
-const options = readOptions({ rounds: "3", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "" });
+const options = readOptions({ rounds: "3", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "" });
+const rounds = Number(options.rounds);
+const threshold = Number(options.regression);
+if (!Number.isSafeInteger(rounds) || rounds < 1 || (options.regression && (!options.baseline || !Number.isFinite(threshold) || threshold < 0))) {
+  throw new Error("Supply a positive integer --rounds and use --regression <percent> with --baseline <executable>.");
+}
 const works = (command, args) => run(command, args).status === 0;
 
 /** Finds clang++ or g++. The clang++ of Visual Studio also needs the script that says where the headers are. */
@@ -119,6 +125,14 @@ function peakMemory(runs) {
 }
 
 const chosen = options.only.split(",").filter(Boolean);
+if (options.baseline) {
+  // Check before the build: its output may still contain the user's previous executable.
+  const baseline = resolve(options.baseline);
+  const destination = languages[0].program();
+  if (!existsSync(baseline) || (isWindows ? baseline.toLowerCase() === destination.toLowerCase() : baseline === destination)) {
+    throw new Error("Save the baseline executable outside the Vela benchmark build directory before comparing.");
+  }
+}
 const ready = [];
 for (const language of languages.filter((candidate) => chosen.length === 0 || chosen.includes(candidate.name))) {
   const version = language.version();
@@ -133,7 +147,17 @@ for (const language of languages.filter((candidate) => chosen.length === 0 || ch
     process.exit(1);
   }
   language.program ??= () => target(language.name);
-  ready.push({ ...language, version: version.stdout.trim().split(/\r?\n/)[0], times: {}, results: {}, memory: {} });
+  ready.push({ ...language, version: version.stdout.trim().split(/\r?\n/)[0], times: {}, results: {}, memory: {}, samples: {}, summary: {} });
+}
+if (!ready.length) {
+  throw new Error("No selected compiler could build the benchmark.");
+}
+if (options.baseline) {
+  if (!existsSync(options.baseline) || !ready.some(language => language.name === "vela")) {
+    throw new Error("--baseline requires a Vela executable and a working Vela compiler.");
+  }
+  const program = resolve(options.baseline);
+  ready.unshift({ name: "baseline", title: "Before", version: program, program: () => program, times: {}, results: {}, memory: {}, samples: {}, summary: {} });
 }
 
 const wanted = options.tests.split(",").filter(Boolean);
@@ -141,16 +165,24 @@ const tests = [
   "fib", "sieve", "matrix", "nbody", "map", "trees", "fannkuch", "spectral", "mandelbrot",
   "queens", "quicksort", "levenshtein", "crc", "shapes", "graph", "words", "closures", "sort", "text",
 ].filter((test) => wanted.length === 0 || wanted.includes(test));
-for (let round = 0; round < Number(options.rounds); round++) {
+if (!tests.length || wanted.some(test => !tests.includes(test))) {
+  throw new Error("Unknown benchmark selection.");
+}
+for (let round = 0; round < rounds; round++) {
+  const order = round % 2 ? [...ready].reverse() : ready;
   for (const test of tests) {
-    for (const language of ready) {
+    for (const language of order) {
       const outcome = measure(language.program(), test);
-      const line = outcome.stdout?.match(/^(\w+) ([\d.]+) (-?\d+)\s*$/);
+      const line = outcome.stdout?.match(/^(\w+) (\d+(?:\.\d+)?) (-?\d+)\s*$/);
       if (outcome.status !== 0 || line?.[1] !== test) {
         console.error(`${language.title}: the test '${test}' ended with code ${outcome.status}.\n${outcome.stdout}${outcome.stderr}`);
         process.exit(1);
       }
       language.times[test] = Math.min(language.times[test] ?? Infinity, Number(line[2]));
+      (language.samples[test] ??= []).push(Number(line[2]));
+      if (language.results[test] !== undefined && language.results[test] !== line[3]) {
+        throw new Error(`Inconsistent result from ${language.title} on ${test}.`);
+      }
       language.results[test] = line[3];
     }
   }
@@ -159,6 +191,9 @@ for (let round = 0; round < Number(options.rounds); round++) {
 const rows = [["Test", ...ready.map((language) => language.title)], ["---", ...ready.map(() => "---:")]];
 let differs = false;
 for (const test of tests) {
+  for (const language of ready) {
+    language.summary[test] = summarize(language.samples[test]);
+  }
   const best = Math.min(...ready.map((language) => language.times[test]));
   rows.push([test, ...ready.map((language) => (language.times[test] === best ? `**${language.times[test].toFixed(1)}**` : language.times[test].toFixed(1)))]);
   const results = new Set(ready.map((language) => language.results[test]));
@@ -174,10 +209,33 @@ for (const language of ready) {
 }
 console.log();
 printTable(rows);
+let timeSavedPercent;
+if (options.baseline) {
+  const baseline = ready[0];
+  const current = ready.find(language => language.name === "vela");
+  timeSavedPercent = differs ? null : overallImprovement(tests, baseline.summary, current.summary);
+  const comparison = [["Test", "Before median", "Vela median", "Vela p95", "Time saved"], ["---", "---:", "---:", "---:", "---:"]];
+  for (const test of tests) {
+    const before = baseline.summary[test];
+    const after = current.summary[test];
+    const gain = improvement(before.median, after.median);
+    comparison.push([test, before.median.toFixed(2), after.median.toFixed(2), after.p95.toFixed(2), gain === null ? "n/a" : `${gain.toFixed(1)}%`]);
+    if (options.regression && (gain === null || gain < -threshold)) {
+      console.error(`${test}: cannot verify the ${threshold}% regression limit.`);
+      differs = true;
+    }
+  }
+  console.log("\nMilliseconds across rounds (each process reports its fastest of five iterations).\n");
+  printTable(comparison);
+  console.log(`Time saved (geometric mean of median time ratios): ${timeSavedPercent === null ? "n/a" : `${timeSavedPercent.toFixed(2)}%`}.`);
+}
 if (options.memory) {
-  const runs = ready.flatMap((language) => tests.map((test) => [language.program(), test]));
+  const runs = tests.flatMap(test => ready.map(language => [language.program(), test]));
   const peaks = peakMemory(runs);
-  ready.forEach((language, index) => tests.forEach((test, place) => (language.memory[test] = peaks[index * tests.length + place])));
+  if (peaks.length !== runs.length || peaks.some(value => !Number.isFinite(value) || value <= 0)) {
+    throw new Error("Could not measure peak memory for every program.");
+  }
+  ready.forEach((language, index) => tests.forEach((test, place) => (language.memory[test] = peaks[place * ready.length + index])));
   console.log("\nMegabytes of memory, the most that each program had.\n");
   printTable([rows[0], rows[1], ...tests.map((test) => [test, ...ready.map((language) => (language.memory[test] / 1e6).toFixed(0))])]);
 }
@@ -185,7 +243,8 @@ if (options.json) {
   writeFileSync(options.json, JSON.stringify({
     processor: cpus()[0].model.trim(),
     system: `${platform()} ${arch()}`,
-    languages: ready.map(({ name, title, version, times, results, memory }) => ({ name, title, version, times, results, memory })),
+    rounds, cores: options.cores, timeSavedPercent,
+    languages: ready.map(({ name, title, version, times, results, memory, samples, summary }) => ({ name, title, version, times, results, memory, samples, summary })),
   }, null, 2) + "\n");
 }
 
