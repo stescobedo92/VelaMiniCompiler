@@ -23,7 +23,7 @@ internal sealed partial class CSharpEmitter
     /// <param name="cursor">The variable of a loop over consecutive numbers, or null when the body advances one.</param>
     private void WriteListsAhead(BlockSyntax body, string? cursor, Scope scope)
     {
-        if (!_optimize || _hasClosures)
+        if (!_optimize || _hasClosures || _localStorage)
         {
             return;
         }

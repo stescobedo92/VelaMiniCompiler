@@ -27,7 +27,8 @@ internal sealed partial class CSharpEmitter
         {
             "List" => EmitVectorIndex(index, receiver, indexValue),
             "Array" => EmitArrayIndex(index, receiver, indexValue),
-            "HashMap" or "OrderedMap" or "LruCache" => EmitHashMapIndex(index, receiver, indexValue),
+            "HashMap" or "OrderedMap" or "LruCache" or "FrozenMap" => EmitHashMapIndex(index, receiver, indexValue),
+            "Slice" or "SmallList" when receiver.Type.TypeArguments.Count == 1 => EmitArrayIndex(index, receiver, indexValue),
             "SortedMap" => EmitSortedMapIndex(index, receiver, indexValue),
             _ => ReportUnsupportedIndex(index, receiver, indexValue)
         };
@@ -117,6 +118,8 @@ internal sealed partial class CSharpEmitter
             "Option" when receiver.Type.TypeArguments.Count == 1 => EmitFallbackMethod(call, receiver, member.Member, arguments),
             "Result" when receiver.Type.TypeArguments.Count == 2 => EmitFallbackMethod(call, receiver, member.Member, arguments),
             "TextBuilder" => EmitTextBuilderMethod(call, receiver, member.Member, arguments),
+            _ when VelaType.StorageArity(receiver.Type.Name) == receiver.Type.TypeArguments.Count =>
+                EmitStorageMethod(call, receiver, member.Member, arguments),
             _ => ReportUnsupportedCollectionMethod(call, receiver, member.Member, arguments)
         };
     }
@@ -571,9 +574,18 @@ internal sealed partial class CSharpEmitter
         }
 
         ValidateCapacityConstructorArguments(call, sourceName, arguments, capacityRequired);
+        if (_options.AllocationBudget is not null && canonicalName is "Array" or "List"
+            && arguments is [var size] && size.Type.IsSameAs(VelaType.Int) && RangeOf(size) is var bounds && bounds.Min == bounds.Max)
+        {
+            CheckAllocation(call, typeArguments[0], bounds.Min);
+        }
+
         var capacity = arguments.Length == 0 ? string.Empty : CapacityCode(call, arguments[0], canonicalName is "RingBuffer" or "LruCache" ? 1 : 0);
         var genericSuffix = $"<{string.Join(", ", typeArguments.Select(CSharpType))}>";
-        return new ExpressionResult(new VelaType(canonicalName, typeArguments), $"new {runtimeName}{genericSuffix}({capacity})");
+        return new ExpressionResult(new VelaType(canonicalName, typeArguments), $"new {runtimeName}{genericSuffix}({capacity})")
+        {
+            FixedLength = canonicalName == "Array" && arguments is [{ IntConstant: >= 0 and var length }] ? length : null
+        };
     }
 
     private ExpressionResult EmitBitSetConstruction(CallExpressionSyntax call, ExpressionResult[] arguments, VelaType[] explicitTypes)
@@ -721,7 +733,7 @@ internal sealed partial class CSharpEmitter
         return VelaType.Unknown;
     }
 
-    private static bool HasCountProperty(VelaType type) => type.Name is "List" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind";
+    private static bool HasCountProperty(VelaType type) => VelaType.StorageArity(type.Name) >= 0 || type.Name is "List" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind";
 
     private static bool HasCapacityProperty(VelaType type) => type.Name is "List" or "Queue" or "RingBuffer" or "BitSet" or "Deque" or "PriorityQueue" or "LruCache";
 

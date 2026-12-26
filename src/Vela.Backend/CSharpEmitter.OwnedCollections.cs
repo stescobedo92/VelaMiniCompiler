@@ -108,6 +108,9 @@ internal sealed partial class CSharpEmitter
 
     private void BeginReused()
     {
+        _arenaLength = 0;
+        _localStorage = false;
+        _canUseStack = false;
         _reused.Clear();
         _functionStart = _writer.Length;
     }
@@ -115,6 +118,13 @@ internal sealed partial class CSharpEmitter
     /// <summary>Declares the variables with the collections of the previous iterations, before everything else of the function.</summary>
     private void WriteReused()
     {
+        if (_arenaLength > 0)
+        {
+            var length = _arenaLength.ToString(CultureInfo.InvariantCulture);
+            var buffer = _canUseStack && _arenaLength <= 128 ? $"stackalloc int[{length}]" : length;
+            _writer.Insert(_functionStart, $"        using var __velaArena = new VelaIntArena({buffer});" + Environment.NewLine);
+        }
+
         if (_reused.Count == 0)
         {
             return;

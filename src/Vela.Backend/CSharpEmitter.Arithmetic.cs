@@ -489,11 +489,18 @@ internal sealed partial class CSharpEmitter
     /// <summary>Adds what the optimizer needs to know about reading an element of a list or an array.</summary>
     private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
     {
+        if ((receiver.IsSpan || receiver.Items is not null) && receiver.FixedLength is int length && type.Name is "Int" or "Long" or "Bool" or "UInt"
+            && index.Type.IsSameAs(VelaType.Int) && RangeOf(index) is { Min: >= 0 } bounds && bounds.Max < length)
+        {
+            Decision(source, true, "Proved index in range for a fixed-length primitive array");
+            return new ExpressionResult(type, $"{receiver.Items ?? receiver.Code}[{index.Code}]");
+        }
+
         var location = SourceLocationCode(source);
         var result = new ExpressionResult(type, receiver.Items is { } items
             ? $"VelaElements.Get({items}, {index.Code}, {location})"
             : $"{receiver.Code}.Get({index.Code}, {location})");
-        if (!_optimize || !IsReal(type) || receiver.Pure is not { } collection || ElementIndex(index) is not { } place)
+        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || receiver.Pure is not { } collection || ElementIndex(index) is not { } place)
         {
             return result;
         }

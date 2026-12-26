@@ -16,6 +16,37 @@ internal sealed partial class CSharpEmitter
     private const int MaximumShortNodes = 40;
 
     private FunctionDeclarationSyntax? _unrolled;
+    private FunctionDeclarationSyntax? _tailFunction;
+    private bool _hasTailJump;
+
+    private void WriteTiming(FunctionDeclarationSyntax function, string name)
+    {
+        var enter = function.AsyncKeyword is null ? "Enter" : "EnterAsync";
+        _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.{enter}({QuoteString(name)});");
+    }
+
+    // Only direct positional self calls can be lowered. A handler or a captured variable would need
+    // a distinct activation for each invocation. Keep those calls, and instrumented programs, intact.
+    private bool AllowsTailJump(FunctionDeclarationSyntax function) =>
+        _optimize && !_options.Profile && !_options.Coverage && !_options.DebugHooks && _semantic is null && !_hasHandlers && !_hasClosures
+        && function.AsyncKeyword is null && function.FfiKeyword is null && function.GenericParameters.Count == 0
+        && function.Parameters.Count > 0 && !Mentions(_body, "defer") && Mentions(_body, function.Identifier.Text)
+        && !OperationTree.Walk(function.Body).Any(static node => node is LambdaExpressionSyntax or TryStatementSyntax or DeferStatementSyntax);
+
+    private void WriteTailJump(FunctionDeclarationSyntax function, string arguments, SyntaxNode site)
+    {
+        var parameters = string.Join(", ", function.Parameters.Select(ParameterName));
+        // Evaluate all arguments against the old frame before writing any parameter, including permutations.
+        if (parameters != arguments)
+        {
+            _writer.WriteLine(function.Parameters.Count == 1
+                ? $"{parameters} = {arguments};"
+                : $"({parameters}) = ({arguments});");
+        }
+        _writer.WriteLine("goto __velaTail;");
+        _hasTailJump = true;
+        Decision(site, true, "Replaced a direct tail call with a jump");
+    }
 
     /// <summary>Returns how many levels of calls a function can do by itself, or zero to leave it as it is.</summary>
     private int UnrolledLevels(FunctionDeclarationSyntax function)
@@ -74,14 +105,20 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
+        var limit = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true ? 2 * MaximumShortNodes : MaximumShortNodes;
         var nodes = 0;
         foreach (var node in OperationTree.Walk(result))
         {
-            if (++nodes > MaximumShortNodes || node is LambdaExpressionSyntax or MatchExpressionSyntax
+            if (++nodes > limit || node is LambdaExpressionSyntax or MatchExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
             }
+        }
+
+        if (nodes > MaximumShortNodes)
+        {
+            Decision(function, true, "Profile raised the inlining limit for a frequently called function");
         }
 
         return true;

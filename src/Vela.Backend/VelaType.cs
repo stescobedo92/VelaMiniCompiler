@@ -136,7 +136,15 @@ public sealed class VelaType
     internal static bool TryGetBuiltIn(string name, [NotNullWhen(true)] out VelaType? type) => BuiltIns.TryGetValue(name, out type);
 
     /// <summary>Returns whether <paramref name="name"/> is a built-in type that keeps its name and may take type arguments.</summary>
-    internal static bool IsBuiltInGeneric(string name) => name is "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind" or "GrpcStream" or "View" or "AppContext" or "AppTest";
+    internal static bool IsBuiltInGeneric(string name) => StorageArity(name) >= 0 || name is "Array" or "Result" or "Option" or "Future" or "HashMap" or "HashSet" or "Queue" or "Stack" or "RingBuffer" or "BitSet" or "SortedMap" or "SortedSet" or "Deque" or "PriorityQueue" or "LinkedList" or "Channel" or "OrderedMap" or "MultiMap" or "LruCache" or "Trie" or "UnionFind" or "GrpcStream" or "View" or "AppContext" or "AppTest";
+
+    internal static int StorageArity(string name) => name switch
+    {
+        "CsrGraph" => 0,
+        "FrozenSet" or "Matrix" or "Tensor" or "Slice" or "SmallList" or "ColumnarTable" => 1,
+        "FrozenMap" => 2,
+        _ => -1
+    };
 
     /// <summary>Returns whether the compiler gives <paramref name="name"/> a meaning of its own as a type.</summary>
     internal static bool IsBuiltIn(string name) =>

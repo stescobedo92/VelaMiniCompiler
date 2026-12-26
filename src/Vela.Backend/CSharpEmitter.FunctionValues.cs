@@ -288,6 +288,16 @@ internal sealed partial class CSharpEmitter
         CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType function, string? keys, params VelaType[] typeArguments)
     {
         var operation = EmitLocatedOperation(call, receiver, member, name, result, arguments, [function]);
+        if (_optimize && _semantic is null && arguments is [var callback] && callback.Type.IsSameAs(function)
+            && result is { Name: "List", TypeArguments: [{ Name: "Int" }] } && name is "Map" or "Filter")
+        {
+            var location = SourceLocationCode(call);
+            operation = operation with
+            {
+                FusedSum = sum => $"{receiver.Code}.{name}Sum({callback.Code}, {location}, {sum})"
+            };
+        }
+
         if (arguments is not [{ Function: { } create } argument] || HasUnknown(function) || !argument.Type.IsSameAs(function))
         {
             return operation;
@@ -300,9 +310,12 @@ internal sealed partial class CSharpEmitter
             types.Add(keys);
         }
 
+        var emittedTypes = string.Join(", ", types);
         return operation with
         {
-            Code = $"{receiver.Code}.{name}<{string.Join(", ", types)}>({value.Code}, {SourceLocationCode(call)})"
+            Code = $"{receiver.Code}.{name}<{emittedTypes}>({value.Code}, {SourceLocationCode(call)})",
+            FusedSum = operation.FusedSum is null ? null
+                : sum => $"{receiver.Code}.{name}Sum<{value.Type}>({value.Code}, {SourceLocationCode(call)}, {sum})"
         };
     }
 

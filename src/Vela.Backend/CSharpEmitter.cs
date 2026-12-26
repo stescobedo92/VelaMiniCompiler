@@ -570,6 +570,12 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine("VelaEnvironment.Initialize(args);");
+        if (_options.Profile)
+        {
+            static string PathCode(string? path) => path is null ? "null" : QuoteString(path);
+            static string Flag(bool flag) => flag ? "true" : "false";
+            _writer.WriteLine($"global::Vela.Runtime.VelaProfiler.Configure({Flag(_options.ProfileMemory)}, {Flag(_options.ProfileGc)}, {Flag(_options.ProfileCpu)}, {PathCode(_options.FoldedStacksPath)}, {PathCode(_options.ProfileOutput)});");
+        }
         _writer.WriteLine("try");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -989,6 +995,8 @@ internal sealed partial class CSharpEmitter
             {
                 Range = HasRange(variable.Type) ? RangeOf(variable, scope) : null,
                 Pure = VariableRead(variable),
+                FixedLength = variable.FixedLength,
+                IsSpan = variable.IsSpan,
                 Items = variable.Items
             };
         }
@@ -2396,6 +2404,7 @@ internal sealed partial class CSharpEmitter
             "AppContext" => 1,
             "AppTest" => 2,
             "BitSet" => 0,
+            _ when VelaType.StorageArity(type.Name) >= 0 => VelaType.StorageArity(type.Name),
             _ when _records.TryGetValue(type.Name, out var record) => record.GenericNames.Length,
             _ when _objects.TryGetValue(type.Name, out var objectDeclaration) => objectDeclaration.GenericNames.Length,
             _ when _enums.ContainsKey(type.Name) => 0,
@@ -3256,6 +3265,8 @@ internal sealed partial class CSharpEmitter
         "Stack" when type.TypeArguments.Count == 1 => $"VelaStack<{CSharpType(type.TypeArguments[0])}>",
         "RingBuffer" when type.TypeArguments.Count == 1 => $"RingBuffer<{CSharpType(type.TypeArguments[0])}>",
         "BitSet" => "BitSet",
+        "CsrGraph" => "VelaCsrGraph",
+        _ when VelaType.StorageArity(type.Name) > 0 => $"Vela{type.Name}<{string.Join(", ", type.TypeArguments.Select(CSharpType))}>",
         "SortedMap" when type.TypeArguments.Count == 2 => $"VelaSortedMap<{CSharpType(type.TypeArguments[0])}, {CSharpType(type.TypeArguments[1])}>",
         "SortedSet" when type.TypeArguments.Count == 1 => $"VelaSortedSet<{CSharpType(type.TypeArguments[0])}>",
         "Deque" when type.TypeArguments.Count == 1 => $"VelaDeque<{CSharpType(type.TypeArguments[0])}>",
@@ -3380,6 +3391,11 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the C# variable that has the elements, when the value is an array.</summary>
         public string? Items { get; init; }
 
+        public int? FixedLength { get; init; }
+        public bool IsSpan { get; init; }
+
+        public Func<string, string>? FusedSum { get; init; }
+
         /// <summary>Gets how to create a struct that does the work of a function value, when it does not need a delegate.</summary>
         public Func<FunctionStruct>? Function { get; init; }
 
@@ -3394,6 +3410,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the declaration of a function that the program uses as a value by its name.</summary>
         public FunctionDeclarationSyntax? Declaration { get; init; }
+
+        /// <summary>The ordered arguments of a direct call to the enclosing tail-recursive function.</summary>
+        public string? TailArguments { get; init; }
     }
 
     private sealed record CoreParameter(string Name, VelaType Type, string? DefaultCode = null);
@@ -3423,6 +3442,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>The C# variable that has the elements of an array.</summary>
         public string? Items { get; set; }
+
+        public int? FixedLength { get; set; }
+        public bool IsSpan { get; set; }
 
         /// <summary>The C# variable that has a view of a text, or its parts. <see cref="CSharpCode"/> then creates the text.</summary>
         public string? View { get; set; }

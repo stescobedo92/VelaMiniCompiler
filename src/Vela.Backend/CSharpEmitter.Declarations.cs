@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Vela.Backend.Emission;
+using Vela.Backend.Semantics;
 using Vela.Core.Diagnostics;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -584,7 +585,7 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         if (_options.Profile)
         {
-            _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(container.DisplayName + "." + function.Identifier.Text)});");
+            WriteTiming(function, container.DisplayName + "." + function.Identifier.Text);
         }
 
         if (container is RecordSymbol && IsValueRecord(container.ToType([])) && Mentions(function.Body.Span, "self"))
@@ -819,10 +820,15 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         if (_options.Profile)
         {
-            _writer.WriteLine($"using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter({QuoteString(_modules.FunctionKey(function.Identifier))});");
+            WriteTiming(function, _modules.FunctionKey(function.Identifier));
         }
 
         BeginReused();
+        _tailFunction = structs.Count == 0 && AllowsTailJump(function) ? function : null;
+        _canUseStack = _optimize && Mentions(_body, "Array") && !OperationTree.Walk(function.Body).Any(static node =>
+            node is CallExpressionSyntax and not { Callee: NameExpressionSyntax { Identifier.Text: "Array" or "print" or "Int" or "Long" } });
+        _hasTailJump = false;
+        var tailStart = _writer.Length;
         foreach (var parameter in scope.Declared)
         {
             DeclareItems(parameter);
@@ -837,6 +843,12 @@ internal sealed partial class CSharpEmitter
         }
         finally
         {
+            _tailFunction = null;
+            if (_hasTailJump)
+            {
+                _writer.Insert(tailStart, "        __velaTail: ;" + Environment.NewLine);
+            }
+
             _isEmittingAsyncFunction = previousAsyncContext;
             WriteReused();
         }
