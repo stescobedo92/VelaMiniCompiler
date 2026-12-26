@@ -93,8 +93,14 @@ public static class VelaJson
             text.Writer.Flush();
             return text;
         }
-        catch (Exception error) when (IsWrongInput(error))
+        catch (Exception error)
         {
+            text.Discard();
+            if (!IsWrongInput(error))
+            {
+                throw;
+            }
+
             throw new VelaFormatException($"The value cannot be written as JSON: {VelaFailure.Explain(error)}", sourceLocation, error);
         }
     }
@@ -166,7 +172,8 @@ public static class VelaJson
         where TFormat : struct, IVelaJson<T>
     {
         var bytes = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(json.Length));
-        var length = 0;
+        // A failed conversion can leave a partial prefix without returning a byte count.
+        var length = bytes.Length;
         try
         {
             length = StrictUtf8.GetBytes(json, bytes);
@@ -354,6 +361,17 @@ public static class VelaJson
             var bytes = _bytes.AsSpan(0, _length).ToArray();
             Release();
             return bytes;
+        }
+
+        internal void Discard()
+        {
+            // A failed writer can have pending bytes beyond the last Advance.
+            if (_bytes.Length > 0)
+            {
+                Writer.Reset();
+                ArrayPool<byte>.Shared.Return(_bytes, clearArray: true);
+                _bytes = [];
+            }
         }
 
         private void Release()
