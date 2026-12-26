@@ -36,6 +36,9 @@ internal sealed class ViewTree
     private MountedView? _root;
     private int _lastId;
 
+    // A control can have changed on the host even if the program chose the same view again.
+    internal bool InputChanged { get; set; }
+
     /// <summary>The changes since the last call of <see cref="Update"/> or <see cref="Mount"/>.</summary>
     public Span<byte> Patch => _patch.Written;
 
@@ -50,6 +53,7 @@ internal sealed class ViewTree
         if (_root is { } root && IsSame(root.View, next))
         {
             Change(root, next);
+            InputChanged = false;
             return;
         }
 
@@ -59,6 +63,7 @@ internal sealed class ViewTree
         }
 
         _root = Create(next);
+        InputChanged = false;
         _patch.Write(PatchOperation.Insert, 0, _root.Id);
         _patch.Write(0);
     }
@@ -191,7 +196,8 @@ internal sealed class ViewTree
             _patch.Write(PatchOperation.Style, mounted.Id, (int)next.Style);
         }
 
-        if (next.Children is { } children)
+        if (next.Children is { } children && (InputChanged || !next.IsMemoized || !old.IsMemoized ||
+            !ReferenceEquals(old.Children, children)))
         {
             Children(mounted, children);
         }
