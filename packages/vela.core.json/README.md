@@ -25,6 +25,7 @@ The compiler contains this module, so a program can use it **without installing 
 
 | Function |
 | --- |
+| `json.each(Text, fn(Text) -> Bool) -> Int` |
 | `json.is_valid(Text) -> Bool` |
 | `json.quote(Text) -> Text` |
 | `json.compact(Text) -> Text` |

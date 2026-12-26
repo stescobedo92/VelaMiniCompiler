@@ -39,6 +39,8 @@ The compiler contains this module, so a program can use it **without installing 
 | `sqlite.open(Text) -> SqliteDatabase` |
 | `sqlite.execute(SqliteDatabase, Text) -> Int` |
 | `sqlite.execute_params(SqliteDatabase, Text, List<Text>) -> Int` |
+| `sqlite.execute_batch(SqliteDatabase, Text, List<List<Text>>) -> Int` |
+| `sqlite.each_row(SqliteDatabase, Text, List<Text>, fn(Text) -> Bool) -> Int` |
 | `sqlite.query(SqliteDatabase, Text) -> Text` |
 | `sqlite.query_params(SqliteDatabase, Text, List<Text>) -> Text` |
 | `sqlite.migrate(SqliteDatabase, Text) -> Void` |
