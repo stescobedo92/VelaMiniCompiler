@@ -71,6 +71,7 @@ Usa una URL absoluta HTTP o HTTPS. Pasa `""` si no necesitas cabeceras adicional
 - **Cancelación.** Importa [`vela.concurrent`](./concurrency) como `concurrent`. Crea un token con `concurrent.create()` y llama a `concurrent.cancel(token)` para interrumpir las operaciones pendientes que lo usan. Estas lanzan `VelaCancellationException`.
 - **Plazo.** `timeout_ms` es un `Int` positivo en milisegundos. Si la respuesta se guarda en memoria, un solo plazo cubre las redirecciones, las cabeceras y el cuerpo completo. Si se agota el plazo o el cuerpo supera **32 MiB tras la descompresión**, la llamada lanza `VelaNetworkException`.
 - **Redirecciones.** `request_send` y `request_send_async` aceptan `max_redirects` de 0 a 50. Usa 0 para examinar la primera redirección. Las demás llamadas `request_*` siguen hasta 10.
+- **Llamadas locales.** `client_get` y `client_post` tienen un plazo de 15 segundos y un límite de respuesta de 32 MiB tras la descompresión.
 
 ### Leer una respuesta por bloques {#streaming}
 
@@ -246,6 +247,8 @@ Un puerto ocupado, una conexión rechazada, un tiempo agotado y una dirección i
 ## Protección del cliente {#client-safety-defaults}
 
 El cliente no guarda cookies. Un programa que necesita la sesión de otro servicio lee `Set-Cookie` de las cabeceras de la respuesta y la envía en la cabecera `Cookie`, así que la sesión de un usuario nunca va en la petición de otro.
+
+Si una redirección exige reenviar un cuerpo no vacío a otro esquema, host o puerto, el cliente lanza `VelaNetworkException` antes de contactar con el nuevo origen. Esto también se aplica a `client_post`. Una redirección 301, 302 o 303 de un POST se convierte en un GET sin cuerpo. Pasa un único tipo de contenido válido, como `application/json`, a `request_post` y `request_post_async`.
 
 Cuando una redirección cambia el esquema, el host o el puerto, solo la siguen estas cabeceras: `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `If-Modified-Since`, `If-None-Match`, `Range` y `User-Agent`. Antes de enviar credenciales al destino de una redirección, desactiva las redirecciones, comprueba que `Location` apunte a un origen de confianza y envía otra petición.
 

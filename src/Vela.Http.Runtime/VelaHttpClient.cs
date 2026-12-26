@@ -102,7 +102,8 @@ public static class VelaHttpClient
     {
         ArgumentNullException.ThrowIfNull(body);
         VelaNetworkFailure.RequireText(contentType, "type of the body", sourceLocation);
-        var response = await SendCoreAsync("POST", url, body, $"Content-Type: {contentType}", timeoutMs, DefaultMaxRedirects, cancellation,
+        var headers = AddHeader("", "Content-Type", contentType, sourceLocation);
+        var response = await SendCoreAsync("POST", url, body, headers, timeoutMs, DefaultMaxRedirects, cancellation,
             sourceLocation, detailed: false).ConfigureAwait(false);
         if (response.StatusCode is < 200 or > 299)
         {
@@ -123,7 +124,8 @@ public static class VelaHttpClient
     /// <summary>
     /// Sends one HTTP request and returns the status, body, headers, and final URL. Redirects (301, 302, 303,
     /// 307, 308) are followed up to <paramref name="maxRedirects"/> times; pass zero to inspect a redirect
-    /// response itself. Non-success status codes are returned, not thrown, so callers decide what counts as
+    /// response itself. A redirect cannot replay a nonempty body to a different origin.
+    /// Non-success status codes are returned, not thrown, so callers decide what counts as
     /// a failure.
     /// </summary>
     /// <param name="method">One of GET, POST, PUT, PATCH, DELETE, HEAD, or OPTIONS.</param>
@@ -195,6 +197,30 @@ public static class VelaHttpClient
         return linked;
     }
 
+    // The local helpers honor the response charset and only GET requires a success status.
+    internal static async Task<string> SendLocalAsync(string url, string? body)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var headers = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (body is not null)
+        {
+            headers.Add("Content-Type", ["application/json; charset=utf-8"]);
+        }
+
+        var (response, _) = await SendFollowingRedirectsAsync(body is null ? "GET" : "POST", url, body, headers,
+            MaxRedirectLimit, timeout.Token).ConfigureAwait(false);
+        using (response)
+        {
+            if (body is null)
+            {
+                response.EnsureSuccessStatusCode();
+            }
+
+            await response.Content.LoadIntoBufferAsync(MaxBufferedResponseBytes, timeout.Token).ConfigureAwait(false);
+            return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+        }
+    }
+
     private static async Task<(HttpResponseMessage Response, string Url)> SendFollowingRedirectsAsync(
         string method,
         string url,
@@ -226,12 +252,6 @@ public static class VelaHttpClient
                 ValidateHttpUrl(next.ToString());
             }
 
-            if (!string.Equals(next.Authority, currentUrl.Authority, StringComparison.OrdinalIgnoreCase)
-                || currentUrl.Scheme != next.Scheme)
-            {
-                currentHeaders = currentHeaders.Where(static header => PublicHeaders.Contains(header.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
-            }
-
             // 303 always becomes a bodyless GET (except HEAD); 301/302 rewrite POST the same way, as browsers do.
             if (status == 303 && currentMethod != HttpMethod.Head
                 || status is 301 or 302 && currentMethod == HttpMethod.Post)
@@ -239,6 +259,17 @@ public static class VelaHttpClient
                 currentMethod = HttpMethod.Get;
                 currentBody = null;
                 currentHeaders = WithoutContentHeaders(currentHeaders);
+            }
+
+            if (!string.Equals(next.Authority, currentUrl.Authority, StringComparison.OrdinalIgnoreCase)
+                || currentUrl.Scheme != next.Scheme)
+            {
+                if (!string.IsNullOrEmpty(currentBody))
+                {
+                    throw new VelaNetworkException("A redirect cannot forward a request body to another origin.");
+                }
+
+                currentHeaders = currentHeaders.Where(static header => PublicHeaders.Contains(header.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
             }
 
             currentUrl = next;

@@ -72,6 +72,7 @@ Use an absolute HTTP or HTTPS URL. Pass `""` for no extra headers or build them 
 - **Cancellation.** Import [`vela.concurrent`](./concurrency) as `concurrent`. Create a token with `concurrent.create()` and call `concurrent.cancel(token)` to interrupt pending operations that use it. They raise `VelaCancellationException`.
 - **Deadline.** `timeout_ms` is a positive `Int` in milliseconds. For a buffered request, one deadline covers redirects, headers and the entire body. A timeout or a body over **32 MiB after decompression** raises `VelaNetworkException`.
 - **Redirects.** `request_send` and `request_send_async` accept `max_redirects` from 0 to 50. Use 0 to inspect the first redirect. The other `request_*` calls follow up to 10.
+- **Local calls.** `client_get` and `client_post` have a 15-second deadline and a 32 MiB response limit after decompression.
 
 ### Read a response in chunks {#streaming}
 
@@ -247,6 +248,8 @@ A busy port, a refused connection, a timeout and a wrong address raise `VelaNetw
 ## Client safety defaults
 
 The client does not keep cookies. A program that needs the session of another service reads `Set-Cookie` from the headers of the answer and sends it in the header `Cookie`, so the session of one user never goes in the request of another one.
+
+If a redirect would resend a nonempty body to a different scheme, host or port, the client raises `VelaNetworkException` before contacting the new origin. This also applies to `client_post`. A POST redirected with 301, 302 or 303 becomes a GET with no body. Pass a single valid media type such as `application/json` to `request_post` and `request_post_async`.
 
 When a redirect changes the scheme, host or port, only these headers
 follow it: `Accept`, `Accept-Encoding`, `Accept-Language`,

@@ -129,7 +129,73 @@ public sealed class HttpDetailedClientTests
         Assert.Throws<VelaNetworkException>(() => VelaHttpClient.Send("GET", "http://127.0.0.1/", null, string.Empty, timeoutMs: 1000, maxRedirects: 99));
     }
 
-    /// <summary>Minimal raw HTTP server: the first connection redirects, the second serves the target.</summary>
+    [Theory]
+    [InlineData(307, "POST")]
+    [InlineData(308, "POST")]
+    [InlineData(301, "PUT")]
+    [InlineData(302, "PATCH")]
+    public async Task RedirectsCannotReplayABodyAtAnotherOrigin(int status, string method)
+    {
+        using var target = new RawCaptureServer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        var reply = $"HTTP/1.1 {status} Redirect\r\nLocation: http://127.0.0.1:{target.Port}/end\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        using var first = new RawCaptureServer(reply);
+        const string Site = "client.vela:2:7";
+        var error = await Assert.ThrowsAsync<VelaNetworkException>(() => VelaHttpClient.SendAsync(
+            method, $"http://127.0.0.1:{first.Port}/", "private", "", 10000, 5, null, Site));
+        Assert.Equal(Site, error.SourceLocation);
+        Assert.Contains("another origin", error.Message, StringComparison.Ordinal);
+        if (method == "POST")
+        {
+            using var local = new RawCaptureServer(reply);
+            Assert.Throws<VelaNetworkException>(() => VelaHttp.ClientPost("127.0.0.1", local.Port, "/", "private"));
+        }
+
+        Assert.False(target.Captured.IsCompleted);
+    }
+
+    [Fact]
+    public async Task RedirectsKeepSameOriginBodiesAndCanSwitchToBodylessGet()
+    {
+        await using var target = HttpServer.Create("127.0.0.1", 0);
+        target.Route("GET", "/end", static request => VelaHttpResults.Response(200, "received:" + request.Body));
+        var end = $"http://127.0.0.1:{target.Start()}/end";
+        await using var origin = HttpServer.Create("127.0.0.1", 0);
+        origin.Route("POST", "/away", _ => VelaHttpResults.WithHeader(VelaHttpResults.Response(303, ""), "Location", end));
+        origin.Route("POST", "/here", static _ => VelaHttpResults.WithHeader(VelaHttpResults.Response(307, ""), "Location", "/echo"));
+        origin.Route("POST", "/echo", static request => VelaHttpResults.Response(200, request.Body));
+        var url = $"http://127.0.0.1:{origin.Start()}";
+        Assert.Equal("private", await VelaHttpClient.PostAsync(url + "/here", "private", "text/plain", 10000, null));
+        Assert.Equal("received:", await VelaHttpClient.PostAsync(url + "/away", "private", "text/plain", 10000, null));
+    }
+
+    [Theory]
+    [InlineData("application/json\r\nX-Other: hidden")]
+    [InlineData("application/json\u2028X-Other: hidden")]
+    [InlineData("invalid type")]
+    public async Task PostValidatesTheContentTypeBeforeSending(string type)
+    {
+        using var server = new RawCaptureServer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        var error = await Assert.ThrowsAsync<VelaNetworkException>(() => VelaHttpClient.PostAsync(
+            $"http://127.0.0.1:{server.Port}/", "{}", type, 10000, null, "client.vela:2:7"));
+        Assert.Equal("client.vela:2:7", error.SourceLocation);
+        Assert.Contains("Content-Type", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden", error.Message, StringComparison.Ordinal);
+        Assert.False(server.Captured.IsCompleted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalClientsRejectAnOversizedResponse(bool post)
+    {
+        using var server = new RawCaptureServer($"HTTP/1.1 200 OK\r\nContent-Length: {VelaHttpClient.MaxBufferedResponseBytes + 1}\r\nConnection: close\r\n\r\n");
+        var error = Assert.Throws<VelaNetworkException>(() => post
+            ? VelaHttp.ClientPost("127.0.0.1", server.Port, "/", "{}", "client.vela:2:7")
+            : VelaHttp.ClientGet("127.0.0.1", server.Port, "/", "client.vela:2:7"));
+        Assert.Equal("client.vela:2:7", error.SourceLocation);
+        Assert.Equal(HttpRequestError.ConfigurationLimitExceeded, Assert.IsType<HttpRequestException>(error.InnerException).HttpRequestError);
+    }
+
     [Fact]
     public async Task ACookieOfAnAnswerDoesNotGoInAnotherRequest()
     {
@@ -152,6 +218,7 @@ public sealed class HttpDetailedClientTests
         }
     }
 
+    /// <summary>Minimal raw HTTP server: the first connection redirects, the second serves the target.</summary>
     private sealed class RawRedirectServer : IDisposable
     {
         private readonly TcpListener _listener;
