@@ -18,8 +18,14 @@ public sealed class VelaHashMap<TKey, TValue>
 
     private Dictionary<TKey, TValue> _items;
 
-    // A flag costs less in each insertion than a comparison with NoInput.
-    private bool _isShared;
+    private readonly VelaIntMap? _numbers;
+
+    // The type checks disappear for every other specialization. ForInput always uses the protected dictionary.
+    internal VelaIntMap? Numbers
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => typeof(TKey) == typeof(int) && typeof(TValue) == typeof(int) ? _numbers : null;
+    }
 
     /// <summary>Initializes an empty hash map with the runtime default capacity.</summary>
     public VelaHashMap()
@@ -32,18 +38,22 @@ public sealed class VelaHashMap<TKey, TValue>
     public VelaHashMap(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _items = new Dictionary<TKey, TValue>(capacity, EqualityComparer<TKey>.Default);
+        if (typeof(TKey) == typeof(int) && typeof(TValue) == typeof(int))
+        {
+            _numbers = new VelaIntMap(capacity);
+            _items = NoInput;
+        }
+        else
+        {
+            _items = new Dictionary<TKey, TValue>(capacity, EqualityComparer<TKey>.Default);
+        }
     }
 
     /// <summary>Initializes the map of <see cref="VelaHashMap.ForInput"/>.</summary>
-    internal VelaHashMap(bool isShared)
-    {
-        _items = NoInput;
-        _isShared = isShared;
-    }
+    internal VelaHashMap(bool isShared) => _items = isShared ? NoInput : new(VelaInputKeyComparer<TKey>.Instance);
 
     /// <summary>Gets the number of key-value pairs stored in the map.</summary>
-    public int Count => _items.Count;
+    public int Count => Numbers?.Count ?? _items.Count;
 
     /// <summary>Gets or sets the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to read or write.</param>
@@ -51,8 +61,23 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <exception cref="KeyNotFoundException">Thrown when the key is not present during a read.</exception>
     public TValue this[TKey key]
     {
-        get => _items[key];
-        set => Writable()[key] = value;
+        get
+        {
+            if (Numbers is not null)
+            {
+                ref var value = ref Find(key);
+                if (!Unsafe.IsNullRef(ref value))
+                {
+                    return value;
+                }
+            }
+
+            // The empty dictionary also supplies the usual exception for an absent Int key.
+            return _items[key];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        set => Set(key, value);
     }
 
     /// <summary>Reads the value for <paramref name="key"/>, raising a catchable Vela failure when it is absent.</summary>
@@ -62,7 +87,8 @@ public sealed class VelaHashMap<TKey, TValue>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TValue Get(TKey key, string sourceLocation)
     {
-        if (!_items.TryGetValue(key, out var value))
+        ref var value = ref Find(key);
+        if (Unsafe.IsNullRef(ref value))
         {
             VelaGuards.ThrowKeyNotFound(key, sourceLocation);
         }
@@ -73,23 +99,40 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <summary>Adds or replaces the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to add or update.</param>
     /// <param name="value">The value to associate with the key.</param>
-    public void Set(TKey key, TValue value) => Writable()[key] = value;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Set(TKey key, TValue value)
+    {
+        if (Numbers is { } numbers)
+        {
+            numbers.Set((int)(object)key, (int)(object)value!);
+        }
+        else
+        {
+            Writable()[key] = value;
+        }
+    }
 
     /// <summary>Looks up a value without throwing when <paramref name="key"/> is absent.</summary>
     /// <param name="key">The key to look up.</param>
     /// <returns>An option containing the associated value, or an empty option.</returns>
-    public Option<TValue> TryGet(TKey key) => _items.TryGetValue(key, out var value)
-        ? Option.Some(value)
-        : Option.None<TValue>();
+    public Option<TValue> TryGet(TKey key)
+    {
+        ref var value = ref Find(key);
+        return Unsafe.IsNullRef(ref value) ? Option.None<TValue>() : Option.Some(value);
+    }
 
     /// <summary>Returns the value of <paramref name="key"/>, or <paramref name="fallback"/> when it is absent.</summary>
-    public TValue GetOr(TKey key, TValue fallback) => _items.TryGetValue(key, out var value) ? value : fallback;
+    public TValue GetOr(TKey key, TValue fallback)
+    {
+        ref var value = ref Find(key);
+        return Unsafe.IsNullRef(ref value) ? fallback : value;
+    }
 
     /// <summary>Returns a new list with the keys, in no particular order.</summary>
     public VelaVector<TKey> Keys()
     {
-        var keys = new VelaVector<TKey>(_items.Count);
-        foreach (var entry in _items)
+        var keys = new VelaVector<TKey>(Count);
+        foreach (var entry in this)
         {
             keys.Append(entry.Key);
         }
@@ -100,8 +143,8 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <summary>Returns a new list with the values, in the order of <see cref="Keys"/>.</summary>
     public VelaVector<TValue> Values()
     {
-        var values = new VelaVector<TValue>(_items.Count);
-        foreach (var entry in _items)
+        var values = new VelaVector<TValue>(Count);
+        foreach (var entry in this)
         {
             values.Append(entry.Value);
         }
@@ -112,25 +155,36 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <summary>Determines whether <paramref name="key"/> is present.</summary>
     /// <param name="key">The key to test.</param>
     /// <returns><see langword="true"/> when the key is present; otherwise, <see langword="false"/>.</returns>
-    public bool Contains(TKey key) => _items.ContainsKey(key);
+    public bool Contains(TKey key) => !Unsafe.IsNullRef(ref Find(key));
 
     /// <summary>Removes the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to remove.</param>
     /// <returns><see langword="true"/> when an entry was removed; otherwise, <see langword="false"/>.</returns>
-    public bool Remove(TKey key) => _items.Remove(key);
+    public bool Remove(TKey key) => Numbers is { } numbers ? numbers.Remove((int)(object)key) : _items.Remove(key);
 
     /// <summary>Ensures capacity for at least <paramref name="capacity"/> entries.</summary>
     /// <param name="capacity">The requested minimum capacity.</param>
     public void Reserve(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _ = Writable().EnsureCapacity(capacity);
+        if (Numbers is { } numbers)
+        {
+            numbers.Reserve(capacity);
+        }
+        else
+        {
+            _ = Writable().EnsureCapacity(capacity);
+        }
     }
 
     /// <summary>Removes all entries from the map.</summary>
     public void Clear()
     {
-        if (!_isShared)
+        if (Numbers is { } numbers)
+        {
+            numbers.Clear();
+        }
+        else if (_items != NoInput)
         {
             _items.Clear();
         }
@@ -138,7 +192,7 @@ public sealed class VelaHashMap<TKey, TValue>
 
     /// <summary>Returns an enumerator over the entries as key/value tuples; generated <c>for</c> loops bind to it.</summary>
     /// <returns>A value-type enumerator over the map entries.</returns>
-    public Enumerator GetEnumerator() => new(_items.GetEnumerator());
+    public Enumerator GetEnumerator() => Numbers is { } numbers ? new(numbers) : new(_items.GetEnumerator());
 
     IEnumerator<(TKey Key, TValue Value)> IEnumerable<(TKey Key, TValue Value)>.GetEnumerator() => GetEnumerator();
 
@@ -146,15 +200,22 @@ public sealed class VelaHashMap<TKey, TValue>
 
     /// <summary>Finds the place of a value, or a null reference. The next change of the map makes the place wrong.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ref TValue Find(TKey key) => ref CollectionsMarshal.GetValueRefOrNullRef(_items, key);
+    internal ref TValue Find(TKey key)
+    {
+        if (Numbers is { } numbers)
+        {
+            return ref Unsafe.As<int, TValue>(ref numbers.Find((int)(object)key));
+        }
 
-    private Dictionary<TKey, TValue> Writable() => _isShared ? First() : _items;
+        return ref CollectionsMarshal.GetValueRefOrNullRef(_items, key);
+    }
+
+    private Dictionary<TKey, TValue> Writable() => _items == NoInput ? First() : _items;
 
     // Out of line, so that the insertions stay small enough for the compiler to put them in the loops that call them.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private Dictionary<TKey, TValue> First()
     {
-        _isShared = false;
         return _items = new Dictionary<TKey, TValue>(VelaInputKeyComparer<TKey>.Instance);
     }
 
@@ -162,17 +223,30 @@ public sealed class VelaHashMap<TKey, TValue>
     public struct Enumerator : IEnumerator<(TKey Key, TValue Value)>
     {
         private Dictionary<TKey, TValue>.Enumerator _inner;
+        private readonly VelaIntMap? _numbers;
+        private readonly int _version;
+        private int _position;
+        private (int Key, int Value) _current;
 
         internal Enumerator(Dictionary<TKey, TValue>.Enumerator inner) => _inner = inner;
 
+        internal Enumerator(VelaIntMap numbers)
+        {
+            _numbers = numbers;
+            _version = numbers.Version;
+        }
+
         /// <summary>Gets the current key/value entry.</summary>
-        public (TKey Key, TValue Value) Current => (_inner.Current.Key, _inner.Current.Value);
+        public readonly (TKey Key, TValue Value) Current => _numbers is null
+            ? (_inner.Current.Key, _inner.Current.Value)
+            : ((TKey)(object)_current.Key, (TValue)(object)_current.Value);
 
         object IEnumerator.Current => Current;
 
         /// <summary>Advances to the next entry.</summary>
         /// <returns><see langword="true"/> while entries remain.</returns>
-        public bool MoveNext() => _inner.MoveNext();
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool MoveNext() => _numbers is null ? _inner.MoveNext() : _numbers.MoveNext(_version, ref _position, out _current);
 
         void IEnumerator.Reset() => throw new NotSupportedException();
 
@@ -193,6 +267,11 @@ public static class VelaHashMap
     /// <summary>Adds to the value of a key, which starts with <paramref name="first"/> if the map does not have it. A sum that fails changes nothing.</summary>
     public static int AddOr<TKey>(VelaHashMap<TKey, int> map, TKey key, int first, int amount, string location) where TKey : notnull
     {
+        if (map.Numbers is { } numbers)
+        {
+            return numbers.AddOr((int)(object)key, first, amount, location);
+        }
+
         ref var value = ref map.Find(key);
         if (!Unsafe.IsNullRef(ref value))
         {
