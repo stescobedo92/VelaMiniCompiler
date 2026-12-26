@@ -8,11 +8,11 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
-import { join, resolve } from "node:path";
-import { exe, here, isWindows, onCores, output, printTable, readOptions, run } from "./tools.mjs";
+import { join } from "node:path";
+import { exe, here, isWindows, onCores, output, printTable, readOptions, run, savedProgram } from "./tools.mjs";
 import { summarize, improvement, overallImprovement } from "./statistics.mjs";
 
-const options = readOptions({ rounds: "3", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "" });
+const options = readOptions({ rounds: "3", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "", "vela-executable": "" });
 const rounds = Number(options.rounds);
 const threshold = Number(options.regression);
 if (!Number.isSafeInteger(rounds) || rounds < 1 || (options.regression && (!options.baseline || !Number.isFinite(threshold) || threshold < 0))) {
@@ -125,16 +125,14 @@ function peakMemory(runs) {
 }
 
 const chosen = options.only.split(",").filter(Boolean);
-if (options.baseline) {
-  // Check before the build: its output may still contain the user's previous executable.
-  const baseline = resolve(options.baseline);
-  const destination = languages[0].program();
-  if (!existsSync(baseline) || (isWindows ? baseline.toLowerCase() === destination.toLowerCase() : baseline === destination)) {
-    throw new Error("Save the baseline executable outside the Vela benchmark build directory before comparing.");
-  }
-}
+const binary = options["vela-executable"] && savedProgram(options["vela-executable"], options.json);
+const baselinePath = options.baseline && savedProgram(options.baseline, options.json, binary ? null : languages[0].program());
 const ready = [];
 for (const language of languages.filter((candidate) => chosen.length === 0 || chosen.includes(candidate.name))) {
+  if (binary && language.name === "vela") {
+    ready.push({ ...language, program: () => binary, version: binary, times: {}, results: {}, memory: {}, samples: {}, summary: {} });
+    continue;
+  }
   const version = language.version();
   if (version.status !== 0) {
     console.error(`${language.title}: its compiler is not installed, so it is left out.`);
@@ -152,12 +150,11 @@ for (const language of languages.filter((candidate) => chosen.length === 0 || ch
 if (!ready.length) {
   throw new Error("No selected compiler could build the benchmark.");
 }
-if (options.baseline) {
-  if (!existsSync(options.baseline) || !ready.some(language => language.name === "vela")) {
-    throw new Error("--baseline requires a Vela executable and a working Vela compiler.");
+if (baselinePath) {
+  if (!ready.some(language => language.name === "vela")) {
+    throw new Error("--baseline requires a Vela candidate.");
   }
-  const program = resolve(options.baseline);
-  ready.unshift({ name: "baseline", title: "Before", version: program, program: () => program, times: {}, results: {}, memory: {}, samples: {}, summary: {} });
+  ready.unshift({ name: "baseline", title: "Before", version: baselinePath, program: () => baselinePath, times: {}, results: {}, memory: {}, samples: {}, summary: {} });
 }
 
 const wanted = options.tests.split(",").filter(Boolean);

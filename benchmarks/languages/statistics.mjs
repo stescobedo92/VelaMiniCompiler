@@ -25,3 +25,22 @@ export function overallImprovement(tests, before, after) {
   }
   return -100 * Math.expm1(sum / tests.length);
 }
+
+// These routes always return 200. A redirect, a transport error or an empty interval
+// must not be reported as an improvement in throughput.
+export function httpMeasurements(result) {
+  const { req1xx, req2xx, req3xx, req4xx, req5xx, others, errors, rps, latency } = result;
+  if (!Number.isSafeInteger(req2xx) || req2xx <= 0 || errors?.length ||
+      [req1xx, req3xx, req4xx, req5xx, others].some(count => count !== 0)) {
+    throw new Error("Expected successful HTTP responses throughout the measured interval.");
+  }
+  const [median, p95, p99] = [50, 95, 99].map(rank => latency?.percentiles?.[rank]);
+  if (!Number.isFinite(rps?.mean) || rps.mean <= 0 || ![median, p95, p99].every(Number.isFinite) ||
+      median < 0 || p95 < median || p99 < p95) {
+    throw new Error("Missing or invalid throughput or latency measurements.");
+  }
+  return {
+    requestsPerSecond: Math.round(rps.mean), successfulRequests: req2xx,
+    medianMs: median / 1000, p95Ms: p95 / 1000, slowest1PercentMs: p99 / 1000,
+  };
+}

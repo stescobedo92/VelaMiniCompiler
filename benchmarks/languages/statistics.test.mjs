@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarize, improvement, overallImprovement } from "./statistics.mjs";
+import { summarize, improvement, overallImprovement, httpMeasurements } from "./statistics.mjs";
 
 test("statistics preserve the round order and use nearest-rank p95", () => {
   const samples = [6, 1, 3, 2];
@@ -27,4 +27,17 @@ test("the aggregate gives each test equal weight and requires both measurements"
   assert.equal(overallImprovement(["fast"], before, after), -100);
   assert.equal(overallImprovement(tests, before, { slow: after.slow }), null);
   assert.equal(overallImprovement(["fast"], before, { fast: { median: 0 } }), null);
+});
+
+test("HTTP reports milliseconds only for valid runs with successful requests", () => {
+  const sample = {
+    req1xx: 0, req2xx: 42, req3xx: 0, req4xx: 0, req5xx: 0, others: 0,
+    rps: { mean: 21.1 }, latency: { percentiles: { 50: 110, 95: 200, 99: 340 } },
+  };
+  assert.deepEqual(httpMeasurements(sample), {
+    requestsPerSecond: 21, successfulRequests: 42, medianMs: 0.11, p95Ms: 0.2, slowest1PercentMs: 0.34,
+  });
+  for (const bad of [{ req2xx: 0 }, { req3xx: 1 }, { req5xx: 2 }, { errors: [{}] }, { latency: {} }]) {
+    assert.throws(() => httpMeasurements({ ...sample, ...bad }));
+  }
 });

@@ -22,6 +22,7 @@ languages give different results. A language whose compiler is not installed is 
 | `--vela "dotnet vela.dll"` | The Vela compiler, when it is not the one that is installed |
 | `--json results.json` | Writes the results |
 | `--baseline path/to/main` | Also run a previously built Vela benchmark executable, alternating the order each round |
+| `--vela-executable path/to/main` | Use a prebuilt candidate and skip the Vela build. Also works with `http.mjs` for a prebuilt server |
 | `--regression 10` | With `--baseline`, fail if any median time increases by more than 10% or cannot be compared |
 
 ### Compare two Vela builds
@@ -70,6 +71,10 @@ node benchmarks/languages/http.mjs --bombardier path/to/bombardier --server-core
 
 It starts a server in Vela, Go (`net/http`), Rust (`axum`) and C# (ASP.NET Core) and asks each one for the same four paths
 with [bombardier](https://github.com/codesenberg/bombardier). Give the server few cores and the load generator many other ones.
+Use `--json http.json` to keep the connection count, duration, CPU masks, successful request count, requests per
+second and median, p95 and p99 latency in milliseconds. Each route warms up for two seconds. Use a version of
+`bombardier` that reports all three percentiles, such as 1.2.6. Missing measurements and responses outside the
+2xx range fail the run.
 If the server is not the slower of the two, the test measures the generator.
 
 ## Rules
