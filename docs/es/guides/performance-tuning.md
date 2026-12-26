@@ -62,6 +62,12 @@ Si conoces la estimación más tarde, llama a `visits.reserve(100000)` o `counts
 
 Al crecer, una lista puede copiar sus elementos. Llamar a `reserve` para un elemento más en cada vuelta puede repetir esa copia. Si un filtro conserva pocas filas, prueba con el tamaño habitual de la salida o deja que la lista crezca. Pon un límite a las estimaciones que vengan de peticiones o archivos: una reserva grande ocupa memoria aunque lleguen pocos elementos.
 
+### Cuándo reserva espacio el compilador {#automatic-capacity}
+
+Con las optimizaciones activadas, el compilador puede reservar espacio si a una colección vacía recién creada le sigue un bucle de rango sin paso explícito y con un número conocido de entre 16 y 2 097 152 iteraciones. Busca una sola operación incondicional `lista.append(valor)`, `mapa[i] = valor` o `conjunto.add(i)` por vuelta, donde `i` es el índice del bucle. Un filtro, una salida anticipada o una lectura de la colección dentro del bucle impiden esta optimización. La lista conserva la capacidad que habría alcanzado al crecer normalmente.
+
+En un `HashMap<Int, Int>`, un bucle que actualiza una clave a partir de su valor anterior y después asigna `mapa[clave] = i` también puede usar el número de iteraciones como límite superior. Si se repiten claves, puede quedar espacio sin usar. Si esperas muchas repeticiones, pasa tu estimación al constructor. Busca `Reserved` en la salida de `--optimization-report` y `Capacity unknown` en la de `--explain`.
+
 ## Medir cada lote por separado {#example}
 
 Guarda este programa como `visits.vela`. Mide la creación y el llenado de ambas colecciones. La medición con el [reloj monotónico](./date-and-time#elapsed) termina antes de las comprobaciones. Tras el último lote, el programa imprime las muestras en microsegundos y después las ordena para el resumen.

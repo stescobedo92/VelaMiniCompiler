@@ -62,6 +62,12 @@ If the estimate becomes available later, call `visits.reserve(100000)` or `count
 
 Growing a list can copy its elements. Calling `reserve` for one more element on each iteration can repeat that copy. For a filter that keeps few rows, try the usual output size or let the list grow. Put a bound on estimates from requests or files: a large reservation costs memory even when few elements arrive.
 
+### When the compiler reserves space {#automatic-capacity}
+
+With optimizations enabled, the compiler can reserve space when a new empty collection is followed by a range loop with 16 to 2,097,152 known iterations and no explicit step. It looks for a single unconditional `list.append(value)`, `map[i] = value` or `set.add(i)` per iteration, where `i` is the loop index. A filter, an early exit or a read of the collection inside the loop prevents this optimization. A list keeps the capacity that normal growth would have reached.
+
+For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and then assigns `map[key] = i` can also use the iteration count as an upper bound. Repeated keys may leave unused space. If you expect many repetitions, pass your own estimate to the constructor. Check `--optimization-report` for `Reserved` and `--explain` for `Capacity unknown`.
+
 ## Time one batch at a time {#example}
 
 Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.
