@@ -56,7 +56,8 @@ internal sealed partial class CSharpEmitter
             return EmitAlgebraicConstruction(call, name.Text, scope);
         }
 
-        if (VelaType.StorageArity(name.Text) is >= 0 and var arity)
+        if (VelaType.StorageArity(name.Text) is >= 0 and var arity
+            && _modules.ShadowingTypeKey(name) is null && !_functions.ContainsKey(_modules.FunctionKey(name)))
         {
             return EmitStorageConstruction(call, name, arity, EmitUnboundArguments(call, scope), ResolveTypeArguments(call));
         }

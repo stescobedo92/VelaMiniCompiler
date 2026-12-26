@@ -6,6 +6,20 @@ namespace Vela.Backend.Tests;
 public sealed class StorageTests
 {
     [Fact]
+    public void LocalDeclarationsKeepTheirMeaningWhenStorageNamesAreAdded()
+    {
+        var output = GeneratedProgram.RunBothWays("""
+            record Tensor { value: Int; }
+            fn Slice(n: Int) -> Int { return n + 1; }
+            fn main() -> Void {
+                let value: Tensor = Tensor(41);
+                print(Slice(value.value));
+            }
+            """);
+        Assert.Equal("42", output.Trim());
+    }
+
+    [Fact]
     public void JsonVisitsCompleteNestedElementsInOrder()
     {
         const string code = """
