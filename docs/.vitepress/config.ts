@@ -56,6 +56,7 @@ const sections: Section[] = [
     ['/guides/publish-packages', 'Publish and consume packages', 'Publicar y consumir paquetes'],
     ['/guides/run-registry', 'Run your own registry', 'Ejecutar un registro propio'],
     ['/guides/testing', 'Testing and coverage', 'Pruebas y cobertura'],
+    ['/guides/performance-tuning', 'Measure and improve performance', 'Medir y mejorar el rendimiento'],
     ['/guides/debugging', 'Debugging with vela-dap', 'Depuración con vela-dap'],
     ['/guides/concurrency', 'Structured concurrency', 'Concurrencia estructurada'],
     ['/guides/parallel', 'Use several cores', 'Usar varios núcleos'],

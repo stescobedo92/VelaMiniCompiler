@@ -15,7 +15,9 @@ description: What changed in each Vela release.
 - An array or a list of numbers that each iteration of a loop creates again uses the memory of the iteration before.
 - Multiplying very small matrices, up to 7 × 7, takes about 18% less time than in 0.13. In 0.13 it took more than in 0.12.
 
-A failure has the same message and the same line as before.
+Use the [performance guide](../guides/performance-tuning) to profile CPU, allocations and garbage collection, inspect compiler decisions and compare builds. The compiler can reserve collections, fuse integer sums and turn direct tail calls into jumps.
+
+New options include [shared and compact collections](../language/collections#storage), [cancellable HTTP requests](../guides/rest#async-client), [public GET caching](../guides/rest#server-load), [SQLite batches](../guides/data#batches) and [deferred views](../guides/apps#rendering).
 
 ## 0.13.0 {#v0-13-0}
 

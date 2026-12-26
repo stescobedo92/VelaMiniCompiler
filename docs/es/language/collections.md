@@ -127,6 +127,31 @@ slots.sort();
 print(slots[0]); // 1
 ```
 
+## Almacenamiento compartido e instantáneas {#storage}
+
+`Slice<T>` ofrece una ventana sobre un `Array<T>`. Sus índices empiezan en cero. La ventana y el arreglo ven los cambios en las mismas celdas. El método `slice` de una lista sigue haciendo una copia.
+
+```vela
+let prices = Array<Int>(4);
+let items = ColumnarTable<Int>(4);
+items.put("price", prices);
+let last = Slice<Int>(items.column("price"), 2, 2);
+last.set(0, 12);
+print(prices[2]); // 12
+```
+
+| Constructor | Contenido y operaciones |
+| --- | --- |
+| `ColumnarTable<T>(rows)` | Cada `put(name, array)` añade o reemplaza una columna de exactamente `rows` elementos. `column(name)` devuelve el arreglo compartido. Los nombres distinguen mayúsculas de minúsculas. |
+| `SmallList<T>()` | `append` guarda los cuatro primeros elementos dentro de la lista y los pasa a un búfer ampliable al añadir el quinto. Lee por índice o con `get(i)`. |
+| `FrozenMap<K, V>(map)` | Copia superficial de un `HashMap`. Lee con `contains(key)`, `get_or(key, fallback)` o `[key]`. Reemplazar un valor en el original deja intacta la copia. |
+| `FrozenSet<T>(set)` | Instantánea de los elementos de un `HashSet`. Usa `contains(value)`. |
+| `CsrGraph(rows)` | Copia una lista de listas de adyacencia. `degree(v)` cuenta las aristas salientes y `neighbor(v, i)` lee el destino en orden de inserción. Cada destino debe ser un vértice existente. |
+| `Matrix<T>(rows, columns)` | Celdas contiguas por filas. Usa `get(r, c)` y `set(r, c, value)`. Para `Double`, `a.multiply(b)` requiere tantas columnas en `a` como filas en `b` y devuelve una matriz nueva. |
+| `Tensor<T>(shape)` | Copia la lista de dimensiones. Proporciona un índice por dimensión a `get(indices)` o `set(indices, value)`. |
+
+En un grafo, `count` indica el número de vértices. En una tabla indica el número de filas y en una matriz o tensor el total de celdas. Los índices empiezan en cero. La [guía de rendimiento](../guides/performance-tuning) explica cómo comparar estas opciones.
+
 ## Mapas y conjuntos {#maps-and-sets}
 
 `HashMap`, `SortedMap` y `OrderedMap` tienen `keys()`, `values()` y `get_or(key, fallback)`. Las dos listas son copias en el orden de recorrido del mapa. `HashSet` tiene `union`, `intersect` y `except`, que devuelven un conjunto nuevo.

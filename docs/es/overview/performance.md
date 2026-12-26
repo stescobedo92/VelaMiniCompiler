@@ -7,6 +7,8 @@ description: Vela comparado con C++, Rust, Go y C# en diecinueve programas y un 
 
 De media en estas pruebas, Vela 0.14.0 es más rápido que C++, Rust, Go y C#. Comprueba cada número entero, índice y resultado real mientras se ejecuta, y usa más memoria que C++, Rust y Go. Esta página muestra todos los resultados, también aquellos en los que Vela pierde.
 
+Para medir tu aplicación, consulta [Medir y mejorar el rendimiento](../guides/performance-tuning). La guía explica cómo leer un perfil, reservar espacio para listas y mapas y comparar la latencia y la memoria antes y después de un cambio.
+
 Estas pruebas usan un núcleo y bucles normales. Vela también puede [repartir un bucle entre varios núcleos](../guides/parallel#speed) y [calcular cuatro números a la vez](../guides/simd#speed). Los demás lenguajes también pueden hacerlo, así que esos tiempos no están en esta comparación.
 
 | Tiempo de Vela comparado con | Las 19 pruebas | Sin `map` ni `trees` |

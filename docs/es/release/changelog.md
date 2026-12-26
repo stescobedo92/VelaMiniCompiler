@@ -17,7 +17,9 @@ Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 - Un arreglo o una lista de números que cada vuelta de un bucle crea otra vez usa la memoria de la vuelta anterior.
 - Multiplicar matrices muy pequeñas, de hasta 7 × 7, tarda alrededor de un 18 % menos que en la 0.13. En la 0.13 tardaba más que en la 0.12.
 
-Un fallo tiene el mismo mensaje y la misma línea que antes.
+Consulta la [guía de rendimiento](../guides/performance-tuning) para medir CPU, asignaciones y recolecciones de basura, revisar las decisiones del compilador y comparar versiones. El compilador puede reservar espacio en colecciones, fusionar sumas de enteros y convertir llamadas directas de cola en saltos.
+
+También hay [colecciones compactas y compartidas](../language/collections#storage), [peticiones HTTP con cancelación](../guides/rest#async-client), [caché de respuestas GET públicas](../guides/rest#server-load), [lotes de SQLite](../guides/data#batches) y [vistas diferidas](../guides/apps#rendering).
 
 ## 0.13.0 {#v0-13-0}
 
