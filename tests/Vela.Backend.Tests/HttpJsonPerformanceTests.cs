@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Vela.Backend.Tests;
 
+[Collection(GeneratedBuildGroup.Name)]
 public sealed class HttpJsonPerformanceTests
 {
     private const string Program = """
@@ -56,22 +57,11 @@ public sealed class HttpJsonPerformanceTests
         Assert.Contains("VelaHttpResults.CreatedJson<Item,", generated, StringComparison.Ordinal);
         Assert.Contains("VelaHttpResults.ResponseJson<Item,", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("VelaJson.Serialize<", generated, StringComparison.Ordinal);
-        // The SDK may embed the source referenced by #line, so give the generated program a real source path.
-        var directory = Directory.CreateTempSubdirectory();
-        try
-        {
-            var path = Path.Combine(directory.FullName, "items.vela");
-            await File.WriteAllTextAsync(path, Program);
-            var output = await LanguageFeatureTests.RunAsync(VelaCompiler.Compile(new SourceText(Program, path)));
-            Assert.Equal([
-                """{"name":"día"}""", "día", "201", "True", "name: it must not be empty",
-                "name: the field appears twice", "unknown field 'extra'", "name: the field is missing", "{", "True"
-            ], output);
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
+        var output = await LanguageFeatureTests.RunAsync(Program);
+        Assert.Equal([
+            """{"name":"día"}""", "día", "201", "True", "name: it must not be empty",
+            "name: the field appears twice", "unknown field 'extra'", "name: the field is missing", "{", "True"
+        ], output);
     }
 
     [Fact]
