@@ -30,7 +30,7 @@ public sealed partial class HttpServer : IAsyncDisposable
     private string? _location;
 
     /// <summary>A route whose handler receives the body, and the headers as lines <c>Name: Value</c> if it reads them.</summary>
-    private readonly record struct TextRoute(string Path, Func<string, string, string> Handler, bool ReadsHeaders);
+    private readonly record struct TextRoute(string Path, Func<string, string, string> Handler, bool ReadsHeaders, PublicResponse? Cache);
 
     internal HttpServer(string host, int port, string? sourceLocation = null)
     {
@@ -78,7 +78,7 @@ public sealed partial class HttpServer : IAsyncDisposable
     /// </summary>
     public void Map(string method, string path, Func<string, string, string> handler) => Map(method, path, handler, readsHeaders: true);
 
-    private void Map(string method, string path, Func<string, string, string> handler, bool readsHeaders)
+    private void Map(string method, string path, Func<string, string, string> handler, bool readsHeaders, PublicResponse? cache = null)
     {
         RequireText(method, "method of the route");
         RequireText(path, "path of the route");
@@ -95,7 +95,7 @@ public sealed partial class HttpServer : IAsyncDisposable
             throw Mistake($"The route '{key}' is already registered.");
         }
 
-        _routes[key] = new TextRoute(path, handler, readsHeaders);
+        _routes[key] = new TextRoute(path, handler, readsHeaders, cache);
         RegisterDefaultSwaggerDescription(method, path);
     }
 
@@ -202,6 +202,7 @@ public sealed partial class HttpServer : IAsyncDisposable
 
         var app = builder.Build();
         ConfigurePipeline(app);
+        ConfigureConcurrency(app);
         foreach (var (path, schema) in _graphqlMounts)
         {
             var mountSchema = schema;
@@ -266,8 +267,14 @@ public sealed partial class HttpServer : IAsyncDisposable
                 return;
             }
 
+            if (hasRoute && route.Cache is { } cache && CanShare(context))
+            {
+                await cache.AnswerAsync(context);
+                return;
+            }
+
             await (hasRoute
-                ? Write(context.Response, StatusCodes.Status200OK, route.Handler(body, route.ReadsHeaders ? FormatHeaders(context.Request) : "") ?? "")
+                ? Write(context.Response, StatusCodes.Status200OK, route.Handler(body.Text, route.ReadsHeaders ? FormatHeaders(context.Request) : "") ?? "")
                 : Write(context.Response, StatusCodes.Status404NotFound, NotFoundBody));
         }
         catch when (hasRoute)
@@ -350,46 +357,67 @@ public sealed partial class HttpServer : IAsyncDisposable
         string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ? "127.0.0.1" : host;
 
     /// <summary>Reads the body of a request. When it is too large, answers with 413 and returns null.</summary>
-    private ValueTask<string?> TryReadBodyAsync(HttpContext context) =>
+    private ValueTask<HttpBody?> TryReadBodyAsync(HttpContext context, bool keepUtf8 = false) =>
         context.Request.ContentLength == 0 || context.Features.Get<IHttpRequestBodyDetectionFeature>() is { CanHaveBody: false }
-            ? new ValueTask<string?>("")
-            : TryReadBodyAsync(context, _maxBodyBytes);
+            ? new ValueTask<HttpBody?>(new HttpBody(""))
+            : TryReadBodyAsync(context, _maxBodyBytes, keepUtf8);
 
-    private static async ValueTask<string?> TryReadBodyAsync(HttpContext context, int maxBytes)
+    private static async ValueTask<HttpBody?> TryReadBodyAsync(HttpContext context, int maxBytes, bool keepUtf8)
     {
         try
         {
-            return await ReadBodyAsync(context.Request, maxBytes, context.RequestAborted);
+            var request = context.Request;
+            if (await HttpBody.ReadAsync(request.Body, request.ContentLength, maxBytes, request: true, keepUtf8, context.RequestAborted) is { } body)
+            {
+                return body;
+            }
         }
-        catch (Exception error) when (error is InvalidOperationException or BadHttpRequestException { StatusCode: 413 })
+        catch (BadHttpRequestException error) when (error.StatusCode == 413)
         {
-            await Write(context.Response, StatusCodes.Status413PayloadTooLarge, "{\"error\":\"payload_too_large\"}");
-            return null;
+            // Kestrel enforced its own request limit.
         }
+
+        await Write(context.Response, StatusCodes.Status413PayloadTooLarge, "{\"error\":\"payload_too_large\"}");
+        return null;
     }
+
+    private static Task Write(HttpResponse response, int status, string body, string? type = null) =>
+        Write(response, status, new HttpBody(body), type);
 
     /// <summary>
     /// Writes a response with a body in the buffer of the connection. The server sends it when the request ends. The charset
     /// is always UTF-8, and without a media type the body is JSON.
     /// </summary>
-    private static Task Write(HttpResponse response, int status, string body, string? type = null)
+    private static Task Write(HttpResponse response, int status, HttpBody body, string? type)
     {
         response.StatusCode = status;
         response.ContentType = type is null ? "application/json; charset=utf-8" : WithUtf8(type);
-        response.ContentLength = Encoding.UTF8.GetByteCount(body);
+        response.ContentLength = body.Utf8Bytes?.Length ?? Encoding.UTF8.GetByteCount(body.Text);
         var start = response.StartAsync();
         if (!start.IsCompletedSuccessfully)
         {
             return WriteLaterAsync(start, response, body);
         }
 
-        Encoding.UTF8.GetBytes(body, response.BodyWriter);
+        WriteBody(response, body);
         return Task.CompletedTask;
 
-        static async Task WriteLaterAsync(Task start, HttpResponse response, string body)
+        static async Task WriteLaterAsync(Task start, HttpResponse response, HttpBody body)
         {
             await start;
-            Encoding.UTF8.GetBytes(body, response.BodyWriter);
+            WriteBody(response, body);
+        }
+
+        static void WriteBody(HttpResponse response, HttpBody body)
+        {
+            if (body.Utf8Bytes is { } bytes)
+            {
+                response.BodyWriter.Write(bytes);
+            }
+            else
+            {
+                Encoding.UTF8.GetBytes(body.Text, response.BodyWriter);
+            }
         }
     }
 
@@ -398,41 +426,6 @@ public sealed partial class HttpServer : IAsyncDisposable
         var value = MediaTypeHeaderValue.Parse(type);
         value.Encoding = Encoding.UTF8;
         return value.ToString();
-    }
-
-    private static async Task<string> ReadBodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
-    {
-        // The first buffer has the size that the client says, up to a page, so it cannot reserve memory that it does not send.
-        var buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(request.ContentLength ?? 4096, 4096) + 1);
-        try
-        {
-            var length = 0;
-            int read;
-            while ((read = await request.Body.ReadAsync(buffer.AsMemory(length), cancellationToken)) > 0)
-            {
-                length += read;
-                if (length > maxBytes)
-                {
-                    throw new InvalidOperationException($"Request body exceeded {maxBytes} bytes.");
-                }
-
-                if (length == buffer.Length)
-                {
-                    var larger = ArrayPool<byte>.Shared.Rent(length * 2);
-                    buffer.CopyTo(larger, 0);
-                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-                    buffer = larger;
-                }
-            }
-
-            var text = buffer.AsSpan(0, length);
-            return Encoding.UTF8.GetString(text.StartsWith(Encoding.UTF8.Preamble) ? text[Encoding.UTF8.Preamble.Length..] : text);
-        }
-        finally
-        {
-            // A body can have a password, and the pool gives the buffer to other code.
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-        }
     }
 }
 

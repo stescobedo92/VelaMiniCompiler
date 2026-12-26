@@ -67,6 +67,20 @@ public sealed class HttpDetailedClientTests
     }
 
     [Fact]
+    public void APartialUtf8CharacterDoesNotEndASynchronousStream()
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.OK);
+        using var body = new MemoryStream([.. "😀éA"u8, 0xE2, 0x82]);
+        using var reader = new VelaHttpResponseReader(response, body, 200, "", "");
+        Assert.Equal("😀", reader.ReadText(1));
+        Assert.Equal("é", reader.ReadText(1));
+        Assert.Equal("A", reader.ReadText(1));
+        Assert.Equal("\uFFFD", reader.ReadText(1));
+        Assert.Empty(reader.ReadText(1));
+        Assert.Empty(reader.ReadText(1));
+    }
+
+    [Fact]
     public async Task Send_FollowsRedirectsUpToTheLimitAndStopsAtZero()
     {
         using var redirector = new RawRedirectServer();
