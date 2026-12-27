@@ -27,8 +27,8 @@ flags-only until PGO lands.
 
 ## Consequences
 
-- Tuned numbers understate the best a PGO build could do, for every language
-  equally. They must not be quoted as PGO results.
+- Tuned numbers understate what a PGO build could do for C++, Rust and Go,
+  by an amount that differs per toolchain. They must not be quoted as PGO results.
 - When PGO is added, the JSON flag flips to `true` and tuned baselines must
   be retaken; standard-table history is unaffected.
 

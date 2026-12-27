@@ -41,9 +41,10 @@ So the section 6.6 programme goal on the geometric mean (beat each language in t
 table) already holds at 0.14.0. What remains is the per-program goal (nothing more than 5%
 behind the best rival) and memory.
 
-A/A noise for Vela (runs 2–3) splits the suite in two: compute-bound programs sit between 0.012
-(`quicksort`) and 0.05, while allocation-bound programs reach 0.24–0.50 (`map`, `graph`, `sort`,
-`trees`, `text`). Verdict cells for the second group, and cells whose ratio sits inside the tie
+A/A noise for Vela (runs 2–3) splits the suite in two: most compute-bound programs sit between
+0.012 (`quicksort`) and 0.05, with `matrix` and `closures` around 0.13–0.15, while the
+allocation-bound programs spread from 0.12 (`text` in run 3) to 0.50 (`map` in run 3; `graph`,
+`sort` and `trees` between 0.21 and 0.38). Verdict cells for the second group, and cells whose ratio sits inside the tie
 band, are expected to flip between runs; later phases should gate those programs on median
 ratios and allocated bytes, not on verdict labels alone.
 
@@ -57,11 +58,11 @@ ratios and allocated bytes, not on verdict labels alone.
 | `nbody` | Rust ≈ 1.05 standard, 1.37 tuned | All time in `t_nbody`, ~0 bytes | Checked `Double` field arithmetic in the pair loop. Tuned Rust gains from vectorisation (63→48 ms) while Vela tuned does not move (65 ms), which is the single largest tuned-table warning. Phase 4. |
 | `trees` | Go 1.06–1.27 (unstable) | 839 MB allocated over 5 runs in `make`, GC pause 331 ms | Binary-tree node allocation rate; the variance is GC, not instruction mix. Phase 4 allocation work. |
 | `sort` | Rust ≈ 1.05–1.08 (tie band) | 29 MB over 5 runs; library sort, not the `quicksort` program | Key-packing passes for two keys at 500k records. Phase 3 measures the candidates. |
-| `sieve` | Rust ≈ 1.05 (tie) | `Array<Bool>` of 20M, 20 MB allocated per run | Variable-step inner loop with checked stores. Phase 4. |
+| `sieve` | Rust 1.05 in run 2, 0.82 in run 3 (tie, unstable samples) | `Array<Bool>` of 20M, 20 MB allocated per run | Variable-step inner loop with checked stores. Phase 4. |
 
 Updated targets against master prompt 6.6: `graph`, `crc` and `closures` are wins, as reported
-for 0.14; `map` is now also a clear win (median 65 ms against 118 ms for C# in run 3, after the
-`VelaIntMap` commits). Still open: `quicksort` (was "tie"), `queens`, `shapes`, `nbody`, `sort`
+for 0.14; `map` is now also a clear win (medians 65.2 ms against 133.9 ms for C# in run 2 and
+104.7 against 193.7 in run 3, ratios 0.487 and 0.541, after the `VelaIntMap` commits). Still open: `quicksort` (was "tie"), `queens`, `shapes`, `nbody`, `sort`
 (was "win"), `trees`.
 
 ## Memory
@@ -97,8 +98,8 @@ dominates the small programs and is not part of the 6.6 target list.
 ## Runtime suites
 
 `benchmarks/Vela.Runtime.Benchmarks -- check` verifies sortedness, stability, serial/parallel
-equality, map counts and text counts. The measured run in `artifacts/phase1/baseline.log` is a
-single sample after one warm-up call, so Phase 3 must add repetitions before using it for
-keep/reject calls. Two numbers already frame Phase 3: comparator sort of 100k `Int` takes ~30 ms
-against ~1 ms for the digit path, and the views line split allocates 2.84 MB for the positions
-of 20k lines against 4.18 MB for materialised texts.
+equality, map counts and text counts. Inputs are generated before timing, but each workload is
+still a single sample after one warm-up call, so Phase 3 must add repetitions before using it for
+keep/reject calls. Two numbers from the post-review run already frame Phase 3: comparator sort of
+100k `Int` takes ~51 ms against ~1 ms for the digit path, and the views line split allocates
+262,168 bytes for the positions of 20k lines against 1,598,456 bytes for materialised texts.
