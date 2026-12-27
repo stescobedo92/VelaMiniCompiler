@@ -4,6 +4,13 @@ using Vela.Runtime;
 const int Iterations = 1_000_000;
 const string Location = "bench.vela:1:1";
 
+if (args.Contains("check"))
+{
+    BenchmarkSuites.Check(Location);
+    Console.WriteLine("Benchmark suites check: all results verified.");
+    return;
+}
+
 Console.WriteLine($"Vela runtime workloads ({Iterations:N0} iterations)");
 Measure("Vector append", BenchmarkVectorAppend);
 Measure("HashMap set and lookup", BenchmarkHashMapSetAndLookup);
@@ -12,6 +19,10 @@ Measure("Checked Int/Long arithmetic", BenchmarkCheckedArithmetic);
 Measure("Checked numeric conversion", BenchmarkCheckedConversion);
 Measure("Vector foreach (small vectors)", BenchmarkVectorIteration);
 Measure("Array foreach (small arrays)", BenchmarkArrayIteration);
+foreach (var suite in BenchmarkSuites.All(Location))
+{
+    Measure(suite.Name, suite.Workload);
+}
 
 static void Measure(string name, Func<long> workload)
 {
