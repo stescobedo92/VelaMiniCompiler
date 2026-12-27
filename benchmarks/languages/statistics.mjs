@@ -1,14 +1,110 @@
-// p95 is the nearest rank, including the maximum when fewer than twenty rounds were run.
-export function summarize(samples) {
+function checked(samples) {
   if (!samples.length || samples.some(value => !Number.isFinite(value) || value < 0)) {
     throw new Error("Expected non-negative, finite measurements.");
   }
-  const sorted = [...samples].sort((a, b) => a - b);
+  return [...samples].sort((a, b) => a - b);
+}
+
+function middle(sorted) {
   const last = sorted.length - 1;
+  return (sorted[Math.floor(last / 2)] + sorted[Math.ceil(last / 2)]) / 2;
+}
+
+/** Deterministic generator (mulberry32) so reports repeat without hiding the seed. */
+export function seededRandom(seed = 0x5eed1) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Fisher-Yates on a copy, driven by the caller's generator. */
+export function shuffled(values, random) {
+  const copy = [...values];
+  for (let index = copy.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1));
+    [copy[index], copy[other]] = [copy[other], copy[index]];
+  }
+  return copy;
+}
+
+// mad is the raw median absolute deviation. p95 is the nearest rank, including
+// the maximum when fewer than twenty rounds were run.
+export function summarize(samples) {
+  const sorted = checked(samples);
+  const median = middle(sorted);
   return {
-    median: (sorted[Math.floor(last / 2)] + sorted[Math.ceil(last / 2)]) / 2,
+    n: samples.length,
+    min: sorted[0],
+    median,
+    mad: middle(samples.map(value => Math.abs(value - median)).sort((a, b) => a - b)),
     p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
   };
+}
+
+/**
+ * Bootstrap 95% interval of median(left) / median(right); below 1, left is faster.
+ * Returns null when a median is zero, because the ratio then says nothing.
+ */
+export function ratioInterval(left, right, { iterations = 10000, seed = 0x5eed1 } = {}) {
+  const a = checked(left);
+  const b = checked(right);
+  const ratio = middle(a) === 0 || middle(b) === 0 ? null : middle(a) / middle(b);
+  if (ratio === null) return null;
+  if (!Number.isSafeInteger(iterations) || iterations < 100) {
+    throw new Error("Expected at least 100 bootstrap iterations.");
+  }
+  const random = seededRandom(seed);
+  const ratios = new Array(iterations);
+  const resample = (source) => Array.from({ length: source.length }, () => source[Math.floor(random() * source.length)]).sort((x, y) => x - y);
+  for (let index = 0; index < iterations; index++) {
+    ratios[index] = middle(resample(left)) / middle(resample(right));
+  }
+  ratios.sort((x, y) => x - y);
+  const at = (fraction) => ratios[Math.min(iterations - 1, Math.max(0, Math.ceil(iterations * fraction) - 1))];
+  return { ratio, low: at(0.025), high: at(0.975) };
+}
+
+/**
+ * A/A noise: interleaved halves of one sample set, compared as if they were
+ * two versions. noise is the larger distance of the interval from 1.
+ */
+export function aaNoise(samples, options) {
+  if (samples.length < 4) return null;
+  const even = samples.filter((_, index) => index % 2 === 0);
+  const odd = samples.filter((_, index) => index % 2 === 1);
+  const interval = ratioInterval(even, odd, options);
+  if (!interval) return null;
+  return { ...interval, noise: Math.max(1 - interval.low, interval.high - 1) };
+}
+
+/**
+ * Section 6.5 verdict for a Vela/rival interval. A win needs the whole
+ * interval below 0.97; a loss needs the median beyond the tie band with the
+ * whole interval above 1; the band is the A/A noise or 5%, whichever is larger.
+ */
+export function verdict(interval, noise = 0.05) {
+  if (!interval) return "unknown";
+  if (interval.high < 0.97) return "win";
+  const band = Math.max(noise, 0.05);
+  return interval.ratio > 1 + band && interval.low > 1 ? "loss" : "tie";
+}
+
+/** Geometric mean of median ratios over tests, or null when any pair is missing. */
+export function geometricMeanRatio(tests, numerator, denominator) {
+  if (!tests.length) return null;
+  let sum = 0;
+  for (const test of tests) {
+    const a = numerator[test]?.median;
+    const b = denominator[test]?.median;
+    if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+    sum += Math.log(a / b);
+  }
+  return Math.exp(sum / tests.length);
 }
 
 export const improvement = (before, after) => before === 0 ? null : 100 * (before - after) / before;
