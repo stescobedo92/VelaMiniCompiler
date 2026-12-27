@@ -48,24 +48,31 @@ export function summarize(samples) {
 
 /**
  * Bootstrap 95% interval of median(left) / median(right); below 1, left is faster.
- * Returns null when a median is zero, because the ratio then says nothing.
+ * Returns null with fewer than four samples on a side, with a zero median, or when too
+ * few resamples have positive medians, because the ratio then says nothing. Zero samples
+ * can appear (a timer can report 0), so resamples whose median is zero are skipped and
+ * only finite ratios are kept: the returned bounds are always finite and ordered.
  */
 export function ratioInterval(left, right, { iterations = 10000, seed = 0x5eed1 } = {}) {
   const a = checked(left);
   const b = checked(right);
+  if (a.length < 4 || b.length < 4) return null;
   const ratio = middle(a) === 0 || middle(b) === 0 ? null : middle(a) / middle(b);
   if (ratio === null) return null;
   if (!Number.isSafeInteger(iterations) || iterations < 100) {
     throw new Error("Expected at least 100 bootstrap iterations.");
   }
   const random = seededRandom(seed);
-  const ratios = new Array(iterations);
   const resample = (source) => Array.from({ length: source.length }, () => source[Math.floor(random() * source.length)]).sort((x, y) => x - y);
+  const ratios = [];
   for (let index = 0; index < iterations; index++) {
-    ratios[index] = middle(resample(left)) / middle(resample(right));
+    const numerator = middle(resample(left));
+    const denominator = middle(resample(right));
+    if (numerator > 0 && denominator > 0) ratios.push(numerator / denominator);
   }
+  if (ratios.length < 100) return null;
   ratios.sort((x, y) => x - y);
-  const at = (fraction) => ratios[Math.min(iterations - 1, Math.max(0, Math.ceil(iterations * fraction) - 1))];
+  const at = (fraction) => ratios[Math.min(ratios.length - 1, Math.max(0, Math.ceil(ratios.length * fraction) - 1))];
   return { ratio, low: at(0.025), high: at(0.975) };
 }
 
@@ -74,7 +81,7 @@ export function ratioInterval(left, right, { iterations = 10000, seed = 0x5eed1 
  * two versions. noise is the larger distance of the interval from 1.
  */
 export function aaNoise(samples, options) {
-  if (samples.length < 4) return null;
+  if (samples.length < 8) return null;
   const even = samples.filter((_, index) => index % 2 === 0);
   const odd = samples.filter((_, index) => index % 2 === 1);
   const interval = ratioInterval(even, odd, options);
@@ -86,6 +93,8 @@ export function aaNoise(samples, options) {
  * Section 6.5 verdict for a Vela/rival interval. A win needs the whole
  * interval below 0.97; a loss needs the median beyond the tie band with the
  * whole interval above 1; the band is the A/A noise or 5%, whichever is larger.
+ * The asymmetry is the spec's own: its win line (3% with the whole interval
+ * clear) is sharper than its tie band (noise or 5%).
  */
 export function verdict(interval, noise = 0.05) {
   if (!interval) return "unknown";

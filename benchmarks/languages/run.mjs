@@ -22,6 +22,12 @@ const bootstrap = Number(options.bootstrap);
 const seed = Number(options.seed);
 const tuned = options.profile === "tuned";
 const x64v3 = arch() === "x64" ? "x86-64-v3" : null;
+/** One bootstrap stream per language/test cell, so Monte Carlo error is not shared across the table. */
+function cellSeed(language, test) {
+  let value = seed >>> 0;
+  for (const character of `${language}:${test}`) value = (Math.imul(value, 31) + character.charCodeAt(0)) >>> 0;
+  return value;
+}
 const threshold = Number(options.regression);
 if (!Number.isSafeInteger(rounds) || rounds < 1 || !Number.isSafeInteger(warmup) || warmup < 0 || !Number.isSafeInteger(seed)
   || !Number.isSafeInteger(bootstrap) || bootstrap < 100 || !["standard", "tuned"].includes(options.profile)
@@ -180,7 +186,7 @@ if (!tests.length || wanted.some(test => !tests.includes(test))) {
   throw new Error("Unknown benchmark selection.");
 }
 for (let round = -warmup; round < rounds; round++) {
-  const order = shuffled(ready, seededRandom(seed + round + warmup));
+  const order = shuffled(ready, seededRandom(seed + round));
   for (const test of tests) {
     for (const language of order) {
       const outcome = measure(language.program(), test);
@@ -204,7 +210,7 @@ let differs = false;
 for (const test of tests) {
   for (const language of ready) {
     language.summary[test] = summarize(language.samples[test]);
-    language.aa[test] = aaNoise(language.samples[test], { iterations: bootstrap, seed });
+    language.aa[test] = aaNoise(language.samples[test], { iterations: bootstrap, seed: cellSeed(language.name, test) });
   }
   const best = Math.min(...ready.map((language) => language.times[test]));
   rows.push([test, ...ready.map((language) => (language.times[test] === best ? `**${language.times[test].toFixed(1)}**` : language.times[test].toFixed(1)))]);
@@ -227,7 +233,7 @@ if (velaLanguage && !differs) {
   for (const rival of ready.filter(language => language.name !== "vela" && language.name !== "baseline")) {
     const perTest = {};
     for (const test of tests) {
-      const interval = ratioInterval(velaLanguage.samples[test], rival.samples[test], { iterations: bootstrap, seed });
+      const interval = ratioInterval(velaLanguage.samples[test], rival.samples[test], { iterations: bootstrap, seed: cellSeed(rival.name, test) });
       const noise = Math.max(velaLanguage.aa[test]?.noise ?? 0, rival.aa[test]?.noise ?? 0);
       perTest[test] = { ...interval, noise, verdict: verdict(interval, noise) };
     }

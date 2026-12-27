@@ -10,7 +10,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exe, here, onCores, readOptions, run } from "./tools.mjs";
 import { summarize } from "./statistics.mjs";
@@ -30,14 +30,19 @@ const timed = (action) => {
   const result = action();
   return { ms: performance.now() - started, result };
 };
-const vela = (args, extra) => run(velaCommand[0], [...velaCommand.slice(1), ...args], root, extra);
+// Rule 2.4: never let a child reach the real ~/.vela. Respect variables the caller already set.
+const velaEnv = {
+  VELA_HOME: process.env.VELA_HOME ?? join(work, "home"),
+  VELA_CACHE_DIR: process.env.VELA_CACHE_DIR ?? join(work, "cache"),
+};
+const vela = (args, extra) => run(velaCommand[0], [...velaCommand.slice(1), ...args], root, { ...velaEnv, ...extra });
 const must = (outcome, what) => {
   if (outcome.status !== 0) throw new Error(`${what} failed (${outcome.status}).\n${outcome.stdout ?? ""}${outcome.stderr ?? outcome.error ?? ""}`);
   return outcome;
 };
 const clean = (folder) => {
   const target = resolve(folder);
-  if (!target.startsWith(work)) throw new Error(`Refusing to delete outside the work folder: ${target}`);
+  if (target !== work && !target.startsWith(`${work}${sep}`)) throw new Error(`Refusing to delete outside the work folder: ${target}`);
   rmSync(target, { recursive: true, force: true });
   mkdirSync(target, { recursive: true });
 };
@@ -54,8 +59,13 @@ const findExe = (folder, hint) => {
   };
   walk(folder);
   const found = exact.length ? exact : any;
-  if (!found.length) throw new Error(`No ${hint}${exe} under ${folder}`);
-  return found.sort((a, b) => statSync(b).size - statSync(a).size)[0];
+  if (!found.length) return { path: null, exact: false };
+  return { path: found.sort((a, b) => statSync(b).size - statSync(a).size)[0], exact: exact.length > 0 };
+};
+const mustExe = (folder, hint) => {
+  const located = findExe(folder, hint);
+  if (!located.path) throw new Error(`No ${hint}${exe} under ${folder}`);
+  return located.path;
 };
 
 mkdirSync(work, { recursive: true });
@@ -69,9 +79,10 @@ const helloSource = join(helloDir, "main.vela");
 copyFileSync(join(root, "examples/hello.vela"), helloSource);
 clean(helloOut);
 const cold = timed(() => must(vela(["build", helloSource, "--output", helloOut]), "cold build"));
-const helloExe = findExe(helloOut, "main");
+const helloExe = mustExe(helloOut, "main");
 const unchanged = timed(() => must(vela(["build", helloSource, "--output", helloOut]), "unchanged build"));
 const original = readFileSync(helloSource, "utf8");
+if (!original.includes("Hello, Vela!")) throw new Error("examples/hello.vela no longer contains the expected text; update the one-line edit.");
 writeFileSync(helloSource, original.replace("Hello, Vela!", "Hello, Vela!!"));
 const edited = timed(() => must(vela(["build", helloSource, "--output", helloOut]), "one-line-edit build"));
 writeFileSync(helloSource, original);
@@ -109,8 +120,9 @@ for (const template of ["console", "api", "gui"]) {
     const output = join(templatesRoot, `${name}-out`);
     const built = timed(() => must(vela(["build", project, "--output", output]), `build ${template}`));
     entry.buildMs = built.ms;
-    const program = findExe(output, name.replaceAll("-", "_")) ?? null;
-    entry.executableBytes = program ? statSync(program).size : null;
+    const program = findExe(output, name.replaceAll("-", "_"));
+    entry.executableBytes = program.path ? statSync(program.path).size : null;
+    entry.executableExactName = program.exact;
     entry.outputBytes = 0;
     const addSizes = (dir) => {
       for (const item of readdirSync(dir, { withFileTypes: true })) {
@@ -131,6 +143,7 @@ for (const template of ["console", "api", "gui"]) {
 const fixture = join(here, "vela");
 const restoreCache = join(work, "restore-cache");
 clean(restoreCache);
+clean(join(work, "restore-home"));
 const restoreEnv = { VELA_CACHE_DIR: restoreCache, VELA_HOME: join(work, "restore-home") };
 const restoreCold = timed(() => must(vela(["package", "restore", fixture], restoreEnv), "cold restore"));
 const restoreWarm = timed(() => must(vela(["package", "restore", fixture], restoreEnv), "warm restore"));
@@ -149,11 +162,21 @@ for (let index = 0; index < 49; index++) {
 
 const defaultLsp = join(root, "src/Vela.LanguageServer/bin/Release/net10.0/vela-lsp.dll");
 const lspCommand = options.lsp ? options.lsp.split(" ") : existsSync(defaultLsp) ? ["dotnet", defaultLsp] : ["vela-lsp"];
-report.editor = await measureEditor(lspCommand, editorProject, mainText, rounds);
+try {
+  report.editor = await measureEditor(lspCommand, editorProject, mainText, rounds);
+} catch (error) {
+  report.editor = { files: 50, error: String(error.message ?? error).split("\n").slice(0, 8).join("\n") };
+  console.error(`editor: ${report.editor.error.split("\n")[0]}`);
+}
 
 async function measureEditor(command, project, text, count) {
-  const server = spawn(command[0], [...command.slice(1), "--stdio"], { cwd: project, windowsHide: true });
+  const server = spawn(command[0], [...command.slice(1), "--stdio"], { cwd: project, windowsHide: true, env: { ...process.env, ...velaEnv } });
   server.stderr.on("data", () => {});
+  server.on("error", (error) => {
+    for (const notify of diagnosticsWaiters.splice(0)) notify.fail(error);
+    for (const waiter of waiters.values()) waiter.fail(error);
+    waiters.clear();
+  });
   let buffer = Buffer.alloc(0);
   const waiters = new Map();
   const diagnosticsWaiters = [];
@@ -169,10 +192,12 @@ async function measureEditor(command, project, text, count) {
       buffer = buffer.subarray(headerEnd + 4 + length);
       const message = JSON.parse(body);
       if (message.id !== undefined && waiters.has(message.id)) {
-        waiters.get(message.id)(message);
+        waiters.get(message.id).done(message);
         waiters.delete(message.id);
       } else if (message.method === "textDocument/publishDiagnostics") {
-        for (const notify of diagnosticsWaiters.splice(0)) notify(message);
+        for (let index = diagnosticsWaiters.length - 1; index >= 0; index--) {
+          if (diagnosticsWaiters[index].uri === message.params?.uri) diagnosticsWaiters.splice(index, 1)[0].done(message);
+        }
       }
     }
   });
@@ -184,16 +209,23 @@ async function measureEditor(command, project, text, count) {
   const request = (method, params) => new Promise((resolvePromise, reject) => {
     const id = ++nextId;
     const timer = setTimeout(() => reject(new Error(`LSP ${method} timed out`)), 30000);
-    waiters.set(id, (message) => {
-      clearTimeout(timer);
-      if (message.error) reject(new Error(`LSP ${method}: ${JSON.stringify(message.error)}`));
-      else resolvePromise(message.result);
+    waiters.set(id, {
+      done: (message) => {
+        clearTimeout(timer);
+        if (message.error) reject(new Error(`LSP ${method}: ${JSON.stringify(message.error)}`));
+        else resolvePromise(message.result);
+      },
+      fail: (error) => { clearTimeout(timer); reject(error); },
     });
     send({ jsonrpc: "2.0", id, method, params });
   });
-  const nextDiagnostics = () => new Promise((resolvePromise, reject) => {
+  const nextDiagnostics = (uri) => new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => reject(new Error("LSP diagnostics timed out")), 30000);
-    diagnosticsWaiters.push((message) => { clearTimeout(timer); resolvePromise(message); });
+    diagnosticsWaiters.push({
+      uri,
+      done: (message) => { clearTimeout(timer); resolvePromise(message); },
+      fail: (error) => { clearTimeout(timer); reject(error); },
+    });
   });
   const timedAsync = async (action) => {
     const started = performance.now();
@@ -206,7 +238,7 @@ async function measureEditor(command, project, text, count) {
     await request("initialize", { processId: null, rootUri, capabilities: {} });
     send({ jsonrpc: "2.0", method: "initialized", params: {} });
     const uri = pathToFileURL(join(project, "src/main.vela")).href;
-    const firstDiagnostics = nextDiagnostics();
+    const firstDiagnostics = nextDiagnostics(uri);
     const openMs = await timedAsync(async () => {
       send({ jsonrpc: "2.0", method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "vela", version: 1, text } } });
       await firstDiagnostics;
@@ -216,18 +248,20 @@ async function measureEditor(command, project, text, count) {
     const position = { line: before.split("\n").length - 1, character: offset - (before.lastIndexOf("\n") + 1) + 1 };
     const hover = [];
     const completion = [];
+    let hoverNulls = 0;
+    let completionNulls = 0;
     for (let round = 0; round < count; round++) {
-      hover.push(await timedAsync(() => request("textDocument/hover", { textDocument: { uri }, position })));
-      completion.push(await timedAsync(() => request("textDocument/completion", { textDocument: { uri }, position })));
+      hover.push(await timedAsync(async () => { if (await request("textDocument/hover", { textDocument: { uri }, position }) === null) hoverNulls++; }));
+      completion.push(await timedAsync(async () => { if (await request("textDocument/completion", { textDocument: { uri }, position }) === null) completionNulls++; }));
     }
-    const secondDiagnostics = nextDiagnostics();
+    const secondDiagnostics = nextDiagnostics(uri);
     const changeMs = await timedAsync(async () => {
       send({ jsonrpc: "2.0", method: "textDocument/didChange", params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: `${text}\n` }] } });
       await secondDiagnostics;
     });
     await request("shutdown", {});
     send({ jsonrpc: "2.0", method: "exit" });
-    return { files: 50, diagnosticsAfterOpenMs: openMs, diagnosticsAfterChangeMs: changeMs, hover: summarize(hover), completion: summarize(completion) };
+    return { files: 50, diagnosticsAfterOpenMs: openMs, diagnosticsAfterChangeMs: changeMs, hover: summarize(hover), completion: summarize(completion), hoverNulls, completionNulls };
   } finally {
     server.kill();
   }
@@ -240,5 +274,7 @@ for (const [name, entry] of Object.entries(report.templates)) {
   console.log(`template ${name}: ${entry.error ? "failed (see JSON)" : `exe ${entry.executableBytes} bytes, output ${entry.outputBytes} bytes, build ${entry.buildMs.toFixed(0)} ms`}.`);
 }
 console.log(`restore (no dependencies): cold ${report.restore.coldMs.toFixed(0)} ms, warm ${report.restore.warmMs.toFixed(0)} ms.`);
-console.log(`editor (50 files): hover p95 ${report.editor.hover.p95.toFixed(1)} ms, completion p95 ${report.editor.completion.p95.toFixed(1)} ms, diagnostics after change ${report.editor.diagnosticsAfterChangeMs.toFixed(1)} ms.`);
+console.log(report.editor.error
+  ? "editor (50 files): failed (see JSON)."
+  : `editor (50 files): hover p95 ${report.editor.hover.p95.toFixed(1)} ms, completion p95 ${report.editor.completion.p95.toFixed(1)} ms, diagnostics after change ${report.editor.diagnosticsAfterChangeMs.toFixed(1)} ms.`);
 if (options.json) writeFileSync(options.json, `${JSON.stringify(report, null, 2)}\n`);

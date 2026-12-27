@@ -36,12 +36,18 @@ test("a ratio interval is exact for constant samples and repeats for a seed", ()
   assert.ok(one.low <= one.ratio && one.ratio <= one.high);
   assert.ok(one.low < one.high);
   assert.equal(ratioInterval([0, 0], [1, 1], { iterations: 200 }), null);
+  const withZeros = ratioInterval([0, 0, 10, 10, 10], [0, 0, 10, 10, 10], { iterations: 2000, seed: 1 });
+  assert.ok(withZeros === null || (Number.isFinite(withZeros.low) && Number.isFinite(withZeros.high) && withZeros.low <= withZeros.ratio && withZeros.ratio <= withZeros.high));
+  assert.notEqual(verdict(withZeros), "win");
+  assert.equal(ratioInterval([90], [100], { iterations: 200 }), null);
+  assert.equal(ratioInterval([90, 91, 92], [100, 101, 102], { iterations: 200 }), null);
   assert.throws(() => ratioInterval(noisy, other, { iterations: 10 }));
 });
 
 test("the A/A noise of constant samples is zero and short inputs give none", () => {
-  assert.deepEqual(aaNoise([5, 5, 5, 5, 5, 5], { iterations: 200 }), { ratio: 1, low: 1, high: 1, noise: 0 });
+  assert.deepEqual(aaNoise([5, 5, 5, 5, 5, 5, 5, 5], { iterations: 200 }), { ratio: 1, low: 1, high: 1, noise: 0 });
   assert.equal(aaNoise([5, 5, 5]), null);
+  assert.equal(aaNoise([5, 5, 5, 5, 5, 5]), null);
   const spread = aaNoise([8, 12, 11, 9, 9, 11, 12, 8], { iterations: 500, seed: 3 });
   assert.ok(spread.noise >= 0 && spread.low <= 1 && spread.high >= 1);
 });
