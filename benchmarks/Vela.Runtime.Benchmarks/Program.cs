@@ -4,7 +4,7 @@ using Vela.Runtime;
 const int Iterations = 1_000_000;
 const string Location = "bench.vela:1:1";
 
-if (args.Contains("check"))
+if (args.Contains("check") || args.Contains("--check"))
 {
     BenchmarkSuites.Check(Location);
     Console.WriteLine("Benchmark suites check: all results verified.");
