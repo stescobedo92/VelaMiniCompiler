@@ -44,8 +44,8 @@ if (isWindows) {
   environment[path] += delimiter + join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer");
 }
 
-export function run(command, args, folder = here) {
-  return spawnSync(command, args, { cwd: folder, env: environment, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
+export function run(command, args, folder = here, extra = {}) {
+  return spawnSync(command, args, { cwd: folder, env: { ...environment, ...extra }, encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
 }
 
 /** Returns the command that runs a program on the chosen processor cores. Mixing fast and slow cores changes the times. */

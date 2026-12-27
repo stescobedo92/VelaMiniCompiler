@@ -1,8 +1,11 @@
 // Builds the same nineteen tests in Vela, C++, Rust, Go and C#, runs them by turns and prints their times. Each test has
 // a process of its own, so that the memory that another one used does not change its time.
 //
-//   node benchmarks/languages/run.mjs [--rounds 3] [--only vela,rust] [--tests fib,trees] [--memory yes] [--cores 5555]
+//   node benchmarks/languages/run.mjs [--rounds 3] [--warmup 1] [--only vela,rust] [--tests fib,trees] [--memory yes] [--cores 5555] [--profile standard|tuned] [--seed 1] [--bootstrap 2000]
 //                                     [--vela "dotnet vela.dll"] [--json results.json]
+// Warm-up rounds record nothing, each recorded round shuffles the order with --seed, and the JSON
+// report carries every sample, the A/A noise and the section 6.5 verdicts. The tuned profile applies
+// the section 6.3 compiler flags without PGO (design/decisions/0003-tuned-profile-without-pgo.md).
 //
 // A language whose compiler is not installed is left out. The command fails if two languages give different results.
 import { spawnSync } from "node:child_process";
@@ -10,13 +13,20 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
 import { join } from "node:path";
 import { exe, here, isWindows, onCores, output, printTable, readOptions, run, savedProgram } from "./tools.mjs";
-import { summarize, improvement, overallImprovement } from "./statistics.mjs";
+import { summarize, improvement, overallImprovement, seededRandom, shuffled, ratioInterval, aaNoise, verdict, geometricMeanRatio } from "./statistics.mjs";
 
-const options = readOptions({ rounds: "3", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "", "vela-executable": "" });
+const options = readOptions({ rounds: "3", warmup: "0", profile: "standard", seed: "1", bootstrap: "2000", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "", "vela-executable": "" });
 const rounds = Number(options.rounds);
+const warmup = Number(options.warmup);
+const bootstrap = Number(options.bootstrap);
+const seed = Number(options.seed);
+const tuned = options.profile === "tuned";
+const x64v3 = arch() === "x64" ? "x86-64-v3" : null;
 const threshold = Number(options.regression);
-if (!Number.isSafeInteger(rounds) || rounds < 1 || (options.regression && (!options.baseline || !Number.isFinite(threshold) || threshold < 0))) {
-  throw new Error("Supply a positive integer --rounds and use --regression <percent> with --baseline <executable>.");
+if (!Number.isSafeInteger(rounds) || rounds < 1 || !Number.isSafeInteger(warmup) || warmup < 0 || !Number.isSafeInteger(seed)
+  || !Number.isSafeInteger(bootstrap) || bootstrap < 100 || !["standard", "tuned"].includes(options.profile)
+  || (options.regression && (!options.baseline || !Number.isFinite(threshold) || threshold < 0))) {
+  throw new Error("Supply --rounds >= 1, --warmup >= 0, --bootstrap >= 100, --profile standard|tuned, and use --regression <percent> with --baseline <executable>.");
 }
 const works = (command, args) => run(command, args).status === 0;
 
@@ -41,7 +51,9 @@ function findCpp() {
 
 function buildCpp() {
   // Without the alignment, `shapes` takes 20 or 51 ms. It depends on the other functions of the program.
-  const args = ["-std=c++20", "-O2", "-falign-functions=64", "main.cpp", "-o", target("cpp")];
+  const args = tuned
+    ? ["-std=c++20", "-O3", "-falign-functions=64", ...(x64v3 ? [`-march=${x64v3}`] : []), "-flto", "main.cpp", "-o", target("cpp")]
+    : ["-std=c++20", "-O2", "-falign-functions=64", "main.cpp", "-o", target("cpp")];
   const folder = join(here, "cpp");
   if (!cpp.setup) {
     return run(cpp.command, args, folder);
@@ -60,7 +72,7 @@ const languages = [
     name: "vela",
     title: "Vela",
     version: () => run(velaCommand, [...velaArguments, "--version"]),
-    build: () => run(velaCommand, [...velaArguments, "build", join(here, "vela"), "--output", join(output, "vela")]),
+    build: () => run(velaCommand, [...velaArguments, "build", join(here, "vela"), "--output", join(output, "vela"), ...(tuned && x64v3 ? ["--cpu", x64v3] : [])]),
     program: () => join(output, "vela", "main" + exe),
   },
   {
@@ -73,19 +85,21 @@ const languages = [
     name: "rust",
     title: "Rust",
     version: () => run("rustc", ["--version"]),
-    build: () => run("rustc", ["--edition", "2024", "-O", "main.rs", "-o", target("rust")], join(here, "rust")),
+    build: () => run("rustc", tuned
+      ? ["--edition", "2024", "-C", "opt-level=3", ...(x64v3 ? ["-C", `target-cpu=${x64v3}`] : []), "-C", "lto=fat", "-C", "codegen-units=1", "main.rs", "-o", target("rust")]
+      : ["--edition", "2024", "-O", "main.rs", "-o", target("rust")], join(here, "rust")),
   },
   {
     name: "go",
     title: "Go",
     version: () => run("go", ["version"]),
-    build: () => run("go", ["build", "-o", target("go"), "."], join(here, "go")),
+    build: () => run("go", ["build", "-o", target("go"), "."], join(here, "go"), tuned && x64v3 ? { GOAMD64: "v3" } : {}),
   },
   {
     name: "csharp",
     title: "C#",
     version: () => run("dotnet", ["--version"]),
-    build: () => run("dotnet", ["publish", "csharp.csproj", "-c", "Release", "-r", rid, "-o", join(output, "csharp"), "--nologo", "-v", "q"], join(here, "csharp")),
+    build: () => run("dotnet", ["publish", "csharp.csproj", "-c", "Release", "-r", rid, "-o", join(output, "csharp"), "--nologo", "-v", "q", ...(tuned && x64v3 ? [`-p:IlcInstructionSet=${x64v3}`] : [])], join(here, "csharp")),
   },
 ];
 
@@ -130,7 +144,7 @@ const baselinePath = options.baseline && savedProgram(options.baseline, options.
 const ready = [];
 for (const language of languages.filter((candidate) => chosen.length === 0 || chosen.includes(candidate.name))) {
   if (binary && language.name === "vela") {
-    ready.push({ ...language, program: () => binary, version: binary, times: {}, results: {}, memory: {}, samples: {}, summary: {} });
+    ready.push({ ...language, program: () => binary, version: binary, times: {}, results: {}, memory: {}, samples: {}, summary: {}, aa: {} });
     continue;
   }
   const version = language.version();
@@ -145,7 +159,7 @@ for (const language of languages.filter((candidate) => chosen.length === 0 || ch
     process.exit(1);
   }
   language.program ??= () => target(language.name);
-  ready.push({ ...language, version: version.stdout.trim().split(/\r?\n/)[0], times: {}, results: {}, memory: {}, samples: {}, summary: {} });
+  ready.push({ ...language, version: version.stdout.trim().split(/\r?\n/)[0], times: {}, results: {}, memory: {}, samples: {}, summary: {}, aa: {} });
 }
 if (!ready.length) {
   throw new Error("No selected compiler could build the benchmark.");
@@ -154,7 +168,7 @@ if (baselinePath) {
   if (!ready.some(language => language.name === "vela")) {
     throw new Error("--baseline requires a Vela candidate.");
   }
-  ready.unshift({ name: "baseline", title: "Before", version: baselinePath, program: () => baselinePath, times: {}, results: {}, memory: {}, samples: {}, summary: {} });
+  ready.unshift({ name: "baseline", title: "Before", version: baselinePath, program: () => baselinePath, times: {}, results: {}, memory: {}, samples: {}, summary: {}, aa: {} });
 }
 
 const wanted = options.tests.split(",").filter(Boolean);
@@ -165,8 +179,8 @@ const tests = [
 if (!tests.length || wanted.some(test => !tests.includes(test))) {
   throw new Error("Unknown benchmark selection.");
 }
-for (let round = 0; round < rounds; round++) {
-  const order = round % 2 ? [...ready].reverse() : ready;
+for (let round = -warmup; round < rounds; round++) {
+  const order = shuffled(ready, seededRandom(seed + round + warmup));
   for (const test of tests) {
     for (const language of order) {
       const outcome = measure(language.program(), test);
@@ -175,8 +189,8 @@ for (let round = 0; round < rounds; round++) {
         console.error(`${language.title}: the test '${test}' ended with code ${outcome.status}.\n${outcome.stdout}${outcome.stderr}`);
         process.exit(1);
       }
-      language.times[test] = Math.min(language.times[test] ?? Infinity, Number(line[2]));
-      (language.samples[test] ??= []).push(Number(line[2]));
+      if (round >= 0) language.times[test] = Math.min(language.times[test] ?? Infinity, Number(line[2]));
+      if (round >= 0) (language.samples[test] ??= []).push(Number(line[2]));
       if (language.results[test] !== undefined && language.results[test] !== line[3]) {
         throw new Error(`Inconsistent result from ${language.title} on ${test}.`);
       }
@@ -190,6 +204,7 @@ let differs = false;
 for (const test of tests) {
   for (const language of ready) {
     language.summary[test] = summarize(language.samples[test]);
+    language.aa[test] = aaNoise(language.samples[test], { iterations: bootstrap, seed });
   }
   const best = Math.min(...ready.map((language) => language.times[test]));
   rows.push([test, ...ready.map((language) => (language.times[test] === best ? `**${language.times[test].toFixed(1)}**` : language.times[test].toFixed(1)))]);
@@ -206,6 +221,33 @@ for (const language of ready) {
 }
 console.log();
 printTable(rows);
+const velaLanguage = ready.find(language => language.name === "vela");
+const comparisons = [];
+if (velaLanguage && !differs) {
+  for (const rival of ready.filter(language => language.name !== "vela" && language.name !== "baseline")) {
+    const perTest = {};
+    for (const test of tests) {
+      const interval = ratioInterval(velaLanguage.samples[test], rival.samples[test], { iterations: bootstrap, seed });
+      const noise = Math.max(velaLanguage.aa[test]?.noise ?? 0, rival.aa[test]?.noise ?? 0);
+      perTest[test] = { ...interval, noise, verdict: verdict(interval, noise) };
+    }
+    comparisons.push({ rival: rival.name, title: rival.title, geometricMeanRatio: geometricMeanRatio(tests, velaLanguage.summary, rival.summary), tests: perTest });
+  }
+}
+if (comparisons.length) {
+  const table = [["Test", ...comparisons.map(item => `Vela/${item.title}`)], ["---", ...comparisons.map(() => "---")]];
+  for (const test of tests) {
+    table.push([test, ...comparisons.map(item => {
+      const value = item.tests[test];
+      return value.ratio === undefined ? "n/a" : `${value.ratio.toFixed(3)} [${value.low.toFixed(3)}, ${value.high.toFixed(3)}] ${value.verdict}`;
+    })]);
+  }
+  console.log("\nMedian ratios with bootstrap 95% intervals; below 1, Vela is faster. Verdicts follow section 6.5.\n");
+  printTable(table);
+  for (const item of comparisons) {
+    console.log(`Geometric mean Vela/${item.title}: ${item.geometricMeanRatio === null ? "n/a" : item.geometricMeanRatio.toFixed(3)}.`);
+  }
+}
 let timeSavedPercent;
 if (options.baseline) {
   const baseline = ready[0];
@@ -240,8 +282,8 @@ if (options.json) {
   writeFileSync(options.json, JSON.stringify({
     processor: cpus()[0].model.trim(),
     system: `${platform()} ${arch()}`,
-    rounds, cores: options.cores, timeSavedPercent,
-    languages: ready.map(({ name, title, version, times, results, memory, samples, summary }) => ({ name, title, version, times, results, memory, samples, summary })),
+    rounds, warmup, profile: options.profile, pgo: false, seed, bootstrap, cores: options.cores, timeSavedPercent, comparisons,
+    languages: ready.map(({ name, title, version, times, results, memory, samples, summary, aa }) => ({ name, title, version, times, results, memory, samples, summary, aa })),
   }, null, 2) + "\n");
 }
 
