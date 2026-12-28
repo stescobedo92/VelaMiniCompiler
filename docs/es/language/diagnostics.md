@@ -20,7 +20,7 @@ Las comprobaciones del runtime convierten desbordamientos, divisiones por cero, 
 | `P017` | Expresión `if` sin `else` |
 | `P018` | Campo de variante con valor predeterminado |
 | `P019` | Más de 500 [niveles anidados](./grammar#rules). Usa una lista o un bucle. |
-| `VEL3000` | Un nombre se declara dos veces, o un miembro usa un nombre que ya tienen todos los tipos, como `ToString` |
+| `VEL3000` | Un nombre se declara dos veces, o un miembro usa un nombre que ya tienen todos los tipos, como `ToString`, o un `Equals` que cambiaría cómo se comparan sus valores |
 | `VEL3006` | El compilador no puede deducir un tipo: escribe el tipo de la variable para `nil` y `[]`, o los argumentos de tipo de la llamada |
 | `VEL3004` | Cambio de una constante, de un enlace `let` o de un campo que no es `var`, también dentro de una estructura guardada en ese campo |
 | `VEL3031` | Asignación compuesta usada como valor, o un cambio que solo recibiría la copia de una estructura |

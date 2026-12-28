@@ -84,7 +84,11 @@ public sealed class ProcessTests : IDisposable
             ? ["-NoProfile", "-Command", "Write-Output 'a%b & \"c\"'"]
             : ["-c", "printf '%s\\n' \"$1\"", "sh", "a%b & \"c\""];
 
-        Assert.Contains("a%b &", VelaSystem.Exec(shell, arguments, 30_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
+        // PowerShell can need more than 30 seconds to start on a busy computer.
+        var result = VelaSystem.Exec(shell, arguments, 120_000, 4096, Here);
+
+        Assert.False(result.TimedOut);
+        Assert.Contains("a%b &", result.StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -191,5 +195,50 @@ public sealed class ProcessTests : IDisposable
         var path = Path.Combine(_folder.FullName, name);
         File.WriteAllText(path, text);
         return path;
+    }
+}
+
+/// <summary>This test takes all the threads of the pool, so no other one can run at the same time.</summary>
+[CollectionDefinition(nameof(BusyProcessTests), DisableParallelization = true)]
+[Collection(nameof(BusyProcessTests))]
+public sealed class BusyProcessTests
+{
+    [Fact]
+    public void ABusyServerKeepsTheTimeLimit()
+    {
+        ThreadPool.GetMinThreads(out var minimum, out var minimumPorts);
+        ThreadPool.GetMaxThreads(out var maximum, out var maximumPorts);
+        using var release = new ManualResetEventSlim();
+
+        // The limit of the test is another thread, because a timer also needs the pool.
+        var limit = new Thread(() => release.Wait(TimeSpan.FromSeconds(8))) { IsBackground = true };
+        try
+        {
+            Assert.True(ThreadPool.SetMaxThreads(minimum, maximumPorts));
+            limit.Start();
+            for (var item = 0; item < minimum * 2; item++)
+            {
+                ThreadPool.UnsafeQueueUserWorkItem(_ => limit.Join(), null);
+            }
+
+            // The items that no thread can start are still waiting.
+            Thread.Sleep(500);
+            Assert.InRange(ThreadPool.PendingWorkItemCount, minimum, int.MaxValue);
+            var watch = Stopwatch.StartNew();
+
+            var result = OperatingSystem.IsWindows()
+                ? VelaSystem.Exec("cmd", ["/d", "/s", "/c", "ping -n 20 127.0.0.1 >nul"], 100, 4096, "app.vela:2:5")
+                : VelaSystem.Exec("sh", ["-c", "sleep 20"], 100, 4096, "app.vela:2:5");
+
+            Assert.True(result.TimedOut);
+            Assert.InRange(watch.ElapsedMilliseconds, 90, 4_000);
+        }
+        finally
+        {
+            release.Set();
+            limit.Join();
+            ThreadPool.SetMinThreads(minimum, minimumPorts);
+            ThreadPool.SetMaxThreads(maximum, maximumPorts);
+        }
     }
 }

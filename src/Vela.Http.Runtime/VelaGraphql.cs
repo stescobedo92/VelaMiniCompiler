@@ -245,6 +245,7 @@ public sealed class VelaGraphqlSchema
         response.Raw("{\"data\":"u8);
         var start = response.Length;
         response.Context = context;
+        response.Limit(context.Model.Limits.Size);
         try
         {
             if (!(await resolve()).Write(response))
@@ -267,6 +268,7 @@ public sealed class VelaGraphqlSchema
             response.AddError("The request could not be completed.", null);
         }
 
+        response.Limit(int.MaxValue);
         if (response.HasErrors)
         {
             response.Byte((byte)',');

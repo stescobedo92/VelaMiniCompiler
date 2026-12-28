@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up pinned .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -76,6 +78,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\eng\release\verify-install.ps1 -InstallDirectory $compiler.DirectoryName
 
+      - name: List the components and compare them with the installed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          node eng/release/sbom.mjs create "$VERSION" win-x64 .release/publish ".release/dist/vela-$VERSION-win-x64.cdx.json"
+          node eng/release/sbom.mjs check ".release/dist/vela-$VERSION-win-x64.cdx.json" .release/publish --complete
+          node eng/release/sbom.mjs check ".release/dist/vela-$VERSION-win-x64.cdx.json" "$(dirname "$(find .release/installed -name vela.exe -print -quit)")"
+
       - name: Install the MSI and debug a program from the PATH
         shell: pwsh
         run: |
@@ -109,6 +119,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up pinned .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -145,6 +157,14 @@ jobs:
           "$compiler" targets --color never
           pwsh ./eng/release/verify-install.ps1 -InstallDirectory "$(dirname "$compiler")"
 
+      - name: List the components and compare them with the installed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          node eng/release/sbom.mjs create "$VERSION" '${{ matrix.runtime }}' .release/publish ".release/dist/vela-$VERSION-macos-${{ matrix.architecture }}.cdx.json"
+          node eng/release/sbom.mjs check ".release/dist/vela-$VERSION-macos-${{ matrix.architecture }}.cdx.json" .release/publish --complete
+          node eng/release/sbom.mjs check ".release/dist/vela-$VERSION-macos-${{ matrix.architecture }}.cdx.json" "$(dirname "$(find .release/expanded -type f -path '*/usr/local/lib/vela/vela' -print -quit)")"
+
       - name: Install the PKG and debug a program from the PATH
         shell: bash
         run: |
@@ -166,6 +186,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up pinned .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -177,7 +199,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes rpm
-          sudo gem install fpm --no-document
 
       - name: Publish and stage compiler
         shell: bash
@@ -206,6 +227,14 @@ jobs:
           .release/installed/usr/local/lib/vela/vela doctor --color never
           .release/installed/usr/local/lib/vela/vela targets --color never
           pwsh ./eng/release/verify-install.ps1 -InstallDirectory .release/installed/usr/local/lib/vela
+
+      - name: List the components and compare them with the installed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          node eng/release/sbom.mjs create "$VERSION" linux-x64 .release/publish ".release/dist/vela-$VERSION-linux-x64.cdx.json"
+          node eng/release/sbom.mjs check ".release/dist/vela-$VERSION-linux-x64.cdx.json" .release/publish --complete
+          node eng/release/sbom.mjs check ".release/dist/vela-$VERSION-linux-x64.cdx.json" .release/installed/usr/local/lib/vela
 
       - name: Install the DEB and debug a program from the PATH
         shell: bash
