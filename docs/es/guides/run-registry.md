@@ -164,7 +164,7 @@ docker run --rm --volumes-from registry -v "$PWD/backup:/backup" vela-registry b
 
 La copia es coherente aunque el servidor esté en uso y la siguiente solo agrega los archivos nuevos. El usuario 1654 debe poder escribir en la carpeta de destino. Lleva la copia a otra máquina. Contiene resúmenes de contraseñas y correos electrónicos, pero no las claves de firma, que debes guardar aparte.
 
-Para restaurarla, detén el servidor, coloca la copia en un directorio de datos vacío y vuelve a iniciarlo. Al arrancar firma el estado restaurado y los clientes lo aceptan.
+Para restaurarla, detén el servidor, coloca la copia en un directorio de datos vacío y vuelve a iniciarlo. El directorio de claves necesita todos los `N.root.json` de `trust/keys`, porque la copia puede ser anterior a la última raíz. Al arrancar firma el estado restaurado y los clientes lo aceptan.
 
 ### Actualizar el servidor {#upgrade}
 
@@ -201,7 +201,7 @@ Una raíz dura un año. El servidor avisa en su registro de eventos 60 días ant
 vela-registry renew-trust --dir trust
 ```
 
-Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido. Ninguna raíz posterior puede volver a nombrar la anterior. Si el comando se interrumpe, ejecútalo otra vez y copia después también `targets.key.pem`.
+Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido. Ninguna raíz posterior puede volver a nombrar la clave de destinos reemplazada. Si el comando se interrumpe, ejecútalo otra vez y copia después también `targets.key.pem`.
 
 La carpeta `tuf` del directorio de datos tiene todas las raíces que publicó el servidor. Si en `trust/keys` falta alguna, cópiala de allí, junto con el `targets.key.pem` del servidor, antes de ejecutar el comando. Los clientes rechazan otra raíz con el mismo número y el servidor no arranca con ella.
 

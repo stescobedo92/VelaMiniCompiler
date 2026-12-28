@@ -218,7 +218,9 @@ another machine. It contains password hashes and email addresses, and not the
 signing keys: keep those separately.
 
 To restore, stop the server, put the copy in an empty data directory and start it
-again. It signs the restored state when it starts, and clients accept it.
+again. The keys directory needs every `N.root.json` of `trust/keys`, because the copy can be
+older than the last root. The server signs the restored state when it starts, and clients
+accept it.
 
 ### Upgrade the server {#upgrade}
 
@@ -266,8 +268,8 @@ Copy the files that the command names to the server and restart it. Clients foll
 the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
 replaces the targets key: use it when the server may have been compromised. No later root
-can name the old one again. If the command stops before its end, run it again, and then
-copy `targets.key.pem` too.
+can name the replaced targets key again. If the command stops before its end, run it again,
+and then copy `targets.key.pem` too.
 
 The folder `tuf` of the data directory has every root that the server has published. If
 `trust/keys` does not have one of them, copy it from there, with the `targets.key.pem` of

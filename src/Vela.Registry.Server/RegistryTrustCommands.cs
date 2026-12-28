@@ -62,6 +62,12 @@ internal static class RegistryTrustCommands
         using var targets = newTargetsKey ? TufSigningKey.Create() : LoadNamed(targetsPath, current.Signed, TufVerifier.TargetsRole) ?? throw new InvalidOperationException(
             $"'{targetsPath}' does not have the targets key that {current.Version}.root.json names. Copy from the server the root documents that '{keys}' does not "
             + "have, and then this key. If the server does not have it, create another one with --new-targets-key.");
+        if (!newTargetsKey && RegistryTrust.WithReplacedTargetsKey(roots).Contains(current.Version))
+        {
+            throw new InvalidOperationException(
+                $"'{targetsPath}' has a targets key that an earlier root replaced, so somebody else can have it. Create another one with --new-targets-key.");
+        }
+
         using var nextRoot = newRootKey ? TufSigningKey.Create() : null;
         var expires = clock.GetUtcNow() + RootLifetime;
         var content = nextRoot is null

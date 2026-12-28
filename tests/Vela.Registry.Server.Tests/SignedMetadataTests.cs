@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -370,14 +371,78 @@ public sealed class SignedMetadataTests
         RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
         await File.WriteAllBytesAsync(second, published);
         File.Delete(Path.Combine(registry.DataPath, "tuf", "3.root.json"));
+        refused = Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null));
+        Assert.Contains("has a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
         refused = await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
-        Assert.Contains("3.root.json names a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
-        refused = Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null));
-        Assert.Contains("copy there the published ones", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"The 3.root.json of '{registry.KeysPath}' names a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
 
         // What the message says works.
         File.Delete(third);
+        File.Delete(Path.Combine(registry.KeysPath, "4.root.json"));
         RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
+        await registry.StartAsync();
+    }
+
+    [Fact]
+    public async Task AServerThatPublishedAReplacedTargetsKeyStartsAndCanReplaceItAgain()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        var targets = Path.Combine(registry.KeysPath, "targets.key.pem");
+        await registry.StopAsync();
+        var first = await File.ReadAllTextAsync(targets);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
+
+        // Versions up to 0.14.0 could sign and publish this root.
+        await File.WriteAllTextAsync(targets, first);
+        using (var root = TufSigningKey.Load(Path.Combine(trust, "offline", "root.key.pem")))
+        using (var key = TufSigningKey.Load(targets))
+        {
+            var third = TufDocuments.SignRoot(3, registry.Clock.GetUtcNow().AddDays(300), (root.Id, root.PublicKey), (key.Id, key.PublicKey), root);
+            await File.WriteAllBytesAsync(Path.Combine(registry.KeysPath, "3.root.json"), third);
+            await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
+            await File.WriteAllBytesAsync(Path.Combine(registry.DataPath, "tuf", "3.root.json"), third);
+        }
+
+        await registry.StartAsync();
+        await registry.StopAsync();
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
+        await registry.StartAsync();
+    }
+
+    [Fact]
+    public async Task ADocumentThatIsMissingOrDamagedIsNotSignedAgain()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        var second = Path.Combine(registry.KeysPath, "2.root.json");
+        await registry.StopAsync();
+        RegistryTrustCommands.Renew(trust, newRootKey: true, newTargetsKey: false, registry.Clock, TextWriter.Null);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+
+        // The server came back from a backup that is older than both roots.
+        var content = await File.ReadAllTextAsync(second);
+        foreach (var damaged in new[] { null, string.Empty, content[..100], content.Replace("\"expires\":\"2", "\"expires\":\"3", StringComparison.Ordinal) })
+        {
+            File.Delete(second);
+            if (damaged is not null)
+            {
+                await File.WriteAllTextAsync(second, damaged);
+            }
+
+            foreach (var message in new[]
+            {
+                (await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync)).Message,
+                Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null)).Message
+            })
+            {
+                Assert.StartsWith(damaged is null ? "2.root.json is missing" : "2.root.json is not valid", message, StringComparison.Ordinal);
+                Assert.Contains("Do not sign another one with its number", message, StringComparison.Ordinal);
+            }
+        }
+
+        await File.WriteAllTextAsync(second, content);
         await registry.StartAsync();
     }
 
@@ -428,13 +493,8 @@ public sealed class SignedMetadataTests
         Directory.Delete(Path.Combine(registry.DataPath, "tuf"), recursive: true);
         await registry.StartAsync();
 
-        // The last byte of the identifier of the curve P-256, in each key.
-        static string UnknownCurve(string root) => Regex.Replace(root, "\"public\":\"([^\"]+)\"", static match =>
-        {
-            var key = Convert.FromBase64String(match.Groups[1].Value);
-            key[22]++;
-            return $"\"public\":\"{Convert.ToBase64String(key)}\"";
-        });
+        static string UnknownCurve(string root) => Regex.Replace(
+            root, "\"public\":\"([^\"]+)\"", static match => $"\"public\":\"{Convert.ToBase64String(WithUnknownCurve(Convert.FromBase64String(match.Groups[1].Value)))}\"");
     }
 
     [Fact]
@@ -449,6 +509,9 @@ public sealed class SignedMetadataTests
         await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
         await File.WriteAllTextAsync(key, "not a key");
         await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
+        var pem = PemEncoding.Find(original);
+        await File.WriteAllTextAsync(key, PemEncoding.WriteString("PRIVATE KEY", WithUnknownCurve(Convert.FromBase64String(original[pem.Base64Data]))));
+        Assert.Contains("PEM private key", (await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync)).Message, StringComparison.Ordinal);
         using (var other = TufSigningKey.Create())
         {
             File.Delete(key);
@@ -461,6 +524,14 @@ public sealed class SignedMetadataTests
         await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
         registry.Clock.Advance(TimeSpan.FromDays(-366));
         await registry.StartAsync();
+    }
+
+    /// <summary>Changes the last byte of the identifier of P-256 to one that no platform knows.</summary>
+    private static byte[] WithUnknownCurve(byte[] key)
+    {
+        ReadOnlySpan<byte> curve = [0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
+        key[key.AsSpan().IndexOf(curve) + curve.Length - 1] = 0x7F;
+        return key;
     }
 
     [Fact]
