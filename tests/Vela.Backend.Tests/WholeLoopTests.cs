@@ -264,22 +264,29 @@ public sealed class WholeLoopTests
 
     [Theory]
     [InlineData("Int", "Long", "Long(value)", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Long", "Long(value) * 60L", int.MinValue, int.MaxValue, 16)]
     [InlineData("Int", "Long", "Long(value) * Long(value)", -(1L << 27), (1L << 27) - 1, 16)]
+    [InlineData("Int", "Long", "Long(value) * Long(value) * Long(value)", -(1L << 15), (1L << 15) - 1, 32)]
     [InlineData("Int", "Long", "Long(value ^ 5)", int.MinValue, int.MaxValue, 16)]
-    [InlineData("Int", "Int", "value", -(1L << 21), int.MaxValue - (1L << 21), 16)]
-    [InlineData("Int", "Int", "-value", -(1L << 21), int.MaxValue - (1L << 21), 16)]
-    [InlineData("Int", "Int", "value * 3", -(1L << 19), (1L << 29) - 1 - (1L << 19), 16)]
+    [InlineData("Int", "Int", "value", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "-value", -(1L << 30), (1L << 30) - 1, 16)]
+    [InlineData("Int", "Int", "value * 3", -(1L << 29), (1L << 29) - 1, 16)]
     [InlineData("Int", "Int", "value * value", -(1L << 15), (1L << 15) - 1, 16)]
-    [InlineData("Int", "Int", "value * value * value", 0, 1023, 32)]
+    [InlineData("Int", "Int", "value * value * value", -1024, 1023, 16)]
+    [InlineData("Int", "Int", "value * 2 - 1000000000", -(1L << 29), (1L << 29) - 1, 16)]
+    [InlineData("Int", "Int", "value - 2000000000", -(1L << 27), int.MaxValue - (1L << 27), 32)]
     [InlineData("Int", "Int", "value & 255", int.MinValue, int.MaxValue, 16)]
-    [InlineData("Int", "Int", "value ^ 5", 0, int.MaxValue, 32)]
+    [InlineData("Int", "Int", "value ^ 5", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "(value ^ 5) / 3", 0, int.MaxValue, 32)]
     [InlineData("Int", "Int", "value % 7 + 1", 0, int.MaxValue, 32)]
     [InlineData("Int", "Int", "value % 7 - value", 0, int.MaxValue, 32)]
     [InlineData("Long", "Long", "value", -(1L << 55), (1L << 55) - 1, 16)]
-    [InlineData("Long", "Long", "value * value", -(1L << 27), (1L << 27) - 1, 16)]
+    [InlineData("Long", "Long", "value & 255L", long.MinValue, long.MaxValue, 16)]
+    [InlineData("Long", "Long", "value ^ 255L", -(1L << 55), (1L << 55) - 1, 16)]
+    [InlineData("Long", "Long", "-value | 1L", -(1L << 54), (1L << 54) - 1, 16)]
+    [InlineData("Long", "Long", "value * 60L", int.MinValue, int.MaxValue, 32)]
+    [InlineData("Long", "Long", "value * value", -(1L << 27), (1L << 27) - 1, 32)]
     [InlineData("Long", "Long", "value / 3L", 0, int.MaxValue, 32)]
-    [InlineData("Long", "Long", "-value | 1L", -(1L << 30), (1L << 30) - 1, 16)]
-    [InlineData("Int", "Int", "value * 2 - 1000000000", -(1L << 28), (1L << 28) - 1, 16)]
     public void AFunctionAllowsAsManyNumbersAsItCan(string element, string total, string added, long least, long greatest, int count)
     {
         var source = $$"""
@@ -298,13 +305,14 @@ public sealed class WholeLoopTests
     [InlineData("total += ((0 - value) + (0 - -2147483648L)) & 255;", "Int subtraction")]
     [InlineData("total += (value & 1) - ((-(-2147483648L)) & 3);", "Int negation")]
     [InlineData("total += (value & 1) + ((value - 2147483600) & 3);", "Int subtraction")]
+    [InlineData("total += (value * value & 1) + (((value & 2147483647) + 1) & 3);", "Int addition")]
     public void AnOperationThatLeavesAnIntFails(string statement, string operation)
     {
         var source = $$"""
             fn work(values: Array<Int>) -> Int { var total = 0; for value in values { {{statement}} } return total; }
             fn main() -> Void {
                 for count in [1, 16, 60, 64, 200] {
-                    for first in [0, -500] {
+                    for first in [0, -1, -500] {
                         let values = Array<Int>(count);
                         for i in 0..count { values[i] = first + i; }
                         try { print(work(values)); } catch VelaRuntimeException error { print(error.message); }
