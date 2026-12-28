@@ -26,7 +26,7 @@ fn main() -> Void {
 }
 ```
 
-The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.13.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
+The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.14.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
 
 ## Functions
 
@@ -39,6 +39,8 @@ The compiler contains this module, so a program can use it **without installing 
 | `sqlite.open(Text) -> SqliteDatabase` |
 | `sqlite.execute(SqliteDatabase, Text) -> Int` |
 | `sqlite.execute_params(SqliteDatabase, Text, List<Text>) -> Int` |
+| `sqlite.execute_batch(SqliteDatabase, Text, List<List<Text>>) -> Int` |
+| `sqlite.each_row(SqliteDatabase, Text, List<Text>, fn(Text) -> Bool) -> Int` |
 | `sqlite.query(SqliteDatabase, Text) -> Text` |
 | `sqlite.query_params(SqliteDatabase, Text, List<Text>) -> Text` |
 | `sqlite.migrate(SqliteDatabase, Text) -> Void` |

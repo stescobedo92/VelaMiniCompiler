@@ -9,11 +9,12 @@ import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
 import { join } from "node:path";
-import { environment, exe, here, isWindows, onCores, output, printTable, readOptions, run } from "./tools.mjs";
+import { environment, exe, here, isWindows, onCores, output, printTable, readOptions, run, savedProgram } from "./tools.mjs";
+import { httpMeasurements } from "./statistics.mjs";
 
 const options = readOptions({
   seconds: "5", connections: "64", only: "", bombardier: "bombardier", "server-cores": "", "client-cores": "",
-  vela: process.env.VELA ?? "vela", json: "",
+  vela: process.env.VELA ?? "vela", json: "", "vela-executable": "",
 });
 const address = "http://127.0.0.1:18090";
 const body = '{"id":7,"name":"item","price":2.5,"tags":["a","b"]}';
@@ -96,19 +97,20 @@ function load(test, seconds) {
 const chosen = options.only.split(",").filter(Boolean);
 const measured = [];
 for (const language of languages.filter((candidate) => chosen.length === 0 || chosen.includes(candidate.name))) {
-  const version = language.version();
+  const binary = language.name === "vela" && options["vela-executable"] && savedProgram(options["vela-executable"], options.json);
+  const version = binary ? { status: 0, stdout: binary } : language.version();
   if (version.status !== 0) {
     console.error(`${language.title}: its compiler is not installed, so it is left out.`);
     continue;
   }
   mkdirSync(folder(language.name), { recursive: true });
-  const build = language.build();
+  const build = binary ? { status: 0 } : language.build();
   if (build.status !== 0) {
     console.error(`${language.title}: the program does not compile.\n${build.stdout ?? ""}${build.stderr ?? build.error}`);
     process.exit(1);
   }
 
-  const [command, args] = onCores(options["server-cores"], language.program ?? program(language.name), []);
+  const [command, args] = onCores(options["server-cores"], binary || language.program || program(language.name), []);
   const server = spawn(command, args, { stdio: "ignore", env: environment, windowsHide: true });
   try {
     if (!(await ready())) {
@@ -125,11 +127,7 @@ for (const language of languages.filter((candidate) => chosen.length === 0 || ch
       }
       load(test, 2);
       const result = load(test, Number(options.seconds));
-      const failed = result.req4xx + result.req5xx + result.others;
-      if (failed > 0) {
-        throw new Error(`${failed} requests to '${test.method} ${test.path}' failed.`);
-      }
-      results[test.name] = { requestsPerSecond: Math.round(result.rps.mean), slowest1PercentMs: result.latency.percentiles["99"] / 1000 };
+      results[test.name] = httpMeasurements(result);
     }
     measured.push({ name: language.name, title: language.title, version: version.stdout.trim().split(/\r?\n/)[0], results });
   } catch (error) {
@@ -141,6 +139,9 @@ for (const language of languages.filter((candidate) => chosen.length === 0 || ch
   }
 }
 
+if (!measured.length) {
+  throw new Error("No server completed the HTTP benchmark.");
+}
 console.log(`${cpus()[0].model.trim()}, ${platform()} ${arch()}. ${options.connections} connections, ${options.seconds} seconds for each test.`);
 for (const language of measured) {
   console.log(`- ${language.title}: ${language.version}`);
@@ -154,7 +155,13 @@ const table = (title, value) => {
   ]);
 };
 table("Thousands of requests per second, more is better.", (result) => (result.requestsPerSecond / 1000).toFixed(0));
+table("Median latency in milliseconds, less is better.", (result) => result.medianMs.toFixed(2));
+table("Milliseconds in which 95 of 100 requests end, less is better.", (result) => result.p95Ms.toFixed(2));
 table("Milliseconds in which 99 of 100 requests end, less is better.", (result) => result.slowest1PercentMs.toFixed(2));
 if (options.json) {
-  writeFileSync(options.json, JSON.stringify({ processor: cpus()[0].model.trim(), system: `${platform()} ${arch()}`, languages: measured }, null, 2) + "\n");
+  writeFileSync(options.json, JSON.stringify({
+    processor: cpus()[0].model.trim(), system: `${platform()} ${arch()}`,
+    connections: Number(options.connections), seconds: Number(options.seconds),
+    serverCores: options["server-cores"], clientCores: options["client-cores"], languages: measured,
+  }, null, 2) + "\n");
 }

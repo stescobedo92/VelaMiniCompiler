@@ -14,6 +14,9 @@ namespace Vela.Runtime;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class VelaBatch
 {
+    // The most elements of an array that a thread keeps while it exists: 32 KB of numbers of 64 bits.
+    private const int MaximumOfThread = 4096;
+
     /// <summary>How many steps of its inner loops a batch does before it ends, so that a failure is reported soon.</summary>
     public const long MaximumWork = 1 << 20;
 
@@ -73,6 +76,28 @@ public static class VelaBatch
 
     /// <summary>Gets places for <paramref name="count"/> values, which can have anything.</summary>
     public static T[] Rent<T>(int count) where T : unmanaged => ArrayPool<T>.Shared.Rent(count);
+
+    /// <summary>Gets places for the old values of <paramref name="count"/> elements, which can have anything.</summary>
+    /// <remarks>
+    /// The next call of the same thread gets the same places, so nothing else can ask for them before their work ends. With few
+    /// elements, <see cref="Rent"/> and <see cref="Return"/> take longer than the work.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T[] Saved<T>(int count) where T : unmanaged
+    {
+        var values = OfThread<T>.Values;
+        return values is not null && values.Length >= count ? values : OfThread<T>.Other(count);
+    }
+
+    /// <summary>Gives back what <see cref="Saved"/> gave.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Release<T>(T[] values) where T : unmanaged
+    {
+        if (values.Length > MaximumOfThread)
+        {
+            Return(values);
+        }
+    }
 
     /// <summary>Gives back what <see cref="Marks"/> or <see cref="Rent"/> gave.</summary>
     public static void Return<T>(T[] values) where T : unmanaged => ArrayPool<T>.Shared.Return(values);
@@ -136,4 +161,15 @@ public static class VelaBatch
     /// <summary>Gets the second number of a vector.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double High(Vector128<double> values) => values.GetElement(1);
+
+    private static class OfThread<T> where T : unmanaged
+    {
+        [ThreadStatic]
+        private static T[]? s_values;
+
+        public static T[]? Values => s_values;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static T[] Other(int count) => count > MaximumOfThread ? Rent<T>(count) : s_values = new T[count > MaximumOfThread / 16 ? MaximumOfThread : MaximumOfThread / 16];
+    }
 }

@@ -12,7 +12,7 @@ internal sealed partial class CSharpEmitter
     {
         // Tooling and instrumentation need to visit every node, and loan checks follow calls through every body.
         if (_options.SyntaxCache is not { } cache || _semantic is not null || _options.Coverage || _options.DebugHooks
-            || _options.Profile || _libraryMode || _imports.Count != 0
+            || _options.Profile || _options.OptimizationReport is not null || _options.HotFunctions is not null || _libraryMode || _imports.Count != 0
             || _coreModuleAliases.ContainsValue("vela.core.stream") || _coreModuleAliases.ContainsValue("vela.core.ownership")
             || _coreModuleAliases.ContainsValue(ParallelModule))
         {

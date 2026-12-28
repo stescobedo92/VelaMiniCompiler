@@ -130,8 +130,8 @@ If the keys cannot be read or a line is not valid, the server uses the previous 
 
 With HS256, a server that can check a token can also create one. With RS256 or ES256, the program that signs keeps a private key and your server only has the public one. Use them when another program does the login, or when several services accept the same tokens.
 
-::: info After Vela 0.13.0
-`http.use_jwt_public_keys` needs a version later than 0.13.0.
+::: info After Vela 0.14.0
+`http.use_jwt_public_keys` needs a version later than 0.14.0.
 :::
 
 ```vela

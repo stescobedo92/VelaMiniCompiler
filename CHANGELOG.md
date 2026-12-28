@@ -10,6 +10,32 @@
 
 - **HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key in PEM or Base64 as a secret, because anybody could sign tokens with it.
 
+## 0.14.0 — 2026-12-28
+
+[What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-14-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-14-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
+
+### Performance
+
+- A loop that follows a table with the low byte of a number, as a CRC does, does eight steps at a time when the entries of the table can be mixed. The `crc` test takes 72% less time.
+- A sum of whole numbers, or of the results of a function value, computes two at a time while none of its operations can fail. The `closures` test takes 50% less time.
+- A list of lists that only one variable can reach contains the elements of the inner lists, and not a reference to each one. The `graph` test takes 29% less time.
+- An array or a list of numbers that each iteration of a loop creates, and that nothing else can reach, uses the memory of the iteration before.
+- A product of matrices of up to 7 × 7 takes about 18% less time than in 0.13.0, which was slower than 0.12.0 with them.
+- Ordinary `HashMap<Int, Int>` uses a compact index and grows geometrically. The compiler can reserve space before a loop, fuse integer transformations with `sum`, pack local flags and turn eligible direct tail calls into jumps.
+
+### Added
+
+- `vela analyze --performance`, allocation budget warnings, call profiles, folded stacks, CPU, allocation and GC counters. `vela bench --compare` and the native benchmark runner can check regression thresholds.
+- Frozen maps and sets, shared array slices, inline small lists, matrices, tensors, compressed graphs and columnar tables.
+- Cancellable HTTP requests and reads, direct UTF-8 JSON handling, a concurrency limit and an opt-in public GET cache. Chunked reads now finish split UTF-8 characters before returning.
+- JSON element and SQLite row callbacks, transactional SQLite batches and bounded reuse of prepared queries.
+- Virtual lists, deferred and memoized views, batched actions and a bounded cache of local desktop images.
+
+### Fixed
+
+- A loop that fills an array of `Double` could give wrong numbers when its body used a variable and then declared another one with the same name, such as `let y = a[i] * k; let k = 8;`.
+- A loop whose variable had the name of its own bound, such as `for n in 0..n`, could lose the check of an overflow or of a division by zero.
+
 ## 0.13.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-13-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-13-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)

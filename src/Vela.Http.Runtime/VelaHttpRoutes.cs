@@ -24,29 +24,32 @@ public sealed class VelaHttpRequest
     private readonly ClaimsPrincipal? _user;
     private readonly CancellationToken _aborted;
     private VelaCancellation? _cancellation;
+    private HttpBody _body;
 
     /// <summary>The request that handlers receive when no server is involved.</summary>
     internal static readonly VelaHttpRequest Empty = new();
 
     private VelaHttpRequest()
     {
-        (Subject, Method, Path, Body) = ("", "", "", "");
+        (Subject, Method, Path, _body) = ("", "", "", new HttpBody(""));
         _route = [];
         _headers = [];
         _queryText = "";
     }
 
+    internal VelaHttpRequest(HttpRequest request, string body) : this(request, new HttpBody(body)) { }
+
     /// <param name="request">The request that arrived.</param>
     /// <param name="body">Its body.</param>
     /// <param name="path">The path that the program wrote, for a route without a pattern of its own.</param>
-    internal VelaHttpRequest(HttpRequest request, string body, string? path = null)
+    internal VelaHttpRequest(HttpRequest request, HttpBody body, string? path = null)
     {
         // HttpContext.User creates a user when nobody has checked who it is.
         _user = request.HttpContext.Features.Get<IHttpAuthenticationFeature>()?.User;
         _aborted = request.HttpContext.RequestAborted;
         Subject = _user?.Identity?.Name ?? "";
         Method = request.Method;
-        Body = body;
+        _body = body;
         if (path is not null)
         {
             Path = path;
@@ -127,7 +130,11 @@ public sealed class VelaHttpRequest
     /// <summary>Gets the request path without its query string.</summary>
     public string Path { get; }
     /// <summary>Gets the bounded UTF-8 request body.</summary>
-    public string Body { get; }
+    public string Body => _body.Text;
+    /// <summary>Reads the request as a typed JSON value without an intermediate text.</summary>
+    public Option<T> DeserializeJson<T, TFormat>() where TFormat : struct, IVelaJson<T> => _body.Deserialize<T, TFormat>();
+    /// <summary>Reads the request with the field diagnostics of json.read or json.read_partial.</summary>
+    public Result<T, string> ReadJson<T, TFormat>(bool isPartial) where TFormat : struct, IVelaJson<T> => _body.Read<T, TFormat>(isPartial);
     /// <summary>Gets a route segment or an empty string.</summary>
     public string Param(string name) => Convert.ToString(Find(_route, name), CultureInfo.InvariantCulture) ?? "";
     /// <summary>Gets a query value or an empty string.</summary>
@@ -160,12 +167,26 @@ public static class VelaHttpResults
     };
 
     /// <summary>Builds an HTTP response with a final status code.</summary>
-    public static VelaHttpDetailedResponse Response(int status, string body, string? sourceLocation = null) => status is >= 200 and <= 599
+    public static VelaHttpDetailedResponse Response(int status, string body, string? sourceLocation = null) =>
+        Response(status, new HttpBody(body), sourceLocation);
+
+    /// <summary>Builds a response from a typed value, serializing it before validating the status, just like the two calls in Vela.</summary>
+    public static VelaHttpDetailedResponse ResponseJson<T, TFormat>(int status, T value, string? jsonLocation = null, string? sourceLocation = null)
+        where TFormat : struct, IVelaJson<T> => Response(status, new HttpBody(VelaJson.SerializeUtf8<T, TFormat>(value, jsonLocation)), sourceLocation);
+
+    private static VelaHttpDetailedResponse Response(int status, HttpBody body, string? sourceLocation) => status is >= 200 and <= 599
         ? new(status, body, "", "")
         : throw new VelaNetworkException($"The status of a response goes from 200 to 599, but received {status}.", sourceLocation);
 
     /// <summary>Builds a 201 response with a local resource location.</summary>
-    public static VelaHttpDetailedResponse Created(string path, string body, string? sourceLocation = null)
+    public static VelaHttpDetailedResponse Created(string path, string body, string? sourceLocation = null) =>
+        Created(path, new HttpBody(body), sourceLocation);
+
+    /// <summary>Builds a 201 response from a typed value and a local resource location.</summary>
+    public static VelaHttpDetailedResponse CreatedJson<T, TFormat>(string path, T value, string? jsonLocation = null, string? sourceLocation = null)
+        where TFormat : struct, IVelaJson<T> => Created(path, new HttpBody(VelaJson.SerializeUtf8<T, TFormat>(value, jsonLocation)), sourceLocation);
+
+    private static VelaHttpDetailedResponse Created(string path, HttpBody body, string? sourceLocation)
     {
         if (string.IsNullOrWhiteSpace(path) || !path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal)
             || path.Contains('\\') || path.Any(static c => c <= ' ' || c >= 127))
@@ -198,7 +219,7 @@ public static class VelaHttpResults
             throw new VelaNetworkException($"The server writes the header '{name}'.", sourceLocation);
         }
 
-        return new VelaHttpDetailedResponse(response.StatusCode, response.Body, With(response.IsOwn ? response.Headers : "", name, value), "")
+        return new VelaHttpDetailedResponse(response.StatusCode, response.Payload, With(response.IsOwn ? response.Headers : "", name, value), "")
         {
             Location = name.Equals("Location", StringComparison.OrdinalIgnoreCase) ? value : response.Location
         };
@@ -391,7 +412,7 @@ public sealed partial class HttpServer
 
     private async Task InvokeAsync(HttpContext context, Handler handler)
     {
-        if (await TryReadBodyAsync(context) is not { } body)
+        if (await TryReadBodyAsync(context, keepUtf8: true) is not { } body)
         {
             return;
         }
@@ -452,7 +473,7 @@ public sealed partial class HttpServer
             return Task.CompletedTask;
         }
 
-        return Write(response, result.StatusCode, result.Body, type);
+        return Write(response, result.StatusCode, result.Payload, type);
     }
 
     /// <summary>Gives the filters the same request that a typed route has, and then runs the operation.</summary>
@@ -470,6 +491,6 @@ public sealed partial class HttpServer
             return;
         }
 
-        await Graphql.GraphqlEndpoint.HandleAsync(context, schema, body);
+        await Graphql.GraphqlEndpoint.HandleAsync(context, schema, body.Text);
     }
 }

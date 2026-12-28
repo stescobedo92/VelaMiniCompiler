@@ -130,8 +130,8 @@ Si las claves no se pueden leer o una línea no es válida, el servidor usa las 
 
 Con HS256, un servidor que puede comprobar un token también puede crearlo. Con RS256 o ES256, el programa que firma guarda una clave privada y tu servidor solo tiene la pública. Úsalos cuando otro programa se encarga del inicio de sesión o cuando varios servicios aceptan los mismos tokens.
 
-::: info Después de Vela 0.13.0
-`http.use_jwt_public_keys` necesita una versión posterior a la 0.13.0.
+::: info Después de Vela 0.14.0
+`http.use_jwt_public_keys` necesita una versión posterior a la 0.14.0.
 :::
 
 ```vela

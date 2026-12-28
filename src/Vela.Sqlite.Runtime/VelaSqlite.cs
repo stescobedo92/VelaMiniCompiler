@@ -11,6 +11,11 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
     private SqliteConnection? _connection;
     private SqliteTransaction? _transaction;
 
+    private const int MaximumCachedSqlLength = 2048;
+    private const int MaximumCachedParameters = 16;
+    // Only idle commands live here. A nested query (even with the same SQL) must get a different statement.
+    private readonly SqliteCommand?[] _queries = new SqliteCommand?[16];
+
     private VelaSqliteDatabase(SqliteConnection connection) => _connection = connection;
 
     /// <summary>Opens a SQLite database at <paramref name="path"/> (file path, <c>:memory:</c> or connection string).</summary>
@@ -105,6 +110,56 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
     public string QueryParams(string sql, IEnumerable<string> parameters, string? sourceLocation = null) =>
         ReadRows(sql, parameters, VelaDbJson.FormatRows, sourceLocation);
 
+    /// <summary>Processes a query one JSON object at a time, stopping when the callback returns false.</summary>
+    public int EachRow(string sql, IEnumerable<string> parameters, Func<string, bool> visit, string? sourceLocation = null)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        return ReadRows(sql, parameters, reader => VelaDbJson.Each(reader, visit), sourceLocation);
+    }
+
+    /// <summary>Executes one parameterized command for each row in a single transaction.</summary>
+    public int ExecuteBatch(string sql, VelaVector<VelaVector<string>> rows, string? sourceLocation = null)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        Begin(sourceLocation);
+        try
+        {
+            var total = 0;
+            if (rows.Count > 0)
+            {
+                using var command = CreateCommand(sql, rows[0]);
+                foreach (var row in rows.Items)
+                {
+                    if (row.Count != command.Parameters.Count)
+                    {
+                        throw new VelaFormatException("Every batch row must have the same number of parameters.", sourceLocation);
+                    }
+
+                    for (var i = 0; i < row.Count; i++)
+                    {
+                        command.Parameters[i].Value = row[i];
+                    }
+
+                    total = VelaNumeric.Add(total, command.ExecuteNonQuery(), sourceLocation ?? "");
+                }
+            }
+
+            Commit(sourceLocation);
+            return total;
+        }
+        catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+        finally
+        {
+            if (_transaction is not null)
+            {
+                Rollback(sourceLocation);
+            }
+        }
+    }
+
     /// <summary>Executes a command with the original scalar parameter types.</summary>
     public int ExecuteTyped(string sql, IEnumerable<object> parameters, string? sourceLocation = null)
     {
@@ -123,15 +178,26 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
     public T ReadRows<T>(string sql, IEnumerable<object> parameters, Func<System.Data.Common.DbDataReader, T> map, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(map);
+        SqliteCommand? command = null;
         try
         {
-            using var command = CreateCommand(sql, parameters);
-            using var reader = command.ExecuteReader();
-            return map(reader);
+            command = CreateCommand(sql, parameters, query: true);
+            T result;
+            using (var reader = command.ExecuteReader())
+            {
+                result = map(reader);
+            }
+
+            KeepQuery(ref command);
+            return result;
         }
         catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
         {
             throw failure;
+        }
+        finally
+        {
+            command?.Dispose();
         }
     }
 
@@ -140,16 +206,27 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
         Func<System.Data.Common.DbDataReader, CancellationToken, Task<T>> map, CancellationToken cancellation, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(map);
+        SqliteCommand? command = null;
         try
         {
             cancellation.ThrowIfCancellationRequested();
-            await using var command = CreateCommand(sql, parameters);
-            await using var reader = await command.ExecuteReaderAsync(cancellation).ConfigureAwait(false);
-            return await map(reader, cancellation).ConfigureAwait(false);
+            command = CreateCommand(sql, parameters, query: true);
+            T result;
+            await using (var reader = await command.ExecuteReaderAsync(cancellation).ConfigureAwait(false))
+            {
+                result = await map(reader, cancellation).ConfigureAwait(false);
+            }
+
+            KeepQuery(ref command);
+            return result;
         }
         catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
         {
             throw failure;
+        }
+        finally
+        {
+            command?.Dispose();
         }
     }
 
@@ -199,23 +276,120 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
         return (kind, code.ToString(CultureInfo.InvariantCulture));
     }
 
-    private SqliteCommand CreateCommand(string sql, IEnumerable<object> parameters)
+    private SqliteCommand CreateCommand(string sql, IEnumerable<object> parameters, bool query = false)
     {
         var connection = GetOpenConnection();
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         ArgumentNullException.ThrowIfNull(parameters);
-        var command = connection.CreateCommand();
-        command.Transaction = _transaction;
-        command.CommandText = sql;
-        var index = 0;
-        foreach (var value in parameters)
+        var command = (query ? TakeQuery(sql) : null) ?? connection.CreateCommand();
+        try
         {
-            // Microsoft.Data.Sqlite binds named parameters only, so positional values map to $1, $2, …
-            var name = "$" + (++index).ToString(CultureInfo.InvariantCulture);
-            command.Parameters.Add(new SqliteParameter(name, (object?)value ?? DBNull.Value));
+            command.Transaction = _transaction;
+            command.CommandText = sql;
+            var index = 0;
+            var bindings = command.Parameters;
+            foreach (var value in parameters)
+            {
+                if (index < bindings.Count)
+                {
+                    bindings[index].Value = value ?? DBNull.Value;
+                }
+                else
+                {
+                    // Microsoft.Data.Sqlite binds named parameters only, so positional values map to $1, $2, …
+                    var name = "$" + (index + 1).ToString(CultureInfo.InvariantCulture);
+                    bindings.Add(new SqliteParameter(name, value ?? DBNull.Value));
+                }
+
+                index++;
+            }
+
+            // A missing parameter must still fail provider validation, never reuse a previous binding.
+            while (bindings.Count > index)
+            {
+                bindings.RemoveAt(bindings.Count - 1);
+            }
+
+            return command;
+        }
+        catch
+        {
+            command.Dispose();
+            throw;
+        }
+    }
+
+    private int Slot(string sql) => sql.GetHashCode(StringComparison.Ordinal) & (_queries.Length - 1);
+
+    private SqliteCommand? TakeQuery(string sql)
+    {
+        if (sql.Length > MaximumCachedSqlLength)
+        {
+            return null;
         }
 
-        return command;
+        lock (_queries)
+        {
+            ref var slot = ref _queries[Slot(sql)];
+            if (slot?.CommandText != sql)
+            {
+                return null;
+            }
+
+            var command = slot;
+            slot = null;
+            return command;
+        }
+    }
+
+    // The provider prepares on first execution. Reader disposal finishes that preparation and resets the statement.
+    // Never cache scripts, failed reads or arbitrary payloads: SQLite's reset can retain native bound values.
+    private void KeepQuery(ref SqliteCommand? command)
+    {
+        if (command is null || command.CommandText.Length > MaximumCachedSqlLength || command.Parameters.Count > MaximumCachedParameters)
+        {
+            return;
+        }
+
+        var sql = command.CommandText.AsSpan().Trim();
+        if (!sql.StartsWith("SELECT ", StringComparison.OrdinalIgnoreCase) || sql[..^1].Contains(';') || sql.Contains('?'))
+        {
+            return;
+        }
+
+        var bindings = command.Parameters;
+        for (var i = 0; i < bindings.Count; i++)
+        {
+            if (bindings[i].Value is not (int or long or double or float or bool or DBNull))
+            {
+                return;
+            }
+
+            bindings[i].Value = DBNull.Value;
+        }
+
+        command.Transaction = null;
+        lock (_queries)
+        {
+            if (_connection is not null)
+            {
+                // The caller disposes the displaced entry, if any.
+                ref var slot = ref _queries[Slot(command.CommandText)];
+                (command, slot) = (slot, command);
+            }
+        }
+    }
+
+    private void ClearQueries()
+    {
+        lock (_queries)
+        {
+            for (var i = 0; i < _queries.Length; i++)
+            {
+                _queries[i]?.Dispose();
+                _queries[i] = null;
+            }
+        }
     }
 
     /// <summary>Applies <c>*.sql</c> files from <paramref name="migrationsDirectory"/> in sorted file-name order.</summary>
@@ -229,6 +403,7 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
         try
         {
             var connection = GetOpenConnection();
+            ClearQueries();
             return _transaction is null
                 ? VelaMigrationJournal.Run(connection, directory, revert, namedParameters: true)
                 : throw VelaDatabaseFailure.MigrationInTransaction();
@@ -245,6 +420,7 @@ public sealed class VelaSqliteDatabase : IDisposable, IVelaSqlDatabase
         try
         {
             using var connection = Interlocked.Exchange(ref _connection, null);
+            ClearQueries();
             Interlocked.Exchange(ref _transaction, null)?.Dispose();
         }
         catch (Exception error) when (Translate(error, sourceLocation) is { } failure)
@@ -310,23 +486,40 @@ public static class VelaSqlite
 
 internal static class VelaDbJson
 {
-    internal static string FormatRows(System.Data.Common.DbDataReader reader)
-    {
-        var columns = Enumerable.Range(0, reader.FieldCount)
-            .Select(reader.GetName)
-            .ToArray();
+    internal static string FormatRows(System.Data.Common.DbDataReader reader) => Format(reader, null, out _);
 
+    internal static int Each(System.Data.Common.DbDataReader reader, Func<string, bool> visit)
+    {
+        _ = Format(reader, visit, out var count);
+        return count;
+    }
+
+    private static string Format(System.Data.Common.DbDataReader reader, Func<string, bool>? visit, out int count)
+    {
         var builder = new StringBuilder();
-        builder.Append('[');
-        var firstRow = true;
+        var columns = new string[reader.FieldCount];
+        for (var index = 0; index < columns.Length; index++)
+        {
+            // Quote each name once, not once per row.
+            AppendString(builder, reader.GetName(index));
+            columns[index] = builder.Append(':').ToString();
+            builder.Clear();
+        }
+
+        count = 0;
+        if (visit is null)
+        {
+            builder.Append('[');
+        }
+
         while (reader.Read())
         {
-            if (!firstRow)
+            if (visit is null && count != 0)
             {
                 builder.Append(',');
             }
 
-            firstRow = false;
+            count++;
             builder.Append('{');
             for (var index = 0; index < columns.Length; index++)
             {
@@ -335,41 +528,68 @@ internal static class VelaDbJson
                     builder.Append(',');
                 }
 
-                builder.Append('"');
-                builder.Append(EscapeJsonString(columns[index]));
-                builder.Append("\":");
-                builder.Append(FormatValue(reader.IsDBNull(index) ? null : reader.GetValue(index)));
+                builder.Append(columns[index]);
+                AppendValue(builder, reader.GetValue(index));
             }
 
             builder.Append('}');
+            if (visit is not null)
+            {
+                if (!visit(builder.ToString()))
+                {
+                    break;
+                }
+
+                builder.Clear();
+            }
+        }
+
+        if (visit is not null)
+        {
+            return "";
         }
 
         builder.Append(']');
         return builder.ToString();
     }
 
-    private static string FormatValue(object? value) => value switch
+    // SQLite returns NULL, INTEGER, REAL, TEXT or BLOB. Append directly instead of allocating a string for each cell.
+    private static void AppendValue(StringBuilder builder, object value)
     {
-        null => "null",
-        bool boolean => boolean ? "true" : "false",
-        byte or sbyte or short or ushort or int or uint or long or ulong =>
-            Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
-        decimal number => number.ToString(CultureInfo.InvariantCulture),
-        float or double =>
-            Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
-        byte[] bytes => $"\"{Convert.ToBase64String(bytes)}\"",
-        string text => $"\"{EscapeJsonString(text)}\"",
-        DateTime dateTime => $"\"{dateTime.ToUniversalTime():O}\"",
-        DateTimeOffset dateTimeOffset => $"\"{dateTimeOffset.ToUniversalTime():O}\"",
-        Guid guid => $"\"{guid}\"",
-        _ => $"\"{EscapeJsonString(value.ToString() ?? string.Empty)}\""
-    };
-
-    private static string EscapeJsonString(string value)
-    {
-        var builder = new StringBuilder(value.Length);
-        foreach (var ch in value)
+        switch (value)
         {
+            case DBNull:
+                builder.Append("null");
+                break;
+            case long integer:
+                builder.Append(CultureInfo.InvariantCulture, $"{integer}");
+                break;
+            case double number:
+                builder.Append(CultureInfo.InvariantCulture, $"{number}");
+                break;
+            case byte[] bytes:
+                builder.Append('"').Append(Convert.ToBase64String(bytes)).Append('"');
+                break;
+            default:
+                AppendString(builder, (string)value);
+                break;
+        }
+    }
+
+    private static void AppendString(StringBuilder builder, string value)
+    {
+        builder.Append('"');
+        var start = 0;
+        for (var index = 0; index < value.Length; index++)
+        {
+            var ch = value[index];
+            if (ch is not ('\\' or '"') && !char.IsControl(ch))
+            {
+                continue;
+            }
+
+            builder.Append(value, start, index - start);
+            start = index + 1;
             switch (ch)
             {
                 case '\\':
@@ -388,20 +608,11 @@ internal static class VelaDbJson
                     builder.Append("\\t");
                     break;
                 default:
-                    if (char.IsControl(ch))
-                    {
-                        builder.Append("\\u");
-                        builder.Append(((int)ch).ToString("x4", CultureInfo.InvariantCulture));
-                    }
-                    else
-                    {
-                        builder.Append(ch);
-                    }
-
+                    builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)ch:x4}");
                     break;
             }
         }
 
-        return builder.ToString();
+        builder.Append(value, start, value.Length - start).Append('"');
     }
 }

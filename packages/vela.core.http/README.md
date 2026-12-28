@@ -14,7 +14,7 @@ fn main() -> Int {
 }
 ```
 
-The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.13.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
+The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.14.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
 
 ## Functions
 
@@ -55,6 +55,8 @@ The compiler contains this module, so a program can use it **without installing 
 | `http.run(HttpServer) -> Int` |
 | `http.stop(HttpServer) -> Void` |
 | `http.set_max_body(HttpServer, Int) -> Void` |
+| `http.set_concurrency(HttpServer, Int) -> Void` |
+| `http.cached_get(HttpServer, Text, Int, fn() -> Text) -> Void` |
 | `http.client_get(Text, Int, Text) -> Text` |
 | `http.client_post(Text, Int, Text, Text) -> Text` |
 | `http.request_get(Text, Int) -> Text` |
@@ -65,6 +67,13 @@ The compiler contains this module, so a program can use it **without installing 
 | `http.request_stream(Text, Text, Int) -> HttpStream` |
 | `http.stream_read(HttpStream, Int) -> Text` |
 | `http.stream_close(HttpStream) -> Void` |
+| `http.request_get_async(Text, Int, Cancellation) -> Future<Text>` |
+| `http.request_post_async(Text, Text, Text, Int, Cancellation) -> Future<Text>` |
+| `http.request_send_async(Text, Text, Text, Text, Int, Int, Cancellation) -> Future<HttpResponse>` |
+| `http.request_get_detailed_async(Text, Text, Int, Cancellation) -> Future<HttpResponse>` |
+| `http.request_post_detailed_async(Text, Text, Text, Int, Cancellation) -> Future<HttpResponse>` |
+| `http.request_stream_async(Text, Text, Int, Cancellation) -> Future<HttpStream>` |
+| `http.stream_read_async(HttpStream, Int, Cancellation) -> Future<Text>` |
 
 The guide explains the arguments of these functions: `http.controller`, `http.issue_token`, `http.contract`, `http.describe_query`, `http.get`, `http.post`, `http.put`, `http.delete`, `http.get_with_headers`, `http.post_with_headers`, `http.put_with_headers`, `http.delete_with_headers`.
 

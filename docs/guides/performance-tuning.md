@@ -1,0 +1,171 @@
+---
+title: Measure and improve performance
+description: Profile a Vela application, choose list and map capacities, and compare latency, CPU time, memory and garbage collection under the same load.
+---
+
+# Measure and improve performance
+
+Suppose a report counts 100,000 visits to 500 shops. A list that keeps every visit needs room for 100,000 elements. A map that counts visits by shop needs room for just 500 keys. If the report only needs the totals, you can skip the list entirely.
+
+Start with one question you can test, such as “Does reserving space for the map reduce the time of the slowest batches without raising peak memory?” Keep the input and the expected result with the test.
+
+## Read an application profile {#profile}
+
+From the [source tree](../examples/#setup), run:
+
+```console
+vela --version
+vela profile benchmarks/languages/vela -- words
+```
+
+`vela profile` accepts a file or an application package. Everything after `--` goes to the program. Here `words` selects the test that counts a million words drawn from at most 5,000 different texts. The program runs that test five times and prints its best time. The profile covers all five calls.
+
+| Field | What it measures |
+| --- | --- |
+| `Compile` | Time the Vela compiler spent on the input |
+| `Build` | Preparation of the runnable program, including the SDK build when needed. Check whether the build was cached |
+| `Run` | Wall time from launching the child process until it exits, including startup and waits |
+| `CPU` | Processor time used by the child across its threads, when available |
+| `Peak RSS` | Maximum resident memory of the child process in bytes, when available |
+
+At normal exit, look on standard error for lines starting with `[profile]`. Each gives a function name, `calls` and `inclusive_ms`, in descending order of total elapsed time. Divide `inclusive_ms` by `calls` for the mean per call. You need individual samples to find a percentile.
+
+If `main` spends 80 ms in `load` and 20 ms elsewhere, the two rows can show 100 and 80 ms for 100 ms of work. Nested calls, recursion and concurrent tasks can count the same interval several times. An asynchronous function also counts time spent waiting. A long `Run` with little `CPU` is a reason to check for waits. With several busy threads, `CPU` can exceed `Run`.
+
+The profiler adds work at function entry and exit. Use it to find where to look, then time the application without it in the [publish mode](./targets) you deploy.
+
+### Relate measurements to compiler decisions {#decisions}
+
+```console
+vela profile benchmarks/languages/vela --cpu --memory --gc --flamegraph stacks.txt --profile-generate calls.txt -- words
+vela analyze --performance benchmarks/languages/vela --memory-budget 1048576 --profile-use calls.txt
+vela build benchmarks/languages/vela --profile-use calls.txt --optimization-report --output out
+```
+
+`--memory` adds inclusive bytes allocated on the current thread. Async calls show `n/a` because they may change threads. `--cpu` measures the whole process during each invocation, including other busy threads. `--flamegraph` writes folded synchronous stacks weighted by exclusive stopwatch ticks. A line such as `main;count_visits 120` assigns 120 ticks to `count_visits` under `main`.
+
+`--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible single-expression functions. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
+
+`--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
+
+## Choose a capacity {#capacity}
+
+| Collection | What to estimate | Example |
+| --- | --- | --- |
+| `List<Int>` | Elements present at the same time, including repeats | `List<Int>(100000)` for one entry per visit |
+| `HashMap<Int, Int>` | Distinct keys present at the same time | `HashMap<Int, Int>(500)` for one counter per shop |
+| `Array<Int>` | Fixed length when you need indexed slots from the start | `Array<Int>(500)` for shop IDs from 0 through 499 |
+
+The list and map start with `count == 0`. A capacity is a nonnegative `Int`. It leaves room to grow and sets no upper bound. Use `append` before reading or writing a new list element by index. A second write to the same map key replaces its value and leaves `count` unchanged.
+
+If the estimate becomes available later, call `visits.reserve(100000)` or `counts.reserve(500)` once before the batch. The argument is the **minimum total capacity**: with 80 elements and 20 more coming, request 100. `reserve` preserves the contents and never shrinks the collection. A list exposes `capacity`; use `count` to see how many keys a `HashMap` holds.
+
+Growing a list can copy its elements. Calling `reserve` for one more element on each iteration can repeat that copy. For a filter that keeps few rows, try the usual output size or let the list grow. Put a bound on estimates from requests or files: a large reservation costs memory even when few elements arrive.
+
+### When the compiler reserves space {#automatic-capacity}
+
+With optimizations enabled, the compiler can reserve space when a new empty collection is followed by a range loop with 16 to 2,097,152 known iterations and no explicit step. It looks for a single unconditional `list.append(value)`, `map[i] = value` or `set.add(i)` per iteration, where `i` is the loop index. A filter, an early exit or a read of the collection inside the loop prevents this optimization. A list keeps the capacity that normal growth would have reached.
+
+For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and then assigns `map[key] = i` can also use the iteration count as an upper bound. Repeated keys may leave unused space. If you expect many repetitions, pass your own estimate to the constructor. Check `--optimization-report` for `Reserved` and `--explain` for `Capacity unknown`.
+
+## Time one batch at a time {#example}
+
+Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.
+
+```vela
+include vela.core.time as time;
+
+fn count_visits() -> HashMap<Int, Int> {
+    let visits = List<Int>(100000);
+    for i in 0..100000 {
+        visits.append(i % 500);
+    }
+
+    let counts = HashMap<Int, Int>();
+    counts.reserve(500);
+    for shop in visits {
+        counts[shop] = counts.get_or(shop, 0) + 1;
+    }
+    return counts;
+}
+
+fn main() -> Void {
+    let samples = List<Long>(100);
+    for i in 0..105 {
+        let start = time.monotonic_ticks();
+        let counts = count_visits();
+        let elapsed = time.elapsed_microseconds(start, time.monotonic_ticks());
+        assert counts.count == 500;
+        for shop in 0..500 {
+            assert counts[shop] == 200;
+        }
+        if i >= 5 {
+            samples.append(elapsed);
+        }
+    }
+
+    for sample in samples {
+        print(sample);
+    }
+    samples.sort();
+    let median = (Double(samples[49]) + Double(samples[50])) / 2.0;
+    print($"median_us={median} p95_us={samples[94]} max_us={samples[99]}");
+}
+```
+
+```console
+vela profile visits.vela
+vela build visits.vela --mode framework-dependent --output out
+```
+
+Run `out\visits.exe` on Windows or `./out/visits` on Linux and macOS. Each shop must have 200 visits. The first five batches warm up the program. The profile includes them in the 105 calls to `count_visits`; the summary uses the remaining 100.
+
+For **A**, remove only `counts.reserve(500);`. For **B**, keep it. Build each into a separate directory. To test the list next, keep the map the same and compare `List<Int>()` with `List<Int>(100000)`. Also try a small batch and a different proportion of repeated keys, adjusting the checks to match.
+
+## Avoid unnecessary copies {#copies}
+
+- If visits arrive one at a time and only the totals matter, update `counts` as you read each visit. `get_or(shop, 0)` supplies the initial zero. `counts[shop] += 1` requires the key to exist.
+- Walk a map with `for (shop, visits) in counts` when you need both fields. [`keys()` and `values()`](../language/collections#maps-and-sets) each build a list. Keep a copy when you need a snapshot or want to sort the keys. `HashMap` has no guaranteed iteration order.
+- [`copy()` and `slice(start, count)`](../language/collections#list) copy elements. For a read-only pass, walk the original list or the required indexes. `filter` and `map` also return lists. For a single total, try one loop that filters and adds.
+- `clear()` empties a list and keeps its capacity. Reuse it between batches only when nobody still needs its previous contents. A single large batch can leave a large buffer in use for the life of that list.
+
+## Compare two builds {#compare}
+
+1. Record the two revisions, commands, Vela and SDK versions, publish mode, OS, CPU, available cores, memory limit and cache state. Use the same input, seed, background load and concurrency. Check outputs, failures and exit codes first.
+2. Decide what one sample represents. For startup, launch a fresh process for each sample. For steady operation, warm up each process the same way. Keep startup and steady operation in separate series. If a short operation takes zero microseconds, time a batch and report its size.
+3. Alternate the order across runs, for example A, B, B, A. Repeat with fresh processes. Save the raw samples in order, their units, the number discarded for warm-up and the number measured. Keep slow samples and record failures separately.
+4. Sort a copy of each series. The **median** is the middle value, or the mean of the two middle values. For **p95**, use position `ceil(0.95 × n)` counting from 1. With 100 samples that is position 95, index 94. Also report the maximum. With fewer than 20 samples this p95 is the maximum.
+5. Report A and B side by side. For elapsed time, `100 × (B − A) / A` gives the percentage change when A is positive. Compare the change with the variation between repeated runs of A. If the difference disappears when you reverse the order, repeat before drawing a conclusion.
+
+### Memory and garbage collection {#memory}
+
+Record peak RSS for each fresh process. A process peak includes startup, warm-up and the runtime itself. Report the median and largest of those peaks. A peak cannot tell you how many bytes the program allocated over time or how many objects remain live.
+
+`vela profile visits.vela --gc` prints one `[gc]` line at normal exit. `allocated_bytes`, `gen0`, `gen1`, `gen2` and `pause_ms` cover the application process, including startup and profiling. Heap size, fragmentation and committed bytes describe the last collection and may be zero before the first one. Use a runtime trace to locate individual pauses.
+
+Compare pause timestamps with slow batches. A lower allocation rate can coexist with a higher peak if the program keeps larger buffers. Check both under the memory limit and concurrency you expect in production.
+
+## Test HTTP and SQL under load {#http}
+
+Measure latency at the client for each route and method. Fix the request body, response size, authentication, connection reuse, concurrency, warm-up and duration. Give the load generator separate cores or another machine and check that it can sustain the load. Repeat at several concurrency levels, keeping each level separate.
+
+Record successful requests per second, status codes, timeouts, median, p95 and p99 latency, and the server's CPU time, memory peak and GC data. Compare response bodies too. A fast error response can raise the request rate. To combine runs, use individual request times or compatible histograms; averaging several p95 values does not give the p95 of all requests.
+
+For a route that uses [SQL](./data), time connection setup, the query and row reading, and JSON serialization separately. Keep the database contents, indexes, transaction boundaries and [connection pooling](./data#pooling) the same. Count queries and rows per request. If a lookup should return at most one row, `db.query_one<T>` returns an empty option for zero rows and fails on a second row. `db.query_many<T>` builds the full list. Keep parameters bound in both versions.
+
+## What the repository benchmarks measure {#benchmarks}
+
+These commands use the Vela 0.14.0 source tree, Node.js and an installed `vela`. The second also needs `bombardier` on the path and a free local port 18090. The example masks assign logical processors 0–1 to the server and 2–7 to the client. Adjust them to your machine. Outside Windows the scripts use `taskset` when you specify masks.
+
+```console
+node benchmarks/languages/run.mjs --only vela --tests map,words,graph --rounds 7 --memory yes --json loops.json
+node benchmarks/languages/http.mjs --only vela --connections 64 --seconds 5 --server-cores 3 --client-cores fc --json http.json
+```
+
+- **Loop tests.** Each process reports its best of five timings. The JSON preserves these samples in round order, their minimum, median and p95. `--baseline before/main` alternates two builds and checks their answers. A positive `timeSavedPercent` means less time, using the geometric mean of the ratios of median times across tests. `--memory yes` adds one separate peak measurement per program and test, in decimal MB in the table and bytes in JSON.
+- **HTTP.** `http.mjs` checks a response and warms up for two seconds per route. Each interval records successful requests, mean requests per second, and median, p95 and p99 latency in milliseconds. Errors or responses outside 2xx invalidate the run. The routes serve text, a JSON list, a path parameter and a JSON round trip. They exercise no database.
+- **Compiler.** [`vela bench`](../overview/development#metrics) reads sources once, warms up and alternates 20 full compilations with 20 cached ones. It compares generated code and reports median, p95 and mean bytes allocated per pass on the compiler thread. Disk reads and SDK builds are outside the timed passes. The application never runs.
+
+Save compiler results with `vela bench visits.vela --output before.json`. Repeat with `vela bench visits.vela --compare before.json --regression 10 --output after.json` to fail if median time or bytes per pass increase by more than 10% in either mode.
+
+Use the [published results](../overview/performance#repeat) to reproduce a specific comparison. For a decision about your application, keep the before and after measurements for its own workload.

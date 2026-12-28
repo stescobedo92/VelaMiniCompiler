@@ -44,7 +44,14 @@ internal sealed partial class CSharpEmitter
                         IsGenericParameter(element) ? $"Declare the type parameter as '{element}: Numeric'." : "Get a list of numbers first, as in 'orders.map(price_of).sum()'.");
                 }
 
-                return EmitLocatedOperation(call, receiver, member, "Sum", element, arguments, []);
+                var sum = EmitLocatedOperation(call, receiver, member, "Sum", element, arguments, []);
+                if (receiver.FusedSum is { } fuse && arguments.Length == 0)
+                {
+                    Decision(call, true, "Fused the Int transformation and sum into one traversal");
+                    return sum with { Code = fuse(SourceLocationCode(call)) };
+                }
+
+                return sum;
             case "map":
                 var result = ResultOfFunction(call, member, arguments, element);
                 return EmitFunctionOperation(call, receiver, member, "Map", new VelaType("List", [result]), arguments, CreateFunctionType([element], result), result);
