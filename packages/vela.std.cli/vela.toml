@@ -1,9 +1,11 @@
 [package]
 name = "vela.std.cli"
-version = "0.1.0"
+version = "0.1.1"
 kind = "source-library"
 summary = "Commands, options and help for a command-line program."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "cli, console"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
 readme = "README.md"
+release_notes = "States the license."
