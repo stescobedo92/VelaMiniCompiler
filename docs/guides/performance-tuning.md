@@ -82,6 +82,35 @@ while j <= n { composite[j] = true; j += i; }
 
 The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once, and changes many elements at a time when the distance is less than 64 and the loop is long. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Packed` and `Filled`.
 
+## Add or choose without a jump {#conditions}
+
+The processor guesses which way each `if` goes before it knows the answer. It guesses well when the answer is almost always the same or repeats a short pattern. When the answer depends on random data, each wrong guess costs as much as several short iterations.
+
+Inside a loop, the compiler writes a short `if` that adds to a variable or chooses a value as arithmetic, which takes the same time with any data:
+
+```vela
+for x in values {
+    if x > limit { above += 1; }
+    if x % 2 == 0 { even += x; } else { odd += x; }
+    if x >= 0 && x < 100 { bucket = x / 10; } else { bucket = 10; }
+    counts[bucket] += 1;
+}
+```
+
+- **What it can replace.** One or two sums or subtractions, or one variable that receives a value on each side of the `if`. The variables are `Int` or `Long`, belong to the function and use up to four operations in total. The condition can also compare `Double` and `Float` numbers.
+- **What keeps its jump.** A side that calls a function that is not a conversion, divides by a variable or adds `Double` numbers. A condition that only compares the counters of the loop, which is easy to guess. A condition that depends on the variable that the `if` changes, as in a binary search, because each iteration would wait for the one before. A function that contains a lambda.
+- **What does not change.** An operation that the `if` skips cannot fail, and the others fail in the same line with the same values.
+
+With data that is easy to guess, a loop that does nothing else takes a little longer than with the jump. Check `--optimization-report` for `Replaced a jump`.
+
+### Compare a range once {#ranges}
+
+`x >= 0 && x < 100` takes one comparison instead of two, and so does `x < 0 || x >= cells.length`. The end has to be a constant or the length of an array or a list, because the program must know that it is not before the start. With `x < width`, where `width` is a parameter, there are two comparisons.
+
+### Short loops {#short-loops}
+
+A loop such as `for dx in -1..=1`, with constant limits and four iterations or fewer, runs without counting when there is no other loop inside it.
+
 ## Time one batch at a time {#example}
 
 Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.

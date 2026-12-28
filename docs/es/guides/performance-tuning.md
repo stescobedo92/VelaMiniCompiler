@@ -82,6 +82,35 @@ while j <= n { composite[j] = true; j += i; }
 
 El bucle también puede ir hacia atrás, con un paso negativo, un índice como `n - 1 - i` o `j -= i`. El programa comprueba los límites una sola vez y cambia muchos elementos a la vez si la distancia es menor de 64 y el bucle es largo. Los bucles de 16 vueltas o menos se ejecutan como antes. También los que se saldrían del arreglo, que fallan en la misma vuelta. El valor puede ser `true`, `false` o una variable. Otra instrucción en el cuerpo, un valor calculado o un índice como `j * j` impiden esta optimización. Busca `Packed` y `Filled` en la salida de `--optimization-report`.
 
+## Sumar o elegir sin saltos {#conditions}
+
+El procesador adivina hacia qué lado irá cada `if` antes de conocer la respuesta. Acierta cuando la respuesta es casi siempre la misma o repite un patrón corto. Cuando depende de datos al azar, cada fallo cuesta tanto como varias vueltas cortas.
+
+Dentro de un bucle, el compilador escribe como aritmética un `if` corto que suma a una variable o elige un valor. Así tarda lo mismo con cualquier dato:
+
+```vela
+for x in values {
+    if x > limit { above += 1; }
+    if x % 2 == 0 { even += x; } else { odd += x; }
+    if x >= 0 && x < 100 { bucket = x / 10; } else { bucket = 10; }
+    counts[bucket] += 1;
+}
+```
+
+- **Qué puede sustituir.** Una o dos sumas o restas, o una variable que recibe un valor en cada lado del `if`. Las variables son `Int` o `Long`, pertenecen a la función y usan cuatro operaciones como mucho entre todas. La condición también puede comparar números `Double` y `Float`.
+- **Qué conserva su salto.** Un lado que llama a una función que no sea una conversión, divide entre una variable o suma números `Double`. Una condición que solo compara los contadores del bucle, que es fácil de adivinar. Una condición que depende de la variable que cambia el `if`, como en una búsqueda binaria, porque cada vuelta esperaría a la anterior. Una función que contiene una lambda.
+- **Qué no cambia.** Una operación que el `if` se salta no puede fallar, y las demás fallan en la misma línea con los mismos valores.
+
+Con datos fáciles de adivinar, un bucle que no hace nada más tarda un poco más que con el salto. Busca `Replaced a jump` en la salida de `--optimization-report`.
+
+### Comparar un rango de una vez {#ranges}
+
+`x >= 0 && x < 100` necesita una comparación en lugar de dos, y también `x < 0 || x >= cells.length`. El final debe ser una constante o la longitud de un arreglo o de una lista, porque el programa tiene que saber que no está antes del principio. Con `x < width`, donde `width` es un parámetro, hay dos comparaciones.
+
+### Bucles cortos {#short-loops}
+
+Un bucle como `for dx in -1..=1`, con límites constantes y cuatro vueltas o menos, se ejecuta sin contar si no tiene otro bucle dentro.
+
 ## Medir cada lote por separado {#example}
 
 Guarda este programa como `visits.vela`. Mide la creación y el llenado de ambas colecciones. La medición con el [reloj monotónico](./date-and-time#elapsed) termina antes de las comprobaciones. Tras el último lote, el programa imprime las muestras en microsegundos y después las ordena para el resumen.
