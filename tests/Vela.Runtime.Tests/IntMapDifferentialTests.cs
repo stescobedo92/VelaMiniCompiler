@@ -27,6 +27,28 @@ public sealed class IntMapDifferentialTests
         }
     }
 
+    // With one multiplication, keys such as i * 46368 pass more than 100 slots each.
+    [Theory]
+    [InlineData(46368)]
+    [InlineData(75025)]
+    [InlineData(5777)]
+    [InlineData(1288)]
+    [InlineData(5473)]
+    [InlineData(1)]
+    [InlineData(-46368)]
+    [InlineData(65536)]
+    public void RegularKeysStayNearTheirSlot(int step)
+    {
+        var map = new VelaIntMap(0);
+        for (var i = 0; i < 20000; i++)
+        {
+            map.Set(i * step, i);
+        }
+
+        Assert.Equal(20000, map.Count);
+        Assert.InRange(map.AverageProbes(), 0, 4);
+    }
+
     [Fact]
     public void MixedOperationsMatchDictionaryAcrossGrowthAndClear()
     {

@@ -10,12 +10,16 @@ namespace Vela.Runtime;
 /// </summary>
 internal sealed class VelaIntMap
 {
+    // A new key that passes more slots than these shows that the keys follow a pattern that the short hash does not spread.
+    private const int MaximumProbes = 16;
+
     private static readonly uint[] EmptyIndex = [0];
 
     private (int Key, int Value)[] _entries = [];
     private uint[] _slots = EmptyIndex;
     private int _tagBits;
     private int _used;
+    private bool _isMixed;
 
     // Reuse the most recently removed position first, just as Dictionary does. The holes themselves link the free list.
     private BitSet? _holes;
@@ -66,8 +70,14 @@ internal sealed class VelaIntMap
     }
 
     // The high bits choose the initial slot; the low bits identify a candidate, never a match on their own.
+    // One multiplication keeps consecutive keys apart without a single collision, but leaves others, such as i * 46368, next
+    // to each other. The map mixes the bits once more when it finds such keys.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static uint Hash(int key) => (uint)(((uint)key * 0x9E3779B97F4A7C15UL) >> 32);
+    private uint Hash(int key)
+    {
+        var product = (uint)key * 0x9E3779B97F4A7C15UL;
+        return (uint)((_isMixed ? (product ^ (product >> 32)) * 0xD6E8FEB86659FD93UL : product) >> 32);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Home(uint hash, int length) => (int)(((ulong)hash * (uint)length) >> 32);
@@ -106,6 +116,11 @@ internal sealed class VelaIntMap
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Insert(int key, int value, uint hash, int slot)
     {
+        if (!_isMixed && Distance(hash, slot, _slots.Length) > MaximumProbes)
+        {
+            (hash, slot) = Mix(key);
+        }
+
         int position;
         if (_free >= 0)
         {
@@ -136,6 +151,40 @@ internal sealed class VelaIntMap
         return EmptySlot(_slots, hash);
     }
 
+    /// <summary>Changes to the longer hash, and returns it with the slot of a new key.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (uint Hash, int Slot) Mix(int key)
+    {
+        _isMixed = true;
+        Array.Clear(_slots);
+        Index(_slots, _tagBits);
+        var hash = Hash(key);
+        return (hash, EmptySlot(_slots, hash));
+    }
+
+    /// <summary>Returns how many slots a search passes from the initial one.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Distance(uint hash, int slot, int length)
+    {
+        var distance = slot - Home(hash, length);
+        return distance >= 0 ? distance : distance + length;
+    }
+
+    /// <summary>Puts the positions of all the pairs in an empty index.</summary>
+    private void Index(uint[] slots, int tagBits)
+    {
+        for (var position = 0; position < _used; position++)
+        {
+            if (_free >= 0 && _holes!.Contains(position))
+            {
+                continue;
+            }
+
+            var hash = Hash(_entries[position].Key);
+            slots[EmptySlot(slots, hash)] = Pack(position, hash, tagBits);
+        }
+    }
+
     private static int EmptySlot(uint[] slots, uint hash)
     {
         var slot = Home(hash, slots.Length);
@@ -164,17 +213,7 @@ internal sealed class VelaIntMap
         _entries.AsSpan(0, _used).CopyTo(entries);
         var slots = new uint[Math.Min(2L * capacity, Array.MaxLength)];
         var tagBits = BitOperations.LeadingZeroCount((uint)capacity);
-        for (var position = 0; position < _used; position++)
-        {
-            if (_free >= 0 && _holes!.Contains(position))
-            {
-                continue;
-            }
-
-            var hash = Hash(_entries[position].Key);
-            slots[EmptySlot(slots, hash)] = Pack(position, hash, tagBits);
-        }
-
+        Index(slots, tagBits);
         _holes?.Reserve(capacity);
         _entries = entries;
         _slots = slots;
@@ -234,6 +273,21 @@ internal sealed class VelaIntMap
             _free = -1;
             _used = Count = 0;
         }
+    }
+
+    /// <summary>Returns how many slots a search passes before the one of each key, on average.</summary>
+    internal double AverageProbes()
+    {
+        long probes = 0;
+        for (var slot = 0; slot < _slots.Length; slot++)
+        {
+            if (_slots[slot] != 0)
+            {
+                probes += Distance(Hash(_entries[(int)(_slots[slot] >> _tagBits) - 1].Key), slot, _slots.Length);
+            }
+        }
+
+        return Count == 0 ? 0 : (double)probes / Count;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
