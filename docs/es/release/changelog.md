@@ -21,6 +21,8 @@ Consulta la [guía de rendimiento](../guides/performance-tuning) para medir CPU,
 
 También hay [colecciones compactas y compartidas](../language/collections#storage), [peticiones HTTP con cancelación](../guides/rest#async-client), [caché de respuestas GET públicas](../guides/rest#server-load), [lotes de SQLite](../guides/data#batches) y [vistas diferidas](../guides/apps#rendering).
 
+**Revisa tus programas que envían un cuerpo a una dirección que redirige.** El cliente HTTP ya no envía el cuerpo a otro esquema, host o puerto. Lanza `VelaNetworkException`. Consulta [cómo seguir esa redirección](../guides/rest#client-safety-defaults).
+
 **Corregido:**
 
 - Un bucle que llena un arreglo de `Double` podía dar números incorrectos. Ocurría cuando su cuerpo usaba una variable y después declaraba otra con el mismo nombre, como en `let y = a[i] * k; let k = 8;`.
