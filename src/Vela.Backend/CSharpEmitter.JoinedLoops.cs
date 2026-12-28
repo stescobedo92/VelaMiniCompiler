@@ -161,6 +161,7 @@ internal sealed partial class CSharpEmitter
         // A name that the function has declared before is something that these variables do not explain.
         var before = GeneratedNames().Matches(_writer.Since(_functionStart)).Select(static name => name.Value).ToHashSet(StringComparer.Ordinal);
         before.ExceptWith(parameters.Select(static parameter => parameter.Name));
+        before.ExceptWith(_productFunctions.Values);
         if (GeneratedNames().Matches(text).Any(name => before.Contains(name.Value)))
         {
             return null;
