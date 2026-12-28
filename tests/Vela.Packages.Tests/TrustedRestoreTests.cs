@@ -67,19 +67,19 @@ public sealed class TrustedRestoreTests
             using var client = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "cache")), TestRegistry.Options(root));
             var restored = await client.RestoreAsync("acme.demo", "^1.0.0", source);
             var locked = new VelaLockedArchive("1.0.0", restored.ArchiveSha256!);
-            Assert.Equal(restored.ArchiveSha256, (await client.RestoreAsync("acme.demo", "^1.0.0", source, locked, CancellationToken.None)).ArchiveSha256);
+            Assert.Equal(restored.ArchiveSha256, (await client.RestoreAsync("acme.demo", new VelaVersionRanges("^1.0.0"), source, locked, CancellationToken.None)).ArchiveSha256);
 
             var other = TestRegistry.PackPackage(root, "acme.demo", "1.0.0", "pub fn ok() -> bool { false }");
             TestRegistry.Publish(registry, "acme.demo", "1.0.0", other);
             using var elsewhere = new VelaRestoreClient(new VelaPackageCache(Path.Combine(root, "other-cache")), TestRegistry.Options(root));
             var refusal = await Assert.ThrowsAsync<VelaLockedArchiveException>(
-                () => elsewhere.RestoreAsync("acme.demo", "^1.0.0", source, locked, CancellationToken.None));
+                () => elsewhere.RestoreAsync("acme.demo", new VelaVersionRanges("^1.0.0"), source, locked, CancellationToken.None));
             Assert.Contains(TufVerifier.ComputeSha256Hex(other), refusal.Message, StringComparison.Ordinal);
             Assert.False(elsewhere.Cache.ForRegistry(new Uri(source)).HasExtracted("acme.demo", "1.0.0"));
 
             // Another version is not the locked one, so the recorded hash says nothing about it.
             TestRegistry.Publish(registry, "acme.demo", "1.1.0", TestRegistry.PackPackage(root, "acme.demo", "1.1.0"));
-            Assert.Equal("1.1.0", (await elsewhere.RestoreAsync("acme.demo", "^1.0.0", source, locked, CancellationToken.None)).Version);
+            Assert.Equal("1.1.0", (await elsewhere.RestoreAsync("acme.demo", new VelaVersionRanges("^1.0.0"), source, locked, CancellationToken.None)).Version);
         }
         finally
         {
@@ -105,6 +105,65 @@ public sealed class TrustedRestoreTests
         await File.WriteAllTextAsync(cache.GetArchivePath("acme.demo", "1.0.0"), "corrupted archive");
         var repaired = await fixture.Restore(second, http);
         Assert.Equal("original", await File.ReadAllTextAsync(Path.Combine(repaired.Path, "src", "lib.vela")));
+    }
+
+    [Theory]
+    [InlineData("nothing", true, null)]
+    [InlineData("the record is gone and the same root is configured", true, null)]
+    [InlineData("the record is gone", false, null)]
+    [InlineData("the record is gone and another root is configured", false, null)]
+    [InlineData("the copy does not say which root", false, null)]
+    [InlineData("another root is configured", false, "does not match the persisted trust")]
+    [InlineData("the configured root does not exist", false, "could not be read")]
+    public async Task ACopyCountsOnlyWithTheRootThatTheUserTrustsNow(string change, bool expected, string? error)
+    {
+        using var fixture = new RegistryFixture();
+        VelaRestoredPackage restored;
+        using (var first = fixture.Client())
+        {
+            restored = await fixture.Restore(first);
+        }
+
+        var locked = new VelaLockedArchive(restored.Version, restored.ArchiveSha256!);
+        if (change.StartsWith("the record is gone", StringComparison.Ordinal))
+        {
+            Directory.Delete(Path.Combine(fixture.Root, "trust"), recursive: true);
+        }
+
+        switch (change)
+        {
+            case "another root is configured" or "the record is gone and another root is configured":
+                using (var other = ECDsa.Create(ECCurve.NamedCurves.nistP256))
+                {
+                    await File.WriteAllTextAsync(fixture.Anchor, TufTestSigner.SignTargets(other, Convert.ToBase64String(other.ExportSubjectPublicKeyInfo()), new Dictionary<string, TufTargetFile>()).Item1);
+                }
+
+                break;
+            case "the configured root does not exist": File.Delete(fixture.Anchor); break;
+            case "the copy does not say which root": await File.WriteAllTextAsync(Path.Combine(restored.Path, VelaPackageCache.ArchiveMarkerFileName), locked.Sha256); break;
+        }
+
+        using var client = fixture.Client(pin: change != "the record is gone");
+        var source = fixture.Uri(false).AbsoluteUri;
+        if (error is not null)
+        {
+            Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.FindLocked("acme.demo", source, locked)).Message, StringComparison.Ordinal);
+            Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.IsTrustedCopy("acme.demo", "1.0.0", locked.Sha256, source)).Message, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal(expected, client.FindLocked("acme.demo", source, locked) is not null);
+        Assert.Equal(expected, client.IsTrustedCopy("acme.demo", "1.0.0", locked.Sha256, source));
+
+        // Another command may have placed this copy after the caller looked at the one that was here.
+        Assert.False(client.IsTrustedCopy("acme.demo", "1.0.0", new string('0', 64), source));
+        Assert.False(client.IsTrustedCopy("acme.demo", "1.0.0", archiveSha256: null, source));
+        if (change == "the copy does not say which root")
+        {
+            // The registry is asked once, and then the copy says it.
+            await fixture.Restore(client);
+            Assert.True(client.IsTrustedCopy("acme.demo", "1.0.0", locked.Sha256, source));
+        }
     }
 
     [Fact]
