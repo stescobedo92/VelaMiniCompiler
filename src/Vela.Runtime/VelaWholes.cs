@@ -72,11 +72,15 @@ public static class VelaWholes
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector128<long> Both(long value) => Vector128.Create(value);
 
-    /// <summary>Multiplies numbers that fit in an Int.</summary>
+    /// <summary>Multiplies numbers that fit in an Int. The processor must have the operations.</summary>
+    /// <remarks>
+    /// <see cref="Add"/> has looked for SSE4.1. A native program does not take it for granted, so another test here is not a constant,
+    /// and .NET writes each product to memory because of it.
+    /// </remarks>
     /// <param name="left">The first factors.</param>
     /// <param name="right">The second factors.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector128<long> Multiply(Vector128<long> left, Vector128<long> right) => Sse41.IsSupported
+    public static Vector128<long> Multiply(Vector128<long> left, Vector128<long> right) => Sse2.IsSupported
         ? Sse41.Multiply(left.AsInt32(), right.AsInt32())
         : AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(left), AdvSimd.ExtractNarrowingLower(right));
 
@@ -90,7 +94,7 @@ public static class VelaWholes
         // The variable is necessary. With AVX-512, code that the JIT has not optimized yet reads a wrong operand when the
         // vector is created inside the call to Multiply.
         var factors = Vector128.Create(factor);
-        return (Sse41.IsSupported
+        return (Sse2.IsSupported
             ? Sse2.Multiply(value.AsUInt32(), factors.AsUInt32())
             : AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(value.AsUInt64()), AdvSimd.ExtractNarrowingLower(factors.AsUInt64())))
             .AsInt64() >>> shift;
