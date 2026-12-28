@@ -5,6 +5,25 @@ description: What changed in each Vela release.
 
 # Changelog
 
+## 0.14.0 {#v0-14-0}
+
+**Faster checksums, graphs and functions.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-13), computing a CRC-32 takes 72% less time, calling a function that a program receives takes 50% less and visiting a graph takes 29% less.
+
+- A loop that computes a CRC with a table does eight steps at a time.
+- A sum of whole numbers, or of what a function returns, computes two results at a time.
+- A list of lists that does not leave its function contains the elements of the inner lists, and not a reference to each one.
+- An array or a list of numbers that each iteration of a loop creates again uses the memory of the iteration before.
+- Multiplying very small matrices, up to 7 × 7, takes about 18% less time than in 0.13. In 0.13 it took more than in 0.12.
+
+Use the [performance guide](../guides/performance-tuning) to profile CPU, allocations and garbage collection, inspect compiler decisions and compare builds. The compiler can reserve collections, fuse integer sums and turn direct tail calls into jumps.
+
+New options include [shared and compact collections](../language/collections#storage), [cancellable HTTP requests](../guides/rest#async-client), [public GET caching](../guides/rest#server-load), [SQLite batches](../guides/data#batches) and [deferred views](../guides/apps#rendering).
+
+**Fixed:**
+
+- A loop that fills an array of `Double` could give wrong numbers. It happened when its body used a variable and then declared another one with the same name, as in `let y = a[i] * k; let k = 8;`.
+- A loop could continue after an overflow, or stop with an error of .NET after a division by zero. It happened when its variable had the name of its own bound, as in `for n in 0..n`.
+
 ## 0.13.0 {#v0-13-0}
 
 **Faster loops over numbers.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-12), comparing two sequences takes 56% less time, multiplying two matrices takes 38% less, an image of the Mandelbrot set takes 36% less and a sum of divisions takes 30% less.

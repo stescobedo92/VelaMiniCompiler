@@ -98,6 +98,17 @@ public sealed class JsonFormatTests
     }
 
     [Fact]
+    public void FailedConversionsDoNotAffectTheNextUtf8Payload()
+    {
+        var prefix = new string('a', 100_000);
+        Assert.Equal("the text is not valid Unicode", Problem<string, VelaJsonText>($"\"{prefix}\ud800\""));
+        var values = new VelaHashMap<string, double>();
+        values.Set(prefix, double.NaN);
+        Assert.Throws<VelaFormatException>(() => VelaJson.SerializeUtf8<VelaHashMap<string, double>, VelaJsonMap<double, VelaJsonDouble>>(values, Line));
+        Assert.Equal("\"ok\""u8.ToArray(), VelaJson.SerializeUtf8<string, VelaJsonText>("ok", Line));
+    }
+
+    [Fact]
     public void AnOptionalValueIsNullWhenItHasNone()
     {
         var list = new VelaVector<Option<int>>([Option.Some(1), Option.None<int>()]);

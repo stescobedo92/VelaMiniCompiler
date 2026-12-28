@@ -56,6 +56,12 @@ internal sealed partial class CSharpEmitter
             return EmitAlgebraicConstruction(call, name.Text, scope);
         }
 
+        if (VelaType.StorageArity(name.Text) is >= 0 and var arity
+            && _modules.ShadowingTypeKey(name) is null && !_functions.ContainsKey(_modules.FunctionKey(name)))
+        {
+            return EmitStorageConstruction(call, name, arity, EmitUnboundArguments(call, scope), ResolveTypeArguments(call));
+        }
+
         if (IsCollectionConstructor(name.Text))
         {
             return EmitCollectionConstruction(call, name.Text, EmitUnboundArguments(call, scope), ResolveTypeArguments(call));
@@ -181,7 +187,11 @@ internal sealed partial class CSharpEmitter
             : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{FunctionQualifier}{target}{types}({arguments})");
+            $"{FunctionQualifier}{target}{types}({arguments})")
+        {
+            TailArguments = ReferenceEquals(syntax, _tailFunction) && call.Arguments.Count == syntax.Parameters.Count
+                && call.Arguments.All(static argument => !argument.IsNamed) ? arguments : null
+        };
     }
 
     /// <summary>Emits a call to a method of a record, class, or struct.</summary>

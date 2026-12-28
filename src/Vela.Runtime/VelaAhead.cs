@@ -39,6 +39,37 @@ public static class VelaAhead
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Lists<T>(VelaArray<VelaVector<T>> lists, VelaArray<int> order, int position) => Request(lists.Storage, order.Storage, position);
 
+    /// <inheritdoc cref="Lists{T}(VelaVector{VelaVector{T}}, VelaVector{int}, int)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Lists<T>(VelaListTable<T> lists, VelaVector<int> order, int position) => Request(lists.Storage, order.Storage, position);
+
+    /// <inheritdoc cref="Lists{T}(VelaVector{VelaVector{T}}, VelaVector{int}, int)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Lists<T>(VelaListTable<T> lists, VelaArray<int> order, int position) => Request(lists.Storage, order.Storage, position);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void Request<T>(VelaListRow<T>[] lists, int[] order, int position)
+    {
+        var last = position + ListDistance;
+        if (!Sse.IsSupported || position < 0 || (uint)last >= (uint)order.Length)
+        {
+            return;
+        }
+
+        var far = order[last];
+        if ((uint)far < (uint)lists.Length)
+        {
+            // A request for a place that has moved asks for something useless, and reads nothing.
+            Sse.Prefetch0(Unsafe.AsPointer(ref lists[far]));
+        }
+
+        var near = order[position + ElementDistance];
+        if ((uint)near < (uint)lists.Length && lists[near].Storage is { } next)
+        {
+            Fetch(next);
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Request<T>(VelaVector<T>?[] lists, int[] order, int position)
     {

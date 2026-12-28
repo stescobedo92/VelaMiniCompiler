@@ -1035,6 +1035,8 @@ public sealed class VelaBuildService
                    <AssemblyName>{escapedApplicationName}</AssemblyName>
                    <Nullable>enable</Nullable>
                    <ImplicitUsings>enable</ImplicitUsings>
+                   <!-- #line also refers to in-memory Vela sources that have no file to embed. -->
+                   <EmbedUntrackedSources>false</EmbedUntrackedSources>
                    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
                    <NoWarn>$(NoWarn);{AllowedWarnings}</NoWarn>
                    <NuGetAudit>true</NuGetAudit>
@@ -1459,6 +1461,13 @@ public sealed class VelaBuildService
                 CreateNoWindow = true
             }
         };
+
+        // Redirected Vela programs write UTF-8 even when the Windows terminal uses a legacy code page.
+        if (arguments[0] == "run")
+        {
+            process.StartInfo.StandardOutputEncoding = Encoding.UTF8;
+            process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
+        }
 
         // All SDK stages must isolate adapter bin/obj trees. An installed SDK may be read-only
         // and multiple unrelated Vela applications can build at the same time.

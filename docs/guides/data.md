@@ -35,6 +35,14 @@ and see the [SQLite notes example](/examples/sqlite-notes) for an injection
 payload that round-trips as a stored string.
 :::
 
+### Batches and row callbacks {#batches}
+
+`db.execute_batch(database, "insert into items(name) values ($1)", [["A"], ["B"]])` binds one list of texts per execution and returns the total number of affected rows. Every row must have the same number of values. The call owns its transaction, rolls back the batch on failure and rejects an already active transaction.
+
+`db.each_row(database, sql, parameters, visit)` passes one JSON object at a time as text. Return `false` to stop. The returned count includes the last row visited. Close the connection after the callback finishes.
+
+Each connection can reuse up to 16 idle statements for short single `SELECT` queries with fixed-size bindings. The next use binds fresh values. Reads that fail and commands with text or blob values are discarded. Closing the connection or running migrations clears the cache.
+
 ### One connection for each request {#pooling}
 
 `db.close` closes the file, so another program can move or delete it. Opening a file again costs about 0.4 ms. A program that opens the database for every request can add `Pooling=True` to the connection string, for example `db.open("Data Source=app.db;Pooling=True")`. The file then stays open after `db.close`, until the program ends.
@@ -93,7 +101,7 @@ If the server does not offer TLS or its certificate is not valid, `db.open` fail
 | It does not offer TLS and is in a private network, such as a Docker container | `SSL Mode=Disable` |
 | `localhost`, `127.0.0.1`, `::1` or a Unix socket | Nothing. No certificate is required. |
 
-If you write `SSL Mode`, Vela uses that mode. `Prefer` and `Require` do not check the certificate. Kerberos encryption does not check a certificate, so with another computer Vela uses it only if you write `GSS Encryption Mode` or `SSL Mode`. Until 0.13, a connection string without `SSL Mode` used `Prefer`. See the [encryption modes of Npgsql](https://www.npgsql.org/doc/security.html).
+If you write `SSL Mode`, Vela uses that mode. `Prefer` and `Require` do not check the certificate. Kerberos encryption does not check a certificate, so with another computer Vela uses it only if you write `GSS Encryption Mode` or `SSL Mode`. Until 0.14, a connection string without `SSL Mode` used `Prefer`. See the [encryption modes of Npgsql](https://www.npgsql.org/doc/security.html).
 
 Both adapters return query results as JSON text for a simple AOT-friendly surface.
 

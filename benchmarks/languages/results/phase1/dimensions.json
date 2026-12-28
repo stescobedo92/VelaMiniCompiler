@@ -1,0 +1,67 @@
+{
+  "processor": "12th Gen Intel(R) Core(TM) i9-12900K",
+  "system": "win32 x64",
+  "rounds": 5,
+  "cores": "",
+  "hello": {
+    "coldBuildMs": 14834.8981,
+    "unchangedBuildMs": 424.7600000000002,
+    "oneLineEditBuildMs": 7431.7370999999985,
+    "check": {
+      "n": 5,
+      "min": 276.69530000000304,
+      "median": 293.4733000000015,
+      "mad": 15.475200000000768,
+      "p95": 325.26490000000194
+    },
+    "executableBytes": 1187328,
+    "start": {
+      "n": 5,
+      "min": 35.44539999999688,
+      "median": 46.60160000000178,
+      "mad": 7.607499999998254,
+      "p95": 54.209100000000035
+    }
+  },
+  "templates": {
+    "console": {
+      "buildMs": 10360.034600000003,
+      "executableBytes": 1187328,
+      "outputBytes": 1187328
+    },
+    "api": {
+      "buildMs": 9321.864099999999,
+      "executableBytes": 162304,
+      "outputBytes": 1863778
+    },
+    "gui": {
+      "buildMs": 10522.234199999999,
+      "executableBytes": 162304,
+      "outputBytes": 29061989
+    }
+  },
+  "restore": {
+    "fixtureDependencies": 0,
+    "coldMs": 288.2658999999985,
+    "warmMs": 263.3703999999998
+  },
+  "editor": {
+    "files": 50,
+    "diagnosticsAfterOpenMs": 724.4267000000036,
+    "diagnosticsAfterChangeMs": 177.47529999999824,
+    "hover": {
+      "n": 5,
+      "min": 0.2701999999990221,
+      "median": 0.38009999999485444,
+      "mad": 0.10989999999583233,
+      "p95": 11.300200000005134
+    },
+    "completion": {
+      "n": 5,
+      "min": 0.442799999997078,
+      "median": 0.6834999999991851,
+      "mad": 0.10760000000300352,
+      "p95": 10.667099999998754
+    }
+  }
+}

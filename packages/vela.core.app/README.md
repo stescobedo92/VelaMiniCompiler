@@ -24,7 +24,7 @@ fn main() -> Int {
 }
 ```
 
-The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.13.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
+The compiler contains this module, so a program can use it **without installing a package**. This package has the reference of the module in Vela 0.14.0 and no code. Installing it changes nothing in your program. It needs Vela 0.8.0 or later.
 
 ## Functions
 
@@ -43,6 +43,6 @@ The compiler contains this module, so a program can use it **without installing 
 | `app.save(Text, Text) -> Bool` |
 | `app.remove(Text) -> Bool` |
 
-The guide explains the arguments of these functions: `app.column`, `app.row`, `app.card`, `app.screen`, `app.button`, `app.input`, `app.check`, `app.select`, `app.run`, `app.test`, `app.request_async`.
+The guide explains the arguments of these functions: `app.column`, `app.row`, `app.card`, `app.virtual_list`, `app.memo`, `app.lazy`, `app.screen`, `app.button`, `app.input`, `app.check`, `app.select`, `app.run`, `app.test`, `app.request_async`.
 
 Read the [guide with complete examples](https://stescobedo92.github.io/VelaMiniCompiler/guides/apps.html).

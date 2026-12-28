@@ -53,14 +53,29 @@ public static partial class VelaIo
     public static void WriteBytesAtomic(string path, ReadOnlyMemory<byte> bytes, string sourceLocation) =>
         WriteAtomic(path, sourceLocation, bytes, static (stream, data) => stream.Write(data.Span));
 
-    private static void WriteAtomic<T>(string path, string sourceLocation, T value, Action<FileStream, T> write)
+    /// <summary>Publishes a complete measurement file without writing through a link to another file.</summary>
+    public static void WriteReport(string path, Action<Stream> write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        WriteAtomic(path, path, write, static (stream, save) => save(stream), followLink: false);
+    }
+
+    private static void WriteAtomic<T>(string path, string sourceLocation, T value, Action<FileStream, T> write, bool followLink = true)
     {
         string? temporary = null;
         try
         {
             // A normal write also goes through a link. Replacing the link would leave its file with the old content.
             var target = Path.GetFullPath(path);
-            target = new FileInfo(target).LinkTarget is null ? target : File.ResolveLinkTarget(target, returnFinalTarget: true)!.FullName;
+            if (new FileInfo(target).LinkTarget is not null)
+            {
+                if (!followLink)
+                {
+                    throw new VelaIoException("Choose a report file that is not a symbolic link.", sourceLocation);
+                }
+
+                target = File.ResolveLinkTarget(target, returnFinalTarget: true)!.FullName;
+            }
             if (Directory.Exists(target))
             {
                 throw new VelaIoException($"The path '{path}' is a folder.", sourceLocation);

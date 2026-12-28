@@ -68,6 +68,12 @@ Añade métodos después de una vista para cambiarla:
 
 Cada control tiene una etiqueta visible, y la página admite los modos claro y oscuro del sistema.
 
+### Construir solo las vistas necesarias {#rendering}
+
+- `app.virtual_list(count, start, visible, row)` crea una columna de hasta `visible` filas a partir de `start`. La aplicación indica el intervalo. `row` recibe el índice absoluto desde cero. Usa una clave estable si las filas pueden cambiar de posición.
+- `app.lazy(visible, create)` llama a `create` solo cuando la vista es visible. `app.memo(key, version, create)` reutiliza un subárbol en el mismo punto de llamada y la misma sesión. Cambia la versión cuando cambien el contenido **o las acciones capturadas**. Se conservan hasta 256 entradas por renderizado; las que no se usen se descartan.
+- Dentro de `update`, `context.batch(actions)` encola las acciones en orden y redibuja una sola vez tras procesarlas. Una actualización puede encolar hasta 4096 acciones, incluidas las que encolen sus propias acciones.
+
 ## Guardar datos en el dispositivo {#storage}
 
 `app.save(name, text)` guarda un texto y devuelve `false` si el sistema se niega. `app.load(name)` lo devuelve, o un `Option` vacío, y `app.remove(name)` lo borra. Usa [`json.serialize` y `json.deserialize<T>`](../examples/data-formats#json) para guardar tus registros.

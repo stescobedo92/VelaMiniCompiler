@@ -22,6 +22,44 @@ public static class VelaJson
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    /// <summary>Visits the raw elements of a JSON array in order. Returning false stops before the next element.</summary>
+    public static int Each(string text, Func<string, bool> visit, string? location = null)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        try
+        {
+            var bytes = StrictUtf8.GetBytes(text);
+            var reader = new Utf8JsonReader(bytes);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
+            {
+                throw new VelaFormatException("Expected a JSON array.", location);
+            }
+
+            var count = 0;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+            {
+                var start = (int)reader.TokenStartIndex;
+                reader.Skip();
+                count++;
+                if (!visit(StrictUtf8.GetString(bytes, start, (int)reader.BytesConsumed - start)))
+                {
+                    return count;
+                }
+            }
+
+            if (reader.TokenType != JsonTokenType.EndArray || reader.Read())
+            {
+                throw new VelaFormatException("Expected one complete JSON array.", location);
+            }
+
+            return count;
+        }
+        catch (Exception error) when (error is JsonException or EncoderFallbackException)
+        {
+            throw new VelaFormatException("Invalid JSON array.", location, error);
+        }
+    }
+
     /// <summary>Prepares the names of the fields of a record, or of the cases of an enum.</summary>
     public static JsonEncodedText[] Names(params ReadOnlySpan<string> names)
     {
@@ -39,16 +77,30 @@ public static class VelaJson
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <exception cref="VelaFormatException">The value has something that JSON cannot contain, such as an infinite number.</exception>
     public static string Serialize<T, TFormat>(T value, string? sourceLocation = null)
+        where TFormat : struct, IVelaJson<T> => WriteValue<T, TFormat>(value, sourceLocation).Finish();
+
+    /// <summary>Serializes directly to owned UTF-8, safe to keep after the next use of the thread's writer.</summary>
+    public static byte[] SerializeUtf8<T, TFormat>(T value, string? sourceLocation = null)
+        where TFormat : struct, IVelaJson<T> => WriteValue<T, TFormat>(value, sourceLocation).FinishUtf8();
+
+    private static JsonText WriteValue<T, TFormat>(T value, string? sourceLocation)
         where TFormat : struct, IVelaJson<T>
     {
         var text = JsonText.Take();
         try
         {
             TFormat.Write(text.Writer, value);
-            return text.Finish();
+            text.Writer.Flush();
+            return text;
         }
-        catch (Exception error) when (IsWrongInput(error))
+        catch (Exception error)
         {
+            text.Discard();
+            if (!IsWrongInput(error))
+            {
+                throw;
+            }
+
             throw new VelaFormatException($"The value cannot be written as JSON: {VelaFailure.Explain(error)}", sourceLocation, error);
         }
     }
@@ -65,6 +117,14 @@ public static class VelaJson
     /// <param name="json">The text.</param>
     /// <param name="isPartial">Whether the fields that a record does not have are ignored.</param>
     public static Result<T, string> Read<T, TFormat>(string json, bool isPartial)
+        where TFormat : struct, IVelaJson<T>
+    {
+        var input = new VelaJsonInput(isPartial);
+        return TryRead<T, TFormat>(json, ref input, out var value) ? Result.Ok<T, string>(value) : Result.Fail<T, string>(input.Problem);
+    }
+
+    /// <summary>Reads an already validated UTF-8 body with the same field checks and diagnostics as a text.</summary>
+    public static Result<T, string> ReadUtf8<T, TFormat>(ReadOnlySpan<byte> json, bool isPartial)
         where TFormat : struct, IVelaJson<T>
     {
         var input = new VelaJsonInput(isPartial);
@@ -112,7 +172,8 @@ public static class VelaJson
         where TFormat : struct, IVelaJson<T>
     {
         var bytes = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(json.Length));
-        var length = 0;
+        // A failed conversion can leave a partial prefix without returning a byte count.
+        var length = bytes.Length;
         try
         {
             length = StrictUtf8.GetBytes(json, bytes);
@@ -290,12 +351,33 @@ public static class VelaJson
         /// <summary>Gives the text and returns the writer to the thread. After a failure the writer is not used again.</summary>
         internal string Finish()
         {
-            Writer.Flush();
-            var written = _bytes.AsSpan(0, _length);
-            var text = Encoding.UTF8.GetString(written);
+            var text = Encoding.UTF8.GetString(_bytes, 0, _length);
+            Release();
+            return text;
+        }
 
+        internal byte[] FinishUtf8()
+        {
+            var bytes = _bytes.AsSpan(0, _length).ToArray();
+            Release();
+            return bytes;
+        }
+
+        internal void Discard()
+        {
+            // A failed writer can have pending bytes beyond the last Advance.
+            if (_bytes.Length > 0)
+            {
+                Writer.Reset();
+                ArrayPool<byte>.Shared.Return(_bytes, clearArray: true);
+                _bytes = [];
+            }
+        }
+
+        private void Release()
+        {
             // The next user of the array must not see what the text says.
-            written.Clear();
+            _bytes.AsSpan(0, _length).Clear();
             _length = 0;
             if (_bytes.Length > MaximumKeptBytes)
             {
@@ -305,7 +387,6 @@ public static class VelaJson
 
             Writer.Reset();
             _free = this;
-            return text;
         }
 
         private void Reserve(int count)
