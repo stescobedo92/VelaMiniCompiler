@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime.Tests;
 
-/// <summary>Mutexes that many threads use at the same time.</summary>
+/// <summary>Mutexes and channels that many threads use at the same time.</summary>
 public sealed class ConcurrencyTests
 {
     private const string Line = "test:1";
@@ -158,6 +158,194 @@ public sealed class ConcurrencyTests
                 }
             }
         }
+    }
+
+    [Theory]
+    [InlineData(1, 1, 1)]
+    [InlineData(1, 4, 4)]
+    [InlineData(2, 4, 1)]
+    [InlineData(64, 1, 4)]
+    [InlineData(64, 4, 4)]
+    [InlineData(0, 4, 4)]
+    public async Task EveryValueArrivesOnceAndInOrder(int capacity, int senders, int receivers)
+    {
+        const int Count = 5_000;
+        var channel = new VelaChannel<(int Sender, int Value)>(capacity);
+        using var cancellation = VelaCancellation.Create();
+        var receiving = Enumerable.Range(0, receivers).Select(receiver => Task.Run(async () =>
+        {
+            var received = new List<(int Sender, int Value)>();
+            while (true)
+            {
+                // The three ways to receive share the channel.
+                var next = received.Count % 3 == receiver % 3 ? channel.TryReceive() : default;
+                next = next.HasValue ? next : await channel.NextAsync(cancellation, Line);
+                if (!next.TryGetValue(out var value))
+                {
+                    return received;
+                }
+
+                received.Add(value);
+            }
+        })).ToArray();
+        var sending = Enumerable.Range(0, senders).Select(sender => Task.Run(async () =>
+        {
+            for (var value = 0; value < Count; value++)
+            {
+                if (value % 5 != 0 || !channel.TrySend((sender, value)))
+                {
+                    await channel.SendAsync((sender, value), cancellation, Line);
+                }
+            }
+        }));
+
+        await Task.WhenAll(sending).WaitAsync(Limit);
+        channel.Close();
+        var lists = await Task.WhenAll(receiving).WaitAsync(Limit);
+
+        Assert.Equal(
+            Enumerable.Range(0, senders).SelectMany(static sender => Enumerable.Range(0, Count).Select(value => (sender, value))),
+            lists.SelectMany(static list => list).Order());
+        foreach (var fromOne in lists.SelectMany(static list => list.GroupBy(static entry => entry.Sender)))
+        {
+            Assert.Equal(fromOne.Order(), fromOne);
+        }
+    }
+
+    [Fact]
+    public async Task ThoseWhoWaitToSendKeepTheirTurn()
+    {
+        var channel = new VelaChannel<int>(1);
+        using var cancellation = VelaCancellation.Create();
+        await channel.SendAsync(1, cancellation, Line);
+        var second = channel.SendAsync(2, cancellation, Line);
+        var third = channel.SendAsync(3, cancellation, Line);
+        Assert.False(second.IsCompleted);
+
+        Assert.Equal(1, channel.TryReceive().Value);
+        await second.WaitAsync(Limit);
+        Assert.False(channel.TrySend(4));
+        var fourth = channel.SendAsync(4, cancellation, Line);
+        Assert.False(third.IsCompleted);
+
+        Assert.Equal(2, await channel.ReceiveAsync(cancellation, Line));
+        Assert.Equal(3, (await channel.NextAsync(cancellation, Line)).Value);
+        Assert.Equal(4, await channel.ReceiveAsync(cancellation, Line));
+        await Task.WhenAll(third, fourth).WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task ThoseWhoWaitToReceiveKeepTheirTurn()
+    {
+        var channel = new VelaChannel<int>(4);
+        using var cancellation = VelaCancellation.Create();
+        var first = channel.ReceiveAsync(cancellation, Line);
+        var second = channel.ReceiveAsync(cancellation, Line);
+        await channel.SendAsync(1, cancellation, Line);
+        await channel.SendAsync(2, cancellation, Line);
+
+        Assert.False(channel.TryReceive().HasValue);
+        Assert.Equal(1, await first.WaitAsync(Limit));
+        Assert.Equal(2, await second.WaitAsync(Limit));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(8)]
+    public async Task ACancelledOperationDoesNotTouchTheChannel(int capacity)
+    {
+        var channel = new VelaChannel<int>(capacity);
+        using var cancellation = VelaCancellation.Create();
+        using var cancelled = VelaCancellation.Create();
+        cancelled.Cancel();
+
+        // There is room, and then a value: only the cancellation stops them.
+        await Assert.ThrowsAsync<VelaCancellationException>(() => channel.SendAsync(1, cancelled, Line));
+        Assert.Equal(0, channel.Count);
+        await channel.SendAsync(2, cancellation, Line);
+        await Assert.ThrowsAsync<VelaCancellationException>(() => channel.ReceiveAsync(cancelled, Line));
+        var failure = await Assert.ThrowsAsync<VelaCancellationException>(() => channel.NextAsync(cancelled, Line));
+        Assert.Equal(Line, failure.SourceLocation);
+        Assert.Equal(1, channel.Count);
+        Assert.Equal(2, await channel.ReceiveAsync(cancellation, Line));
+    }
+
+    [Fact]
+    public async Task ACancelledWaitLeavesNothingBehind()
+    {
+        var channel = new VelaChannel<int>(1);
+        using var cancellation = VelaCancellation.Create();
+        using var stop = VelaCancellation.Create();
+        var receiving = channel.ReceiveAsync(stop, Line);
+        var reading = channel.NextAsync(stop, Line);
+        stop.Cancel();
+        await Assert.ThrowsAsync<VelaCancellationException>(() => receiving.WaitAsync(Limit));
+        await Assert.ThrowsAsync<VelaCancellationException>(() => reading.WaitAsync(Limit));
+
+        using var stopSending = VelaCancellation.Create();
+        await channel.SendAsync(1, cancellation, Line);
+        var sending = channel.SendAsync(2, stopSending, Line);
+        var last = channel.SendAsync(3, cancellation, Line);
+        stopSending.Cancel();
+        await Assert.ThrowsAsync<VelaCancellationException>(() => sending.WaitAsync(Limit));
+
+        Assert.Equal(1, await channel.ReceiveAsync(cancellation, Line));
+        await last.WaitAsync(Limit);
+        Assert.Equal(3, await channel.ReceiveAsync(cancellation, Line));
+        Assert.False(channel.TryReceive().HasValue);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task AClosedChannelGivesTheValuesThatItHas(int capacity)
+    {
+        var channel = new VelaChannel<int>(capacity);
+        using var cancellation = VelaCancellation.Create();
+        for (var value = 1; value <= 3; value++)
+        {
+            await channel.SendAsync(value, cancellation, Line);
+        }
+
+        var waiting = capacity == 0 ? null : channel.SendAsync(4, cancellation, Line);
+        channel.Close();
+        var failure = await Assert.ThrowsAsync<VelaConcurrencyException>(() => waiting ?? channel.SendAsync(4, cancellation, Line));
+        Assert.Equal($"Cannot send on a closed channel. ({Line})", failure.Message);
+        Assert.False(channel.TrySend(5));
+
+        Assert.Equal(1, await channel.ReceiveAsync(cancellation, Line));
+        Assert.Equal(2, (await channel.NextAsync(cancellation, Line)).Value);
+        Assert.Equal(3, channel.TryReceive().Value);
+        Assert.False((await channel.NextAsync(cancellation, Line)).HasValue);
+        failure = await Assert.ThrowsAsync<VelaConcurrencyException>(() => channel.ReceiveAsync(cancellation, Line));
+        Assert.Equal($"Cannot receive from a closed and drained channel. ({Line})", failure.Message);
+    }
+
+    [Fact]
+    public async Task ClosingAnEmptyChannelEndsEveryWait()
+    {
+        var channel = new VelaChannel<int>(1);
+        using var cancellation = VelaCancellation.Create();
+        var next = Enumerable.Range(0, 4).Select(_ => channel.NextAsync(cancellation, Line)).ToArray();
+        var receiving = channel.ReceiveAsync(cancellation, Line);
+        channel.Close();
+
+        Assert.All(await Task.WhenAll(next).WaitAsync(Limit), static value => Assert.False(value.HasValue));
+        await Assert.ThrowsAsync<VelaConcurrencyException>(() => receiving.WaitAsync(Limit));
+    }
+
+    [Fact]
+    public async Task AFailureArrivesAfterTheValues()
+    {
+        var channel = new VelaChannel<int>();
+        using var cancellation = VelaCancellation.Create();
+        await channel.SendAsync(1, cancellation, Line);
+        channel.Fail(new IOException("The connection ended."));
+
+        Assert.Equal(1, (await channel.NextAsync(cancellation, Line)).Value);
+        await Assert.ThrowsAsync<VelaConcurrencyException>(() => channel.NextAsync(cancellation, Line));
+        await Assert.ThrowsAsync<VelaConcurrencyException>(() => channel.SendAsync(2, cancellation, Line));
     }
 
     /// <summary>

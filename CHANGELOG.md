@@ -18,7 +18,7 @@
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
-- Taking and releasing a `Mutex` that is free takes about 75% less time, and tasks that compete for one that is held for a short time lose less time.
+- Taking and releasing a `Mutex` that is free takes about 75% less time, and tasks that compete for one that is held for a short time lose less time. A `Channel` that has room or a value answers `send_async`, `receive_async` and `next_async` without the state of an async function, so passing numbers through a channel with a buffer takes about a third less.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 
 ### Added
