@@ -71,7 +71,7 @@ public sealed partial class ShortBodyTests
 
     [Theory]
     [InlineData("after += -at; let last = at;", true)]
-    [InlineData("after += -at; after += 1;", false)]
+    [InlineData("after += -at; let last = -at;", false)]
     public void AFunctionOfMoreThan60NodesIsCalled(string end, bool isExpanded)
     {
         // Every sum has 4 nodes, a declaration has 2, and so does the end of the function.
@@ -264,6 +264,16 @@ public sealed partial class ShortBodyTests
     }
 
     [Fact]
+    public void ADeferredCallUsesTheFunctionItself()
+    {
+        // It runs once when the block ends, and the compiler writes it with other arguments.
+        var source = Program("defer account.work(i); print(i)", Work);
+
+        Assert.DoesNotContain("__velaExpanded", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
     public void AFunctionThatFillsAMethodByItselfExpandsNothing()
     {
         var source = $$"""
@@ -325,6 +335,23 @@ public sealed partial class ShortBodyTests
 
         Assert.Equal(isExpanded ? ["next"] : [], Copies(generated));
         Assert.Equal(isExpanded ? 1 : 0, Regex.Count(generated, @"NoInlining\)\] internal static int (help|other)\("));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AFunctionWithTwoVersionsThatARecursiveOneRunsExpandsNothing()
+    {
+        // The version that receives a function as a struct is another method, without a hint for .NET.
+        const string source = """
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn help(change: Fn<(Int), Int>, at: Int) -> Int { var total = 0; for i in 0..at { total += change(next(i)); } return total; }
+            fn double(at: Int) -> Int { return at * 2; }
+            fn walk(depth: Int) -> Int { let total = help(double, 3); if depth == 0 { return total; } return total + walk(depth - 1); }
+            fn main() -> Void { print(walk(6)); }
+            """;
+
+        Assert.Empty(Copies(GeneratedProgram.Generate(source, optimize: true)));
+        Assert.Equal(["next"], Copies(GeneratedProgram.Generate(source.Replace("walk(depth - 1)", "depth", StringComparison.Ordinal), optimize: true)));
         _ = GeneratedProgram.RunBothWays(source);
     }
 

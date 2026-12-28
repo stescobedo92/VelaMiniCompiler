@@ -226,9 +226,12 @@ internal sealed partial class CSharpEmitter
     /// <param name="header">The code of the declaration up to its name.</param>
     private void MarkDeclaration(FunctionDeclarationSyntax function, string header)
     {
-        var start = _writer.Length + _writer.Indentation - _written!.Start;
-        _written.Declaration = (start, start + header.Length, 0);
-        _written.Function = function;
+        _written!.Function = function;
+        if (SpecializedParameters(function).Length == 0)
+        {
+            var start = _writer.Length + _writer.Indentation - _written.Start;
+            _written.Declaration = (start, start + header.Length, 0);
+        }
     }
 
     private void MarkDeclarationEnd()
@@ -293,11 +296,7 @@ internal sealed partial class CSharpEmitter
             _callGraph.Add(caller, target, isInLoop);
         }
 
-        if (body.Summary.Methods.Length > 0)
-        {
-            _writtenBodies.Add(body);
-        }
-
+        _writtenBodies.Add(body);
         _written = null;
         _caller = null;
     }
@@ -306,7 +305,7 @@ internal sealed partial class CSharpEmitter
     private string WriteChoices()
     {
         var program = _writer.ToString();
-        if (!_writtenBodies.Exists(static body => body.Summary.Methods.Any(static method => method.Sites.Length > 0)))
+        if (!program.Contains(SiteMark, StringComparison.Ordinal))
         {
             return program;
         }
@@ -377,7 +376,7 @@ internal sealed partial class CSharpEmitter
         var functions = new ExpandedFunctions();
         foreach (var body in _writtenBodies)
         {
-            if (body.Summary.Methods[0] is var method && method.Name == body.Name)
+            if (body.Summary.Methods is [var method, ..] && method.Name == body.Name)
             {
                 functions.Add(method);
             }
@@ -417,6 +416,7 @@ internal sealed partial class CSharpEmitter
         var groups = method.Sites.GroupBy(static site => (site.Depth, site.Target))
             .Select(group => (group.Key.Depth, functions.Find(group.Key.Target).Size, Sites: group.ToArray()))
             .OrderByDescending(static group => group.Depth).ThenBy(static group => group.Size);
+        var calls = _options.OptimizationReport is null ? null : body.Sites.ToDictionary(static site => site.Value.Index, static site => site.Key);
         foreach (var (depth, bodySize, sites) in groups)
         {
             var size = (long)bodySize * sites.Sum(static site => site.Count);
@@ -434,9 +434,9 @@ internal sealed partial class CSharpEmitter
                     chosen[site.Index] = site.Target;
                 }
             }
-            else if (depth > 0 && _options.OptimizationReport is not null)
+            else if (depth > 0 && calls is not null)
             {
-                Decision(body.Sites.First(site => site.Value.Index == sites[0].Index).Key, false, "Not expanded: " + reason);
+                Decision(calls[sites[0].Index], false, "Not expanded: " + reason);
             }
         }
     }

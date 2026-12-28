@@ -18,7 +18,7 @@ internal sealed class WrittenBody(string name, int start)
 
     /// <summary>
     /// Gets or sets where the declaration starts, where its name ends and where its body ends, counted from the start of the
-    /// code. It is null for what is not a function.
+    /// code. It is null for what is not a function, and for a function that has two versions.
     /// </summary>
     public (int Start, int Name, int End)? Declaration { get; set; }
 
