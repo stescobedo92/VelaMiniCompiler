@@ -239,7 +239,9 @@ public sealed class KeyHashTests
     public void AGenericDeclarationPreparesItsTuplesWhenItStarts()
     {
         const string Program = """
+            interface Labeled { fn label() -> Text; }
             record Box<T> { value: Option<(T, Int)>; }
+            struct Tag<T> implements Labeled { value: T; fn label() -> Text { return "tag"; } }
             class Cache<K: Equatable>(size: Int) {
                 private items: LruCache<(K, Int), Text> = LruCache<(K, Int), Text>(size);
                 fn put(key: K, value: Text) -> Int { self.items[(key, 1)] = value; self.items[(key, 2)] = value; return self.items.count; }
@@ -247,6 +249,8 @@ public sealed class KeyHashTests
             }
             fn unique<U: Equatable>(item: U) -> Int { let keys = HashSet<U>(); keys.add(item); keys.add(item); return keys.count; }
             fn boxed<T>(item: T) -> Int { return unique(Box<T>(some<(T, Int)>((item, 1)))); }
+            fn present<T>(item: T) -> Int { let keys = HashSet<Option<T>>(); keys.add(some<T>(item)); keys.add(nil); return keys.count; }
+            fn shown<T: Labeled>(item: T) -> Int { let keys = HashSet<Option<T>>(); keys.add(some<T>(item)); return keys.count; }
             fn total<A: Equatable, B: Equatable>(a: A, b: B) -> Int {
                 let keys = HashSet<((A, B), Option<(B, Int)>)>();
                 keys.add(((a, b), some<(B, Int)>((b, 1))));
@@ -256,7 +260,7 @@ public sealed class KeyHashTests
                 return keys.count + twice(a);
             }
             fn main() -> Int {
-                print($"{total(1, "a")} {total(1.5m, (1, true))} {Cache<Text>(5).put("a", "b")} {Cache<Int>(1).put(1, "b")} {Cache<Int>(1).wrap(1, "a")} {boxed("a")}");
+                print($"{total(1, "a")} {total(1.5m, (1, true))} {Cache<Text>(5).put("a", "b")} {Cache<Int>(1).put(1, "b")} {Cache<Int>(1).wrap(1, "a")} {boxed("a")} {present((2.5m, 1))} {shown(Tag<(Long, Text)>((1L, "b")))}");
                 return 0;
             }
             """;
@@ -269,7 +273,9 @@ public sealed class KeyHashTests
         Assert.Empty(StartOf("public int put("));
         Assert.Empty(StartOf("internal static int unique<U>("));
         Assert.Contains("(global::Vela.Runtime.VelaHash.AddTuple<T, int>() ? global::Vela.Runtime.VelaHash.Hash(value) : 0)", string.Concat(lines), StringComparison.Ordinal);
-        Assert.Equal("3 3 2 1 1 1", GeneratedProgram.RunBothWays(Program).Trim());
+        Assert.Contains("global::Vela.Runtime.VelaHash.AddTuple<decimal, int>();", lines);
+        Assert.Contains("global::Vela.Runtime.VelaHash.AddTuple<long, string>();", lines);
+        Assert.Equal("3 3 2 1 1 1 2 1", GeneratedProgram.RunBothWays(Program).Trim());
 
         string[] StartOf(string declaration) => [.. lines
             .SkipWhile(line => !line.StartsWith(declaration, StringComparison.Ordinal)).Skip(2)

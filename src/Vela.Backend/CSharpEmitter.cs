@@ -2540,11 +2540,8 @@ internal sealed partial class CSharpEmitter
 
             if (Satisfies(argument, constraint))
             {
-                if (constraint.Kind == ConstraintKind.Equatable)
-                {
-                    // The declaration can use it as a key.
-                    PrepareTupleKeys(argument);
-                }
+                // The declaration can use it as a key, or as a part of one, such as an optional value.
+                PrepareTupleKeys(argument);
             }
             else
             {
@@ -2958,12 +2955,6 @@ internal sealed partial class CSharpEmitter
 
     private void EnsureHashable(VelaType type, TextSpan span)
     {
-        _ = AddTupleKeys(type);
-        CheckHashable(type, span);
-    }
-
-    private void CheckHashable(VelaType type, TextSpan span)
-    {
         if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" || _records.ContainsKey(type.Name) || _enums.ContainsKey(type.Name) || _objects.TryGetValue(type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
         {
             return;
@@ -2973,7 +2964,7 @@ internal sealed partial class CSharpEmitter
         {
             foreach (var element in type.TypeArguments)
             {
-                CheckHashable(element, span);
+                EnsureHashable(element, span);
             }
         }
         else if (!IsGenericParameter(type))

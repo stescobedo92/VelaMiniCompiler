@@ -555,7 +555,7 @@ internal sealed partial class CSharpEmitter
         var typeArguments = ValidateCollectionTypeArguments(call, sourceName, explicitTypes, expectedTypeArgumentCount);
         if (canonicalName is "HashMap" or "HashSet" or "OrderedMap" or "MultiMap" or "LruCache" or "UnionFind")
         {
-            CheckHashable(typeArguments[0], call.Span);
+            EnsureHashable(typeArguments[0], call.Span);
             PrepareTupleKeys(typeArguments[0]);
         }
 
