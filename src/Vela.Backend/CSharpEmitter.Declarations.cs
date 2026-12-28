@@ -248,6 +248,7 @@ internal sealed partial class CSharpEmitter
             foreach (var method in methods)
             {
                 EmitObjectMethod(method.Function, record.Identifier.Text, symbol, genericNames, instance);
+                WriteUncheckedMethod(symbol.Key, method.Function);
             }
         }
         finally
@@ -301,6 +302,7 @@ internal sealed partial class CSharpEmitter
                 ValidateAttributes(method.Attributes ?? [], AttributeTarget.Method);
                 var outerGenericContext = EnterGenericContext(method.GenericParameters);
                 EmitInterfaceMethod(method, symbol);
+                WriteUncheckedMethod(symbol.Key, method);
                 _genericContext = outerGenericContext;
             }
 
@@ -453,6 +455,7 @@ internal sealed partial class CSharpEmitter
             {
                 _writer.WriteLine();
                 EmitObjectMethod(method.Function, declaration.Identifier.Text, symbol, genericNames, methodConstructorScope);
+                WriteUncheckedMethod(symbol.Key, method.Function);
             }
         }
         finally

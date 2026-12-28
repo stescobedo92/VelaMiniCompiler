@@ -41,6 +41,20 @@ public static class VelaBatch
     // With less than this in each iteration, the loop around the steps costs more than their checks.
     private const int LeastSteps = 4;
 
+    // The numbers that a loop adds before it tests their sum. With more, the test is already too little to measure.
+    private const int NumbersOfSum = 256;
+
+    // With fewer numbers, preparing the batch costs more than testing each sum.
+    private const int LeastNumbersOfSum = 24;
+
+    /// <summary>Tells whether a sum has enough numbers for a batch.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsLongSum(int count) => count >= LeastNumbersOfSum;
+
+    /// <summary>Gets the end of the next batch of a sum, or 0 when so few of its numbers are left that each one has its test.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int EndOfSum(int done, int count) => count - done < LeastNumbersOfSum ? 0 : Math.Min(count - done, NumbersOfSum) + done;
+
     /// <summary>Tells whether a loop has enough iterations.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsLong(int start, int end) => Vector128.IsHardwareAccelerated && (long)end - start >= LeastIterations;

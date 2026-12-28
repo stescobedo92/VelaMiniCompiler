@@ -68,6 +68,19 @@ With optimizations enabled, the compiler can reserve space when a new empty coll
 
 For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and then assigns `map[key] = i` can also use the iteration count as an upper bound. Repeated keys may leave unused space. If you expect many repetitions, pass your own estimate to the constructor. Check `--optimization-report` for `Reserved` and `--explain` for `Capacity unknown`.
 
+## Add real numbers with fewer checks {#real-sums}
+
+A `Double` or `Float` operation fails when its result is infinite or undefined. In these two cases one check is enough for several operations, because the result of a sum shows what happened before it:
+
+| Code | What the program checks |
+| --- | --- |
+| `total + shape.area(scale)` | Only the sum. The method must be a single `return` with operations, fields and parameters. With an interface, all the classes that implement it need a method like that |
+| `for x in numbers { total += x; }` | Up to 256 iterations at a time, from 24 elements. The loop goes over a `List` or an `Array`, and its body only has `let` and assignments to local `Double` or `Float` variables |
+
+If a check fails, the program repeats those operations one by one. The failure has the same message and the same line, and the variables have the same values.
+
+An `if`, a counter such as `count += 1`, a `print` or a change to a field inside the loop makes it check each iteration. If you need to count and add, `numbers.count` or a second loop keeps the sum fast. A division by the result of a method and a comparison with it also keep the check of the method, because they can hide its failure.
+
 ## Time one batch at a time {#example}
 
 Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.

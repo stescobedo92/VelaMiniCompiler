@@ -7,6 +7,11 @@
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 
+### Performance
+
+- An operation with `Double` or `Float` that uses the result of a method, such as `total + shape.area(scale)`, has one check and not one in the method and another in the sum. The method can only compute its result, in every class that implements the interface.
+- A loop over a list or an array that only computes `Double` or `Float` variables, such as a sum, an average or a variance, checks up to 256 iterations at a time. If one fails, the program repeats them one by one, so the failure is the same. In the cloud, the `shapes` test takes about 30% less time.
+
 ### Added
 
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).

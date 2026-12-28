@@ -68,6 +68,19 @@ Con las optimizaciones activadas, el compilador puede reservar espacio si a una 
 
 En un `HashMap<Int, Int>`, un bucle que actualiza una clave a partir de su valor anterior y después asigna `mapa[clave] = i` también puede usar el número de iteraciones como límite superior. Si se repiten claves, puede quedar espacio sin usar. Si esperas muchas repeticiones, pasa tu estimación al constructor. Busca `Reserved` en la salida de `--optimization-report` y `Capacity unknown` en la de `--explain`.
 
+## Sumar números reales con menos comprobaciones {#real-sums}
+
+Una operación con `Double` o `Float` falla cuando su resultado es infinito o indefinido. En estos dos casos basta una comprobación para varias operaciones, porque el resultado de una suma muestra lo que pasó antes:
+
+| Código | Qué comprueba el programa |
+| --- | --- |
+| `total + shape.area(scale)` | Solo la suma. El método tiene que ser un único `return` con operaciones, campos y parámetros. Con una interfaz, todas las clases que la implementan necesitan un método así |
+| `for x in numbers { total += x; }` | Hasta 256 vueltas a la vez, a partir de 24 elementos. El bucle recorre una `List` o un `Array`, y su cuerpo solo tiene `let` y asignaciones a variables locales `Double` o `Float` |
+
+Si una comprobación falla, el programa repite esas operaciones una a una. El fallo tiene el mismo mensaje y la misma línea, y las variables tienen los mismos valores.
+
+Un `if`, un contador como `count += 1`, un `print` o un cambio en un campo dentro del bucle hacen que compruebe cada vuelta. Si necesitas contar y sumar, `numbers.count` o un segundo bucle mantienen rápida la suma. Dividir entre el resultado de un método o compararlo también conserva la comprobación del método, porque pueden ocultar su fallo.
+
 ## Medir cada lote por separado {#example}
 
 Guarda este programa como `visits.vela`. Mide la creación y el llenado de ambas colecciones. La medición con el [reloj monotónico](./date-and-time#elapsed) termina antes de las comprobaciones. Tras el último lote, el programa imprime las muestras en microsegundos y después las ordena para el resumen.

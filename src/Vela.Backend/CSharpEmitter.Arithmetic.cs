@@ -37,7 +37,8 @@ internal sealed partial class CSharpEmitter
     {
         public string Location { get; } = location;
 
-        public List<(string Code, bool IsFloat)> Tests { get; } = [];
+        /// <summary>Gets the values that have to be finite, with the variables that make each one infinite or NaN when they are.</summary>
+        public List<(string Code, bool IsFloat, IReadOnlyList<string> Carries)> Tests { get; } = [];
 
         /// <summary>Gets the statements that repeat the group, with the type of the ones that declare a variable.</summary>
         public List<(string? Type, string Code)> Checked { get; } = [];
@@ -119,6 +120,14 @@ internal sealed partial class CSharpEmitter
 
         var (first, second) = (left, right);
         string Single() => $"VelaNumeric.{method}({first.Code}, {second.Code}, {location})";
+        if (IsReal(type))
+        {
+            // A number divided by infinity is zero, so a divisor has to test itself. So does what comes before an operand that
+            // stays in its place, because that operand can change something.
+            right = operation is TokenKind.Slash or TokenKind.Percent ? right : TestedLater(right);
+            left = PureOf(right) is { Kept.Count: 0 } ? TestedLater(left) : left;
+        }
+
         if (!_optimize || !IsReal(type) || OperandOf(ref left, leftNames) is not { } leftValue || OperandOf(ref right, rightNames) is not { } rightValue)
         {
             return new ExpressionResult(type, Single());
@@ -646,10 +655,27 @@ internal sealed partial class CSharpEmitter
         && module == "vela.core.math"
         && (member.Member.Text is "sqrt" or "abs" or "min" or "max" || (call.Arguments.Count == 1 && member.Member.Text is "round" or "round_even" or "floor" or "ceil" or "truncate"));
 
+    /// <summary>Returns the code of a value that can wait for the test of a group, or null when it cannot or has nothing to test.</summary>
+    private PureValue? ValueOfGroup(ExpressionResult value)
+    {
+        if (!_optimize)
+        {
+            return null;
+        }
+
+        if (_realBatch is null)
+        {
+            return PureOf(value) is { MayBeMissing: false } pure && (pure.Checks > 0 || _group is not null) ? pure : null;
+        }
+
+        // A batch repeats everything after a failure, so an element that does not exist can wait too.
+        return (PureOf(value) ?? value.Unchecked) is { Kept.Count: 0 } known && (!known.MayBeMissing || IsReal(value.Type)) ? known : null;
+    }
+
     /// <summary>Declares a variable whose value the group verifies later. Returns false when the value cannot wait.</summary>
     private bool TryJoinGroup(string name, VelaType type, ExpressionResult value, SyntaxNode source)
     {
-        if (!_optimize || PureOf(value) is not { MayBeMissing: false } pure || (pure.Checks == 0 && _group is null))
+        if (ValueOfGroup(value) is not { } pure)
         {
             return false;
         }
@@ -665,8 +691,7 @@ internal sealed partial class CSharpEmitter
 
     private bool TryJoinGroup(PendingStore store, SyntaxNode source)
     {
-        if (!_optimize || !IsReal(store.Value.Type) || PureOf(store.Value) is not { MayBeMissing: false } pure || (pure.Checks == 0 && _group is null)
-            || (pure.Kept.Count > 0 && !store.IsFixed))
+        if (!IsReal(store.Value.Type) || ValueOfGroup(store.Value) is not { } pure || (pure.Kept.Count > 0 && !store.IsFixed))
         {
             return false;
         }
@@ -705,6 +730,11 @@ internal sealed partial class CSharpEmitter
             FlushGroup();
         }
 
+        if (_realBatch is { } batch)
+        {
+            batch.Statements++;
+        }
+
         var group = _group ??= new ArithmeticGroup(SourceLocationCode(source));
         group.Names.UnionWith(_namesUsed?.OfType<VariableSymbol>() ?? []);
         group.Kept.AddRange(value.Kept);
@@ -719,7 +749,7 @@ internal sealed partial class CSharpEmitter
 
     private static void AddTest(ArithmeticGroup group, string name, PureValue value, VelaType type)
     {
-        if (value.IsVerifiable)
+        if (value.IsVerifiable || value.MayBeMissing)
         {
             AddTest(group, name, value.Carries, type.IsSameAs(VelaType.Float));
         }
@@ -729,7 +759,7 @@ internal sealed partial class CSharpEmitter
     {
         // The new test finds the failure of the values that this one carries.
         _ = group.Tests.RemoveAll(test => carries.Contains(test.Code));
-        group.Tests.Add((name, isFloat));
+        group.Tests.Add((name, isFloat, carries));
     }
 
     /// <summary>Writes the test of the current group and the assignments that waited for it.</summary>
@@ -741,7 +771,11 @@ internal sealed partial class CSharpEmitter
         }
 
         _group = null;
-        if (group.Tests.Count > 0)
+        if (_realBatch is { } batch)
+        {
+            KeepTests(batch, group);
+        }
+        else if (group.Tests.Count > 0)
         {
             var values = group.Tests.Select(static test => test.Code).ToList();
             var isFloat = group.Tests.TrueForAll(static test => test.IsFloat);

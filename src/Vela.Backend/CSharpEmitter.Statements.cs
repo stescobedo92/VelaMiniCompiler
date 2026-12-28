@@ -810,7 +810,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine(line);
             }
         }
-        else if (WholeSumOver(loop, scope, elementType, _writer.Since(loopStart)) is { } sum)
+        else if ((WholeSumOver(loop, scope, elementType, _writer.Since(loopStart)) ?? RealSumOver(loop, collection, loopScope, returnType, _writer.Since(loopStart))) is { } sum)
         {
             _writer.Truncate(loopStart);
             _writer.AppendGenerated(sum);
