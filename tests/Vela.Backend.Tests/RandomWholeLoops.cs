@@ -229,7 +229,7 @@ internal sealed class RandomWholeLoops(int seed)
         {
             return _random.Next(5) switch
             {
-                0 => $"{Pick(["1", "2", "7", "10", "255", "1000003"])}{suffix}",
+                0 => $"{Pick(["1", "2", "7", "10", "255", "1000003", "-2147483648"])}{suffix}",
                 1 => type == "Long" ? "w" : "m",
                 _ => read
             };

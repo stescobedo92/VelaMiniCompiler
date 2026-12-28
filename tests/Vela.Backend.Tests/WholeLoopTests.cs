@@ -292,6 +292,29 @@ public sealed class WholeLoopTests
         Assert.Contains($"LeastCount => {count};", code, StringComparison.Ordinal);
     }
 
+    /// <summary>The least Int is an Int also when it is written with an L, so these operations can leave an Int.</summary>
+    [Theory]
+    [InlineData("total += (value - -2147483648L) & 255;", "Int subtraction")]
+    [InlineData("total += ((0 - value) + (0 - -2147483648L)) & 255;", "Int subtraction")]
+    [InlineData("total += (value & 1) - ((-(-2147483648L)) & 3);", "Int negation")]
+    [InlineData("total += (value & 1) + ((value - 2147483600) & 3);", "Int subtraction")]
+    public void AnOperationThatLeavesAnIntFails(string statement, string operation)
+    {
+        var source = $$"""
+            fn work(values: Array<Int>) -> Int { var total = 0; for value in values { {{statement}} } return total; }
+            fn main() -> Void {
+                for count in [1, 16, 60, 64, 200] {
+                    for first in [0, -500] {
+                        let values = Array<Int>(count);
+                        for i in 0..count { values[i] = first + i; }
+                        try { print(work(values)); } catch VelaRuntimeException error { print(error.message); }
+                    }
+                }
+            }
+            """;
+        Assert.Contains(operation, GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("values[i] * values[i]")]
     [InlineData("(values[i] - 2147483647L) * (values[i] * 2L - 1L)")]

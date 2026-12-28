@@ -68,6 +68,9 @@ internal sealed partial class CSharpEmitter
                     return emitter.EmitExpression(literal, scope).Type is var type && HasRange(type) ? (Repeated(number), type, ValueRange.Of(number)) : null;
                 case NameExpressionSyntax name:
                     return WriteVariable(name);
+                case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus, Operand: LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: -(long)int.MinValue } } }:
+                    // The language gives this number the type Int, also when it is written with an L.
+                    return (Repeated(int.MinValue), VelaType.Int, ValueRange.Of(int.MinValue));
                 case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation:
                     return Write(negation.Operand) is var (operand, operandType, values) && values.Min > long.MinValue
                         ? Fitting($"(-{operand})", operandType, new ValueRange(-values.Max, -values.Min))
