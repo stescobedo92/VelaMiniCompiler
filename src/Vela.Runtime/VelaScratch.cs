@@ -189,7 +189,11 @@ public sealed class VelaPackedFlags
 /// <summary>Writes many flags of an array at once.</summary>
 public static class VelaFlags
 {
-    /// <summary>Does the same as <see cref="VelaPackedFlags.TryFill"/> in an array with a byte for each flag.</summary>
+    /// <summary>
+    /// Writes the same flag in positions that follow each other, going up or down, in an array with a byte for each flag.
+    /// Returns false, and writes nothing, when a position could be outside or there are others between two of them, where a
+    /// call would save nothing. The loop of the program then does the work.
+    /// </summary>
     /// <param name="flags">The array to write in.</param>
     /// <param name="first">The first position.</param>
     /// <param name="second">The position after the first one.</param>
@@ -198,23 +202,12 @@ public static class VelaFlags
     public static bool TryFill(this VelaArray<bool> flags, long first, long second, long last, bool value)
     {
         var items = flags.Storage;
-        if (!TryPlaces(first, second, last, items.Length, out var start, out var end, out var step))
+        if (!TryPlaces(first, second, last, items.Length, out var start, out var end, out var step) || step != 1)
         {
             return false;
         }
 
-        if (step == 1)
-        {
-            items.AsSpan(start, end - start + 1).Fill(value);
-            return true;
-        }
-
-        // The counter has 64 bits because it can pass the largest Int after the last write.
-        for (long position = start; position <= end; position += step)
-        {
-            items[position] = value;
-        }
-
+        items.AsSpan(start, end - start + 1).Fill(value);
         return true;
     }
 

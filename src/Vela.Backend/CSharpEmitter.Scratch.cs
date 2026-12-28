@@ -81,7 +81,7 @@ internal sealed partial class CSharpEmitter
 
             symbol.IsFlags = true;
             _hasFlags = true;
-            if (FlagPlaces.AreBetterInBytes(local.Name.Text, following))
+            if (FlagPlaces.AreBetterInBytes(local.Name.Text, following, call => CalledFunction(call) is { } function && CanExpand(call, function) ? (function, OnlyResult(function)!) : null))
             {
                 Decision(local.Syntax, true, "Kept a Bool array in bytes, because a loop uses flags that are near each other");
                 return false;

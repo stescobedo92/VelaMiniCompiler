@@ -12,6 +12,8 @@ public sealed class FlagStorageTests
     // The places of the loops are in the array because the borders are left out.
     private const string Program = """
         fn random(seed: Int) -> Int { return Int(Long(seed) * 48271L % 2147483647L); }
+        fn at(y: Int, x: Int, width: Int) -> Int { return y * width + x; }
+        fn inside(value: Int, size: Int) -> Int { return value % size; }
         fn check(width: Int, size: Int) -> Void {
             let flags = Array<Bool>(size);
             let cells = Array<Int>(size + 1);
@@ -46,12 +48,15 @@ public sealed class FlagStorageTests
     [InlineData("for i in 0..size { let at = cells[i]; for side in 0..4 { let next = at + steps[side]; if !flags[next] { count += 1; } } }")]
     [InlineData("for i in 0..size { let y = cells[i] / width; let x = cells[i] % width; for side in 0..4 { if !flags[(y + rows[side]) * width + x] { count += 1; } } }")]
     [InlineData("for y in 1..width - 1 { for x in 1..width - 1 { for dy in -1..2 { for dx in -1..2 { if flags[(y + dy) * width + x + dx] { count += 1; } } } } }")]
-    [InlineData("for y in 0..width { for x in 0..width { if flags[y * width + x] { count += x; } } }")]
     [InlineData("for i in 0..size { let y = cells[i] / 50; for side in 0..4 { if !flags[(y + rows[side]) * 50 + 9] { count += 1; } } }")]
-    [InlineData("for y in 0..width { for x in 0..width { flags[y * width + x] = x * x + y * y < size; } }")]
+    [InlineData("for y in 1..width - 1 { for x in 1..width - 1 { for next in x - 1..=x + 1 { if flags[y * width + next] { count += 1; } } } }")]
+    [InlineData("for i in 0..size { let y = cells[i] / width; let x = cells[i] % width; for side in 0..4 { var ny = y; var nx = x; if side == 0 { ny -= 1; } else if side == 1 { ny += 1; } else { nx += side - 2; } if !flags[ny * width + nx % width] { count += 1; } } }")]
+    // A short function gives the place.
+    [InlineData("for y in 1..width - 1 { for x in 1..width - 1 { if flags[at(y - 1, x, width)] != flags[at(y, x + 1, width)] { count += x; } } }")]
     // The reach of the nodes of a graph, with a table of rows.
     [InlineData("for a in 0..width { for i in 0..width { if flags[i * width + a] { for j in 0..width { if flags[a * width + j] { flags[i * width + j] = true; } } } } }")]
-    // A line of the border is not enough to need bits.
+    // The columns of a grid are always at the same distance, so a loop that marks them does not need bits.
+    [InlineData("for x in 0..width { for y in 0..width { flags[y * width + x] = true; } } for i in 1..size { if flags[i] && flags[i - 1] { count += 1; } }")]
     [InlineData("for y in 0..width { flags[y * width] = true; } for i in 1..size { if flags[i] && flags[i - 1] { count += 1; } }")]
     [InlineData("for t in 0..3 { for i in 0..size { flags[i] = false; } flags[t] = true; for i in 1..size { if flags[i - 1] && !flags[i] { flags[i] = true; count += 1; } } }")]
     public void NearFlagsHaveAByte(string loop)
@@ -63,19 +68,27 @@ public sealed class FlagStorageTests
     }
 
     [Theory]
+    // Only one place in each iteration.
     [InlineData("for i in 0..size { if flags[i] { count += i; } }")]
+    [InlineData("for y in 0..width { for x in 0..width { if flags[y * width + x] { count += x; } } }")]
+    [InlineData("for y in 0..width { for x in 0..width { flags[y * width + x] = x * x + y * y < size; } }")]
+    [InlineData("for k in 0..width { for v in 0..width { if flags[k * width + v] { for w in 0..width { flags[(k ^ 1) * width + w] = true; } } } }")]
     // Marks at regular distances, also when another loop uses near flags.
     [InlineData("for i in 2..width { for j in i * i..size step i { flags[j] = true; } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
     [InlineData("for i in 2..width { var j = i * i; while j < size { flags[j] = true; j += i; } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
     [InlineData("for i in 2..width { for k in i..size / i { flags[i * k] = true; } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
-    // Rows that a loop only fills.
-    [InlineData("for y in 1..width { for x in 0..width { flags[y * width + x] = true; } }")]
+    [InlineData("for i in 2..width { for j in i * i..size step i { if !flags[j] { flags[j] = true; count += 1; } } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
+    [InlineData("for i in 2..width { for k in i..=(size - 1) / i { let multiple = i * k; flags[multiple] = true; } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
+    [InlineData("for i in 2..width { var j = i * i; while j < size { count += 1; flags[j] = true; j = j + 2 * i; } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
+    [InlineData("for i in 2..size { for k in 0..30 { let multiple = i * (cells[k] % 7 + 2); if multiple < size { flags[multiple] = true; } } } for i in 2..size { if !flags[i] && !flags[i - 2] { count += i; } }")]
     // Places that have nothing to do with the one before.
     [InlineData("for i in 0..size { if !flags[cells[i]] { flags[cells[i]] = true; count += 1; } }")]
     [InlineData("for i in 0..size { if !flags[cells[i]] && !flags[cells[size - 1 - i]] { count += 1; } }")]
     [InlineData("for i in 0..size { seed = random(seed); let at = width + seed % (size - 2 * width); if !flags[at - width] && !flags[at + 1] { flags[at] = true; } }")]
     [InlineData("for i in 0..size { seed = random(seed); let at = width + seed % (size - 2 * width); for step in steps { if flags[at + step] { count += 1; } } }")]
     [InlineData("for i in 0..size { seed = random(seed); let start = seed % size; for k in 0..size { let at = (start + k) % size; if !flags[at] { flags[at] = true; break; } } }")]
+    [InlineData("for i in 0..size { seed = random(seed); let at = width + seed % (size - 2 * width); if !flags[at / 2] && !flags[at / 2 + 1] { flags[at] = true; } }")]
+    [InlineData("for i in 0..size { if flags[inside(cells[i], size)] && flags[inside(cells[i] + 7, size)] { count += 1; } }")]
     // Neither do the nodes of a second group, nor the ones of a graph with several states.
     [InlineData("let half = size / 2; for i in 0..size { for k in i..i + 1 { if !flags[half + cells[k] / 2] { count += 1; } } }")]
     [InlineData("for i in 0..size { let state = i % 4; for k in i..i + 1 { if !flags[cells[k] / 4 * 4 + state] { count += 1; } } }")]
@@ -135,13 +148,13 @@ public sealed class FlagStorageTests
         {
             OptimizationReport = (place, isApplied, message) => messages.Add($"{place} {isApplied} {message}")
         });
-        Assert.Contains("flags.vela:3:5 True Kept a Bool array in bytes, because a loop uses flags that are near each other", messages);
+        Assert.Contains("flags.vela:5:5 True Kept a Bool array in bytes, because a loop uses flags that are near each other", messages);
     }
 
     [Fact]
     public void AnIndexThatIsTooLongToFollowStaysInBits()
     {
-        // Each variable uses the one before twice, so following all of them would never end.
+        // Each variable uses the one before three times, so following all of them would never end.
         var lets = string.Concat(Enumerable.Range(1, 60).Select(static i => $"let v{i} = v{i - 1} + v{i - 1} - v{i - 1}; "));
         var sum = string.Concat(Enumerable.Repeat(" + 0", 400));
         foreach (var loop in new[]
@@ -152,5 +165,25 @@ public sealed class FlagStorageTests
         {
             Assert.Contains(Bits, GeneratedProgram.Generate(With(loop), true), StringComparison.Ordinal);
         }
+    }
+
+    [Theory]
+    [InlineData(20, Bytes)]
+    [InlineData(6000, Bits)]
+    public void TheCompilerStopsLookingAtAVeryLongFunction(int loops, string expected)
+    {
+        // Loops with many places, products and arrays. Without a limit, comparing them takes minutes.
+        var product = string.Join(" * ", Enumerable.Range(0, 8).Select(static i => $"(i + {i})"));
+        var far = string.Concat(Enumerable.Range(0, loops).Select(i => $"for i in 0..1 {{ if flags[cells[i + {i}] + 0 * {product}] {{ count += 1; }} }} "));
+        var generated = GeneratedProgram.Generate(With(far + "for i in 1..size { if flags[i] != flags[i - 1] { count += i; } }"), true);
+        Assert.Contains(expected, generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AllThePlacesOfALoopAreCompared()
+    {
+        var code = With("for i in 0..size { if flags[cells[i]] || flags[cells[size - 1 - i]] || flags[cells[i] / 2] || flags[cells[i] - 1] { count += 1; } }");
+        Assert.Contains(Bytes, GeneratedProgram.Generate(code, true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(code);
     }
 }

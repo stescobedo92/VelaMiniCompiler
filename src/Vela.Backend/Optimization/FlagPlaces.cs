@@ -1,4 +1,5 @@
-using System.Runtime.InteropServices;
+using System.Globalization;
+using System.Text;
 using Vela.Backend.Semantics;
 using Vela.Core.Lexing;
 using Vela.Core.Syntax;
@@ -6,8 +7,8 @@ using Vela.Core.Syntax;
 namespace Vela.Backend.Optimization;
 
 /// <summary>
-/// Decides whether an array of flags is faster with one byte for each flag than with one bit. It is when a loop uses flags
-/// that are near each other, because a bit takes more operations and the flags are already in the cache:
+/// Decides whether an array of flags is faster with one byte for each flag than with one bit. It is when a loop uses several
+/// flags that are near each other, because a bit takes more operations and the flags are already in the cache:
 /// <code>
 /// if !wall[at - width] &amp;&amp; !wall[at + 1] { … }                             // two places that move together
 /// for side in 0..4 { if !seen[(y + dy[side]) * width + x + dx[side]] { … } }   // places around another one
@@ -21,19 +22,28 @@ namespace Vela.Backend.Optimization;
 /// </remarks>
 internal sealed class FlagPlaces
 {
-    // Enough for the code that people write. They keep the time to compile a long generated function small.
+    // Each limit is far from the code that people write. An array that reaches the one of the work stays in bits.
+    private const int MaximumWork = 100_000;
     private const int MaximumSteps = 256;
     private const int MaximumTerms = 32;
+    private const int MaximumFactors = 8;
     private const int MaximumPlaces = 32;
 
+    // A loop with a few iterations looks at the neighbours of a place, and a longer one goes through a row.
+    private const int MaximumNeighbours = 16;
+
     private readonly string _array;
+    private readonly Func<CallExpressionSyntax, (FunctionDeclarationSyntax Function, ExpressionSyntax Result)?> _shortFunction;
     private readonly List<Loop> _loops = [];
-    private readonly Dictionary<string, (ExpressionSyntax Value, int Depth)> _lets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (ExpressionSyntax Value, int Depth, bool CanChange)> _values = new(StringComparer.Ordinal);
+    private Dictionary<string, List<Term>>? _parameters;
+    private int _work = MaximumWork;
     private int _steps;
     private bool _areNear;
     private bool _areMarked;
 
-    private FlagPlaces(string array) => _array = array;
+    private FlagPlaces(string array, Func<CallExpressionSyntax, (FunctionDeclarationSyntax Function, ExpressionSyntax Result)?> shortFunction) =>
+        (_array, _shortFunction) = (array, shortFunction);
 
     /// <summary>A loop around the statement that is being visited.</summary>
     private sealed class Loop
@@ -41,22 +51,26 @@ internal sealed class FlagPlaces
         /// <summary>Gets the names that can have another value in each iteration.</summary>
         public HashSet<string> Changed { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Gets the names that go through the numbers in order.</summary>
-        public HashSet<string> Counters { get; } = new(StringComparer.Ordinal);
+        /// <summary>Gets the variables that go through the numbers in order, with what each iteration adds, or null for one.</summary>
+        public Dictionary<string, ExpressionSyntax?> Counters { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Gets the places of the array that the loop uses outside its inner loops.</summary>
         public List<List<Term>> Places { get; } = [];
+
+        /// <summary>Gets or sets whether the loop writes in one of those places.</summary>
+        public bool IsWriting { get; set; }
+
+        /// <summary>Gets or sets whether the loop always has a few iterations.</summary>
+        public bool IsShort { get; set; }
     }
 
     /// <summary>A value in a product.</summary>
+    /// <param name="Name">A text that is the same for the same expression: the name of a variable, if it is one.</param>
     /// <param name="Depth">The number of loops around the innermost one that changes the value, with that one, or 0 if none does.</param>
     /// <param name="IsAnywhere">Whether the value seems to have nothing to do with the one of the iteration before.</param>
-    private readonly record struct Factor(ExpressionSyntax Value, int Depth, bool IsAnywhere)
-    {
-        public bool IsSame(Factor other) => Depth == other.Depth && (ReferenceEquals(Value, other.Value) || KeptElements.IsSame(Value, other.Value));
-    }
+    private readonly record struct Factor(string Name, int Depth, bool IsAnywhere);
 
-    /// <summary>A part of an index: a number multiplied by some values.</summary>
+    /// <summary>A part of an index: a number multiplied by some values, which are in order.</summary>
     private readonly record struct Term(long Count, Factor[] Factors)
     {
         public int Depth => Factors.Length == 0 ? 0 : Factors.Max(static factor => factor.Depth);
@@ -65,81 +79,61 @@ internal sealed class FlagPlaces
 
         public Term Negated => this with { Count = unchecked(-Count) };
 
-        public bool HasSameFactors(Term other) => Factors.Length == other.Factors.Length && HasAll(other.Factors);
-
-        public bool HasAll(Factor[] factors)
-        {
-            var left = Factors.ToList();
-            foreach (var factor in factors)
-            {
-                var found = left.FindIndex(factor.IsSame);
-                if (found < 0)
-                {
-                    return false;
-                }
-
-                left.RemoveAt(found);
-            }
-
-            return true;
-        }
+        public bool HasSameFactors(Term other) => Factors.AsSpan().SequenceEqual(other.Factors);
     }
 
     /// <summary>Returns whether bytes are better for an array of flags that the program only uses by index.</summary>
     /// <param name="array">The name of the array.</param>
     /// <param name="following">The statements after its declaration, which is not inside a loop.</param>
-    internal static bool AreBetterInBytes(string array, ReadOnlySpan<HirStatement> following)
+    /// <param name="shortFunction">Returns the function that a call names and its only expression, or null for a longer one.</param>
+    internal static bool AreBetterInBytes(string array, ReadOnlySpan<HirStatement> following,
+        Func<CallExpressionSyntax, (FunctionDeclarationSyntax Function, ExpressionSyntax Result)?> shortFunction)
     {
-        var places = new FlagPlaces(array);
+        var places = new FlagPlaces(array, shortFunction);
         foreach (var statement in following)
         {
             places.Visit(statement.Source);
         }
 
-        return places._areNear && !places._areMarked;
+        return places is { _areNear: true, _areMarked: false, _work: > 0 };
     }
 
     private void Visit(SyntaxNode node)
     {
         switch (node)
         {
+            case var _ when _work <= 0:
+                break;
             case ExpressionSyntax expression:
                 Use(expression);
                 break;
             case LetStatementSyntax let:
                 Use(let.Initializer);
-                _lets[let.Identifier.Text] = (let.Initializer, _loops.Count);
+                _values[let.Identifier.Text] = (let.Initializer, _loops.Count, false);
                 break;
-            case ForStatementSyntax or WhileStatementSyntax when !OperationTree.Walk(node).Any(child => child is NameExpressionSyntax name && name.Identifier.Text == _array):
+            case VarStatementSyntax variable:
+                Use(variable.Initializer);
+                _values[variable.Identifier.Text] = (variable.Initializer, _loops.Count, true);
+                break;
+            case ForStatementSyntax or WhileStatementSyntax when !Nodes(node).Any(child => child is NameExpressionSyntax name && name.Identifier.Text == _array):
                 // Most loops of a long function use other arrays.
                 break;
             case ForStatementSyntax loop:
                 Use(loop.Collection);
                 Enter(loop);
                 Visit(loop.Body);
-                if (loop is { Collection: RangeExpressionSyntax range, Body.Statements: [var only] })
-                {
-                    Mark(only, loop.Identifier.Text, range.Step);
-                }
-
                 Leave();
                 break;
             case WhileStatementSyntax loop:
                 Enter(loop);
                 Use(loop.Condition);
                 Visit(loop.Body);
-                if (loop.Body.Statements is [var first, ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax counter } advance }]
-                    && CSharpEmitter.AddedValue(advance) is var (_, step))
-                {
-                    Mark(first, counter.Identifier.Text, step);
-                }
-
                 Leave();
                 break;
             default:
                 foreach (var name in Declared(node))
                 {
-                    _lets.Remove(name);
+                    _values.Remove(name);
                 }
 
                 foreach (var child in OperationTree.Children(node))
@@ -154,10 +148,13 @@ internal sealed class FlagPlaces
         }
     }
 
+    /// <summary>Goes through an expression or a statement until there has been too much work.</summary>
+    private IEnumerable<SyntaxNode> Nodes(SyntaxNode root) => OperationTree.Walk(root).TakeWhile(_ => --_work > 0);
+
     private void Enter(StatementSyntax statement)
     {
         var loop = new Loop();
-        foreach (var node in OperationTree.Walk(statement))
+        foreach (var node in Nodes(statement))
         {
             loop.Changed.UnionWith(Declared(node));
             var changed = node switch
@@ -171,20 +168,23 @@ internal sealed class FlagPlaces
                 loop.Changed.Add(changed);
             }
 
-            if (node is AssignmentExpressionSyntax { IsCompound: true, BinaryOperatorKind: TokenKind.Plus or TokenKind.Minus, Target: NameExpressionSyntax })
+            if (node is AssignmentExpressionSyntax { Target: NameExpressionSyntax counter } advance && CSharpEmitter.AddedValue(advance) is var (_, step))
             {
-                loop.Counters.Add(changed!);
+                loop.Counters[counter.Identifier.Text] = step;
             }
+        }
+
+        if (statement is ForStatementSyntax { Collection: RangeExpressionSyntax range } counting)
+        {
+            _steps = MaximumSteps;
+            loop.Counters[counting.Identifier.Text] = range.Step;
+            loop.IsShort = Expand(range.Start, _loops.Count) is { } start && Expand(range.End, _loops.Count) is { } end
+                && Combined(end, TokenKind.Minus, start) is [] or [{ Factors.Length: 0, Count: <= MaximumNeighbours }];
         }
 
         foreach (var name in Declared(statement))
         {
-            _lets.Remove(name);
-        }
-
-        if (statement is ForStatementSyntax { Collection: RangeExpressionSyntax } counting)
-        {
-            loop.Counters.Add(counting.Identifier.Text);
+            _values.Remove(name);
         }
 
         _loops.Add(loop);
@@ -192,37 +192,33 @@ internal sealed class FlagPlaces
 
     private void Leave()
     {
-        var places = _loops[^1].Places;
-        _areNear = _areNear || MoveTogether(places) || places.Exists(IsAroundAnother);
+        var loop = _loops[^1];
+        _areMarked = _areMarked || (loop is { IsWriting: true, Places: [var place] } && IsSieve(loop, place));
+        _areNear = _areNear || MoveTogether(loop.Places) || loop.Places.Exists(IsAroundAnother);
         _loops.RemoveAt(_loops.Count - 1);
     }
 
     /// <summary>
-    /// Finds out whether a loop marks flags at a distance that is not a number in the program. The loop has to be inside
-    /// another one, because the time to draw one line of a grid is small.
+    /// Whether a loop moves a place by a distance that a loop outside it changes, as the multiples of each number do. The
+    /// distance between two rows of a grid never changes.
     /// </summary>
-    /// <param name="write">The only statement of the loop, apart from the one that changes the counter.</param>
-    private void Mark(StatementSyntax write, string counter, ExpressionSyntax? step)
+    private bool IsSieve(Loop loop, List<Term> place)
     {
-        if (_loops.Count < 2
-            || write is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { IsCompound: false, Target: IndexExpressionSyntax { Receiver: NameExpressionSyntax array }, Value: NameExpressionSyntax or LiteralExpressionSyntax } }
-            || array.Identifier.Text != _array)
+        var depth = _loops.Count;
+        return place.Exists(term => term.Depth == depth && (IsOutside(term) || Array.Exists(term.Factors, HasStepOutside)));
+
+        bool IsOutside(Term term) => Array.Exists(term.Factors, factor => factor.Depth > 0 && factor.Depth < depth);
+
+        bool HasStepOutside(Factor factor)
         {
-            return;
+            _steps = MaximumSteps;
+            return loop.Counters.TryGetValue(factor.Name, out var step) && step is not null
+                && Expand(step, depth) is { } added && added.Exists(IsOutside) && added.TrueForAll(term => term.Depth < depth);
         }
-
-        _steps = MaximumSteps;
-        _areMarked = _areMarked
-            || (step is not null && Expand(step, _loops.Count) is not [{ Factors.Length: 0 }])
-            || _loops[^1].Places is not [var place]
-            || place.Exists(term => term.Factors.Length > 1 && Array.Exists(term.Factors, factor => factor.Value is NameExpressionSyntax name && name.Identifier.Text == counter));
-
-        // Both representations write these flags with one call.
-        _loops[^1].Places.Clear();
     }
 
     /// <summary>Whether the distance between two places stays the same in the innermost loop that moves them.</summary>
-    private static bool MoveTogether(List<List<Term>> places)
+    private bool MoveTogether(List<List<Term>> places)
     {
         for (var i = 0; i < places.Count; i++)
         {
@@ -235,8 +231,7 @@ internal sealed class FlagPlaces
 
             for (var j = i + 1; j < places.Count; j++)
             {
-                var distance = Merged([.. place, .. places[j].Select(static term => term.Negated)]);
-                if (distance.Count > 0 && DepthOf(distance) < depth)
+                if (Combined(place, TokenKind.Minus, places[j]) is { Count: > 0 } distance && DepthOf(distance) < depth)
                 {
                     return true;
                 }
@@ -249,56 +244,54 @@ internal sealed class FlagPlaces
     }
 
     /// <summary>
-    /// Whether the innermost loop moves a place around another one, which only the loops outside it move, as x does in
-    /// <c>y * width + x</c>. What moves by whole rows, as dy in <c>(y + dy) * width</c>, needs a row to start from.
+    /// Whether the innermost loop looks at a few places around another one, which only the loops outside it move, as dx does in
+    /// <c>y * width + x + dx</c>. What moves by whole rows, as dy in <c>(y + dy) * width</c>, needs a row to start from.
     /// </summary>
     private bool IsAroundAnother(List<Term> place)
     {
         var depth = _loops.Count;
+        var loop = _loops[^1];
         var moving = place.FindAll(term => term.Depth == depth);
         var center = place.FindAll(term => term.Depth > 0 && term.Depth < depth && !term.IsAnywhere);
         return moving.Count > 0 && center.Count > 0 && moving.TrueForAll(term =>
         {
             var still = Array.FindAll(term.Factors, factor => factor.Depth < depth);
             return !term.IsAnywhere && still.Length == term.Factors.Length - 1
-                && ((still.Length == 0 && term.Count is 1 or -1) || center.Exists(row => (row.Count == term.Count || row.Count == term.Negated.Count) && row.HasAll(still)));
+                && (loop.IsShort || !Array.Exists(term.Factors, factor => loop.Counters.ContainsKey(factor.Name)))
+                && ((still.Length == 0 && term.Count is 1 or -1) || center.Exists(row => (row.Count == term.Count || row.Count == term.Negated.Count) && HasAll(row, still)));
         });
+
+        static bool HasAll(Term row, Factor[] factors) => Array.TrueForAll(factors, factor =>
+            row.Factors.Count(each => each == factor) >= factors.Count(each => each == factor));
     }
 
     /// <summary>Adds the places of the array that an expression uses to the ones of the innermost loop.</summary>
     private void Use(ExpressionSyntax expression)
     {
-        if (_loops is not [.., { Places: var places }])
+        if (_loops is not [.., var loop])
         {
             return;
         }
 
-        foreach (var node in OperationTree.Walk(expression))
+        foreach (var node in Nodes(expression))
         {
-            if (places.Count == MaximumPlaces)
-            {
-                return;
-            }
-
-            if (node is IndexExpressionSyntax { Receiver: NameExpressionSyntax receiver } index && receiver.Identifier.Text == _array)
+            loop.IsWriting |= node is AssignmentExpressionSyntax { Target: IndexExpressionSyntax { Receiver: NameExpressionSyntax written } } && written.Identifier.Text == _array;
+            if (loop.Places.Count < MaximumPlaces && node is IndexExpressionSyntax { Receiver: NameExpressionSyntax receiver } index && receiver.Identifier.Text == _array)
             {
                 _steps = MaximumSteps;
-                if (Expand(index.Index, _loops.Count) is { } place && !places.Exists(known => IsSame(known, place)))
+                if (Expand(index.Index, _loops.Count) is { } place && !loop.Places.Exists(known => Combined(known, TokenKind.Minus, place) is []))
                 {
-                    places.Add(place);
+                    loop.Places.Add(place);
                 }
             }
         }
-
-        static bool IsSame(List<Term> one, List<Term> other) => one.Count == other.Count
-            && one.TrueForAll(term => other.Exists(same => same.Count == term.Count && same.HasSameFactors(term)));
     }
 
     /// <summary>Writes an index as a sum of products of the values that it depends on, or returns null when it is too long.</summary>
     /// <param name="depth">The number of loops around the place where the program computes the expression.</param>
     private List<Term>? Expand(ExpressionSyntax expression, int depth)
     {
-        if (--_steps < 0)
+        if (--_steps < 0 || --_work < 0)
         {
             return null;
         }
@@ -309,10 +302,17 @@ internal sealed class FlagPlaces
                 return Expand(group.Expression, depth);
             case LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long number } }:
                 return number == 0 ? [] : [new Term(number, [])];
-            case NameExpressionSyntax name when _lets.TryGetValue(name.Identifier.Text, out var let):
-                return Expand(let.Value, Math.Min(depth, let.Depth));
+            case NameExpressionSyntax name when _parameters is not null:
+                return _parameters.TryGetValue(name.Identifier.Text, out var argument) ? argument : Whole(isAnywhere: false);
+            case NameExpressionSyntax name when _values.TryGetValue(name.Identifier.Text, out var known) && (!known.CanChange || _loops.Exists(loop => loop.Counters.ContainsKey(name.Identifier.Text))):
+                // A variable that += changes is its first value and what has been added to it.
+                return Expand(known.Value, Math.Min(depth, known.Depth)) is not { } value ? null
+                    : !known.CanChange ? value
+                    : Whole(isAnywhere: false) is { } added ? Combined(value, TokenKind.Plus, added) : null;
             case CallExpressionSyntax { Callee: NameExpressionSyntax { Identifier.Text: "Int" or "Long" }, Arguments: [var converted] }:
                 return Expand(converted.Expression, depth);
+            case CallExpressionSyntax call when _shortFunction(call) is var (function, result):
+                return ExpandCall(call, function, result, depth) ?? Whole(isAnywhere: true);
             case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negative:
                 return Expand(negative.Operand, depth)?.ConvertAll(static term => term.Negated);
             case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star } operation:
@@ -326,62 +326,120 @@ internal sealed class FlagPlaces
                 return Whole(expression is CallExpressionSyntax { Arguments.Count: > 0 });
         }
 
-        List<Term> Whole(bool isAnywhere) => [new Term(1, [new Factor(expression, ChangedIn(expression, depth), isAnywhere)])];
+        List<Term>? Whole(bool isAnywhere) => FactorOf(expression, depth, isAnywhere) is { } factor ? [new Term(1, [factor])] : null;
 
-        bool IsCounted(Term term) => Array.Exists(term.Factors, factor => factor.Depth > 0 && factor.Value is NameExpressionSyntax name
-            && _loops[factor.Depth - 1].Counters.Contains(name.Identifier.Text));
+        bool IsCounted(Term term) => Array.Exists(term.Factors, factor => factor.Depth > 0 && _loops[factor.Depth - 1].Counters.ContainsKey(factor.Name));
     }
 
-    private static List<Term>? Combined(List<Term> left, TokenKind operation, List<Term> right)
+    /// <summary>Writes the result of a short function with its arguments, or returns null when it needs more than sums and products.</summary>
+    private List<Term>? ExpandCall(CallExpressionSyntax call, FunctionDeclarationSyntax function, ExpressionSyntax result, int depth)
     {
-        if (operation == TokenKind.Star)
+        var arguments = new Dictionary<string, List<Term>>(StringComparer.Ordinal);
+        foreach (var (index, parameter) in function.Parameters.Index())
         {
-            return left.Count * right.Count > MaximumTerms ? null : Merged([.. from one in left
-                                                                             from other in right
-                                                                             select new Term(unchecked(one.Count * other.Count), [.. one.Factors, .. other.Factors])]);
+            if (Expand(call.Arguments[index].Expression, depth) is not { } argument)
+            {
+                return null;
+            }
+
+            arguments[parameter.Identifier.Text] = argument;
         }
 
-        return Merged([.. left, .. operation == TokenKind.Plus ? right : right.ConvertAll(static term => term.Negated)]);
+        var outer = _parameters;
+        _parameters = arguments;
+        var expanded = Expand(result, depth);
+        _parameters = outer;
+        return expanded;
     }
 
-    /// <summary>Adds the numbers of the terms with the same values.</summary>
-    private static List<Term> Merged(List<Term> terms)
+    private List<Term>? Combined(List<Term> left, TokenKind operation, List<Term> right)
     {
-        var merged = new List<Term>(terms.Count);
+        _work -= operation == TokenKind.Star ? left.Count * right.Count : left.Count + right.Count;
+        IEnumerable<Term> terms = operation switch
+        {
+            _ when _work < 0 => [],
+            TokenKind.Star => from one in left
+                              from other in right
+                              select new Term(unchecked(one.Count * other.Count), [.. one.Factors.Concat(other.Factors).OrderBy(static factor => factor.Name, StringComparer.Ordinal)]),
+            TokenKind.Minus => left.Concat(right.Select(static term => term.Negated)),
+            _ => left.Concat(right)
+        };
+
+        var sum = new List<Term>();
         foreach (var term in terms)
         {
-            var known = merged.FindIndex(term.HasSameFactors);
-            if (known < 0)
+            var known = sum.FindIndex(term.HasSameFactors);
+            if (known >= 0)
             {
-                merged.Add(term);
+                sum[known] = term with { Count = unchecked(sum[known].Count + term.Count) };
+            }
+            else if (sum.Count < MaximumTerms && term.Factors.Length <= MaximumFactors)
+            {
+                sum.Add(term);
             }
             else
             {
-                ref var sum = ref CollectionsMarshal.AsSpan(merged)[known];
-                sum = sum with { Count = unchecked(sum.Count + term.Count) };
+                return null;
             }
         }
 
-        merged.RemoveAll(static term => term.Count == 0);
-        return merged;
+        sum.RemoveAll(static term => term.Count == 0);
+        return _work < 0 ? null : sum;
     }
 
-    /// <summary>Returns the number of loops around the innermost one that changes an expression, with that one, or 0 if none does.</summary>
-    private int ChangedIn(ExpressionSyntax expression, int depth)
+    /// <summary>
+    /// Returns the value of an expression that is not a sum or a product. In a short function it can only be a constant,
+    /// because the text of an expression with a parameter would be the same for all its arguments: then this returns null.
+    /// </summary>
+    private Factor? FactorOf(ExpressionSyntax expression, int depth, bool isAnywhere)
     {
-        var nodes = OperationTree.Walk(expression).ToList();
-        if (nodes.Exists(static node => node is CallExpressionSyntax))
+        var text = new StringBuilder();
+        var names = new List<string>();
+        var hasCall = false;
+        foreach (var node in Nodes(expression))
         {
-            return depth;
+            switch (node)
+            {
+                case ParenthesizedExpressionSyntax:
+                    continue;
+                case NameExpressionSyntax name:
+                    names.Add(name.Identifier.Text);
+                    text.Append(name.Identifier.Text);
+                    break;
+                case LiteralExpressionSyntax literal:
+                    text.Append(literal.LiteralToken.Text);
+                    break;
+                case MemberAccessExpressionSyntax member:
+                    text.Append('.').Append(member.Member.Text);
+                    break;
+                case IndexExpressionSyntax:
+                    text.Append("[]");
+                    break;
+                case BinaryExpressionSyntax operation:
+                    text.Append(operation.OperatorToken.Text);
+                    break;
+                default:
+                    // Two calls can have different results, and the other expressions are too rare to compare them.
+                    hasCall |= node is CallExpressionSyntax;
+                    text.Append('@').Append(node.Span.Start.ToString(CultureInfo.InvariantCulture));
+                    break;
+            }
+
+            text.Append(' ');
         }
 
-        var names = nodes.OfType<NameExpressionSyntax>().Select(static name => name.Identifier.Text).ToList();
-        while (depth > 0 && !_loops[depth - 1].Changed.Overlaps(names))
+        _work -= text.Length / 8;
+        if (_work < 0 || (_parameters is { } parameters && names.Exists(parameters.ContainsKey)))
+        {
+            return null;
+        }
+
+        while (!hasCall && depth > 0 && !_loops[depth - 1].Changed.Overlaps(names))
         {
             depth--;
         }
 
-        return depth;
+        return new Factor(text.ToString(0, text.Length - 1), depth, isAnywhere);
     }
 
     private static IEnumerable<string> Declared(SyntaxNode node) => node switch

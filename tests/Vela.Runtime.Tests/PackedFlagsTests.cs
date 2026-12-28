@@ -33,14 +33,18 @@ public sealed class PackedFlagsTests
                         var last = start + ((Math.Max(end, start) - start) / step * step);
                         var hasTwo = last > start;
                         Assert.Equal(hasTwo, isRising ? flags.TryFill(start, start + step, last, value) : flags.TryFill(last, last - step, start, value));
-                        Assert.Equal(hasTwo, isRising ? bytes.TryFill(start, start + step, last, value) : bytes.TryFill(last, last - step, start, value));
+                        var before = expected.ToArray();
                         for (var index = start; hasTwo && index <= last; index += step)
                         {
                             expected[index] = value;
                         }
 
                         AssertSame(expected, flags);
-                        Assert.True(expected.AsSpan().SequenceEqual(bytes.Items));
+
+                        // With a byte for each flag, only positions that follow each other are written.
+                        var isTogether = hasTwo && step == 1;
+                        Assert.Equal(isTogether, isRising ? bytes.TryFill(start, start + step, last, value) : bytes.TryFill(last, last - step, start, value));
+                        Assert.True((isTogether ? expected : before).AsSpan().SequenceEqual(bytes.Items));
                     }
                 }
             }
