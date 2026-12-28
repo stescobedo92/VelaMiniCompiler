@@ -54,6 +54,15 @@ public sealed class RestoreOptionsTests
     }
 
     [Fact]
+    public void OnlyARestoreAcceptsOffline()
+    {
+        Assert.True(CommandOptions.Parse(["package", "restore", ".", "--offline"]).Offline);
+        Assert.False(CommandOptions.Parse(["package", "restore"]).Offline);
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["package", "update", "--offline"]));
+        Assert.Throws<ArgumentException>(() => CommandOptions.Parse(["build", ".", "--offline"]));
+    }
+
+    [Fact]
     public void OnlyTrustAcceptsAFingerprint()
     {
         Assert.Equal("ab", CommandOptions.Parse(["package", "trust", "--source", "https://registry.example/v3/index.json", "--fingerprint", "ab"]).Fingerprint);
