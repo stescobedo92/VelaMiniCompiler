@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Text;
 
@@ -82,9 +83,15 @@ public static class VelaDependencyArchive
             throw new VelaDependencyArchiveException($"Archive '{archivePath}' was not found.");
         }
 
+        using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Unpack(stream, destinationDirectory, maxUncompressedBytes, maxEntries);
+    }
+
+    /// <summary>Extracts an open archive, from its first byte, with the rules of <see cref="Unpack(string, string)"/>. It stays open.</summary>
+    internal static string Unpack(Stream stream, string destinationDirectory, long maxUncompressedBytes = MaximumUncompressedBytes, int maxEntries = MaximumEntryCount)
+    {
         var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
         EnsureNoLinks(destination, destination);
-        using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         VelaPackageArchiveInspector.EnsureBoundedDirectory(stream, maxEntries);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true, Encoding.UTF8);
         var destinationPrefix = Path.EndsInDirectorySeparator(destination) ? destination : destination + Path.DirectorySeparatorChar;
@@ -151,6 +158,104 @@ public static class VelaDependencyArchive
         }
 
         return destination;
+    }
+
+    /// <summary>Returns whether a directory holds exactly the files of an archive, with the same content.</summary>
+    /// <param name="archive">The archive, from its first byte. It stays open.</param>
+    /// <param name="directory">The directory that was extracted from it.</param>
+    /// <param name="ignored">Names of files at the top of the directory that count on neither side.</param>
+    /// <exception cref="VelaDependencyArchiveException">The archive breaks a rule of <see cref="Unpack(string, string)"/>.</exception>
+    /// <exception cref="InvalidDataException">The archive is damaged.</exception>
+    internal static bool HasSameFiles(Stream archive, string directory, params ReadOnlySpan<string> ignored)
+    {
+        VelaPackageArchiveInspector.EnsureBoundedDirectory(archive, MaximumEntryCount);
+        using var zip = new ZipArchive(archive, ZipArchiveMode.Read, leaveOpen: true, Encoding.UTF8);
+        var expected = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+        foreach (var (entry, relative, isDirectory) in ValidateEntries(zip, MaximumUncompressedBytes, MaximumEntryCount))
+        {
+            if (!isDirectory && !IsIgnored(relative, ignored))
+            {
+                expected.Add(relative, entry);
+            }
+        }
+
+        var root = new DirectoryInfo(directory);
+        if ((root.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            // What a link shows is somewhere else, where it can change at any moment.
+            return false;
+        }
+
+        // Skipping nothing shows hidden files too, and a link is an entry of its own before anything behind it.
+        var everything = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
+        foreach (var item in root.EnumerateFileSystemInfos("*", everything))
+        {
+            if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                return false;
+            }
+
+            if (item is not FileInfo file)
+            {
+                continue;
+            }
+
+            var relative = Path.GetRelativePath(directory, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
+            if (!IsIgnored(relative, ignored) && !(expected.Remove(relative, out var entry) && HasSameContent(entry, file)))
+            {
+                return false;
+            }
+        }
+
+        return expected.Count == 0;
+
+        static bool IsIgnored(string relative, ReadOnlySpan<string> ignored)
+        {
+            foreach (var name in ignored)
+            {
+                if (relative.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    private static bool HasSameContent(ZipArchiveEntry entry, FileInfo file)
+    {
+        if (file.Length != entry.Length)
+        {
+            return false;
+        }
+
+        const int Size = 32 * 1024;
+        var buffer = ArrayPool<byte>.Shared.Rent(2 * Size);
+        try
+        {
+            using var packed = entry.Open();
+            using var extracted = file.OpenRead();
+            while (true)
+            {
+                var left = buffer.AsSpan(0, Size);
+                var right = buffer.AsSpan(Size, Size);
+                var read = packed.ReadAtLeast(left, Size, throwOnEndOfStream: false);
+                if (read != extracted.ReadAtLeast(right, Size, throwOnEndOfStream: false) || !left[..read].SequenceEqual(right[..read]))
+                {
+                    return false;
+                }
+
+                if (read < Size)
+                {
+                    return true;
+                }
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <summary>Checks entry types, paths, counts and declared sizes without touching the file system.</summary>
