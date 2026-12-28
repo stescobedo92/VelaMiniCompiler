@@ -1,0 +1,321 @@
+using System.Globalization;
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+public sealed class FlatBranchTests
+{
+    [Fact]
+    public void RandomBranchesGiveTheSameResultsAndFailures()
+    {
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) };
+        _ = Parallel.For(1, 5, options, seed =>
+        {
+            var source = RandomBranches.Create(seed);
+            var expected = GeneratedProgram.Run(source, optimize: false);
+            var actual = GeneratedProgram.Run(source, optimize: true);
+            Assert.True(expected == actual, $"Seed {seed.ToString(CultureInfo.InvariantCulture)} gives another result.");
+            Assert.True(CountFlat(GeneratedProgram.Generate(source, optimize: true)) > 20, "The programs have few branches without a jump.");
+        });
+    }
+
+    [Theory]
+    [InlineData("if x > 3 { total += 1; }")]
+    [InlineData("if x > 3 { total -= x; }")]
+    [InlineData("if x > 3 { total = total + x; }")]
+    [InlineData("if a[i] > 3 { total += a[i]; }")]
+    [InlineData("if x > 3 { total += 1; big += Long(x); }")]
+    [InlineData("if x > 3 { total += 1; } else { other += 1; }")]
+    [InlineData("if x > 3 { total += 1; } else { total -= 1; }")]
+    [InlineData("if x > 3 { total = x; } else { total = 7; }")]
+    [InlineData("if x > 3 { total = x * 3; } else { total -= 1; }")]
+    [InlineData("if !(x > 3) { total += 1; }")]
+    [InlineData("if x >= 2 && x <= 5 { total += 1; }")]
+    [InlineData("if x == 2 || x == 5 { total += 1; }")]
+    [InlineData("if x < 0 || x >= a.length { total += 1; }")]
+    [InlineData("if big >= 0L && big < 7L || x > 3 { total += 1; }")]
+    [InlineData("if k > x && x < a.length { total += 1; }")]
+    [InlineData("if i > 2 && a[i - 1] > x { total += 1; }")]
+    [InlineData("if flags[i] { total += 1; }")]
+    [InlineData("if Double(x) > 2.5 { total += 1; }")]
+    [InlineData("if (x & 1) == 1 { total = (total >> 1) ^ 40961; } else { total = total >> 1; }")]
+    [InlineData("if big % 2L == 0L { big = big / 2L; } else { big = 3L * big + 1L; }")]
+    [InlineData("if a[other] < a[other + 1] { other += 1; }")]
+    [InlineData("if i < 3 { other += 2; other -= 2; } else if x > 3 { total += 1; }")]
+    public void AShortBranchThatDependsOnTheDataHasNoJump(string branch)
+    {
+        _ = GeneratedProgram.RunBothWays(Loop(branch));
+
+        // A loop that keeps its elements in variables is written twice.
+        Assert.InRange(CountFlat(GeneratedProgram.Generate(Loop(branch), optimize: true)), 1, 2);
+    }
+
+    [Theory]
+
+    // The processor guesses a condition that only depends on counters and on what the loop does not change.
+    [InlineData("if i > 3 { total += 1; }")]
+    [InlineData("if k > 3 && i < 5 { total += 1; }")]
+
+    // The next iteration would wait for the result to compute the same condition.
+    [InlineData("if total < x { total += 1; }")]
+    [InlineData("if a[other] < k { other += 1; }")]
+    [InlineData("let middle = (total + 10) / 2; if a[middle % 10] < k { total = middle + 1; } else { total = middle; }")]
+
+    // The values can fail, do something else or cost more than the jump.
+    [InlineData("if x > 3 { total += 100 / x; }")]
+    [InlineData("if x > 3 { total += a[x]; }")]
+    [InlineData("if x > 3 { total += next(a); }")]
+    [InlineData("if x > 3 { total += (x * x + 1) * (x + 2) - x; }")]
+    [InlineData("if x > 3 || a[x] > 2 { total += 1; }")]
+
+    // A second sum that uses the first one, and other statements.
+    [InlineData("if x > 3 { total += 1; other += total; }")]
+    [InlineData("if x > 3 { total += 1; a[i] = 2; }")]
+    [InlineData("if x > 3 { real += 1.5; }")]
+    public void AnyOtherBranchKeepsItsJump(string branch)
+    {
+        _ = GeneratedProgram.RunBothWays(Loop(branch));
+        Assert.Equal(0, CountFlat(GeneratedProgram.Generate(Loop(branch), optimize: true)));
+    }
+
+    [Theory]
+    [InlineData("total += 1;", "2147483647")]
+    [InlineData("total -= 2;", "-2147483647")]
+    [InlineData("total += x;", "2147483640")]
+    public void ASumOverflowsOnlyWhenItsBranchRuns(string sum, string start)
+    {
+        var source = $$"""
+            fn run(a: List<Int>, start: Int) -> Text {
+                var total = start;
+                var step = 0;
+                try {
+                    for x in a {
+                        step += 1;
+                        if x > 50 {
+                            {{sum}}
+                        }
+                    }
+                } catch VelaRuntimeException error {
+                    return $"{total} {step} {error.message}";
+                }
+                return $"{total} {step}";
+            }
+
+            fn main() -> Void {
+                print(run([1, 2, 50, -7], {{start}}));
+                print(run([1, 2, 51, 3], {{start}}));
+            }
+            """;
+        var lines = GeneratedProgram.RunBothWays(source).Split(Environment.NewLine);
+        Assert.Equal($"{start} 4", lines[0]);
+        Assert.StartsWith($"{start} 3 ", lines[1], StringComparison.Ordinal);
+        Assert.Contains("program.vela:8:", lines[1], StringComparison.Ordinal);
+        Assert.Contains("overflow", lines[1], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Fact]
+    public void AnOperationThatDoesNotRunDoesNotFail()
+    {
+        // Both values can overflow, and each one does it for a number that takes the other branch.
+        const string source = """
+            fn run(numbers: List<Long>) -> Text {
+                var result = "";
+                for number in numbers {
+                    var n = number;
+                    var steps = 0;
+                    try {
+                        while n != 1L && steps < 5 {
+                            if n % 2L == 0L { n = n / 2L; } else { n = 3L * n + 1L; }
+                            steps += 1;
+                        }
+                        result += $"{n} {steps};";
+                    } catch VelaRuntimeException error {
+                        result += $"{n} {steps} {error.message};";
+                    }
+                }
+                return result;
+            }
+
+            fn main() -> Void {
+                print(run([7L, 0L, -7L, -8L, 9223372036854775807L, 9223372036854775806L, -9223372036854775807L, 3074457345618258603L, 3074457345618258601L]));
+            }
+            """;
+        Assert.Contains("program.vela:8:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+        Assert.Equal(1, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Fact]
+    public void ElementsThatTheConditionDidNotReadKeepTheirFailure()
+    {
+        const string source = """
+            fn run(a: List<Int>, use: Bool, at: Int) -> Text {
+                var total = 0;
+                try {
+                    for x in a {
+                        if use && a[at + x] > 0 { total += 1; }
+                        if !(use && a[at + x] > 0) { total += 2; } else { total += a[at + x]; }
+                    }
+                } catch VelaRuntimeException error {
+                    return $"{total} {error.message}";
+                }
+                return $"{total}";
+            }
+
+            fn main() -> Void {
+                print(run([1, 0, 2], false, 5));
+                print(run([1, 0, 2], true, 0));
+                print(run([1, 0, 2], true, 1));
+            }
+            """;
+        var lines = GeneratedProgram.RunBothWays(source).Split(Environment.NewLine);
+        Assert.Equal("6", lines[0]);
+        Assert.Contains("program.vela:5:", lines[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnElementThatTheConditionRemovesIsNotReadAgain()
+    {
+        const string source = """
+            fn shrink(items: List<Int>) -> Int { return items.remove_at(items.count - 1); }
+
+            fn main() -> Void {
+                let items = [9, 8, 7, 6, 5];
+                var total = 0;
+                for i in 0..5 {
+                    if items.count > i && items[i] < shrink(items) { total += items[i]; }
+                }
+                print($"{total} {items.count}");
+            }
+            """;
+        Assert.Equal("0 2", GeneratedProgram.RunBothWays(source).Trim());
+    }
+
+    [Fact]
+    public void ADivisionThatNeedsTheConditionDoesNotRunWithoutIt()
+    {
+        // The small function takes the place of its call, so the division is in the branch.
+        const string source = """
+            fn ratio(x: Int, y: Int) -> Int { return x / y; }
+
+            fn main() -> Void {
+                let a = [3, 0, 5, 0];
+                var total = 0;
+                for x in a {
+                    if x > 0 { total += ratio(60, x); }
+                }
+                print(total);
+            }
+            """;
+        Assert.Equal("32", GeneratedProgram.RunBothWays(source).Trim());
+    }
+
+    [Fact]
+    public void AVariableOutsideTheLimitOfItsGuardKeepsItsRange()
+    {
+        // The guard limits the variable only inside its branch, so the sum after it still needs its check.
+        const string source = """
+            fn run(a: List<Int>, start: Int) -> Text {
+                var count = start;
+                var last = 0;
+                try {
+                    for x in a {
+                        if count < 10 && x > 3 { count += 1; }
+                        last = count + 2147483630;
+                    }
+                } catch VelaRuntimeException error {
+                    return error.message;
+                }
+                return $"{count} {last}";
+            }
+
+            fn main() -> Void {
+                print(run([1, 5, 9], 0));
+                print(run([1, 5, 9], 100));
+            }
+            """;
+        var lines = GeneratedProgram.RunBothWays(source).Split(Environment.NewLine);
+        Assert.Equal("2 2147483632", lines[0]);
+        Assert.Contains("program.vela:7:", lines[1], StringComparison.Ordinal);
+        Assert.InRange(CountFlat(GeneratedProgram.Generate(source, optimize: true)), 1, 2);
+    }
+
+    [Fact]
+    public void AConditionRunsOnceAndBeforeTheSum()
+    {
+        const string source = """
+            fn take(items: List<Int>) -> Bool {
+                items.append(items.count);
+                return items.count % 3 == 0;
+            }
+
+            fn main() -> Void {
+                let items = [4, 5];
+                var total = 0;
+                for _i in 0..10 {
+                    if take(items) { total += items.count; }
+                }
+                print($"{total} {items.count}");
+            }
+            """;
+        Assert.Equal("30 12", GeneratedProgram.RunBothWays(source).Trim());
+    }
+
+    [Fact]
+    public void GenericValuesCompareWithoutAThreeWayResult()
+    {
+        const string source = """
+            fn largest<T: Comparable>(items: List<T>) -> Int {
+                var best = 0;
+                var rises = 0;
+                for i in 1..items.count {
+                    if items[i] > items[best] { best = i; }
+                    if items[i] >= items[i - 1] { rises += 1; }
+                }
+                return best * 100 + rises;
+            }
+
+            fn main() -> Void {
+                print(largest<Int>([3, -2147483647, 9, 9, 2]));
+                print(largest<Long>([3L, 9223372036854775807L, -9223372036854775807L]));
+                print(largest<Double>([0.0, -0.0, 2.5, 2.5]));
+                print(largest<Text>(["b", "a", "c", ""]));
+            }
+            """;
+        Assert.Equal(["202", "101", "203", "201"], GeneratedProgram.RunBothWays(source).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("VelaCompare.Greater(", generated, StringComparison.Ordinal);
+        Assert.Contains("VelaBranchless.GreaterOrEqualOf(", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("VelaCompare.Compare(", generated, StringComparison.Ordinal);
+    }
+
+    /// <summary>Counts the branches that became arithmetic. Each one has one number, whose name is optional.</summary>
+    private static int CountFlat(string generated) =>
+        generated.Split('\n').Count(static line => line.Contains("long __velaMask", StringComparison.Ordinal)
+            || (!line.Contains("__velaMask", StringComparison.Ordinal) && (line.Contains("VelaBranchless.One(", StringComparison.Ordinal) || line.Contains("VelaBranchless.All(", StringComparison.Ordinal))));
+
+    private static string Loop(string branch) => $$"""
+        fn next(a: Array<Int>) -> Int { a[0] += 1; return a[0]; }
+
+        fn run(a: Array<Int>, flags: Array<Bool>, k: Int) -> Text {
+            var total = 0;
+            var other = 0;
+            var big = 27L;
+            var real = 0.5;
+            for i in 0..a.length {
+                let x = a[i];
+                {{branch}}
+            }
+            return $"{total} {other} {big} {real}";
+        }
+
+        fn main() -> Void {
+            for k in 0..6 {
+                let a = Array<Int>(20);
+                let flags = Array<Bool>(20);
+                for i in 0..20 { a[i] = (i * 7 + k * 5) % 11; flags[i] = a[i] % 3 == 0; }
+                print(run(a, flags, k));
+            }
+        }
+        """;
+}

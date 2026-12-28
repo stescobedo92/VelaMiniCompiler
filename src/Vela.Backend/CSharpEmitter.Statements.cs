@@ -669,7 +669,7 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitIf(HirBranch conditional, Scope scope, VelaType returnType, bool isTail)
     {
-        if (TryEmitChoice(conditional, scope))
+        if (TryEmitChoice(conditional, scope) || TryEmitFlatBranch(conditional, scope))
         {
             return false;
         }

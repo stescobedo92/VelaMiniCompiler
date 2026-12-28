@@ -1,0 +1,522 @@
+using System.Globalization;
+using Vela.Backend.Optimization;
+using Vela.Backend.Semantics;
+using Vela.Core.Lexing;
+using Vela.Core.Syntax;
+
+namespace Vela.Backend;
+
+/// <summary>
+/// Writes a short branch that depends on the data without a jump. <c>if x &gt; limit { count += 1; }</c> adds the result of the
+/// condition, and <c>if n % 2 == 0 { n = n / 2; } else { n = n - 1; }</c> computes both values and keeps one. The checks do
+/// not change: a sum that does not run adds zero, which never overflows, and an operation that can fail and does not run has
+/// zeros as operands.
+/// </summary>
+internal sealed partial class CSharpEmitter
+{
+    // The most variables that a branch without an 'else' changes. The processor computes all of them in every iteration.
+    private const int MaximumFlatSums = 2;
+
+    // The most operations of the values of a branch, together.
+    private const int MaximumFlatOperations = 4;
+
+    // The most comparisons that run together. A program with jumps stops at the first one that decides.
+    private const int MaximumFlatComparisons = 4;
+
+    /// <summary>A statement such as <c>x += value</c>, or <c>x = value</c> when it has no operator.</summary>
+    private sealed record FlatAssignment(AssignmentExpressionSyntax Syntax, NameExpressionSyntax Target, SyntaxToken? Operator, ExpressionSyntax Value);
+
+    /// <summary>A number that a branch uses.</summary>
+    /// <param name="Code">The code, which cannot fail when the branch does not run.</param>
+    /// <param name="IsZeroOutside">Whether the code gives zero when the branch does not run.</param>
+    private sealed record FlatValue(VelaType Type, string Code, ValueRange Range, bool IsZeroOutside = false);
+
+    /// <summary>The code of the numbers that a condition becomes.</summary>
+    /// <param name="One">1 or 0, as an Int.</param>
+    /// <param name="All">-1 or 0, as a Long.</param>
+    private readonly record struct FlatCondition(string One, string All);
+
+    /// <summary>What the condition of a branch says about the values that the branch computes.</summary>
+    /// <param name="Reads">The elements that the condition reads whenever it runs, so reading them again cannot fail.</param>
+    /// <param name="Even">The variable that is even when the branch runs, whose half is exact.</param>
+    private readonly record struct FlatFacts(List<IndexExpressionSyntax> Reads, string? Even);
+
+    private bool TryEmitFlatBranch(HirBranch conditional, Scope scope)
+    {
+        if (!_optimize || _semantic is not null || _hasClosures || _loopDepth == 0 || conditional.Chained || !_loops.TryPeek(out var flow)
+            || AssignmentsOf(conditional.Then, scope) is not { } whenTrue
+            || (conditional.Otherwise is { } otherwise ? AssignmentsOf(otherwise, scope) : []) is not { } whenFalse
+            || whenTrue.Count + whenFalse.Count > MaximumFlatSums
+            || OperationTree.Walk(conditional.Condition).Any(static node => node is AssignmentExpressionSyntax or AwaitExpressionSyntax or LambdaExpressionSyntax))
+        {
+            return false;
+        }
+
+        // Two variables that take values are not a choice, and one value alone would have to read the variable that it replaces.
+        var isChoice = whenTrue.Concat(whenFalse).Any(static assignment => assignment.Operator is null);
+        if ((isChoice && !(whenTrue is [var one] && whenFalse is [var other] && one.Target.Identifier.Text == other.Target.Identifier.Text))
+            || SplitCondition(conditional, flow, scope) is not var (guard, condition)
+            || !flow.GainsWithoutJump(condition, whenTrue.Concat(whenFalse).Select(static assignment => assignment.Target.Identifier.Text)))
+        {
+            return false;
+        }
+
+        var facts = new FlatFacts(ReadsOf(guard, condition), null);
+        var guarded = new Scope(scope);
+        if (guard is not null)
+        {
+            Assume(guard, true, guarded);
+        }
+
+        // The values come first, because a branch with one that can fail keeps its jump.
+        var mask = "__velaMask" + _valueIdentifier++.ToString(CultureInfo.InvariantCulture);
+        if (Examine(() => isChoice
+            ? ChoiceOf(condition, whenTrue[0], whenFalse[0], mask, facts, guarded)
+            : ValuesOf(condition, whenTrue, whenFalse, facts, guarded)) is not { } values)
+        {
+            return false;
+        }
+
+        Decision(conditional.Syntax, true, "Replaced a jump that depends on the data with arithmetic");
+        if (guard is not null)
+        {
+            var before = EmitExpression(guard, scope);
+            EnsureAssignable(VelaType.Bool, before.Type, guard.Span);
+            _writer.WriteLine($"if ({before.Code})");
+        }
+
+        // The braces are also for an 'else' before the statement.
+        _writer.WriteLine("{");
+        _writer.Indent();
+        var number = EmitFlatCondition(condition, guarded);
+        if (isChoice || values.Count > 1)
+        {
+            _writer.WriteLine($"long {mask} = {number.All};");
+        }
+
+        if (isChoice)
+        {
+            WriteChoice(whenTrue[0], values, mask, scope);
+        }
+        else
+        {
+            for (var index = 0; index < values.Count; index++)
+            {
+                var isTrue = index < whenTrue.Count;
+                var factor = values.Count == 1 ? number
+                    : isTrue ? new FlatCondition($"(int)(-{mask})", mask)
+                    : new FlatCondition($"(int)({mask} + 1)", $"~{mask}");
+                WriteFlatSum(isTrue ? whenTrue[index] : whenFalse[index - whenTrue.Count], values[index], factor, condition, isTrue, guarded, scope);
+            }
+        }
+
+        _writer.Unindent();
+        _writer.WriteLine("}");
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the condition that becomes a number, and the ones before it that keep their jump, because they decide whether
+    /// the last one can run or because the processor guesses them. Returns null when a condition cannot be a number.
+    /// </summary>
+    private (ExpressionSyntax? Guard, ExpressionSyntax Condition)? SplitCondition(HirBranch conditional, LoopFlow flow, Scope scope)
+    {
+        var condition = LoopFlow.Unwrap(conditional.Condition);
+        if (condition is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both)
+        {
+            return (null, condition);
+        }
+
+        var isSplit = both.OperatorToken.Kind == TokenKind.AmpersandAmpersand && conditional.Otherwise is null;
+        if (!(isSplit && flow.IsSteady(both.Left))
+            && OperationTree.Walk(condition).Count(static node => node is BinaryExpressionSyntax binary && LoopFlow.IsComparison(binary.OperatorToken.Kind)) <= MaximumFlatComparisons
+            && Examine(() => EmitExpression(condition, scope).Sign) is not null)
+        {
+            // Only conditions that can all run have a sign.
+            return (null, condition);
+        }
+
+        var last = LoopFlow.Unwrap(both.Right);
+        return isSplit && last is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } ? (both.Left, last) : null;
+    }
+
+    /// <summary>Looks at the code of some expressions without writing it. Returns null when they are wrong, which the normal statement reports.</summary>
+    private T? Examine<T>(Func<T?> look)
+        where T : class
+    {
+        var start = _writer.Length;
+        var diagnostics = _diagnostics.Items.Count;
+        var wasRecording = Intermediate.IsRecording;
+        Intermediate.IsRecording = false;
+        try
+        {
+            var result = look();
+            return _diagnostics.Items.Count == diagnostics ? result : null;
+        }
+        finally
+        {
+            Intermediate.IsRecording = wasRecording;
+            _writer.Truncate(start);
+            _diagnostics.Truncate(diagnostics);
+        }
+    }
+
+    /// <summary>Returns the statements of a block that only assigns to variables of whole numbers, or null for any other block.</summary>
+    private static List<FlatAssignment>? AssignmentsOf(BlockSyntax block, Scope scope)
+    {
+        if (block.Statements.Count is 0 or > MaximumFlatSums)
+        {
+            return null;
+        }
+
+        var assignments = new List<FlatAssignment>();
+        foreach (var statement in block.Statements)
+        {
+            if (statement is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax target } assignment }
+                || !scope.TryLookup(target.Identifier.Text, out var variable) || variable is not { Mutable: true, Kind: BindingKind.Local } || !HasRange(variable.Type))
+            {
+                return null;
+            }
+
+            if (assignment.IsCompound)
+            {
+                if (assignment.BinaryOperatorKind is not (TokenKind.Plus or TokenKind.Minus))
+                {
+                    return null;
+                }
+
+                assignments.Add(new FlatAssignment(
+                    assignment, target, new SyntaxToken(assignment.BinaryOperatorKind, assignment.EqualsToken.Span, assignment.EqualsToken.Text[..^1]), assignment.Value));
+            }
+            else
+            {
+                var sum = SumOf(assignment);
+                assignments.Add(new FlatAssignment(assignment, target, sum?.OperatorToken, sum?.Right ?? assignment.Value));
+            }
+        }
+
+        return assignments;
+    }
+
+    /// <summary>
+    /// Returns the elements that the conditions have read when the last one ends, so that reading them again cannot fail. A
+    /// call could remove elements from a list, so conditions that call have none.
+    /// </summary>
+    private static List<IndexExpressionSyntax> ReadsOf(ExpressionSyntax? guard, ExpressionSyntax condition)
+    {
+        var reads = new List<IndexExpressionSyntax>();
+        for (; guard is not null; guard = LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } both ? both.Left : null)
+        {
+            // All the conditions of a guard run before what it protects.
+            if (!Visit(LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } pair ? pair.Right : guard))
+            {
+                return [];
+            }
+        }
+
+        return Visit(condition) ? reads : [];
+
+        bool Visit(ExpressionSyntax expression)
+        {
+            switch (expression)
+            {
+                case LiteralExpressionSyntax or NameExpressionSyntax:
+                    return true;
+                case ParenthesizedExpressionSyntax group:
+                    return Visit(group.Expression);
+                case UnaryExpressionSyntax unary:
+                    return Visit(unary.Operand);
+                case MemberAccessExpressionSyntax member:
+                    return Visit(member.Receiver);
+                case IndexExpressionSyntax index:
+                    reads.Add(index);
+                    return Visit(index.Receiver) && Visit(index.Index);
+                case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both:
+                    // The second operand does not always run.
+                    var isKnown = Visit(both.Left);
+                    var count = reads.Count;
+                    isKnown &= Visit(both.Right);
+                    reads.RemoveRange(count, reads.Count - count);
+                    return isKnown;
+                case BinaryExpressionSyntax binary:
+                    return Visit(binary.Left) && Visit(binary.Right);
+                case CallExpressionSyntax call when IsConversion(call):
+                    return Visit(call.Arguments[0].Expression);
+                default:
+                    return false;
+            }
+        }
+    }
+
+    private static bool IsConversion(CallExpressionSyntax call) =>
+        call is { Callee: NameExpressionSyntax name, TypeArguments.Count: 0, Arguments: [{ IsNamed: false }] } && TryGetNumericType(name.Identifier.Text, out _);
+
+    /// <summary>Returns what each statement adds, or null when computing one of them could fail or do something else.</summary>
+    private List<FlatValue>? ValuesOf(ExpressionSyntax condition, List<FlatAssignment> whenTrue, List<FlatAssignment> whenFalse, FlatFacts facts, Scope scope)
+    {
+        var assignments = whenTrue.Concat(whenFalse).ToList();
+        if (assignments.Sum(static assignment => OperationsOf(assignment.Value)) > MaximumFlatOperations
+            || (assignments.Count > 1 && assignments.Exists(assignment => ReadsAny(assignment.Value, assignments))))
+        {
+            return null;
+        }
+
+        var values = new List<FlatValue>();
+        foreach (var assignment in assignments)
+        {
+            _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
+            var (branch, known) = FactsOf(condition, values.Count < whenTrue.Count, facts, scope);
+            if (FlatValueOf(assignment.Value, variable.Type, known, scope, branch) is not { } value || !value.Type.IsSameAs(variable.Type))
+            {
+                return null;
+            }
+
+            values.Add(value);
+        }
+
+        return values;
+    }
+
+    /// <summary>Whether a value uses a variable that one of the assignments changes.</summary>
+    private static bool ReadsAny(ExpressionSyntax value, List<FlatAssignment> assignments) => OperationTree.Walk(value).Any(node =>
+        node is NameExpressionSyntax name && assignments.Exists(assignment => assignment.Target.Identifier.Text == name.Identifier.Text));
+
+    /// <summary>Counts the operations of a value. A division by a variable costs more than the jump that it would replace.</summary>
+    private static int OperationsOf(ExpressionSyntax value) => OperationTree.Walk(value).Sum(static node => node switch
+    {
+        BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash or TokenKind.Percent } division when LoopFlow.Unwrap(division.Right) is not LiteralExpressionSyntax => MaximumFlatOperations + 1,
+        BinaryExpressionSyntax or UnaryExpressionSyntax or CallExpressionSyntax or IndexExpressionSyntax => 1,
+        _ => 0
+    });
+
+    /// <summary>Returns the two values of a choice, or null when they need too many operations or one that has to keep its jump.</summary>
+    private List<FlatValue>? ChoiceOf(ExpressionSyntax condition, FlatAssignment whenTrue, FlatAssignment whenFalse, string mask, FlatFacts facts, Scope scope)
+    {
+        var values = new List<FlatValue>();
+        var operations = 0;
+        foreach (var (assignment, isTrue) in new[] { (whenTrue, true), (whenFalse, false) })
+        {
+            // 'x += value' is a choice as 'x = x + value'.
+            _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
+            var expression = assignment.Operator is { } sign ? new BinaryExpressionSyntax(assignment.Target, sign, assignment.Value) : assignment.Value;
+            operations += OperationsOf(expression);
+            var (branch, known) = FactsOf(condition, isTrue, facts, scope);
+            if (operations > MaximumFlatOperations
+                || (FlatValueOf(expression, variable.Type, known, scope, branch) ?? Masked(expression, variable.Type, isTrue ? mask : "~" + mask, known, scope, branch)) is not { } value
+                || !value.Type.IsSameAs(variable.Type))
+            {
+                return null;
+            }
+
+            values.Add(value);
+        }
+
+        return values;
+    }
+
+    /// <summary>Returns what is known in the branch that runs when the condition is <paramref name="isTrue"/>.</summary>
+    private (Scope Branch, FlatFacts Facts) FactsOf(ExpressionSyntax condition, bool isTrue, FlatFacts facts, Scope scope)
+    {
+        var branch = new Scope(scope);
+        Assume(condition, isTrue, branch);
+        if (LoopFlow.ParityOf(condition) is not (NameExpressionSyntax number, var isOdd)
+            || !branch.TryLookup(number.Identifier.Text, out var variable) || !HasRange(variable.Type) || variable.Kind != BindingKind.Local)
+        {
+            return (branch, facts);
+        }
+
+        if (isOdd != isTrue)
+        {
+            return (branch, facts with { Even = number.Identifier.Text });
+        }
+
+        // The limits of an odd number are odd.
+        var range = RangeOf(variable, branch);
+        var odd = new ValueRange(range.Min | 1, (range.Max & 1) == 0 && range.Max > long.MinValue ? range.Max - 1 : range.Max);
+        if (odd.Min <= odd.Max)
+        {
+            branch.SetFact(variable, odd);
+        }
+
+        return (branch, facts);
+    }
+
+    /// <summary>Returns a value whose code can run when the branch does not, or null when it could fail or do something else.</summary>
+    /// <param name="expected">The type of the variable that receives it.</param>
+    /// <param name="always">What is known whether the branch runs or not.</param>
+    /// <param name="branch">What is known when the branch runs.</param>
+    private FlatValue? FlatValueOf(ExpressionSyntax expression, VelaType expected, FlatFacts facts, Scope always, Scope branch)
+    {
+        // A sum that fits when the branch runs does not need a check, and nobody uses its result when the branch does not run.
+        // Any other operation, such as a division, must be proved without the condition.
+        var isSum = OperationTree.Walk(expression).All(static node => node is LiteralExpressionSyntax or NameExpressionSyntax or ParenthesizedExpressionSyntax
+            or BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star });
+        var names = new Scope(isSum ? branch : always);
+        var result = EmitExpression(WithFacts(expression, facts, names), names, expected);
+        if (result.IntConstant is not null)
+        {
+            result = ConvertNumeric(expected, result, expression);
+        }
+
+        if (!HasRange(result.Type) || PureOf(result) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0, MayBeMissing: false } pure)
+        {
+            return null;
+        }
+
+        var range = RangeOf(result);
+        return new FlatValue(result.Type, pure.Code, RangeOf(expression, branch) is { } known ? range.Intersect(known) : range);
+    }
+
+    /// <summary>Replaces what the condition makes safe or exact with names: the elements that it has read and the half of an even number.</summary>
+    private ExpressionSyntax WithFacts(ExpressionSyntax expression, FlatFacts facts, Scope names)
+    {
+        switch (expression)
+        {
+            case ParenthesizedExpressionSyntax group:
+                return group with { Expression = WithFacts(group.Expression, facts, names) };
+            case UnaryExpressionSyntax unary:
+                return unary with { Operand = WithFacts(unary.Operand, facts, names) };
+            case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash, Left: NameExpressionSyntax number, Right: LiteralExpressionSyntax } half
+                when LoopFlow.IsLiteral(half.Right, 2) && number.Identifier.Text == facts.Even && names.TryLookup(facts.Even, out var variable) && HasRange(variable.Type):
+                var range = RangeOf(variable, names);
+                return Named(new FlatValue(variable.Type, $"({EmitExpression(number, names).Code} >> 1)", new ValueRange(range.Min >> 1, range.Max >> 1)), half, names);
+            case BinaryExpressionSyntax binary:
+                return binary with { Left = WithFacts(binary.Left, facts, names), Right = WithFacts(binary.Right, facts, names) };
+            case CallExpressionSyntax call when IsConversion(call):
+                return call with { Arguments = [call.Arguments[0] with { Expression = WithFacts(call.Arguments[0].Expression, facts, names) }] };
+            case IndexExpressionSyntax index when facts.Reads.Exists(read => KeptElements.IsSame(read, index)) && EmitExpression(index.Receiver, names).Type.Name is "Array" or "List":
+                var element = EmitExpression(index, names);
+                return HasRange(element.Type) ? Named(new FlatValue(element.Type, element.Code, RangeOf(element)), index, names) : index;
+            default:
+                return expression;
+        }
+    }
+
+    /// <summary>
+    /// Returns a value made of sums and products whose operands are zero when the branch does not run, so none of them fails,
+    /// or null for any other value.
+    /// </summary>
+    private FlatValue? Masked(ExpressionSyntax expression, VelaType expected, string mask, FlatFacts facts, Scope always, Scope branch)
+    {
+        var names = new Scope(branch);
+        if (Visit(expression) is not { } masked)
+        {
+            return null;
+        }
+
+        var result = EmitExpression(masked, names, expected);
+        return HasRange(result.Type) ? new FlatValue(result.Type, result.Code, RangeOf(result).Union(ValueRange.Of(0)), IsZeroOutside: true) : null;
+
+        ExpressionSyntax? Visit(ExpressionSyntax operand)
+        {
+            operand = LoopFlow.Unwrap(operand);
+            if (FlatValueOf(operand, expected, facts, always, branch) is { } value)
+            {
+                return Named(new FlatValue(value.Type, WithMask(value, mask), value.Range.Union(ValueRange.Of(0))), operand, names);
+            }
+
+            if (operand is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star } binary || Visit(binary.Left) is not { } left)
+            {
+                return null;
+            }
+
+            // Zero times any number is zero.
+            var right = binary.OperatorToken.Kind == TokenKind.Star && FlatValueOf(binary.Right, expected, facts, always, branch) is { } factor
+                ? Named(factor, binary.Right, names)
+                : Visit(binary.Right);
+            return right is null ? null : binary with { Left = left, Right = right };
+        }
+    }
+
+    private static string WithMask(FlatValue value, string mask) => value.Type.IsSameAs(VelaType.Int) ? $"({value.Code} & (int){mask})" : $"({value.Code} & {mask})";
+
+    /// <summary>Gives a name to a value, for the expressions that use it.</summary>
+    private NameExpressionSyntax Named(FlatValue value, ExpressionSyntax source, Scope scope)
+    {
+        var name = NextValueName();
+        _ = scope.TryAdd(name, new VariableSymbol(value.Type, false, name)
+        {
+            Name = name,
+            Kind = BindingKind.Synthetic,
+            Value = new ExpressionResult(value.Type, value.Code) { Range = value.Range, Pure = new PureValue(value.Code) }
+        });
+        return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, source.Span, name));
+    }
+
+    private FlatCondition EmitFlatCondition(ExpressionSyntax condition, Scope scope)
+    {
+        if (LoopFlow.ParityOf(condition) is var (number, isOdd))
+        {
+            var value = EmitExpression(number, scope);
+            if (HasRange(value.Type))
+            {
+                // The last bit is also right for the negative numbers.
+                var bit = $"({value.Code} & 1)";
+                return isOdd ? new FlatCondition($"(int){bit}", $"-(long){bit}") : new FlatCondition($"((int){bit} ^ 1)", $"((long){bit} - 1)");
+            }
+        }
+
+        var result = EmitExpression(condition, scope);
+        EnsureAssignable(VelaType.Bool, result.Type, condition.Span);
+        var code = result.Sign?.Invoke() ?? result.Code;
+        return new FlatCondition($"VelaBranchless.One({code})", $"VelaBranchless.All({code})");
+    }
+
+    /// <summary>Writes a sum that adds zero when the branch does not run.</summary>
+    private void WriteFlatSum(FlatAssignment assignment, FlatValue value, FlatCondition condition, ExpressionSyntax test, bool isTrue, Scope guarded, Scope scope)
+    {
+        _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
+        var before = RangeOf(variable, scope);
+        var branch = new Scope(guarded);
+        Assume(test, isTrue, branch);
+
+        // The condition goes first, because it can fail or change what the value reads.
+        var isOne = value.Range == ValueRange.Of(1);
+        var added = value with
+        {
+            Code = isOne ? condition.One : value.Type.IsSameAs(VelaType.Int) ? $"((int){condition.All} & {value.Code})" : $"({condition.All} & {value.Code})",
+            Range = value.Range.Union(ValueRange.Of(0))
+        };
+        WriteLineDirective(assignment.Syntax);
+        var sum = new BinaryExpressionSyntax(assignment.Target, assignment.Operator!, Named(added, assignment.Value, branch));
+        WriteFlatAssignment(assignment, sum, branch);
+        SetRangeAfter(variable, before, branch, scope);
+    }
+
+    /// <summary>Writes the assignment of one of two values.</summary>
+    private void WriteChoice(FlatAssignment assignment, List<FlatValue> values, string mask, Scope scope)
+    {
+        _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
+        var (first, second) = (values[0], values[1]);
+        var isInt = variable.Type.IsSameAs(VelaType.Int);
+        var code = first.IsZeroOutside || second.IsZeroOutside
+            ? $"({(first.IsZeroOutside ? first.Code : WithMask(first, mask))} | {(second.IsZeroOutside ? second.Code : WithMask(second, "~" + mask))})"
+            : $"({second.Code} ^ (({first.Code} ^ {second.Code}) & {(isInt ? "(int)" : string.Empty)}{mask}))";
+        var names = new Scope(scope);
+        WriteFlatAssignment(assignment, Named(new FlatValue(variable.Type, code, first.Range.Union(second.Range)), assignment.Value, names), names);
+        SetRangeAfter(variable, null, names, scope);
+    }
+
+    private void WriteFlatAssignment(FlatAssignment assignment, ExpressionSyntax value, Scope scope)
+    {
+        var equals = new SyntaxToken(TokenKind.Equals, assignment.Syntax.EqualsToken.Span, "=");
+        WriteAssignment(EmitAssignment(new AssignmentExpressionSyntax(assignment.Target, equals, value), scope), assignment.Syntax, scope);
+        FlushGroup();
+    }
+
+    /// <summary>Records what is known about a variable after a branch that may not have changed it.</summary>
+    private static void SetRangeAfter(VariableSymbol variable, ValueRange? before, Scope branch, Scope scope)
+    {
+        var after = RangeOf(variable, branch);
+        var range = before?.Union(after) ?? after;
+        if (range != FullRange(variable.Type))
+        {
+            scope.SetFact(variable, range);
+        }
+    }
+
+    /// <summary>Whether the difference of two whole numbers, and one less, fits in a Long.</summary>
+    private static bool HasExactDifference(ExpressionResult left, ExpressionResult right) =>
+        left.Type.IsSameAs(VelaType.UInt)
+        || (HasRange(left.Type) && ValueRange.Apply(TokenKind.Minus, RangeOf(left), RangeOf(right)) is { Min: > long.MinValue + 1, Max: < long.MaxValue });
+}

@@ -14,6 +14,9 @@ internal sealed partial class CSharpEmitter
     // More iterations than this prove nothing, not even with changes of one, and their product would not fit in 128 bits.
     private static readonly Int128 MaximumIterations = (Int128)1 << 62;
 
+    // The loops around the statement that is being written.
+    private readonly Stack<LoopFlow> _loops = new();
+
     // The sums of the loops around the statement that is being written.
     private Dictionary<VariableSymbol, LoopSum>? _loopSums;
 
@@ -61,6 +64,7 @@ internal sealed partial class CSharpEmitter
     private Dictionary<VariableSymbol, LoopSum>? EnterLoop(StatementSyntax loop, Scope before, Scope body, Int128? iterations)
     {
         var outer = _loopSums;
+        _loops.Push(new LoopFlow(loop));
         _loopSums = iterations is { } count ? SumsOf(loop, before, count) : null;
         ForgetAssigned(loop, body);
         return outer;
@@ -82,6 +86,7 @@ internal sealed partial class CSharpEmitter
         }
 
         _loopSums = outer;
+        _ = _loops.Pop();
     }
 
     private Dictionary<VariableSymbol, LoopSum>? SumsOf(StatementSyntax loop, Scope scope, Int128 iterations)

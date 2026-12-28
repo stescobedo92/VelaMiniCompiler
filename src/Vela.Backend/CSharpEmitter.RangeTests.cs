@@ -20,7 +20,7 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Two conditions that <c>&amp;&amp;</c> or <c>||</c> joins. The last one can be the start of a range that the next one ends.</summary>
-    private sealed record JoinedConditions(TokenKind Operation, ExpressionResult First, ExpressionResult Last);
+    private sealed record JoinedConditions(TokenKind Operation, ExpressionResult First, ExpressionResult Last, ExpressionSyntax LastSyntax);
 
     /// <summary>Emits <c>&amp;&amp;</c> or <c>||</c>.</summary>
     private ExpressionResult JoinConditions(BinaryExpressionSyntax binary, ExpressionResult left, ExpressionResult right)
@@ -34,18 +34,25 @@ internal sealed partial class CSharpEmitter
         // The conditions of a chain are on the left: ((ready && x >= 0) && x < width).
         if (_optimize && left.Joined is { } before && before.Operation == operation && RangeTest(operation, before.Last, right) is { } last)
         {
-            return Join(before.First, last, binary.OperatorToken);
+            return Join(before.First, last, binary, LoopFlow.CanAlwaysRun(before.LastSyntax) && LoopFlow.CanAlwaysRun(binary.Right));
         }
 
-        return Join(left, right, binary.OperatorToken);
+        return Join(left, right, binary, LoopFlow.CanAlwaysRun(binary.Right));
     }
 
     /// <summary>Joins two conditions, which C# evaluates in the same order as Vela: the second one only runs when the first one does not decide.</summary>
-    private static ExpressionResult Join(ExpressionResult left, ExpressionResult right, SyntaxToken operation) =>
-        new(VelaType.Bool, $"({left.Code} {operation.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant)
+    /// <param name="canAlwaysRun">Whether the second condition cannot fail when the program would skip it.</param>
+    private static ExpressionResult Join(ExpressionResult left, ExpressionResult right, BinaryExpressionSyntax binary, bool canAlwaysRun)
+    {
+        var operation = binary.OperatorToken.Kind;
+        return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant)
         {
-            Joined = new JoinedConditions(operation.Kind, left, right)
+            Joined = new JoinedConditions(operation, left, right, binary.Right),
+            Sign = left.Sign is { } first && right.Sign is { } second && canAlwaysRun
+                ? () => $"({first()} {(operation == TokenKind.AmpersandAmpersand ? "&" : "|")} {second()})"
+                : null
         };
+    }
 
     /// <summary>
     /// Returns the only comparison that two conditions need when they test that a number is inside a range, or outside it when
@@ -98,14 +105,19 @@ internal sealed partial class CSharpEmitter
         var shift = (from < 0 ? "+ " : "- ") + Int128.Abs(from).ToString(CultureInfo.InvariantCulture) + (isInt ? string.Empty : "L");
         var number = Distance(first.First.Code);
         var limit = isFixed ? (to.Min - from - (isInclusive ? 0 : 1)).ToString(CultureInfo.InvariantCulture) + suffix : Distance(end.Second.Code);
-        var symbol = (isInside, isInclusive || isFixed) switch
+        var (symbol, name) = (isInside, isInclusive || isFixed) switch
         {
-            (true, true) => "<=",
-            (true, false) => "<",
-            (false, true) => ">",
-            (false, false) => ">="
+            (true, true) => ("<=", "LessOrEqual"),
+            (true, false) => ("<", "Less"),
+            (false, true) => (">", "Greater"),
+            (false, false) => (">=", "GreaterOrEqual")
         };
-        return new ExpressionResult(VelaType.Bool, $"{number} {symbol} {limit}");
+        return new ExpressionResult(VelaType.Bool, $"{number} {symbol} {limit}")
+        {
+            Sign = isInt ? () => $"VelaBranchless.{name}({number}, {limit})"
+                : left.Sign is { } one && right.Sign is { } other && LoopFlow.CanAlwaysRun(second.Left) ? () => $"({one()} {(isInside ? "&" : "|")} {other()})"
+                : null
+        };
 
         // The subtraction can overflow, which gives the right distance without sign.
         string Distance(string code) => from == 0 ? $"({unsigned}){code}" : $"({unsigned})({code} {shift})";

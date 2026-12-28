@@ -1349,7 +1349,7 @@ internal sealed partial class CSharpEmitter
         if (unary.OperatorToken.Kind == TokenKind.Bang)
         {
             RequireBoolOperand(operand, unary.Operand, "!");
-            return new ExpressionResult(VelaType.Bool, $"!({operand.Code})", IsConstant: operand.IsConstant);
+            return new ExpressionResult(VelaType.Bool, $"!({operand.Code})", IsConstant: operand.IsConstant) { Sign = operand.Sign is { } sign ? () => "~" + sign() : null };
         }
 
         if (unary.OperatorToken.Kind == TokenKind.Tilde)
@@ -1451,7 +1451,11 @@ internal sealed partial class CSharpEmitter
             if (left.Type.IsNumeric && right.Type.IsNumeric)
             {
                 var comparisonType = instruction.Promote(GetNumericResultType(left.Type, right.Type, binary.Span));
-                return new ExpressionResult(VelaType.Bool, $"{CoerceNumeric(comparisonType, left, binary.Left)} {binary.OperatorToken.Text} {CoerceNumeric(comparisonType, right, binary.Right)}");
+                var (first, second) = (CoerceNumeric(comparisonType, left, binary.Left), CoerceNumeric(comparisonType, right, binary.Right));
+                return new ExpressionResult(VelaType.Bool, $"{first} {binary.OperatorToken.Text} {second}")
+                {
+                    Sign = comparisonType.IsSameAs(VelaType.Int) ? () => $"VelaBranchless.{ComparisonName(operation)}({first}, {second})" : null
+                };
             }
 
             if (left.Type.IsSameAs(right.Type) && !left.Type.IsSameAs(VelaType.Nil)
@@ -1490,7 +1494,8 @@ internal sealed partial class CSharpEmitter
                 ?? new ExpressionResult(VelaType.Bool, $"{leftNumber.Code} {binary.OperatorToken.Text} {rightNumber.Code}");
             return comparison with
             {
-                Comparison = HasRange(comparisonType) ? new WholeComparison(binary.Left, operation, binary.Right, leftNumber, rightNumber) : null
+                Comparison = HasRange(comparisonType) ? new WholeComparison(binary.Left, operation, binary.Right, leftNumber, rightNumber) : null,
+                Sign = IsReal(comparisonType) || HasExactDifference(leftNumber, rightNumber) ? () => $"VelaBranchless.{ComparisonName(operation)}({leftNumber.Code}, {rightNumber.Code})" : null
             };
         }
 
@@ -1810,6 +1815,7 @@ internal sealed partial class CSharpEmitter
             Pure = inner.Pure,
             Wide = inner.Wide,
             Whole = inner.Whole,
+            Sign = inner.Sign,
             Comparison = inner.Comparison,
             Joined = inner.Joined,
             IsNotNegative = inner.IsNotNegative
@@ -2606,7 +2612,9 @@ internal sealed partial class CSharpEmitter
         TokenKind.Less => "Less",
         TokenKind.LessOrEqual => "LessOrEqual",
         TokenKind.Greater => "Greater",
-        _ => "GreaterOrEqual"
+        TokenKind.GreaterOrEqual => "GreaterOrEqual",
+        TokenKind.EqualsEquals => "Equal",
+        _ => "Different"
     };
 
     /// <summary>
@@ -2641,7 +2649,10 @@ internal sealed partial class CSharpEmitter
 
                 if (constraint.Kind == ConstraintKind.Comparable)
                 {
-                    return new ExpressionResult(VelaType.Bool, $"VelaCompare.{ComparisonName(operation)}({leftCode}, {rightCode})");
+                    return new ExpressionResult(VelaType.Bool, $"VelaCompare.{ComparisonName(operation)}({leftCode}, {rightCode})")
+                    {
+                        Sign = () => $"VelaBranchless.{ComparisonName(operation)}Of({leftCode}, {rightCode})"
+                    };
                 }
 
                 Report("VEL3002", binary.OperatorToken.Span, $"Operator '{text}' requires a Comparable or Numeric constraint on '{genericType}'.", $"Declare the parameter as '<{genericType}: Comparable>'.");
@@ -3393,6 +3404,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets how the list of the value is kept, when it is not an object of its own.</summary>
         public ListPlace Place { get; init; }
+
+        /// <summary>Creates the code of a Long that is negative when the condition is true, and that needs no jump. Few conditions use it.</summary>
+        public Func<string>? Sign { get; init; }
 
         /// <summary>Gets the comparison of whole numbers that the condition is.</summary>
         public WholeComparison? Comparison { get; init; }
