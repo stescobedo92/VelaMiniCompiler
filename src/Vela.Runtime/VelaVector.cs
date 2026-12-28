@@ -295,18 +295,34 @@ public sealed partial class VelaVector<T> : ICollection<T>
         private readonly VelaVector<T> _vector;
         private int _index;
         private readonly int _version;
+
+        // An element that fits in a register is read once, here. A larger one stays in the array until the loop copies it,
+        // because .NET would copy it in memory twice.
         private T? _current;
+        private T[] _items;
 
         internal Enumerator(VelaVector<T> vector)
         {
             _vector = vector;
             _version = vector._version;
+            _items = vector._array;
         }
 
         /// <summary>Gets the current element.</summary>
-        public readonly T Current => _current!;
+        public readonly T Current
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => FitsInRegister ? _current! : _items[_index - 1];
+        }
 
-        readonly object? IEnumerator.Current => _current;
+        readonly object? IEnumerator.Current => Current;
+
+        // .NET knows the answer when it compiles the loop, so only one of the two forms is left.
+        private static bool FitsInRegister
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>() <= sizeof(long);
+        }
 
         /// <summary>Advances to the next element.</summary>
         /// <returns><see langword="true"/> while elements remain.</returns>
@@ -314,6 +330,7 @@ public sealed partial class VelaVector<T> : ICollection<T>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool MoveNext()
         {
+            // Every step reads the array again. Reserving room replaces it, and is not a change of the vector.
             var vector = _vector;
             var items = vector._array;
             var index = _index;
@@ -327,7 +344,15 @@ public sealed partial class VelaVector<T> : ICollection<T>
                 return false;
             }
 
-            _current = items[index];
+            if (FitsInRegister)
+            {
+                _current = items[index];
+            }
+            else
+            {
+                _items = items;
+            }
+
             _index = index + 1;
             return true;
         }

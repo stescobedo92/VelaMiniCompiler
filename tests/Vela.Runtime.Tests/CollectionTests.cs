@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using Vela.Runtime;
 
 namespace Vela.Runtime.Tests;
@@ -98,6 +100,51 @@ public sealed class CollectionTests
         });
     }
 
+    [Fact]
+    public void Vector_ALoopFollowsTheElementsToALargerArray()
+    {
+        Check(static value => value);
+        Check(static value => (Int128)value);
+        Check(static value => value.ToString(CultureInfo.InvariantCulture));
+
+        static void Check<T>(Func<int, T> create)
+        {
+            // Neither reserving room nor writing in the place of a struct is a change of the vector.
+            var vector = new VelaVector<T>([create(1), create(2), create(3)]);
+            var read = new List<T>();
+            foreach (var value in vector)
+            {
+                vector.Reserve(vector.Capacity + 1);
+                vector.At(0, "test") = create(9);
+                vector.At(vector.Count - 1, "test") = create(10 + read.Count);
+                read.Add(value);
+            }
+
+            Assert.Equal([create(1), create(2), create(11)], read);
+        }
+    }
+
+    [Fact]
+    public void Vector_ALoopDoesNotCopyALargeElementTwice()
+    {
+        var vector = new VelaVector<Int128>([4, 5]);
+        var enumerator = vector.GetEnumerator();
+        Assert.True(enumerator.MoveNext());
+
+        // The enumerator has no copy of the element, so it finds the new one.
+        vector.At(0, "test") = 6;
+        Assert.Equal(6, enumerator.Current);
+
+        Assert.True(enumerator.MoveNext());
+        Assert.False(enumerator.MoveNext());
+        Assert.False(enumerator.MoveNext());
+        Assert.Equal(5, enumerator.Current);
+    }
+
+    [Fact]
+    public void Vector_AnEnumeratorThatHasNotStartedReadsNoMemory() =>
+        Assert.Throws<IndexOutOfRangeException>(static () => new VelaVector<Int128>([4]).GetEnumerator().Current);
+
     [Theory]
     [InlineData(0, -1)]
     [InlineData(0, 0)]
@@ -122,7 +169,7 @@ public sealed class CollectionTests
     public void Vector_DoesNotKeepWhatItRemoved()
     {
         // Out of line, so that no local variable keeps the objects.
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         static WeakReference[] Fill(VelaVector<object> vector)
         {
             var added = Enumerable.Range(0, 5).Select(static _ => new object()).ToArray();
