@@ -136,6 +136,10 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
         _writer.WriteLine();
     }
+
+    // A native library prints by itself, so what the program printed before the call goes out first.
+    private const string FlushOutput = "VelaConsole.Flush();";
+
     private void EmitImportedBindings()
     {
         _writer.WriteLine("internal static partial class VelaImports");
@@ -163,6 +167,7 @@ internal sealed partial class CSharpEmitter
                 }
 
                 var methodName = ImportedMethodName(pair.Key, exportItem.Name);
+                var rawName = "Raw" + methodName;
                 var abiV2 = pair.Value.Manifest.AbiVersion >= 2;
                 var needsWireWrapper = RequiresWireWrapper(returnType) || parameterTypes.Any(RequiresWireWrapper)
                     || (abiV2 && VelaAbiEmitter.UsesStatusOutProtocol(returnType));
@@ -171,12 +176,14 @@ internal sealed partial class CSharpEmitter
                     var parameters = string.Join(", ", parameterTypes.Select((type, index) => $"{CSharpType(type)} value{index.ToString(CultureInfo.InvariantCulture)}"));
                     _writer.WriteLine($"[LibraryImport(\"{EscapeStringForAttribute(pair.Value.LibraryName)}\", EntryPoint = \"{EscapeStringForAttribute(exportItem.Symbol)}\")]");
                     _writer.WriteLine("[UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
-                    _writer.WriteLine($"internal static partial {CSharpType(returnType)} {methodName}({parameters});");
+                    _writer.WriteLine($"private static partial {CSharpType(returnType)} {rawName}({parameters});");
+                    _writer.WriteLine();
+                    var values = string.Join(", ", parameterTypes.Select((_, index) => $"value{index.ToString(CultureInfo.InvariantCulture)}"));
+                    _writer.WriteLine($"internal static {CSharpType(returnType)} {methodName}({parameters}) {{ {FlushOutput} {(returnType.IsSameAs(VelaType.Unit) ? "" : "return ")}{rawName}({values}); }}");
                     _writer.WriteLine();
                     continue;
                 }
 
-                var rawName = methodName + "_Raw";
                 var rawParameters = string.Join(", ", parameterTypes.Select((type, index) => $"{FfiCSharpType(type)} value{index.ToString(CultureInfo.InvariantCulture)}"));
                 if (abiV2 && (returnType.IsSameAs(VelaType.Text) || IsCompositeType(returnType)))
                 {
@@ -199,6 +206,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"internal static {managedReturn} {methodName}({(ReportsStatus(pair.Value, returnType) ? located : managedParameters)})");
                 _writer.WriteLine("{");
                 _writer.Indent();
+                _writer.WriteLine(FlushOutput);
                 // Wire values that own unmanaged memory are released after the call, on success and on failure.
                 var textParams = Enumerable.Range(0, parameterTypes.Length).Where(index => parameterTypes[index].IsSameAs(VelaType.Text) || IsCompositeType(parameterTypes[index])).ToArray();
                 if (textParams.Length > 0)
