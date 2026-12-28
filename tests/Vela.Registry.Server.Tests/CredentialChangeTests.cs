@@ -190,8 +190,10 @@ public sealed class CredentialChangeTests
         await ana.GetJsonAsync("api/v1/auth/me");
     }
 
-    [Fact]
-    public async Task ARefusedRequestDoesNotBringBackTheReplacedCookie()
+    [Theory]
+    [InlineData("acme.demo", HttpStatusCode.Unauthorized, "unauthenticated")]
+    [InlineData("Acme.Demo", HttpStatusCode.BadRequest, "invalid_package")]
+    public async Task ARefusedRequestDoesNotBringBackTheReplacedCookie(string package, HttpStatusCode status, string code)
     {
         await using var registry = await RegistryFixture.CreateAsync();
         using var ana = await registry.SignUpAsync("ana");
@@ -199,7 +201,7 @@ public sealed class CredentialChangeTests
 
         // The upload renews its session when it begins, and the password changes before it ends.
         var rest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var body = new MultipartFormDataContent { { new HeldContent(TestArchive.Create("acme.demo", "1.0.0"), rest.Task), "package", "package.vpkg" } };
+        using var body = new MultipartFormDataContent { { new HeldContent(TestArchive.Create(package, "1.0.0"), rest.Task), "package", "package.vpkg" } };
         var upload = ana.SendAsync(HttpMethod.Put, "api/v2/package", body);
         await PublicationTests.WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 1);
         await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = NewPassword }));
@@ -207,7 +209,7 @@ public sealed class CredentialChangeTests
 
         using var refused = await upload;
         Assert.False(refused.Headers.Contains("Set-Cookie"));
-        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", refused);
+        await RegistryFixture.AssertProblemAsync(status, code, refused);
         await ana.GetJsonAsync("api/v1/auth/me");
     }
 

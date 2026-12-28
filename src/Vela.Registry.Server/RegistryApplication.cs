@@ -171,12 +171,7 @@ public static class RegistryApplication
         {
             context.RequestServices.GetRequiredService<SecurityLog>().Refused(context, problem);
             context.Response.Headers.CacheControl = "no-store";
-            if (problem.Code == "unauthenticated")
-            {
-                // The request can have renewed its session before another one ended it. That cookie must not replace a newer one.
-                context.Response.Headers.SetCookie = default;
-            }
-
+            RemoveCookie(context);
             if (problem.RetryAfter is { } wait)
             {
                 context.Response.Headers.RetryAfter = Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
@@ -186,6 +181,7 @@ public static class RegistryApplication
         }
         catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
         {
+            RemoveCookie(context);
             // The exception text may quote the request, so it is not repeated.
             await (exception.StatusCode switch
             {
@@ -199,6 +195,12 @@ public static class RegistryApplication
             // The client is gone; there is nobody to answer.
         }
     }
+
+    /// <summary>
+    /// Keeps a refusal from replacing the cookie of the browser: the request can have renewed a session whose token another
+    /// one replaced since then.
+    /// </summary>
+    private static void RemoveCookie(HttpContext context) => context.Response.Headers.SetCookie = default;
 
     private readonly record struct ClientKey(bool Write, ulong Network);
 }
