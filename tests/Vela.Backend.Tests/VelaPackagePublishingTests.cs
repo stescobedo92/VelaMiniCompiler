@@ -92,6 +92,73 @@ public sealed class VelaPackagePublishingTests
         }
     }
 
+    [Theory]
+    [InlineData("LICENSE", false)]
+    [InlineData("README.md", false)]
+    [InlineData("vela.toml", false)]
+    [InlineData("src/notes.vela", false)]
+    [InlineData("src/more", true)]
+    [InlineData("src", true)]
+    [InlineData("artifacts", true)]
+    public void PackRefusesLinks(string link, bool isFolder)
+    {
+        var root = CreatePackage("vela.demo", "0.1.0", "source-library");
+        var outside = Directory.CreateTempSubdirectory("vela-outside-").FullName;
+        try
+        {
+            var path = Path.Combine(root, link);
+            var target = Path.Combine(outside, "target");
+            if (File.Exists(path))
+            {
+                File.Move(path, target);
+            }
+            else if (Directory.Exists(path))
+            {
+                Directory.Move(path, target);
+            }
+            else if (isFolder)
+            {
+                Directory.CreateDirectory(target);
+                File.WriteAllText(Path.Combine(target, "secret.vela"), "// private");
+            }
+            else
+            {
+                File.WriteAllText(target, "// private");
+            }
+
+            _ = isFolder ? Directory.CreateSymbolicLink(path, target) : File.CreateSymbolicLink(path, target);
+            var before = Directory.GetFileSystemEntries(outside, "*", SearchOption.AllDirectories);
+            var failure = Assert.Throws<VelaRegistryException>(() => VelaPackageArchive.Pack(root));
+
+            Assert.Contains($"'{path}' is a link", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(before, Directory.GetFileSystemEntries(outside, "*", SearchOption.AllDirectories));
+            Assert.False(Directory.Exists(Path.Combine(root, "artifacts")) && Directory.EnumerateFiles(Path.Combine(root, "artifacts"), "*.vpkg").Any());
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PackAcceptsAPackageThatIsOpenedThroughALink()
+    {
+        var root = CreatePackage("vela.demo", "0.1.0", "source-library");
+        var outside = Directory.CreateTempSubdirectory("vela-outside-").FullName;
+        try
+        {
+            var link = Directory.CreateSymbolicLink(Path.Combine(outside, "package"), root);
+
+            Assert.True(File.Exists(VelaPackageArchive.Pack(link.FullName)));
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Fact]
     public void ReadManifestRejectsNonPackageArchives()
     {
@@ -275,6 +342,29 @@ public sealed class VelaPackagePublishingTests
             var failure = await Assert.ThrowsAsync<VelaRegistryException>(
                 () => client.PushAsync(archivePath, "https://registry.example/api/v3/publish", "secret-key"));
             Assert.Contains(expectedFragment, failure.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>A conflict has several causes, so the advice for a repeated version cannot follow the reason of another one.</summary>
+    [Fact]
+    public async Task PushLeavesTheCauseOfAConflictToTheRegistry()
+    {
+        var root = CreatePackage("vela.demo", "0.1.0", "source-library");
+        try
+        {
+            var archivePath = VelaPackageArchive.Pack(root);
+            using var client = new VelaRegistryClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = new StringContent("{\"detail\":\"The name is too similar to 'vela.dem0'.\"}", Encoding.UTF8, "application/problem+json")
+            }));
+
+            var failure = await Assert.ThrowsAsync<VelaRegistryException>(
+                () => client.PushAsync(archivePath, "https://registry.example/api/v3/publish", "secret-key"));
+            Assert.Equal("The registry cannot add vela.demo v0.1.0. The registry says: The name is too similar to 'vela.dem0'.", failure.Message);
         }
         finally
         {
