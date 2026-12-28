@@ -423,6 +423,63 @@ public sealed partial class ShortBodyTests
         Assert.DoesNotContain("__velaExpanded", GeneratedProgram.Generate(program.Replace("NODE", node, StringComparison.Ordinal), optimize: true), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("tabs", "gui.on_tab_changed(tabs, fn(at: Int) -> Void { show(tabs, at); });")]
+    [InlineData("other", "gui.on_text_changed(tabs, fn(text: Text) -> Void { print(text); show(tabs, 1); });")]
+    [InlineData("none", "show(tabs, 1);")]
+    public void AModuleThatKeepsAFunctionRunsItInALaterCall(string kept, string register)
+    {
+        const string program = """
+            include vela.core.gui as gui;
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn show(tabs: GuiControl, at: Int) -> Void {
+                var total = 0;
+                for i in 0..at { total += next(i); }
+                if gui.tabs_select(tabs, 1 - at) { print(total); }
+            }
+            fn main() -> Void {
+                let form = gui.create_form("Steps", 300, 200);
+                let tabs = gui.add_tabs(form, 0, 0, 200, 100);
+                REGISTER
+            }
+            """;
+
+        string[] expected = kept == "none" ? ["next"] : [];
+        Assert.Equal(expected, Copies(GeneratedProgram.Generate(program.Replace("REGISTER", register, StringComparison.Ordinal), optimize: true)));
+    }
+
+    [Theory]
+    [InlineData("di.add_transient<Node>(services);")]
+    [InlineData("di.add_transient_factory<Node>(services, make);")]
+    public void AServiceThatResolvesItselfIsRecursiveWhereverItIsRegistered(string register)
+    {
+        const string program = """
+            include vela.core.di as di;
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            class Depth() { var left: Int = 4; }
+            class Node(services: ServiceProvider, depth: Depth) { value: Int = walk(services, depth); }
+            fn walk(services: ServiceProvider, depth: Depth) -> Int {
+                var total = 0;
+                for i in 0..depth.left { total += next(i); }
+                if depth.left == 0 { return total; }
+                depth.left -= 1;
+                return total + di.get_required<Node>(services).value;
+            }
+            fn make(services: ServiceProvider) -> Node { return Node(services, di.get_required<Depth>(services)); }
+            fn main() -> Void {
+                let services = di.create_collection();
+                di.add_singleton<Depth>(services);
+                REGISTER
+                let provider = di.build_provider(services);
+                print(walk(provider, di.get_required<Depth>(provider)));
+            }
+            """;
+        var source = program.Replace("REGISTER", register, StringComparison.Ordinal);
+
+        Assert.Empty(Copies(GeneratedProgram.Generate(source, optimize: true)));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Fact]
     public void AFunctionWithTwoVersionsThatARecursiveOneRunsExpandsNothing()
     {

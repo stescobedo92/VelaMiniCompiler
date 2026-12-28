@@ -140,14 +140,22 @@ internal sealed partial class CSharpEmitter
     /// <summary>Notes that the code being written can call a function that is a value.</summary>
     private void RecordValueCall(VelaType type)
     {
+        if (_caller is not null)
+        {
+            RecordValueCall(_caller, type, _loopDepth + _hiddenLoops > 0);
+        }
+    }
+
+    private void RecordValueCall(string caller, VelaType type, bool isInLoop)
+    {
         if (HasTypeParameter(type))
         {
-            RecordCall(AllValues(type));
+            RecordCall(caller, AllValues(type), isInLoop);
         }
         else
         {
-            RecordCall(ValuesOf(type));
-            RecordCall(GenericValues(type));
+            RecordCall(caller, ValuesOf(type), isInLoop);
+            RecordCall(caller, GenericValues(type), isInLoop);
         }
     }
 
