@@ -46,7 +46,7 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
             }
             if mode == "overflow" { return deeper(0); }
             if mode == "await" {
-                // One line more than a pipe has room for, on Linux and on Windows.
+                // More lines than a pipe has room for, on Linux and on Windows.
                 let line = texts.repeat("x", 1000);
                 for i in 0..70 { print($"{i} {line}"); }
                 await concurrent.sleep_async(1, concurrent.create());
@@ -125,21 +125,8 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
     [Fact]
     public async Task APipeThatSeveralShareHasWholeLines()
     {
-        // The shell gives the same pipe to two programs, each with three tasks that print to both outputs.
-        var program = $"dotnet exec \"{printer.Path}\" 2>&1";
-        var start = CreateStart("tasks", OperatingSystem.IsWindows() ? "cmd.exe" : "sh");
-        if (OperatingSystem.IsWindows())
-        {
-            start.Arguments = $"/d /s /c \"start /b {program} & {program}\"";
-        }
-        else
-        {
-            start.ArgumentList.Add("-c");
-            start.ArgumentList.Add($"{program} & {program}; wait");
-        }
-
-        start.RedirectStandardOutput = true;
-        using var process = Process.Start(start)!;
+        // Each program has three tasks that print to both outputs.
+        using var process = StartWithOnePipe("tasks", twice: true);
 
         // The pipe gets full, and then each program writes where the other one was.
         await Task.Delay(1000);
@@ -161,20 +148,7 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
     public async Task AnErrorAfterAnAwaitWaitsForTheLinesOfBefore()
     {
         // The reader pauses for longer than another thread would wait, and the task goes on in another thread.
-        var start = CreateStart("await", OperatingSystem.IsWindows() ? "cmd.exe" : "sh");
-        var command = $"dotnet exec \"{printer.Path}\" 2>&1";
-        if (OperatingSystem.IsWindows())
-        {
-            start.Arguments = $"/d /s /c \"{command}\"";
-        }
-        else
-        {
-            start.ArgumentList.Add("-c");
-            start.ArgumentList.Add(command);
-        }
-
-        start.RedirectStandardOutput = true;
-        using var process = Process.Start(start)!;
+        using var process = StartWithOnePipe("await");
         await Task.Delay(2000);
 
         Assert.Equal([.. AwaitedLines, "next"], await ReadAsync(process, AwaitedLines.Length + 2));
@@ -206,9 +180,8 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
         start.ArgumentList.Add("-qec");
         start.ArgumentList.Add($"dotnet exec \"{printer.Path}\" > \"{File}\"");
         start.ArgumentList.Add("/dev/null");
-        start.RedirectStandardOutput = true;
         start.RedirectStandardInput = true;
-        using var process = Process.Start(start)!;
+        using var process = StartAndRead(start);
         var terminal = await process.StandardOutput.ReadToEndAsync();
         await process.WaitForExitAsync();
 
@@ -421,7 +394,32 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
         start.ArgumentList.Add("exec");
         start.ArgumentList.Add(printer.Path);
         start.RedirectStandardInput = true;
+        return StartAndRead(start);
+    }
+
+    /// <summary>Runs the program with a pipe that receives both outputs, or two programs that share it.</summary>
+    private Process StartWithOnePipe(string mode, bool twice = false)
+    {
+        var command = $"dotnet exec \"{printer.Path}\" 2>&1";
+        var start = CreateStart(mode, OperatingSystem.IsWindows() ? "cmd.exe" : "sh");
+        if (OperatingSystem.IsWindows())
+        {
+            start.Arguments = twice ? $"/d /s /c \"start /b {command} & {command}\"" : $"/d /s /c \"{command}\"";
+        }
+        else
+        {
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(twice ? $"{command} & {command}; wait" : command);
+        }
+
+        return StartAndRead(start);
+    }
+
+    /// <summary>Starts a program whose output is a pipe with UTF-8, also where .NET would use the code page of the terminal.</summary>
+    private static Process StartAndRead(ProcessStartInfo start)
+    {
         start.RedirectStandardOutput = true;
+        start.StandardOutputEncoding = Encoding.UTF8;
         return Process.Start(start)!;
     }
 

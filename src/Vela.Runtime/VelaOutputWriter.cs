@@ -20,7 +20,7 @@ internal sealed class VelaOutputWriter : TextWriter
 
     private const int PeriodMilliseconds = 10;
 
-    private readonly Lock _gate = new();
+    private readonly Lock _gate;
     private readonly Stream _stream;
     private readonly Encoding _encoding;
     private readonly Encoder _encoder;
@@ -44,6 +44,7 @@ internal sealed class VelaOutputWriter : TextWriter
     /// <param name="encoding">The encoding of the text. Its byte order mark is not written.</param>
     internal VelaOutputWriter(Stream stream, Encoding encoding)
     {
+        _gate = new Lock();
         _stream = stream;
         _encoding = encoding;
 
@@ -55,9 +56,20 @@ internal sealed class VelaOutputWriter : TextWriter
     /// Creates the writer of standard error. Nothing waits in it, and what waits in <paramref name="earlier"/> goes out
     /// before each text, so a file that receives both has them in order.
     /// </summary>
-    internal VelaOutputWriter(Stream stream, Encoding encoding, VelaOutputWriter? earlier)
+    /// <param name="stream">Receives the bytes.</param>
+    /// <param name="encoding">The encoding of the text. Its byte order mark is not written.</param>
+    /// <param name="earlier">The writer of standard output, if it is this class.</param>
+    /// <param name="isTerminal">Whether the errors go to a terminal, and so to another place than <paramref name="earlier"/>.</param>
+    internal VelaOutputWriter(Stream stream, Encoding encoding, VelaOutputWriter? earlier, bool isTerminal = false)
         : this(stream, encoding)
     {
+        if (earlier is not null && !isTerminal)
+        {
+            // Both can go to the same pipe, which can mix two long writes. For a terminal, .NET takes the lock of
+            // Console.Out to write, and a thread that prints takes it before this one.
+            _gate = earlier._gate;
+        }
+
         _earlier = earlier;
         _immediate = true;
     }
@@ -163,6 +175,15 @@ internal sealed class VelaOutputWriter : TextWriter
     internal Exception? Finish()
     {
         _immediate = true;
+
+        // From here on, a thread that prints sees the change, or this one sees its text.
+        Interlocked.MemoryBarrierProcessWide();
+        if (Volatile.Read(ref _count) == 0 && Volatile.Read(ref _failure) is null)
+        {
+            // Another thread can still be writing an error that nobody reads.
+            return null;
+        }
+
         lock (_gate)
         {
             SettleLocked();
@@ -203,9 +224,9 @@ internal sealed class VelaOutputWriter : TextWriter
 
     private void Append(ReadOnlySpan<char> text, bool endsLine)
     {
-        _earlier?.Settle();
         lock (_gate)
         {
+            _earlier?.Settle();
             ThrowFailure();
             if (_characters.Length == 0)
             {
@@ -253,17 +274,29 @@ internal sealed class VelaOutputWriter : TextWriter
 
     private void WriteWaiting()
     {
+        if (_count == 0)
+        {
+            return;
+        }
+
         try
         {
-            _stream.Write(_bytes.AsSpan(0, _encoder.GetBytes(_characters.AsSpan(0, _count), _bytes, flush: false)));
+            WriteBytes();
         }
         finally
         {
-            // Nobody knows which part a failed write wrote, and writing it again could repeat lines.
-            _writers = 0;
-            Volatile.Write(ref _endedWrites, _endedWrites + 1);
-            Volatile.Write(ref _count, 0);
+            EndWrite();
         }
+    }
+
+    private void WriteBytes() => _stream.Write(_bytes.AsSpan(0, _encoder.GetBytes(_characters.AsSpan(0, _count), _bytes, flush: false)));
+
+    /// <summary>Nobody knows which part a failed write wrote, and writing it again could repeat lines.</summary>
+    private void EndWrite()
+    {
+        _writers = 0;
+        Volatile.Write(ref _endedWrites, _endedWrites + 1);
+        Volatile.Write(ref _count, 0);
     }
 
     private void SettleLocked()
@@ -275,11 +308,16 @@ internal sealed class VelaOutputWriter : TextWriter
 
         try
         {
-            WriteWaiting();
+            WriteBytes();
         }
         catch (Exception error)
         {
             Volatile.Write(ref _failure, error);
+        }
+        finally
+        {
+            // A thread that sees that nothing waits has to see the failure too.
+            EndWrite();
         }
     }
 

@@ -36,7 +36,7 @@ public static class VelaConsole
         // Also in a terminal, what the program printed before goes out first.
         if ((Console.IsErrorRedirected || Output is not null) && Open(2) is { } error)
         {
-            Console.SetError(new VelaOutputWriter(error, Console.IsErrorRedirected ? encoding : Console.OutputEncoding, Output));
+            Console.SetError(new VelaOutputWriter(error, Console.IsErrorRedirected ? encoding : Console.OutputEncoding, Output, isTerminal: !Console.IsErrorRedirected));
         }
 
         // Windows gives no stream to a program without a console.

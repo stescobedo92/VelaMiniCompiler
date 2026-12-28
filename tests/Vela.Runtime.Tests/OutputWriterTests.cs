@@ -299,6 +299,72 @@ public sealed class OutputWriterTests
     }
 
     [Fact]
+    public void ASlowReaderIsNotAStoppedOne()
+    {
+        const int Count = 30;
+        var stream = new Writes { Pause = 50 };
+        var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Never, StalledMilliseconds = 1000 };
+
+        // One text of many writes keeps the lock for longer than the limit, and each write ends before it.
+        var printer = new Thread(() => output.Write(new string('x', Count * VelaOutputWriter.Capacity))) { IsBackground = true };
+        printer.Start();
+        Assert.True(SpinWait.SpinUntil(() => stream.All.Length > 0, 30_000));
+
+        output.Flush();
+
+        Assert.Equal(Count, stream.All.Length);
+        printer.Join();
+    }
+
+    [Fact]
+    public void ALineDoesNotGoInTheMiddleOfAnError()
+    {
+        using var reads = new ManualResetEventSlim();
+        var errors = new Writes { Reads = reads };
+        var stream = new Writes();
+        var output = new VelaOutputWriter(stream, Utf8);
+        var error = new VelaOutputWriter(errors, Utf8, output);
+        var first = new Thread(() => error.WriteLine("error")) { IsBackground = true };
+        first.Start();
+        Assert.True(SpinWait.SpinUntil(() => errors.IsBlocked, 30_000));
+        var second = new Thread(() => output.WriteLine("line")) { IsBackground = true };
+        second.Start();
+
+        // Both can go to the same pipe, and it writes a long text in parts.
+        Assert.False(second.Join(300));
+        Assert.Empty(stream.All);
+        reads.Set();
+        first.Join();
+        second.Join();
+        Assert.Equal("line" + Environment.NewLine, stream.Text);
+    }
+
+    [Fact]
+    public void TheEndDoesNotWaitForAnErrorThatNobodyReads()
+    {
+        using var reads = new ManualResetEventSlim();
+        var errors = new Writes { Reads = reads };
+        var stream = new Writes();
+        var output = new VelaOutputWriter(stream, Utf8);
+        var error = new VelaOutputWriter(errors, Utf8, output);
+        output.WriteLine("line");
+        var other = new Thread(() => error.WriteLine("error")) { IsBackground = true };
+        other.Start();
+        Assert.True(SpinWait.SpinUntil(() => errors.IsBlocked, 30_000));
+
+        Exception? failure = null;
+        var end = new Thread(() => failure = output.Finish()) { IsBackground = true };
+        end.Start();
+
+        var isFree = end.Join(30_000);
+        reads.Set();
+        other.Join();
+        Assert.True(isFree, "The end waits for the error.");
+        Assert.Null(failure);
+        Assert.Equal("line" + Environment.NewLine, stream.Text);
+    }
+
+    [Fact]
     public void AThreadWaitsForItsOwnLines()
     {
         var stream = new Writes();
@@ -454,6 +520,9 @@ public sealed class OutputWriterTests
 
         public bool IsBlocked { get; set; }
 
+        /// <summary>The milliseconds that a write takes.</summary>
+        public int Pause { get; init; }
+
         public byte[][] All
         {
             get
@@ -480,6 +549,7 @@ public sealed class OutputWriterTests
                 reads.Wait();
             }
 
+            Thread.Sleep(Pause);
             lock (_writes)
             {
                 _writes.Add(buffer.ToArray());
