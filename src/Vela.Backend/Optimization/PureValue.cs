@@ -98,16 +98,14 @@ internal readonly record struct PureStep(string Name, string Type, string Code, 
 /// </summary>
 /// <param name="Range">The values of the index when no operation has overflowed, and of the last operation if it does.</param>
 /// <param name="Slack">
-/// How far below 2^31 an index that has overflowed can be, <see cref="AnySide"/> if it can also be negative, or null when
-/// no operation can overflow.
+/// How far below 2^31 an index that has overflowed can be, or null when no operation can overflow. When only the last
+/// operation has overflowed, the index can also be less than -2^31, as <paramref name="Range"/> tells.
 /// </param>
-/// <param name="IsFar">Whether an operand that overflowed was replaced by a number that no addition brings back.</param>
+/// <param name="IsFar">Whether an operand that overflowed was replaced by a number that no Int brings back.</param>
 internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, bool IsFar = false)
 {
     // No array of .NET has an element at this distance of 2^31 or nearer.
     private const int UnusedIndexes = 56;
-
-    private const int AnySide = int.MaxValue;
 
     // The number that replaces an overflow is 2^40, so its product with this factor still fits in 64 bits.
     private const int MaximumFactor = 1 << 22;
@@ -122,42 +120,53 @@ internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, bool
     {
         left = StaysOutside(operation, left, right, isLeft: true) ? left : left.Replaced();
         right = StaysOutside(operation, right, left, isLeft: false) ? right : right.Replaced();
-        if ((left.IsFar && right.IsFar)
+        if (left.CanReach(right) || right.CanReach(left)
             || (operation == Vela.Core.Lexing.TokenKind.Star && ((left.IsFar && !right.IsSmallFactor) || (right.IsFar && !left.IsSmallFactor)))
             || ValueRange.Apply(operation, left.Range, right.Range) is not { } range)
         {
             return null;
         }
 
-        int? slack = left.Slack is null && right.Slack is null ? null : (left.Slack ?? 0) + (right.Slack ?? 0);
+        var slack = left.Slack is null || right.Slack is null ? left.Slack ?? right.Slack : Math.Max(left.Slack.Value, right.Slack.Value);
         if (slack is not null && operation == Vela.Core.Lexing.TokenKind.Minus)
         {
             slack += (int)right.Range.Max;
         }
 
-        if (range.Max > int.MaxValue)
+        if (!range.IsInside(ValueRange.Int))
         {
             slack ??= 0;
         }
 
-        return new WideIndex($"({left.Code} {symbol} {right.Code})", range, range.Min < int.MinValue || slack > UnusedIndexes ? AnySide : slack, left.IsFar || right.IsFar);
+        return new WideIndex($"({left.Code} {symbol} {right.Code})", range, slack, left.IsFar || right.IsFar);
     }
 
     private bool IsSmallFactor => Slack is null && Range.Min >= 1 && Range.Max <= MaximumFactor;
 
+    /// <summary>
+    /// Tells whether this operand can be so large that it brings back another one that was replaced. An Int cannot, but
+    /// another replaced operand can, and so can a product that has overflowed.
+    /// </summary>
+    private bool CanReach(WideIndex other) => other.IsFar && (IsFar || Slack is not null);
+
     /// <summary>Tells whether an operand that has overflowed gives a result that is still larger than any index.</summary>
-    private static bool StaysOutside(Vela.Core.Lexing.TokenKind operation, WideIndex operand, WideIndex other, bool isLeft) => operand.Slack switch
+    private static bool StaysOutside(Vela.Core.Lexing.TokenKind operation, WideIndex operand, WideIndex other, bool isLeft)
     {
-        null => true,
-        AnySide => false,
-        _ => operation switch
+        // Two factors could take the number that replaced an overflow out of the 64 bits, so each product replaces it again.
+        if (operand.IsFar && operation == Vela.Core.Lexing.TokenKind.Star)
+        {
+            return false;
+        }
+
+        return operand.Slack is not { } slack || (operand.Range.Min >= int.MinValue && operation switch
         {
             Vela.Core.Lexing.TokenKind.Plus => other.Range.Min >= 0,
-            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && other.Range.Max <= UnusedIndexes,
+            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && other.Range.Max <= UnusedIndexes - slack,
             Vela.Core.Lexing.TokenKind.Star => operand.Range.Min >= 0 && other.Range.Min >= 1,
             _ => false
-        }
-    };
+        });
+    }
 
-    private WideIndex Replaced() => new($"VelaElements.Exact({Code})", Range.Intersect(ValueRange.Int), null, IsFar: true);
+    // An operation before the last one can have overflowed and be back below 2^31, but not further than the slack.
+    private WideIndex Replaced() => new($"VelaElements.Exact({Code}{(Slack > 0 ? $", {Slack}" : string.Empty)})", Range.Intersect(ValueRange.Int), null, IsFar: true);
 }

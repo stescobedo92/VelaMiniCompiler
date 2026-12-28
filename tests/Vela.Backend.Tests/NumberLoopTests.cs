@@ -442,6 +442,50 @@ public sealed class NumberLoopTests
         Assert.Contains("Arithmetic overflow during 'Int addition'", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
     }
 
+    // The operations after the one that overflows would give the index of an element, with 64 bits or with a wrong test.
+    [Theory]
+    [InlineData("1..500", "(j + u - 57 + 57) * 4096 * 4096 + j")]
+    [InlineData("-500..0", "(1000 - (j - u)) + i * k")]
+    [InlineData("-500..0", "i * k + (1000 - (j - u))")]
+    [InlineData("first..=last", "(j + 1 - 1) - first")]
+    [InlineData("first..=last", "(j + 50 - 50) - first")]
+    [InlineData("first..=last", "(j + 50 - 10 - 40) - first")]
+    public void AnIndexWithAnOverflowIsNeverTheOneOfAnElement(string range, string index)
+    {
+        var source = $$"""
+            fn mark(first: Int, last: Int, u: Int, i: Int, k: Int) -> Void {
+                let a = Array<Bool>(3000);
+                if u >= 0 && i >= 0 && k >= 0 {
+                    try { for j in {{range}} { a[{{index}}] = true; } } catch VelaRuntimeException error { print(error.message); }
+                }
+                for j in 0..a.length { if a[j] { print(j); } }
+            }
+            fn work(b: Array<Double>, c: Array<Double>, first: Int, last: Int, u: Int, i: Int, k: Int) -> Void {
+                var sum = 0.0;
+                if u >= 0 && i >= 0 && k >= 0 {
+                    try { for j in {{range}} { sum += b[{{index}}]; } } catch VelaRuntimeException error { print(error.message); }
+                    print(sum);
+                    try { for j in {{range}} { c[{{index}}] = b[{{index}}] * 2.0; } } catch VelaRuntimeException error { print(error.message); }
+                }
+                for x in c { sum += x; }
+                print(sum);
+            }
+            fn all(first: Int, last: Int, u: Int, i: Int, k: Int) -> Void {
+                mark(first, last, u, i, k);
+                let b = Array<Double>(3000);
+                for j in 0..3000 { b[j] = Double(j); }
+                work(b, Array<Double>(3000), first, last, u, i, k);
+            }
+            fn main() -> Void {
+                all(0, 100, 2147483647, 1048576, 1048576);
+                all(2147483580, 2147483647, 1, 1, 1);
+                all(2147483580, 2147483646, 1, 1, 1);
+                all(2147483500, 2147483597, 1, 1, 1);
+            }
+            """;
+        Assert.Contains("Arithmetic overflow", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
