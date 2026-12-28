@@ -154,6 +154,31 @@ public sealed class NumberConversionTests
         }
     }
 
+    [Fact]
+    public void DoublesAreConvertedToWholeNumbersOnlyWhenTheyFit()
+    {
+        foreach (var value in Doubles())
+        {
+            // NaN is outside every range.
+            Check(value > int.MinValue - 1d && value < int.MaxValue + 1d, "conversion to Int", () => (int)value, () => VelaNumeric.ToInt(value, Location));
+            Check(value > -1d && value < uint.MaxValue + 1d, "conversion to UInt", () => (uint)value, () => VelaNumeric.ToUInt(value, Location));
+            Check(value >= long.MinValue && value < 9223372036854775808d, "conversion to Long", () => (long)value, () => VelaNumeric.ToLong(value, Location));
+        }
+
+        static void Check<T>(bool fits, string operation, Func<T> expected, Func<T> convert)
+        {
+            if (fits)
+            {
+                Assert.Equal(expected(), convert());
+                return;
+            }
+
+            var failure = Assert.Throws<VelaOverflowException>(() => convert());
+            Assert.Equal(Location, failure.SourceLocation);
+            Assert.Contains(operation, failure.Message, StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [InlineData(12.5, 2, "12.50")]
     [InlineData(-0.004, 2, "0.00")]

@@ -25,6 +25,7 @@
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 - `text.try_parse_int`, `text.try_parse_long` and `text.try_parse_double` read a number of the usual length in 30% to 80% less time, also with an exponent, as in `1.5e-7`. A text that is not a number, or that has spaces, takes 1 to 4 ns more. The results are the same.
 - `text.format_double` takes about 80% less time when the result has up to 15 digits, and `text.from_double` about 60% less with up to six decimals, as in a price. The text is the same.
+- `Int(x)`, `UInt(x)` and `Long(x)` take from 30% to 60% less time in a loop when `x` is a `Double` or a `Float`. A value that does not fit still fails in the same place.
 
 ### Added
 

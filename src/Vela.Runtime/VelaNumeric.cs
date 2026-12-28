@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
@@ -640,13 +641,19 @@ public static class VelaNumeric
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int ToInt(double value, string location)
     {
+        if (Sse2.X64.IsSupported)
+        {
+            // The Long for NaN and for a value that does not fit in a Long is the smallest one, which is not an Int.
+            return ToInt(Truncate(value), location);
+        }
+
         // The fraction is discarded, so every value that rounds toward an Int is valid. NaN fails both comparisons.
         if (!(value > int.MinValue - 1d && value < int.MaxValue + 1d))
         {
             ThrowOverflow("conversion to Int", location);
         }
 
-        return (int)value;
+        return double.ConvertToIntegerNative<int>(value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -680,12 +687,17 @@ public static class VelaNumeric
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint ToUInt(double value, string location)
     {
+        if (Sse2.X64.IsSupported)
+        {
+            return ToUInt(Truncate(value), location);
+        }
+
         if (!(value > -1d && value < uint.MaxValue + 1d))
         {
             ThrowOverflow("conversion to UInt", location);
         }
 
-        return (uint)value;
+        return double.ConvertToIntegerNative<uint>(value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -704,16 +716,32 @@ public static class VelaNumeric
     public static long ToLong(double value, string location)
     {
         // -2^63 is a Long and has an exact Double. 2^63 is not a Long.
+        if (Sse2.X64.IsSupported)
+        {
+            var whole = Truncate(value);
+            if (whole == long.MinValue && value != long.MinValue)
+            {
+                ThrowOverflow("conversion to Long", location);
+            }
+
+            return whole;
+        }
+
         if (!(value >= long.MinValue && value < 9223372036854775808d))
         {
             ThrowOverflow("conversion to Long", location);
         }
 
-        return (long)value;
+        return double.ConvertToIntegerNative<long>(value);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long ToLong(float value, string location) => ToLong((double)value, location);
+
+    // Discards the fraction with one instruction of x64, which gives the smallest Long when the result does not fit. The
+    // conversion of C# has several more, because its result is the same on every processor.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long Truncate(double value) => Sse2.X64.ConvertToInt64WithTruncation(Vector128.CreateScalarUnsafe(value));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float ToFloat(float value, string location) => Finite(value, "conversion to Float", location);
