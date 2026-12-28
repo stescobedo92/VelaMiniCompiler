@@ -136,6 +136,35 @@ public sealed class AccountTests
     }
 
     [Fact]
+    public async Task ASignInEndsTheSessionThatTheRequestHad()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var browser = await registry.SignUpAsync("ana");
+        using var copy = CopyOfTheCookie();
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_credentials", await SignInAsync("ana", "wrong-password"));
+        await copy.GetJsonAsync("api/v1/auth/me");
+        await Browser.SucceedAsync(SignInAsync("ana", RegistryFixture.Password));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await copy.GetAsync("api/v1/auth/me"));
+        Assert.Single((await browser.GetJsonAsync("api/v1/account/sessions")).EnumerateArray());
+
+        // Also when somebody else signs in from the same browser.
+        using var bea = await registry.SignUpAsync("bea");
+        using var second = CopyOfTheCookie();
+        await Browser.SucceedAsync(SignInAsync("bea", RegistryFixture.Password));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await second.GetAsync("api/v1/auth/me"));
+        await bea.GetJsonAsync("api/v1/auth/me");
+
+        Task<HttpResponseMessage> SignInAsync(string login, string password) => browser.PostAsync("api/v1/auth/login", new { login, password });
+
+        Browser CopyOfTheCookie()
+        {
+            var other = registry.OpenBrowser();
+            other.Cookies.Add(registry.Address, new Cookie("vela-session", browser.Cookies.GetCookies(registry.Address)["vela-session"]!.Value));
+            return other;
+        }
+    }
+
+    [Fact]
     public async Task OneSessionTooManyEndsTheOldest()
     {
         await using var registry = await RegistryFixture.CreateAsync();
@@ -144,13 +173,21 @@ public sealed class AccountTests
         var guard = registry.Services.GetRequiredService<RequestGuard>();
         var proven = await registry.Services.GetRequiredService<AccountService>().SignInAsync(
             new LoginRequest("ana", RegistryFixture.Password, null), network: 1, CancellationToken.None);
-        for (var count = 1; count < RequestGuard.MaxSessions; count++)
+        for (var count = 2; count < RequestGuard.MaxSessions; count++)
         {
             registry.Clock.Advance(TimeSpan.FromSeconds(1));
             await guard.SignInAsync(new DefaultHttpContext(), proven);
         }
 
-        Assert.Equal(RequestGuard.MaxSessions, (await first.GetJsonAsync("api/v1/account/sessions")).GetArrayLength());
+        // The second sign-in of the same browser replaces its session, so it is not one more.
+        using var last = registry.OpenBrowser();
+        for (var time = 0; time < 2; time++)
+        {
+            registry.Clock.Advance(TimeSpan.FromSeconds(1));
+            await Browser.SucceedAsync(last.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+            Assert.Equal(RequestGuard.MaxSessions, (await first.GetJsonAsync("api/v1/account/sessions")).GetArrayLength());
+        }
+
         await guard.SignInAsync(new DefaultHttpContext(), proven);
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await first.GetAsync("api/v1/auth/me"));
         await bea.GetJsonAsync("api/v1/auth/me");

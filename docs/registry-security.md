@@ -141,8 +141,9 @@ the operator of the server can [remove one](#removal).
 - A session ends 14 days after its last use, and 30 days after the sign-in at the
   latest. It is in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie. A request
   that uses the cookie to change something must come from the site's own origin.
-- An account can have 50 sessions, and one more sign-in ends the oldest. The person
-  can [see their sessions and end one](#sessions).
+- A sign-in ends the session that the browser already had. An account can have 50
+  sessions, and one more sign-in ends the oldest. The person can
+  [see their sessions and end one](#sessions).
 - API keys and sessions are random, and the database has only their hashes. The
   log never contains them.
 - Creating an API key needs the password again when more than ten minutes passed

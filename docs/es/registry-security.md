@@ -101,7 +101,7 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 - Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
 - La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.
 - Una sesión termina 14 días después de su último uso y, como máximo, 30 días después de iniciarse. Está en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
-- Una cuenta puede tener 50 sesiones, y un inicio de sesión más cierra la más antigua. Cada persona puede [ver sus sesiones y cerrar una](#sessions).
+- Iniciar sesión cierra la que ya tenía el navegador. Una cuenta puede tener 50 sesiones, y un inicio de sesión más cierra la más antigua. Cada persona puede [ver sus sesiones y cerrar una](#sessions).
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
 - Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
 - Activar la verificación en dos pasos exige la contraseña en el mismo caso, y desactivarla exige siempre la contraseña y un código. Las dos acciones cierran las demás sesiones.
