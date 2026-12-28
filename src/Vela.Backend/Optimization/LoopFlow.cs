@@ -12,15 +12,20 @@ namespace Vela.Backend.Optimization;
 /// </remarks>
 internal sealed class LoopFlow(StatementSyntax loop)
 {
+    // The most names that a search follows, so that the time grows with the size of the loop and not with its square.
+    private const int MaximumSearch = 256;
+
     // The names that give their values to each variable, field and collection of the loop. A counter is not here.
     private Dictionary<string, HashSet<string>>? _sources;
+
+    private readonly HashSet<string> _counters = new(StringComparer.Ordinal);
 
     private Dictionary<string, HashSet<string>> Sources => _sources ??= SourcesOf(loop);
 
     /// <summary>Whether a branch that adds or chooses a number gains without its jump.</summary>
     /// <param name="condition">What the jump would test.</param>
     /// <param name="changed">The variables that the branch changes.</param>
-    internal bool GainsWithoutJump(ExpressionSyntax condition, IEnumerable<string> changed) =>
+    internal bool GainsWithoutJump(ExpressionSyntax condition, HashSet<string> changed) =>
         !IsSteady(condition) && (!DependsOn(condition, changed) || ParityOf(condition) is not null || ComparesNeighbours(condition));
 
     /// <summary>Whether a condition only compares counters and what the loop does not change, so its result follows a pattern.</summary>
@@ -28,6 +33,15 @@ internal sealed class LoopFlow(StatementSyntax loop)
     {
         LiteralExpressionSyntax or ParenthesizedExpressionSyntax or BinaryExpressionSyntax or UnaryExpressionSyntax => true,
         NameExpressionSyntax name => !Sources.ContainsKey(name.Identifier.Text),
+        _ => false
+    });
+
+    /// <summary>Whether an expression names an object that is the same one in every iteration.</summary>
+    internal bool IsFixed(ExpressionSyntax target) => OperationTree.Walk(target).All(node => node switch
+    {
+        LiteralExpressionSyntax or ParenthesizedExpressionSyntax or IndexExpressionSyntax => true,
+        NameExpressionSyntax name => IsUnchanged(name.Identifier.Text),
+        MemberAccessExpressionSyntax member => IsUnchanged(member.Member.Text),
         _ => false
     });
 
@@ -80,26 +94,49 @@ internal sealed class LoopFlow(StatementSyntax loop)
         return expression;
     }
 
-    /// <summary>Whether a condition compares two elements of one collection, which is how a program chooses between them.</summary>
+    /// <summary>
+    /// Whether a condition compares two elements at a fixed distance, as <c>items[child + 1] &gt; items[child]</c> does. That is
+    /// how a program chooses between two neighbours, and both are in memory at the same time.
+    /// </summary>
     private static bool ComparesNeighbours(ExpressionSyntax condition) =>
         Unwrap(condition) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Less or TokenKind.LessOrEqual or TokenKind.Greater or TokenKind.GreaterOrEqual } comparison
         && Unwrap(comparison.Left) is IndexExpressionSyntax left && Unwrap(comparison.Right) is IndexExpressionSyntax right
-        && KeptElements.IsSame(left.Receiver, right.Receiver);
+        && KeptElements.IsSame(left.Receiver, right.Receiver) && KeptElements.IsSame(BaseOf(left.Index), BaseOf(right.Index));
 
-    /// <summary>Whether a condition uses one of some variables, or a value that depends on them in this iteration or in an earlier one.</summary>
-    private bool DependsOn(ExpressionSyntax condition, IEnumerable<string> variables)
+    /// <summary>Returns an index without the literal that it adds or subtracts.</summary>
+    private static ExpressionSyntax BaseOf(ExpressionSyntax index) =>
+        Unwrap(index) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus } sum && Unwrap(sum.Right) is LiteralExpressionSyntax ? sum.Left : index;
+
+    private bool IsUnchanged(string name) => !Sources.ContainsKey(name) && !_counters.Contains(name);
+
+    /// <summary>
+    /// Whether a condition uses one of some variables, or a value that depends on them in this iteration or in an earlier one.
+    /// It also returns true when the search is too long.
+    /// </summary>
+    private bool DependsOn(ExpressionSyntax condition, HashSet<string> variables)
     {
-        var searched = variables.ToHashSet(StringComparer.Ordinal);
         var seen = NamesOf(condition);
         var pending = new Stack<string>(seen);
+        var remaining = MaximumSearch;
         while (pending.TryPop(out var name))
         {
-            if (searched.Contains(name))
+            if (variables.Contains(name))
             {
                 return true;
             }
 
-            foreach (var source in Sources.GetValueOrDefault(name) ?? [])
+            if (!Sources.TryGetValue(name, out var sources))
+            {
+                continue;
+            }
+
+            remaining -= sources.Count;
+            if (remaining < 0)
+            {
+                return true;
+            }
+
+            foreach (var source in sources)
             {
                 if (seen.Add(source))
                 {
@@ -133,7 +170,7 @@ internal sealed class LoopFlow(StatementSyntax loop)
         }
     }
 
-    private static Dictionary<string, HashSet<string>> SourcesOf(StatementSyntax loop)
+    private Dictionary<string, HashSet<string>> SourcesOf(StatementSyntax loop)
     {
         var sources = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var node in OperationTree.Walk(loop))
@@ -152,11 +189,22 @@ internal sealed class LoopFlow(StatementSyntax loop)
                 case RecordDestructuringStatementSyntax parts:
                     AddAll(parts.Fields, parts.Initializer);
                     break;
-                case ForStatementSyntax { Collection: not RangeExpressionSyntax } inner:
+                case ForStatementSyntax { Collection: RangeExpressionSyntax } inner:
+                    _ = _counters.Add(inner.Identifier.Text);
+                    break;
+                case ForStatementSyntax inner:
                     AddAll(inner.DestructuringBindings ?? [inner.Identifier], inner.Collection);
                     break;
-                case AssignmentExpressionSyntax assignment when !IsStep(assignment) && PlaceOf(assignment.Target) is { } place:
-                    Add(place, assignment.Value);
+                case AssignmentExpressionSyntax assignment when PlaceOf(assignment.Target) is { } place:
+                    if (IsStep(assignment))
+                    {
+                        _ = _counters.Add(place.Text);
+                    }
+                    else
+                    {
+                        Add(place, assignment.Value);
+                    }
+
                     break;
             }
         }

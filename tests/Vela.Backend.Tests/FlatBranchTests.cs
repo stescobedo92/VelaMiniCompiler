@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text;
+using Vela.Backend;
+using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -25,6 +28,10 @@ public sealed class FlatBranchTests
     [InlineData("if x > 3 { total = total + x; }")]
     [InlineData("if a[i] > 3 { total += a[i]; }")]
     [InlineData("if x > 3 { total += 1; big += Long(x); }")]
+    [InlineData("if x > 3 { big += x; }")]
+    [InlineData("if x > 3 { big = x; } else { big = 7; }")]
+    [InlineData("if x > 3 { total += x / 10; }")]
+    [InlineData("if a[i] > a[a.length - 1 - i] { total += 1; }")]
     [InlineData("if x > 3 { total += 1; } else { other += 1; }")]
     [InlineData("if x > 3 { total += 1; } else { total -= 1; }")]
     [InlineData("if x > 3 { total = x; } else { total = 7; }")]
@@ -59,6 +66,7 @@ public sealed class FlatBranchTests
     // The next iteration would wait for the result to compute the same condition.
     [InlineData("if total < x { total += 1; }")]
     [InlineData("if a[other] < k { other += 1; }")]
+    [InlineData("if a[other] <= a[x] { other += 1; }")]
     [InlineData("let middle = (total + 10) / 2; if a[middle % 10] < k { total = middle + 1; } else { total = middle; }")]
 
     // The values can fail, do something else or cost more than the jump.
@@ -66,6 +74,8 @@ public sealed class FlatBranchTests
     [InlineData("if x > 3 { total += a[x]; }")]
     [InlineData("if x > 3 { total += next(a); }")]
     [InlineData("if x > 3 { total += (x * x + 1) * (x + 2) - x; }")]
+    [InlineData("if x > 3 { total += x / 7 % 13; }")]
+    [InlineData("if isSmall(x) { total += 1; }")]
     [InlineData("if x > 3 || a[x] > 2 { total += 1; }")]
 
     // A second sum that uses the first one, and other statements.
@@ -143,6 +153,141 @@ public sealed class FlatBranchTests
             """;
         Assert.Contains("program.vela:8:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
         Assert.Equal(1, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+
+    // The operation runs with the type of its operands, and the variable receives the result.
+    [InlineData("n = x * 1000000;", "n = 1L;")]
+    [InlineData("n = 2147483647 + x * 1;", "n = 1;")]
+    [InlineData("n = 2 * x * 300000 + 1;", "n = n - 1L;")]
+    [InlineData("n = n + x * 1000000 + k;", "n = 0L;")]
+    public void AnIntThatALongReceivesOverflowsAsAnInt(string whenTrue, string whenFalse)
+    {
+        var source = $$"""
+            fn run(a: List<Int>, k: Int) -> Text {
+                var n = 0L;
+                try {
+                    for x in a {
+                        if x > 3 { {{whenTrue}} } else { {{whenFalse}} }
+                    }
+                } catch VelaRuntimeException error {
+                    return $"{n} {error.message}";
+                }
+                return $"{n}";
+            }
+
+            fn main() -> Void { print(run([1, 2], 1)); print(run([1, 5000], 1)); }
+            """;
+        var lines = GeneratedProgram.RunBothWays(source).Split(Environment.NewLine);
+        Assert.Contains("during 'Int ", lines[1], StringComparison.Ordinal);
+        Assert.Equal(1, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Fact]
+    public void HalfOfAnEvenNumberHasTheTypeOfTheDivision()
+    {
+        const string source = """
+            fn main() -> Void {
+                let k = 100;
+                var big = 0L;
+                var small = 0;
+                for v in [2000000000, 7, -2000000000] {
+                    let n = v;
+                    if n % 2 == 0 { big = n / 2L * k + 1L; } else { big = 0L; }
+                    if n % 2 == 0 { small = n / 2 + 1; } else { small = n; }
+                    print($"{big} {small}");
+                }
+            }
+            """;
+        Assert.Equal(["100000000001 1000000001", "0 7", "-99999999999 -999999999"], GeneratedProgram.RunBothWays(source).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Equal(2, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+    [InlineData("x % 2U == 0")]
+    [InlineData("x % 2 == 0U")]
+    [InlineData("(x & 1U) == 1")]
+    [InlineData("(x & 1) == 1U")]
+    [InlineData("(x & 1L) == 1")]
+    [InlineData("x > 1 && x")]
+    [InlineData("x && x > 1")]
+    [InlineData("x")]
+    [InlineData("missing > 1")]
+    public void AWrongConditionHasTheSameErrors(string condition)
+    {
+        var source = $"fn main() -> Void {{ var total = 0; for x in [1, 2, 3] {{ if {condition} {{ total += 1; }} }} print(total); }}";
+        var expected = Errors(false);
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, Errors(true));
+
+        List<string> Errors(bool optimize) => [.. VelaCompiler.Compile(new SourceText(source, "program.vela"), new VelaCompileOptions { Optimize = optimize })
+            .Diagnostics.Select(static diagnostic => $"{diagnostic.Code} {diagnostic.Span} {diagnostic.Message}")];
+    }
+
+    [Theory]
+    [InlineData("if order.kind == 7 { total += order.amount; }", true)]
+    [InlineData("if order.kind == 7 { total += first.amount; }", true)]
+    [InlineData("if order.kind == 7 && order.amount > 3 { total += 1; }", true)]
+    [InlineData("if order.kind == 7 { total += point.x; }", true)]
+
+    // These read an object that the condition has not read, which can be far away.
+    [InlineData("if order.kind == 7 { total += order.owner.amount; }", false)]
+    [InlineData("if order.kind == 7 { total += order.lines.count; }", false)]
+    [InlineData("if order.kind == 7 { last = order.owner.amount; } else { last = order.amount; }", false)]
+    [InlineData("if order.kind == 7 { total += amountOf(order.owner); }", false)]
+    [InlineData("if flags[i] { total += order.amount; }", false)]
+    [InlineData("if order.kind == 7 { total += values[order.amount & 7]; }", false)]
+    [InlineData("if order.kind == 7 && order.lines.count > 3 { total += 1; } else { last += 1; }", false)]
+    public void ABranchThatReadsAnotherObjectKeepsItsJump(string branch, bool isFlat)
+    {
+        var source = $$"""
+            record Point { x: Int; y: Int; }
+
+            class Owner(start: Int) { var amount: Int = start; }
+
+            class Order(start: Int, by: Owner) { var kind: Int = start % 8; var amount: Int = start; var owner: Owner = by; var lines: List<Int> = [1, 2, 3, start]; }
+
+            fn amountOf(owner: Owner) -> Int { return owner.amount; }
+
+            fn run(orders: List<Order>, flags: Array<Bool>, values: Array<Int>, first: Order) -> Int {
+                var total = 0;
+                var last = 0;
+                for i in 0..flags.length {
+                    let order = orders[i];
+                    let point = Point(order.kind, i);
+                    {{branch}}
+                    total += last + point.y;
+                }
+                return total;
+            }
+
+            fn main() -> Void {
+                let orders = List<Order>();
+                let flags = Array<Bool>(20);
+                let values = Array<Int>(20);
+                for i in 0..20 { orders.append(Order(i * 5, Owner(i * 3))); flags[i] = i % 3 == 0; values[i] = i * i; }
+                print(run(orders, flags, values, orders[4]));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat ? 1 : 0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Fact]
+    public void TheSearchOfALongLoopStops()
+    {
+        // Each condition depends on all the variables before it, so following them every time would take quadratic time.
+        const int variables = 600;
+        var source = new StringBuilder("fn main() -> Void {\n    var count = 0;\n    for x in [1, 2, 3] {\n        let v0 = x;\n");
+        for (var index = 1; index <= variables; index++)
+        {
+            source.Append(CultureInfo.InvariantCulture, $"        let v{index} = v{index - 1} ^ x;\n        if v{index} > 1 {{ count += 1; }}\n");
+        }
+
+        source.Append("    }\n    print(count);\n}\n");
+        _ = GeneratedProgram.RunBothWays(source.ToString());
+        Assert.InRange(CountFlat(GeneratedProgram.Generate(source.ToString(), optimize: true)), 100, 256);
     }
 
     [Fact]
@@ -296,6 +441,12 @@ public sealed class FlatBranchTests
 
     private static string Loop(string branch) => $$"""
         fn next(a: Array<Int>) -> Int { a[0] += 1; return a[0]; }
+
+        fn isSmall(x: Int) -> Bool {
+            if x < 2 { return false; }
+            for i in 2..x { if x % i == 0 { return false; } }
+            return true;
+        }
 
         fn run(a: Array<Int>, flags: Array<Bool>, k: Int) -> Text {
             var total = 0;

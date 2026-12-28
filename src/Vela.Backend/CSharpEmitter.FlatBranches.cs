@@ -37,9 +37,9 @@ internal sealed partial class CSharpEmitter
     private readonly record struct FlatCondition(string One, string All);
 
     /// <summary>What the condition of a branch says about the values that the branch computes.</summary>
-    /// <param name="Reads">The elements that the condition reads whenever it runs, so reading them again cannot fail.</param>
+    /// <param name="Reads">The elements and fields that the condition reads whenever it runs, so reading them again cannot fail.</param>
     /// <param name="Even">The variable that is even when the branch runs, whose half is exact.</param>
-    private readonly record struct FlatFacts(List<IndexExpressionSyntax> Reads, string? Even);
+    private readonly record struct FlatFacts(List<ExpressionSyntax> Reads, string? Even);
 
     private bool TryEmitFlatBranch(HirBranch conditional, Scope scope)
     {
@@ -52,11 +52,18 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
+        // The normal statement reports what is wrong in a condition, which the code without a jump would not see.
+        var test = Examine(() => EmitExpression(conditional.Condition, scope));
+        if (test?.Type.IsSameAs(VelaType.Bool) != true)
+        {
+            return false;
+        }
+
         // Two variables that take values are not a choice, and one value alone would have to read the variable that it replaces.
         var isChoice = whenTrue.Concat(whenFalse).Any(static assignment => assignment.Operator is null);
         if ((isChoice && !(whenTrue is [var one] && whenFalse is [var other] && one.Target.Identifier.Text == other.Target.Identifier.Text))
-            || SplitCondition(conditional, flow, scope) is not var (guard, condition)
-            || !flow.GainsWithoutJump(condition, whenTrue.Concat(whenFalse).Select(static assignment => assignment.Target.Identifier.Text)))
+            || SplitCondition(conditional, test.Sign is not null, flow, scope) is not var (guard, condition)
+            || !flow.GainsWithoutJump(condition, [.. whenTrue.Concat(whenFalse).Select(static assignment => assignment.Target.Identifier.Text)]))
         {
             return false;
         }
@@ -66,6 +73,18 @@ internal sealed partial class CSharpEmitter
         if (guard is not null)
         {
             Assume(guard, true, guarded);
+        }
+
+        // A function has jumps of its own, unless its code takes the place of the call.
+        if (OperationTree.Walk(condition).Any(static node => node is CallExpressionSyntax call && !IsConversion(call)) && Examine(() => EmitExpression(condition, guarded).Sign) is null)
+        {
+            return false;
+        }
+
+        // The processor skips the values with the jump, so an object that nobody has read yet would have to come from memory.
+        if (!whenTrue.Concat(whenFalse).All(assignment => IsNear(assignment.Value, facts.Reads, flow, guarded)))
+        {
+            return false;
         }
 
         // The values come first, because a branch with one that can fail keeps its jump.
@@ -119,7 +138,8 @@ internal sealed partial class CSharpEmitter
     /// Returns the condition that becomes a number, and the ones before it that keep their jump, because they decide whether
     /// the last one can run or because the processor guesses them. Returns null when a condition cannot be a number.
     /// </summary>
-    private (ExpressionSyntax? Guard, ExpressionSyntax Condition)? SplitCondition(HirBranch conditional, LoopFlow flow, Scope scope)
+    /// <param name="canAllRun">Whether all the conditions can run, because none of them can fail.</param>
+    private (ExpressionSyntax? Guard, ExpressionSyntax Condition)? SplitCondition(HirBranch conditional, bool canAllRun, LoopFlow flow, Scope scope)
     {
         var condition = LoopFlow.Unwrap(conditional.Condition);
         if (condition is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both)
@@ -128,11 +148,10 @@ internal sealed partial class CSharpEmitter
         }
 
         var isSplit = both.OperatorToken.Kind == TokenKind.AmpersandAmpersand && conditional.Otherwise is null;
-        if (!(isSplit && flow.IsSteady(both.Left))
+        if (canAllRun && !(isSplit && flow.IsSteady(both.Left))
             && OperationTree.Walk(condition).Count(static node => node is BinaryExpressionSyntax binary && LoopFlow.IsComparison(binary.OperatorToken.Kind)) <= MaximumFlatComparisons
-            && Examine(() => EmitExpression(condition, scope).Sign) is not null)
+            && ReadsNear(condition, [], flow, scope))
         {
-            // Only conditions that can all run have a sign.
             return (null, condition);
         }
 
@@ -199,53 +218,85 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>
-    /// Returns the elements that the conditions have read when the last one ends, so that reading them again cannot fail. A
-    /// call could remove elements from a list, so conditions that call have none.
+    /// Returns the elements and fields that the conditions have read when the last one ends, so that reading them again cannot
+    /// fail. A call could remove elements from a list, so conditions that call have none.
     /// </summary>
-    private static List<IndexExpressionSyntax> ReadsOf(ExpressionSyntax? guard, ExpressionSyntax condition)
+    private static List<ExpressionSyntax> ReadsOf(ExpressionSyntax? guard, ExpressionSyntax condition)
     {
-        var reads = new List<IndexExpressionSyntax>();
+        var reads = new List<ExpressionSyntax>();
         for (; guard is not null; guard = LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } both ? both.Left : null)
         {
             // All the conditions of a guard run before what it protects.
-            if (!Visit(LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } pair ? pair.Right : guard))
+            if (!AddReads(LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } pair ? pair.Right : guard, reads))
             {
                 return [];
             }
         }
 
-        return Visit(condition) ? reads : [];
+        return AddReads(condition, reads) ? reads : [];
+    }
 
-        bool Visit(ExpressionSyntax expression)
+    /// <summary>Adds what an expression always reads. Returns false when it could change something.</summary>
+    private static bool AddReads(ExpressionSyntax expression, List<ExpressionSyntax> reads)
+    {
+        switch (expression)
         {
-            switch (expression)
-            {
-                case LiteralExpressionSyntax or NameExpressionSyntax:
-                    return true;
-                case ParenthesizedExpressionSyntax group:
-                    return Visit(group.Expression);
-                case UnaryExpressionSyntax unary:
-                    return Visit(unary.Operand);
-                case MemberAccessExpressionSyntax member:
-                    return Visit(member.Receiver);
-                case IndexExpressionSyntax index:
-                    reads.Add(index);
-                    return Visit(index.Receiver) && Visit(index.Index);
-                case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both:
-                    // The second operand does not always run.
-                    var isKnown = Visit(both.Left);
-                    var count = reads.Count;
-                    isKnown &= Visit(both.Right);
-                    reads.RemoveRange(count, reads.Count - count);
-                    return isKnown;
-                case BinaryExpressionSyntax binary:
-                    return Visit(binary.Left) && Visit(binary.Right);
-                case CallExpressionSyntax call when IsConversion(call):
-                    return Visit(call.Arguments[0].Expression);
-                default:
-                    return false;
-            }
+            case LiteralExpressionSyntax or NameExpressionSyntax:
+                return true;
+            case ParenthesizedExpressionSyntax group:
+                return AddReads(group.Expression, reads);
+            case UnaryExpressionSyntax unary:
+                return AddReads(unary.Operand, reads);
+            case MemberAccessExpressionSyntax member:
+                reads.Add(member);
+                return AddReads(member.Receiver, reads);
+            case IndexExpressionSyntax index:
+                reads.Add(index);
+                return AddReads(index.Receiver, reads) && AddReads(index.Index, reads);
+            case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both:
+                // The second operand does not always run.
+                return AddReads(both.Left, reads) && AddReads(both.Right, []);
+            case BinaryExpressionSyntax binary:
+                return AddReads(binary.Left, reads) && AddReads(binary.Right, reads);
+            case CallExpressionSyntax call when IsConversion(call):
+                return AddReads(call.Arguments[0].Expression, reads);
+            default:
+                return false;
         }
+    }
+
+    /// <summary>Whether each condition only needs what is near when the ones before it have run, so running all of them costs little.</summary>
+    private bool ReadsNear(ExpressionSyntax condition, List<ExpressionSyntax> reads, LoopFlow flow, Scope scope)
+    {
+        condition = LoopFlow.Unwrap(condition);
+        return condition is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both
+            ? ReadsNear(both.Left, reads, flow, scope) && IsNear(both.Right, reads, flow, scope) && ReadsNear(both.Right, reads, flow, scope)
+            : AddReads(condition, reads);
+    }
+
+    /// <summary>
+    /// Whether an expression only reads variables, elements that the condition has already read, and fields of its objects or of
+    /// objects that the loop does not change. Any other object can be far away in memory, and waiting for it costs more than a
+    /// wrong guess of the processor.
+    /// </summary>
+    private bool IsNear(ExpressionSyntax expression, List<ExpressionSyntax> reads, LoopFlow flow, Scope scope)
+    {
+        return expression switch
+        {
+            LiteralExpressionSyntax or NameExpressionSyntax => true,
+            ParenthesizedExpressionSyntax group => IsNear(group.Expression, reads, flow, scope),
+            UnaryExpressionSyntax unary => IsNear(unary.Operand, reads, flow, scope),
+            BinaryExpressionSyntax binary => IsNear(binary.Left, reads, flow, scope) && IsNear(binary.Right, reads, flow, scope),
+            MemberAccessExpressionSyntax member => IsNear(member.Receiver, reads, flow, scope)
+                && (IsKnownObject(member.Receiver) || (Examine(() => EmitExpression(member.Receiver, scope)) is { } record && IsValueRecord(record.Type))),
+            IndexExpressionSyntax index => reads.Exists(read => KeptElements.IsSame(read, index)),
+            CallExpressionSyntax call => (IsConversion(call) || call.Callee is NameExpressionSyntax)
+                && call.Arguments.All(argument => IsNear(argument.Expression, reads, flow, scope) && Examine(() => EmitExpression(argument.Expression, scope))?.Type.IsNumeric == true),
+            _ => false
+        };
+
+        bool IsKnownObject(ExpressionSyntax target) => flow.IsFixed(target)
+            || reads.Exists(read => KeptElements.IsSame(target, read is IndexExpressionSyntax element ? element.Receiver : ((MemberAccessExpressionSyntax)read).Receiver));
     }
 
     private static bool IsConversion(CallExpressionSyntax call) =>
@@ -281,10 +332,17 @@ internal sealed partial class CSharpEmitter
     private static bool ReadsAny(ExpressionSyntax value, List<FlatAssignment> assignments) => OperationTree.Walk(value).Any(node =>
         node is NameExpressionSyntax name && assignments.Exists(assignment => assignment.Target.Identifier.Text == name.Identifier.Text));
 
-    /// <summary>Counts the operations of a value. A division by a variable costs more than the jump that it would replace.</summary>
+    /// <summary>
+    /// Counts the operations of a value. A division by a number that is not a power of two takes a product and two shifts, and
+    /// a division by a variable costs more than the jump that it would replace.
+    /// </summary>
     private static int OperationsOf(ExpressionSyntax value) => OperationTree.Walk(value).Sum(static node => node switch
     {
-        BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash or TokenKind.Percent } division when LoopFlow.Unwrap(division.Right) is not LiteralExpressionSyntax => MaximumFlatOperations + 1,
+        BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash or TokenKind.Percent } division => LoopFlow.Unwrap(division.Right) switch
+        {
+            LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long number } } => long.IsPow2(number) ? 1 : 3,
+            _ => MaximumFlatOperations + 1
+        },
         BinaryExpressionSyntax or UnaryExpressionSyntax or CallExpressionSyntax or IndexExpressionSyntax => 1,
         _ => 0
     });
@@ -342,10 +400,10 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns a value whose code can run when the branch does not, or null when it could fail or do something else.</summary>
-    /// <param name="expected">The type of the variable that receives it.</param>
+    /// <param name="expected">The type of the variable that receives it, or null for a part of a value, which keeps its own type.</param>
     /// <param name="always">What is known whether the branch runs or not.</param>
     /// <param name="branch">What is known when the branch runs.</param>
-    private FlatValue? FlatValueOf(ExpressionSyntax expression, VelaType expected, FlatFacts facts, Scope always, Scope branch)
+    private FlatValue? FlatValueOf(ExpressionSyntax expression, VelaType? expected, FlatFacts facts, Scope always, Scope branch)
     {
         // A sum that fits when the branch runs does not need a check, and nobody uses its result when the branch does not run.
         // Any other operation, such as a division, must be proved without the condition.
@@ -353,9 +411,9 @@ internal sealed partial class CSharpEmitter
             or BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star });
         var names = new Scope(isSum ? branch : always);
         var result = EmitExpression(WithFacts(expression, facts, names), names, expected);
-        if (result.IntConstant is not null)
+        if (expected is not null)
         {
-            result = ConvertNumeric(expected, result, expression);
+            result = Widened(result, expected, expression);
         }
 
         if (!HasRange(result.Type) || PureOf(result) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0, MayBeMissing: false } pure)
@@ -366,6 +424,10 @@ internal sealed partial class CSharpEmitter
         var range = RangeOf(result);
         return new FlatValue(result.Type, pure.Code, RangeOf(expression, branch) is { } known ? range.Intersect(known) : range);
     }
+
+    /// <summary>Returns an Int as the Long that receives it. Its operations have already run as Int, where they can overflow.</summary>
+    private ExpressionResult Widened(ExpressionResult value, VelaType expected, ExpressionSyntax source) =>
+        value.Type.IsSameAs(VelaType.Int) && expected.IsSameAs(VelaType.Long) ? ConvertNumeric(expected, value, source) : value;
 
     /// <summary>Replaces what the condition makes safe or exact with names: the elements that it has read and the half of an even number.</summary>
     private ExpressionSyntax WithFacts(ExpressionSyntax expression, FlatFacts facts, Scope names)
@@ -378,8 +440,11 @@ internal sealed partial class CSharpEmitter
                 return unary with { Operand = WithFacts(unary.Operand, facts, names) };
             case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash, Left: NameExpressionSyntax number, Right: LiteralExpressionSyntax } half
                 when LoopFlow.IsLiteral(half.Right, 2) && number.Identifier.Text == facts.Even && names.TryLookup(facts.Even, out var variable) && HasRange(variable.Type):
+                // The literal can make the division of an Int a Long.
+                var type = EmitExpression(half, names).Type;
                 var range = RangeOf(variable, names);
-                return Named(new FlatValue(variable.Type, $"({EmitExpression(number, names).Code} >> 1)", new ValueRange(range.Min >> 1, range.Max >> 1)), half, names);
+                var code = $"({EmitExpression(number, names).Code} >> 1)";
+                return Named(new FlatValue(type, type.IsSameAs(variable.Type) ? code : $"((long){code})", new ValueRange(range.Min >> 1, range.Max >> 1)), half, names);
             case BinaryExpressionSyntax binary:
                 return binary with { Left = WithFacts(binary.Left, facts, names), Right = WithFacts(binary.Right, facts, names) };
             case CallExpressionSyntax call when IsConversion(call):
@@ -404,13 +469,14 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        var result = EmitExpression(masked, names, expected);
+        // Every part of the value is zero when the branch does not run, and so is the Long that an Int becomes.
+        var result = Widened(EmitExpression(masked, names), expected, expression);
         return HasRange(result.Type) ? new FlatValue(result.Type, result.Code, RangeOf(result).Union(ValueRange.Of(0)), IsZeroOutside: true) : null;
 
         ExpressionSyntax? Visit(ExpressionSyntax operand)
         {
             operand = LoopFlow.Unwrap(operand);
-            if (FlatValueOf(operand, expected, facts, always, branch) is { } value)
+            if (FlatValueOf(operand, null, facts, always, branch) is { } value)
             {
                 return Named(new FlatValue(value.Type, WithMask(value, mask), value.Range.Union(ValueRange.Of(0))), operand, names);
             }
@@ -421,7 +487,7 @@ internal sealed partial class CSharpEmitter
             }
 
             // Zero times any number is zero.
-            var right = binary.OperatorToken.Kind == TokenKind.Star && FlatValueOf(binary.Right, expected, facts, always, branch) is { } factor
+            var right = binary.OperatorToken.Kind == TokenKind.Star && FlatValueOf(binary.Right, null, facts, always, branch) is { } factor
                 ? Named(factor, binary.Right, names)
                 : Visit(binary.Right);
             return right is null ? null : binary with { Left = left, Right = right };

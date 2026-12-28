@@ -12,7 +12,7 @@ internal sealed class RandomBranches(int seed)
     private const int Functions = 40;
     private const int Calls = 8;
     private static readonly string[] Comparisons = ["<", "<=", ">", ">=", "==", "!="];
-    private static readonly string[] Ints = ["p", "q", "x", "x", "y", "y", "k", "k", "a[i]", "a[i]", "b[i]", "a[p]", "b[x & 7]", "i", "i", "2147483647"];
+    private static readonly string[] Ints = ["p", "q", "x", "x", "y", "y", "k", "k", "a[i]", "a[i]", "b[i]", "a[p]", "b[x & 7]", "i", "i", "c.size", "c.inner.size", "2147483647"];
     private static readonly string[] Longs = ["n", "t", "u[i]", "Long(x)", "Long(a[i])", "9223372036854775807L", "7919L"];
 
     private readonly Random _random = new(seed);
@@ -23,6 +23,10 @@ internal sealed class RandomBranches(int seed)
     private string Write()
     {
         _text.Append("""
+            class Inner(start: Int) { var size: Int = start; }
+
+            class Cell(start: Int) { var size: Int = start; var inner: Inner = Inner(start * 3); }
+
             fn ints(count: Int, seed: Int, scale: Int) -> Array<Int> {
                 let result = Array<Int>(count);
                 for i in 0..count { result[i] = ((i * 7919 + seed * 104729) % 17 - 8) * scale; }
@@ -100,6 +104,7 @@ internal sealed class RandomBranches(int seed)
             Line(1, $"var {name} = {Pick(["0L", "1L", "Long(k)", "9223372036854775800L", "-9223372036854775800L"])};");
         }
 
+        Line(1, "let cells = [Cell(k), Cell(2), Cell(-7)];");
         Line(1, "var step = 0;");
         Line(1, "try {");
         var isWhile = _random.Next(3) == 0;
@@ -110,6 +115,7 @@ internal sealed class RandomBranches(int seed)
 
         Line(2, isWhile ? $"while i < {Pick(["a.length", "b.length", "12"])} {{" : $"for i in {Pick(["0..", "0..", "0..", "0..", "0..", "-1..="])}a.length {{");
         Line(3, "step += 1;");
+        Line(3, "let c = cells[step % 3];");
         Line(3, $"let x = {Pick(["step * 5 % 11 - 5", "k - step", "step & 3", "if step > 3 { a[step - 3] } else { 2 }"])};");
         Line(3, $"let y = {Pick(["x + 1", "step % 3", "k"])};");
         for (var count = 1 + _random.Next(4); count > 0; count--)
@@ -163,7 +169,7 @@ internal sealed class RandomBranches(int seed)
     {
         0 or 1 => $"{Pick(Ints)} {Pick(Comparisons)} {Pick(Ints)}",
         2 => $"{Pick(Longs)} {Pick(Comparisons)} {Pick(Longs)}",
-        3 => $"{Pick(["x", "p", "a[i]"])} % 2 {Pick(["==", "!="])} 0",
+        3 => $"{Pick(["x", "p", "a[i]"])} % 2 {Pick(["==", "!="])} 0{Pick([string.Empty, string.Empty, "L"])}",
         4 => $"x {Pick(Comparisons)} {_random.Next(-4, 5)} {Pick(["&&", "||"])} y {Pick(Comparisons)} {Pick(["k", "2", "x"])}",
         5 => $"i >= 0 && i < {Pick(["a", "b"])}.length && {Pick(["a[i]", "b[i]"])} {Pick(Comparisons)} {Pick(["x", "k", "0"])}",
         6 => $"!({Pick(Ints)} {Pick(Comparisons)} {Pick(Ints)}{Pick([string.Empty, " && a[p] > 0", " || b[i] < 3"])})",
@@ -187,13 +193,17 @@ internal sealed class RandomBranches(int seed)
         _ => Pick(Ints)
     };
 
-    private string LongValue(string name) => _random.Next(7) switch
+    private string LongValue(string name) => _random.Next(9) switch
     {
         0 or 1 => $"{name} / 2L",
         2 => $"3L * {name} + 1L",
         3 => $"{Pick(Longs)} {Pick(["+", "-", "*"])} {Pick(Longs)}",
         4 => $"{name} - 1L",
         5 => $"Long({Pick(Ints)})",
+
+        // An Int that a Long receives can still overflow as an Int.
+        6 => IntValue(),
+        7 => $"{Pick(["p", "x"])} / 2L * {Pick(["k", "1000003"])} + {Pick(Longs)}",
         _ => Pick(Longs)
     };
 

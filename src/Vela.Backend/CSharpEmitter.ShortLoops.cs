@@ -6,8 +6,8 @@ using Vela.Core.Syntax;
 namespace Vela.Backend;
 
 /// <summary>
-/// Writes the limits of a loop such as <c>for dx in -1..=1</c> in its header. .NET only repeats the body in place of a loop
-/// when it sees the limits there, and no other optimization of loops pays off in so few iterations.
+/// Writes the limits of a loop such as <c>for dx in -1..=1</c> in its header. When nothing in the body can fail, .NET repeats
+/// it in place of the loop, but only if it sees the limits there. No other optimization of loops pays off in so few iterations.
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
