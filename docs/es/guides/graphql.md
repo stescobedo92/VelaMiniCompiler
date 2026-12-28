@@ -159,6 +159,7 @@ El servidor cierra el canal cuando el cliente se desconecta, cuando lo cierras t
 | Elementos de listas en una respuesta | 100 000 | `gql.limits` |
 | Tamaño de los argumentos que leen los campos | 1 MiB más 10 veces el tamaño del documento y sus variables | `gql.limits`: cada campo por encima de 2048 añade 512 bytes |
 | Anidamiento del texto del documento | 64 | Fijo |
+| Caracteres de un nombre, como un alias | 256 | Fijo |
 | Cuerpo de la petición | El límite del servidor | `http.set_max_body(server, bytes)` |
 
 - Comprueba los permisos dentro de la función, o para toda la ruta con `http.middleware`. Con alias, un cliente puede pedir el mismo campo varias veces.

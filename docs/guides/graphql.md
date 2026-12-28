@@ -159,6 +159,7 @@ The server closes the channel when the client disconnects, when you close it you
 | List items in a response | 100,000 | `gql.limits` |
 | Size of the arguments that the fields read | 1 MiB plus 10 times the size of the document and its variables | `gql.limits`: each field over 2,048 adds 512 bytes |
 | Nesting of the document text | 64 | Fixed |
+| Characters of a name, such as an alias | 256 | Fixed |
 | Request body | The limit of the server | `http.set_max_body(server, bytes)` |
 
 - Check permissions inside the handler, or for the whole endpoint with `http.middleware`. An alias can request the same field several times.
