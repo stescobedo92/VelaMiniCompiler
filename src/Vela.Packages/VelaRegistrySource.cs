@@ -15,6 +15,10 @@ public static class VelaRegistrySource
     private const string SettingName = "registrySource";
     private const long MaxSettingsBytes = 1024 * 1024;
 
+    // It does not repeat the address, which has a secret.
+    private const string CredentialsMessage =
+        "The address of the registry has a user name or a password. Vela does not send them. Write the address without them.";
+
     /// <summary>Gets the path of the user's settings file.</summary>
     public static string SettingsPath => Path.Combine(VelaUserDirectory.Location, "config.json");
 
@@ -78,6 +82,11 @@ public static class VelaRegistrySource
             throw new VelaRegistryRestoreException("The registry source is empty. It must be an absolute URL or an existing directory.");
         }
 
+        if (HasCredentials(source))
+        {
+            throw new VelaRegistryRestoreException(CredentialsMessage);
+        }
+
         if (Uri.TryCreate(source, UriKind.Absolute, out var uri))
         {
             // On Windows "C:\registry" is already an absolute file URI, but only its escaped form survives a round trip.
@@ -92,6 +101,13 @@ public static class VelaRegistrySource
                 $"Registry source '{source}' is neither an absolute URL, such as https://HOST/v3/index.json, nor an existing directory.");
     }
 
+    /// <summary>
+    /// Returns whether an address has a user name or a password. HTTP requests do not send them, so they would only end in
+    /// <c>vela.lock</c>, in error messages and in the settings.
+    /// </summary>
+    public static bool HasCredentials(string source) =>
+        Uri.TryCreate(source, UriKind.Absolute, out var address) && address.UserInfo.Length != 0;
+
     /// <summary>Returns whether two addresses name the same registry, such as its base URL and its service index.</summary>
     public static bool IsSame(string? left, string? right) =>
         string.Equals(left, right, StringComparison.Ordinal)
@@ -105,6 +121,11 @@ public static class VelaRegistrySource
         if (!Uri.TryCreate(source, UriKind.Absolute, out var address))
         {
             throw new VelaRegistryRestoreException($"Registry URL '{source}' is not a valid absolute URI.");
+        }
+
+        if (HasCredentials(source))
+        {
+            throw new VelaRegistryRestoreException(CredentialsMessage);
         }
 
         if (address.Scheme is not ("file" or "http" or "https"))

@@ -182,6 +182,12 @@ public sealed partial class VelaPackageResolver
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a source that is empty or has a null character.");
                 }
 
+                if (spec.Source is not null && VelaRegistrySource.HasCredentials(spec.Source))
+                {
+                    throw new VelaPackageException(
+                        $"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a user name or a password in its source. Vela does not send them. Write the address without them.");
+                }
+
                 if (spec.Path is null)
                 {
                     dependencies.Add(new VelaPackageDependency(dependencyName, string.Empty, spec.VersionRange, spec.Source));

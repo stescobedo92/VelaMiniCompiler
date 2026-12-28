@@ -205,6 +205,62 @@ public sealed class RegistryRestoreRegressionTests : IDisposable
         Assert.Equal(range != Version, indexRequested);
     }
 
+    [Theory]
+    [InlineData("slow", "is too slow: less than 64 KiB arrived in 0.2 seconds")]
+    [InlineData("cut", "could not be read until its end")]
+    public async Task ASlowArchiveEndsWithAnError(string failure, string expected)
+    {
+        var archive = CreateArchive("slow", "slow");
+        using var client = NewClient(request => request.RequestUri!.AbsolutePath.EndsWith(VelaDependencyArchive.Extension, StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new FailingStream(archive, isSlow: failure == "slow")) }
+            : MetadataResponse(request.RequestUri.AbsolutePath));
+
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync(PackageName, Version, "https://registry.example/vela/"));
+
+        Assert.Contains(expected, error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALargeArchiveMayTakeLongerThanTheLimit()
+    {
+        // Random text does not compress, so the archive needs several times the bytes that each limit asks for.
+        var archive = CreateArchive("large", Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(512 * 1024)));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var client = NewClient(
+            request => request.RequestUri!.AbsolutePath.EndsWith(VelaDependencyArchive.Extension, StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new SteadyStream(archive)) }
+                : MetadataResponse(request.RequestUri.AbsolutePath),
+            progressLimit: 0.75);
+
+        var restored = await client.RestoreAsync(PackageName, Version, "https://registry.example/vela/");
+
+        Assert.Equal(Version, restored.Version);
+        Assert.True(clock.Elapsed > client.ProgressLimit, $"The test took {clock.Elapsed}, so it does not prove anything.");
+    }
+
+    [Fact]
+    public async Task ARegistryThatDoesNotAnswerIsExplained()
+    {
+        using var client = NewClient(static _ => throw new TaskCanceledException("The request timed out.", new TimeoutException()));
+
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync(PackageName, Version, "https://registry.example/vela/"));
+
+        Assert.Contains("did not answer 'https://registry.example/vela/", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnAddressWithAPasswordIsRefusedWithoutRepeatingIt()
+    {
+        using var client = NewClient(static _ => throw new InvalidOperationException("Nothing must be asked."));
+        const string source = "https://someone:hidden-word@registry.example/vela/";
+
+        var restore = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync(PackageName, Version, source));
+        var normalize = Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize(source));
+
+        Assert.Contains("a user name or a password", restore.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden-word", $"{restore}{normalize}", StringComparison.Ordinal);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))
@@ -212,6 +268,12 @@ public sealed class RegistryRestoreRegressionTests : IDisposable
             Directory.Delete(_root, recursive: true);
         }
     }
+
+    private VelaRestoreClient NewClient(Func<HttpRequestMessage, HttpResponseMessage> respond, double progressLimit = 0.2) =>
+        new(new VelaPackageCache(Path.Combine(_root, "cache")), TestRegistry.Options(_root, allowUnsignedHttp: true), new StubHttpHandler(respond))
+        {
+            ProgressLimit = TimeSpan.FromSeconds(progressLimit)
+        };
 
     private static Task<string> ReadContentAsync(VelaRestoredPackage package) =>
         File.ReadAllTextAsync(Path.Combine(package.Path, "src", "lib.vela"));
@@ -250,5 +312,30 @@ public sealed class RegistryRestoreRegressionTests : IDisposable
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(respond(request));
+    }
+
+    /// <summary>Gives the first bytes of an archive, and then waits for ever or loses the connection.</summary>
+    private sealed class FailingStream(byte[] content, bool isSlow) : MemoryStream(content)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0)
+            {
+                return await base.ReadAsync(buffer[..8], cancellationToken);
+            }
+
+            await Task.Delay(isSlow ? Timeout.InfiniteTimeSpan : TimeSpan.Zero, cancellationToken);
+            throw new IOException("Connection reset by peer.");
+        }
+    }
+
+    /// <summary>Gives 64 KiB every 100 ms.</summary>
+    private sealed class SteadyStream(byte[] content) : MemoryStream(content)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(100, cancellationToken);
+            return await base.ReadAsync(buffer[..Math.Min(buffer.Length, 64 * 1024)], cancellationToken);
+        }
     }
 }

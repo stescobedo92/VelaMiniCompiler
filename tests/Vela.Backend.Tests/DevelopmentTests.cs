@@ -186,7 +186,8 @@ public sealed class DevelopmentTests
     [InlineData("demo = { version = \"1.0.0\", source = \"../fe\\u0000ed\" }", "a source that is empty or has a null character")]
     [InlineData("demo = { version = \"1.0.0\", source = \"file:///tmp/a%00b\" }", "a source that is empty or has a null character")]
     [InlineData("demo = { version = \"1.0.0\", source = \" \" }", "a source that is empty or has a null character")]
-    public void ADependencyWithANullCharacterNamesTheLine(string dependency, string problem)
+    [InlineData("demo = { version = \"1.0.0\", source = \"https://someone:hidden@feed.example/\" }", "a user name or a password in its source")]
+    public void ADependencyWithAnAddressThatCannotBeUsedNamesTheLine(string dependency, string problem)
     {
         var directory = Directory.CreateTempSubdirectory();
         try

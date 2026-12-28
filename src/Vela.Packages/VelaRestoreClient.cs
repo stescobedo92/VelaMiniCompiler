@@ -66,6 +66,9 @@ public sealed class VelaRestoreClient : IDisposable
 {
     private const long MaxMetadataBytes = 32L * 1024 * 1024;
     private const int CopyBufferSize = 81_920;
+
+    // An archive must bring this much in each ProgressLimit, or end. A total time would refuse a large one on a slow network.
+    private const int MinimumProgress = 64 * 1024;
     private const string TufDirectoryName = "tuf";
     private const string RootFileName = "root.json";
     private const string TargetsFileName = "targets.json";
@@ -109,6 +112,9 @@ public sealed class VelaRestoreClient : IDisposable
         : this(cache, options, handler)
     {
     }
+
+    /// <summary>Gets the time in which a download must bring at least 64 KiB or end.</summary>
+    internal TimeSpan ProgressLimit { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Gets the package cache used by this client.</summary>
     public VelaPackageCache Cache => _cache;
@@ -647,8 +653,8 @@ public sealed class VelaRestoreClient : IDisposable
     /// <summary>Returns the verified targets, or <see langword="null"/> for an allowed unsigned registry without metadata.</summary>
     private async Task<TufVerifiedTargets?> LoadHttpTargetsAsync(TrustContext trust, Uri registryUri, Uri tuf, CancellationToken cancellationToken)
     {
-        var rootJson = await TryDownloadMetadataAsync(trust, new Uri(tuf, RootFileName), allowMissing: true, cancellationToken).ConfigureAwait(false);
-        var targetsJson = await TryDownloadMetadataAsync(trust, new Uri(tuf, TargetsFileName), allowMissing: true, cancellationToken).ConfigureAwait(false);
+        var rootJson = await TryDownloadMetadataAsync(trust, new Uri(tuf, RootFileName), cancellationToken).ConfigureAwait(false);
+        var targetsJson = await TryDownloadMetadataAsync(trust, new Uri(tuf, TargetsFileName), cancellationToken).ConfigureAwait(false);
         if (rootJson is null && targetsJson is null)
         {
             if (trust.Required)
@@ -669,24 +675,20 @@ public sealed class VelaRestoreClient : IDisposable
         return await VerifyMetadataAsync(trust, registryUri, tuf, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Downloads TUF metadata; with <paramref name="allowMissing"/> a missing document yields <see langword="null"/>.</summary>
-    private async Task<string?> TryDownloadMetadataAsync(TrustContext trust, Uri url, bool allowMissing, CancellationToken cancellationToken)
+    /// <summary>Downloads TUF metadata, or returns <see langword="null"/> when the registry does not have the document.</summary>
+    private async Task<string?> TryDownloadMetadataAsync(TrustContext trust, Uri url, CancellationToken cancellationToken)
     {
         try
         {
-            return await TryDownloadStringAsync(url, allowMissing, cancellationToken).ConfigureAwait(false);
-        }
-        catch (VelaRegistryRestoreException ex) when (!trust.Required && !allowMissing)
-        {
-            _ = ex;
-            // Legacy callers may ask for a required document from an explicitly unsigned registry.
-            return null;
+            return await TryDownloadStringAsync(url, allowMissing: true, cancellationToken).ConfigureAwait(false);
         }
         catch (VelaRegistryRestoreException ex)
         {
+            // An error does not say that the registry is unsigned, so it stops the restore even when unsigned ones are allowed.
             throw new VelaRegistryRestoreException(
-                $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its TUF metadata "
-                + $"could not be downloaded: {ex.Message}",
+                trust.Required
+                    ? $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its TUF metadata could not be downloaded: {ex.Message}"
+                    : $"The TUF metadata of registry '{trust.Source}' could not be downloaded, so it is not known whether it is signed: {ex.Message}",
                 ex);
         }
     }
@@ -791,16 +793,26 @@ public sealed class VelaRestoreClient : IDisposable
 
         // New targets keys invalidate the old targets version (as TUF does for rotated timestamp/snapshot keys),
         // so a registry recovering from a key compromise can restart its numbering.
+        var knownDigest = trust.Record?.TargetsDigest;
         if (pinned is not null && !pinned.HasSameRole(trusted, TufVerifier.TargetsRole))
         {
             minimumTargetsVersion = 0;
+            knownDigest = null;
+        }
+
+        // A root that follows the pinned one counts from now on, whatever comes after it (TUF 5.3.8): the keys that it retires
+        // are not trusted again when its targets fail or the connection ends here.
+        if (pinned is not null && trusted.Version > pinned.Version)
+        {
+            _trustStore.Save(new TufTrustRecord(
+                trust.Source, anchorFingerprint, trusted.Version, minimumTargetsVersion, ToJsonElement(trusted.Json), knownDigest));
         }
 
         var targets = TufVerifier.VerifyTargets(trusted, targetsJson, minimumTargetsVersion);
         var targetsDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(targetsJson)));
-        if (trust.Record?.TargetsVersion == targets.Version
-            && trust.Record.TargetsDigest is not null
-            && !string.Equals(trust.Record.TargetsDigest, targetsDigest, StringComparison.Ordinal))
+        if (minimumTargetsVersion == targets.Version
+            && knownDigest is not null
+            && !string.Equals(knownDigest, targetsDigest, StringComparison.Ordinal))
         {
             throw new VelaRegistryRestoreException(
                 $"Registry '{trust.Source}' changed targets metadata version {targets.Version} without increasing its version; refusing the rollback or same-version replacement.");
@@ -889,7 +901,7 @@ public sealed class VelaRestoreClient : IDisposable
         if (tuf is not null)
         {
             var url = new Uri(tuf, string.Create(CultureInfo.InvariantCulture, $"{version}.{RootFileName}"));
-            return await TryDownloadMetadataAsync(trust, url, allowMissing: true, cancellationToken).ConfigureAwait(false);
+            return await TryDownloadMetadataAsync(trust, url, cancellationToken).ConfigureAwait(false);
         }
 
         var path = Path.Combine(
@@ -1120,14 +1132,7 @@ public sealed class VelaRestoreClient : IDisposable
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using var file = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize, useAsync: true);
-        try
-        {
-            await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex))
-        {
-            throw new VelaRegistryRestoreException($"Registry download from '{url}' failed: {ex.Message}", ex);
-        }
+        await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -1143,9 +1148,13 @@ public sealed class VelaRestoreClient : IDisposable
         {
             throw new VelaRegistryRestoreException($"Registry request to '{request.RequestUri}' failed: {ex.Message}", ex);
         }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new VelaRegistryRestoreException($"The registry did not answer '{request.RequestUri}' in {_http.Timeout.TotalSeconds:0} seconds.", ex);
+        }
     }
 
-    private static async Task CopyBoundedAsync(
+    private async Task CopyBoundedAsync(
         Stream source,
         Stream destination,
         long maxBytes,
@@ -1153,16 +1162,25 @@ public sealed class VelaRestoreClient : IDisposable
         CancellationToken cancellationToken)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
+        using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        stalled.CancelAfter(ProgressLimit);
         try
         {
             long total = 0;
+            long checkpoint = 0;
             int read;
-            while ((read = await source.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+            while ((read = await ReadAsync().ConfigureAwait(false)) > 0)
             {
                 total += read;
                 if (total > maxBytes)
                 {
                     throw new VelaRegistryRestoreException($"'{description}' is larger than the {maxBytes}-byte limit.");
+                }
+
+                if (total - checkpoint >= MinimumProgress)
+                {
+                    checkpoint = total;
+                    stalled.CancelAfter(ProgressLimit);
                 }
 
                 await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
@@ -1171,6 +1189,24 @@ public sealed class VelaRestoreClient : IDisposable
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        // Only the reads: an error of the destination, such as a full disk, is not one of the registry.
+        async ValueTask<int> ReadAsync()
+        {
+            try
+            {
+                return await source.ReadAsync(buffer.AsMemory(), stalled.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex) || ex is IOException)
+            {
+                throw new VelaRegistryRestoreException($"'{description}' could not be read until its end: {ex.Message}", ex);
+            }
+            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new VelaRegistryRestoreException(
+                    $"'{description}' is too slow: less than {MinimumProgress / 1024} KiB arrived in {ProgressLimit.TotalSeconds:0.#} seconds.", ex);
+            }
         }
     }
 
