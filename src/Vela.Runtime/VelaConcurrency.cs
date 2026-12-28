@@ -24,8 +24,8 @@ public sealed class VelaMutex : IDisposable
     // Stopping a thread and waking it up takes longer than most locks are held. SemaphoreSlim spins as many times.
     private const int Spins = 140;
 
-    // Between two gifts. The lock is idle until its new owner wakes up, so giving it every time would be slow.
-    private static readonly long Pause = Stopwatch.Frequency / 1000;
+    // Between two gifts, 10 ms. The lock is idle until its new owner wakes up, so giving it often would be slow.
+    private static readonly long Pause = Stopwatch.Frequency / 100;
 
     private readonly object _waiting = new();
     private int _state;
@@ -43,7 +43,7 @@ public sealed class VelaMutex : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Lock()
     {
-        if (!TryLock())
+        if (Interlocked.CompareExchange(ref _state, Taken, Free) != Free)
         {
             Wait();
         }
@@ -52,17 +52,16 @@ public sealed class VelaMutex : IDisposable
     /// <summary>Attempts to acquire the mutex without blocking.</summary>
     /// <returns><see langword="true"/> when the mutex was acquired.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryLock() => Interlocked.CompareExchange(ref _state, Taken, Free) == Free;
+    public bool TryLock() => TryTake(Taken);
 
     /// <summary>Releases the mutex.</summary>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Unlock(string sourceLocation)
     {
-        var state = Interlocked.CompareExchange(ref _state, Free, Taken);
-        if (state != Taken)
+        if (Interlocked.CompareExchange(ref _state, Free, Taken) != Taken)
         {
-            Wake(state, sourceLocation);
+            Wake(sourceLocation);
         }
     }
 
@@ -71,24 +70,35 @@ public sealed class VelaMutex : IDisposable
     {
     }
 
+    // The read keeps the memory of a taken lock in the processor that uses it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryTake(int state) =>
+        Volatile.Read(ref _state) == Free && Interlocked.CompareExchange(ref _state, state, Free) == Free;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Wait()
     {
-        for (var spinner = new SpinWait(); spinner.Count < Spins;)
+        // A thread that woke up takes the lock as awaited, because others may still wait.
+        for (var state = Taken; ; state = Awaited)
         {
-            spinner.SpinOnce(sleep1Threshold: -1);
-            if (Volatile.Read(ref _state) == Free && TryLock())
+            for (var spinner = new SpinWait(); spinner.Count < Spins;)
             {
-                return;
+                spinner.SpinOnce(sleep1Threshold: -1);
+                if (TryTake(state))
+                {
+                    return;
+                }
             }
-        }
 
-        var late = 0;
-        lock (_waiting)
-        {
-            // From this exchange on, releasing the lock needs _waiting, so its signal cannot come before the wait.
-            while (Interlocked.Exchange(ref _state, Awaited) != Free)
+            lock (_waiting)
             {
+                // From this exchange on, releasing the lock needs _waiting, so its signal cannot come before the wait.
+                if (Interlocked.Exchange(ref _state, Awaited) == Free)
+                {
+                    return;
+                }
+
+                var late = state == Awaited ? 1 : 0;
                 _late += late;
                 Monitor.Wait(_waiting);
                 _late -= late;
@@ -98,36 +108,25 @@ public sealed class VelaMutex : IDisposable
                     _nextGift = Stopwatch.GetTimestamp() + Pause;
                     return;
                 }
-
-                late = 1;
             }
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Wake(int state, string sourceLocation)
+    private void Wake(string sourceLocation)
     {
-        if (state != Free)
+        // It stays free if the lock was free, or if it was given and its new owner has not woken up yet.
+        var state = Free;
+        lock (_waiting)
         {
-            lock (_waiting)
+            if (!_isGiven)
             {
-                if (_isGiven)
-                {
-                    // It was released already, and its new owner has not woken up yet.
-                    state = Free;
-                }
-                else if (_late != 0 && Stopwatch.GetTimestamp() >= _nextGift)
-                {
-                    // The lock stays taken, and the thread that wakes up is its new owner.
-                    _isGiven = true;
-                }
-                else
-                {
-                    state = Interlocked.Exchange(ref _state, Free);
-                }
-
-                Monitor.Pulse(_waiting);
+                // Another release may have come first, so only a lock that is taken now can be given.
+                _isGiven = _late != 0 && Volatile.Read(ref _state) == Awaited && Stopwatch.GetTimestamp() >= _nextGift;
+                state = _isGiven ? Awaited : Interlocked.Exchange(ref _state, Free);
             }
+
+            Monitor.Pulse(_waiting);
         }
 
         if (state == Free)

@@ -60,7 +60,7 @@ Cada grupo parte de una señal de cancelación superior. El primer fallo cancela
 ## Bloqueos y pausas {#locks-and-sleep}
 `vela.concurrent` ofrece `mutex_create`, `mutex_lock`, `mutex_try_lock`, `mutex_unlock`, bloqueos para lectores y escritores y `sleep_async(ms, cancellation)`. Pasa los bloqueos a las funciones que comparten el estado.
 
-Las tareas que esperan un mutex no lo reciben en el orden en que llegaron. Una tarea en marcha puede tomarlo antes que otra que tiene que despertar. Para que una tarea muy activa no se quede con él, a veces `mutex_unlock` lo entrega directamente a una de las que esperan. Esto ocurre como mucho una vez cada milisegundo, porque es más lento.
+Las tareas que esperan un mutex no lo reciben en el orden en que llegaron. Una tarea en marcha puede tomarlo antes que otra que tiene que despertar. Para que una tarea muy activa no se quede con él, a veces `mutex_unlock` lo entrega directamente a una de las que esperan. Esto ocurre como mucho una vez cada diez milisegundos, porque es más lento.
 
 ## Compartir datos entre tareas {#share-data}
 

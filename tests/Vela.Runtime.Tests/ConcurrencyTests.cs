@@ -160,6 +160,24 @@ public sealed class ConcurrencyTests
         }
     }
 
+    [Fact]
+    public async Task ReleasingTwiceFailsWhenTheOtherReleaseComesFirst()
+    {
+        var (mutex, waiting) = LoseATurn(static mutex => mutex.Unlock(Line));
+        lock (Monitor(mutex))
+        {
+            // Both releases found the mutex taken. The first one frees it, and now it is time to give it again.
+            NextGift(mutex) = long.MaxValue;
+            mutex.Unlock(Line);
+            NextGift(mutex) = 0;
+            Assert.Throws<VelaConcurrencyException>(() => Wake(mutex, Line));
+        }
+
+        await waiting;
+        Assert.True(mutex.TryLock());
+        Assert.False(mutex.TryLock());
+    }
+
     [Theory]
     [InlineData(1, 1, 1)]
     [InlineData(1, 4, 4)]
@@ -380,6 +398,12 @@ public sealed class ConcurrencyTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_late")]
     private static extern ref int Late(VelaMutex mutex);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nextGift")]
+    private static extern ref long NextGift(VelaMutex mutex);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Wake")]
+    private static extern void Wake(VelaMutex mutex, string sourceLocation);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_waiting")]
     private static extern ref readonly object Monitor(VelaMutex mutex);

@@ -77,7 +77,7 @@ of relying on ambient synchronization.
 Tasks that wait for a mutex do not get it in the order in which they arrived. A
 task that is running can take it before one that has to wake up. So that a busy
 task cannot keep it for itself, a release sometimes gives the mutex directly to
-one that waits. This happens once each millisecond at most, because it is slower.
+one that waits. This happens once every ten milliseconds at most, because it is slower.
 
 ## Share data between tasks {#share-data}
 
