@@ -131,7 +131,7 @@ packages.example {
 
 El puerto 8080 sigue respondiendo sin cifrar para `healthcheck`, así que no lo publiques. Reemplaza el certificado antes de que pasen los 365 días y reinicia los dos.
 
-El cifrado no dice quién se conecta. El servidor cree la dirección que indica un proxy de confianza, así que `Registry__TrustedProxies` debe tener solo la dirección del proxy cuando hay algo más en la red. Si no, ese otro equipo elige una dirección para cada intento, y los límites de contraseñas incorrectas no lo detienen. En la red del ejemplo, inicia Caddy con `--ip 172.30.0.2` y usa `Registry__TrustedProxies=172.30.0.2`. Docker da a los demás contenedores una dirección de `--ip-range`, así que ninguno recibe esa. Una red sin esta opción puede dársela a otro contenedor, por lo que debes crear la red de nuevo.
+El cifrado no dice quién se conecta. El servidor cree la dirección que indica un proxy de confianza, así que `Registry__TrustedProxies` debe tener solo la dirección del proxy cuando hay algo más en la red. Si no, ese otro equipo elige una dirección para cada intento, y los límites de contraseñas incorrectas no lo detienen. En la red del ejemplo, inicia Caddy con `--ip 172.30.0.2` y usa `Registry__TrustedProxies=172.30.0.2`. Docker da a los demás contenedores una dirección de `--ip-range`, así que ninguno recibe esa. Una red sin esta opción puede dársela a otro contenedor, así que quita sus contenedores y la red, y créalos de nuevo.
 
 Si el proxy está en otro equipo, sigue estos pasos.
 
@@ -184,7 +184,14 @@ La imagen también contiene .NET y partes de Ubuntu, que tienen sus propias actu
 docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
 ```
 
-El contenedor en marcha sigue con la imagen anterior. Quítalo con `docker rm -f registry` y repite el comando `docker run`. Los datos están en el volumen `registry-data`.
+El contenedor en marcha sigue con la imagen anterior. Reemplázalo y guarda antes su registro de eventos, porque Docker lo borra con el contenedor.
+
+```sh
+docker logs registry > registry.log 2>&1
+docker stop registry && docker rm registry
+```
+
+Después repite el comando `docker run`. Los datos están en el volumen `registry-data`.
 
 ### Renovar la raíz {#renew}
 
@@ -194,7 +201,7 @@ Una raíz dura un año. El servidor avisa en su registro de eventos 60 días ant
 vela-registry renew-trust --dir trust
 ```
 
-Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido.
+Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido. Si el comando se interrumpe, ejecútalo otra vez.
 
 `--new-root-key` reemplaza la clave raíz, por ejemplo cuando la van a guardar otras personas. La clave anterior firma la raíz nueva por última vez y queda en `offline` como `root.key.pem.old`. Guarda la nueva igual que guardaste la anterior. Si otra persona tiene la clave anterior, esto no basta, porque puede firmar otra raíz para los clientes que no han visto la tuya. Publica la huella nueva y pide a todos que confíen otra vez en el registro con ella.
 

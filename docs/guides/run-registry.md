@@ -162,7 +162,8 @@ something else shares the network. Otherwise that something chooses an address f
 attempt, and the limits of wrong passwords do not stop it. In the network of the example,
 start Caddy with `--ip 172.30.0.2` and use `Registry__TrustedProxies=172.30.0.2`. Docker
 gives the other containers an address of `--ip-range`, so none of them gets that one. A
-network without this option can give it to another container: create the network again.
+network without this option can give it to another container: remove its containers and the
+network, and create them again.
 
 If the proxy is on another computer:
 
@@ -237,8 +238,15 @@ base images:
 docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
 ```
 
-The container that runs keeps the old image. Remove it with `docker rm -f registry` and
-repeat the `docker run` command: the data is in the volume `registry-data`.
+The container that runs keeps the old image. Replace it, and save its log first, because
+Docker deletes the log with the container:
+
+```sh
+docker logs registry > registry.log 2>&1
+docker stop registry && docker rm registry
+```
+
+Then repeat the `docker run` command. The data is in the volume `registry-data`.
 
 ### Renew the root {#renew}
 
@@ -252,7 +260,8 @@ vela-registry renew-trust --dir trust
 Copy the files that the command names to the server and restart it. Clients follow
 the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
-replaces the targets key: use it when the server may have been compromised.
+replaces the targets key: use it when the server may have been compromised. If the command
+stops before its end, run it again.
 
 `--new-root-key` replaces the root key, for example when other people will keep it. The
 old key signs the new root for the last time and stays in `offline` as
