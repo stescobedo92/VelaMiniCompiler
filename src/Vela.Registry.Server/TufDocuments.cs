@@ -39,7 +39,7 @@ internal sealed class TufSigningKey : IDisposable
                 ? new TufSigningKey(key)
                 : throw new InvalidOperationException($"'{path}' is not a P-256 private key.");
         }
-        catch (Exception exception) when (exception is ArgumentException or CryptographicException)
+        catch (Exception exception) when (exception is ArgumentException or CryptographicException or PlatformNotSupportedException)
         {
             // The message never includes file content.
             key.Dispose();
