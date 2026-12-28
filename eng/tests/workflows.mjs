@@ -149,7 +149,7 @@ const tools = [
   [/\b(?:gem|pip3?|pipx|uv|cargo|brew|winget|snap)\s.*\binstall\b/i, null],
   [/\b(?:npx|bunx|dnx|uvx|pipx run|dotnet tool exec|dotnet new install|gh extension|gh release download|add-apt-repository)\b/i, null],
   [/\bnpm .*\b(?:exec|x|create|init)\b/i, null],
-  [/\bnpm .*\b(?:install|i|add)\b/i, /^(?=.* --ignore-scripts )[^;&|]*\bnpm install(?: --prefix "[^"]*"| --?[\w-]+)*(?: (?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+)+$/],
+  [/\bnpm .*\b(?:install|i|add)\b/i, /^(?=.* --ignore-scripts )[^;&|]*\bnpm install(?: --prefix "[^"]*"| -[\w-]+)*(?: (?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+)+$/],
   [/\b(?:pnpm|yarn|bun)\s.*\b(?:install|i|add|dlx|x|create)\b/i, null],
   [/\b(?:Install|Save)-(?:Module|Script|PSResource|Package)\b/i, null],
   [/\bgit\s.*\bclone\b/i, null],

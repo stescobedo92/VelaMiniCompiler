@@ -73,10 +73,12 @@ test('the command shows the problems and fails', { skip: process.platform === 'w
     for (const [name, option] of [['dotnet', '--include-transitive'], ['npm', '--include=dev']]) {
       writeFileSync(path.join(work, 'bin', name), `#!/bin/sh\ncase "$*" in *${option}*) cat "${work}/${name}.json";; *) exit 9;; esac\n`, { mode: 0o755 });
     }
+    writeFileSync(path.join(work, 'registry.mjs'),
+      "import { readFileSync } from 'node:fs';\nglobalThis.fetch = async () => new Response(readFileSync(new URL('registry.json', import.meta.url)));\n");
     const run = (packages, deprecated, vulnerabilities) => {
       writeFileSync(path.join(work, 'dotnet.json'), JSON.stringify(report({ topLevelPackages: packages })));
       writeFileSync(path.join(work, 'npm.json'), JSON.stringify({ vulnerabilities }));
-      writeFileSync(path.join(work, 'registry.mjs'), `globalThis.fetch = async () => Response.json(${JSON.stringify({ version: '1.0.0', deprecated })});\n`);
+      writeFileSync(path.join(work, 'registry.json'), JSON.stringify({ version: '1.0.0', deprecated }));
       return spawnSync(process.execPath, ['--import', path.join(work, 'registry.mjs'), path.join(work, 'eng/tests/dependencies.mjs')],
         { encoding: 'utf8', env: { ...process.env, PATH: `${work}/bin:${process.env.PATH}` } });
     };
