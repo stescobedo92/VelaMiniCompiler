@@ -157,10 +157,12 @@ El servidor cierra el canal cuando el cliente se desconecta, cuando lo cierras t
 | Niveles de campos | 20 | `gql.limits(schema, niveles, campos, elementos)` |
 | Campos de todas las operaciones del documento, con los fragmentos expandidos | 2000 | `gql.limits` |
 | Elementos de listas en una respuesta | 100 000 | `gql.limits` |
+| Tamaño de los argumentos que leen los campos | 1 MiB más 10 veces el tamaño del documento y sus variables | `gql.limits`: cada campo por encima de 2048 añade 512 bytes |
 | Anidamiento del texto del documento | 64 | Fijo |
 | Cuerpo de la petición | El límite del servidor | `http.set_max_body(server, bytes)` |
 
 - Comprueba los permisos dentro de la función, o para toda la ruta con `http.middleware`. Con alias, un cliente puede pedir el mismo campo varias veces.
+- Un argumento cuenta cada vez que un campo lo lee, también a través de una variable o de un fragmento. Una petición que supera este límite se rechaza antes de ejecutar ningún campo. Los argumentos escritos en el documento también deben cumplirlo sin contar las variables, con todas sus operaciones y los campos que quita `@skip`. En una suscripción, cada evento vuelve a leer los argumentos de los campos anidados.
 - Llama a `gql.introspection(schema, false)` para ocultar el esquema a los clientes.
 - Limita el tamaño de cada página en la función, como hace `find` en el ejemplo.
 - Añade TLS, autenticación y [límites de peticiones](../overview/development#web) como en cualquier otra ruta.
