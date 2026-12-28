@@ -127,6 +127,26 @@ public sealed class ProcessTests : IDisposable
         Assert.Equal("éé", result.StandardOutput);
     }
 
+    [Theory]
+    [InlineData(4098, 0)]
+    [InlineData(4099, 1)]
+    [InlineData(4102, 1)]
+    [InlineData(4103, 2)]
+    public void ACutOutputHasWholeCharacters(int maximumBytes, int characters)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The output is read in blocks of 4096, and the first one ends in the middle of a character.
+        var ones = new string('1', 4095);
+        var result = VelaSystem.Exec("printf", ["%s", ones + "😀😀"], 10_000, maximumBytes, Here);
+
+        Assert.Equal(characters < 2, result.Truncated);
+        Assert.Equal(ones + string.Concat(Enumerable.Repeat("😀", characters)), result.StandardOutput);
+    }
+
     private static VelaProcessResult Shell(string command, string windowsCommand, int timeoutMilliseconds) => OperatingSystem.IsWindows()
         ? VelaSystem.Exec("cmd", ["/d", "/s", "/c", windowsCommand], timeoutMilliseconds, 4096, Here)
         : VelaSystem.Exec("sh", ["-c", command], timeoutMilliseconds, 4096, Here);

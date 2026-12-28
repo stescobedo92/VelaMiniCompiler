@@ -286,10 +286,15 @@ public static class VelaSystem
             using (reader)
             {
                 var buffer = new char[4096];
+                var kept = 0;
                 int count;
-                while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellation).ConfigureAwait(false)) > 0)
+                while ((count = await reader.ReadAsync(buffer.AsMemory(kept), cancellation).ConfigureAwait(false)) > 0)
                 {
-                    Append(buffer.AsSpan(0, count));
+                    // The first half of a character waits for the other one, so that a cut never separates them.
+                    count += kept;
+                    kept = char.IsHighSurrogate(buffer[count - 1]) ? 1 : 0;
+                    Append(buffer.AsSpan(0, count - kept));
+                    buffer[0] = buffer[count - 1];
                 }
             }
         }
