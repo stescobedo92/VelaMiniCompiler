@@ -18,6 +18,7 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 - **Programas.** `vela` inicia `dotnet`, Clang y el enlazador de un kernel con su ruta completa. Los busca en las carpetas absolutas de `PATH`, el enlazador también junto a Clang y, en Windows, Clang también donde lo instalan LLVM y Visual Studio. El adaptador de depuración busca `vela` en su propia carpeta y después en `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` y `velaPath` aceptan una ruta o un nombre que buscar.
 - **Runtime.** Una compilación usa los proyectos del runtime que están instalados con el compilador. La carpeta de tu programa no cambia cuáles son.
 - **Enlaces.** `vela doc` y `vela portable` no escriben a través de un enlace simbólico que esté dentro de la carpeta de trabajo, porque un proyecto puede incluir uno. Se detienen y dicen cuál es. Siguen los enlaces de otras carpetas.
+- **Mensajes.** Los caracteres de control y las marcas de dirección de un archivo fuente, un manifiesto o la respuesta de un registro son caracteres visibles en los mensajes de `vela`, como `␛`. La salida de tu programa no cambia.
 
 ## Adaptadores de ejecución {#runtime-adapters}
 

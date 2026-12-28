@@ -46,6 +46,9 @@ findings SEC-01 through SEC-12.
 - **Links.** `vela doc` and `vela portable` do not write through a symbolic link
   that is inside the working folder, because a project can include one. They stop
   and name it. They follow the links of other folders.
+- **Messages.** The control characters and the marks of direction in a source, a
+  manifest or an answer of a registry are visible characters in the messages of
+  `vela`, such as `␛`. The output of your program is not changed.
 
 ## Runtime adapters
 
