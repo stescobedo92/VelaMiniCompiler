@@ -1,4 +1,4 @@
-# Decision 0004: Two versions of the loops that the processor cannot guess
+# Decision 0005: Two versions of the loops that the processor cannot guess
 
 Date: 2026-12-28. Status: accepted.
 
@@ -117,11 +117,16 @@ the second one, because the processor has not learned the copy.
 - The code of a loop with two versions is written three times: the second
   version, the normal code that finishes what it leaves, and the normal version.
   A loop with more than 200 nodes, a `break`, a `return` or another loop keeps
-  one version, and a function has 7 at most.
+  one version. A function has 7 at most, and only 64 loops look for one, because
+  each one reads the code of the function again.
 - Generic functions, `async` functions, functions with lambdas and the builds
   for the debugger, the profiler and the coverage keep one version. So does a
   `while` whose condition calls a function, because the condition runs once more
-  when the second version ends the loop, and a loop that uses a view of a text.
+  when the second version ends the loop.
+- The function of the second version receives the variables of the loop, so each
+  one has to be in a C# variable of its own type. A loop keeps one version when
+  it uses a view of a text, a small array of the stack, an array of Bool that has
+  one bit for each element, or a list inside a table of lists.
 
 ## What would reverse it
 

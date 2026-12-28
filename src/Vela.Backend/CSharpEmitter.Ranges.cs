@@ -98,7 +98,7 @@ internal sealed partial class CSharpEmitter
     /// Records what is known after a statement that computes a value: the elements that it reads or changes exist, so their
     /// indexes are not negative and can grow by one. A real number can wait for its test, so its index proves nothing yet.
     /// </summary>
-    /// <param name="changed">The variable that takes the value of the expression, whose previous value was the index.</param>
+    /// <param name="changed">The variable that takes the value of the expression. In the expression, its name means the previous value, or another variable.</param>
     private void AssumeDone(ExpressionSyntax expression, string? changed, Scope scope)
     {
         if (!_optimize || _hasClosures)
@@ -107,7 +107,7 @@ internal sealed partial class CSharpEmitter
         }
 
         if (Semantics.OperationTree.Walk(expression).Any(node => node is AssignmentExpressionSyntax ? !ReferenceEquals(node, expression)
-            : node is IndexExpressionSyntax read && ElementType(read, scope) is not { Name: "Int" or "Long" or "UInt" or "Bool" or "Array" or "List" }))
+            : node is IndexExpressionSyntax read && ElementType(read, scope, changed) is not { Name: "Int" or "Long" or "UInt" or "Bool" or "Array" or "List" }))
         {
             return;
         }
@@ -150,7 +150,7 @@ internal sealed partial class CSharpEmitter
                     expression = operation.Left;
                     continue;
                 case IndexExpressionSyntax read:
-                    if (ElementType(read, scope) is not null)
+                    if (ElementType(read, scope, changed) is not null)
                     {
                         AssumeIndex(read.Index, scope, changed);
                     }
@@ -183,12 +183,13 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns the type of an element of a list or an array that a variable has, or null for any other expression.</summary>
-    private static VelaType? ElementType(IndexExpressionSyntax read, Scope scope)
+    /// <param name="changed">A name that means another variable now, which can have another type, or null.</param>
+    private static VelaType? ElementType(IndexExpressionSyntax read, Scope scope, string? changed)
     {
         var collection = Unwrap(read.Receiver) switch
         {
-            NameExpressionSyntax name when scope.TryLookup(name.Identifier.Text, out var variable) => variable.Type,
-            IndexExpressionSyntax outer => ElementType(outer, scope),
+            NameExpressionSyntax name when name.Identifier.Text != changed && scope.TryLookup(name.Identifier.Text, out var variable) => variable.Type,
+            IndexExpressionSyntax outer => ElementType(outer, scope, changed),
             _ => null
         };
         return collection is { Name: "Array" or "List", TypeArguments: [var element] } ? element : null;

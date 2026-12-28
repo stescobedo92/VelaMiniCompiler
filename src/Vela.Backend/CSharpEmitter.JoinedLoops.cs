@@ -149,7 +149,7 @@ internal sealed partial class CSharpEmitter
 
             if (variable.Name != loop.Syntax.Identifier.Text && IsCSharpName(variable.CSharpCode) && UsesName(text, variable.CSharpCode))
             {
-                if (variable.Value is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type))
+                if (!variable.IsPlain || HasUnknown(variable.Type))
                 {
                     return null;
                 }

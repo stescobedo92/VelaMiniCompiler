@@ -47,6 +47,37 @@ public sealed class ElementIndexTests
     [InlineData("total += Int(d[i]);")]
     public void MovingAnyOtherVariableKeepsItsCheck(string statement) => Check(statement, isChecked: true);
 
+    // The new variable is a list, but the one that the program reads is a map, whose keys can be any number.
+    [Theory]
+    [InlineData("Int", "let lists = lists[key]; key += 1; print(key + lists.count);")]
+    [InlineData("Int", "let lists = lists[key]; print(key * x + x * 3 + key * 5 + lists.count);")]
+    [InlineData("Int", "let lists = (lists[key])[0]; key += 1; print(key + lists);")]
+    [InlineData("Long", "let lists = lists[key]; print(Int(key) + lists.count);")]
+    [InlineData("Long", "let lists = lists[key]; print(key + 1L + Long(lists.count));")]
+    public void AVariableThatHidesAMapProvesNothingAboutTheKeys(string type, string statement)
+    {
+        var suffix = type == "Long" ? "L" : string.Empty;
+        string[] keys = [$"-7{suffix}", $"7{suffix}", $"2147483647{suffix}", $"-2147483647{suffix} - 1{suffix}", .. type == "Long" ? ["5000000000L", "9223372036854775807L"] : Array.Empty<string>()];
+        var source = $$"""
+            fn run(lists: HashMap<{{type}}, List<Int>>, from: {{type}}, x: Int) -> Void {
+                var key = from;
+                key += {{type}}(x) - 4{{suffix}};
+                try {
+                    if x > 1 { {{statement}} }
+                } catch VelaRuntimeException error {
+                    print(error.message);
+                }
+            }
+
+            fn main() -> Void {
+                let lists = HashMap<{{type}}, List<Int>>();
+                {{string.Concat(keys.Select(static key => $"lists[{key}] = List<Int>(); lists[{key}].append(1); "))}}
+                {{string.Concat(keys.Select(static key => $"run(lists, {key}, 4); "))}}
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     private static void Check(string statement, bool isChecked)
     {
         var source = $$"""

@@ -20,6 +20,7 @@ internal sealed partial class CSharpEmitter
     private const int MaximumPlaces = 2;
     private const int MaximumVersionNodes = 200;
     private const int MaximumBodyVersions = 7;
+    private const int MaximumAttempts = 64;
 
     // A loop with fewer iterations than this is not worth a look at the forecast.
     private const int LeastIterations = 4;
@@ -49,6 +50,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the loops with two versions. Writing a loop again uses the same forecast.</summary>
         public List<SyntaxNode> Loops { get; } = [];
+
+        /// <summary>Gets or sets how many times a loop has looked for its second version.</summary>
+        public int Attempts { get; set; }
     }
 
     /// <summary>A piece of the normal version of a loop that is different in the second one.</summary>
@@ -163,11 +167,18 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
+        // Looking for the variables of a loop reads the function again, so there is a limit for the loops that fail too.
+        var number = _shape.Loops.FindIndex(other => ReferenceEquals(other, loop.Syntax));
+        if ((number < 0 && _shape.Loops.Count == MaximumBodyVersions) || _shape.Attempts++ >= MaximumAttempts)
+        {
+            return;
+        }
+
         var normal = _writer.Since(start);
         var body = normal[(normal.IndexOf(header, StringComparison.Ordinal) + header.Length + Environment.NewLine.Length)..];
         var places = loop.Places.DistinctBy(static place => place.Normal).Where(place => body.Contains(place.Normal, StringComparison.Ordinal)).ToList();
         var isSeparate = !nodes.Any(CallsItself);
-        var parameters = isSeparate ? ParametersOf(normal, scope, bounds) : [];
+        var parameters = isSeparate ? ParametersOf(normal, nodes, scope, bounds) : [];
         if (places.Count is 0 or > MaximumPlaces || parameters is null)
         {
             return;
@@ -181,14 +192,8 @@ internal sealed partial class CSharpEmitter
         var least = places.Max(static place => place.Least);
         var races = least == 0;
 
-        var number = _shape.Loops.FindIndex(other => ReferenceEquals(other, loop.Syntax));
         if (number < 0)
         {
-            if (_shape.Loops.Count == MaximumBodyVersions)
-            {
-                return;
-            }
-
             number = _shape.Loops.Count;
             _shape.Loops.Add(loop.Syntax);
         }
@@ -354,18 +359,20 @@ internal sealed partial class CSharpEmitter
     /// Returns the variables that a loop needs in a function of its own and whether it can change them, or null when it uses
     /// something else that only its place has.
     /// </summary>
-    private List<(string Type, string Name, bool IsChanged)>? ParametersOf(string loop, Scope scope, (string Type, string Name)[] bounds)
+    /// <param name="loop">The C# code of the loop.</param>
+    /// <param name="nodes">The parts of the loop in the program.</param>
+    private List<(string Type, string Name, bool IsChanged)>? ParametersOf(string loop, List<SyntaxNode> nodes, Scope scope, (string Type, string Name)[] bounds)
     {
-        var length = loop.Length;
-
         // What a failed loop has changed is visible in the handler of the exception. The fields of a struct are not in a function.
         if (_hasHandlers || _currentObject?.Syntax.Kind == ObjectDeclarationKind.Struct || _reused.Values.Any(reused => UsesName(loop, reused.Name)) || UsesName(loop, "__velaArena"))
         {
             return null;
         }
 
-        // The names in the path of the source are not variables.
-        loop = Locations().Replace(loop, string.Empty);
+        // The names in the path of the source are not variables. A text of the program can look like one, so the names that the
+        // program writes in the loop count wherever they are.
+        var withoutPaths = Locations().Replace(loop, string.Empty);
+        var names = nodes.OfType<NameExpressionSyntax>().Select(static name => name.Identifier.Text).ToHashSet(StringComparer.Ordinal);
         var parameters = bounds.Select(static bound => (bound.Type, bound.Name, IsChanged: false)).ToList();
         foreach (var variable in scope.VisibleVariables())
         {
@@ -374,28 +381,36 @@ internal sealed partial class CSharpEmitter
                 parameters.Add((CSharpType(variable.Type.TypeArguments[0]) + "[]", items, variable.Mutable));
             }
 
-            // The code of a view creates a text, and the loop uses the name inside it.
-            if (variable.View is { } view && UsesName(loop, view))
+            if (!names.Contains(variable.Name) && !(IsCSharpName(variable.CSharpCode) && UsesName(withoutPaths, variable.CSharpCode)))
             {
-                return null;
+                continue;
             }
 
-            if (IsCSharpName(variable.CSharpCode) && UsesName(loop, variable.CSharpCode))
+            if (variable.IsPlain && !HasUnknown(variable.Type))
             {
+                // Another variable with this name hides it in the loop.
+                if (!UsesName(loop, variable.CSharpCode))
+                {
+                    continue;
+                }
+
                 // A struct can change in its place, also in a 'let' or in a parameter. The other variables with one are copies.
                 var hasStruct = HasStruct(variable.Type);
-                if (variable.Value is not null || variable.IsSpan || variable.Shared is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type)
-                    || (hasStruct && variable.Kind is not (BindingKind.Local or BindingKind.Parameter)))
+                if (hasStruct && variable.Kind is not (BindingKind.Local or BindingKind.Parameter))
                 {
                     return null;
                 }
 
                 parameters.Add((CSharpType(variable.Type), variable.CSharpCode, variable.Mutable || hasStruct));
             }
+            else if (!variable.IsConstant && variable.CSharpCode != "this" && !variable.CSharpCode.StartsWith("this.", StringComparison.Ordinal))
+            {
+                return null;
+            }
         }
 
         // A name that the function has declared before is something that these variables do not explain.
-        var before = GeneratedNames().Matches(_writer.Since(_functionStart)[..^length]).Select(static name => name.Value).ToHashSet(StringComparer.Ordinal);
+        var before = GeneratedNames().Matches(_writer.Since(_functionStart)[..^loop.Length]).Select(static name => name.Value).ToHashSet(StringComparer.Ordinal);
         before.ExceptWith(parameters.Select(static parameter => parameter.Name));
         return GeneratedNames().Matches(loop).Any(name => before.Contains(name.Value)) ? null : parameters;
     }

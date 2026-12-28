@@ -16,9 +16,6 @@ internal sealed partial class CSharpEmitter
     // More tests than this in one group would keep too many values alive.
     private const int MaximumGroupTests = 24;
 
-    private static readonly System.Buffers.SearchValues<char> NameCharacters =
-        System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
-
     private readonly bool _optimize;
     private int _valueIdentifier;
     private ArithmeticGroup? _group;
@@ -808,7 +805,7 @@ internal sealed partial class CSharpEmitter
     // An index of 64 bits stands for an Int.
     private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : CSharpType(variable.Type);
 
-    private static bool IsCSharpName(string code) => code.Length > 0 && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;
+    private static bool IsCSharpName(string code) => code.Length > 0 && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.Skip(1).All(IsNamePart);
 
     /// <summary>Writes an assignment that is a statement, now or together with the ones around it.</summary>
     private void WriteAssignment(ExpressionResult assignment, SyntaxNode source, Scope scope)

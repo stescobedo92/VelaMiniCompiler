@@ -6,6 +6,7 @@ namespace Vela.Backend.Tests;
 public sealed class LoopVersionTests
 {
     private const string Condition = "p[k] && !q[k] && a[k] > x";
+    private static readonly string[] _names = ["own", "año"];
 
     [Theory]
     [InlineData("for k in 0..a.length { if TEST { total += 1; } }", true)]
@@ -220,6 +221,89 @@ public sealed class LoopVersionTests
         _ = GeneratedProgram.RunBothWays(source);
     }
 
+    // The emitter writes a variable in many ways, and the function of the second version can receive only some of them. In the
+    // functions with the other name, everything is inside a loop, which changes the way of some variables. The last number is how
+    // many of the eight loops have two versions.
+    [Theory]
+    [InlineData("let own = Array<Int>(16);", "own[k & 15] += 1; total += own[a[k]];", "{own[3]}", 4)]
+    [InlineData("let own = Array<Int>(a.length);", "own[k] += 1; total += own[a[k]];", "{own[3]}", 8)]
+    [InlineData("let own = Array<Bool>(20);", "own[k & 15] = true; if own[a[k]] { total += 1; }", "{own[3]}", 8)]
+    [InlineData("let own = Array<Bool>(5000);", "own[k & 15] = true; if own[a[k]] { total += 1; }", "{own[3]}", 4)]
+    [InlineData("let own = Array<Bool>(a.length + 1);", "own[k + 1] = true; if own[a[k]] { total += 1; }", "{own[3]}", 4)]
+    [InlineData("let own = List<List<Int>>(); for r in 0..20 { own.append(List<Int>()); own[r].append(r); }", "own[a[k]].append(k); total += own[a[k]][0];", "{own[3].count}", 8)]
+    [InlineData("let own = List<List<Int>>(); for r in 0..20 { own.append(List<Int>()); }", "own[a[k]].append(k); total += own[a[k]].count;", "{own[3].count}", 0)]
+    [InlineData("let rows = List<List<Int>>(); for r in 0..20 { rows.append(List<Int>()); } let own = rows[3];", "own.append(k); total += own.count;", "{own.count}", 0)]
+    [InlineData("let own = List<Int>();", "own.append(k); total += own.count;", "{own.count}", 8)]
+    [InlineData("let own = HashMap<Int, Int>();", "own[a[k]] = k; total += own[a[k]];", "{own.count}", 8)]
+    [InlineData("let own = text.trim(line);", "total += text.code_at(own, k & 3);", "{text.length(own)}", 0)]
+    [InlineData("let own = $\"{a.length}\";", "total += text.length(own);", "{own}", 8)]
+    [InlineData("var own = Pair(1, 2);", "own = own with { left: own.left + 1 }; total += own.left;", "{own.left}", 8)]
+    [InlineData("let (own, other) = (a.length, 3);", "total += own + other;", "{own}", 8)]
+    [InlineData("const own = 5;", "total += own;", "{own}", 8)]
+    [InlineData("let own = fn(x: Int) -> Int { return x * 3; };", "total += own(k);", "{own(2)}", 0)]
+    [InlineData("let own = Counter(3);", "own.add(k); total += own.sum;", "{own.sum}", 8)]
+    [InlineData("var own = Shape.Circle(4);", "total += match own { case Circle(r) => r, case Point => 1 }; if k == 40 { own = Shape.Point; }", "{total}", 8)]
+    public void ALoopCanUseAnyVariable(string declaration, string use, string shown, int versions)
+    {
+        var functions = string.Empty;
+        var calls = string.Empty;
+        foreach (var name in _names)
+        {
+            foreach (var isCounted in new[] { true, false })
+            {
+                var body = $"if p[k] && !q[k] && a[k] > 2 {{ {use} }} if k % 50 == 7 {{ print($\"{shown}:12:30\"); print($\"#line {shown}\"); }}";
+                var scan = $"while i < a.length && a[i] < 9 {{ i += 1; }} {use} i += 1;";
+                var id = name + isCounted;
+                var (repeat, end) = name == _names[1] ? ("for round in 0..2 {", "}") : (string.Empty, string.Empty);
+                functions += $$"""
+                    fn flat{{id}}(p: Array<Bool>, q: Array<Bool>, a: Array<Int>, line: Text) -> Int {
+                        var total = 0;
+                        {{repeat}}
+                        {{declaration}}
+                        {{(isCounted ? $"for k in 0..a.length {{ {body} }}" : $"var k = 0; while k < a.length {{ {body} k += 1; }}")}}
+                        print($"{{shown}}");
+                        {{end}}
+                        return total;
+                    }
+
+                    fn scan{{id}}(p: Array<Bool>, q: Array<Bool>, a: Array<Int>, line: Text) -> Int {
+                        var total = 0;
+                        {{repeat}}
+                        var i = 0;
+                        {{declaration}}
+                        {{(isCounted ? $"for k in 0..40 {{ {scan} }}" : $"var k = 0; while k < 40 {{ {scan} k += 1; }}")}}
+                        print($"{{shown}} {i}");
+                        {{end}}
+                        return total;
+                    }
+
+
+                    """.Replace("own", name, StringComparison.Ordinal);
+                calls += $"print(flat{id}(p, q, a, \" some words \")); print(scan{id}(p, q, a, \" some words \")); ";
+            }
+        }
+
+        var source = $$"""
+            include vela.core.text as text;
+
+            record Pair { left: Int; right: Int; }
+            enum Shape { Circle(radius: Int), Point }
+            class Counter(first: Int) { var sum: Int = first; fn add(x: Int) -> Void { self.sum += x; } }
+
+            {{functions}}
+            fn main() -> Void {
+                let n = 400;
+                let p = Array<Bool>(n);
+                let q = Array<Bool>(n);
+                let a = Array<Int>(n);
+                for k in 0..n { p[k] = k * 7 % 5 > 1; q[k] = k * 11 % 7 > 4; a[k] = k * 7919 % 13; }
+                {{calls}}
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(versions, GeneratedProgram.Generate(source, optimize: true).Split("ref VelaForecast __velaForecast0 = ").Length - 1);
+    }
+
     // The code of the second version uses names of .NET, and one of its own for each function.
     [Theory]
     [InlineData("fn run(p: Array<Bool>, System: Int) -> Int { var total = System; for k in 0..p.length { if p[k] && !p[k] && p[k] { total += 1; } } return total; }", "")]
@@ -390,5 +474,31 @@ public sealed class LoopVersionTests
         var generated = GeneratedProgram.Generate(source, optimize: true);
         Assert.Contains("__velaForecasts.Item7;", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("__velaForecasts.Item8;", generated, StringComparison.Ordinal);
+    }
+
+    // Each loop that looks for its second version reads the function again. The minute is for a very busy computer: it takes about a second.
+    [Theory]
+    [InlineData("for k in 0..a.length { if p[k] && q[k] && a[k] > 1 { total += 1; } }")]
+    [InlineData("k = 0; while total < 9 { if p[k] && q[k] && a[k] > 1 { total += 1; } k += 1; }")]
+    [InlineData("k = 0; while total < 9 { if p[k] && q[k] && a[k] > 1 { total += text.length(word); } k += 1; }")]
+    public void AFunctionWithThousandsOfLoopsDoesNotTakeLong(string loop)
+    {
+        var loops = string.Concat(Enumerable.Repeat(loop + "\n", 6000));
+        var source = $$"""
+            include vela.core.text as text;
+
+            fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>, line: Text) -> Int {
+                let word = text.trim(line);
+                var total = 0;
+                var k = 0;
+                {{loops}}
+                return total;
+            }
+
+            fn main() -> Void { print(count(Array<Bool>(3), Array<Bool>(3), Array<Int>(3), " a ")); }
+            """;
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        _ = GeneratedProgram.Generate(source, optimize: true);
+        Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(start), TimeSpan.Zero, TimeSpan.FromMinutes(1));
     }
 }

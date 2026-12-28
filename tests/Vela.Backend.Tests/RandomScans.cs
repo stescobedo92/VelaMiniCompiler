@@ -109,6 +109,8 @@ internal sealed class RandomScans(int seed, bool hasConditions)
         Line(1, "let own = Tally(0, 1);");
         Line(1, "let pair = Pair(Tally(2, 3), 4);");
         Line(1, "let view = text.trim(\" one more \");");
+        Line(1, "let marks = Array<Bool>(2000);");
+        Line(1, "let año = Array<Int>(16);");
         if (isGuarded)
         {
             Line(1, "try {");
@@ -160,7 +162,7 @@ internal sealed class RandomScans(int seed, bool hasConditions)
             Line(1, "}");
         }
 
-        Line(1, "return $\"{i} {j} {total} {sum} {seen} {word} {c.length} {own.hits} {own.sum} {pair.tally.sum} {pair.other} {g.hits} {g.sum} {source.asked}\";");
+        Line(1, "return $\"{i} {j} {total} {sum} {seen} {word} {c.length} {own.hits} {own.sum} {pair.tally.sum} {pair.other} {g.hits} {g.sum} {source.asked} {marks[7]} {año[5]}\";");
         Line(0, "}");
         Line(0, string.Empty);
     }
@@ -238,7 +240,11 @@ internal sealed class RandomScans(int seed, bool hasConditions)
                 "own.sum = total & 7;",
                 "pair.tally.add(total); pair.other += 1;",
                 "g.add(k); g.hits += 1;",
-                "if k < text.length(view) { total += text.code_at(view, k) & 7; }"
+                "if k < text.length(view) { total += text.code_at(view, k) & 7; }",
+                "marks[k] = true; if marks[total & 1023] { total += 1; }",
+                "marks[i] = !marks[i];",
+                "año[k & 15] += 1; total += año[total & 15];",
+                "if k == 3 { word = $\"{pair.other}:12:30\"; }"
             ]).Replace("let n =", $"let n{++_identifier} =", StringComparison.Ordinal).Replace("n & 7", $"n{_identifier} & 7", StringComparison.Ordinal).Replace("if n >", $"if n{_identifier} >", StringComparison.Ordinal));
         }
     }

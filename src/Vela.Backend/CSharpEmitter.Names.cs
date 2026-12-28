@@ -24,7 +24,7 @@ internal sealed partial class CSharpEmitter
         "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
         "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
         "Range", "ReadOnlyMemory", "ReadOnlySpan", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
-        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void",
+        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueTuple", "ValueType", "View", "Void",
 
         // The generated code discards values with it.
         "_"

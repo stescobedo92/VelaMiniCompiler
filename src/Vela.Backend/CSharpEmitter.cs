@@ -3479,6 +3479,10 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
         public ExpressionResult? Value { get; init; }
+
+        /// <summary>Whether its value is in one C# variable that has the C# type of <see cref="Type"/>, so another function can receive it.</summary>
+        /// <remarks>The code of a view of a text and of a shared record is not a name.</remarks>
+        public bool IsPlain => IsCSharpName(CSharpCode) && CSharpCode != "this" && Value is null && !IsSpan && !IsPacked && Place == ListPlace.Own;
     }
 
     private enum ConstraintKind
