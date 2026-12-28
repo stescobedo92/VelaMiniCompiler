@@ -298,6 +298,18 @@ public sealed class EnumMatchTests
         GeneratedProgram.RunBothWays(source);
     }
 
+    /// <summary>A constant is computed before the rest of the program, when nothing is known about its calls yet.</summary>
+    [Theory]
+    [InlineData("return match n { case 1 => 2, default => 3 };")]
+    [InlineData("return match n { case X => 2, default => 3 };")]
+    [InlineData("match n { case 1 { return 2; } default { return 3; } }")]
+    public void AConstantThatCallsAFunctionWithAMatchIsAnError(string body)
+    {
+        var source = new SourceText($"fn pick(n: Int) -> Int {{ {body} }} const X = pick(1); fn main() -> Void {{ print(X); }}", "constant.vela");
+        Assert.Contains(VelaCompiler.Compile(source).Diagnostics, static diagnostic => diagnostic.Code == "VEL3034");
+        Assert.Contains(VelaCompiler.CompileLibrary(source, "constant").Compilation.Diagnostics, static diagnostic => diagnostic.Code == "VEL3034");
+    }
+
     [Theory]
     [InlineData("record Host { System: Int; fn pick(x: Light) -> Int { return match x { case Red => 1, case Green => self.System }; } }", "Host(7).pick(x)")]
     [InlineData("class Host(start: Int) { var System: Int = start; fn pick(x: Light) -> Int { match x { case Red { return 1; } case Green { return self.System; } } } }", "Host(7).pick(x)")]
