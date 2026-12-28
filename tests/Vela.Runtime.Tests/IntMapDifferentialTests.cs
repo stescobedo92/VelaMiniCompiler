@@ -150,6 +150,46 @@ public sealed class IntMapDifferentialTests
         }
     }
 
+    [Fact]
+    public void AMapThatGrowsWithoutAPlaceForAKeyKeepsAllOfThem()
+    {
+        const int Capacity = 100;
+        const int Slots = 4 * Capacity;
+        const int First = 100;
+        const int Group = 17;
+        var bySlot = Enumerable.Range(0, 200_000).ToLookup(static key => (int)(((ulong)ShortHash(key) * Slots) >> 32));
+        int[] group = [.. Enumerable.Range(First, Group).Select(slot => bySlot[slot].First())];
+        int[] others = [.. Enumerable.Range(0, Capacity).Select(index => bySlot[First + 40 + (2 * index)].First())];
+        var late = bySlot[First].ElementAt(1);
+        var map = new VelaHashMap<int, int>(Capacity);
+        foreach (var key in others)
+        {
+            map.Set(key, key);
+        }
+
+        // The last position gets a key of the group and the first ones the rest, so the new index is almost full when it has no
+        // place for a key.
+        Assert.True(map.Remove(others[^1]));
+        map.Set(late, late);
+        for (var index = Group - 1; index >= 0; index--)
+        {
+            Assert.True(map.Remove(others[index]));
+        }
+
+        foreach (var key in group)
+        {
+            map.Set(key, key);
+        }
+
+        map.Reserve(Capacity + 1);
+
+        int[] expected = [.. others[Group..^1], .. group, late];
+        Assert.Equal(expected.Length, map.Count);
+        Assert.All(expected, key => Assert.True(map.Contains(key)));
+        Assert.All(expected, key => Assert.True(map.Remove(key)));
+        Assert.Equal(0, map.Count);
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(20)]
