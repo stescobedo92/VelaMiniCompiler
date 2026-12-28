@@ -72,11 +72,11 @@ internal sealed partial class CSharpEmitter
         }
 
         var declared = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal);
+        var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var statement in body.Statements.SkipLast(1))
         {
-            // The value of a variable cannot have the name of one that comes later, so reading them always ends.
-            if (statement is not LetStatementSyntax { Type: null } let || OperationTree.Walk(let.Initializer).Any(node => node is NameExpressionSyntax name && name.Identifier.Text == let.Identifier.Text)
-                || !declared.TryAdd(let.Identifier.Text, let.Initializer))
+            // Without variables that hide another one, reading them always ends.
+            if (statement is not LetStatementSyntax { Type: null } let || HidesUsedName(let, used) || !declared.TryAdd(let.Identifier.Text, let.Initializer))
             {
                 return null;
             }
@@ -181,7 +181,9 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private (string[] Before, string[] After)? TableLoopOver(HirFor loop, Scope scope, VariableSymbol element)
     {
-        if (loop.Syntax.IsDestructuring || TableLoopOf(loop.Body, scope) is not { Item: NameExpressionSyntax item } table || item.Identifier.Text != loop.Syntax.Identifier.Text)
+        // The variable of the loop can hide one from outside, such as the mask.
+        var name = loop.Syntax.Identifier.Text;
+        if (loop.Syntax.IsDestructuring || TableLoopOf(loop.Body, IterationScope(scope, name, element, "0")) is not { Item: NameExpressionSyntax item } table || item.Identifier.Text != name)
         {
             return null;
         }
@@ -189,8 +191,10 @@ internal sealed partial class CSharpEmitter
         return Attempt<(string[], string[])?>(() =>
         {
             var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
-            var vector = new VectorLoop(identifier, item.Identifier.Text, IterationScope(scope, item.Identifier.Text, element, "0"), scope);
-            if (vector.Varies(table.Table) || TableItems(loop.Collection, table, vector) is not var (items, isSigned) || TableEntries(table, vector) is not { } entries)
+            var vector = new VectorLoop(identifier, name, IterationScope(scope, name, element, "0"), scope);
+
+            // The collection is from outside the loop, where its variable does not exist.
+            if (vector.Varies(table.Table) || TableItems(loop.Collection, table, new VectorLoop(identifier, name, scope, scope)) is not var (items, isSigned) || TableEntries(table, vector) is not { } entries)
             {
                 return null;
             }
@@ -199,7 +203,7 @@ internal sealed partial class CSharpEmitter
             var type = CSharpType(table.State.Type);
             return (
             [
-                $"long {vector.Count} = {items}.{(EmitExpression(loop.Collection, scope).Type.Name == "Array" ? "Length" : "Count")};",
+                $"long {vector.Count} = {CountOf(items, loop.Collection, scope)};",
                 $"{type} {state} = {table.State.CSharpCode};",
                 $"if ({string.Join(" && ", table.Conditions.Prepend($"VelaTables.IsLong({vector.Count})"))} && VelaTables.TryFollow(ref {state}, {entries}, VelaLoops.Window({items}, 0, {vector.Count} - 1, {vector.Count}), {isSigned}))",
                 "{",
@@ -210,6 +214,13 @@ internal sealed partial class CSharpEmitter
             ],
             ["}"]);
         });
+    }
+
+    /// <summary>Returns the number of elements of a collection. A row that does not exist has none, and the normal loop fails.</summary>
+    private string CountOf(string items, ExpressionSyntax collection, Scope scope)
+    {
+        var member = EmitExpression(collection, scope).Type.Name == "Array" ? "Length" : "Count";
+        return items.StartsWith("VelaLoops.Row(", StringComparison.Ordinal) ? $"({items}?.{member} ?? 0)" : $"{items}.{member}";
     }
 
     private string? TableEntries(TableLoop table, VectorLoop vector)

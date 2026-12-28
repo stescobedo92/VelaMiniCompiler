@@ -19,6 +19,11 @@ Use the [performance guide](../guides/performance-tuning) to profile CPU, alloca
 
 New options include [shared and compact collections](../language/collections#storage), [cancellable HTTP requests](../guides/rest#async-client), [public GET caching](../guides/rest#server-load), [SQLite batches](../guides/data#batches) and [deferred views](../guides/apps#rendering).
 
+**Fixed:**
+
+- A loop that fills an array of `Double` could give wrong numbers. It happened when its body used a variable and then declared another one with the same name, as in `let y = a[i] * k; let k = 8;`.
+- A loop could continue after an overflow, or stop with an error of .NET after a division by zero. It happened when its variable had the name of its own bound, as in `for n in 0..n`.
+
 ## 0.13.0 {#v0-13-0}
 
 **Faster loops over numbers.** Compile your program again. In the [comparison with other languages](../overview/performance#from-0-12), comparing two sequences takes 56% less time, multiplying two matrices takes 38% less, an image of the Mandelbrot set takes 36% less and a sum of divisions takes 30% less.

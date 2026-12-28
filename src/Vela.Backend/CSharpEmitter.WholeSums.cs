@@ -304,8 +304,10 @@ internal sealed partial class CSharpEmitter
             var name = loop.Syntax.Identifier.Text;
             var vector = new VectorLoop(string.Empty, name, scope, scope) { Element = element };
             if (VectorCollection(loop.Collection, vector) is not { } items
-                || WholeSumOf(loop.Body, scope, name, element, expression => expression is NameExpressionSyntax read && read.Identifier.Text == name) is not var (total, function))
+                || WholeSumOf(loop.Body, scope, name, element, expression => expression is NameExpressionSyntax read && read.Identifier.Text == name) is not var (total, function)
+                || OperationTree.Walk(loop.Collection).Any(node => node is NameExpressionSyntax used && used.Identifier.Text == total.Name))
             {
+                // The lines read the collection again after they change the sum, so it cannot depend on it.
                 return null;
             }
 
@@ -314,7 +316,7 @@ internal sealed partial class CSharpEmitter
             var isInt = total.Type.IsSameAs(VelaType.Int);
             var body = normalLoop.IndexOf('\n', StringComparison.Ordinal) + 1;
             var start = _writer.Length;
-            _writer.WriteLine($"if ({function.Type}.Limit > 0 && VelaWholes.IsLong({items}.{(EmitExpression(loop.Collection, scope).Type.Name == "Array" ? "Length" : "Count")}))");
+            _writer.WriteLine($"if ({function.Type}.Limit > 0 && VelaWholes.IsLong({CountOf(items, loop.Collection, scope)}))");
             _writer.WriteLine("{");
             _writer.Indent();
             _writer.WriteLine($"long {sum} = {total.CSharpCode};");

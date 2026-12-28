@@ -123,12 +123,24 @@ internal sealed partial class CSharpEmitter
         return iteration;
     }
 
+    /// <summary>
+    /// Tells whether a variable has the name of another one that the body has already used, which is from outside it. The
+    /// optimizations of a loop only know one variable for each name, so the normal loop does these bodies.
+    /// </summary>
+    /// <param name="used">The names that the statements before have used, to which this adds the ones of the variable.</param>
+    private static bool HidesUsedName(LetStatementSyntax let, HashSet<string> used)
+    {
+        used.UnionWith(OperationTree.Walk(let.Initializer).OfType<NameExpressionSyntax>().Select(static name => name.Identifier.Text));
+        return used.Contains(let.Identifier.Text);
+    }
+
     /// <summary>Declares the variables of an iteration. An Int can only be part of an index.</summary>
     private bool DeclareIterationValues(BlockSyntax body, VectorLoop vector)
     {
+        var used = new HashSet<string>(StringComparer.Ordinal);
         foreach (var statement in body.Statements.Take(body.Statements.Count - 1))
         {
-            if (statement is not LetStatementSyntax let || !IsPlainArithmetic(let.Initializer))
+            if (statement is not LetStatementSyntax let || !IsPlainArithmetic(let.Initializer) || HidesUsedName(let, used))
             {
                 return false;
             }
@@ -412,7 +424,9 @@ internal sealed partial class CSharpEmitter
     private string? VectorCollection(ExpressionSyntax receiver, VectorLoop vector)
     {
         var collection = EmitExpression(receiver, vector.First);
-        if (collection.Type.Name is not ("Array" or "List") || collection.Type.TypeArguments is not [var element] || !element.IsSameAs(vector.Element))
+
+        // The runtime methods of these loops take the collection, and an array in local storage is only a span.
+        if (collection.IsSpan || collection.Type.Name is not ("Array" or "List") || collection.Type.TypeArguments is not [var element] || !element.IsSameAs(vector.Element))
         {
             return null;
         }

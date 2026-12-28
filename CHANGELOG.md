@@ -21,6 +21,11 @@
 - JSON element and SQLite row callbacks, transactional SQLite batches and bounded reuse of prepared queries.
 - Virtual lists, deferred and memoized views, batched actions and a bounded cache of local desktop images.
 
+### Fixed
+
+- A loop that fills an array of `Double` could give wrong numbers when its body used a variable and then declared another one with the same name, such as `let y = a[i] * k; let k = 8;`.
+- A loop whose variable had the name of its own bound, such as `for n in 0..n`, could lose the check of an overflow or of a division by zero.
+
 ## 0.13.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-13-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-13-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)

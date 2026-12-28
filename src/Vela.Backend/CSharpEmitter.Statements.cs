@@ -861,9 +861,18 @@ internal sealed partial class CSharpEmitter
                 : new ValueRange(Math.Min(first.Max, last.Min + (range.IsInclusive ? 0 : 1)), first.Max)).Intersect(FullRange(elementType));
             if (stride.Min > 0)
             {
-                // The body only runs when the start comes before the end.
-                Refine(range.End, range.IsInclusive ? TokenKind.GreaterOrEqual : TokenKind.Greater, first, loopScope);
-                Refine(range.Start, range.IsInclusive ? TokenKind.LessOrEqual : TokenKind.Less, last, loopScope);
+                // The body only runs when the start comes before the end. A bound with the name of the loop variable is another
+                // variable, which the body cannot read.
+                void RefineBound(ExpressionSyntax bound, TokenKind operation, ValueRange other)
+                {
+                    if (Unwrap(bound) is not NameExpressionSyntax name || name.Identifier.Text != loop.Syntax.Identifier.Text)
+                    {
+                        Refine(bound, operation, other, loopScope);
+                    }
+                }
+
+                RefineBound(range.End, range.IsInclusive ? TokenKind.GreaterOrEqual : TokenKind.Greater, first);
+                RefineBound(range.Start, range.IsInclusive ? TokenKind.LessOrEqual : TokenKind.Less, last);
             }
         }
 

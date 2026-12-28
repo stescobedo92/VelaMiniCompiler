@@ -280,6 +280,148 @@ public sealed class WholeLoopTests
         _ = GeneratedProgram.RunBothWays(source);
     }
 
+    /// <summary>A variable of the body can hide one that an earlier line has already used.</summary>
+    [Theory]
+    [InlineData("for v in data { let place = Int((crc ^ UInt(v)) & mask); let mask = 255U; crc = (crc >> bits) ^ table[place]; }")]
+    [InlineData("for i in 0..data.count { let place = Int((crc ^ UInt(data[i])) & mask); let mask = 255U; crc = (crc >> bits) ^ table[place]; }")]
+    [InlineData("for v in data { let rest = crc >> few; let few = 8; crc = rest ^ table[Int((crc ^ UInt(v)) & 255U)]; }")]
+    [InlineData("for i in 0..data.count { let rest = crc >> few; let few = 8; crc = rest ^ table[Int((crc ^ UInt(data[i])) & 255U)]; }")]
+    [InlineData("for v in data { let place = Int((crc ^ UInt(other)) & 255U); let other = v; crc = (crc >> 8) ^ table[place]; }")]
+    [InlineData("for full in bytes { crc = (crc >> 8) ^ table[Int((crc ^ full) & full)]; }")]
+    [InlineData("for bits in small { crc = (crc >> bits) ^ table[Int((crc ^ UInt(bits)) & 255U)]; }")]
+    public void AVariableThatHidesAnotherOneIsNotItsValue(string loop)
+    {
+        var source = Tables + $$"""
+            fn main() -> Void {
+                let table = table_of(256);
+                let data = list_of(64, -1, 0);
+                let mask = 127U;
+                let bits = 8;
+                let few = 3;
+                let other = 9;
+                let full = 255U;
+                let bytes = data_of(64);
+                let small = List<Int>();
+                for _i in 0..64 { small.append(3); }
+                var crc = 5U;
+                {{loop}}
+                print(crc);
+                print(mask);
+                print(bits + few + other + Int(full));
+            }
+            """;
+        Assert.DoesNotContain("VelaTables.TryFollow", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    /// <summary>The loops over real numbers must also tell the variables with the same name from each other.</summary>
+    [Theory]
+    [InlineData("let y = a[i] * k; let k = 8; let z = y + k; c[i] = z - a[i];")]
+    [InlineData("let y = a[j] * 2.0; let j = i; c[i] = y - a[j];")]
+    [InlineData("let k = a[i] * k; c[i] = k - 1.0;")]
+    public void AVariableThatHidesAnotherOneIsNotItsValueInALoopOfDoubles(string body)
+    {
+        var source = $$"""
+            fn main() -> Void {
+                let a = Array<Double>(103);
+                let c = Array<Double>(103);
+                for i in 0..103 { a[i] = Double(i) + 0.25; }
+                let k = 3.0;
+                let j = 3;
+                for i in 0..103 { {{body}} }
+                var total = 0.0;
+                for i in 0..103 { total += c[i]; }
+                print(total);
+                print(c[7] + k + Double(j));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    /// <summary>The collection of a loop is from outside it, even when it has a name that the loop hides.</summary>
+    [Theory]
+    [InlineData("for k in rows[k] { crc = (crc >> 8) ^ table[(crc ^ k) & 255]; }", "")]
+    [InlineData("for k in 0..5 { for k in rows[k] { crc = (crc >> 8) ^ table[(crc ^ k) & 255]; } }", "")]
+    [InlineData("for k in rows[k] { crc += k % 7; }", "")]
+    [InlineData("var total = 2; for v in rows[total % 5] { total += v; } crc += total;", "")]
+    [InlineData("var total = 2; for v in rows[total] { total += v % 7; } crc += total;", "")]
+    [InlineData("for v in rows[k + 6] { crc = (crc >> 8) ^ table[(crc ^ v) & 255]; }", "Index 9 is outside the valid range [0, 4] for length 5.")]
+    [InlineData("for v in rows[k - 4] { crc = (crc >> 8) ^ table[(crc ^ v) & 255]; }", "Index -1 is outside the valid range [0, 4] for length 5.")]
+    [InlineData("for v in rows[k + 6] { crc += v % 7; }", "Index 9 is outside the valid range [0, 4] for length 5.")]
+    [InlineData("for row in rows { for v in row { crc += v % 7; } for v in row { crc = (crc >> 8) ^ table[(crc ^ v) & 255]; } }", "")]
+    public void ALoopOverARowReadsThatRow(string loop, string failure)
+    {
+        var source = $$"""
+            fn table_of() -> Array<Int> {
+                let table = Array<Int>(256);
+                for i in 0..256 { table[i] = i * 7919; }
+                return table;
+            }
+            fn main() -> Void {
+                let table = table_of();
+                let arrays = List<Array<Int>>();
+                let lists = List<List<Int>>();
+                for r in 0..5 {
+                    let row = Array<Int>(90);
+                    lists.append(List<Int>());
+                    for i in 0..90 { row[i] = (i * 31 + r * 7) % 256; lists[r].append(row[i]); }
+                    arrays.append(row);
+                }
+                let k = 3;
+                var crc = 7;
+                try { {{loop.Replace("rows", "arrays", StringComparison.Ordinal)}} } catch VelaRuntimeException error { print(error.message); }
+                print(crc);
+                try { {{loop.Replace("rows", "lists", StringComparison.Ordinal)}} } catch VelaRuntimeException error { print(error.message); }
+                print(crc + k);
+            }
+            """;
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.StartsWith(failure, output, StringComparison.Ordinal);
+        Assert.Equal(failure.Length > 0, output.Contains("Index", StringComparison.Ordinal));
+    }
+
+    /// <summary>What a loop knows of its bounds is about the variables from outside, and not about its own.</summary>
+    [Theory]
+    [InlineData("let n = 60; for n in 0..n { print(100 / n); }", "Invalid arithmetic operation '")]
+    [InlineData("let n = 60; for n in 0..n { print(100 % n); }", "Invalid arithmetic operation '")]
+    [InlineData("let n = 60L; for n in 0L..(n) { print(100L / n); }", "Invalid arithmetic operation '")]
+    [InlineData("let n = -2147483640; for n in -2147483648..n { print(0 - n); }", "Arithmetic overflow during 'Int subtraction'.")]
+    [InlineData("let n = 3; for n in n..=5 { print(10 / (n - 3)); }", "Invalid arithmetic operation '")]
+    public void ALoopWhoseVariableHidesItsBoundKeepsItsChecks(string loop, string failure)
+    {
+        var source = $$"""
+            fn main() -> Void {
+                try { {{loop}} } catch VelaRuntimeException error { print(error.message); }
+            }
+            """;
+        Assert.StartsWith(failure, GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    /// <summary>An array that only its function uses can be in local storage, which the runtime cannot follow.</summary>
+    [Theory]
+    [InlineData("for d in data { crc = (crc >> 8) ^ table[(crc ^ d) & 255]; }")]
+    [InlineData("for i in 0..data.length { crc = (crc >> 8) ^ table[(crc ^ data[i]) & 255]; }")]
+    [InlineData("for d in data { crc += d % 7; } crc += table[3];")]
+    public void ALocalTableIsRight(string loop)
+    {
+        var source = $$"""
+            fn checksum(data: Array<Int>) -> Int {
+                let table = Array<Int>(256);
+                for i in 0..256 { table[i] = i * 7919; }
+                var crc = 77;
+                {{loop}}
+                return crc;
+            }
+            fn main() -> Void {
+                let data = Array<Int>(300);
+                for i in 0..300 { data[i] = i * 31 % 256; }
+                print(checksum(data));
+            }
+            """;
+        Assert.Contains("__velaArena.Take(256)", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
