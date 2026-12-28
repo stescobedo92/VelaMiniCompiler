@@ -280,3 +280,30 @@ Verificación: la solución compila con 0 warnings/errores, el escaneo de
 vulnerabilidades de los 25 proyectos sale limpio y la batería de tests por
 proyecto pasa (incluye tests nuevos para parámetros SQL, credenciales,
 redirecciones, 500 genérico, saludo DAP y framing).
+
+## Fase 2 (2026-12-28)
+
+- **Alcance:** todo el repositorio, desde el commit `d36462b`.
+- **Método:** un modelo de amenazas por componente ([design/security](design/security/README.md)), lectura del código, programas y
+  peticiones que reproducen cada fallo, fuzzing de los siete lectores de datos ajenos y la tabla de OWASP ASVS 5.0.0 para el
+  servidor de paquetes. Quien revisó cada arreglo no lo había escrito.
+- **Escala:** CVSS 4.0. Alta desde 7,0, Media desde 4,0 y Baja por debajo. Informativa es una mejora sin un fallo que se pueda aprovechar.
+- **Sin auditoría externa:** esta revisión es del propio proyecto. Ninguna empresa independiente ha revisado Vela.
+
+Se encontraron **48 incidencias** y ninguna crítica. En `master` no queda abierta ninguna alta.
+
+| Gravedad | Encontradas | Corregidas en `master` |
+| --- | --- | --- |
+| Alta | 7 | 7 |
+| Media | 24 | 23 |
+| Baja | 12 | 11 |
+| Informativa | 5 | 5 |
+
+La versión 0.14.0 es anterior a estos arreglos, que llegan con la siguiente. Por eso el detalle de cada incidencia, con su CWE, su
+categoría de OWASP, su arreglo y su prueba, se publica aquí con esa versión, como dice [SECURITY.md](SECURITY.md).
+
+Los identificadores que usan los modelos de amenazas son de esta revisión: `COMP` es el compilador y sus herramientas, `SUP` la
+cadena de suministro, `RT` el runtime, `REG` el servidor de paquetes y `FZ` lo que encontró el fuzzing.
+
+Las comprobaciones automáticas que buscan fallos nuevos en cada pull request y en cada versión están en
+[0004-security-gates.md](design/decisions/0004-security-gates.md). Cada una se probó con un defecto puesto a propósito.
