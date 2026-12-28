@@ -193,4 +193,4 @@ Los instaladores, archivos portátiles y scripts `eng/install-local.ps1` y `eng/
 
 Las posiciones usan UTF-16. Cada versión del documento se compila una vez para diagnósticos y solicitudes. Durante un error de sintaxis, la navegación y el completado conservan el último análisis válido.
 
-`vela-dap --stdio` admite `program`, `args`, `cwd`, `stopOnEntry` y `velaPath`. Ejecuta `vela run` con puntos de control para pausas, pasos, continuación y pila. Durante la pausa muestra variables, colecciones, tuplas, registros, `Option` y `Result`. Evalúa literales y rutas como `user.scores[1]` en modo de solo lectura. Consulta la [guía de depuración](/es/guides/debugging).
+`vela-dap` se instala junto a `vela`, igual que `vela-lsp`. `vela-dap --stdio` admite `program`, `args`, `cwd`, `stopOnEntry` y `velaPath`. Ejecuta `vela run` con puntos de control para pausas, pasos, continuación y pila. Durante la pausa muestra variables, colecciones, tuplas, registros, `Option` y `Result`. Evalúa literales y rutas como `user.scores[1]` en modo de solo lectura. Consulta la [guía de depuración](/es/guides/debugging).

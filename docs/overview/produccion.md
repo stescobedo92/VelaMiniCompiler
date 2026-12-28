@@ -89,7 +89,7 @@ Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. S
 | --- | --- |
 | Access | Define who can read and change each resource. Test anonymous callers and users without permission. A Bearer description in Swagger only supplies metadata. |
 | Transport | Configure TLS and [the proxy](../guides/protect-api#proxy) for your environment. [Limit the requests of each client](../guides/protect-api#limits), and turn on [the headers that protect browsers](../guides/protect-api#browser-headers). Decide who can open Swagger. |
-| Data | Use SQL parameters. [Encrypt the connection to PostgreSQL](../guides/data#postgres-tls). Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
+| Data | Use SQL parameters. Do not weaken [the encryption of the connection to PostgreSQL](../guides/data#postgres-tls). Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
 | Operations | Measure latency, errors, saturation and memory under expected load. Separate liveness from database readiness. Keep credentials and sensitive bodies out of logs. |
 | Distribution | Test on a clean machine. Keep the previous version, configuration and a tested rollback procedure. |
 
@@ -97,11 +97,10 @@ Review [ASP.NET Core security](https://learn.microsoft.com/en-us/aspnet/core/sec
 
 ## Open limits {#open-limits}
 
-A review of the core library for 0.9 found 27 weaknesses, and 19 are closed. These are the others, with what to do meanwhile.
+A review of the core library for 0.9 found 27 weaknesses, and 20 are closed. These are the others, with what to do meanwhile.
 
 | Limit | What to do |
 | --- | --- |
-| A connection to PostgreSQL uses encryption only if the server offers it, and does not check the certificate | Write [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) in the connection string. |
 | `issue_token` signs with HS256 only, so whoever can check one of its tokens can also create one | Do not share the key with another service. To accept the tokens of another program, use [its public keys](../guides/protect-api#public-keys). |
 | `use_tls` reads the certificate once | Restart the server after you renew it, or let a proxy handle TLS. |
 | A gRPC client does not ask whether a certificate was revoked | Use certificates that last a short time. |

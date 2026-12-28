@@ -1,4 +1,4 @@
-# Publishes the local Native AOT `vela` compiler and `vela-lsp` language server and adds them to the user's PATH.
+# Publishes the local Native AOT `vela` compiler, `vela-lsp` language server and `vela-dap` debug adapter and adds them to the user's PATH.
 # Usage (from repo root):
 #   pwsh -File eng/install-local.ps1
 #   pwsh -File eng/install-local.ps1 -Prefix "$env:LOCALAPPDATA\Vela"
@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $cliProject = Join-Path $repositoryRoot 'src\Vela.Cli\Vela.Cli.csproj'
 $languageServerProject = Join-Path $repositoryRoot 'src\Vela.LanguageServer\Vela.LanguageServer.csproj'
+$debugAdapterProject = Join-Path $repositoryRoot 'src\Vela.DebugAdapter\Vela.DebugAdapter.csproj'
 $publishDirectory = Join-Path $Prefix 'bin'
 $dotnetPath = (Get-Command -Name dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 
@@ -32,11 +33,11 @@ if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf) -or
 New-Item -ItemType Directory -Force -Path $publishDirectory | Out-Null
 
 # A script of Visual Studio starts vswhere.exe by name. Without its folder on the PATH that can fail, and the .NET SDK then
-# uses the error message as the path to the linker. Only these two commands need it.
+# uses the error message as the path to the linker. Only these commands need it.
 $savedPath = $env:Path
 $env:Path = "$savedPath;$installer"
 try {
-    foreach ($project in $cliProject, $languageServerProject) {
+    foreach ($project in $cliProject, $languageServerProject, $debugAdapterProject) {
         $name = [System.IO.Path]::GetFileNameWithoutExtension($project)
         Write-Host "Publishing $name to $publishDirectory ($RuntimeIdentifier)..."
         & $dotnetPath publish $project `
@@ -97,6 +98,7 @@ $env:Path = "$publishDirectory;$env:Path"
 Write-Host ""
 Write-Host "Installed: $velaExe"
 Write-Host "Language server: $(Join-Path $publishDirectory 'vela-lsp.exe') (configure your editor to run 'vela-lsp --stdio')"
+Write-Host "Debug adapter: $(Join-Path $publishDirectory 'vela-dap.exe') (configure your debugger client to run 'vela-dap --stdio')"
 Write-Host "Open a new terminal (or use this session) and run:"
 Write-Host "  vela --help"
 Write-Host "  vela run examples/ui-components.vela"

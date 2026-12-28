@@ -95,7 +95,7 @@ En Vela 0.6.0 algunos adaptadores usan el runtime compartido aunque solicites AO
 | --- | --- |
 | Acceso | Define quién puede leer y cambiar cada recurso. Prueba usuarios sin sesión y usuarios sin permisos. Documentar Bearer en Swagger solo publica metadatos. |
 | Transporte | Configura TLS y [el proxy](../guides/protect-api#proxy) según tu entorno. [Limita las peticiones de cada cliente](../guides/protect-api#limits) y activa [las cabeceras que protegen a los navegadores](../guides/protect-api#browser-headers). Decide quién puede abrir Swagger. |
-| Datos | Usa parámetros SQL. [Cifra la conexión con PostgreSQL](../guides/data#postgres-tls). Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
+| Datos | Usa parámetros SQL. No debilites [el cifrado de la conexión con PostgreSQL](../guides/data#postgres-tls). Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
 | Operación | Mide latencia, errores, saturación y consumo de memoria con la carga prevista. Separa la comprobación de vida de la disponibilidad de la base de datos. Evita registrar credenciales y cuerpos sensibles. |
 | Distribución | Prueba el artefacto en un equipo limpio. Conserva la versión anterior, la configuración y un procedimiento de reversión probado. |
 
@@ -103,11 +103,10 @@ Las guías de [seguridad de ASP.NET Core](https://learn.microsoft.com/en-us/aspn
 
 ## Límites abiertos {#open-limits}
 
-Una revisión de la biblioteca base para la 0.9 encontró 27 debilidades, y 19 están cerradas. Estas son las demás, con lo que puedes hacer mientras tanto.
+Una revisión de la biblioteca base para la 0.9 encontró 27 debilidades, y 20 están cerradas. Estas son las demás, con lo que puedes hacer mientras tanto.
 
 | Límite | Qué hacer |
 | --- | --- |
-| Una conexión con PostgreSQL solo se cifra si el servidor lo ofrece, y no comprueba el certificado | Escribe [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) en la cadena de conexión. |
 | `issue_token` solo firma con HS256, así que quien puede comprobar uno de sus tokens también puede crearlo | No compartas la clave con otro servicio. Para aceptar los tokens de otro programa, usa [sus claves públicas](../guides/protect-api#public-keys). |
 | `use_tls` lee el certificado una sola vez | Reinicia el servidor después de renovarlo, o deja TLS en manos de un proxy. |
 | Un cliente gRPC no pregunta si un certificado fue revocado | Usa certificados de corta duración. |

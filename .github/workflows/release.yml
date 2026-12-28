@@ -41,7 +41,7 @@ jobs:
       publish: ${{ steps.release.outputs.publish }}
     steps:
       - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - id: release
         name: Validate version and release mode
@@ -183,10 +183,10 @@ jobs:
       WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -194,8 +194,12 @@ jobs:
         shell: pwsh
         run: |
           dotnet publish .\src\Vela.Cli\Vela.Cli.csproj --configuration Release --runtime win-x64 --self-contained true "-p:PublishAot=true" "-p:StripSymbols=true" "-p:Version=$env:VERSION" --output $env:PUBLISH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path "$env:PUBLISH\Vela.Cli.exe") { Move-Item "$env:PUBLISH\Vela.Cli.exe" "$env:PUBLISH\vela.exe" -Force }
           dotnet publish .\src\Vela.LanguageServer\Vela.LanguageServer.csproj --configuration Release --runtime win-x64 --self-contained true "-p:PublishAot=true" "-p:StripSymbols=true" "-p:Version=$env:VERSION" --output $env:PUBLISH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish .\src\Vela.DebugAdapter\Vela.DebugAdapter.csproj --configuration Release --runtime win-x64 --self-contained true "-p:PublishAot=true" "-p:StripSymbols=true" "-p:Version=$env:VERSION" --output $env:PUBLISH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage installed compiler runtime
         shell: pwsh
@@ -204,7 +208,7 @@ jobs:
       - name: Sign compiler binary
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: pwsh
-        run: .\eng\release\windows\sign.ps1 -Paths "$env:PUBLISH\vela.exe","$env:PUBLISH\vela-lsp.exe"
+        run: .\eng\release\windows\sign.ps1 -Paths "$env:PUBLISH\vela.exe","$env:PUBLISH\vela-lsp.exe","$env:PUBLISH\vela-dap.exe"
 
       - name: Install WiX Toolset
         shell: pwsh
@@ -284,10 +288,10 @@ jobs:
       APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
     steps:
       - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -311,6 +315,14 @@ jobs:
             -p:StripSymbols=true \
             -p:Version="$VERSION" \
             --output "$PUBLISH"
+          dotnet publish src/Vela.DebugAdapter/Vela.DebugAdapter.csproj \
+            --configuration Release \
+            --runtime "${{ matrix.runtime }}" \
+            --self-contained true \
+            -p:PublishAot=true \
+            -p:StripSymbols=true \
+            -p:Version="$VERSION" \
+            --output "$PUBLISH"
 
       - name: Stage installed compiler runtime
         shell: bash
@@ -327,6 +339,7 @@ jobs:
         run: |
           ./eng/release/macos/sign-binary.sh "$PUBLISH/vela"
           ./eng/release/macos/sign-binary.sh "$PUBLISH/vela-lsp"
+          ./eng/release/macos/sign-binary.sh "$PUBLISH/vela-dap"
 
       - name: Build PKG installer
         shell: bash
@@ -397,12 +410,12 @@ jobs:
             artifact: release-linux-x64
     steps:
       - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -460,7 +473,7 @@ jobs:
       SIGNED: ${{ needs.signing_preflight.outputs.sign }}
     steps:
       - name: Check out source for release notes
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -529,10 +542,10 @@ jobs:
       LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
     steps:
       - name: Check out source
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -556,6 +569,14 @@ jobs:
             --output "$PUBLISH"
           if [ -f "$PUBLISH/Vela.Cli" ]; then mv "$PUBLISH/Vela.Cli" "$PUBLISH/vela"; fi
           dotnet publish src/Vela.LanguageServer/Vela.LanguageServer.csproj \
+            --configuration Release \
+            --runtime linux-x64 \
+            --self-contained true \
+            -p:PublishAot=true \
+            -p:StripSymbols=true \
+            -p:Version="$VERSION" \
+            --output "$PUBLISH"
+          dotnet publish src/Vela.DebugAdapter/Vela.DebugAdapter.csproj \
             --configuration Release \
             --runtime linux-x64 \
             --self-contained true \

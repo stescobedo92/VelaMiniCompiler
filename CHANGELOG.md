@@ -2,13 +2,15 @@
 
 ## Unreleased
 
+### Upgrading
+
+- **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
+- **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key in PEM or Base64 as a secret, because anybody could sign tokens with it.
+
 ### Added
 
+- The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
-
-### Changed
-
-- **HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key in PEM or Base64 as a secret, because anybody could sign tokens with it.
 
 ## 0.14.0 — 2026-12-28
 

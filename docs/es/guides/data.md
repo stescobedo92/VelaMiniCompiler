@@ -80,13 +80,22 @@ fn main() -> Void {
 
 ### Cifrar la conexión {#postgres-tls}
 
-Si la cadena no dice nada, la conexión usa cifrado solo cuando el servidor lo ofrece, y no comprueba con quién habla. Fuera de tu propia máquina o de una red privada, pide las dos cosas:
+La conexión con otro equipo va cifrada, y Vela comprueba el certificado y el nombre del servidor antes de enviar el usuario y la contraseña. Tu cadena no necesita nada más:
 
 ```text
-Host=db.example.com;Database=store;Username=app;Password=…;SSL Mode=VerifyFull
+Host=db.example.com;Database=store;Username=app;Password=…
 ```
 
-`VerifyFull` comprueba el certificado y el nombre del servidor. Si una entidad propia firmó el certificado, añade `Root Certificate=/ruta/ca.pem`. Consulta los [modos de cifrado de Npgsql](https://www.npgsql.org/doc/security.html).
+Si el servidor no ofrece TLS o su certificado no es válido, `db.open` falla con `kind` igual a `unavailable`. Elige según el servidor:
+
+| Servidor | Qué escribir en la cadena |
+| --- | --- |
+| Su certificado lo firmó una entidad propia o la de tu proveedor de nube | `Root Certificate=/ruta/ca.pem` |
+| Te conectas por IP, y el certificado solo tiene el nombre | El nombre en `Host` |
+| No ofrece TLS y está en una red privada, como un contenedor de Docker | `SSL Mode=Disable` |
+| `localhost`, `127.0.0.1`, `::1` o un socket de Unix | Nada. No se exige certificado. |
+
+Si escribes `SSL Mode`, Vela usa ese modo. `Prefer` y `Require` no comprueban el certificado. El cifrado de Kerberos no comprueba un certificado, así que con otro equipo Vela solo lo usa si escribes `GSS Encryption Mode` o `SSL Mode`. Hasta la 0.14, una cadena sin `SSL Mode` usaba `Prefer`. Consulta los [modos de cifrado de Npgsql](https://www.npgsql.org/doc/security.html).
 
 Ambos adaptadores devuelven los resultados de consultas convencionales como texto JSON.
 
