@@ -66,6 +66,20 @@ public static class VelaLoops
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool AreIndependent<T>(Span<T> written, Span<T> read) where T : struct => !written.Overlaps(read, out var offset) || offset == 0;
 
+    /// <summary>
+    /// Tells whether no iteration reads what an earlier one wrote in the same collection. It needs no window, so a loop that
+    /// cannot use vectors knows it soon. An index that is not one of the collection can give any answer.
+    /// </summary>
+    /// <param name="written">The index that the first iteration writes.</param>
+    /// <param name="read">The index that the first iteration reads.</param>
+    /// <param name="count">The number of iterations.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool AreIndependent(long written, long read, long count)
+    {
+        var distance = written - read;
+        return distance == 0 || distance >= count || distance <= -count;
+    }
+
     /// <summary>Tells whether no iteration writes the element that all of them read.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool AreApart<T>(Span<T> written, Span<T> read) where T : struct => !written.Overlaps(read);
