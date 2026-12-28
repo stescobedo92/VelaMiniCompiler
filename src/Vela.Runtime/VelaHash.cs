@@ -21,7 +21,7 @@ public static partial class VelaHash
     private static readonly ulong Fourth = Secret();
 
     // An odd multiplier keeps every bit of a value of one word.
-    private static readonly ulong Word = Secret() | 1;
+    internal static readonly ulong Word = Secret() | 1;
 
     /// <summary>Returns a hash of one of the values of a key. Only <c>Combine</c> makes the hash of a small number secret.</summary>
     /// <param name="value">The value.</param>
