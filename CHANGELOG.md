@@ -18,6 +18,7 @@
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
+- Taking and releasing a `Mutex` that is free takes about 75% less time, and tasks that compete for one that is held for a short time lose less time.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 
 ### Added
@@ -31,6 +32,7 @@
 - **Packages:** a download that is too slow, a connection that ends in the middle of an archive, a registry that does not answer and a restore that waits for another one end with an error that says so. They kept the command waiting without a limit, or ended it with an internal error. `vela package push` shows the reason of the registry when it refuses a name, and not the advice for a repeated version.
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
+- **Concurrency:** a task that takes a `Mutex` again as soon as it releases it can no longer keep it while others wait. Until 0.14 a wait could last seconds. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/concurrency.html#locks-and-sleep).
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
 - **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.
