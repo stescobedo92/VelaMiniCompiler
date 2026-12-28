@@ -7,7 +7,7 @@ namespace Vela.Runtime;
 
 /// <summary>
 /// Writes the text of a program to a file or to another program. Asking the system to write costs much more than preparing
-/// a line, so the lines that come together share a write. A line waits about a millisecond, also when the program prints
+/// a line, so the lines that come together share a write. A line waits one or two milliseconds, also when the program prints
 /// nothing more, and only after many others: a program with a few lines writes each one at once.
 /// </summary>
 internal sealed class VelaOutputWriter : TextWriter
@@ -36,6 +36,7 @@ internal sealed class VelaOutputWriter : TextWriter
     private int _periodWrites;
     private volatile bool _immediate;
     private int _endedWrites;
+    private int _fullWrites;
     private int _stalledWrite = -1;
     private bool _isWatched;
     private AutoResetEvent? _work;
@@ -77,8 +78,8 @@ internal sealed class VelaOutputWriter : TextWriter
     }
 
     /// <summary>
-    /// How long a line waits for the next ones. A native program that runs out of stack ends without running anything
-    /// more, so this is short. Windows can add 15 milliseconds.
+    /// How long a line waits for the next ones, and up to twice this if it comes just after a full buffer. A native program
+    /// that runs out of stack ends without running anything more, so this is short. Windows can add 15 milliseconds each time.
     /// </summary>
     internal int DelayMilliseconds { get; init; } = 1;
 
@@ -247,6 +248,7 @@ internal sealed class VelaOutputWriter : TextWriter
             {
                 // Each write has whole lines, because another program can write to the same place.
                 WriteWaiting();
+                Volatile.Write(ref _fullWrites, _fullWrites + 1);
             }
 
             var isFirst = _count == 0;
@@ -440,6 +442,7 @@ internal sealed class VelaOutputWriter : TextWriter
 
     private void WriteInTime(AutoResetEvent work)
     {
+        var fullWrites = 0;
         while (true)
         {
             work.WaitOne();
@@ -447,10 +450,19 @@ internal sealed class VelaOutputWriter : TextWriter
             do
             {
                 Thread.Sleep(DelayMilliseconds);
-                lock (_gate)
+
+                // While the program fills the buffer again and again, what waits is recent. To write it here would only make
+                // the program wait for the lock.
+                var before = fullWrites;
+                fullWrites = Volatile.Read(ref _fullWrites);
+                isWatched = fullWrites != before;
+                if (!isWatched)
                 {
-                    isWatched = _isWatched = _count > 0;
-                    SettleLocked();
+                    lock (_gate)
+                    {
+                        isWatched = _isWatched = _count > 0;
+                        SettleLocked();
+                    }
                 }
             }
             while (isWatched);

@@ -514,6 +514,26 @@ public sealed class OutputWriterTests
     }
 
     [Fact]
+    public void TheOtherThreadDoesNotDisturbAProgramThatFillsTheBuffer()
+    {
+        const int Delay = 500;
+        var stream = new Writes();
+        var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Delay };
+        var line = new string('x', 1000);
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 200; i++)
+        {
+            output.WriteLine(line);
+        }
+
+        // The first look finds that a full buffer went out, so the last line is recent. The second one writes it.
+        WriteUntilALineWaits(output, stream);
+        var writes = stream.All.Length;
+        Assert.True(SpinWait.SpinUntil(() => stream.All.Length > writes, 30_000));
+        Assert.InRange(watch.ElapsedMilliseconds, Delay * 3 / 2, 30_000);
+    }
+
+    [Fact]
     public void ASignalWaitsForTheLinesOfBefore()
     {
         var stream = new Writes();
@@ -576,7 +596,7 @@ public sealed class OutputWriterTests
         Assert.True(SpinWait.SpinUntil(() => CountWrites(output, stream) == 1000, 10_000), "The signal did not change the output.");
     }
 
-    /// <summary>The writer needs a delay of <see cref="Never"/>, so that only the caller writes the line.</summary>
+    /// <summary>The writer needs a long delay, as <see cref="Never"/>, so that only the caller writes the line.</summary>
     internal static void WriteUntilALineWaits(VelaOutputWriter output, Writes stream)
     {
         int before;
