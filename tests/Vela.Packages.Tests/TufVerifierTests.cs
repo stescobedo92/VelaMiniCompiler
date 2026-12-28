@@ -214,15 +214,28 @@ public sealed class TufVerifierTests
             () => TufVerifier.VerifyTargets(root, TufTestSigner.SignTargetsMetadata(8, targets, [keyA], DateTimeOffset.UtcNow.AddMinutes(-1)), minimumVersion: 7));
     }
 
-    [Fact]
-    public void LoadTrustedRoot_CountsDistinctKeysTowardTheThreshold()
+    [Theory]
+    [InlineData("the same text")]
+    [InlineData("spaces in the Base64")]
+    [InlineData("bytes after the key")]
+    [InlineData("compressed point")]
+    public void LoadTrustedRoot_CountsDistinctKeysTowardTheThreshold(string trick)
     {
         using var key = TufTestKey.Create("key-a");
+        var point = key.PrivateKey.ExportParameters(includePrivateParameters: false).Q;
+        var again = trick switch
+        {
+            "spaces in the Base64" => key.PublicKeyBase64.Insert(8, " "),
+            "bytes after the key" => Convert.ToBase64String([.. Convert.FromBase64String(key.PublicKeyBase64), 0, 0, 0]),
+            "compressed point" => Convert.ToBase64String(
+                [.. Convert.FromHexString("3039301306072A8648CE3D020106082A8648CE3D030107032200"), (byte)(2 + (point.Y![^1] & 1)), .. point.X!]),
+            _ => key.PublicKeyBase64
+        };
 
         // One key listed under two ids must not satisfy a threshold of two.
         var signed = TufTestSigner.RootSigned(
             1,
-            [("key-a", key.PublicKeyBase64), ("key-a-again", key.PublicKeyBase64)],
+            [("key-a", key.PublicKeyBase64), ("key-a-again", again)],
             ["key-a", "key-a-again"],
             2,
             ["key-a"],
