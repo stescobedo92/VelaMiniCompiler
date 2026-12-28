@@ -86,7 +86,7 @@ The loop can also go down, with a negative step, an index such as `n - 1 - i` or
 
 The processor guesses which way each `if` goes before it knows the answer. It guesses well when the answer is almost always the same or repeats a short pattern. When the answer depends on random data, each wrong guess costs as much as several short iterations.
 
-Inside a loop, the compiler writes a short `if` that adds to a variable or chooses a value as arithmetic, which takes the same time with any data:
+Inside a loop, the compiler writes a short `if` that adds to a variable or chooses a value as arithmetic. The loop then computes the values in every iteration, and it takes the same time when the answer changes at random:
 
 ```vela
 for x in values {
@@ -97,11 +97,12 @@ for x in values {
 }
 ```
 
-- **What it can replace.** One or two sums or subtractions, or one variable that receives a value on each side of the `if`. The variables are `Int` or `Long`, belong to the function and use up to four operations in total. The condition can also compare `Double` and `Float` numbers.
-- **What keeps its jump.** A side that calls a function that is not a conversion, divides by a variable or adds `Double` numbers. A condition that only compares the counters of the loop, which is easy to guess. A condition that depends on the variable that the `if` changes, as in a binary search, because each iteration would wait for the one before. A function that contains a lambda.
+- **What it can replace.** One or two sums or subtractions, or one variable that receives a value on each side of the `if`. The variables are `Int` or `Long` and belong to the function. Their values need up to four operations in total, and a division by a number that is not a power of two counts as three. The condition can also compare `Double` and `Float` numbers.
+- **What keeps its jump because of its values.** A side that divides by a variable, adds `Double` numbers or calls a function that is more than one short expression. A side that reads an element, or a field of another object, that the condition has not read, such as `order.customer.points` after `order.kind`: it can be far away in memory, and the jump avoids the wait.
+- **What keeps its jump because of its condition.** One that only compares the counters of the loop, which is easy to guess. One that depends on the variable that the `if` changes, as in a binary search, because each iteration would wait for the one before. There are two exceptions, whose answer is hard to guess: the parity of the variable, as in `n % 2 == 0`, and two neighbours of a list or an array, as in `items[child + 1] > items[child]`. An `if` in a function that contains a lambda also keeps its jump.
 - **What does not change.** An operation that the `if` skips cannot fail, and the others fail in the same line with the same values.
 
-With data that is easy to guess, a loop that does nothing else takes a little longer than with the jump. Check `--optimization-report` for `Replaced a jump`.
+With data that is easy to guess, a loop that does nothing else takes longer than with the jump: some tenths of a nanosecond more in each iteration, or about one nanosecond when a value has a division. A heap with several million elements can also be slower. Check `--optimization-report` for `Replaced a jump`.
 
 ### Compare a range once {#ranges}
 
@@ -109,7 +110,7 @@ With data that is easy to guess, a loop that does nothing else takes a little lo
 
 ### Short loops {#short-loops}
 
-A loop such as `for dx in -1..=1`, with constant limits and four iterations or fewer, runs without counting when there is no other loop inside it.
+A loop such as `for dx in -1..=1`, with constant limits and four iterations or fewer, can run without counting when it has no other loop inside and nothing in it can fail.
 
 ## Time one batch at a time {#example}
 

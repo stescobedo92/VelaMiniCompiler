@@ -86,7 +86,7 @@ El bucle también puede ir hacia atrás, con un paso negativo, un índice como `
 
 El procesador adivina hacia qué lado irá cada `if` antes de conocer la respuesta. Acierta cuando la respuesta es casi siempre la misma o repite un patrón corto. Cuando depende de datos al azar, cada fallo cuesta tanto como varias vueltas cortas.
 
-Dentro de un bucle, el compilador escribe como aritmética un `if` corto que suma a una variable o elige un valor. Así tarda lo mismo con cualquier dato:
+Dentro de un bucle, el compilador escribe como aritmética un `if` corto que suma a una variable o elige un valor. El bucle calcula entonces los valores en todas las vueltas, y tarda lo mismo aunque la respuesta cambie al azar:
 
 ```vela
 for x in values {
@@ -97,11 +97,12 @@ for x in values {
 }
 ```
 
-- **Qué puede sustituir.** Una o dos sumas o restas, o una variable que recibe un valor en cada lado del `if`. Las variables son `Int` o `Long`, pertenecen a la función y usan cuatro operaciones como mucho entre todas. La condición también puede comparar números `Double` y `Float`.
-- **Qué conserva su salto.** Un lado que llama a una función que no sea una conversión, divide entre una variable o suma números `Double`. Una condición que solo compara los contadores del bucle, que es fácil de adivinar. Una condición que depende de la variable que cambia el `if`, como en una búsqueda binaria, porque cada vuelta esperaría a la anterior. Una función que contiene una lambda.
+- **Qué puede sustituir.** Una o dos sumas o restas, o una variable que recibe un valor en cada lado del `if`. Las variables son `Int` o `Long` y pertenecen a la función. Sus valores necesitan cuatro operaciones como mucho entre todos, y una división entre un número que no es potencia de dos cuenta como tres. La condición también puede comparar números `Double` y `Float`.
+- **Qué conserva su salto por sus valores.** Un lado que divide entre una variable, suma números `Double` o llama a una función que es más que una expresión corta. Un lado que lee un elemento, o un campo de otro objeto, que la condición no ha leído, como `order.customer.points` después de `order.kind`: puede estar lejos en la memoria, y el salto evita la espera.
+- **Qué conserva su salto por su condición.** Una que solo compara los contadores del bucle, que es fácil de adivinar. Una que depende de la variable que cambia el `if`, como en una búsqueda binaria, porque cada vuelta esperaría a la anterior. Hay dos excepciones, cuya respuesta es difícil de adivinar: la paridad de la variable, como en `n % 2 == 0`, y dos vecinos de una lista o un arreglo, como en `items[child + 1] > items[child]`. También conserva su salto un `if` de una función que contiene una lambda.
 - **Qué no cambia.** Una operación que el `if` se salta no puede fallar, y las demás fallan en la misma línea con los mismos valores.
 
-Con datos fáciles de adivinar, un bucle que no hace nada más tarda un poco más que con el salto. Busca `Replaced a jump` en la salida de `--optimization-report`.
+Con datos fáciles de adivinar, un bucle que no hace nada más tarda más que con el salto: unas décimas de nanosegundo más en cada vuelta, o cerca de un nanosegundo si un valor tiene una división. Un montículo con varios millones de elementos también puede ser más lento. Busca `Replaced a jump` en la salida de `--optimization-report`.
 
 ### Comparar un rango de una vez {#ranges}
 
@@ -109,7 +110,7 @@ Con datos fáciles de adivinar, un bucle que no hace nada más tarda un poco má
 
 ### Bucles cortos {#short-loops}
 
-Un bucle como `for dx in -1..=1`, con límites constantes y cuatro vueltas o menos, se ejecuta sin contar si no tiene otro bucle dentro.
+Un bucle como `for dx in -1..=1`, con límites constantes y cuatro vueltas o menos, puede ejecutarse sin contar si no tiene otro bucle dentro y nada en él puede fallar.
 
 ## Medir cada lote por separado {#example}
 
