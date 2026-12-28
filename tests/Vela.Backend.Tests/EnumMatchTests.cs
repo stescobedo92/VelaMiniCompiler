@@ -1,3 +1,4 @@
+using System.Globalization;
 using Vela.Core.Source;
 using Xunit;
 
@@ -188,6 +189,21 @@ public sealed class EnumMatchTests
             }
             """);
         Assert.Equal(["same same other other", "small large 1 0 21 -1", "1"], Lines(output));
+    }
+
+    [Theory]
+    [InlineData(255)]
+    [InlineData(256)]
+    [InlineData(257)]
+    public void AnEnumWithDataCanHaveMoreVariantsThanAByteHasValues(int count)
+    {
+        var names = Enumerable.Range(0, count).Select(static index => "V" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var output = GeneratedProgram.RunBothWays($$"""
+            enum Code { {{string.Join(", ", names.Select(static name => name + "(n: Int)"))}} }
+            fn read(code: Code) -> Int { return match code { {{string.Join(", ", names.Select(static (name, index) => $"case {name}(n) => n + {index}"))}} }; }
+            fn main() -> Void { print($"{read(Code.V0(1))} {read(Code.{{names[^1]}}(1))} {Code.{{names[^1]}}(2)} {Code.V0(1) == Code.{{names[^1]}}(1)}"); }
+            """);
+        Assert.Equal([$"1 {count} {names[^1]}(n: 2) False"], Lines(output));
     }
 
     [Theory]

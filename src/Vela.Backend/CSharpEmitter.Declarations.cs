@@ -42,14 +42,16 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>
-    /// Emits an enum with data as a readonly struct: a one-byte tag and shared field slots, static factories per
-    /// variant, value equality, hashing, and a readable ToString. Values never allocate.
+    /// Emits an enum with data as a readonly struct: a one-byte tag (four bytes from 256 variants) and shared field slots,
+    /// static factories per variant, value equality, hashing, and a readable ToString. Values never allocate.
     /// </summary>
     private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol)
     {
         var layout = GetAlgebraicLayout(symbol);
         var name = EscapeIdentifier(symbol.Key);
-        var tagType = declaration.Members.Count <= 256 ? "byte" : "int";
+
+        // When every value of the tag is a variant, C# rejects the last arm of a switch over it because nothing reaches it.
+        var tagType = declaration.Members.Count <= byte.MaxValue ? "byte" : "int";
         WriteLineDirective(declaration);
         _writer.WriteLine($"public readonly struct {name} : IEquatable<{name}>{(declaration.Members.Any(member => ContainsValueRecord(member.Fields ?? [], [])) ? ", IVelaNeedsValue" : string.Empty)}");
         _writer.WriteLine("{");

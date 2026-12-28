@@ -25,6 +25,7 @@
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - A case of a `match` or a `switch` over an enum always names a member of that enum. Until 0.14, a variable or a field with the name of the enum could hide it: with a field for each member, the program took another case or stopped, and otherwise the generated C# did not build. In a method, `Enum.Member` no longer reads a field of the object with the name of the enum, which needs `self`.
 - A `match` that returns a value takes the result of any operator, as in `match a == b { … }`. Until 0.14 it only took the last operand, so the result could be wrong or the generated C# did not build.
+- An enum with data can have exactly 256 variants.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 
 ### Security
