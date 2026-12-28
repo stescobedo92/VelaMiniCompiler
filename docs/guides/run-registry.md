@@ -184,6 +184,13 @@ the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
 replaces the targets key: use it when the server may have been compromised.
 
+`--new-root-key` replaces the root key, for example when other people will keep it. The
+old key signs the new root for the last time and stays in `offline` as
+`root.key.pem.old`. Store the new one as you did with the old one. If somebody else has
+the old key, this is not enough: that person can sign another root for the clients that
+have not seen yours. Publish the new fingerprint and ask everyone to trust the registry
+again with it.
+
 ### Watch the log {#log}
 
 `docker logs registry` shows the [security log](/registry-security#security-log): when and

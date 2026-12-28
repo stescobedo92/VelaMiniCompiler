@@ -144,6 +144,8 @@ vela-registry renew-trust --dir trust
 
 Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido.
 
+`--new-root-key` reemplaza la clave raíz, por ejemplo cuando la van a guardar otras personas. La clave anterior firma la raíz nueva por última vez y queda en `offline` como `root.key.pem.old`. Guarda la nueva igual que guardaste la anterior. Si otra persona tiene la clave anterior, esto no basta, porque puede firmar otra raíz para los clientes que no han visto la tuya. Publica la huella nueva y pide a todos que confíen otra vez en el registro con ella.
+
 ### Vigilar el registro de eventos {#log}
 
 `docker logs registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, cuándo y desde qué dirección alguien inició sesión, publicó o cambió una cuenta, y qué se rechazó. Muchas líneas `refused code=invalid_credentials` de una misma cuenta indican que alguien intenta adivinar su contraseña. Para un programa que recoja tus registros, `Logging__Console__FormatterName=json` escribe cada suceso en una línea JSON. El ejemplo conserva los últimos 250 MB. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.

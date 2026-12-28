@@ -139,7 +139,7 @@ public sealed class SignedMetadataTests
         var trust = Path.Combine(registry.Root, "trust");
         var first = TufVerifier.LoadTrustedRoot(await registry.Client.GetStringAsync("v3/tuf/root.json"));
         await registry.StopAsync();
-        RegistryTrustCommands.Renew(trust, newTargetsKey: true, registry.Clock, TextWriter.Null);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
         // The operator may keep only the newest root in the keys directory: the server remembers the public ones.
         File.Delete(Path.Combine(registry.KeysPath, "1.root.json"));
         await registry.StartAsync();
@@ -152,6 +152,41 @@ public sealed class SignedMetadataTests
             Assert.Equal(HttpStatusCode.OK, old.StatusCode);
         }
 
+        await registry.StartAndPublishOneAsync();
+        Assert.Single(await registry.VerifiedTargetsAsync());
+    }
+
+    [Fact]
+    public async Task ANewRootKeyIsTrustedThroughTheOldOneAndReplacesIt()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        var offline = Path.Combine(trust, "offline", "root.key.pem");
+        var first = TufVerifier.LoadTrustedRoot(await registry.Client.GetStringAsync("v3/tuf/root.json"));
+        var oldKey = await File.ReadAllTextAsync(offline);
+        await registry.StopAsync();
+        var output = new StringWriter();
+        RegistryTrustCommands.Renew(trust, newRootKey: true, newTargetsKey: false, registry.Clock, output);
+        Assert.Contains("is the new root key", output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(oldKey, await File.ReadAllTextAsync(offline + ".old"));
+        var newKey = await File.ReadAllTextAsync(offline);
+        Assert.NotEqual(oldKey, newKey);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(offline));
+        }
+
+        // The old key cannot sign another root, and the new one can.
+        await File.WriteAllTextAsync(offline, oldKey);
+        Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null));
+        await File.WriteAllTextAsync(offline, newKey);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+
+        // A client that knows only the first root follows the chain.
+        await registry.StartAsync();
+        var second = TufVerifier.RotateRoot(first, TufVerifier.ParseRoot(await registry.Client.GetStringAsync("v3/tuf/2.root.json")));
+        var third = TufVerifier.RotateRoot(second, TufVerifier.ParseRoot(await registry.Client.GetStringAsync("v3/tuf/3.root.json")));
+        Assert.Equal(3, third.Version);
         await registry.StartAndPublishOneAsync();
         Assert.Single(await registry.VerifiedTargetsAsync());
     }

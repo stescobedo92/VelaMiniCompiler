@@ -150,7 +150,7 @@ Ningún comando borra una cuenta. `disable-account` la cierra y conserva su nomb
 
 | Clave o valor | Algoritmo | Para qué sirve | Cuánto dura |
 | --- | --- | --- | --- |
-| Clave raíz, nunca en el servidor | ECDSA P-256 con SHA-256 | Firma el documento que dice qué claves son válidas | El documento dura un año. `renew-trust` firma el siguiente con la misma clave |
+| Clave raíz, nunca en el servidor | ECDSA P-256 con SHA-256 | Firma el documento que dice qué claves son válidas | El documento dura un año. `renew-trust` firma el siguiente con la misma clave, o la sustituye con `--new-root-key` |
 | Clave de destinos | ECDSA P-256 con SHA-256 | Firma la lista de paquetes | Hasta `renew-trust --new-targets-key` |
 | Claves de `protection` | AES-256 en modo CBC con HMAC-SHA-256 | Cifran los secretos de la verificación en dos pasos | El servidor crea una nueva cada 90 días, y un inicio de sesión con código vuelve a cifrar el secreto de esa cuenta. Las antiguas leen los secretos de las demás cuentas, así que no las borres |
 | Secreto de la verificación en dos pasos, 160 bits aleatorios | HMAC-SHA-1, el predeterminado de RFC 6238 y el único que admiten todas las aplicaciones de códigos | Comprueba los códigos de seis cifras | Hasta que la persona desactive la verificación |

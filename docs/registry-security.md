@@ -210,7 +210,7 @@ email address, so that nobody else can take the name.
 
 | Key or value | Algorithm | What it is for | How long it lasts |
 | --- | --- | --- | --- |
-| Root key, never on the server | ECDSA P-256 with SHA-256 | Signs the document that says which keys are valid | The document lasts one year. `renew-trust` signs the next one with the same key |
+| Root key, never on the server | ECDSA P-256 with SHA-256 | Signs the document that says which keys are valid | The document lasts one year. `renew-trust` signs the next one with the same key, or replaces it with `--new-root-key` |
 | Targets key | ECDSA P-256 with SHA-256 | Signs the list of packages | Until `renew-trust --new-targets-key` |
 | Keys of `protection` | AES-256 in CBC mode with HMAC-SHA-256 | Encrypt the secrets of two-factor authentication | The server creates a new one every 90 days, and a sign-in with a code encrypts the secret of that account again. The old ones read the secrets of the other accounts, so do not delete them |
 | Secret of two-factor authentication, 160 random bits | HMAC-SHA-1, the default of RFC 6238 and the only one that every authenticator app supports | Checks the six-digit codes | Until the person stops two-factor authentication |
