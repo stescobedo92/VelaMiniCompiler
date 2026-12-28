@@ -361,6 +361,18 @@ public sealed class RealSumTests
         Assert.DoesNotContain(Unchecked, library.GeneratedSource!, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void TheEditorSeesEachVariableOfALoopOnce()
+    {
+        const string source = "fn sum(numbers: List<Double>) -> Double { var total = 0.0; for x in numbers { let part = x * 0.5; total += part; } return total; }";
+        Assert.Contains(Together, Function(source, "sum"), StringComparison.Ordinal);
+
+        var model = VelaCompiler.Compile(new SourceText(source, "program.vela"), new VelaCompileOptions(CollectSemanticModel: true)).SemanticModel!;
+        var part = Assert.Single(model.Declarations, static symbol => symbol.Name == "part");
+        _ = Assert.Single(model.FindUses(part));
+        Assert.Equal(model.References.Distinct(), model.References);
+    }
+
     [Theory]
     [InlineData("for s in shapes { total += s.area(scale); }")]
     [InlineData("for s in shapes { total -= s.area(scale); }")]
@@ -420,6 +432,7 @@ public sealed class RealSumTests
     [InlineData("for x in numbers { let a = x * 1.0e200; let b = x * 1.0e300; total += 1.0 / a + 1.0 / b; }")]
     [InlineData("for part in text.split(\"1,2,3\", \",\") { total += Double(text.length(part)); }")]
     [InlineData("for part in text.split(\"1,2,3\", \",\") { total += 1.5; }")] // The parts are not in a list.
+    [InlineData("for (a, b) in [(1.0, scale), (2.0, scale)] { total += a * b; }")]
     [InlineData("for p in points { holder.side += p.x; }")]
     [InlineData("for x in numbers { array[0] += x; }")]
     [InlineData("for x in numbers { total += x; defer print(x); }")]
