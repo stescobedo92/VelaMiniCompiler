@@ -1510,6 +1510,11 @@ public sealed class VelaBuildService
         process.StartInfo.ArgumentList.Add(arguments[0]);
         process.StartInfo.ArgumentList.Add("--artifacts-path");
         process.StartInfo.ArgumentList.Add(Path.GetFullPath(Path.Combine(workingDirectory, "..", "artifacts")));
+
+        // The runtime projects are beside the compiler and not in the isolated folder, so the files above them do not count either.
+        process.StartInfo.ArgumentList.Add("-p:ImportDirectoryBuildProps=false");
+        process.StartInfo.ArgumentList.Add("-p:ImportDirectoryBuildTargets=false");
+        process.StartInfo.ArgumentList.Add("-p:ImportDirectoryPackagesProps=false");
         for (var i = 1; i < arguments.Count; i++)
         {
             process.StartInfo.ArgumentList.Add(arguments[i]);
