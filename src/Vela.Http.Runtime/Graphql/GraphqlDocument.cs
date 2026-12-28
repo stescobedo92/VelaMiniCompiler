@@ -28,10 +28,13 @@ internal sealed class GraphqlOperation(GraphqlOperationKind kind, string? name, 
     public List<GraphqlSelection> Selections { get; set; } = [];
 
     /// <summary>The merged fields, kept with the document when they do not depend on variables.</summary>
-    public GraphqlPlan? Plan { get; set; }
+    public GraphqlOperationPlan? Plan { get; set; }
 }
 
-internal sealed record GraphqlVariable(string Name, GraphqlTypeName Type, GraphqlValue? Default, List<GraphqlDirective> Directives, GraphqlLocation Location);
+internal sealed record GraphqlVariable(string Name, GraphqlTypeName Type, GraphqlVariableValue Default, List<GraphqlDirective> Directives, GraphqlLocation Location);
+
+/// <summary>The value of a variable, or null without one, and the size of what the client sent for it.</summary>
+internal readonly record struct GraphqlVariableValue(GraphqlValue? Value, int Size);
 
 /// <summary>A type as written in a variable definition: <c>Name</c>, <c>[Item]</c>, or either with <c>!</c>.</summary>
 internal sealed record GraphqlTypeName(string? Name, GraphqlTypeName? Item, bool IsNonNull)
@@ -63,7 +66,13 @@ internal sealed class GraphqlFieldNode(string key, string name, GraphqlLocation 
     /// <summary>The alias, or the name without one.</summary>
     public string Key { get; } = key;
     public string Name { get; } = name;
-    public List<GraphqlArgument> Arguments { get; set; } = [];
+    public List<GraphqlArgument> Arguments { get; init; } = [];
+
+    /// <summary>The size of the arguments in the document.</summary>
+    public int ArgumentsSize { get; init; }
+
+    /// <summary>The variables that the arguments read, as many times as they appear.</summary>
+    public string[] Variables { get; init; } = [];
     public List<GraphqlSelection>? Selections { get; set; }
 }
 
