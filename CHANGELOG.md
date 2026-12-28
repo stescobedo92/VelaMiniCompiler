@@ -33,6 +33,7 @@
 - In a case of a `match` or a `switch` over an enum, `Enum.Member` and a member without the name of the enum always mean that member. Until 0.14, a variable or a field with the name of the enum could hide it: with a field for each member, the program took another case or stopped, and otherwise the generated C# did not build. In a method, `Enum.Member` no longer reads a field of the object with the name of the enum, which needs `self`. The variable of a pattern hides the enum only for the fields that it has, like any other variable: `case Some(Light) => Light.Red` returns the field `Red` of the value.
 - A `match` that returns a value takes the result of any operator, as in `match a == b { … }`. Until 0.14 it only took the last operand, so the result could be wrong or the generated C# did not build.
 - An enum with data can have exactly 256 variants.
+- A program with a field or a function called `System` builds when it also has a short function. Until 0.14 the generated C# could fail.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.

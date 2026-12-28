@@ -15,6 +15,9 @@ internal sealed partial class CSharpEmitter
     private const int MaximumUnrolledNodes = 90;
     private const int MaximumShortNodes = 40;
 
+    // It starts at the root because a field or a function can have the name System.
+    private const string InliningHint = "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
+
     private FunctionDeclarationSyntax? _unrolled;
     private FunctionDeclarationSyntax? _tailFunction;
     private bool _hasTailJump;
@@ -89,7 +92,7 @@ internal sealed partial class CSharpEmitter
     {
         if (IsShort(function))
         {
-            _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+            _writer.WriteLine(InliningHint);
         }
     }
 
@@ -173,7 +176,7 @@ internal sealed partial class CSharpEmitter
             if (level > 0)
             {
                 _writer.WriteLine();
-                _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+                _writer.WriteLine(InliningHint);
             }
 
             _writer.AppendGenerated(text

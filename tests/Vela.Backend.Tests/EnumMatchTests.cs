@@ -298,6 +298,21 @@ public sealed class EnumMatchTests
         GeneratedProgram.RunBothWays(source);
     }
 
+    [Theory]
+    [InlineData("record Host { System: Int; fn pick(x: Light) -> Int { return match x { case Red => 1, case Green => self.System }; } }", "Host(7).pick(x)")]
+    [InlineData("class Host(start: Int) { var System: Int = start; fn pick(x: Light) -> Int { match x { case Red { return 1; } case Green { return self.System; } } } }", "Host(7).pick(x)")]
+    [InlineData("fn System(x: Light) -> Int { return match x { case Red => 1, case Green => 7 }; }", "System(x)")]
+    [InlineData("record Host { System: Int; fn pick(x: Light) -> Int { return self.System * (if x == Light.Red { 1 } else { 7 }); } }", "Host(1).pick(x)")]
+    public void AShortFunctionCanBeNextToTheNameSystem(string declaration, string call)
+    {
+        var output = GeneratedProgram.RunBothWays($$"""
+            enum Light { Red, Green }
+            {{declaration}}
+            fn main() -> Void { for x in [Light.Red, Light.Green] { print({{call}}); } }
+            """);
+        Assert.Equal(["1", "7"], Lines(output));
+    }
+
     /// <summary>Only a loop gains more than the code of every case costs. A recursion would also need more stack for each level.</summary>
     [Theory]
     [InlineData(true, "for shape in shapes { total += pick(shape); }")]
