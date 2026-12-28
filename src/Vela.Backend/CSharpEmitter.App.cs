@@ -19,6 +19,7 @@ internal sealed partial class CSharpEmitter
         return operation.Text switch
         {
             "column" or "row" or "card" => EmitAppContainer(call, operation, arguments),
+            "virtual_list" or "memo" or "lazy" => EmitViewFactory(call, operation, arguments),
             "screen" => EmitAppScreen(call, operation, arguments),
             "heading" => EmitCoreFunction(call, operation, arguments, VelaType.View, [VelaType.Text], values => $"{views}Heading({values[0]})"),
             "text" => EmitCoreFunction(call, operation, arguments, VelaType.View, [VelaType.Text], values => $"{views}Text({values[0]})"),
@@ -68,6 +69,24 @@ internal sealed partial class CSharpEmitter
 
     private static VelaType ViewsType(VelaType argument) =>
         argument is { Name: "List", TypeArguments: [{ Name: "View" }] } ? argument : new VelaType("List", [VelaType.View]);
+
+    private ExpressionResult EmitViewFactory(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
+    {
+        var factory = arguments.Length == 0 ? VelaType.Unknown : arguments[^1].Type;
+        var result = factory is { Name: "Fn", TypeArguments: [.., { Name: "View" } view] } ? view : VelaType.View;
+        var create = CreateFunctionType([], result);
+        const string views = AppNamespace + "VelaView.";
+        return operation.Text switch
+        {
+            "virtual_list" => EmitCoreFunction(call, operation, arguments, result,
+                [VelaType.Int, VelaType.Int, VelaType.Int, CreateFunctionType([VelaType.Int], result)],
+                values => $"{views}VirtualList({string.Join(", ", values)})"),
+            "memo" => EmitCoreFunction(call, operation, arguments, result, [VelaType.Text, VelaType.Int, create],
+                values => $"{views}Memo({string.Join(", ", values)}, {SourceLocationCode(call)})"),
+            _ => EmitCoreFunction(call, operation, arguments, result, [VelaType.Bool, create],
+                values => $"{views}Lazy({string.Join(", ", values)})")
+        };
+    }
 
     private ExpressionResult EmitAppContainer(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
     {
@@ -210,6 +229,11 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitAppContextMethod(CallExpressionSyntax call, ExpressionResult context, SyntaxToken member, ExpressionResult[] arguments)
     {
         var action = context.Type.TypeArguments[0];
+        if (member.Text == "batch")
+        {
+            return EmitCollectionOperation(call, context, member, "Batch", VelaType.Unit, arguments, [new VelaType("List", [action])]);
+        }
+
         if (member.Text == "after")
         {
             return EmitCollectionOperation(call, context, member, "After", VelaType.Unit, arguments, [VelaType.Int, action]);

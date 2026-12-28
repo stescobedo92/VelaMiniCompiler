@@ -33,7 +33,7 @@ Local baseline on Windows x64 in the Release configuration, with the [developmen
 | Editor | Cross-file definitions, references and rename with unsaved changes | The test leaves same-named symbols in other modules untouched. |
 | Authorization | Vela controller with JWT returned 401 without a token, 403 with a reader role and 200 with an admin role. | Temporary issuer and keys on the test machine. |
 | PostgreSQL | [PostgreSQL 17.12 integration test](./support#transactions) with temporary tables, typed parameters, multiple rows, rollback, commit and inverse migrations | One local connection. Pooling, failover and concurrent workloads require further checks. |
-| Optimizer of 0.9 | 351 random programs gave the same 9,531 results and 179,134 failures with the optimizer and without it. For 0.9.1, 253 programs with random loops over arrays gave the same 52,421 results and 37,822 failures. For 0.10.0, 5,349 random [parallel loops](../guides/parallel) that the compiler accepts gave the same results forwards, backwards and on several cores. For 0.12.0, 342 random simulations with objects in lists gave the same 60,501 results and 15,959 failures, and 687 programs with random sums gave the same results. For 0.13.0, 158 programs with random products, sums, rows and repetitions gave the same 14,661 results and 21,661 failures | Random programs use numbers, arrays, functions and loops. They do not use the network or databases. |
+| Optimizer of 0.9 | 351 random programs gave the same 9,531 results and 179,134 failures with the optimizer and without it. For 0.9.1, 253 programs with random loops over arrays gave the same 52,421 results and 37,822 failures. For 0.10.0, 5,349 random [parallel loops](../guides/parallel) that the compiler accepts gave the same results forwards, backwards and on several cores. For 0.12.0, 342 random simulations with objects in lists gave the same 60,501 results and 15,959 failures, and 687 programs with random sums gave the same results. For 0.13.0, 158 programs with random products, sums, rows and repetitions gave the same 14,661 results and 21,661 failures. For 0.14.0, 556 programs with random lists of lists, tables and sums of whole numbers gave the same 167,912 results and 37,581 failures | Random programs use numbers, arrays, functions and loops. They do not use the network or databases. |
 | HTTP server under load | 4.6 million requests in one minute on Linux, while the keys changed and clients left. The memory grew 4.6 MB. | Client and server on the same computer. |
 | Programs of 0.8.1 | A REST API with 32 tests and a library with 51 tests pass with 0.9 | The API needed [one change in its filter](../release/changelog#v0-9-0). |
 | [Performance](./performance) | Nineteen programs and an HTTP server, compared with C++, Rust, Go and C# | One Windows computer. |
@@ -89,7 +89,7 @@ Vela 0.6.0 selects the shared runtime for some adapters when AOT is requested. S
 | --- | --- |
 | Access | Define who can read and change each resource. Test anonymous callers and users without permission. A Bearer description in Swagger only supplies metadata. |
 | Transport | Configure TLS and [the proxy](../guides/protect-api#proxy) for your environment. [Limit the requests of each client](../guides/protect-api#limits), and turn on [the headers that protect browsers](../guides/protect-api#browser-headers). Decide who can open Swagger. |
-| Data | Use SQL parameters. [Encrypt the connection to PostgreSQL](../guides/data#postgres-tls). Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
+| Data | Use SQL parameters. Do not weaken [the encryption of the connection to PostgreSQL](../guides/data#postgres-tls). Test upgrades from the previous schema, transaction rollback and recovery from a verified backup. Use a connection per unit of work or synchronize shared access. |
 | Operations | Measure latency, errors, saturation and memory under expected load. Separate liveness from database readiness. Keep credentials and sensitive bodies out of logs. |
 | Distribution | Test on a clean machine. Keep the previous version, configuration and a tested rollback procedure. |
 
@@ -97,11 +97,10 @@ Review [ASP.NET Core security](https://learn.microsoft.com/en-us/aspnet/core/sec
 
 ## Open limits {#open-limits}
 
-A review of the core library for 0.9 found 27 weaknesses, and 19 are closed. These are the others, with what to do meanwhile.
+A review of the core library for 0.9 found 27 weaknesses, and 20 are closed. These are the others, with what to do meanwhile.
 
 | Limit | What to do |
 | --- | --- |
-| A connection to PostgreSQL uses encryption only if the server offers it, and does not check the certificate | Write [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) in the connection string. |
 | Tokens are signed with HS256 only, so whoever can check a token can also create one | Do not share the key with another service. |
 | `use_tls` reads the certificate once | Restart the server after you renew it, or let a proxy handle TLS. |
 | A gRPC client does not ask whether a certificate was revoked | Use certificates that last a short time. |

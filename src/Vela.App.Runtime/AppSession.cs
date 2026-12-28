@@ -78,6 +78,36 @@ public sealed class AppScope<TAction>
 {
     private readonly Action<TAction> _dispatch;
     private int _pending;
+    private Queue<TAction>? _batch;
+    private int _enqueued;
+
+    /// <summary>Queues actions for this update. The session renders once after all updates finish.</summary>
+    public void Batch(VelaVector<TAction> actions)
+    {
+        ArgumentNullException.ThrowIfNull(actions);
+        if (actions.Count > 4096 - _enqueued)
+        {
+            throw new VelaFormatException("An update may enqueue at most 4096 actions.");
+        }
+
+        _enqueued += actions.Count;
+        foreach (var action in actions.Items)
+        {
+            (_batch ??= new()).Enqueue(action);
+        }
+    }
+
+    internal bool TryNext([System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TAction action)
+    {
+        action = default;
+        return _batch is not null && _batch.TryDequeue(out action);
+    }
+
+    internal void EndUpdate()
+    {
+        _enqueued = 0;
+        _batch?.Clear();
+    }
 
     internal AppScope(Action<TAction> dispatch) => _dispatch = dispatch;
 
@@ -144,6 +174,7 @@ public sealed class AppSession<TState, TAction> : AppSession
 {
     private readonly Func<TState, TAction, AppScope<TAction>, TState> _update;
     private readonly Func<TState, View> _view;
+    private readonly ViewCache _cache = new();
 
     internal AppSession(TState state, Func<TState, TAction, AppScope<TAction>, TState> update, Func<TState, View> view, Option<TAction> start)
     {
@@ -152,13 +183,12 @@ public sealed class AppSession<TState, TAction> : AppSession
         _view = view;
         Scope = new AppScope<TAction>(action =>
         {
-            State = _update(State, action, Scope!);
-            Render();
+            Dispatch(action);
             Changed?.Invoke();
         });
         if (start.TryGetValue(out var first))
         {
-            State = update(State, first, Scope);
+            Update(first);
         }
 
         Render();
@@ -170,11 +200,40 @@ public sealed class AppSession<TState, TAction> : AppSession
 
     internal void Dispatch(TAction action)
     {
-        State = _update(State, action, Scope);
+        Update(action);
         Render();
     }
 
-    internal override void Render() => Tree.Update(_view(State) ?? throw new InvalidOperationException("The view function returned nothing."));
+    private void Update(TAction action)
+    {
+        try
+        {
+            State = _update(State, action, Scope);
+            while (Scope.TryNext(out var next))
+            {
+                State = _update(State, next, Scope);
+            }
+        }
+        finally
+        {
+            Scope.EndUpdate();
+        }
+    }
+
+    internal override void Render()
+    {
+        var previous = VelaView.CurrentCache;
+        VelaView.CurrentCache = _cache;
+        try
+        {
+            Tree.Update(_view(State) ?? throw new InvalidOperationException("The view function returned nothing."));
+        }
+        finally
+        {
+            VelaView.CurrentCache = previous;
+            _cache.EndRender();
+        }
+    }
 
     internal override bool Handle(int id, ViewEvent kind, string text, int number)
     {
@@ -190,14 +249,17 @@ public sealed class AppSession<TState, TAction> : AppSession
                 Dispatch(action);
                 return true;
             case ViewEvent.Text when view.Change is Func<string, TAction> change:
+                Tree.InputChanged = true;
                 mounted.Value = text;
                 Dispatch(change(text));
                 return true;
             case ViewEvent.Number when view.Change is Func<bool, TAction> change:
+                Tree.InputChanged = true;
                 mounted.Number = number == 0 ? 0 : 1;
                 Dispatch(change(number != 0));
                 return true;
             case ViewEvent.Number when view.Change is Func<int, TAction> change && (uint)number < (uint)mounted.Options.Length:
+                Tree.InputChanged = true;
                 mounted.Number = number;
                 Dispatch(change(number));
                 return true;

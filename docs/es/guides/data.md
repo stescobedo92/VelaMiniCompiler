@@ -29,6 +29,14 @@ fn main() -> Void {
 `execute_params` y `query_params` enlazan cada valor de `List<Text>` con un marcador `$1…$n` a través del controlador. Reserva `execute` y `query` para SQL fijo y migraciones. En el ejemplo de [notas con SQLite](/es/examples/sqlite-notes) una cadena que parece SQL se conserva como dato.
 :::
 
+### Lotes y recorrido por filas {#batches}
+
+`db.execute_batch(database, "insert into items(name) values ($1)", [["A"], ["B"]])` enlaza una lista de textos por ejecución y devuelve el total de filas afectadas. Todas las filas deben tener el mismo número de valores. La llamada abre su propia transacción, revierte el lote si falla y rechaza una transacción ya activa.
+
+`db.each_row(database, sql, parameters, visit)` entrega un objeto JSON por vez como texto. Devuelve `false` desde `visit` para detener el recorrido. El recuento incluye la última fila visitada. Cierra la conexión después de que termine el recorrido.
+
+Cada conexión puede reutilizar hasta 16 sentencias inactivas para consultas `SELECT` cortas de una sola sentencia con parámetros de tamaño fijo. Cada uso enlaza valores nuevos. Se descartan las lecturas fallidas y las sentencias con valores de texto o binarios. Cerrar la conexión o ejecutar migraciones vacía la caché.
+
 ### Una conexión por petición {#pooling}
 
 `db.close` cierra el archivo, de modo que otro programa puede moverlo o borrarlo. Volver a abrirlo cuesta unos 0,4 ms. Un programa que abre la base de datos en cada petición puede añadir `Pooling=True` a la cadena de conexión, por ejemplo `db.open("Data Source=app.db;Pooling=True")`. En ese caso el archivo queda abierto después de `db.close`, hasta que termina el programa.
@@ -72,13 +80,22 @@ fn main() -> Void {
 
 ### Cifrar la conexión {#postgres-tls}
 
-Si la cadena no dice nada, la conexión usa cifrado solo cuando el servidor lo ofrece, y no comprueba con quién habla. Fuera de tu propia máquina o de una red privada, pide las dos cosas:
+La conexión con otro equipo va cifrada, y Vela comprueba el certificado y el nombre del servidor antes de enviar el usuario y la contraseña. Tu cadena no necesita nada más:
 
 ```text
-Host=db.example.com;Database=store;Username=app;Password=…;SSL Mode=VerifyFull
+Host=db.example.com;Database=store;Username=app;Password=…
 ```
 
-`VerifyFull` comprueba el certificado y el nombre del servidor. Si una entidad propia firmó el certificado, añade `Root Certificate=/ruta/ca.pem`. Consulta los [modos de cifrado de Npgsql](https://www.npgsql.org/doc/security.html).
+Si el servidor no ofrece TLS o su certificado no es válido, `db.open` falla con `kind` igual a `unavailable`. Elige según el servidor:
+
+| Servidor | Qué escribir en la cadena |
+| --- | --- |
+| Su certificado lo firmó una entidad propia o la de tu proveedor de nube | `Root Certificate=/ruta/ca.pem` |
+| Te conectas por IP, y el certificado solo tiene el nombre | El nombre en `Host` |
+| No ofrece TLS y está en una red privada, como un contenedor de Docker | `SSL Mode=Disable` |
+| `localhost`, `127.0.0.1`, `::1` o un socket de Unix | Nada. No se exige certificado. |
+
+Si escribes `SSL Mode`, Vela usa ese modo. `Prefer` y `Require` no comprueban el certificado. El cifrado de Kerberos no comprueba un certificado, así que con otro equipo Vela solo lo usa si escribes `GSS Encryption Mode` o `SSL Mode`. Hasta la 0.14, una cadena sin `SSL Mode` usaba `Prefer`. Consulta los [modos de cifrado de Npgsql](https://www.npgsql.org/doc/security.html).
 
 Ambos adaptadores devuelven los resultados de consultas convencionales como texto JSON.
 

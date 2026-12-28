@@ -91,6 +91,13 @@ public static class VelaLoops
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool CanJoin<T>(int start, int end, long count) where T : struct => IsLong<T>(count, 4) && count <= MaximumJoinedElements && (long)end - start >= 4;
 
+    /// <summary>Tells whether the iterations of a loop have enough elements for a block of vectors.</summary>
+    /// <param name="start">The first value of the loop.</param>
+    /// <param name="end">The end of the loop, which is not part of it.</param>
+    /// <param name="count">The number of elements that each iteration changes.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool HasRows<T>(int start, int end, long count) where T : struct => IsLong<T>(count, 4) && start < end;
+
     /// <summary>Gets the end of the next iterations that run in groups of four before a test.</summary>
     /// <param name="start">The first value, which is at least four iterations before <paramref name="end"/>.</param>
     /// <param name="end">The end of the loop, which is not part of it.</param>

@@ -15,12 +15,36 @@ languages give different results. A language whose compiler is not installed is 
 | Option | |
 | --- | --- |
 | `--rounds 7` | How many times each test runs in each language. Inside each one, the test runs five times |
+| `--warmup 1` | Extra rounds that run everything without recording samples |
+| `--profile tuned` | The tuned compiler flags of section 6.3 (no PGO yet); the default is `standard` |
+| `--seed 1` | Seed for the per-round shuffled language order and the bootstrap streams |
+| `--bootstrap 2000` | Resamples behind each median-ratio interval |
 | `--only vela,rust` | The languages: `vela`, `cpp`, `rust`, `go`, `csharp` |
 | `--tests sort,text` | The tests |
 | `--memory yes` | Also the most memory that each program had |
 | `--cores 5555` | A mask of the processor cores. Use it in a computer that has fast and slow cores |
 | `--vela "dotnet vela.dll"` | The Vela compiler, when it is not the one that is installed |
 | `--json results.json` | Writes the results |
+| `--baseline path/to/main` | Also run a previously built Vela benchmark executable in the same shuffled order |
+| `--vela-executable path/to/main` | Use a prebuilt candidate and skip the Vela build. Also works with `http.mjs` for a prebuilt server |
+| `--regression 10` | With `--baseline`, fail if any median time increases by more than 10% or cannot be compared |
+
+### Compare two Vela builds
+
+Build the same benchmark sources with the previous compiler first. Save that executable outside the benchmark
+output directory, then run the new compiler on the same machine. On Windows use `before/main.exe`.
+
+```console
+vela build benchmarks/languages/vela --output before
+node benchmarks/languages/run.mjs --only vela --vela path/to/new/vela --baseline before/main --rounds 7 --memory yes --json results.json
+```
+
+Each recorded round shuffles the language order from `--seed`, so no language always runs first or last.
+The first table and `languages[].times` contain the minima in milliseconds. The comparison and `summary` use
+the median, minimum, median absolute deviation and nearest-rank p95 of the recorded `samples`, one best-of-five time per process. `comparisons` holds the bootstrap 95% interval of each Vela/rival median ratio with its section 6.5 verdict, and `aa` the A/A noise of each program (needs eight samples). Ratios need at least four samples a side. With seven rounds
+the p95 is the slowest of those seven values. `timeSavedPercent` gives every test equal weight:
+`100 × (1 − geometric mean of new median / old median)`. A negative result means a slowdown. The overall figure
+is unavailable if results disagree or a median is zero. `memory` records the peak in bytes from one additional run.
 
 | Test | What it does |
 | --- | --- |
@@ -52,6 +76,10 @@ node benchmarks/languages/http.mjs --bombardier path/to/bombardier --server-core
 
 It starts a server in Vela, Go (`net/http`), Rust (`axum`) and C# (ASP.NET Core) and asks each one for the same four paths
 with [bombardier](https://github.com/codesenberg/bombardier). Give the server few cores and the load generator many other ones.
+Use `--json http.json` to keep the connection count, duration, CPU masks, successful request count, requests per
+second and median, p95 and p99 latency in milliseconds. Each route warms up for two seconds. Use a version of
+`bombardier` that reports all three percentiles, such as 1.2.6. Missing measurements and responses outside the
+2xx range fail the run.
 If the server is not the slower of the two, the test measures the generator.
 
 ## Rules

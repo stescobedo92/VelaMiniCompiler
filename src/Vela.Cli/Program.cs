@@ -55,7 +55,7 @@ internal static partial class VelaCommandLine
                     Mode = ExecutableMode.NativeAot, Target = "browser-wasm",
                     OutputDirectory = options.OutputDirectory ?? Path.Combine("target", "ir")
                 }, renderer, cancellation.Token, options.Target),
-                "check" or "ir" => Check(options, renderer),
+                "check" or "ir" or "analyze" => Check(options, renderer),
                 "run" or "profile" => await RunProgramAsync(options, renderer, cancellation.Token),
                 "nuget-lock" => await LockNuGetAsync(options, renderer, cancellation.Token),
                 "bench" => Benchmark(options, renderer, cancellation.Token),
@@ -319,7 +319,11 @@ internal static partial class VelaCommandLine
         }
 
         var imports = package is null ? [] : CreateCheckImports(package, BuildTargetResolver.Resolve(BuildTargetResolver.Auto).RuntimeIdentifier);
-        var compilation = Compile(input, imports, package, new VelaCompileOptions { SyntaxCache = options.SyntaxCache, CollectSemanticModel = options.Command == "ir" });
+        var compilation = Compile(input, imports, package, PerformanceOptions(options, renderer) with
+        {
+            SyntaxCache = options.SyntaxCache,
+            CollectSemanticModel = options.Command == "ir"
+        });
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
         {
@@ -399,7 +403,15 @@ internal static partial class VelaCommandLine
         // statement hooks in its own cached workspace, and the variable flows to the child process.
         var debugHooks = Environment.GetEnvironmentVariable("VELA_DEBUG_PORT") is not null;
         var timer = options.Command == "profile" ? System.Diagnostics.Stopwatch.StartNew() : null;
-        var compilation = Compile(input, [], package, new VelaCompileOptions(DebugHooks: debugHooks) { Profile = timer is not null });
+        var compilation = Compile(input, [], package, new VelaCompileOptions(DebugHooks: debugHooks)
+        {
+            Profile = timer is not null,
+            ProfileGc = options.ProfileGc,
+            ProfileMemory = options.ProfileMemory,
+            ProfileCpu = options.ProfileCpu,
+            ProfileOutput = options.ProfileOutput,
+            FoldedStacksPath = options.FoldedStacksPath
+        });
         var checkTime = timer?.Elapsed;
         renderer.PrintDiagnostics(compilation);
         if (compilation.HasErrors)
@@ -889,7 +901,7 @@ internal static partial class VelaCommandLine
             var imports = package is null
                 ? []
                 : await BuildDependenciesAsync(package, buildService, dependencyStagingDirectory!, target, renderer, cancellationToken);
-            var compilation = Compile(input, imports, package);
+            var compilation = Compile(input, imports, package, PerformanceOptions(options, renderer));
             renderer.PrintDiagnostics(compilation);
             if (compilation.HasErrors)
             {
@@ -1368,9 +1380,11 @@ internal static partial class VelaCommandLine
         renderer.Detail("test", "vela test [file.vela | package-directory | directory] [--filter text] [--coverage]");
         renderer.Detail("repl", "vela repl");
         renderer.Detail("run", "vela run [file.vela | package-directory] [-- program arguments]");
-        renderer.Detail("bench", "vela bench [file.vela | package] [--check]");
+        renderer.Detail("bench", "vela bench [file.vela | package] [--check] [--output file] [--compare file [--regression percent]]");
         renderer.Detail("nuget-lock", "vela nuget-lock [package] [--target rid] [--mode native-aot]");
-        renderer.Detail("profile", "vela profile [file.vela | package] [-- arguments...]");
+        renderer.Detail("profile", "vela profile [file.vela | package] [--memory] [--gc] [--cpu] [--flamegraph file] [--profile-generate file] [-- arguments...]");
+        renderer.Detail("analyze", "vela analyze --performance [file.vela | package]");
+        renderer.Detail("performance", "build/check: --optimization-report, --explain, --memory-budget bytes, --profile-use file");
         renderer.Detail("ir", "vela ir file.vela --target hir|mir|llvm|bitcode");
         renderer.Detail("abi-check", "vela abi-check baseline.velaabi.json candidate.velaabi.json");
         renderer.Detail("portable", "vela portable file.vela --target llvm|native|object|shared|wasm32|wasi [--output directory]");
@@ -1446,6 +1460,17 @@ internal sealed record CommandOptions(
     public string? Processor { get; init; }
 
     public bool HasNativeOptions => Optimization is not null || Processor is not null;
+    public bool ProfileMemory { get; init; }
+    public bool ProfileGc { get; init; }
+    public bool ProfileCpu { get; init; }
+    public string? ProfileOutput { get; init; }
+    public string? FoldedStacksPath { get; init; }
+    public string? ProfileInput { get; init; }
+    public bool ReportOptimizations { get; init; }
+    public bool Explain { get; init; }
+    public long? MemoryBudget { get; init; }
+    public string? Compare { get; init; }
+    public double? Regression { get; init; }
 
     public static CommandOptions Parse(string[] arguments)
     {
@@ -1479,6 +1504,18 @@ internal sealed record CommandOptions(
         var coverage = false;
         var watchTest = false;
         var testWatch = false;
+        var profileMemory = false;
+        var profileGc = false;
+        var profileCpu = false;
+        var report = false;
+        var explain = false;
+        var performance = false;
+        long? budget = null;
+        string? folded = null;
+        string? generate = null;
+        string? use = null;
+        string? compare = null;
+        double? regression = null;
 
         for (var index = 0; index < arguments.Length; index++)
         {
@@ -1579,6 +1616,54 @@ internal sealed record CommandOptions(
                 continue;
             }
 
+            switch (argument)
+            {
+                case "--memory": profileMemory = true; continue;
+                case "--gc": profileGc = true; continue;
+                case "--cpu" when command == "profile": profileCpu = true; continue;
+                case "--optimization-report": report = true; continue;
+                case "--explain": explain = true; continue;
+                case "--performance": performance = true; continue;
+            }
+
+            if (argument is "--flamegraph" or "--profile-generate" or "--profile-use" or "--memory-budget" or "--compare" or "--regression")
+            {
+                if (++index >= arguments.Length || arguments[index].StartsWith("--", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(arguments[index]))
+                {
+                    throw new ArgumentException($"Option '{argument}' requires a value.");
+                }
+
+                if (argument == "--regression")
+                {
+                    if (!double.TryParse(arguments[index], System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var percent)
+                        || !double.IsFinite(percent) || percent < 0)
+                    {
+                        throw new ArgumentException("--regression requires a non-negative percentage.");
+                    }
+
+                    regression = percent;
+                }
+                else if (argument == "--memory-budget")
+                {
+                    if (!long.TryParse(arguments[index], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var bytes) || bytes < 1)
+                    {
+                        throw new ArgumentException("--memory-budget requires a positive byte count.");
+                    }
+
+                    budget = bytes;
+                }
+                else
+                {
+                    var path = Path.GetFullPath(arguments[index]);
+                    if (argument == "--compare") { compare = path; }
+                    else if (argument == "--profile-use") { use = path; }
+                    else if (argument == "--profile-generate") { generate = path; }
+                    else { folded = path; }
+                }
+
+                continue;
+            }
+
             if (argument is "--output" or "--target" or "--mode" or "--optimize" or "--cpu" or "--color" or "--source" or "--api-key" or "--version" or "--trusted-root" or "--fingerprint")
             {
                 if (index + 1 >= arguments.Length
@@ -1631,6 +1716,49 @@ internal sealed record CommandOptions(
             {
                 throw new ArgumentException($"Unexpected argument '{argument}'.");
             }
+        }
+
+        if ((compare is not null && command != "bench") || (regression is not null && compare is null))
+        {
+            throw new ArgumentException("Use 'vela bench --compare file [--regression percent]'.");
+        }
+
+        if ((profileGc || profileMemory || profileCpu || folded is not null || generate is not null) && command != "profile")
+        {
+            throw new ArgumentException("--memory, --gc, --flamegraph and --profile-generate require 'vela profile'.");
+        }
+
+        if (generate is not null && string.Equals(generate, folded, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Choose separate files for the call counts and folded stacks.");
+        }
+
+        if (IsProjectFile(generate) || IsProjectFile(folded) || (command == "bench" && IsProjectFile(output)))
+        {
+            throw new ArgumentException("Choose output files separate from Vela sources, manifests and lock files.");
+        }
+
+        if (compare is not null && string.Equals(compare, output, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Choose separate files for the benchmark baseline and the new measurements.");
+        }
+
+        static bool IsProjectFile(string? path) => path is not null &&
+            (path.EndsWith(".vela", StringComparison.OrdinalIgnoreCase)
+             || Path.GetFileName(path).Equals("vela.toml", StringComparison.OrdinalIgnoreCase)
+             || Path.GetFileName(path).Equals("vela.lock", StringComparison.OrdinalIgnoreCase)
+             || Path.GetFileName(path).Equals("vela.nuget.lock.json", StringComparison.OrdinalIgnoreCase));
+
+        if (performance != (command == "analyze"))
+        {
+            throw new ArgumentException("Usage: vela analyze --performance [file.vela | package]");
+        }
+
+        if ((report || explain || use is not null || budget is not null)
+            && (command is not ("analyze" or "check" or "build" or "publish") || buildLibrary
+                || target is "desktop" or "web" or "android" or "wasm" or "wasm32" or "wasi" or "kernel-x86" or "realtime-x86" or "realtime-avr"))
+        {
+            throw new ArgumentException("Use performance reports with check, analyze, or a host application build.");
         }
 
         if (hasProgramArgumentSeparator && command is not ("run" or "profile"))
@@ -1713,6 +1841,17 @@ internal sealed record CommandOptions(
         return new CommandOptions(command, subCommand, input, output, target, mode, source, apiKey, versionOverride, trustedRootPath, allowUnsigned, buildLibrary, formatCheck, formatWrite, denyWarnings, quiet, verbosity, color, programArguments, check, filter, coverage, secondaryInput, watchTest)
         {
             Fingerprint = fingerprint,
+            ProfileMemory = profileMemory,
+            ProfileGc = profileGc,
+            ProfileCpu = profileCpu,
+            FoldedStacksPath = folded,
+            ProfileOutput = generate,
+            ProfileInput = use,
+            ReportOptimizations = report || explain || performance,
+            Explain = explain || performance,
+            MemoryBudget = budget,
+            Compare = compare,
+            Regression = regression,
             Locked = locked,
             Optimization = optimization,
             Processor = processor

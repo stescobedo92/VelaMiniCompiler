@@ -68,6 +68,16 @@ public sealed class View
 
     internal VelaVector<View>? Children { get; init; }
 
+    internal bool IsMemoized { get; private set; }
+
+    // The wrapper owns the key and style. Never change a row or subtree the caller also uses elsewhere.
+    internal View Snapshot(bool memoized)
+    {
+        var copy = (View)MemberwiseClone();
+        copy.IsMemoized = memoized;
+        return copy;
+    }
+
     internal VelaVector<string>? Options { get; init; }
 
     internal object? Action { get; private set; }
@@ -128,6 +138,41 @@ public sealed class View
 /// <summary>The functions of <c>vela.core.app</c> that create views.</summary>
 public static class VelaView
 {
+    [ThreadStatic] internal static ViewCache? CurrentCache;
+
+    /// <summary>Builds only the visible interval supplied by the application, preserving absolute row keys.</summary>
+    public static View VirtualList(int count, int start, int visible, Func<int, View> row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        ArgumentOutOfRangeException.ThrowIfNegative(visible);
+        var size = Math.Min(visible, Math.Max(0, count - start));
+        var children = new VelaVector<View>(size);
+        for (var i = 0; i < size; i++)
+        {
+            var index = start + i;
+            var view = row(index);
+            children.Append(view.Name is null ? view.Snapshot(false).Key(index.ToString(System.Globalization.CultureInfo.InvariantCulture)) : view);
+        }
+
+        return Column(children);
+    }
+
+    /// <summary>Builds a subtree on demand. When hidden the factory is never invoked.</summary>
+    public static View Lazy(bool visible, Func<View> create)
+    {
+        ArgumentNullException.ThrowIfNull(create);
+        return visible ? create() : Empty();
+    }
+
+    /// <summary>Reuses a subtree in this session while the caller's key and version remain equal.</summary>
+    public static View Memo(string key, int version, Func<View> create, string site)
+    {
+        ArgumentNullException.ThrowIfNull(create);
+        return CurrentCache is { } cache ? cache.Get((site, key), version, create) : create();
+    }
+
     /// <summary>Shows views from top to bottom.</summary>
     public static View Column(VelaVector<View> children) => Container(ViewKind.Column, "", children);
 

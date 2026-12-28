@@ -25,6 +25,7 @@ internal sealed class DesktopScreen
     private readonly Func<int, ViewEvent, string, int, bool> _handle;
     private readonly Action<Action> _protect;
     private readonly Dictionary<int, Part> _parts = [];
+    private readonly ImageFileCache _images = new();
     private bool _isApplying;
 
     /// <param name="info">The description of the application.</param>
@@ -462,7 +463,7 @@ internal sealed class DesktopScreen
         var file = Path.GetFullPath(Path.Combine(folder, Uri.UnescapeDataString(address)));
         // An address can come from data, which must not choose any file of the computer.
         return file.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-            ? Decode(await File.ReadAllBytesAsync(file).ConfigureAwait(false))
+            ? Decode(await _images.ReadAsync(file).ConfigureAwait(false))
             : throw new InvalidDataException("It is outside the folder of the application.");
 
     }

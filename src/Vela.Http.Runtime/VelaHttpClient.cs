@@ -17,6 +17,22 @@ public sealed record VelaHttpResponse(int StatusCode, string Body);
 /// <param name="FinalUrl">The URL of the response actually received, after any redirects were followed.</param>
 public sealed record VelaHttpDetailedResponse(int StatusCode, string Body, string Headers, string FinalUrl)
 {
+    private HttpBody _payload = new(Body);
+
+    internal VelaHttpDetailedResponse(int status, HttpBody body, string headers, string url)
+        : this(status, "", headers, url) => _payload = body;
+
+    internal HttpBody Payload => _payload;
+
+    /// <summary>Gets the response as text. A copy with a new body replaces any encoded bytes too.</summary>
+    public string Body { get => _payload.Text; init => _payload = new(value); }
+
+    /// <summary>Reads the response as a typed JSON value without an intermediate text.</summary>
+    public Option<T> DeserializeJson<T, TFormat>() where TFormat : struct, IVelaJson<T> => _payload.Deserialize<T, TFormat>();
+
+    /// <summary>Reads the response with the field diagnostics of json.read or json.read_partial.</summary>
+    public Result<T, string> ReadJson<T, TFormat>(bool isPartial) where TFormat : struct, IVelaJson<T> => _payload.Read<T, TFormat>(isPartial);
+
     /// <summary>Gets the address that a response of this server points to.</summary>
     internal string? Location { get; init; }
 
@@ -53,8 +69,14 @@ public static class VelaHttpClient
 
         // Every request of the program shares this handler. The session of one user must not go in the request of another one.
         UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+        PooledConnectionLifetime = TimeSpan.FromSeconds(PoolSetting("VELA_HTTP_LIFETIME_SECONDS", 120, 86400)),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(PoolSetting("VELA_HTTP_IDLE_SECONDS", 60, 86400)),
+        MaxConnectionsPerServer = PoolSetting("VELA_HTTP_CONNECTIONS", int.MaxValue, 65536)
     };
+
+    internal static int PoolSetting(string name, int fallback, int maximum) =>
+        int.TryParse(Environment.GetEnvironmentVariable(name), NumberStyles.None, CultureInfo.InvariantCulture, out var value)
+            && value > 0 && value <= maximum ? value : fallback;
 
     private static readonly HttpClient SharedClient = new(SharedHandler, disposeHandler: false)
     {
@@ -63,14 +85,26 @@ public static class VelaHttpClient
 
     /// <summary>Performs an HTTP GET and returns the response body.</summary>
     public static string Get(string url, int timeoutMs = 30000, string? sourceLocation = null) =>
-        Send("GET", url, body: null, headersText: string.Empty, timeoutMs, DefaultMaxRedirects, sourceLocation).Body;
+        GetAsync(url, timeoutMs, null, sourceLocation).GetAwaiter().GetResult();
+
+    /// <summary>Performs a cancellable, time- and size-bounded GET without blocking a worker.</summary>
+    public static async Task<string> GetAsync(string url, int timeoutMs, VelaCancellation? cancellation, string? sourceLocation = null) =>
+        (await SendCoreAsync("GET", url, null, "", timeoutMs, DefaultMaxRedirects, cancellation, sourceLocation, detailed: false)
+            .ConfigureAwait(false)).Body;
 
     /// <summary>Performs an HTTP POST and returns the response body.</summary>
-    public static string Post(string url, string body, string contentType = "application/json", int timeoutMs = 30000, string? sourceLocation = null)
+    public static string Post(string url, string body, string contentType = "application/json", int timeoutMs = 30000, string? sourceLocation = null) =>
+        PostAsync(url, body, contentType, timeoutMs, null, sourceLocation).GetAwaiter().GetResult();
+
+    /// <summary>Performs a cancellable POST with the success-status check of request_post.</summary>
+    public static async Task<string> PostAsync(string url, string body, string contentType, int timeoutMs, VelaCancellation? cancellation,
+        string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(body);
         VelaNetworkFailure.RequireText(contentType, "type of the body", sourceLocation);
-        var response = Send("POST", url, body, $"Content-Type: {contentType}", timeoutMs, DefaultMaxRedirects, sourceLocation);
+        var headers = AddHeader("", "Content-Type", contentType, sourceLocation);
+        var response = await SendCoreAsync("POST", url, body, headers, timeoutMs, DefaultMaxRedirects, cancellation,
+            sourceLocation, detailed: false).ConfigureAwait(false);
         if (response.StatusCode is < 200 or > 299)
         {
             // Preserve the historical request_post contract: non-success responses throw instead of returning a body.
@@ -90,7 +124,8 @@ public static class VelaHttpClient
     /// <summary>
     /// Sends one HTTP request and returns the status, body, headers, and final URL. Redirects (301, 302, 303,
     /// 307, 308) are followed up to <paramref name="maxRedirects"/> times; pass zero to inspect a redirect
-    /// response itself. Non-success status codes are returned, not thrown, so callers decide what counts as
+    /// response itself. A redirect cannot replay a nonempty body to a different origin.
+    /// Non-success status codes are returned, not thrown, so callers decide what counts as
     /// a failure.
     /// </summary>
     /// <param name="method">One of GET, POST, PUT, PATCH, DELETE, HEAD, or OPTIONS.</param>
@@ -103,7 +138,16 @@ public static class VelaHttpClient
     /// <returns>The detailed response.</returns>
     /// <exception cref="VelaNetworkException">The request is not valid, or no complete response arrived in time.</exception>
     public static VelaHttpDetailedResponse Send(string method, string url, string? body, string headersText, int timeoutMs = 30000,
-        int maxRedirects = DefaultMaxRedirects, string? sourceLocation = null)
+        int maxRedirects = DefaultMaxRedirects, string? sourceLocation = null) =>
+        SendAsync(method, url, body, headersText, timeoutMs, maxRedirects, null, sourceLocation).GetAwaiter().GetResult();
+
+    /// <summary>Sends a detailed request with one deadline and caller cancellation across redirects and all body reads.</summary>
+    public static Task<VelaHttpDetailedResponse> SendAsync(string method, string url, string? body, string headersText, int timeoutMs,
+        int maxRedirects, VelaCancellation? cancellation, string? sourceLocation = null) =>
+        SendCoreAsync(method, url, body, headersText, timeoutMs, maxRedirects, cancellation, sourceLocation, detailed: true);
+
+    private static async Task<VelaHttpDetailedResponse> SendCoreAsync(string method, string url, string? body, string headersText, int timeoutMs,
+        int maxRedirects, VelaCancellation? cancellation, string? sourceLocation, bool detailed)
     {
         ArgumentNullException.ThrowIfNull(headersText);
         try
@@ -111,10 +155,22 @@ public static class VelaHttpClient
             ValidateTimeout(timeoutMs);
             ValidateMaxRedirects(maxRedirects);
             ValidateHttpUrl(url);
-            using var timeout = new CancellationTokenSource(timeoutMs);
-            using var response = SendFollowingRedirects(method, url, body, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
-            var text = ReadBodyWithCap(response, timeout.Token);
-            return new VelaHttpDetailedResponse((int)response.StatusCode, text, FormatHeaders(response), finalUrl);
+            using var timeout = Deadline(timeoutMs, cancellation);
+            var (response, finalUrl) = await SendFollowingRedirectsAsync(method, url, body, ParseHeaders(headersText), maxRedirects, timeout.Token)
+                .ConfigureAwait(false);
+            using (response)
+            {
+                var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                var payload = await HttpBody.ReadAsync(stream, response.Content.Headers.ContentLength, (int)MaxBufferedResponseBytes,
+                    request: false, keepUtf8: detailed, timeout.Token).ConfigureAwait(false)
+                    ?? throw new VelaNetworkException(
+                        $"Response body exceeds the {MaxBufferedResponseBytes} byte buffered limit; use request_stream to consume it in chunks.");
+                return new VelaHttpDetailedResponse((int)response.StatusCode, payload, detailed ? FormatHeaders(response) : "", finalUrl);
+            }
+        }
+        catch (OperationCanceledException error) when (cancellation?.IsCancellationRequested == true)
+        {
+            throw new VelaCancellationException(sourceLocation, error);
         }
         catch (Exception error) when (Translate(error, timeoutMs, sourceLocation) is { } failure)
         {
@@ -122,48 +178,56 @@ public static class VelaHttpClient
         }
     }
 
-    /// <summary>The program cannot cancel a request, so a cancellation is always its time limit.</summary>
+    /// <summary>Caller cancellation is handled separately from the network deadline.</summary>
     internal static VelaRuntimeException? Translate(Exception error, int timeoutMs, string? sourceLocation) => error is OperationCanceledException
         ? new VelaNetworkException($"The server did not answer in {timeoutMs} ms.", sourceLocation, error)
         : VelaNetworkFailure.Translate(error, sourceLocation);
 
-    private static string ReadBodyWithCap(HttpResponseMessage response, CancellationToken cancellationToken)
+    internal static CancellationTokenSource Deadline(int timeoutMs, VelaCancellation? cancellation)
     {
-        // The declared length is untrusted (and meaningless once decompressed), so the cap is
-        // enforced on bytes actually read; a hostile server cannot OOM the caller with one body.
-        using var stream = response.Content.ReadAsStream(cancellationToken);
-        using var buffer = new MemoryStream();
-        var chunk = ArrayPool<byte>.Shared.Rent(81_920);
-        try
+        if (cancellation is null)
         {
-            int read;
-            while ((read = stream.ReadAsync(chunk.AsMemory(0, chunk.Length), cancellationToken).AsTask().GetAwaiter().GetResult()) > 0)
-            {
-                if (buffer.Length + read > MaxBufferedResponseBytes)
-                {
-                    throw new VelaNetworkException(
-                        $"Response body exceeds the {MaxBufferedResponseBytes} byte buffered limit; use request_stream to consume it in chunks.");
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(chunk);
+            return new CancellationTokenSource(timeoutMs);
         }
 
-        return Encoding.UTF8.GetString(buffer.ToArray());
+        var token = cancellation.Token;
+        token.ThrowIfCancellationRequested();
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        linked.CancelAfter(timeoutMs);
+        return linked;
     }
 
-    private static HttpResponseMessage SendFollowingRedirects(
+    // The local helpers honor the response charset and only GET requires a success status.
+    internal static async Task<string> SendLocalAsync(string url, string? body)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var headers = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (body is not null)
+        {
+            headers.Add("Content-Type", ["application/json; charset=utf-8"]);
+        }
+
+        var (response, _) = await SendFollowingRedirectsAsync(body is null ? "GET" : "POST", url, body, headers,
+            MaxRedirectLimit, timeout.Token).ConfigureAwait(false);
+        using (response)
+        {
+            if (body is null)
+            {
+                response.EnsureSuccessStatusCode();
+            }
+
+            await response.Content.LoadIntoBufferAsync(MaxBufferedResponseBytes, timeout.Token).ConfigureAwait(false);
+            return await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<(HttpResponseMessage Response, string Url)> SendFollowingRedirectsAsync(
         string method,
         string url,
         string? body,
         Dictionary<string, string[]> headers,
         int maxRedirects,
-        CancellationToken cancellationToken,
-        out string finalUrl)
+        CancellationToken cancellationToken)
     {
         var currentMethod = ParseMethod(method);
         var currentUrl = new Uri(url);
@@ -172,26 +236,20 @@ public static class VelaHttpClient
         for (var followed = 0; ; followed++)
         {
             using var request = BuildRequest(currentMethod, currentUrl, currentBody, currentHeaders);
-            var response = SharedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).GetAwaiter().GetResult();
+            var response = await SharedClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
             var status = (int)response.StatusCode;
             if (status is not (301 or 302 or 303 or 307 or 308)
                 || followed >= maxRedirects
                 || response.Headers.Location is not { } location)
             {
-                finalUrl = currentUrl.ToString();
-                return response;
+                return (response, currentUrl.ToString());
             }
 
-            var next = new Uri(currentUrl, location);
+            Uri next;
             using (response)
             {
+                next = new Uri(currentUrl, location);
                 ValidateHttpUrl(next.ToString());
-            }
-
-            if (!string.Equals(next.Authority, currentUrl.Authority, StringComparison.OrdinalIgnoreCase)
-                || (currentUrl.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp))
-            {
-                currentHeaders = currentHeaders.Where(static header => PublicHeaders.Contains(header.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
             }
 
             // 303 always becomes a bodyless GET (except HEAD); 301/302 rewrite POST the same way, as browsers do.
@@ -201,6 +259,17 @@ public static class VelaHttpClient
                 currentMethod = HttpMethod.Get;
                 currentBody = null;
                 currentHeaders = WithoutContentHeaders(currentHeaders);
+            }
+
+            if (!string.Equals(next.Authority, currentUrl.Authority, StringComparison.OrdinalIgnoreCase)
+                || currentUrl.Scheme != next.Scheme)
+            {
+                if (!string.IsNullOrEmpty(currentBody))
+                {
+                    throw new VelaNetworkException("A redirect cannot forward a request body to another origin.");
+                }
+
+                currentHeaders = currentHeaders.Where(static header => PublicHeaders.Contains(header.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
             }
 
             currentUrl = next;
@@ -235,41 +304,39 @@ public static class VelaHttpClient
     /// <returns>A disposable response stream; dispose it when the body no longer needs reading.</returns>
     /// <exception cref="VelaNetworkException">The request is not valid, or no response arrived in time.</exception>
     public static VelaHttpResponseReader OpenStream(string url, string headersText, int timeoutMs = 30000, int maxRedirects = DefaultMaxRedirects,
-        string? sourceLocation = null)
+        string? sourceLocation = null) =>
+        OpenStreamAsync(url, headersText, timeoutMs, maxRedirects, null, sourceLocation).GetAwaiter().GetResult();
+
+    /// <summary>Opens a response stream with cancellation through the headers. Each read has its own deadline and cancellation.</summary>
+    public static async Task<VelaHttpResponseReader> OpenStreamAsync(string url, string headersText, int timeoutMs, int maxRedirects,
+        VelaCancellation? cancellation, string? sourceLocation = null)
     {
         ArgumentNullException.ThrowIfNull(headersText);
-        CancellationTokenSource? timeout = null;
         HttpResponseMessage? response = null;
         try
         {
             ValidateTimeout(timeoutMs);
             ValidateMaxRedirects(maxRedirects);
             ValidateHttpUrl(url);
-            timeout = new CancellationTokenSource(timeoutMs);
-            response = SendFollowingRedirects("GET", url, body: null, ParseHeaders(headersText), maxRedirects, timeout.Token, out var finalUrl);
-            var stream = response.Content.ReadAsStream(timeout.Token);
-            // Header phase is over: disarm the whole-request deadline; each read gets its own timeout.
-            timeout.CancelAfter(Timeout.InfiniteTimeSpan);
-            return new VelaHttpResponseReader(
-                response,
-                stream,
-                timeout,
-                ownedClient: null,
-                (int)response.StatusCode,
-                FormatHeaders(response),
-                finalUrl,
-                timeoutMs);
+            using var timeout = Deadline(timeoutMs, cancellation);
+            (response, var finalUrl) = await SendFollowingRedirectsAsync("GET", url, null, ParseHeaders(headersText), maxRedirects, timeout.Token)
+                .ConfigureAwait(false);
+            var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            var reader = new VelaHttpResponseReader(response, stream, (int)response.StatusCode, FormatHeaders(response), finalUrl, timeoutMs);
+            response = null; // Ownership transferred to the reader.
+            return reader;
         }
-        catch (Exception error)
+        catch (OperationCanceledException error) when (cancellation?.IsCancellationRequested == true)
+        {
+            throw new VelaCancellationException(sourceLocation, error);
+        }
+        catch (Exception error) when (Translate(error, timeoutMs, sourceLocation) is { } failure)
+        {
+            throw failure;
+        }
+        finally
         {
             response?.Dispose();
-            timeout?.Dispose();
-            if (Translate(error, timeoutMs, sourceLocation) is { } failure)
-            {
-                throw failure;
-            }
-
-            throw;
         }
     }
 
@@ -440,18 +507,15 @@ public sealed class VelaHttpResponseReader : IDisposable
 {
     private readonly HttpResponseMessage _response;
     private readonly Stream _stream;
-    private readonly CancellationTokenSource _timeout;
-    private readonly HttpClient? _ownedClient;
     private readonly Decoder _decoder = Encoding.UTF8.GetDecoder();
     private readonly int _readTimeoutMs;
+    private int _reading;
     private bool _ended;
     private bool _disposed;
 
     internal VelaHttpResponseReader(
         HttpResponseMessage response,
         Stream stream,
-        CancellationTokenSource timeout,
-        HttpClient? ownedClient,
         int statusCode,
         string headers,
         string finalUrl,
@@ -459,8 +523,6 @@ public sealed class VelaHttpResponseReader : IDisposable
     {
         _response = response;
         _stream = stream;
-        _timeout = timeout;
-        _ownedClient = ownedClient;
         _readTimeoutMs = readTimeoutMs;
         StatusCode = statusCode;
         Headers = headers;
@@ -477,15 +539,18 @@ public sealed class VelaHttpResponseReader : IDisposable
     public string FinalUrl { get; }
 
     /// <summary>
-    /// Reads at most <paramref name="maximumBytes"/> bytes and returns them decoded as text, or an empty
-    /// string once the body is exhausted. A chunk may decode to fewer characters when it ends inside a
-    /// multi-byte character; the remainder arrives with the next chunk.
+    /// Reads at most <paramref name="maximumBytes"/> bytes per network read. If a read contains only
+    /// part of a character, completes it under the same deadline. Only end of stream returns empty.
     /// </summary>
     /// <param name="maximumBytes">The maximum bytes to read (1 to 16 MiB).</param>
     /// <param name="sourceLocation">The Vela source location as <c>file:line:column</c>, when known.</param>
     /// <returns>The decoded chunk, or an empty string at end of stream.</returns>
     /// <exception cref="VelaNetworkException">The stream is closed, or the connection failed or was silent too long.</exception>
-    public string ReadText(int maximumBytes, string? sourceLocation = null)
+    public string ReadText(int maximumBytes, string? sourceLocation = null) =>
+        ReadTextAsync(maximumBytes, null, sourceLocation).GetAwaiter().GetResult();
+
+    /// <summary>Reads at most maximumBytes per network read, completing a split character before returning. Only EOF returns empty.</summary>
+    public async Task<string> ReadTextAsync(int maximumBytes, VelaCancellation? cancellation, string? sourceLocation = null)
     {
         if (_disposed)
         {
@@ -497,50 +562,66 @@ public sealed class VelaHttpResponseReader : IDisposable
             throw new VelaNetworkException("Chunk size must be between 1 and 16777216 bytes.", sourceLocation);
         }
 
-        if (_ended)
+        if (Interlocked.Exchange(ref _reading, 1) != 0)
         {
-            return string.Empty;
+            throw new VelaNetworkException("The response already has a read in progress.", sourceLocation);
         }
 
-        var bytes = ArrayPool<byte>.Shared.Rent(maximumBytes);
+        byte[]? bytes = null;
         try
         {
+            if (_ended)
+            {
+                return string.Empty;
+            }
+
             // Each read is time-bounded so a server that stalls mid-body cannot hang the caller forever.
-            using var readTimeout = new CancellationTokenSource(_readTimeoutMs);
-            int read;
-            try
+            using var readTimeout = VelaHttpClient.Deadline(_readTimeoutMs, cancellation);
+            bytes = ArrayPool<byte>.Shared.Rent(maximumBytes);
+            while (true)
             {
-                read = _stream.ReadAsync(bytes.AsMemory(0, maximumBytes), readTimeout.Token).AsTask().GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException exception) when (readTimeout.IsCancellationRequested)
-            {
-                throw new VelaNetworkException($"Reading the response body timed out after {_readTimeoutMs} ms.", sourceLocation, exception);
-            }
-            catch (Exception error) when (VelaNetworkFailure.Translate(error, sourceLocation) is { } failure)
-            {
-                throw failure;
-            }
+                var read = await _stream.ReadAsync(bytes.AsMemory(0, maximumBytes), readTimeout.Token).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    _ended = true;
+                    return FlushTail();
+                }
 
-            if (read == 0)
-            {
-                _ended = true;
-                return FlushTail();
+                var chars = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(read));
+                try
+                {
+                    var decoded = _decoder.GetChars(bytes, 0, read, chars, 0, flush: false);
+                    if (decoded != 0)
+                    {
+                        return new string(chars, 0, decoded);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<char>.Shared.Return(chars, clearArray: true);
+                }
             }
-
-            var chars = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(read));
-            try
-            {
-                var decoded = _decoder.GetChars(bytes, 0, read, chars, 0, flush: false);
-                return decoded == 0 ? string.Empty : new string(chars, 0, decoded);
-            }
-            finally
-            {
-                ArrayPool<char>.Shared.Return(chars);
-            }
+        }
+        catch (OperationCanceledException error) when (cancellation?.IsCancellationRequested == true)
+        {
+            throw new VelaCancellationException(sourceLocation, error);
+        }
+        catch (OperationCanceledException error)
+        {
+            throw new VelaNetworkException($"Reading the response body timed out after {_readTimeoutMs} ms.", sourceLocation, error);
+        }
+        catch (Exception error) when (VelaNetworkFailure.Translate(error, sourceLocation) is { } failure)
+        {
+            throw failure;
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(bytes);
+            if (bytes is not null)
+            {
+                ArrayPool<byte>.Shared.Return(bytes, clearArray: true);
+            }
+
+            Volatile.Write(ref _reading, 0);
         }
     }
 
@@ -562,7 +643,5 @@ public sealed class VelaHttpResponseReader : IDisposable
         _disposed = true;
         _stream.Dispose();
         _response.Dispose();
-        _timeout.Dispose();
-        _ownedClient?.Dispose();
     }
 }

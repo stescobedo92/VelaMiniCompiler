@@ -6,8 +6,8 @@ namespace Vela.Registry.Server.Tests;
 /// <summary>A user's computer: its own <c>~/.vela</c>, projects and environment, where the real <c>vela</c> command runs.</summary>
 internal sealed class VelaCommand(string root) : IDisposable
 {
-    private static readonly string Executable = RepositoryPath(
-        "src", "Vela.Cli", "bin", new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name, "net10.0", "vela.dll");
+    private static readonly string Repository = FindRepository();
+    private static readonly string Executable = FindExecutable();
 
     public string Root { get; } = root;
 
@@ -20,9 +20,30 @@ internal sealed class VelaCommand(string root) : IDisposable
     /// <summary>Gets or sets what commands read from standard input.</summary>
     public string Input { get; set; } = string.Empty;
 
-    // The tests run in tests/Vela.Registry.Server.Tests/bin/<configuration>/net10.0.
     public static string RepositoryPath(params ReadOnlySpan<string> path) =>
-        Path.GetFullPath(Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", .. path]));
+        Path.GetFullPath(Path.Combine([Repository, .. path]));
+
+    private static string FindRepository()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "Vela.slnx")))
+            {
+                return directory.FullName;
+            }
+        }
+
+        throw new DirectoryNotFoundException("Unable to locate the Vela repository root.");
+    }
+
+    private static string FindExecutable()
+    {
+        // With --artifacts-path, the two projects are siblings under bin and share the same configuration.
+        var output = new DirectoryInfo(AppContext.BaseDirectory);
+        return output.Parent!.Name == "Vela.Registry.Server.Tests"
+            ? Path.Combine(output.Parent.Parent!.FullName, "Vela.Cli", output.Name, "vela.dll")
+            : RepositoryPath("src", "Vela.Cli", "bin", output.Parent.Name, "net10.0", "vela.dll");
+    }
 
     public static VelaCommand Create() => new(Directory.CreateTempSubdirectory("vela-user-").FullName);
 

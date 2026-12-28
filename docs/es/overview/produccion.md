@@ -35,7 +35,7 @@ Entorno local de referencia en Windows x64, con la configuración Release y los 
 | Editor | Definiciones, referencias y renombrado entre archivos con cambios sin guardar | Los símbolos homónimos de otros módulos conservan su nombre en la prueba. |
 | Autorización | Controlador compilado en Vela con JWT. Sin token devolvió 401, con rol de lectura 403 y con rol de administración 200. | Emisor y claves temporales en la máquina de prueba. |
 | PostgreSQL | [Prueba de integración en PostgreSQL 17.12](./support#transactions) con tablas temporales, parámetros tipados, varias filas, reversión, confirmación y migraciones inversas | Una conexión local. Quedan por comprobar el pool, la conmutación por error y las cargas concurrentes. |
-| Optimizador de la 0.9 | 351 programas al azar dieron los mismos 9 531 resultados y 179 134 fallos con el optimizador y sin él. Para la 0.9.1, 253 programas con bucles al azar sobre arreglos dieron los mismos 52 421 resultados y 37 822 fallos. Para la 0.10.0, 5 349 [bucles paralelos](../guides/parallel) al azar que el compilador acepta dieron los mismos resultados hacia delante, hacia atrás y en varios núcleos. Para la 0.12.0, 342 simulaciones al azar con objetos en listas dieron los mismos 60 501 resultados y 15 959 fallos, y 687 programas con sumas al azar dieron los mismos resultados. Para la 0.13.0, 158 programas con productos, sumas, filas y repeticiones al azar dieron los mismos 14 661 resultados y 21 661 fallos | Los programas al azar usan números, arreglos, funciones y bucles. No usan la red ni bases de datos. |
+| Optimizador de la 0.9 | 351 programas al azar dieron los mismos 9 531 resultados y 179 134 fallos con el optimizador y sin él. Para la 0.9.1, 253 programas con bucles al azar sobre arreglos dieron los mismos 52 421 resultados y 37 822 fallos. Para la 0.10.0, 5 349 [bucles paralelos](../guides/parallel) al azar que el compilador acepta dieron los mismos resultados hacia delante, hacia atrás y en varios núcleos. Para la 0.12.0, 342 simulaciones al azar con objetos en listas dieron los mismos 60 501 resultados y 15 959 fallos, y 687 programas con sumas al azar dieron los mismos resultados. Para la 0.13.0, 158 programas con productos, sumas, filas y repeticiones al azar dieron los mismos 14 661 resultados y 21 661 fallos. Para la 0.14.0, 556 programas con listas de listas, tablas y sumas de enteros al azar dieron los mismos 167 912 resultados y 37 581 fallos | Los programas al azar usan números, arreglos, funciones y bucles. No usan la red ni bases de datos. |
 | Servidor HTTP con carga | 4,6 millones de peticiones en un minuto en Linux, mientras cambiaban las claves y se iban clientes. La memoria creció 4,6 MB. | Cliente y servidor en el mismo equipo. |
 | Programas de la 0.8.1 | Una API REST con 32 pruebas y una biblioteca con 51 pasan con la 0.9 | La API necesitó [un cambio en su filtro](../release/changelog#v0-9-0). |
 | [Rendimiento](./performance) | Diecinueve programas y un servidor HTTP, comparados con C++, Rust, Go y C# | Un solo equipo con Windows. |
@@ -95,7 +95,7 @@ En Vela 0.6.0 algunos adaptadores usan el runtime compartido aunque solicites AO
 | --- | --- |
 | Acceso | Define quién puede leer y cambiar cada recurso. Prueba usuarios sin sesión y usuarios sin permisos. Documentar Bearer en Swagger solo publica metadatos. |
 | Transporte | Configura TLS y [el proxy](../guides/protect-api#proxy) según tu entorno. [Limita las peticiones de cada cliente](../guides/protect-api#limits) y activa [las cabeceras que protegen a los navegadores](../guides/protect-api#browser-headers). Decide quién puede abrir Swagger. |
-| Datos | Usa parámetros SQL. [Cifra la conexión con PostgreSQL](../guides/data#postgres-tls). Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
+| Datos | Usa parámetros SQL. No debilites [el cifrado de la conexión con PostgreSQL](../guides/data#postgres-tls). Prueba migraciones desde la versión anterior, reversión de transacciones y recuperación desde una copia verificada. Asigna una conexión por unidad de trabajo o sincroniza el acceso compartido. |
 | Operación | Mide latencia, errores, saturación y consumo de memoria con la carga prevista. Separa la comprobación de vida de la disponibilidad de la base de datos. Evita registrar credenciales y cuerpos sensibles. |
 | Distribución | Prueba el artefacto en un equipo limpio. Conserva la versión anterior, la configuración y un procedimiento de reversión probado. |
 
@@ -103,11 +103,10 @@ Las guías de [seguridad de ASP.NET Core](https://learn.microsoft.com/en-us/aspn
 
 ## Límites abiertos {#open-limits}
 
-Una revisión de la biblioteca base para la 0.9 encontró 27 debilidades, y 19 están cerradas. Estas son las demás, con lo que puedes hacer mientras tanto.
+Una revisión de la biblioteca base para la 0.9 encontró 27 debilidades, y 20 están cerradas. Estas son las demás, con lo que puedes hacer mientras tanto.
 
 | Límite | Qué hacer |
 | --- | --- |
-| Una conexión con PostgreSQL solo se cifra si el servidor lo ofrece, y no comprueba el certificado | Escribe [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) en la cadena de conexión. |
 | Los tokens solo se firman con HS256, así que quien puede comprobar un token también puede crearlo | No compartas la clave con otro servicio. |
 | `use_tls` lee el certificado una sola vez | Reinicia el servidor después de renovarlo, o deja TLS en manos de un proxy. |
 | Un cliente gRPC no pregunta si un certificado fue revocado | Usa certificados de corta duración. |

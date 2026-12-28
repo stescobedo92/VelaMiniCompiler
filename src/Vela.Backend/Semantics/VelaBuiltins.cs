@@ -49,6 +49,14 @@ public static class VelaBuiltins
         new("LruCache", "fn LruCache<K, V>(capacity: Int) -> LruCache<K, V>", "Creates a bounded cache that evicts the least recently used entry."),
         new("Trie", "fn Trie<V>() -> Trie<V>", "Creates a prefix tree keyed by Text."),
         new("UnionFind", "fn UnionFind<T>() -> UnionFind<T>", "Creates a disjoint-set union structure."),
+        new("FrozenMap", "fn FrozenMap<K, V>(source: HashMap<K, V>) -> FrozenMap<K, V>", "Takes a read-only snapshot of the map."),
+        new("FrozenSet", "fn FrozenSet<T>(source: HashSet<T>) -> FrozenSet<T>", "Takes a read-only membership snapshot."),
+        new("Slice", "fn Slice<T>(array: Array<T>, start: Int, length: Int) -> Slice<T>", "Creates a window that shares the original array."),
+        new("SmallList", "fn SmallList<T>() -> SmallList<T>", "Stores the first four items inline."),
+        new("Matrix", "fn Matrix<T>(rows: Int, columns: Int) -> Matrix<T>", "Allocates a dense row-major matrix."),
+        new("Tensor", "fn Tensor<T>(shape: List<Int>) -> Tensor<T>", "Allocates a dense tensor with the supplied dimensions."),
+        new("CsrGraph", "fn CsrGraph(rows: List<List<Int>>) -> CsrGraph", "Packs a directed graph into compressed rows."),
+        new("ColumnarTable", "fn ColumnarTable<T>(rows: Int) -> ColumnarTable<T>", "Creates a fixed-height table of named arrays."),
     ];
 
     private static readonly FrozenDictionary<string, VelaBuiltin> ByName = Entries.ToFrozenDictionary(static entry => entry.Name, StringComparer.Ordinal);

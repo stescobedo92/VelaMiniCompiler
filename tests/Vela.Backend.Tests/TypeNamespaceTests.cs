@@ -338,6 +338,20 @@ public sealed class TypeNamespaceTests
     }
 
     [Fact]
+    public void HostNamesUsedByViewsAndAllocationReportsRemainValidInVela()
+    {
+        var output = GeneratedProgram.RunBothWays("""
+            record Lazy { value: Int; }
+            fn read(Memory: Lazy) -> Int { return Memory.value; }
+            fn main() -> Void {
+                let Memory = Lazy(42);
+                print(read(Memory: Memory));
+            }
+            """);
+        Assert.Equal("42", output.Trim());
+    }
+
+    [Fact]
     public void EveryTypeNamedByTheGeneratedCodeIsKnown()
     {
         var source = Path.Combine(VelaBackendTests.FindRepositoryRoot(), "src");
