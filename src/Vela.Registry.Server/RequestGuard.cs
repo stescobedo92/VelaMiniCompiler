@@ -243,9 +243,14 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         return account;
     }
 
-    /// <summary>Sends the token of a session that was just created or got a new one.</summary>
-    public void WriteCookie(HttpContext context, string token)
+    /// <summary>Sends the token of a session that was just created or got a new one, if there is one.</summary>
+    public void WriteCookie(HttpContext context, string? token)
     {
+        if (token is null)
+        {
+            return;
+        }
+
         var options = CookieOptions();
         options.MaxAge = SessionLifetime;
         // The same request can renew the session and then replace its token. Only the last one counts.

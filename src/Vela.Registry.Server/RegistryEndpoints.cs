@@ -176,7 +176,8 @@ internal static class RegistryEndpoints
             accounts.ApiKeys((await guard.RequireSessionAsync(context)).UserId));
         account.MapPost("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, ApiKeyRequest request) =>
         {
-            var key = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            var (key, token) = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, token);
             log.Changed(context, "api-key-created", key.Id);
             return Results.Json(key, RegistryJsonContext.Default.CreatedApiKey, statusCode: StatusCodes.Status201Created);
         });
@@ -191,7 +192,7 @@ internal static class RegistryEndpoints
         account.MapPost("/sessions/{id}/end", static async (
             HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, string id, ConfirmationRequest request) =>
         {
-            await accounts.EndSessionAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
+            guard.WriteCookie(context, await accounts.EndSessionAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted));
             log.Changed(context, "session-ended", id);
             return Results.NoContent();
         });

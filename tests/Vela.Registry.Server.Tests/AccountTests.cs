@@ -551,6 +551,63 @@ public sealed class AccountTests
     }
 
     [Fact]
+    public async Task TypingThePasswordGivesTheSessionANewToken()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var phone = registry.OpenBrowser();
+        await Browser.SucceedAsync(phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+
+        // Without the password nothing new is open, so the token stays.
+        using var copy = Copy();
+        await ana.CreateKeyAsync();
+        await copy.GetJsonAsync("api/v1/auth/me");
+
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await Browser.SucceedAsync(ana.PostAsync(
+            "api/v1/account/api-keys", new { name = "ci", scopes = ApiKeyGrant.AllScopes, pattern = "*", expiresInDays = 1, password = RegistryFixture.Password }));
+        await AssertOnlyAnaAsync(copy);
+
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        using var second = Copy();
+        await Browser.SucceedAsync(EndAsync(current: false));
+        await AssertOnlyAnaAsync(second);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await phone.GetAsync("api/v1/auth/me"));
+
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        using (var ended = await EndAsync(current: true))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, ended.StatusCode);
+            Assert.False(ended.Headers.Contains("Set-Cookie"));
+        }
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await ana.GetAsync("api/v1/auth/me"));
+        Assert.Equal(0, registry.Services.GetRequiredService<RegistryDatabase>().Read(static session => session.Number("SELECT count(*) FROM sessions")));
+
+        Browser Copy()
+        {
+            var browser = registry.OpenBrowser();
+            browser.Cookies.Add(registry.Address, new Cookie("vela-session", ana.Cookies.GetCookies(registry.Address)["vela-session"]!.Value));
+            return browser;
+        }
+
+        async Task<HttpResponseMessage> EndAsync(bool current)
+        {
+            var id = (await ana.GetJsonAsync("api/v1/account/sessions")).EnumerateArray().Single(session => session.GetProperty("current").GetBoolean() == current)
+                .GetProperty("id").GetString();
+            return await ana.PostAsync($"api/v1/account/sessions/{id}/end", new { password = RegistryFixture.Password });
+        }
+
+        async Task AssertOnlyAnaAsync(Browser stolen)
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await stolen.GetAsync("api/v1/auth/me"));
+
+            // The new token keeps what the password opened.
+            await ana.CreateKeyAsync();
+        }
+    }
+
+    [Fact]
     public async Task TwoFactorSignInAcceptsEachCodeOnce()
     {
         await using var registry = await RegistryFixture.CreateAsync();

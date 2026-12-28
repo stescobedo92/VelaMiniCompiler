@@ -104,6 +104,7 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 - Iniciar sesión cierra la que ya tenía el navegador. Una cuenta puede tener 50 sesiones, y un inicio de sesión más cierra la más antigua. Cada persona puede [ver sus sesiones y cerrar una](#sessions).
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
 - Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
+- Cuando una solicitud exige otra vez la contraseña, la sesión recibe además un token nuevo, así que una copia de su cookie deja de servir.
 - Activar la verificación en dos pasos exige la contraseña en el mismo caso, y desactivarla exige siempre la contraseña y un código. Las dos acciones cierran las demás sesiones.
 - Tras cualquiera de estos cambios, el servidor rechaza los inicios de sesión y las solicitudes que empezaron antes con las credenciales anteriores. La sesión que hizo el cambio sigue con un token nuevo, así que una copia de su cookie deja de servir.
 - Una invitación para ser propietario se retira cuando deja de serlo quien la envió. Los propietarios pueden ver y retirar las pendientes.
