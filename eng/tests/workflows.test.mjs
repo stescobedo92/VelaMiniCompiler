@@ -51,6 +51,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: docs-\${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   deploy:
     runs-on: ubuntu-24.04
@@ -84,6 +88,11 @@ for (const [name, from, to, expected] of [
   ['a trigger in a list', 'on:\n  pull_request:', 'on: [push, issue_comment]', /not allowed: issue_comment/],
   ['no permissions', 'permissions:\n  contents: read\n', '', /permissions of the workflow/],
   ['write permissions of the workflow', 'contents: read', 'contents: write', /permissions of the workflow/],
+  ['no group for the runs of a pull request', /concurrency:\n.*\n.*\n/, '', /does not end the run/],
+  ['a push that waits for the previous run', 'cancel-in-progress: true', 'cancel-in-progress: false', /does not end the run/],
+  ['a push to master that ends the previous run', 'github.run_id', 'github.ref', /another run ends/],
+  ['a group of another workflow', 'group: docs-', 'group: ci-', /another run ends/],
+  ['a deployment that ends another one', 'on:\n  pull_request:', 'on: [push]', /another run ends/],
   ['write permissions of a job', settings, `${settings}    permissions:\n      id-token: write\n`, /permissions that are not allowed/],
   ['a permission shorthand of a job', settings, `${settings}    permissions: write-all\n`, /permissions that are not allowed/],
   ['a secret for the complete workflow', 'jobs:\n', 'env:\n  KEY: ${{ secrets.KEY }}\n\njobs:\n', /a secret in the variables of the workflow/],
