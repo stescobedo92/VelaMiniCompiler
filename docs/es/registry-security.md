@@ -94,6 +94,7 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 
 ## Cuentas y secretos {#accounts}
 
+- Una contraseña tiene de 10 a 256 caracteres, con al menos cinco distintos. El nombre de usuario, el correo, el nombre del registro y las palabras `vela`, `registry`, `package` y `packages` no cuentan para llegar a ellos. El servidor también rechaza unas 8900 de las [contraseñas más usadas](https://github.com/danielmiessler/SecLists).
 - Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas incorrectas en 15 minutos, el nombre escrito queda bloqueado para la red que las envió, y tras cien, para todas. Así, quien es dueño de la cuenta puede entrar desde otro lugar mientras alguien prueba contraseñas. El nombre de usuario y el correo se cuentan por separado, para que las respuestas no revelen que pertenecen a la misma cuenta.
 - Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
 - La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.

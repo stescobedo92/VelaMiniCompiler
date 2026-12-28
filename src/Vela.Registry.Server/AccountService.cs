@@ -17,6 +17,10 @@ internal sealed class AccountService(
 {
     public const int MinPasswordLength = 10;
     private const int MaxPasswordLength = 256;
+    private const int MinDistinctCharacters = 5;
+
+    // Two letters are in many words that have nothing to do with the account.
+    private const int MinKnownWordLength = 3;
     private const int MaxEmailLength = 254;
     private const int MaxApiKeys = 50;
     private const int RecoveryCodeCount = 10;
@@ -369,17 +373,34 @@ internal sealed class AccountService(
         && handle.All(static character => char.IsAsciiLetterLower(character) || char.IsAsciiDigit(character) || character == '-')
         && !handle.Contains("--", StringComparison.Ordinal);
 
-    private static void EnsurePassword(string? password, string field, string handle, string email)
+    private void EnsurePassword(string? password, string field, string handle, string email)
     {
         if (password is not { Length: >= MinPasswordLength and <= MaxPasswordLength }
-            || password.Distinct().Count() < 5
-            || password.Equals(email, StringComparison.OrdinalIgnoreCase)
-            || password.Equals(handle, StringComparison.OrdinalIgnoreCase))
+            || RemoveKnownWords(password, handle, email) is not { Length: >= MinPasswordLength } rest
+            || rest.Distinct().Count() < MinDistinctCharacters)
         {
             throw RegistryProblem.Invalid(
-                $"Use a password of {MinPasswordLength} to {MaxPasswordLength} characters that is not your handle or email and is not one repeated character.",
+                $"Use a password of {MinPasswordLength} to {MaxPasswordLength} characters, with at least {MinDistinctCharacters} different ones. "
+                + "Your handle, your email and the name of this registry do not count.",
                 field, "weak_password");
         }
+
+        if (CommonPasswords.Contains(password))
+        {
+            throw RegistryProblem.Invalid("This is one of the most used passwords, which are tried first. Choose another one.", field, "weak_password");
+        }
+    }
+
+    /// <summary>Leaves the part of a password that somebody who knows the account and the registry does not know.</summary>
+    private string RemoveKnownWords(string password, string handle, string email)
+    {
+        string[] words = [email, email[..email.IndexOf('@', StringComparison.Ordinal)], handle, .. settings.Name.Split(' '), "vela", "registry", "packages", "package"];
+        foreach (var word in words.Where(static word => word.Length >= MinKnownWordLength).OrderByDescending(static word => word.Length))
+        {
+            password = password.Replace(word, string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return password;
     }
 
     /// <summary>Requires the password, unless this session proved it a moment ago.</summary>

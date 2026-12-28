@@ -161,11 +161,41 @@ public sealed class AccountTests
     [InlineData("ana", "ana@example.test", "short", "weak_password")]
     [InlineData("ana", "ana@example.test", "aaaaaaaaaaaaaaa", "weak_password")]
     [InlineData("ana", "ana@example.test", "ana@example.test", "weak_password")]
+    [InlineData("ana", "ana@example.test", "password123", "weak_password")]
+    [InlineData("ana", "ana@example.test", "QwertyUiop", "weak_password")]
+    [InlineData("ana", "ana@example.test", "#1Princess", "weak_password")]
+    [InlineData("ana", "ana@example.test", "velapackages", "weak_password")]
+    [InlineData("ana", "ana@example.test", "Vela-Registry-2026", "weak_password")]
+    [InlineData("grace-hopper", "g.hopper@example.test", "grace-hopper-1906", "weak_password")]
+    [InlineData("grace", "g.hopper@example.test", "g.hopper1906!", "weak_password")]
     public async Task RegistrationValidatesItsFields(string handle, string email, string password, string code)
     {
         await using var registry = await RegistryFixture.CreateAsync();
         using var browser = registry.OpenBrowser();
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, code, await browser.PostAsync("api/v1/auth/register", new { handle, email, password }));
+    }
+
+    [Fact]
+    public async Task EveryWayToSetAPasswordRefusesACommonOne()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("Name", "Acme Modules"));
+        using var ana = await registry.SignUpAsync("ana");
+        var accounts = registry.Services.GetRequiredService<AccountService>();
+        foreach (var password in new[] { "password123", "acme-modules-1" })
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "weak_password",
+                await ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = password }));
+            Assert.Equal("weak_password", (await Assert.ThrowsAsync<RegistryProblem>(
+                () => accounts.ResetPasswordAsync("ana", password, disableTwoFactor: false, CancellationToken.None))).Code);
+            Assert.Equal("weak_password", (await Assert.ThrowsAsync<RegistryProblem>(
+                () => accounts.CreateAsync("operator", "operator@example.test", password, isAdmin: true, CancellationToken.None))).Code);
+        }
+
+        // A known word does no harm next to enough other characters, and none of the composition rules of other sites apply.
+        foreach (var password in new[] { "ana likes long passwords", "vela 8391027465", "contraseña muy larga" })
+        {
+            await accounts.ResetPasswordAsync("ana", password, disableTwoFactor: false, CancellationToken.None);
+        }
     }
 
     [Fact]

@@ -118,6 +118,10 @@ the operator of the server can [remove one](#removal).
 
 ## Accounts and secrets {#accounts}
 
+- A password has 10 to 256 characters, with at least five different ones. The handle,
+  the email address, the name of the registry and the words `vela`, `registry`,
+  `package` and `packages` do not count towards them. The server also refuses about
+  8,900 of the [most used passwords](https://github.com/danielmiessler/SecLists).
 - Passwords use the ASP.NET Core password hasher. After ten wrong passwords in 15
   minutes, the name that was typed is blocked for the network that sent them, and
   after a hundred for every network. The owner of the account can therefore sign in
