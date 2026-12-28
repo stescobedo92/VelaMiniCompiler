@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Vela.Backend;
 using Xunit;
@@ -148,9 +149,8 @@ public sealed class PackageLockTests
             // Copies made by older versions have no recorded hash, only the archive beside them.
             Assert.False(entry.TryGetProperty("ArchiveHash", out _));
             var archive = new Vela.Packages.VelaPackageCache(cacheRoot).ForRegistry(new Uri(source)).GetArchivePath("acme.math", "1.2.0");
-            Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
-            File.WriteAllBytes(archive, [1, 2, 3]);
-            const string hash = "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81";
+            _ = Vela.Packages.VelaDependencyArchive.Pack(cached, archive);
+            var hash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(archive)));
             _ = VelaPackageResolver.Resolve(directory);
             var locked = File.ReadAllText(graph.LockFilePath);
             Assert.Contains($"\"ArchiveHash\": \"{hash}\"", locked, StringComparison.Ordinal);
@@ -161,6 +161,11 @@ public sealed class PackageLockTests
             Assert.Equal(locked, File.ReadAllText(graph.LockFilePath));
             File.WriteAllText(Path.Combine(cached, ".vela-archive"), hash);
             _ = VelaPackageResolver.Resolve(directory);
+
+            // The archive is still the one of the lock file, but somebody changed what was extracted from it.
+            File.WriteAllText(Path.Combine(cached, "src", "lib.vela"), "fn answer() -> Int { return 43; }");
+            refusal = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.Resolve(directory));
+            Assert.Contains("'acme.math' 1.2.0 in the package cache is not the one that was restored", refusal.Message, StringComparison.Ordinal);
         }
         finally
         {
