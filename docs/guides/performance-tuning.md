@@ -167,7 +167,7 @@ Every index is checked. In a loop like the inner one, where each iteration chang
 - A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
 - Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
 
-The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. Nobody knows how many a `while` has, or a `for` with `break` or `return`, and those check the indexes after their first iterations. The gain starts with rows of two or three cells and grows with their length.
+The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. Nobody knows how many a `while` has, or a `for` with `break` or `return`, and those check the indexes after their first iterations. One that only looks for an element, such as `while i < n && a[i] != x`, checks every index, because it can end at any moment. The gain starts with rows of two or three cells and grows with their length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.
 
 `vela build --optimization-report` shows these loops with the text `Checked the indexes once`. One that also keeps an element for the next iteration, such as `a[i - 1]`, can show `Reused elements across iterations` instead.
 

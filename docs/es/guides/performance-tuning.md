@@ -167,7 +167,7 @@ Todos los índices se comprueban. En un bucle como el interior, donde cada vuelt
 - Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
 - Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
 
-La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`, y esos comprueban los índices después de sus primeras vueltas. La mejora empieza en las filas de dos o tres celdas y crece con su longitud.
+La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`, y esos comprueban los índices después de sus primeras vueltas. Uno que solo busca un elemento, como `while i < n && a[i] != x`, comprueba todos los índices, porque puede acabar en cualquier momento. La mejora empieza en las filas de dos o tres celdas y crece con su longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.
 
 `vela build --optimization-report` muestra estos bucles con el texto `Checked the indexes once`. Uno que además guarda un elemento para la vuelta siguiente, como `a[i - 1]`, puede mostrar en su lugar `Reused elements across iterations`.
 
