@@ -40,7 +40,7 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 Consulta los límites de cada una en [Secretos y cifrado](/es/guides/secrets-and-encryption).
 
 ## Cadena de suministro {#supply-chain}
-La restauración y compilación convierten las advertencias NU190x en errores con `NuGetAuditMode=all`. La integración continua ejecuta pruebas en varias plataformas, revisa paquetes vulnerables y utiliza CodeQL. Dependabot revisa NuGet y GitHub Actions. `global.json` fija el SDK y permite `latestFeature` dentro de la versión seleccionada.
+La restauración y compilación convierten las advertencias NU190x en errores con `NuGetAuditMode=all`. La integración continua ejecuta pruebas en varias plataformas, CodeQL para C#, JavaScript y los flujos, fuzzing del código que lee archivos y mensajes ajenos, una búsqueda de secretos y una revisión de paquetes vulnerables y obsoletos. Dependabot actualiza NuGet, npm y GitHub Actions. Puedes [comprobar dónde se creó una descarga y qué contiene](/es/release/installers#verify). `global.json` fija el SDK y permite `latestFeature` dentro de la versión seleccionada.
 
 Una compilación no ejecuta los archivos de MSBuild, los analizadores ni los generadores de código de los paquetes de la sección `[nuget]` de tu programa, ni los de sus dependencias. El código de un paquete se ejecuta cuando tu programa lo llama. Aun así, compila solo programas en los que confíes.
 
