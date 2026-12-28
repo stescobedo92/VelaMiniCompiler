@@ -147,7 +147,9 @@ internal sealed record ProfileRequest(string? DisplayName, string? Bio, string? 
 /// <param name="RevokeApiKeys">Whether to delete every API key as well: yes, unless it is <see langword="false"/>.</param>
 internal sealed record PasswordRequest(string? CurrentPassword, string? NewPassword, bool? RevokeApiKeys);
 
-internal sealed record CodeRequest(string? Code);
+/// <param name="Code">A code of the authenticator app.</param>
+/// <param name="Password">The account's password; needed when the sign-in is not recent.</param>
+internal sealed record EnableTwoFactorRequest(string? Code, string? Password);
 
 internal sealed record DisableTwoFactorRequest(string? Password, string? Code);
 
@@ -224,7 +226,7 @@ internal sealed record RestoreSearchResult(string Name, string Version, string K
 [JsonSerializable(typeof(LoginRequest))]
 [JsonSerializable(typeof(ProfileRequest))]
 [JsonSerializable(typeof(PasswordRequest))]
-[JsonSerializable(typeof(CodeRequest))]
+[JsonSerializable(typeof(EnableTwoFactorRequest))]
 [JsonSerializable(typeof(DisableTwoFactorRequest))]
 [JsonSerializable(typeof(TwoFactorSetup))]
 [JsonSerializable(typeof(RecoveryCodes))]

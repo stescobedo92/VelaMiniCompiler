@@ -149,11 +149,15 @@ internal static class RegistryEndpoints
         }).RequireRateLimiting(AuthPolicy);
         account.MapPost("/two-factor/setup", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
             await accounts.SetupTwoFactorAsync(await guard.RequireSessionAsync(context), context.RequestAborted));
-        account.MapPost("/two-factor/enable", static async (HttpContext context, RequestGuard guard, AccountService accounts, CodeRequest request) =>
-            await accounts.EnableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted)).RequireRateLimiting(AuthPolicy);
+        account.MapPost("/two-factor/enable", static async (HttpContext context, RequestGuard guard, AccountService accounts, EnableTwoFactorRequest request) =>
+        {
+            var (codes, token) = await accounts.EnableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, token);
+            return codes;
+        }).RequireRateLimiting(AuthPolicy);
         account.MapPost("/two-factor/disable", static async (HttpContext context, RequestGuard guard, AccountService accounts, DisableTwoFactorRequest request) =>
         {
-            await accounts.DisableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, await accounts.DisableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted));
             return Results.NoContent();
         }).RequireRateLimiting(AuthPolicy);
         account.MapGet("/packages", static async (HttpContext context, RequestGuard guard, PackageCatalog catalog) =>

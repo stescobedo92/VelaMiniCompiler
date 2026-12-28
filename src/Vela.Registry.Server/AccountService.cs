@@ -198,7 +198,12 @@ internal sealed class AccountService(
             text, $"otpauth://totp/{issuer}:{Uri.EscapeDataString(caller.Handle)}?secret={text}&issuer={issuer}&algorithm=SHA1&digits=6&period=30");
     }
 
-    public async Task<RecoveryCodes> EnableTwoFactorAsync(Caller caller, CodeRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Starts two-factor authentication and ends every other session of the account. A session left open or stolen needs the
+    /// password for it, because whoever does it can keep everybody else out.
+    /// </summary>
+    /// <returns>The recovery codes, and the new token of the caller's session.</returns>
+    public async Task<(RecoveryCodes Codes, string Token)> EnableTwoFactorAsync(Caller caller, EnableTwoFactorRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
         if (account.TotpEnabled || account.TotpSecret is null)
@@ -206,6 +211,7 @@ internal sealed class AccountService(
             throw RegistryProblem.Conflict("conflict", account.TotpEnabled ? "Two-factor authentication is already enabled." : "Start the setup first.");
         }
 
+        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
         await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
         var codes = new string[RecoveryCodeCount];
         for (var index = 0; index < codes.Length; index++)
@@ -213,9 +219,9 @@ internal sealed class AccountService(
             codes[index] = OneTimeCodes.CreateRecoveryCode();
         }
 
-        await database.WriteAsync(session =>
+        var token = await database.WriteAsync(session =>
         {
-            caller.EnsureStillValid(session);
+            var renewed = ReplaceSessions(session, caller);
 
             // The code proved this secret. Another setup may have replaced it since then.
             if (session.Execute(
@@ -232,11 +238,15 @@ internal sealed class AccountService(
                     "INSERT INTO recovery_codes(user_id, hash) VALUES($id, $hash)",
                     ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code))));
             }
+
+            return renewed;
         }, cancellationToken).ConfigureAwait(false);
-        return new RecoveryCodes(codes);
+        return (new RecoveryCodes(codes), token);
     }
 
-    public async Task DisableTwoFactorAsync(Caller caller, DisableTwoFactorRequest request, CancellationToken cancellationToken)
+    /// <summary>Ends two-factor authentication and every other session of the account.</summary>
+    /// <returns>The new token of the caller's session.</returns>
+    public async Task<string> DisableTwoFactorAsync(Caller caller, DisableTwoFactorRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
         await VerifyPasswordAsync(account, request.Password, "password", FailureCounter.Password(account.Id), null, cancellationToken).ConfigureAwait(false);
@@ -245,10 +255,10 @@ internal sealed class AccountService(
             await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
         }
 
-        await database.WriteAsync(session =>
+        return await database.WriteAsync(session =>
         {
-            caller.EnsureStillValid(session);
             RemoveTwoFactor(session, account.Id);
+            return ReplaceSessions(session, caller);
         }, cancellationToken).ConfigureAwait(false);
     }
 

@@ -15,7 +15,8 @@
 ### Security
 
 - **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.
-- **Registry server:** after a change of password or `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that changes the password gets a new token.
+- **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.
+- **Registry server:** after a change of password or of two-factor authentication, or after `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that makes the change gets a new token.
 
 ### Documentation
 

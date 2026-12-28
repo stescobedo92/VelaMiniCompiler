@@ -23,7 +23,7 @@ public sealed class CredentialChangeTests
             () => accounts.ResetPasswordAsync("ana", NewPassword, disableTwoFactor: false, CancellationToken.None),
             () => accounts.CreateApiKeyAsync(caller, new ApiKeyRequest("ci", ApiKeyGrant.AllScopes, "*", 30, null), CancellationToken.None),
             () => accounts.ChangePasswordAsync(caller, new PasswordRequest(RegistryFixture.Password, "another-good-one", false), CancellationToken.None),
-            () => accounts.EnableTwoFactorAsync(caller, new CodeRequest(code), CancellationToken.None),
+            () => accounts.EnableTwoFactorAsync(caller, new EnableTwoFactorRequest(code, null), CancellationToken.None),
             () => accounts.SetupTwoFactorAsync(caller, CancellationToken.None));
 
         Assert.Equal((0, 0), CountCredentials(registry));
@@ -137,7 +137,7 @@ public sealed class CredentialChangeTests
         var (_, enable) = await InterleaveAsync(
             registry,
             () => accounts.SetupTwoFactorAsync(caller, CancellationToken.None),
-            () => accounts.EnableTwoFactorAsync(caller, new CodeRequest(code), CancellationToken.None));
+            () => accounts.EnableTwoFactorAsync(caller, new EnableTwoFactorRequest(code, null), CancellationToken.None));
         Assert.Equal("conflict", (await Assert.ThrowsAsync<RegistryProblem>(() => enable[0])).Code);
         Assert.False((await ana.GetJsonAsync("api/v1/auth/me")).GetProperty("twoFactorEnabled").GetBoolean());
     }

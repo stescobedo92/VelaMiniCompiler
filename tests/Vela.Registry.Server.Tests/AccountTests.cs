@@ -514,6 +514,48 @@ public sealed class AccountTests
         await Browser.SucceedAsync(SignIn(null));
     }
 
+    [Fact]
+    public async Task ChangingTwoFactorNeedsThePasswordAndEndsOtherSessions()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var laptop = await registry.SignUpAsync("ana");
+        using var phone = registry.OpenBrowser();
+        await Browser.SucceedAsync(phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        var secret = DecodeBase32((await laptop.PostJsonAsync("api/v1/account/two-factor/setup")).GetProperty("secret").GetString()!);
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "password_required", await EnableAsync(null));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_credentials", await EnableAsync("wrong-password"));
+        Assert.False((await laptop.GetJsonAsync("api/v1/auth/me")).GetProperty("twoFactorEnabled").GetBoolean());
+        await phone.GetJsonAsync("api/v1/auth/me");
+
+        await Browser.SucceedAsync(EnableAsync(RegistryFixture.Password));
+        Assert.True((await laptop.GetJsonAsync("api/v1/auth/me")).GetProperty("twoFactorEnabled").GetBoolean());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await phone.GetAsync("api/v1/auth/me"));
+
+        registry.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Browser.SucceedAsync(phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password, code = Code(registry, secret) }));
+        registry.Clock.Advance(TimeSpan.FromMinutes(1));
+        await Browser.SucceedAsync(laptop.PostAsync("api/v1/account/two-factor/disable", new { password = RegistryFixture.Password, code = Code(registry, secret) }));
+        await laptop.GetJsonAsync("api/v1/auth/me");
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await phone.GetAsync("api/v1/auth/me"));
+
+        Task<HttpResponseMessage> EnableAsync(string? password) =>
+            laptop.PostAsync("api/v1/account/two-factor/enable", new { code = Code(registry, secret), password });
+    }
+
+    [Fact]
+    public async Task ASignInWithoutACodeDoesNotCountOnceTwoFactorStarts()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        var secret = DecodeBase32((await ana.PostJsonAsync("api/v1/account/two-factor/setup")).GetProperty("secret").GetString()!);
+        var proven = await registry.Services.GetRequiredService<AccountService>().SignInAsync(
+            new LoginRequest("ana", RegistryFixture.Password, null), network: 1, CancellationToken.None);
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/enable", new { code = Code(registry, secret) }));
+        var guard = registry.Services.GetRequiredService<RequestGuard>();
+        Assert.Equal("invalid_credentials", (await Assert.ThrowsAsync<RegistryProblem>(() => guard.SignInAsync(new DefaultHttpContext(), proven))).Code);
+    }
+
     [Theory]
     [InlineData("", "push-new", "*", 30)]
     [InlineData("key", "everything", "*", 30)]

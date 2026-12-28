@@ -137,8 +137,10 @@ the operator of the server can [remove one](#removal).
 - Creating an API key needs the password again when more than ten minutes passed
   since the sign-in. Changing the password closes the other sessions and deletes the
   API keys, unless the person keeps the keys. `reset-password` always deletes them.
-- After either change, the server refuses the sign-ins and requests that began before
-  with the previous credentials. The session that changed the password continues
+- Starting two-factor authentication needs the password in the same case, and stopping
+  it always needs the password and a code. Both close the other sessions.
+- After any of these changes, the server refuses the sign-ins and requests that began
+  before with the previous credentials. The session that made the change continues
   with a new token, so a copy of its cookie stops working.
 - An invitation to own a package is withdrawn when the owner who sent it is removed.
   Owners can see and withdraw the pending ones.
