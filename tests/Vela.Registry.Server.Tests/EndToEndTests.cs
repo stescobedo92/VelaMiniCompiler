@@ -270,6 +270,9 @@ public sealed class EndToEndTests
         var app = user.CreateProject("demo", "application", App);
         Assert.Contains("VELA_ALLOW_UNSIGNED", await user.FailAsync("package", "add", "acme.greeting", app, "--source", index), StringComparison.Ordinal);
         await user.SucceedAsync("package", "add", "acme.greeting", app, "--source", index, "--allow-unsigned");
+
+        // Without a range, an update stays in the versions that are compatible with the one that was added.
+        Assert.Contains("acme.greeting = { version = \"^1.0.0\"", await File.ReadAllTextAsync(Path.Combine(app, "vela.toml")), StringComparison.Ordinal);
         Assert.Contains("VELA_ALLOW_UNSIGNED", await user.FailAsync("check", app), StringComparison.Ordinal);
         user.Environment["VELA_ALLOW_UNSIGNED"] = "1";
         await user.SucceedAsync("check", app);

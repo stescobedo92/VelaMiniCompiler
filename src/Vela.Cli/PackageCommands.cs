@@ -234,8 +234,7 @@ internal static partial class VelaCommandLine
             name = name[..at];
         }
 
-        range ??= "*";
-        if (range.Length == 0 || name.Length == 0)
+        if (range?.Length == 0 || name.Length == 0)
         {
             return Fail(renderer, Usage);
         }
@@ -243,11 +242,14 @@ internal static partial class VelaCommandLine
         var project = options.SecondaryInputPath ?? Directory.GetCurrentDirectory();
         _ = VelaPackageResolver.LoadManifest(project);
         var source = ResolveSource(options.Source, allowLocalDirectory: true);
-        renderer.Status("Restoring", $"{name}@{range} from {source}");
+        renderer.Status("Restoring", $"{name}@{range ?? "latest"} from {source}");
         using var client = CreateRestoreClient(options, renderer);
 
         // The registry decides the spelling of the name, and a package that does not exist never reaches the manifest.
-        var restored = await client.RestoreAsync(name, range, source, cancellationToken);
+        var restored = await client.RestoreAsync(name, range ?? "*", source, cancellationToken);
+
+        // Any version would also accept a later one that breaks the program. This range accepts only the compatible ones.
+        range ??= $"^{restored.Version}";
         var changed = false;
         await EditAndRestoreAsync(
             project,

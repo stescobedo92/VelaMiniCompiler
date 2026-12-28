@@ -262,7 +262,8 @@ without an argument the command prints it. A command uses `--source`, then
   published version. On a static feed the filter runs on your computer.
 - **add** downloads the newest version in the range with its dependencies,
   writes `name = { version = "...", source = "..." }` into `vela.toml`, and
-  records the exact versions in `vela.lock`. If a step fails, both files stay
+  records the exact versions in `vela.lock`. Without a range it writes the newest
+  version and the ones compatible with it, such as `^1.2.0`. If a step fails, both files stay
   unchanged. `VELA_CACHE_DIR` overrides the cache root.
 - **restore**, in a project or with its directory, downloads everything in
   `vela.lock`. Run it after cloning. It refuses an archive whose SHA-256 is not the
