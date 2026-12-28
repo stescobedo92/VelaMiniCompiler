@@ -157,6 +157,40 @@ public sealed class IncrementalBuildTests
         }
     }
 
+    [Fact]
+    public async Task SdkFilesAboveTheCompilerDoNotAffectItsRuntime()
+    {
+        var parent = Directory.CreateTempSubdirectory("vela-parent-").FullName;
+        try
+        {
+            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
+            {
+                File.WriteAllText(Path.Combine(parent, name),
+                    "<Project><Target Name=\"Injected\" BeforeTargets=\"Restore;Build;CoreCompile\"><Error Text=\"injected\" /></Target></Project>");
+            }
+
+            // The files that an installer puts beside the compiler.
+            var repository = Path.GetFullPath(Path.Combine(RuntimeProjectPath(), "..", "..", ".."));
+            foreach (var (source, installed) in new[] { ("src/Vela.Runtime", "runtime"), ("src/Vela.Runtime/Interop", "runtime/Interop"), ("eng/capabilities", "eng/capabilities") })
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(parent, "vela", installed)).FullName;
+                foreach (var file in Directory.EnumerateFiles(Path.Combine(repository, source)))
+                {
+                    File.Copy(file, Path.Combine(folder, Path.GetFileName(file)));
+                }
+            }
+
+            var build = await new VelaBuildService(Path.Combine(parent, "vela", "runtime", "Vela.Runtime.csproj")).BuildAsync(Compile("fn main() -> Void { print(\"ok\"); }"),
+                new BuildOptions("Installed", Path.Combine(parent, "output"), Mode: ExecutableMode.FrameworkDependent));
+
+            Assert.True(build.Succeeded, build.StandardOutput + build.StandardError);
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+        }
+    }
+
     private static VelaCompilation Compile(string code)
     {
         var compilation = VelaCompiler.Compile(new SourceText(code, "incremental.vela"));
