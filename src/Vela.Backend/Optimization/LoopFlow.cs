@@ -18,8 +18,6 @@ internal sealed class LoopFlow(StatementSyntax loop)
     // The names that give their values to each variable, field and collection of the loop. A counter is not here.
     private Dictionary<string, HashSet<string>>? _sources;
 
-    private readonly HashSet<string> _counters = new(StringComparer.Ordinal);
-
     private Dictionary<string, HashSet<string>> Sources => _sources ??= SourcesOf(loop);
 
     /// <summary>Whether a branch that adds or chooses a number gains without its jump.</summary>
@@ -39,9 +37,9 @@ internal sealed class LoopFlow(StatementSyntax loop)
     /// <summary>Whether an expression names an object that is the same one in every iteration.</summary>
     internal bool IsFixed(ExpressionSyntax target) => OperationTree.Walk(target).All(node => node switch
     {
-        LiteralExpressionSyntax or ParenthesizedExpressionSyntax or IndexExpressionSyntax => true,
-        NameExpressionSyntax name => IsUnchanged(name.Identifier.Text),
-        MemberAccessExpressionSyntax member => IsUnchanged(member.Member.Text),
+        ParenthesizedExpressionSyntax => true,
+        NameExpressionSyntax name => !Sources.ContainsKey(name.Identifier.Text),
+        MemberAccessExpressionSyntax member => !Sources.ContainsKey(member.Member.Text),
         _ => false
     });
 
@@ -107,8 +105,6 @@ internal sealed class LoopFlow(StatementSyntax loop)
     private static ExpressionSyntax BaseOf(ExpressionSyntax index) =>
         Unwrap(index) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus } sum && Unwrap(sum.Right) is LiteralExpressionSyntax ? sum.Left : index;
 
-    private bool IsUnchanged(string name) => !Sources.ContainsKey(name) && !_counters.Contains(name);
-
     /// <summary>
     /// Whether a condition uses one of some variables, or a value that depends on them in this iteration or in an earlier one.
     /// It also returns true when the search is too long.
@@ -170,7 +166,7 @@ internal sealed class LoopFlow(StatementSyntax loop)
         }
     }
 
-    private Dictionary<string, HashSet<string>> SourcesOf(StatementSyntax loop)
+    private static Dictionary<string, HashSet<string>> SourcesOf(StatementSyntax loop)
     {
         var sources = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var node in OperationTree.Walk(loop))
@@ -189,22 +185,18 @@ internal sealed class LoopFlow(StatementSyntax loop)
                 case RecordDestructuringStatementSyntax parts:
                     AddAll(parts.Fields, parts.Initializer);
                     break;
-                case ForStatementSyntax { Collection: RangeExpressionSyntax } inner:
-                    _ = _counters.Add(inner.Identifier.Text);
-                    break;
-                case ForStatementSyntax inner:
+                case ForStatementSyntax { Collection: not RangeExpressionSyntax } inner:
                     AddAll(inner.DestructuringBindings ?? [inner.Identifier], inner.Collection);
                     break;
-                case AssignmentExpressionSyntax assignment when PlaceOf(assignment.Target) is { } place:
-                    if (IsStep(assignment))
+                case MatchStatementSyntax match:
+                    foreach (var part in match.Cases)
                     {
-                        _ = _counters.Add(place.Text);
-                    }
-                    else
-                    {
-                        Add(place, assignment.Value);
+                        AddAll((part.Pattern as VariantMatchPatternSyntax)?.Bindings ?? [], match.Expression);
                     }
 
+                    break;
+                case AssignmentExpressionSyntax assignment when !IsStep(assignment) && PlaceOf(assignment.Target) is { } place:
+                    Add(place, assignment.Value);
                     break;
             }
         }

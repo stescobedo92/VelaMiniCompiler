@@ -237,8 +237,10 @@ public sealed class FlatBranchTests
     [InlineData("if order.kind == 7 { last = order.owner.amount; } else { last = order.amount; }", false)]
     [InlineData("if order.kind == 7 { total += amountOf(order.owner); }", false)]
     [InlineData("if flags[i] { total += order.amount; }", false)]
+    [InlineData("if orders[i] == first { total += orders[i].amount; }", false)]
     [InlineData("if order.kind == 7 { total += values[order.amount & 7]; }", false)]
     [InlineData("if order.kind == 7 && order.lines.count > 3 { total += 1; } else { last += 1; }", false)]
+    [InlineData("if order.kind == 7 && lines.count > 3 { total += 1; } else { last += 1; }", false)]
     public void ABranchThatReadsAnotherObjectKeepsItsJump(string branch, bool isFlat)
     {
         var source = $$"""
@@ -255,6 +257,7 @@ public sealed class FlatBranchTests
                 var last = 0;
                 for i in 0..flags.length {
                     let order = orders[i];
+                    let lines = order.lines;
                     let point = Point(order.kind, i);
                     {{branch}}
                     total += last + point.y;
@@ -268,6 +271,39 @@ public sealed class FlatBranchTests
                 let values = Array<Int>(20);
                 for i in 0..20 { orders.append(Order(i * 5, Owner(i * 3))); flags[i] = i % 3 == 0; values[i] = i * i; }
                 print(run(orders, flags, values, orders[4]));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat ? 1 : 0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+
+    // The size changes in every iteration, and the owner is another object each time.
+    [InlineData("if size > limit { total += 1; }", "", true)]
+    [InlineData("", "if parts.count * x % 3 == 1 { total += owner.amount; }", false)]
+    public void TheValuesOfAMatchComeFromItsSubject(string whenSize, string whenOwner, bool isFlat)
+    {
+        var source = $$"""
+            class Owner(start: Int) { var amount: Int = start; }
+
+            enum Part { Size(size: Int), Of(owner: Owner) }
+
+            fn run(parts: List<Part>, limit: Int) -> Int {
+                var total = 0;
+                for x in 0..parts.count {
+                    match parts[x] {
+                        case Size(size) { {{whenSize}} }
+                        case Of(owner) { {{whenOwner}} }
+                    }
+                }
+                return total;
+            }
+
+            fn main() -> Void {
+                let parts = List<Part>();
+                for x in 0..20 { parts.append(Part.Size(x)); parts.append(Part.Of(Owner(x))); }
+                print(run(parts, 7));
             }
             """;
         _ = GeneratedProgram.RunBothWays(source);
