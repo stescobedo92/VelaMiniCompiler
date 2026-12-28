@@ -115,6 +115,41 @@ public sealed class IntMapDifferentialTests
         Assert.InRange(watch.ElapsedMilliseconds, 0, 1_000);
     }
 
+    [Fact]
+    public void AKeyAtTheLimitOfASearchIsFound()
+    {
+        const int Slots = 2_000;
+        const int Limit = 16;
+        var bySlot = Enumerable.Range(0, 200_000).ToLookup(static key => (int)(((ulong)ShortHash(key) * Slots) >> 32));
+        foreach (var first in new[] { 0, 700, Slots - 5 })
+        {
+            // The last key of the first group is 16 slots after its own, and each key of the last group one slot after.
+            int[][] groups =
+            [
+                [Key(0, 0), .. Enumerable.Range(1, Limit - 1).Select(slot => Key(slot, 0)), Key(0, 1)],
+                [.. Enumerable.Range(0, Limit + 1).Select(order => Key(0, order)), .. Enumerable.Range(0, Limit).Select(order => Key(Limit, order))],
+                [Key(0, 0), Key(0, 1), .. Enumerable.Range(1, 39).Select(slot => Key(slot, 0))]
+            ];
+            foreach (var keys in groups)
+            {
+                foreach (var removed in keys)
+                {
+                    var map = new VelaHashMap<int, int>(Slots / 2);
+                    foreach (var key in keys.Concat(keys))
+                    {
+                        map.Set(key, key);
+                    }
+
+                    Assert.Equal(keys.Length, map.Count);
+                    Assert.True(map.Remove(removed));
+                    Assert.All(keys, key => Assert.Equal(key != removed, map.Contains(key)));
+                }
+            }
+
+            int Key(int slot, int order) => bySlot[(first + slot) % Slots].ElementAt(order);
+        }
+    }
+
     [Theory]
     [InlineData(2)]
     [InlineData(20)]

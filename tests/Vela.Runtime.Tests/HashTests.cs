@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Vela.Runtime;
 using Xunit;
 
@@ -51,6 +52,10 @@ public sealed class HashTests
     {
         var numbers = Enumerable.Range(0, Count).Select(static index => ((long)index << 32) | (uint)index).ToArray();
         HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(number)));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(BitConverter.Int64BitsToDouble(number))));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(new decimal((int)number, (int)number, 0, false, 0))));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(new Guid(MemoryMarshal.AsBytes<long>([number, 0])))));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(VelaInstant.FromMicroseconds(number).Value)));
         HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>((number, 1))));
         HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>((1, 2, 3, 4, 5, 6, 7, number))));
         HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(((number, 1), "a"))));
