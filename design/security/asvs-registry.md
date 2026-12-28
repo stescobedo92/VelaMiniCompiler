@@ -10,7 +10,7 @@ gallery is another repository. A requirement about pages or forms is `Not applic
 **How it was done:** by reading the code, running the tests and sending requests to a server on this computer. It is a
 review of the project itself. Nobody outside the project has audited it.
 
-**The lines** are those of commit `b16d992`. To see one, open `https://github.com/stescobedo92/VelaMiniCompiler/blob/b16d992/`
+**The lines** are those of commit `6d3952b`. To see one, open `https://github.com/stescobedo92/VelaMiniCompiler/blob/6d3952b/`
 and the path of the file. The files without a path are in `src/Vela.Registry.Server` or `src/Vela.Packages`, the tests in
 `tests/Vela.Registry.Server.Tests` and the pages in `docs` and `docs/guides`.
 
