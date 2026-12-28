@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using Vela.Runtime;
 
 namespace Vela.Runtime.Tests;
@@ -79,24 +81,87 @@ public sealed class CollectionTests
     [InlineData(6)]
     public void Vector_ALoopNoticesEveryChange(int change)
     {
-        var vector = new VelaVector<int>([1, 2, 3]);
-        Assert.Throws<VelaConcurrencyException>(() =>
+        Check(static value => value);
+        Check(Large);
+
+        void Check<T>(Func<int, T> create)
         {
+            var vector = new VelaVector<T>([create(1), create(2), create(3)]);
+            Assert.Throws<VelaConcurrencyException>(() =>
+            {
+                foreach (var value in vector)
+                {
+                    switch (change)
+                    {
+                        case 0: vector.Append(value); break;
+                        case 1: vector[0] = create(9); break;
+                        case 2: vector.Pop(); break;
+                        case 3: vector.Clear(); break;
+                        case 4: vector.Insert(0, create(9), "test"); break;
+                        case 5: vector.RemoveAt(0, "test"); break;
+                        default: vector.RemoveAt(vector.Count - 1, "test"); break;
+                    }
+                }
+            });
+        }
+    }
+
+    [Fact]
+    public void Vector_ALoopFollowsTheElementsToALargerArray()
+    {
+        Check(static value => value);
+        Check(Text);
+        Check(static value => (value, Text(value)));
+        Check(Large);
+
+        static void Check<T>(Func<int, T> create)
+        {
+            // Neither reserving room nor writing in the place of a struct is a change of the vector.
+            var vector = new VelaVector<T>([create(1), create(2), create(3)]);
+            var read = new List<T>();
             foreach (var value in vector)
             {
-                switch (change)
-                {
-                    case 0: vector.Append(value); break;
-                    case 1: vector[0] = 9; break;
-                    case 2: vector.Pop(); break;
-                    case 3: vector.Clear(); break;
-                    case 4: vector.Insert(0, 9, "test"); break;
-                    case 5: vector.RemoveAt(0, "test"); break;
-                    default: vector.RemoveAt(vector.Count - 1, "test"); break;
-                }
+                vector.Reserve(vector.Capacity + 1);
+                vector.At(0, "test") = create(9);
+                vector.At(vector.Count - 1, "test") = create(10 + read.Count);
+                read.Add(value);
             }
-        });
+
+            Assert.Equal([create(1), create(2), create(11)], read);
+        }
     }
+
+    [Fact]
+    public void Vector_ALoopReadsASmallElementOnceAndDoesNotKeepACopyOfALargeOne()
+    {
+        Check(static value => value, isSmall: true);
+        Check(Text, isSmall: true);
+        Check(static value => (value, Text(value)), isSmall: true);
+        Check(Large, isSmall: false);
+
+        static void Check<T>(Func<int, T> create, bool isSmall)
+        {
+            var vector = new VelaVector<T>([create(4), create(5)]);
+            var enumerator = vector.GetEnumerator();
+            Assert.True(enumerator.MoveNext());
+            Assert.Equal(create(4), enumerator.Current);
+            vector.At(0, "test") = create(6);
+            Assert.Equal(create(isSmall ? 4 : 6), enumerator.Current);
+
+            Assert.True(enumerator.MoveNext());
+            Assert.False(enumerator.MoveNext());
+            Assert.False(enumerator.MoveNext());
+            Assert.Equal(create(5), enumerator.Current);
+        }
+    }
+
+    [Fact]
+    public void Vector_AnEnumeratorThatHasNotStartedReadsNoMemory() =>
+        Assert.Throws<IndexOutOfRangeException>(static () => new VelaVector<(long, long, string)>([Large(4)]).GetEnumerator().Current);
+
+    private static string Text(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static (long, long, string) Large(int value) => (value, -value, Text(value));
 
     [Theory]
     [InlineData(0, -1)]
@@ -122,7 +187,7 @@ public sealed class CollectionTests
     public void Vector_DoesNotKeepWhatItRemoved()
     {
         // Out of line, so that no local variable keeps the objects.
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.NoInlining)]
         static WeakReference[] Fill(VelaVector<object> vector)
         {
             var added = Enumerable.Range(0, 5).Select(static _ => new object()).ToArray();

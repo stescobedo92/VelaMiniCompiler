@@ -30,6 +30,7 @@
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 - **GraphQL:** an answer with several errors reads the document once to find their lines, instead of once for each error.
+- A `for` over a list no longer makes a second copy in memory of a struct or a record of more than 16 bytes. Most loops that give a record of four `Double` to a function take about 15% less time, and those that read up to four fields of a struct with six take from 25% to 35% less. A few loops take more, such as one that reads two fields of a record of 24 bytes: 13% on average.
 - `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 0.6 s instead of 3.1 s, and the next one 0.03 s instead of 0.56 s.
 
 ### Added

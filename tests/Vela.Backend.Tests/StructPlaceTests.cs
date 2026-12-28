@@ -52,6 +52,7 @@ public sealed class StructPlaceTests
     [InlineData("try { list[4].id = 1; } catch VelaRuntimeException error { print(\"wrong index\"); }", "wrong index")]
     [InlineData("try { array[-1].set(1); } catch VelaRuntimeException error { print(\"wrong index\"); }", "wrong index")]
     [InlineData("change(list, 1, fn(pair: Pair) -> Pair { var mine = pair; mine.set(12); return mine; }); print(list[1].id);", "12")]
+    [InlineData("for pair in list { list.reserve(200); list[3].id += 10; list[0].id = 99; print(pair.id); }", "0 1 2 33")]
     [InlineData("print(map[1].next()); print(map[1].id);", "6 5")]
     [InlineData("let table = Table(5); print(table.cells.length); print(table.total);", "5 10")]
     public void ChangesTheStructWhereItIs(string statements, string expected) =>
