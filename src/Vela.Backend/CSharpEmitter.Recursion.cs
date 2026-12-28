@@ -97,7 +97,9 @@ internal sealed partial class CSharpEmitter
     /// <summary>
     /// Whether a function only returns a short expression, or the one that a match picks. Its checks make it look large to
     /// .NET, which would then call it instead of computing the expression in the loop that needs it. A call also copies
-    /// every field of an enum with data, and the loop only needs the ones of one variant.
+    /// every field of an enum with data, and the loop only needs the ones of one variant. A match that creates texts or
+    /// lists, or that compares texts, stays a call: that work costs much more than the call, and its code would make every
+    /// caller larger, with more stack for each level of a recursion.
     /// </summary>
     private bool IsShort(FunctionDeclarationSyntax function)
     {
@@ -109,11 +111,16 @@ internal sealed partial class CSharpEmitter
 
         var limit = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true ? 2 * MaximumShortNodes : MaximumShortNodes;
         var nodes = 0;
+        var hasMatch = false;
+        var hasTextOrList = false;
         foreach (var node in OperationTree.Walk(result))
         {
-            // Both ways to write a match have the same size here. One over texts compares characters, so a call adds little to it.
+            // Both ways to write a match have the same size here.
             nodes += node is BlockSyntax or ReturnStatementSyntax ? 0 : 1;
-            if (nodes > limit || node is LambdaExpressionSyntax or ValueMatchPatternSyntax { Value: LiteralExpressionSyntax { LiteralToken.Kind: TokenKind.StringLiteral } }
+            hasMatch |= node is MatchExpressionSyntax or MatchStatementSyntax;
+            hasTextOrList |= node is InterpolatedStringExpressionSyntax or ListExpressionSyntax
+                || (node is ValueMatchPatternSyntax pattern && OperationTree.Walk(pattern.Value).Any(IsText));
+            if (nodes > limit || (hasMatch && hasTextOrList) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
@@ -127,6 +134,15 @@ internal sealed partial class CSharpEmitter
 
         return true;
     }
+
+    /// <summary>Whether an operand of the constant of a case is a text. The case then compares texts.</summary>
+    private bool IsText(SyntaxNode operand) => operand switch
+    {
+        LiteralExpressionSyntax literal => literal.LiteralToken.Kind == TokenKind.StringLiteral,
+        NameExpressionSyntax name => _textConstants.Contains(name.Identifier.Text),
+        MemberAccessExpressionSyntax member => _textConstants.Contains(member.Member.Text),
+        _ => false
+    };
 
     /// <summary>Returns the expression of a function that does nothing but return it, or null for any other function.</summary>
     private static ExpressionSyntax? OnlyResult(FunctionDeclarationSyntax function) => function.Body.Statements switch

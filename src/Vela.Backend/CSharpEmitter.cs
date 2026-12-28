@@ -82,6 +82,9 @@ internal sealed partial class CSharpEmitter
     private readonly Dictionary<string, ObjectSymbol> _objects = new(StringComparer.Ordinal);
     private readonly Dictionary<string, EnumSymbol> _enums = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ConstantSymbol> _constants = new(StringComparer.Ordinal);
+
+    /// <summary>The names of the constants of any module that are texts.</summary>
+    private readonly HashSet<string> _textConstants = new(StringComparer.Ordinal);
     private readonly Dictionary<string, VelaLibraryImport> _imports;
     private readonly Dictionary<string, VelaLibraryImport> _importsByAlias = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _coreModuleAliases = new(StringComparer.Ordinal);
@@ -200,7 +203,10 @@ internal sealed partial class CSharpEmitter
         // Evaluate every constant up front so unused ones are still checked.
         foreach (var constant in _constants.Values)
         {
-            _ = EvaluateConstant(constant);
+            if (EvaluateConstant(constant).Type.IsSameAs(VelaType.Text))
+            {
+                _ = _textConstants.Add(constant.Syntax.Identifier.Text);
+            }
         }
 
         PrepareReuse(root);

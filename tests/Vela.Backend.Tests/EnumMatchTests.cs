@@ -217,15 +217,72 @@ public sealed class EnumMatchTests
     [InlineData(false, "match text { case \"a\" { return 1; } default { return 0; } }")]
     [InlineData(false, "return match shape { case Circle(r) => r, case Rect(w, h) => if w == 0 { h } else { pick(Shape.Rect(w - 1, h), n, text) } };")]
     [InlineData(false, "return match n { case 1 => n + n + n + n + n + n + n + n + n + n, case 2 => n * n * n * n * n * n * n * n * n * n, default => 0 };")]
+    [InlineData(false, "return match text { case NAME => 1, default => 0 };")]
+    [InlineData(false, "match text { case NAME { return 1; } default { return 0; } }")]
+    [InlineData(false, "return match text { case \"b\" + NAME => 1, default => 0 };")]
+    [InlineData(true, "return match n { case LIMIT => 1, default => 0 };")]
     public void AFunctionThatOnlyPicksAShortValueEntersItsCallers(bool isShort, string body)
     {
         var source = $$"""
+            const NAME = "a";
+            const LIMIT = 1;
             enum Shape { Circle(radius: Int), Rect(width: Int, height: Int) }
             fn pick(shape: Shape, n: Int, text: Text) -> Int { {{body}} }
             fn main() -> Void { print(pick(Shape.Rect(2, 3), 1, "a")); }
             """;
         Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
         GeneratedProgram.RunBothWays(source);
+    }
+
+    /// <summary>The code that creates a text or a list is large. Every caller would carry it, with the stack that it needs.</summary>
+    [Theory]
+    [InlineData(false, "fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => $\"circle {r}\", case Empty => \"empty\" }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Text { match shape { case Circle(r) { return $\"circle {r}\"; } case Empty { return \"empty\"; } } }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Text { return $\"{shape}\" + match shape { case Circle(r) => \"circle\", case Empty => \"empty\" }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> List<Int> { return match shape { case Circle(r) => [r], case Empty => [] }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> List<Int> { match shape { case Circle(r) { return [r]; } case Empty { return []; } } }")]
+    [InlineData(true, "fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => \"circle\", case Empty => \"empty\" }; }")]
+    [InlineData(true, "fn pick(shape: Shape) -> Text { return $\"shape {shape}\"; }")]
+    public void AFunctionWhoseMatchCreatesATextOrAListStaysACall(bool isShort, string function)
+    {
+        var source = $$"""
+            enum Shape { Circle(radius: Int), Empty }
+            {{function}}
+            fn main() -> Void { let first = pick(Shape.Circle(2)); let second = pick(Shape.Empty); print($"{first} {second}"); }
+            """;
+        Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
+        GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData(" area(")]
+    [InlineData(" either<T>(")]
+    public void AMethodAndAGenericFunctionEnterTheirCallersToo(string name)
+    {
+        const string source = """
+            enum Shape { Circle(radius: Int), Empty }
+            class Tool() { fn area(shape: Shape) -> Int { match shape { case Circle(r) { return 3 * r * r; } case Empty { return 0; } } } }
+            fn either<T>(maybe: T?, other: T) -> T { return match maybe { case Some(value) => value, case None => other }; }
+            fn main() -> Void { print(Tool().area(Shape.Circle(2)) + either<Int>(nil, 4) + either<Int>(some<Int>(1), 5)); }
+            """;
+        Assert.True(HasHint(GeneratedProgram.Generate(source, optimize: true), name));
+        Assert.Equal(["17"], Lines(GeneratedProgram.RunBothWays(source)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AProfileRaisesTheLimitOfAMatchToo(bool isHot)
+    {
+        const string source = """
+            enum Shape { Circle(radius: Int), Rect(width: Int, height: Int), Empty }
+            fn pick(shape: Shape) -> Int {
+                return match shape { case Circle(r) => r * r * r * r * r * r + 1, case Rect(w, h) => w * h + w * w + h * h + w * w * h + w + h + 1, case Empty => 0 };
+            }
+            fn main() -> Void { print(pick(Shape.Rect(2, 3))); }
+            """;
+        var compilation = VelaCompiler.Compile(new SourceText(source, "profile.vela"), new VelaCompileOptions { HotFunctions = isHot ? new HashSet<string>(["pick"]) : null });
+        Assert.Equal(isHot, HasHint(compilation.GeneratedSource!, " pick("));
     }
 
     private static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
