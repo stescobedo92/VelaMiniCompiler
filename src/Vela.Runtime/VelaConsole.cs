@@ -7,28 +7,64 @@ namespace Vela.Runtime;
 /// <summary>Provides policy-free console primitives used by source-linked Vela packages.</summary>
 public static class VelaConsole
 {
+    /// <summary>The writer of standard output when it goes to a file or to another program.</summary>
+    internal static VelaOutputWriter? Output { get; set; }
+
     /// <summary>
-    /// Writes UTF-8 to a file or a pipe. On Windows, .NET uses the code page of the terminal there too, which loses
-    /// characters. Changing the encoding of the console would also change it for the other programs of that terminal.
+    /// Prepares the output that goes to a file or to another program: it is UTF-8 and the lines that come together share a
+    /// write. On Windows, .NET uses the code page of the terminal there too, which loses characters. Changing the encoding of
+    /// the console would also change it for the other programs of that terminal, which keeps its own writer.
     /// </summary>
-    internal static void UseUtf8WhenRedirected()
+    internal static void PrepareOutput()
     {
-        if (!OperatingSystem.IsWindows())
+        // The page and the log of the phone receive each line, and have no signals.
+        if (Output is not null || OperatingSystem.IsBrowser() || OperatingSystem.IsAndroid())
         {
             return;
         }
 
-        if (Console.IsOutputRedirected)
+        // The other systems can choose an encoding with the variable LANG.
+        var encoding = OperatingSystem.IsWindows() ? new UTF8Encoding(encoderShouldEmitUTF8Identifier: false) : Console.OutputEncoding;
+        if (Console.IsOutputRedirected && Open(1) is { } output)
         {
-            Console.SetOut(CreateWriter(Console.OpenStandardOutput()));
+            Output = new VelaOutputWriter(output, encoding);
+            AppDomain.CurrentDomain.ProcessExit += static (_, _) => FinishOutput();
+            AppDomain.CurrentDomain.UnhandledException += static (_, _) => Output?.Finish();
+            Console.SetOut(Output);
         }
 
-        if (Console.IsErrorRedirected)
+        // Also in a terminal, what the program printed before goes out first.
+        if ((Console.IsErrorRedirected || Output is not null) && Open(2) is { } error)
         {
-            Console.SetError(CreateWriter(Console.OpenStandardError()));
+            Console.SetError(new VelaOutputWriter(error, Console.IsErrorRedirected ? encoding : Console.OutputEncoding, Output));
         }
 
-        static StreamWriter CreateWriter(Stream stream) => new(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
+        // Windows gives no stream to a program without a console.
+        static Stream? Open(int descriptor)
+        {
+            var stream = descriptor == 1 ? OperatingSystem.IsWindows() ? Console.OpenStandardOutput() : new VelaOutputStream(1)
+                : OperatingSystem.IsWindows() || !Console.IsErrorRedirected ? Console.OpenStandardError() : new VelaOutputStream(2);
+            return ReferenceEquals(stream, Stream.Null) ? null : stream;
+        }
+    }
+
+    /// <summary>
+    /// Writes the lines that wait, before something that others can see: a question, another process or native code that
+    /// also prints. It does nothing when the output goes to a terminal.
+    /// </summary>
+    public static void Flush() => Output?.Flush();
+
+    /// <summary>Writes the lines that wait, for a caller that cannot fail.</summary>
+    internal static void Settle() => Output?.Settle();
+
+    private static void FinishOutput()
+    {
+        if (Output?.Finish() is { } failure)
+        {
+            // The program believes that it printed everything.
+            VelaFailure.Report(failure);
+            Environment.ExitCode = 1;
+        }
     }
 
     /// <summary>Writes text to the standard output stream without a line terminator.</summary>
@@ -74,7 +110,7 @@ public static class VelaConsole
     {
         try
         {
-            Console.Error.Write(prompt);
+            Ask(prompt);
             return NextLine(ReadInput()) is { } line ? Option.Some(line) : Option.None<string>();
         }
         catch (Exception error) when (VelaIoFailure.Translate(error, sourceLocation) is { } failure)
@@ -87,6 +123,7 @@ public static class VelaConsole
     /// <param name="sourceLocation">The originating Vela source location.</param>
     public static string ReadAll(string sourceLocation)
     {
+        Flush();
         try
         {
             var input = ReadInput();
@@ -122,7 +159,7 @@ public static class VelaConsole
                 return ReadLine(prompt, sourceLocation);
             }
 
-            Console.Error.Write(prompt);
+            Ask(prompt);
             var password = ReadHidden();
             Console.Error.WriteLine();
             return password is null ? Option.None<string>() : Option.Some(password);
@@ -131,6 +168,12 @@ public static class VelaConsole
         {
             throw VelaIoFailure.Translate(error, sourceLocation) ?? new VelaIoException("This console cannot read a password.", sourceLocation, error);
         }
+    }
+
+    private static void Ask(string prompt)
+    {
+        Flush();
+        Console.Error.Write(prompt);
     }
 
     private static string? ReadHidden()

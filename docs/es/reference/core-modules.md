@@ -85,6 +85,26 @@ if user.has_value && password.has_value {
 - La pregunta va a la salida de error, así que no se mezcla con los resultados cuando la salida va a un archivo.
 - La entrada es UTF-8 cuando viene de un archivo o de otro programa, también en Windows.
 
+## Salida a un archivo o a otro programa {#output}
+
+En una terminal cada línea aparece al momento. Cuando la salida va a un archivo o a otro programa, como en `app > registro.txt` o `app | sort`, las líneas que llegan juntas comparten una escritura, así que imprimir muchas es varias veces más rápido.
+
+- **A tiempo.** Los primeros 32 textos de cada 10 milisegundos no esperan. Los siguientes salen alrededor de un milisegundo después, o hasta 16 en Windows, también cuando el programa no imprime nada más, así que un servicio puede escribir su registro de este modo.
+- **En orden.** Las líneas que esperan salen antes de que el programa escriba en la salida de errores, lea la entrada, inicie otro proceso o llame a una [biblioteca nativa](../guides/native-interop). Un archivo que recibe las dos salidas las tiene en el orden del programa. Si el lector de una tubería deja de leer durante medio segundo, un proceso nuevo o una llamada nativa ya no espera a las líneas que imprimió otro hilo. Después de un `await`, una tarea puede continuar en otro hilo.
+- **Completa.** También salen cuando el programa termina: después de `main`, después de un fallo que nadie captura y cuando recibe Ctrl+C, `SIGTERM` o `SIGQUIT`. Un programa no termina mientras el lector de su salida está en pausa, como hace `less`, porque sus líneas se perderían. Una señal espera medio segundo como máximo.
+- **Con sus fallos.** Cuando una escritura falla, por ejemplo porque el disco está lleno, un `print`, una pregunta, un proceso o una llamada nativa posterior lanza el fallo. Si no hay ninguno, el programa escribe el fallo en la salida de errores al terminar y su código de salida es 1.
+
+Las líneas que esperan se pierden si el proceso termina de golpe:
+
+- algo lo termina a la fuerza, como hacen `kill -9`, el Administrador de tareas de Windows, un corte de luz y `vela run` cuando pulsas Ctrl+C;
+- recibe otra señal, como `SIGHUP` cuando se cierra su terminal en Linux y macOS;
+- tiene un error grave dentro de una biblioteca nativa;
+- agota la pila, por una recursión sin fin que no imprime, en un programa compilado con `vela build`.
+
+Son las líneas del último milisegundo, más o menos, o de los últimos 16 en Windows, y solo cuando el programa estaba imprimiendo muchas. Hasta la 0.14 cada línea salía antes de la instrucción siguiente.
+
+Un paquete NuGet que usa `Console.Out` sigue las mismas reglas. Uno que abre la salida estándar por su cuenta puede escribir antes que las líneas que esperan.
+
 ## Codificaciones {#encoding}
 
 | Función | Resultado |

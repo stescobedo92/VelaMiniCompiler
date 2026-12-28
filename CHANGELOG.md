@@ -9,9 +9,11 @@
 - **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
 - **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
+- **Changed, output:** when the output goes to a file or to another program and many lines come together, a line waits about a millisecond, or up to 16 on Windows, so that they share a write. The lines that wait go out before standard error, a question, another process and a native library, and at the end of the program, also after a failure or Ctrl+C. They are lost if the process ends at once: with `kill -9`, with `SIGHUP` when the terminal closes on Linux and macOS, or when a native program runs out of stack. In a terminal nothing changes. A small native program for Linux grows about 170 KB, because it handles the signals to stop. See [the reference](https://stescobedo92.github.io/VelaMiniCompiler/reference/core-modules.html#output).
 
 ### Performance
 
+- Printing many lines to a file or to another program takes about 80% less time. On Linux, 500,000 lines take 58 ms instead of 295 to a file, and 62 instead of 391 to another program.
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 
 ### Added

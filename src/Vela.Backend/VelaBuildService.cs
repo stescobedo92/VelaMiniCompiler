@@ -1052,6 +1052,8 @@ public sealed class VelaBuildService
                {frameworkRefs}
                {packageRefs}
                {managedReferences}
+                   <!-- The output of Linux and macOS. The linker finds it, so that a program does not look for the library when it starts. -->
+                   <DirectPInvoke Include="libc!write" />
                  </ItemGroup>
                  {VelaAppProject.Items(platform)}
                  {(browser ? BrowserAotVerification : "")}
