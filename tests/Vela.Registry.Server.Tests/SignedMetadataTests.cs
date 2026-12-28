@@ -192,6 +192,68 @@ public sealed class SignedMetadataTests
     }
 
     [Fact]
+    public async Task ARenewalThatCannotWriteLeavesTheKeysThatWork()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        await registry.StopAsync();
+        var before = Files();
+
+        // A folder with the name of a file that a renewal writes, and with the name that it gives to the key it replaces.
+        foreach (var name in new[] { "keys/2.root.json.new", "offline/root.key.pem.new", "keys/targets.key.pem.new", "offline/root.key.pem.old" })
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(trust, name));
+            Assert.ThrowsAny<Exception>(() => RegistryTrustCommands.Renew(trust, newRootKey: true, newTargetsKey: true, registry.Clock, TextWriter.Null));
+            folder.Delete();
+            Assert.Equal(before, Files().Where(static file => !file.Key.EndsWith(".new", StringComparison.Ordinal)));
+        }
+
+        RegistryTrustCommands.Renew(trust, newRootKey: true, newTargetsKey: true, registry.Clock, TextWriter.Null);
+        Assert.Equal(
+            ["1.root.json", "2.root.json", "root.key.pem", "root.key.pem.old", "targets.key.pem", "targets.key.pem.old"],
+            Files().Select(static file => Path.GetFileName(file.Key)).Order(StringComparer.Ordinal));
+        await registry.StartAsync();
+        await registry.StartAndPublishOneAsync();
+        Assert.Single(await registry.VerifiedTargetsAsync());
+
+        KeyValuePair<string, string>[] Files() =>
+            [.. Directory.GetFiles(trust, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(static file => KeyValuePair.Create(file, File.ReadAllText(file)))];
+    }
+
+    [Fact]
+    public async Task ARenewalThatStoppedCanBeRepeated()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        var (root, targets) = (Path.Combine(trust, "offline", "root.key.pem"), Path.Combine(registry.KeysPath, "targets.key.pem"));
+        await registry.StopAsync();
+
+        // It stops after the root key and before the targets key. No document names the new root key.
+        var folder = Directory.CreateDirectory(targets + ".old");
+        Assert.ThrowsAny<Exception>(() => Renew(newKeys: true));
+        folder.Delete();
+        Assert.Contains("root.key.pem.old", Assert.Throws<InvalidOperationException>(() => Renew(newKeys: false)).Message, StringComparison.Ordinal);
+        File.Delete(root);
+        Assert.Contains("root.key.pem.old", Assert.Throws<InvalidOperationException>(() => Renew(newKeys: false)).Message, StringComparison.Ordinal);
+        File.Move(root + ".old", root);
+
+        // It stops after the targets key: the next renewal says that the server needs it, also without the option.
+        File.Move(targets + ".new", targets, overwrite: true);
+        Assert.Contains("Copy 2.root.json and targets.key.pem to", Renew(newKeys: false), StringComparison.Ordinal);
+        await registry.StartAsync();
+        await registry.StartAndPublishOneAsync();
+        Assert.Single(await registry.VerifiedTargetsAsync());
+        Assert.Contains("Copy 3.root.json to", Renew(newKeys: false), StringComparison.Ordinal);
+
+        string Renew(bool newKeys)
+        {
+            var output = new StringWriter();
+            RegistryTrustCommands.Renew(trust, newKeys, newKeys, registry.Clock, output);
+            return output.ToString();
+        }
+    }
+
+    [Fact]
     public async Task ServerRefusesToStartWithoutUsableKeys()
     {
         await using var registry = await RegistryFixture.CreateAsync();

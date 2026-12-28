@@ -7,6 +7,7 @@ namespace Vela.Registry.Server;
 internal static class RegistryTrustCommands
 {
     private const string RootKeyFile = "root.key.pem";
+    private const string OldKeyAdvice = $"If '{RootKeyFile}.old' is there, a renewal stopped before its end: give that file the name '{RootKeyFile}' and try again.";
     private static readonly TimeSpan RootLifetime = TimeSpan.FromDays(365);
 
     public static void Initialize(string directory, TimeProvider clock, TextWriter output)
@@ -41,10 +42,15 @@ internal static class RegistryTrustCommands
         RegistryTrust.ReadRoots(keys, roots);
         var current = RegistryTrust.Verify(roots);
         var rootPath = Path.Combine(offline, RootKeyFile);
+        if (!File.Exists(rootPath))
+        {
+            throw new InvalidOperationException($"'{rootPath}' does not exist. {OldKeyAdvice}");
+        }
+
         using var root = TufSigningKey.Load(rootPath);
         if (!current.Signed.Roles[TufVerifier.RootRole].KeyIds.Contains(root.Id, StringComparer.Ordinal))
         {
-            throw new InvalidOperationException("The offline key is not the root key of this registry.");
+            throw new InvalidOperationException($"'{rootPath}' is not the root key of this registry. {OldKeyAdvice}");
         }
 
         var targetsPath = Path.Combine(keys, RegistryTrust.TargetsKeyFile);
@@ -57,26 +63,58 @@ internal static class RegistryTrustCommands
             : TufDocuments.SignRoot(version, expires, (nextRoot.Id, nextRoot.PublicKey), (targets.Id, targets.PublicKey), root, nextRoot);
         roots.Add(version, content);
         var fingerprint = RegistryTrust.Verify(roots).Fingerprint;
+
+        // Everything is on the disk before a file takes its name, so a full disk or a missing permission leaves the keys that work.
+        var name = version.ToString(CultureInfo.InvariantCulture) + ".root.json";
+        var rootDocument = Path.Combine(keys, name);
+        using (var stream = File.Create(rootDocument + ".new"))
+        {
+            stream.Write(content);
+            stream.Flush(flushToDisk: true);
+        }
+
         if (nextRoot is not null)
         {
-            File.Move(rootPath, rootPath + ".old", overwrite: true);
-            nextRoot.Save(rootPath);
+            SaveNew(nextRoot, rootPath);
         }
 
         if (newTargetsKey)
         {
-            File.Move(targetsPath, targetsPath + ".old", overwrite: true);
-            targets.Save(targetsPath);
+            SaveNew(targets, targetsPath);
         }
 
-        var name = version.ToString(CultureInfo.InvariantCulture) + ".root.json";
-        File.WriteAllBytes(Path.Combine(keys, name), content);
+        if (nextRoot is not null)
+        {
+            Replace(rootPath);
+        }
+
+        if (newTargetsKey)
+        {
+            Replace(targetsPath);
+        }
+
+        File.Move(rootDocument + ".new", rootDocument);
         output.WriteLine($"{name} created, valid until {expires:yyyy-MM-dd}. Fingerprint for new clients: {fingerprint}");
-        output.WriteLine($"Copy {(newTargetsKey ? name + " and " + RegistryTrust.TargetsKeyFile : name)} to the server's keys directory and restart the server.");
+        // The server also needs the key when a renewal that stopped had created it.
+        var sameTargetsKey = current.Signed.Roles[TufVerifier.TargetsRole].KeyIds.Contains(targets.Id, StringComparer.Ordinal);
+        output.WriteLine($"Copy {(sameTargetsKey ? name : name + " and " + RegistryTrust.TargetsKeyFile)} to the server's keys directory and restart the server.");
         if (nextRoot is not null)
         {
             output.WriteLine($"'{rootPath}' is the new root key: replace the one of your backup. The next roots need it, not '{RootKeyFile}.old'.");
         }
+    }
+
+    private static void SaveNew(TufSigningKey key, string path)
+    {
+        // A renewal that stopped can have left one. No document names it.
+        File.Delete(path + ".new");
+        key.Save(path + ".new");
+    }
+
+    private static void Replace(string path)
+    {
+        File.Move(path, path + ".old", overwrite: true);
+        File.Move(path + ".new", path);
     }
 
     private static (string Offline, string Keys) Paths(string directory)

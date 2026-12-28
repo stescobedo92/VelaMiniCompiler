@@ -62,6 +62,7 @@ internal sealed class TufSigningKey : IDisposable
 
         using var stream = new FileStream(path, options);
         stream.Write(Encoding.ASCII.GetBytes(_key.ExportPkcs8PrivateKeyPem() + "\n"));
+        stream.Flush(flushToDisk: true);
     }
 
     public byte[] Sign(ReadOnlySpan<byte> canonical) => _key.SignData(canonical, HashAlgorithmName.SHA256);
