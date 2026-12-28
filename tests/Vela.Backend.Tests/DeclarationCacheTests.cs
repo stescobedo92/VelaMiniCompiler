@@ -74,17 +74,17 @@ public sealed class DeclarationCacheTests : IDisposable
     [InlineData("var after = at + 5;", "var after = at + 5 + 1;", 5)]
     [InlineData("var after = at + 5;", "var after = at * 7;", 7)]
     [InlineData("return at; }", "return count(at); }", 7)]
-    [InlineData("print(count(1));", "for i in 0..3 { print(once(i)); }", 7)]
+    [InlineData("print(count(1));", "for i in 0..3 { print(last(i)); }", 7)]
     public void ALoopExpandsTheSameCallsWhenTheCodeAroundItComesFromTheCache(string before, string after, int reused)
     {
-        // The first edit makes `next` larger, the second keeps its size, the third makes `count` call itself, and the last one runs `once` in a loop.
+        // The first edit makes `next` larger, the second keeps its size, the third makes `count` call itself, and the last one runs `last` in a loop.
         const string program = """
             fn next(at: Int) -> Int { var after = at + 5; if after > 9 { after -= 9; } return after; }
             fn count(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at); } return tail(at); }
             fn tail(at: Int) -> Int { while at < 0 { print(at); } return at; }
             fn once(size: Int) -> Int { let first = next(size); return first * 2; }
             class Counter(start: Int) { var at: Int = start; fn add(value: Int) -> Void { self.at += value; self.at -= 1; } fn fill() -> Void { for i in 0..9 { self.add(i); } } }
-            fn last(at: Int) -> Int { let after = once(at); return after + 1; }
+            fn last(at: Int) -> Int { let after = once(at); let more = once(after); return after + more; }
             fn main() -> Int { print(count(1)); return last(2) + Counter(1).at; }
             """;
         Assert.Contains(before, program, StringComparison.Ordinal);
@@ -98,7 +98,24 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Split(program), VelaSyntaxCache.Open(CachePath), 8);
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), VelaSyntaxCache.Open(CachePath), reused);
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, 8);
         Assert.Contains("next__velaExpanded(", VelaCompiler.Compile(Split(program)).GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AProgramThatPrefersSizeDoesNotReuseTheCodeOfAFasterOne()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("next.vela", "fn next(at: Int) -> Int { var after = at + 5; if after > 9 { after -= 9; } return after; }"),
+            Unit("main.vela", "fn main() -> Int { var at = 1; for i in 0..9 { at = next(at); } return at; }")
+        ];
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(program, cache, 0);
+
+        var small = VelaCompiler.Compile(program, options: new VelaCompileOptions { SyntaxCache = cache, PrefersSize = true });
+        Assert.Equal(0, cache.ReusedFunctions);
+        Assert.DoesNotContain("__velaExpanded", small.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]

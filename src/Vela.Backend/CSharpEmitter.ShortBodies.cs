@@ -15,7 +15,9 @@ namespace Vela.Backend;
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
+    // The end of the name of a copy. Until the whole program is written, a character that no other code has takes its place.
     private const string ExpandedSuffix = "__velaExpanded";
+    private const string ExpandedMark = "\u0001";
 
     // The size of a function that .NET expands in every call, because it only returns a short expression.
     private const int ExpandedEverywhere = -1;
@@ -161,7 +163,7 @@ internal sealed partial class CSharpEmitter
     }
 
     // The loops of a body are all known when it ends, so the names of the calls are decided then.
-    private static string Placeholder(WrittenBody.Expansion expansion) => string.Create(CultureInfo.InvariantCulture, $"{ExpandedSuffix}{expansion.Index}_");
+    private static string Placeholder(WrittenBody.Expansion expansion) => string.Create(CultureInfo.InvariantCulture, $"\u0002{expansion.Index}\u0002");
 
     private void BeginBody(string name)
     {
@@ -232,7 +234,7 @@ internal sealed partial class CSharpEmitter
                 Decision(expansion.Sites.First(), false, "Not expanded in the loop: the function that has it is too long");
             }
 
-            _writer.Replace(Placeholder(expansion), fits ? ExpandedSuffix : string.Empty, body.Start, _writer.Length - body.Start);
+            _writer.Replace(Placeholder(expansion), fits ? ExpandedMark : string.Empty, body.Start, _writer.Length - body.Start);
         }
     }
 
@@ -286,7 +288,7 @@ internal sealed partial class CSharpEmitter
             var body = _writtenBodies[index];
             if (!body.Expands && body.Expanded.Count > 0)
             {
-                _writer.Replace(ExpandedSuffix, string.Empty, body.Start, body.End - body.Start);
+                _writer.Replace(ExpandedMark, string.Empty, body.Start, body.End - body.Start);
             }
 
             if (body.Declaration is { } place && used.Contains(body.Name))
@@ -301,8 +303,10 @@ internal sealed partial class CSharpEmitter
                     Environment.NewLine,
                     text.AsSpan(0, place.Start),
                     "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] ",
-                    string.Concat(text.AsSpan(place.Start, place.Name - place.Start), ExpandedSuffix, text.AsSpan(place.Name))));
+                    string.Concat(text.AsSpan(place.Start, place.Name - place.Start), ExpandedMark, text.AsSpan(place.Name))));
             }
         }
+
+        _writer.Replace(ExpandedMark, ExpandedSuffix, 0, _writer.Length);
     }
 }

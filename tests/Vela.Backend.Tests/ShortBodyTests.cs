@@ -66,10 +66,7 @@ public sealed partial class ShortBodyTests
     [InlineData("apply([i], double)", Work)]
     public void AFunctionThatWouldNotGainIsCalled(string call, string method)
     {
-        var generated = GeneratedProgram.Generate(Program(call, method), optimize: true);
-
-        Assert.Empty(Copies(generated));
-        Assert.Empty(ExpandedIn(generated, "run"));
+        Assert.DoesNotContain("__velaExpanded", GeneratedProgram.Generate(Program(call, method), optimize: true), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -150,9 +147,9 @@ public sealed partial class ShortBodyTests
             fn fill(size: Int) -> Int {
                 var total = 0;
                 for i in 0..size {
+                    {{Repeat("total += long(i); ", 16)}}
                     {{Repeat("total += short(i); ", 20)}}
-                    {{Repeat("total += long(i); ", 20)}}
-                    for j in 0..size { {{Repeat("total += long(j); ", 12)}} }
+                    for j in 0..size { {{Repeat("total += long(j); ", 6)}} }
                 }
                 return total;
             }
@@ -160,10 +157,30 @@ public sealed partial class ShortBodyTests
             """;
         var body = BodyOf(GeneratedProgram.Generate(source, optimize: true), "fill");
 
-        Assert.Equal(12, Regex.Count(body, @"long__velaExpanded\("));
-        Assert.Equal(20, Regex.Count(body, @"long\("));
+        Assert.Equal(6, Regex.Count(body, @"long__velaExpanded\("));
+        Assert.Equal(16, Regex.Count(body, @"long\("));
         Assert.Equal(20, Regex.Count(body, @"short__velaExpanded\("));
-        Assert.Equal(["1:1 True", "2:1 True", "7:18 False"], Report(source));
+        Assert.Equal(["1:1 True", "2:1 True", "6:18 False"], Report(source));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData(20, true)]
+    [InlineData(60, false)]
+    public void TheUsesOfAnOptionTakeMoreRoom(int calls, bool isExpanded)
+    {
+        // .NET keeps several variables for each one. With as many nodes, 60 calls to other functions would fit.
+        var source = $$"""
+            fn next(at: Int?) -> Int { var after = 1; if at.has_value { after += at.value; } return after; }
+            fn fill(size: Int?) -> Int {
+                var total = 0;
+                for i in 0..3 { {{string.Concat(Enumerable.Repeat("total += next(size); ", calls))}} }
+                return total;
+            }
+            fn main() -> Void { print(fill(some<Int>(4))); }
+            """;
+
+        Assert.Equal(isExpanded ? ["next"] : [], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -190,6 +207,7 @@ public sealed partial class ShortBodyTests
     [InlineData("interface Step { fn go(depth: Int) -> Int; } class Down() implements Step { fn go(depth: Int) -> Int { return walk(depth - 1); } } fn through(step: Step, depth: Int) -> Int { return step.go(depth); } fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + through(Down(), depth); }")]
     [InlineData("fn call(action: Fn<(Int), Int>, depth: Int) -> Int { return action(depth); } fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + call(walk, depth - 1); }")]
     [InlineData("fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } let action = fn() -> Int { return walk(depth - 1); }; return total + action(); }")]
+    [InlineData("class Later(action: Fn<(Int), Int>) { fn run(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + action(depth - 1); } } fn walk(depth: Int) -> Int { return Later(walk).run(depth); }")]
     [InlineData("class Node(depth: Int) { value: Int = walk(depth - 1); } fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } let node = Node(depth); return total + node.value; }")]
     [InlineData("class Walker() { fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + self.other(depth); } fn other(depth: Int) -> Int { return self.walk(depth - 1); } } fn walk(depth: Int) -> Int { return Walker().walk(depth); }")]
     public void AFunctionThatCanCallItselfExpandsNothing(string functions)
@@ -201,6 +219,19 @@ public sealed partial class ShortBodyTests
 
         Assert.Empty(Copies(generated));
         Assert.DoesNotContain("__velaExpanded", generated, StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AFunctionThatOnlyRunsARecursiveOneExpandsItsCalls()
+    {
+        const string source = """
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn walk(depth: Int) -> Int { if depth == 0 { return 0; } return 1 + walk(depth - 1); }
+            fn main() -> Void { var total = 0; for i in 0..9 { total += walk(next(i)); } print(total); }
+            """;
+
+        Assert.Equal(["next"], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "main"));
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -310,6 +341,21 @@ public sealed partial class ShortBodyTests
         var output = GeneratedProgram.RunBothWays(source);
         Assert.Contains("program.vela:6:", output, StringComparison.Ordinal);
         Assert.Contains("program.vela:7:", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATextKeepsTheNamesThatTheCompilerGivesToTheCopies()
+    {
+        const string text = "a__velaExpanded0_ b__velaExpanded( \u0001 \u00020\u0002";
+        const string source = $$"""
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn walk(depth: Int) -> Int { for i in 0..next(depth) { print(next(i)); } if depth > 0 { print("{{text}}"); return walk(depth - 1); } return depth; }
+            fn main() -> Void { for i in 0..2 { print($"{next(i)} {{text}}"); } print(walk(1)); }
+            """;
+
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Contains($"\n{text}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains($"\n2 {text}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
     [Fact]
