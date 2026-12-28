@@ -27,7 +27,7 @@ dotnet run --project src/Vela.Registry.Server -- init-trust --out trust
 
 El comando muestra la huella de la raíz. Publícala donde tus usuarios puedan comprobarla sin preguntar al registro, por ejemplo en la documentación de tu proyecto.
 
-El servidor firma cada publicación con la clave de destinos. Si alguien la roba, la clave raíz la reemplaza y los clientes aceptan el cambio. Si se pierde o se roba la clave raíz, cada cliente tiene que confiar a mano en una raíz nueva. Para iniciar el servidor con esa raíz, deja solo los archivos nuevos en su directorio de claves y borra la carpeta `tuf` de su directorio de datos. Haz la siguiente [copia de seguridad](#backup) en una carpeta vacía.
+El servidor firma cada publicación con la clave de destinos. Si alguien la roba, la clave raíz la reemplaza y los clientes aceptan el cambio. Si se pierde o se roba la clave raíz, cada cliente tiene que confiar a mano en una raíz nueva. Para iniciar el servidor con esa raíz, ejecuta `init-trust` con otra carpeta, deja solo los archivos nuevos en el directorio de claves del servidor y borra la carpeta `tuf` de su directorio de datos. Haz la siguiente [copia de seguridad](#backup) en una carpeta vacía.
 
 ## 2. Probarlo en tu equipo {#local}
 
@@ -201,11 +201,11 @@ Una raíz dura un año. El servidor avisa en su registro de eventos 60 días ant
 vela-registry renew-trust --dir trust
 ```
 
-Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido. Si el comando se interrumpe, ejecútalo otra vez y copia después `targets.key.pem` y todos los `N.root.json` de `trust/keys`.
+Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido. Ninguna raíz posterior puede volver a nombrar la anterior. Si el comando se interrumpe, ejecútalo otra vez y copia después también `targets.key.pem`.
 
 La carpeta `tuf` del directorio de datos tiene todas las raíces que publicó el servidor. Si en `trust/keys` falta alguna, cópiala de allí, junto con el `targets.key.pem` del servidor, antes de ejecutar el comando. Los clientes rechazan otra raíz con el mismo número y el servidor no arranca con ella.
 
-`--new-root-key` reemplaza la clave raíz, por ejemplo cuando la van a guardar otras personas. La clave anterior firma la raíz nueva por última vez y queda en `offline` como `root.key.pem.old`. Guarda la nueva igual que guardaste la anterior. Si otra persona tiene la clave anterior, esto no basta, porque puede firmar otra raíz para los clientes que no han visto la tuya. Publica la huella nueva y pide a todos que confíen otra vez en el registro con ella.
+`--new-root-key` reemplaza la clave raíz, por ejemplo cuando la van a guardar otras personas. La clave anterior firma la raíz nueva por última vez y queda en `offline` como `root.key.pem.old`. Añade la nueva a tu copia de seguridad y borra de allí la anterior solo cuando el servidor haya arrancado con la raíz nueva. Si otra persona tiene la clave anterior, esto no basta, porque puede firmar otra raíz para los clientes que no han visto la tuya. Publica la huella nueva y pide a todos que confíen otra vez en el registro con ella.
 
 ### Vigilar el registro de eventos {#log}
 

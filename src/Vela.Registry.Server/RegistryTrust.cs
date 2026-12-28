@@ -9,6 +9,10 @@ internal sealed class RegistryTrust : IDisposable
 {
     public const string TargetsKeyFile = "targets.key.pem";
     private const string RootSuffix = ".root.json";
+    private const string RestoreAdvice =
+        "If a root is already published, delete every N" + RootSuffix + " of the keys directory, on the server and where the root key is stored, and copy there "
+        + "the published ones, from the folder 'tuf' of the server's data or of the static feed. Then run 'vela-registry renew-trust --dir DIR' where the "
+        + "root key is stored.";
 
     private readonly Dictionary<int, byte[]> _roots;
 
@@ -55,8 +59,7 @@ internal sealed class RegistryTrust : IDisposable
             {
                 throw new InvalidOperationException(
                     $"The {version}{RootSuffix} of '{keysPath}' is not the one of '{publishedPath}', which clients already have, and they reject another one. "
-                    + "Replace it with that one, here and where the root key is stored, and run 'vela-registry renew-trust --dir DIR' there. "
-                    + $"If you lost the root key and created another root, leave only its files in '{keysPath}' and delete '{publishedPath}': every client has to trust it by hand.");
+                    + $"{RestoreAdvice} If you lost the root key and created another root, leave only its files in '{keysPath}' and delete '{publishedPath}': every client has to trust it by hand.");
             }
         }
 
@@ -103,6 +106,7 @@ internal sealed class RegistryTrust : IDisposable
         try
         {
             TufTrustedRoot? trusted = null;
+            var replaced = new HashSet<string>(StringComparer.Ordinal);
             foreach (var version in roots.Keys.Order())
             {
                 var candidate = Parse(roots[version]);
@@ -111,16 +115,32 @@ internal sealed class RegistryTrust : IDisposable
                     throw new TufVerificationException($"{version}{RootSuffix} holds version {candidate.Version}.");
                 }
 
-                trusted = trusted is null ? TufVerifier.LoadTrustedRoot(candidate) : TufVerifier.RotateRoot(trusted, candidate);
+                var previous = trusted;
+                trusted = previous is null ? TufVerifier.LoadTrustedRoot(candidate) : TufVerifier.RotateRoot(previous, candidate);
+
+                // Somebody else can have a targets key that was replaced. Clients would accept it again, so no later root may name it.
+                var targetsKeys = TargetsKeys(trusted);
+                if (previous is not null)
+                {
+                    replaced.UnionWith(TargetsKeys(previous).Except(targetsKeys, StringComparer.Ordinal));
+                }
+
+                if (replaced.Overlaps(targetsKeys))
+                {
+                    throw new TufVerificationException($"{version}{RootSuffix} names a targets key that an earlier root replaced.");
+                }
             }
 
             return trusted ?? throw new TufVerificationException("there is no root metadata.");
         }
         catch (TufVerificationException exception)
         {
-            throw new InvalidOperationException("The root metadata chain is invalid: " + exception.Message, exception);
+            throw new InvalidOperationException($"The root metadata chain is invalid: {exception.Message} {RestoreAdvice}", exception);
         }
     }
+
+    private static IReadOnlyList<string> TargetsKeys(TufTrustedRoot root) =>
+        root.Signed.Roles.TryGetValue(TufVerifier.TargetsRole, out var role) ? role.KeyIds : [];
 
     /// <summary>Compares the signed content, as a client does.</summary>
     private static bool IsSameRoot(byte[] published, byte[] root)
@@ -141,7 +161,7 @@ internal sealed class RegistryTrust : IDisposable
         }
     }
 
-    private static TufRootCandidate Parse(byte[] content) => TufVerifier.ParseRoot(Encoding.UTF8.GetString(content));
+    internal static TufRootCandidate Parse(byte[] content) => TufVerifier.ParseRoot(Encoding.UTF8.GetString(content));
 
     internal static void ReadRoots(string? directory, Dictionary<int, byte[]> roots)
     {

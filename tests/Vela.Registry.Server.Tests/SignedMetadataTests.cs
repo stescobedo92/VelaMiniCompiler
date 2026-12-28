@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Vela.Packages.Tuf;
 using Xunit;
@@ -292,17 +293,19 @@ public sealed class SignedMetadataTests
         var (root, targets, second) = (Path.Combine(trust, "offline", "root.key.pem"), Path.Combine(registry.KeysPath, "targets.key.pem"), Path.Combine(registry.KeysPath, "2.root.json"));
         await registry.StopAsync();
 
+        var firstKey = await File.ReadAllTextAsync(root);
+
         // Somebody moved the document to the server instead of copying it. Its root key is the only one that can sign the next one.
         Renew(newRootKey: true);
         File.Move(second, second + ".moved");
         var key = await File.ReadAllTextAsync(root);
-        Assert.Contains("keep it and copy the root documents of the server", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
+        Assert.Contains("copy the root documents of the server", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
         Assert.Equal(key, await File.ReadAllTextAsync(root));
         File.Move(second + ".moved", second);
-        Assert.Contains("Copy 3.root.json to", Renew(), StringComparison.Ordinal);
+        Assert.Contains($"Copy every N.root.json of '{registry.KeysPath}' to", Renew(), StringComparison.Ordinal);
 
         File.Move(root, root + ".moved");
-        Assert.Contains("put 'root.key.pem.old' or the key of your backup in its place", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
+        Assert.Contains("'root.key.pem.old' or the key of your backup in its place", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
         File.Move(root + ".moved", root);
 
         // The key of the targets can be only on the server.
@@ -310,9 +313,22 @@ public sealed class SignedMetadataTests
         var missing = Assert.Throws<InvalidOperationException>(() => Renew()).Message;
         Assert.Contains("Copy from the server the root documents", missing, StringComparison.Ordinal);
         Assert.Contains("--new-targets-key", missing, StringComparison.Ordinal);
-        Assert.Contains("Copy 4.root.json and targets.key.pem to", Renew(newTargetsKey: true), StringComparison.Ordinal);
+        Assert.Contains($"Copy every N.root.json and targets.key.pem of '{registry.KeysPath}' to", Renew(newTargetsKey: true), StringComparison.Ordinal);
 
         await registry.StartAsync();
+
+        // What an older renewal left, and the only copy of a later root key: it stays where it is.
+        Renew(newRootKey: true);
+        key = await File.ReadAllTextAsync(root);
+        await File.WriteAllBytesAsync(second + ".new", await File.ReadAllBytesAsync(second));
+        foreach (var version in new[] { 2, 3, 4, 5 })
+        {
+            File.Delete(Path.Combine(registry.KeysPath, $"{version}.root.json"));
+        }
+
+        await File.WriteAllTextAsync(root + ".old", firstKey);
+        Assert.Throws<InvalidOperationException>(() => Renew());
+        Assert.Equal(key, await File.ReadAllTextAsync(root));
 
         string Renew(bool newRootKey = false, bool newTargetsKey = false)
         {
@@ -327,7 +343,8 @@ public sealed class SignedMetadataTests
     {
         await using var registry = await RegistryFixture.CreateAsync();
         var trust = Path.Combine(registry.Root, "trust");
-        var (targets, second) = (Path.Combine(registry.KeysPath, "targets.key.pem"), Path.Combine(registry.KeysPath, "2.root.json"));
+        var targets = Path.Combine(registry.KeysPath, "targets.key.pem");
+        var (second, third) = (Path.Combine(registry.KeysPath, "2.root.json"), Path.Combine(registry.KeysPath, "3.root.json"));
         await registry.StopAsync();
         var stolen = await File.ReadAllTextAsync(targets);
         RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
@@ -341,8 +358,26 @@ public sealed class SignedMetadataTests
 
         await File.WriteAllTextAsync(targets, current);
         RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
-        var role = TufVerifier.ParseRoot(await File.ReadAllTextAsync(second)).Signed.Roles["targets"];
-        Assert.Equal(role.KeyIds, TufVerifier.ParseRoot(await File.ReadAllTextAsync(Path.Combine(registry.KeysPath, "3.root.json"))).Signed.Roles["targets"].KeyIds);
+        await registry.StartAsync();
+        await registry.StopAsync();
+
+        // The computer went back to the first root and signed a second and a third one. Only the third one is not published, and it is valid after the second.
+        var published = await File.ReadAllBytesAsync(second);
+        File.Delete(second);
+        File.Delete(third);
+        await File.WriteAllTextAsync(targets, stolen);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+        await File.WriteAllBytesAsync(second, published);
+        File.Delete(Path.Combine(registry.DataPath, "tuf", "3.root.json"));
+        refused = await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
+        Assert.Contains("3.root.json names a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
+        refused = Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null));
+        Assert.Contains("copy there the published ones", refused.Message, StringComparison.Ordinal);
+
+        // What the message says works.
+        File.Delete(third);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
         await registry.StartAsync();
     }
 
@@ -377,7 +412,7 @@ public sealed class SignedMetadataTests
         // Clients compare the signed content, not the spaces. A damaged copy takes the content of the keys directory again.
         await File.AppendAllTextAsync(first, "\n");
         var content = await File.ReadAllTextAsync(second);
-        foreach (var damaged in new[] { "{", content.Replace("\"expires\":\"2", "\"expires\":\"3", StringComparison.Ordinal) })
+        foreach (var damaged in new[] { "{", content.Replace("\"expires\":\"2", "\"expires\":\"3", StringComparison.Ordinal), UnknownCurve(content) })
         {
             Assert.NotEqual(content, damaged);
             await File.WriteAllTextAsync(published, damaged);
@@ -392,6 +427,14 @@ public sealed class SignedMetadataTests
         await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
         Directory.Delete(Path.Combine(registry.DataPath, "tuf"), recursive: true);
         await registry.StartAsync();
+
+        // The last byte of the identifier of the curve P-256, in each key.
+        static string UnknownCurve(string root) => Regex.Replace(root, "\"public\":\"([^\"]+)\"", static match =>
+        {
+            var key = Convert.FromBase64String(match.Groups[1].Value);
+            key[22]++;
+            return $"\"public\":\"{Convert.ToBase64String(key)}\"";
+        });
     }
 
     [Fact]

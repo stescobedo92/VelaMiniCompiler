@@ -36,8 +36,9 @@ documentation.
 The server signs every publication with the targets key. If that key is stolen,
 the root key replaces it, and clients accept the change. If the root key is lost
 or stolen, every client has to trust a new root by hand. To start the server with that
-one, leave only the new files in its keys directory and delete the folder `tuf` of its
-data directory. Then make the next [backup](#backup) in an empty folder.
+one, run `init-trust` with another folder, leave only the new files in the keys directory
+of the server and delete the folder `tuf` of its data directory. Then make the next
+[backup](#backup) in an empty folder.
 
 ## 2. Try it on your computer {#local}
 
@@ -264,9 +265,9 @@ vela-registry renew-trust --dir trust
 Copy the files that the command names to the server and restart it. Clients follow
 the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
-replaces the targets key: use it when the server may have been compromised. If the command
-stops before its end, run it again, and then copy `targets.key.pem` and every
-`N.root.json` of `trust/keys`.
+replaces the targets key: use it when the server may have been compromised. No later root
+can name the old one again. If the command stops before its end, run it again, and then
+copy `targets.key.pem` too.
 
 The folder `tuf` of the data directory has every root that the server has published. If
 `trust/keys` does not have one of them, copy it from there, with the `targets.key.pem` of
@@ -275,10 +276,10 @@ and the server does not start with it.
 
 `--new-root-key` replaces the root key, for example when other people will keep it. The
 old key signs the new root for the last time and stays in `offline` as
-`root.key.pem.old`. Store the new one as you did with the old one. If somebody else has
-the old key, this is not enough: that person can sign another root for the clients that
-have not seen yours. Publish the new fingerprint and ask everyone to trust the registry
-again with it.
+`root.key.pem.old`. Add the new one to your backup, and delete the old one from there only
+when the server has started with the new root. If somebody else has the old key, this is
+not enough: that person can sign another root for the clients that have not seen yours.
+Publish the new fingerprint and ask everyone to trust the registry again with it.
 
 ### Watch the log {#log}
 
