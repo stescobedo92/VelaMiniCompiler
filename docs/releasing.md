@@ -2,7 +2,7 @@
 
 Read the current release number from the root `VERSION` file.
 
-The repository includes four GitHub Actions workflows:
+These GitHub Actions workflows take part in a release:
 
 - `Continuous Integration` builds and tests Windows, Linux, and macOS for every
   pull request and push to the primary branches (including UI/HTTP/gRPC adapter
@@ -14,13 +14,22 @@ The repository includes four GitHub Actions workflows:
   supported platform.
 - `Release compiler` produces Native AOT compiler binaries and installation
   artifacts when a version tag such as `v0.6.0` is pushed. The tag must match
-  the `VERSION` file. Manual `workflow_dispatch` can omit the version input to
-  read `VERSION`.
+  the `VERSION` file and name a commit of `master`. Manual `workflow_dispatch`
+  can omit the version input to read `VERSION`.
+- `Security gates` looks for secrets in the files and in the history, checks the
+  rules of the workflows, and fails for a deprecated or vulnerable package.
+- `CodeQL` analyzes C#, JavaScript and the workflows. `CodeQL self-test` proves
+  every week that the analysis finds a planted weakness in each one.
+- `Fuzzing` runs for 5 minutes for each target in a pull request, and for 8 hours
+  for each target when you start it by hand.
 
 ## Ship a new version
 
 1. Update `VERSION` and `CHANGELOG.md`.
-2. Land the changes on `master`/`main`.
+2. Land the changes on `master`. Check that `Security gates` is green there and
+   that **Security > Code scanning** has no open alert: the `CodeQL` workflow is
+   green also when it finds a weakness. Start `Fuzzing` by hand on `master`: it
+   takes about 2 hours and must find nothing.
 3. Create and push the annotated tag:
 
 ```powershell
@@ -34,10 +43,12 @@ pwsh -File .\eng\release\tag-version.ps1 -Push
    runs a program with every core module outside the repository. Run it on a
    local build with `-InstallDirectory` before you tag.
 5. Confirm the `Deploy docs` workflow redeployed the Pages portal.
-6. Download the assets into an empty directory. Check every file against
-   `SHA256SUMS` and verify the standalone binaries against the tagged source.
-   For example, on a host with GitHub CLI and GNU coreutils, run these commands
-   from the tagged checkout.
+6. Download the assets into an empty directory and verify them. The script checks
+   the list of files, `SHA256SUMS`, where each file was built and its component
+   list. The workflow did this before it published; this step proves that the
+   published files are the same. Run it on Linux with GitHub CLI, from the tagged
+   checkout. For a signed release write `SIGNED=true` before the command, so that
+   a missing signature is an error too.
 
 ```bash
 tag="v$(tr -d '[:space:]' < VERSION)"
@@ -45,16 +56,7 @@ sha="$(git rev-list -n 1 "$tag")"
 repo="stescobedo92/VelaMiniCompiler"
 out="$(mktemp -d)"
 gh release download "$tag" --repo "$repo" --dir "$out"
-(
-  set -e
-  cd "$out"
-  sha256sum --check SHA256SUMS
-  for platform in win-x64.exe linux-x64 macos-arm64 macos-x64; do
-    gh attestation verify "vela-${tag#v}-$platform" --repo "$repo" \
-      --source-ref "refs/tags/$tag" --source-digest "$sha" \
-      --signer-workflow "$repo/.github/workflows/release.yml"
-  done
-)
+eng/release/verify-release.sh "$out" "${tag#v}" "$sha"
 ```
 
 A tag-triggered release always publishes the generated artifacts. It signs them
@@ -101,9 +103,16 @@ repository. The bare standalone binary is supplied for inspection. It has no
 `runtime/`, so it cannot build programs, not even inside the repository. The
 portable archive is the complete relocatable distribution.
 
-Every platform job creates a GitHub provenance attestation for the standalone
-compiler. Release assets always include `SHA256SUMS`; when signing is enabled,
-Linux also publishes detached signatures and `vela-linux-signing-key.asc`.
+Every platform job creates two GitHub attestations for each of its files: where
+it was built, and its components. The components are also in
+`vela-<version>-<platform>.cdx.json`, a CycloneDX 1.6 file that
+`eng/release/sbom.mjs` writes. It lists each installed file with its SHA-256, the
+NuGet packages inside the programs, and the packages that `vela build` can
+download later. Before the release starts, the workflow compares that list with
+the content of the archive and of one installer of each platform, and verifies the
+attestations of all files. Release assets always include `SHA256SUMS`; when
+signing is enabled, Linux also publishes detached signatures and
+`vela-linux-signing-key.asc`.
 
 ## Configure signing
 
@@ -126,7 +135,7 @@ the Notary API private key too.
 The Linux private key must be ASCII-armored and `LINUX_GPG_KEY_ID` should be the
 full fingerprint. It stays only in the protected environment; the workflow
 exports its public key to the release. Signing secrets are never available to
-pull-request workflows.
+pull-request workflows, and each one is only in the step that signs with it.
 
 Before any platform publish starts, `Validate signing credentials` reports the
 exact missing secret names. A tag-triggered run continues unsigned when secrets
@@ -154,8 +163,8 @@ For a quick unsigned packaging validation, run **Package smoke tests**; it build
 the installers, runs programs from the extracted layout, then installs the MSI,
 PKG and DEB and debugs a program with `vela-dap` from the `PATH`. For a versioned dry
 run, use **Actions → Release compiler → Run workflow**, set `sign=false` and `publish=false`. For a recovery release, use
-`sign=true` and `publish=true` only when the corresponding signed Git tag already
-exists.
+`sign=true` and `publish=true`, and select the tag of the version under **Use
+workflow from**: a branch cannot publish.
 
 ## Install Vela
 
@@ -246,11 +255,20 @@ gpg --import vela-linux-signing-key.asc
 gpg --verify vela_0.2.0_amd64.deb.asc vela_0.2.0_amd64.deb
 ```
 
-Verify GitHub provenance for the standalone compiler regardless of signing
-mode:
+Verify where a file was built, regardless of signing mode. Until 0.14 only the
+standalone executables have this attestation; from the next version, every file
+except `SHA256SUMS` has it:
 
 ```bash
-gh attestation verify ./vela-0.2.0-linux-x64 --repo OWNER/REPOSITORY
+gh attestation verify ./vela_0.15.0_amd64.deb --repo stescobedo92/VelaMiniCompiler \
+  --source-ref refs/tags/v0.15.0
+```
+
+To check an installed compiler against the list of its files, run this from a
+checkout of the repository. It names each file that was added or changed:
+
+```bash
+node eng/release/sbom.mjs check vela-0.15.0-linux-x64.cdx.json /usr/local/lib/vela
 ```
 
 GitHub artifact attestations require a public repository on Free, Pro, or Team,
