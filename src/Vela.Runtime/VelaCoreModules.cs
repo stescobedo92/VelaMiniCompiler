@@ -60,7 +60,7 @@ public static partial class VelaTextOperations
     public static string ToLowerInvariant(string value) => value.ToLowerInvariant();
     public static string FromInt(int value) => value.ToString(CultureInfo.InvariantCulture);
     public static string FromLong(long value) => value.ToString(CultureInfo.InvariantCulture);
-    public static string FromDouble(double value) => value.ToString("R", CultureInfo.InvariantCulture);
+    public static string FromDouble(double value) => VelaRealText.Shortest(value);
     public static string FromBool(bool value) => value ? "true" : "false";
     public static Option<int> TryParseInt(string value) => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<int>();
     public static Option<long> TryParseLong(string value) => long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<long>();
