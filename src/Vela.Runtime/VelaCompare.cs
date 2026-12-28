@@ -21,13 +21,39 @@ public static class VelaCompare
 
     /// <summary>
     /// Returns whether a value goes before another one in the order of <see cref="Compare{T}"/>. The native compiler does not
-    /// reduce the three results of a comparison to one instruction, so <c>Int</c> and <c>Long</c> compare directly.
+    /// reduce the three results of a comparison to one instruction, so numbers compare directly. NaN goes before every number.
     /// </summary>
+    /// <typeparam name="T">The compared type.</typeparam>
+    /// <param name="left">The first value.</param>
+    /// <param name="right">The second value.</param>
+    /// <returns>The result of the comparison.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsBefore<T>(T left, T right) =>
+    public static bool Less<T>(T left, T right) =>
         typeof(T) == typeof(int) ? (int)(object)left! < (int)(object)right!
         : typeof(T) == typeof(long) ? (long)(object)left! < (long)(object)right!
+        : typeof(T) == typeof(uint) ? (uint)(object)left! < (uint)(object)right!
+        : typeof(T) == typeof(double) ? (double)(object)left! < (double)(object)right! || (double.IsNaN((double)(object)left!) && !double.IsNaN((double)(object)right!))
         : Compare(left, right) < 0;
+
+    /// <summary>Returns whether a value goes before another one or in the same place.</summary>
+    /// <inheritdoc cref="Less{T}(T, T)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool LessOrEqual<T>(T left, T right) =>
+        typeof(T) == typeof(int) ? (int)(object)left! <= (int)(object)right!
+        : typeof(T) == typeof(long) ? (long)(object)left! <= (long)(object)right!
+        : typeof(T) == typeof(uint) ? (uint)(object)left! <= (uint)(object)right!
+        : typeof(T) == typeof(double) ? (double)(object)left! <= (double)(object)right! || double.IsNaN((double)(object)left!)
+        : Compare(left, right) <= 0;
+
+    /// <summary>Returns whether a value goes after another one.</summary>
+    /// <inheritdoc cref="Less{T}(T, T)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Greater<T>(T left, T right) => Less(right, left);
+
+    /// <summary>Returns whether a value goes after another one or in the same place.</summary>
+    /// <inheritdoc cref="Less{T}(T, T)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool GreaterOrEqual<T>(T left, T right) => LessOrEqual(right, left);
 
     /// <summary>Returns whether two values are equal by value.</summary>
     /// <typeparam name="T">The compared type.</typeparam>

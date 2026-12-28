@@ -2594,6 +2594,15 @@ internal sealed partial class CSharpEmitter
     private bool IsInterfaceType(VelaType type) =>
         _objects.TryGetValue(type.Name, out var symbol) && symbol.Syntax.Kind == ObjectDeclarationKind.Interface;
 
+    /// <summary>Returns the name of a comparison in the runtime.</summary>
+    private static string ComparisonName(TokenKind operation) => operation switch
+    {
+        TokenKind.Less => "Less",
+        TokenKind.LessOrEqual => "LessOrEqual",
+        TokenKind.Greater => "Greater",
+        _ => "GreaterOrEqual"
+    };
+
     /// <summary>
     /// Operators on values of a type parameter: equality always (EqualityComparer, devirtualized for value types),
     /// ordering with Comparable or Numeric, arithmetic with Numeric (checked generic math). Numeric values of other
@@ -2626,7 +2635,7 @@ internal sealed partial class CSharpEmitter
 
                 if (constraint.Kind == ConstraintKind.Comparable)
                 {
-                    return new ExpressionResult(VelaType.Bool, $"(VelaCompare.Compare({leftCode}, {rightCode}) {text} 0)");
+                    return new ExpressionResult(VelaType.Bool, $"VelaCompare.{ComparisonName(operation)}({leftCode}, {rightCode})");
                 }
 
                 Report("VEL3002", binary.OperatorToken.Span, $"Operator '{text}' requires a Comparable or Numeric constraint on '{genericType}'.", $"Declare the parameter as '<{genericType}: Comparable>'.");

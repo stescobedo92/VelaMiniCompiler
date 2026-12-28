@@ -514,7 +514,7 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
         {
             var parent = (slot - 1) >> 2;
             var above = items[parent];
-            if (!VelaCompare.IsBefore(value, above))
+            if (!VelaCompare.Less(value, above))
             {
                 break;
             }
@@ -605,17 +605,17 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
             // Which child of a pair is smaller is close to a coin toss, so the pairs are compared without a jump.
             var first = (4 * slot) + 1;
             var children = items.Slice(first, 4);
-            int left = Unsafe.BitCast<bool, byte>(VelaCompare.IsBefore(children[1], children[0]));
-            var right = 2 + Unsafe.BitCast<bool, byte>(VelaCompare.IsBefore(children[3], children[2]));
+            int left = Unsafe.BitCast<bool, byte>(VelaCompare.Less(children[1], children[0]));
+            var right = 2 + Unsafe.BitCast<bool, byte>(VelaCompare.Less(children[3], children[2]));
             var smallest = children[left];
             var other = children[right];
-            if (VelaCompare.IsBefore(other, smallest))
+            if (VelaCompare.Less(other, smallest))
             {
                 smallest = other;
                 left = right;
             }
 
-            if (!VelaCompare.IsBefore(smallest, value))
+            if (!VelaCompare.Less(smallest, value))
             {
                 items[slot] = value;
                 return;
@@ -631,13 +631,13 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
             var smallest = (4 * slot) + 1;
             for (var next = smallest + 1; next < items.Length; next++)
             {
-                if (VelaCompare.IsBefore(items[next], items[smallest]))
+                if (VelaCompare.Less(items[next], items[smallest]))
                 {
                     smallest = next;
                 }
             }
 
-            if (VelaCompare.IsBefore(items[smallest], value))
+            if (VelaCompare.Less(items[smallest], value))
             {
                 items[slot] = items[smallest];
                 slot = smallest;

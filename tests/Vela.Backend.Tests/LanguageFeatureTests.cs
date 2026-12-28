@@ -776,7 +776,7 @@ public sealed class LanguageFeatureTests
         Assert.Contains("twice<T>(T value) where T : global::System.Numerics.INumber<T>", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("label<T>(T item) where T : Named", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("biggest<T>(T a, T b)\r\n".Replace("\r\n", Environment.NewLine, StringComparison.Ordinal), compilation.GeneratedSource, StringComparison.Ordinal);
-        Assert.Contains("VelaCompare.Compare(a, b) < 0", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("VelaCompare.Less(a, b)", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]
