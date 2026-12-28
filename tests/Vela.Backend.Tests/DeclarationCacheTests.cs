@@ -398,6 +398,21 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void ABodyWithATupleAsAKeyIsEmittedAgain()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("keys.vela", "fn keys() -> Int { return HashSet<(Int, Text)>().count; }"),
+            Unit("same.vela", "fn same<T: Equatable>(value: T) -> Bool { return value == value; }"),
+            Unit("used.vela", "fn used() -> Bool { return same((1L, 2)); }"),
+            Unit("main.vela", "fn main() -> Int { return keys(); }")
+        ];
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(program, cache, 0);
+        AssertSameAsClean(program, cache, 2);
+    }
+
+    [Fact]
     public void OnlyCompilationsWithoutReuseKeepTheIntermediateModel()
     {
         VelaSourceDocument[] program = [Unit("main.vela", "fn main() -> Int { return 0; }")];

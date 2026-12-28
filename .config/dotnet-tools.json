@@ -7,6 +7,13 @@
       "commands": [
         "docfx"
       ]
+    },
+    "sharpfuzz.commandline": {
+      "version": "2.3.0",
+      "commands": [
+        "sharpfuzz"
+      ],
+      "rollForward": true
     }
   }
 }

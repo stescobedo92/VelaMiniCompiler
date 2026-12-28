@@ -20,6 +20,10 @@ internal sealed class GraphqlResponse(string document) : IDisposable
     private sealed record Error(string Message, GraphqlLocation? Location, Segment[] Path);
 
     private byte[] _buffer = ArrayPool<byte>.Shared.Rent(4096);
+
+    // Where the next check is: the end of the buffer or the limit, whichever comes first.
+    private int _end = 4096;
+    private int _limit = int.MaxValue;
     private Segment[] _path = new Segment[8];
     private int _depth;
     private List<Error>? _errors;
@@ -40,6 +44,16 @@ internal sealed class GraphqlResponse(string document) : IDisposable
     }
 
     public void Truncate(int length) => Length = length;
+
+    /// <summary>
+    /// Sets the size in bytes that makes the next write fail. The client chooses the names of the fields and how many times each
+    /// one is in the response, so its size can be much more than what the handlers return.
+    /// </summary>
+    public void Limit(int length)
+    {
+        _limit = length;
+        _end = Math.Min(_buffer.Length, length);
+    }
 
     /// <summary>Starts an object or a list and returns its level for <see cref="SetPath(int, int)"/>.</summary>
     public int Enter()
@@ -216,14 +230,28 @@ internal sealed class GraphqlResponse(string document) : IDisposable
 
     private byte[] Reserve(int count)
     {
+        if (_end - Length < count)
+        {
+            Grow(count);
+        }
+
+        return _buffer;
+    }
+
+    private void Grow(int count)
+    {
+        if (Length >= _limit)
+        {
+            throw new GraphqlLimitException($"The response has more than {_limit} bytes. Request fewer fields or items.");
+        }
+
         if (_buffer.Length - Length < count)
         {
             var larger = ArrayPool<byte>.Shared.Rent(Math.Max(checked(Length + count), (int)Math.Min(_buffer.Length * 2L, Array.MaxLength)));
             _buffer.AsSpan(0, Length).CopyTo(larger);
             ArrayPool<byte>.Shared.Return(_buffer);
             _buffer = larger;
+            _end = Math.Min(larger.Length, _limit);
         }
-
-        return _buffer;
     }
 }
