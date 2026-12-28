@@ -211,7 +211,7 @@ public sealed class QueueDifferentialTests
         [MethodImpl(MethodImplOptions.NoInlining)]
         static WeakReference[] AddAndRemove(VelaPriorityQueue<string> queue, VelaPriorityQueue<string> cleared, VelaDeque<string> deque, RingBuffer<string> ring)
         {
-            var values = Enumerable.Range(0, 6).Select(static index => new string((char)('a' + index), 3)).ToArray();
+            var values = Enumerable.Range(0, 7).Select(static index => new string((char)('a' + index), 3)).ToArray();
             queue.Push(values[0]);
             queue.Push(values[1]);
             _ = queue.Pop();
@@ -222,6 +222,8 @@ public sealed class QueueDifferentialTests
             deque.PushFront(values[4]);
             _ = deque.PopBack();
             _ = deque.PopFront();
+            deque.PushBack(values[6]);
+            deque.Clear();
             _ = ring.TryEnqueue(values[5]);
             _ = ring.Dequeue();
             return Array.ConvertAll(values, static value => new WeakReference(value));
