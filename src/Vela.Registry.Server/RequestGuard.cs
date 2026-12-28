@@ -28,6 +28,9 @@ internal sealed record Caller(long UserId, string Handle, bool IsAdmin, ApiKeyGr
     /// <summary>Gets the stored hash of the API key used.</summary>
     public byte[]? KeyHash { get; init; }
 
+    /// <summary>Gets the public identifier of the API key used.</summary>
+    public string? KeyId { get; init; }
+
     /// <summary>Gets when the current session last proved that it knows the password.</summary>
     public DateTimeOffset ConfirmedAt { get; init; }
 
@@ -111,7 +114,7 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
             WriteCookie(context, token);
         }
 
-        return new Caller(found.Id, found.Handle, found.Admin, null) { Session = hash, ConfirmedAt = found.Confirmed };
+        return Identify(context, new Caller(found.Id, found.Handle, found.Admin, null) { Session = hash, ConfirmedAt = found.Confirmed });
     }
 
     public async Task<Caller> RequireAdminAsync(HttpContext context)
@@ -142,10 +145,10 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         var hash = Secrets.Hash(key);
         var found = database.Read(session => session.First(
             """
-            SELECT u.id, u.handle, u.is_admin, k.scopes, k.pattern, k.last_used_at FROM api_keys k JOIN users u ON u.id = k.user_id
+            SELECT u.id, u.handle, u.is_admin, k.scopes, k.pattern, k.last_used_at, k.id FROM api_keys k JOIN users u ON u.id = k.user_id
             WHERE k.hash = $hash AND k.expires_at > $now AND u.disabled_at IS NULL
             """,
-            static row => (Caller: new Caller(row.GetInt64(0), row.GetString(1), row.GetBoolean(2), new ApiKeyGrant(row.Items(3), row.GetString(4))),
+            static row => (Caller: new Caller(row.GetInt64(0), row.GetString(1), row.GetBoolean(2), new ApiKeyGrant(row.Items(3), row.GetString(4))) { KeyId = row.GetString(6) },
                 LastUsed: row.OptionalTime(5)),
             ("$hash", hash), ("$now", now)));
         if (found.Caller is null)
@@ -160,7 +163,7 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
                 context.RequestAborted).ConfigureAwait(false);
         }
 
-        return found.Caller with { KeyHash = hash };
+        return Identify(context, found.Caller with { KeyHash = hash });
     }
 
     /// <summary>Requires the site's own origin and the header that only its code sends (sign-in has no session to check yet).</summary>
@@ -194,23 +197,36 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
                 ("$hash", Secrets.Hash(token)), ("$user", account.Id), ("$version", account.CredentialsVersion), ("$now", now),
                 ("$expires", now + SessionLifetime)) == 0)
             {
-                throw RegistryProblem.WrongSignIn();
+                var problem = RegistryProblem.WrongSignIn();
+                problem.Account = account.Handle;
+                throw problem;
             }
         }, context.RequestAborted).ConfigureAwait(false);
         WriteCookie(context, token);
     }
 
-    public async Task SignOutAsync(HttpContext context)
+    /// <summary>Ends the session of the request, if it has one.</summary>
+    /// <returns>The account that signed out, or <see langword="null"/>.</returns>
+    public async Task<string?> SignOutAsync(HttpContext context)
     {
         EnsureBrowserWrite(context);
+        string? account = null;
         if (context.Request.Cookies.TryGetValue(CookieName, out var token) && Secrets.IsToken(token))
         {
-            await database.WriteAsync(
-                session => session.Execute("DELETE FROM sessions WHERE hash = $hash", ("$hash", Secrets.Hash(token))),
+            var hash = Secrets.Hash(token);
+            account = await database.WriteAsync(
+                session =>
+                {
+                    var handle = session.First(
+                        "SELECT u.handle FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = $hash", static row => row.GetString(0), ("$hash", hash));
+                    session.Execute("DELETE FROM sessions WHERE hash = $hash", ("$hash", hash));
+                    return handle;
+                },
                 context.RequestAborted).ConfigureAwait(false);
         }
 
         context.Response.Cookies.Delete(CookieName, CookieOptions());
+        return account;
     }
 
     /// <summary>Sends the token of a session that was just created or got a new one.</summary>
@@ -219,6 +235,13 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         var options = CookieOptions();
         options.MaxAge = SessionLifetime;
         context.Response.Cookies.Append(CookieName, token, options);
+    }
+
+    /// <summary>Lets the security log name the caller of the request.</summary>
+    private static Caller Identify(HttpContext context, Caller caller)
+    {
+        context.Features.Set(caller);
+        return caller;
     }
 
     private void EnsureSecure(HttpContext context)

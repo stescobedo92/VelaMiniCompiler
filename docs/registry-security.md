@@ -195,6 +195,39 @@ must report the protocol in `X-Forwarded-Proto`, as [the guide](/guides/run-regi
 says. The pages of the gallery web site are not part of this server and need their own
 headers.
 
+## Security log {#security-log}
+
+The server writes one line to its log, with the category
+`Vela.Registry.Server.SecurityLog`, for each of these events:
+
+```text
+signed-in account=ana key=- client=203.0.113.7 subject=-
+version-published account=ana key=4f1c09d2a7b35e68 client=203.0.113.7 subject=acme.http 1.2.0
+refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=POST /api/v1/auth/login detail=The account or the password is not correct.
+```
+
+| Event | Recorded when |
+| --- | --- |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends |
+| `password-changed`, `two-factor-enabled`, `two-factor-disabled` | The credentials change |
+| `api-key-created`, `api-key-deleted` | An API key changes. The `subject` is its `id`, the one that the account sees |
+| `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | A version changes |
+| `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | The owners of a package change. Withdrawing an invitation is also `owner-removed` |
+| `prefix-reserved`, `prefix-released` | An administrator changes a reserved prefix |
+| `refused` | A wrong password or code, an API key that is not valid, an action without permission, or a limit of attempts or of publication. `code` is the one of the answer |
+
+`key` is the `id` of the API key that made the request, and `client` is the address
+that the server sees, so set `TrustedProxies` if you have a proxy. Passwords, codes,
+tokens, keys and email addresses are never in the log. A refused sign-in of an account
+that does not exist has `account=-`, because some people type their password in the
+field of the name.
+
+Requests above the general limits per minute are not recorded, so that nobody can fill
+the disk with them: look for the status 429 in the log of your proxy.
+
+`reset-password`, `create-admin` and the commands that remove packages or change limits
+run outside the server. They are in the history that `audit` shows.
+
 ## Remove a malicious package {#removal}
 
 Unlisting hides a version from new projects, but projects that locked it can still

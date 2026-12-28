@@ -139,6 +139,32 @@ Todas las respuestas llevan estas cabeceras, para que un navegador que abra una 
 
 La última indica a los navegadores que usen solo HTTPS con esta dirección durante un año. El proxy debe indicar el protocolo en `X-Forwarded-Proto`, como explica [la guía](/es/guides/run-registry#server). Las páginas del sitio web de la galería no forman parte de este servidor y necesitan sus propias cabeceras.
 
+## Registro de seguridad {#security-log}
+
+El servidor escribe una línea en su registro de eventos, con la categoría `Vela.Registry.Server.SecurityLog`, por cada uno de estos sucesos.
+
+```text
+signed-in account=ana key=- client=203.0.113.7 subject=-
+version-published account=ana key=4f1c09d2a7b35e68 client=203.0.113.7 subject=acme.http 1.2.0
+refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=POST /api/v1/auth/login detail=The account or the password is not correct.
+```
+
+| Suceso | Cuándo se anota |
+| --- | --- |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | Se crea una cuenta, o se abre o se cierra una sesión |
+| `password-changed`, `two-factor-enabled`, `two-factor-disabled` | Cambian las credenciales |
+| `api-key-created`, `api-key-deleted` | Cambia una clave de API. El `subject` es su `id`, el que ve la cuenta |
+| `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | Cambia una versión |
+| `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | Cambian los propietarios de un paquete. Retirar una invitación también es `owner-removed` |
+| `prefix-reserved`, `prefix-released` | Quien administra cambia un prefijo reservado |
+| `refused` | Una contraseña o un código incorrectos, una clave de API que no es válida, una acción sin permiso, o un límite de intentos o de publicación. `code` es el de la respuesta |
+
+`key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
+
+Las solicitudes que superan los límites generales por minuto no se anotan, para que nadie pueda llenar el disco con ellas. Busca el estado 429 en el registro de tu proxy.
+
+`reset-password`, `create-admin` y los comandos que quitan paquetes o cambian límites se ejecutan fuera del servidor. Están en el historial que muestra `audit`.
+
 ## Quitar un paquete malicioso {#removal}
 
 Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la tienen bloqueada aún pueden descargarla. Quien administra el servidor la quita con estos comandos, también mientras está en marcha.

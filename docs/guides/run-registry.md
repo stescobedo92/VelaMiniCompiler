@@ -183,6 +183,19 @@ the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
 replaces the targets key: use it when the server may have been compromised.
 
+### Watch the log {#log}
+
+`docker logs registry` shows the [security log](/registry-security#security-log): who
+signed in, published or changed an account, from which address, and what was refused.
+Many `refused` lines for one account mean that somebody is guessing its password.
+`Logging__Console__FormatterName=json` writes each event as one line of JSON for the
+program that collects your logs. The lines contain names and addresses of people, so
+decide who can read them and for how long you keep them.
+
+If somebody has entered an account, `reset-password` ends their sessions, API keys and
+requests in progress. `disable-account` closes the account and also removes what it
+published.
+
 ### Other commands {#commands}
 
 | Command | Use |
@@ -193,7 +206,7 @@ replaces the targets key: use it when the server may have been compromised.
 | `remove-version NAME VERSION [--reason TEXT] [--yes]` | [Removes](/registry-security#removal) one version. Without `--yes` it only says what it would do |
 | `remove-package NAME [--reason TEXT] [--yes]` | Removes a package and blocks its name |
 | `disable-account HANDLE [--reason TEXT] [--yes]` | Closes an account and removes what it published |
-| `audit` | Lists the removals and the changes of limits, with their reasons |
+| `audit` | Lists what these commands and `create-admin` changed, with their reasons. `import` is not in it |
 | `healthcheck` | Exits with 0 when the server answers. The image uses it |
 
 ### Size and speed {#capacity}

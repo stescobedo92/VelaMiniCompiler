@@ -99,6 +99,7 @@ public static class RegistryApplication
         services.AddSingleton<FailureThrottle>();
         services.AddSingleton<AccountService>();
         services.AddSingleton<RequestGuard>();
+        services.AddSingleton<SecurityLog>();
         services.AddSingleton<DownloadCounter>();
     }
 
@@ -165,6 +166,7 @@ public static class RegistryApplication
         }
         catch (RegistryProblem problem) when (!context.Response.HasStarted)
         {
+            context.RequestServices.GetRequiredService<SecurityLog>().Refused(context, problem);
             context.Response.Headers.CacheControl = "no-store";
             if (problem.RetryAfter is { } wait)
             {

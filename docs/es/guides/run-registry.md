@@ -143,6 +143,12 @@ vela-registry renew-trust --dir trust
 
 Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido.
 
+### Vigilar el registro de eventos {#log}
+
+`docker logs registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, quién inició sesión, publicó o cambió una cuenta, desde qué dirección, y qué se rechazó. Muchas líneas `refused` de una misma cuenta indican que alguien intenta adivinar su contraseña. `Logging__Console__FormatterName=json` escribe cada suceso en una línea JSON para el programa que recoge tus registros. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.
+
+Si alguien ha entrado en una cuenta, `reset-password` cierra sus sesiones, borra sus claves de API y rechaza sus solicitudes en curso. `disable-account` cierra la cuenta y además quita lo que publicó.
+
 ### Otros comandos {#commands}
 
 | Comando | Uso |
@@ -153,7 +159,7 @@ Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes
 | `remove-version NAME VERSION [--reason TEXT] [--yes]` | [Quita](/es/registry-security#removal) una versión. Sin `--yes` solo dice lo que haría |
 | `remove-package NAME [--reason TEXT] [--yes]` | Quita un paquete y bloquea su nombre |
 | `disable-account HANDLE [--reason TEXT] [--yes]` | Cierra una cuenta y quita lo que publicó |
-| `audit` | Muestra lo que se quitó y los cambios de límites, con sus motivos |
+| `audit` | Muestra lo que cambiaron estos comandos y `create-admin`, con sus motivos. No incluye `import` |
 | `healthcheck` | Termina con 0 cuando el servidor responde. La imagen lo utiliza |
 
 ### Tamaño y velocidad {#capacity}

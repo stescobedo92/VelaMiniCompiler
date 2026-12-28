@@ -8,8 +8,9 @@ namespace Vela.Registry.Server;
 
 /// <summary>An account that proved its password and, if it has one, its second factor.</summary>
 /// <param name="Id">The account.</param>
+/// <param name="Handle">The account's handle.</param>
 /// <param name="CredentialsVersion">The version of what it proved. Once it changes, the proof is worth nothing.</param>
-internal readonly record struct ProvenAccount(long Id, long CredentialsVersion);
+internal readonly record struct ProvenAccount(long Id, string Handle, long CredentialsVersion);
 
 /// <summary>Accounts, passwords, two-factor authentication and API keys.</summary>
 internal sealed class AccountService(
@@ -52,13 +53,13 @@ internal sealed class AccountService(
             throw RegistryProblem.Forbidden("registration_closed", "This registry does not accept new accounts.");
         }
 
-        return new ProvenAccount(
-            await CreateAsync(request.Handle, request.Email, request.Password, isAdmin: false, cancellationToken).ConfigureAwait(false), CredentialsVersion: 0);
+        var id = await CreateAsync(request.Handle, request.Email, request.Password, isAdmin: false, cancellationToken).ConfigureAwait(false);
+        return new ProvenAccount(id, NormalizeHandle(request.Handle), CredentialsVersion: 0);
     }
 
     public async Task<long> CreateAsync(string? handleText, string? emailText, string? password, bool isAdmin, CancellationToken cancellationToken)
     {
-        var handle = (handleText ?? string.Empty).Trim().ToLowerInvariant();
+        var handle = NormalizeHandle(handleText);
         if (!IsHandle(handle) || (!isAdmin && ReservedHandles.Contains(handle, StringComparer.Ordinal)))
         {
             throw RegistryProblem.Invalid(
@@ -85,9 +86,15 @@ internal sealed class AccountService(
                 throw RegistryProblem.Conflict("account_unavailable", "The account could not be created with these details.");
             }
 
+            var now = clock.GetUtcNow();
+            if (isAdmin)
+            {
+                PackageRemover.Record(session, now, "create-admin", handle, string.Empty);
+            }
+
             return session.Insert(
                 "INSERT INTO users(handle, email, password_hash, is_admin, created_at) VALUES($handle, $email, $hash, $admin, $now)",
-                ("$handle", handle), ("$email", email), ("$hash", hash), ("$admin", isAdmin), ("$now", clock.GetUtcNow()));
+                ("$handle", handle), ("$email", email), ("$hash", hash), ("$admin", isAdmin), ("$now", now));
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -98,21 +105,29 @@ internal sealed class AccountService(
         login = login.Length > MaxEmailLength ? login[..MaxEmailLength] : login;
         var account = login.Length == 0 ? null : Find("handle = $value OR email = $value", login);
         var counter = FailureCounter.SignIn(login, network);
-        await VerifyPasswordAsync(account, request.Password, null, counter, FailureCounter.SignInAnywhere(login), cancellationToken).ConfigureAwait(false);
-        if (account!.TotpEnabled)
+        try
         {
-            if (string.IsNullOrWhiteSpace(request.Code))
+            await VerifyPasswordAsync(account, request.Password, null, counter, FailureCounter.SignInAnywhere(login), cancellationToken).ConfigureAwait(false);
+            if (account!.TotpEnabled)
             {
-                throw new RegistryProblem(StatusCodes.Status401Unauthorized, "two_factor_required", "Enter the code of your authenticator app.", "code");
+                if (string.IsNullOrWhiteSpace(request.Code))
+                {
+                    throw new RegistryProblem(StatusCodes.Status401Unauthorized, "two_factor_required", "Enter the code of your authenticator app.", "code");
+                }
+
+                await VerifyCodeAsync(account, request.Code, StatusCodes.Status401Unauthorized, cancellationToken).ConfigureAwait(false);
             }
 
-            await VerifyCodeAsync(account, request.Code, StatusCodes.Status401Unauthorized, cancellationToken).ConfigureAwait(false);
+            throttle.Succeed(counter);
+            return account.Disabled
+                ? throw RegistryProblem.Forbidden("account_disabled", "The operator of this registry disabled this account.")
+                : new ProvenAccount(account.Id, account.Handle, account.CredentialsVersion);
         }
-
-        throttle.Succeed(counter);
-        return account.Disabled
-            ? throw RegistryProblem.Forbidden("account_disabled", "The operator of this registry disabled this account.")
-            : new ProvenAccount(account.Id, account.CredentialsVersion);
+        catch (RegistryProblem problem) when (account is not null)
+        {
+            problem.Account = account.Handle;
+            throw;
+        }
     }
 
     public MeResponse Me(long userId) => database.Read(session => session.First(
@@ -165,7 +180,7 @@ internal sealed class AccountService(
     /// </summary>
     public async Task ResetPasswordAsync(string handle, string? password, bool disableTwoFactor, CancellationToken cancellationToken)
     {
-        var account = Find("handle = $value", handle.Trim().ToLowerInvariant())
+        var account = Find("handle = $value", NormalizeHandle(handle))
             ?? throw RegistryProblem.NotFound($"There is no account '{handle}'.");
         EnsurePassword(password, "password", account.Handle, Me(account.Id).Email);
         var hash = Hasher.HashPassword(HasherUser, password!);
@@ -179,6 +194,9 @@ internal sealed class AccountService(
             {
                 RemoveTwoFactor(session, account.Id);
             }
+
+            PackageRemover.Record(
+                session, clock.GetUtcNow(), "reset-password", account.Handle, disableTwoFactor ? "two-factor authentication was removed" : string.Empty);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -439,6 +457,8 @@ internal sealed class AccountService(
         session.Execute("UPDATE users SET credentials_version = credentials_version + 1 WHERE id = $id", ("$id", caller.UserId));
         return token;
     }
+
+    private static string NormalizeHandle(string? handle) => (handle ?? string.Empty).Trim().ToLowerInvariant();
 
     private static void RemoveTwoFactor(RegistrySession session, long userId)
     {
