@@ -1,4 +1,4 @@
-using System.Numerics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
@@ -9,24 +9,22 @@ namespace Vela.Runtime;
 /// ones. This hash depends on a secret of the process: for any two keys, the probability of a collision is about the same
 /// as with random ones (multiply-shift hashing). .NET already protects text.
 /// </summary>
-internal sealed class VelaKeyComparer<TKey> : IEqualityComparer<TKey> where TKey : notnull
+internal sealed class VelaKeyComparer<TKey> : IEqualityComparer<TKey>
 {
-    // Numbers that only differ in these bits have consecutive hashes, so a program that visits them in order stays in the
-    // memory cache. The secret places each group.
-    private const int GroupBits = 6;
-    private const uint GroupMask = (1u << GroupBits) - 1;
-
-    /// <summary>Gets the comparer, or nothing for the types that keep the one of .NET.</summary>
-    public static readonly VelaKeyComparer<TKey>? Instance =
+    /// <summary>Gets this comparer, or nothing when the key is of another type.</summary>
+    public static readonly VelaKeyComparer<TKey>? Number =
         typeof(TKey) == typeof(int) || typeof(TKey) == typeof(uint) || typeof(TKey) == typeof(long)
         || typeof(TKey) == typeof(float) || typeof(TKey) == typeof(double) || typeof(TKey) == typeof(decimal)
         || typeof(TKey) == typeof(DateOnly) || typeof(TKey) == typeof(VelaInstant) || typeof(TKey) == typeof(Guid) ? new() : null;
 
+    /// <summary>Gets the comparer for the keys of a collection, or nothing for the types that keep the one of .NET.</summary>
+    public static readonly IEqualityComparer<TKey>? Instance = Number ?? VelaHash.Find<TKey>();
+
     // An odd multiplier keeps every bit of a key of one word.
-    private readonly ulong _first = Secret() | 1;
-    private readonly ulong _second = Secret();
-    private readonly ulong _third = Secret();
-    private readonly ulong _fourth = Secret();
+    private readonly ulong _first = VelaHash.Secret() | 1;
+    private readonly ulong _second = VelaHash.Secret();
+    private readonly ulong _third = VelaHash.Secret();
+    private readonly ulong _fourth = VelaHash.Secret();
 
     private VelaKeyComparer()
     {
@@ -34,7 +32,7 @@ internal sealed class VelaKeyComparer<TKey> : IEqualityComparer<TKey> where TKey
 
     public bool Equals(TKey? x, TKey? y) => EqualityComparer<TKey>.Default.Equals(x, y);
 
-    public int GetHashCode(TKey key)
+    public int GetHashCode([DisallowNull] TKey key)
     {
         if (typeof(TKey) == typeof(Guid))
         {
@@ -48,16 +46,13 @@ internal sealed class VelaKeyComparer<TKey> : IEqualityComparer<TKey> where TKey
             return Hash(Unsafe.BitCast<TKey, decimal>(key));
         }
 
-        var bits = typeof(TKey) == typeof(double) ? Bits(Unsafe.BitCast<TKey, double>(key))
-            : typeof(TKey) == typeof(float) ? Bits(Unsafe.BitCast<TKey, float>(key))
+        var bits = typeof(TKey) == typeof(double) ? VelaHash.Bits(Unsafe.BitCast<TKey, double>(key))
+            : typeof(TKey) == typeof(float) ? VelaHash.Bits(Unsafe.BitCast<TKey, float>(key))
             : typeof(TKey) == typeof(DateOnly) ? (uint)Unsafe.BitCast<TKey, DateOnly>(key).DayNumber
             : typeof(TKey) == typeof(long) || typeof(TKey) == typeof(VelaInstant) ? Unsafe.BitCast<TKey, ulong>(key)
             : Unsafe.BitCast<TKey, uint>(key);
-        return Hash(bits, 0);
+        return VelaHash.Finish(0, bits, _first);
     }
-
-    // Both zeros are the same key, and so are all the values that are not a number.
-    private static ulong Bits(double value) => value == 0 ? 0 : BitConverter.DoubleToUInt64Bits(double.IsNaN(value) ? double.NaN : value);
 
     private int Hash(decimal value)
     {
@@ -86,17 +81,6 @@ internal sealed class VelaKeyComparer<TKey> : IEqualityComparer<TKey> where TKey
             }
         }
 
-        return Hash(low, (high * _second) + (((scale << 1) | (decimal.IsNegative(value) ? 1u : 0)) * _third));
-    }
-
-    private int Hash(ulong bits, ulong other) =>
-        (int)((uint)((((bits >> GroupBits) * _first) + other) >> 32) + ((uint)bits & GroupMask));
-
-    // An identifier has 122 bits of the secure generator of the system. Unlike RandomNumberGenerator, it does not load
-    // OpenSSL, which most programs do not need. The rotation puts random bits over the ones that are always the same.
-    private static ulong Secret()
-    {
-        var random = Unsafe.BitCast<Guid, UInt128>(Guid.NewGuid());
-        return (ulong)random ^ BitOperations.RotateLeft((ulong)(random >> 64), 32);
+        return VelaHash.Finish((high * _second) + (((scale << 1) | (decimal.IsNegative(value) ? 1u : 0)) * _third), low, _first);
     }
 }
