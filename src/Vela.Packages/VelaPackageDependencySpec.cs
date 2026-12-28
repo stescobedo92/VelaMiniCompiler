@@ -8,6 +8,8 @@ namespace Vela.Packages;
 /// <param name="Source">The registry the dependency names explicitly, or <see langword="null"/>.</param>
 public sealed record VelaPackageDependencySpec(string? Path, string? VersionRange, string? Source)
 {
+    private const int MaxRangeLength = 256;
+
     /// <summary>Parses the text after <c>name =</c>: <c>"1.0.0"</c>, an unquoted range or an inline table.</summary>
     public static bool TryParse(string text, [NotNullWhen(true)] out VelaPackageDependencySpec? spec)
     {
@@ -22,7 +24,7 @@ public sealed record VelaPackageDependencySpec(string? Path, string? VersionRang
         if (value[0] != '{')
         {
             var range = value[0] != '"' ? value.ToString() : VelaManifestText.TryReadString(value, out var quoted) ? quoted : null;
-            spec = string.IsNullOrWhiteSpace(range) || !IsRange(range) ? null : new VelaPackageDependencySpec(null, range, null);
+            spec = range is null || !IsRange(range) ? null : new VelaPackageDependencySpec(null, range, null);
             return spec is not null;
         }
 
@@ -90,16 +92,7 @@ public sealed record VelaPackageDependencySpec(string? Path, string? VersionRang
         return true;
     }
 
-    private static bool IsRange(string range)
-    {
-        try
-        {
-            _ = SemVer.Satisfies(new SemVer(0, 0, 0), range);
-            return true;
-        }
-        catch (Exception exception) when (exception is FormatException or ArgumentException)
-        {
-            return false;
-        }
-    }
+    // Whoever publishes a package writes its ranges: each one is compared with many versions, and the messages show it.
+    internal static bool IsRange(string range) =>
+        range.Length <= MaxRangeLength && !string.IsNullOrWhiteSpace(range) && !range.AsSpan().ContainsAnyExceptInRange(' ', '~') && SemVer.IsRange(range);
 }

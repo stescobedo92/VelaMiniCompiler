@@ -5,7 +5,8 @@ namespace Vela.Backend.Tests;
 
 /// <summary>
 /// Writes valid Vela programs that divide texts, keep the parts in variables and use them in every place that needs a
-/// text: other functions, lists, function values, <c>defer</c> and results. Many of them fail in the middle.
+/// text: other functions, lists, function values, <c>defer</c> and results. They also create texts from values. Many of them
+/// fail in the middle.
 /// </summary>
 internal sealed class RandomTexts(int seed)
 {
@@ -252,9 +253,29 @@ internal sealed class RandomTexts(int seed)
         9 => $"(if {Condition(depth - 1)} {{ {Text(depth - 1)} }} else {{ {Text(depth - 1)} }})",
         10 => $"text.{Pick(["to_upper_invariant", "same", "size"])}({Text(depth - 1)})".Replace("text.same", "same", StringComparison.Ordinal).Replace("text.size(", "same(", StringComparison.Ordinal),
         11 => Known(Kind.List) is { } list ? $"{(_random.Next(2) == 0 ? "joined(" : "text.join(")}{list}{(_text[^1] == '\0' ? "" : ")")}".Replace("text.join(" + list + ")", $"text.join({list}, \"-\")", StringComparison.Ordinal) : "q",
-        12 => $"$\"{{{Known(Kind.Text) ?? "p"}}}:{{{Number(0)}}}\"",
+        12 => Interpolated(),
         _ => $"text.replace({Text(depth - 1)}, \"a\", {Text(depth - 1)})"
     };
+
+    /// <summary>Returns a text with values, which can have nothing between them.</summary>
+    private string Interpolated()
+    {
+        var text = new StringBuilder("$\"");
+        for (var count = _random.Next(1, 5); count > 0; count--)
+        {
+            text.Append(Pick(["", "", "", ":", ", ", "<", "{{", "\\n"]));
+            text.Append('{').Append(_random.Next(8) switch
+            {
+                0 => $"{Number(0)} < {Number(0)}",
+                1 => $"{(_random.Next(2) == 0 ? "Long" : "Double")}({Number(0)})",
+                2 => $"text.try_parse_int({Text(0)})",
+                3 or 4 or 5 => Number(0),
+                _ => Known(Kind.Text) ?? "p"
+            }).Append('}');
+        }
+
+        return text.Append(Pick(["", "", ".", "}}"])).Append('"').ToString();
+    }
 
     /// <summary>Returns an expression that gives a part of a text.</summary>
     private string Part(int depth)

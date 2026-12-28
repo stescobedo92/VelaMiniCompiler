@@ -78,10 +78,15 @@ vela package remove acme.math
 `add` and `restore` download packages with their dependencies into the local
 cache (`~/.vela/cache`, or `VELA_CACHE_DIR`) and write `vela.lock`. Builds only
 read that cache. They use the locked versions and refuse copies that were not
-verified against the declared registry, or whose archive is not the one that
-`vela.lock` records. `vela check` and `vela vet` never write the lock, and no
-command writes it through a link. The results of `search` never decide what is trusted: the
-signed list does.
+verified against the declared registry, whose archive is not the one that
+`vela.lock` records, or whose files are not the ones of that archive. `restore`
+repairs those copies. When the cache has everything in `vela.lock`, it needs no
+network, as long as you trust the same root of the registry as when they were
+verified. Otherwise it downloads up to eight packages at the same time. It sends
+a request again up to two times after a connection that fails or ends in the
+middle of the answer, HTTP 429 or HTTP 5xx. `vela check` and `vela vet` never
+write the lock, and no command writes it through a link. The results of `search`
+never decide what is trusted: the signed list does.
 
 Functions exported by a source package are prefixed with the package's last
 name segment: package `acme.math` declares `fn math_answer(...)` and consumers

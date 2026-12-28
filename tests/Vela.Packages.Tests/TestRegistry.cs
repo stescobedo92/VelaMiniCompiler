@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using Vela.Packages.Tuf;
@@ -84,9 +85,13 @@ internal static class TestRegistry
 /// <summary>Serves fixed responses by absolute URI and records every request.</summary>
 internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> responses, Func<byte[], HttpContent>? toContent = null) : HttpMessageHandler
 {
-    private readonly List<string> _requestedUris = [];
+    private readonly ConcurrentQueue<string> _requestedUris = [];
+    private readonly ConcurrentQueue<Version> _requestedVersions = [];
 
-    public IReadOnlyList<string> RequestedUris => _requestedUris;
+    public IReadOnlyCollection<string> RequestedUris => _requestedUris;
+
+    /// <summary>Gets the newest version of HTTP that each request accepts.</summary>
+    public IReadOnlyCollection<Version> RequestedVersions => _requestedVersions;
 
     /// <summary>Gets the answer for a document that the registry does not have.</summary>
     public HttpStatusCode MissingStatus { get; init; } = HttpStatusCode.NotFound;
@@ -94,9 +99,26 @@ internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> re
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var uri = request.RequestUri!.AbsoluteUri;
-        _requestedUris.Add(uri);
+        _requestedUris.Enqueue(uri);
+        _requestedVersions.Enqueue(request.Version);
         return Task.FromResult(responses.TryGetValue(uri, out var body)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = toContent?.Invoke(body) ?? new ByteArrayContent(body) }
             : new HttpResponseMessage(MissingStatus));
+    }
+}
+
+/// <summary>Lets a test hold or replace the answers of a registry; <see langword="null"/> means its own answer.</summary>
+/// <param name="registry">The registry.</param>
+/// <param name="intercept">Gets the address and how many times it was asked for, starting with 1.</param>
+internal sealed class InterceptingHandler(FakeRegistryHandler registry, Func<string, int, CancellationToken, Task<HttpResponseMessage?>> intercept) : DelegatingHandler(registry)
+{
+    private readonly ConcurrentDictionary<string, int> _requests = new(StringComparer.Ordinal);
+
+    public int RequestsOf(string uri) => _requests.GetValueOrDefault(uri);
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var uri = request.RequestUri!.AbsoluteUri;
+        return await intercept(uri, _requests.AddOrUpdate(uri, 1, static (_, count) => count + 1), cancellationToken) ?? await base.SendAsync(request, cancellationToken);
     }
 }
