@@ -7,6 +7,7 @@ namespace Vela.Backend.Tests;
 public sealed class PackageGraphTests : IDisposable
 {
     private const string Source = "https://registry.example/v3/index.json";
+    private const string Other = "https://other.example/v3/index.json";
     private readonly string _root = Directory.CreateTempSubdirectory("vela-graph-").FullName;
     private readonly Dictionary<string, string> _available = [];
     private readonly List<VelaPackageRequest> _requests = [];
@@ -60,10 +61,77 @@ public sealed class PackageGraphTests : IDisposable
         Assert.Equal(Path.Combine(_root, "core"), graph.Packages.Single(static package => package.Name == "acme.core").RootDirectory);
     }
 
+    [Fact]
+    public async Task TheSameNameFromTwoRegistriesIsAnError()
+    {
+        Publish("corp.crypto", "1.0.0");
+        Publish("corp.app", "1.0.0", "corp.crypto = \"^1.0.0\"");
+        Publish("acme.tools", "1.0.0", "corp.crypto = \"^1.0.0\"");
+
+        var failure = await Assert.ThrowsAsync<VelaPackageException>(() => BuildAsync(
+            $"acme.tools = {{ version = \"^1.0.0\", source = \"{Source}\" }}\ncorp.app = {{ version = \"^1.0.0\", source = \"{Other}\" }}"));
+
+        Assert.Contains($"'corp.app' needs 'corp.crypto' from {Other}", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"'acme.tools' uses the one of {Source}", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("Declare 'corp.crypto' in the application", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheApplicationMayChooseTheRegistryOfAPackage()
+    {
+        Publish("corp.crypto", "1.0.0");
+        Publish("corp.app", "1.0.0", $"corp.crypto = {{ version = \"^1.0.0\", source = \"{Other}\" }}");
+        Publish("acme.tools", "1.0.0", "corp.crypto = \"^1.0.0\"");
+
+        var graph = await BuildAsync(
+            $"acme.tools = {{ version = \"^1.0.0\", source = \"{Source}\" }}\ncorp.app = {{ version = \"^1.0.0\", source = \"{Source}\" }}\n"
+            + $"corp.crypto = {{ version = \"^1.0.0\", source = \"{Other}\" }}");
+
+        Assert.Equal(Other, _requests.Single(static request => request.Name == "corp.crypto").Source);
+        Assert.Equal(4, graph.Packages.Count);
+    }
+
+    [Fact]
+    public async Task TheBaseAddressAndTheIndexOfARegistryAreTheSame()
+    {
+        Publish("acme.core", "1.0.0");
+        Publish("acme.alpha", "1.0.0", "acme.core = \"^1.0.0\"");
+        Publish("acme.beta", "1.0.0", $"acme.core = {{ version = \"^1.0.0\", source = \"{Source}\" }}");
+
+        var graph = await BuildAsync(
+            "acme.alpha = { version = \"^1.0.0\", source = \"https://registry.example/v3\" }\nacme.beta = { version = \"^1.0.0\", source = \"https://registry.example/v3/\" }");
+
+        Assert.Equal(4, graph.Packages.Count);
+    }
+
+    [Fact]
+    public async Task ARegistryPackageCannotUseAPath()
+    {
+        Publish("acme.math", "1.0.0", "acme.crypto = { path = \"vendor/crypto\" }");
+        WritePackage(Path.Combine(_available["acme.math"], "vendor", "crypto"), "acme.crypto", "1.0.0", "source-library");
+
+        var failure = await Assert.ThrowsAsync<VelaPackageException>(() => BuildAsync("acme.math = { version = \"^1.0.0\", source = \"S\" }"));
+
+        Assert.Contains("'acme.math' comes from a registry and uses 'acme.crypto' from the local path", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARegistryPackageCannotNameAnotherRegistry()
+    {
+        Publish("acme.core", "1.0.0");
+        Publish("acme.math", "1.0.0", $"acme.core = {{ version = \"^1.0.0\", source = \"{Other}\" }}");
+
+        var failure = await Assert.ThrowsAsync<VelaPackageException>(
+            () => BuildAsync($"acme.math = {{ version = \"^1.0.0\", source = \"{Source}\" }}"));
+
+        Assert.Contains($"'acme.math' comes from {Source} and asks another registry, {Other}, for 'acme.core'", failure.Message, StringComparison.Ordinal);
+        Assert.Equal("acme.math", Assert.Single(_requests).Name);
+    }
+
     [Theory]
     [InlineData("^1.0.0", Source, "1.0.0")]
     [InlineData("^1.1.0", Source, null)]
-    [InlineData("^1.0.0", "https://other.example/v3/index.json", null)]
+    [InlineData("^1.0.0", Other, null)]
     public async Task TheLockCountsOnlyForTheSameRangeAndRegistry(string lockedRange, string lockedSource, string? expected)
     {
         Publish("acme.math", "1.0.0");
@@ -71,6 +139,23 @@ public sealed class PackageGraphTests : IDisposable
         await BuildAsync(
             $"acme.math = {{ version = \"^1.0.0\", source = \"{Source}\" }}",
             new VelaPackageLockPackage("acme.math", "1.0.0", "source-library", "registry", "", lockedSource, lockedRange));
+
+        Assert.Equal(expected, Assert.Single(_requests).LockedVersion);
+    }
+
+    [Theory]
+    [InlineData("^1.2.0", "1.4.0", "1.4.0")]
+    [InlineData("^1.2.0", "1.0.0", null)]
+    [InlineData("^1.2.0", "3.0.0-evil.1", null)]
+    [InlineData("^1.2.0", "../../other", null)]
+    [InlineData("1.4.0", "1.4.0", "1.4.0")]
+    public async Task TheLockCannotNameAVersionOutsideTheRange(string range, string lockedVersion, string? expected)
+    {
+        Publish("acme.math", "1.4.0");
+
+        await BuildAsync(
+            $"acme.math = {{ version = \"{range}\", source = \"{Source}\" }}",
+            new VelaPackageLockPackage("acme.math", lockedVersion, "source-library", "registry", "", Source, range));
 
         Assert.Equal(expected, Assert.Single(_requests).LockedVersion);
     }

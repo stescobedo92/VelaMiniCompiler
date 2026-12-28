@@ -32,8 +32,13 @@ public sealed class NuGetLockTests : IDisposable
         (code, output) = await RunAsync("check", _folder);
         Assert.True(code == 0 && !File.Exists(General), output);
 
+        // A command that only looks at a project leaves its files alone.
+        var packages = Path.Combine(_folder, "vela.lock");
+        Assert.False(File.Exists(packages));
+
         // CI starts from the files of the repository.
-        Assert.True(File.Exists(Path.Combine(_folder, "vela.lock")));
+        (code, output) = await RunAsync("package", "restore", _folder);
+        Assert.True(code == 0 && File.Exists(packages), output);
         (code, output) = await RunAsync("run", _folder, "--locked");
         Assert.True(code != 0 && !File.Exists(General), output);
         Assert.Contains("vela.nuget.lock.json", output, StringComparison.Ordinal);

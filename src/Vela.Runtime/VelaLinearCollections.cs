@@ -1,8 +1,44 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
 #pragma warning disable CA1711 // Queue and Stack are intentional standard-library API names.
+
+/// <summary>Finds the positions of a circular buffer.</summary>
+internal static class VelaCircular
+{
+    /// <summary>
+    /// Returns the position of the element that is <paramref name="offset"/> places after <paramref name="head"/>. A head inside
+    /// the buffer and an offset up to its length wrap once at most, so a comparison replaces the division. Subtracting the
+    /// length first keeps every step inside the range of <see cref="int"/>, also in the largest buffer.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Slot(int head, int offset, int length)
+    {
+        var beforeWrap = length - head;
+        return offset < beforeWrap ? head + offset : offset - beforeWrap;
+    }
+
+    /// <summary>
+    /// Returns the same as <see cref="Slot"/> without a jump, for a value that goes in after <paramref name="count"/> others. The
+    /// values of a small queue go around its buffer so often that the processor would guess the jump wrong.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int FreeSlot(int head, int count, int length)
+    {
+        var fromEnd = count - (length - head);
+        return fromEnd + ((fromEnd >> 31) & length);
+    }
+
+    /// <summary>Returns the position after <paramref name="position"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Next(int position, int length)
+    {
+        var next = position + 1;
+        return next == length ? 0 : next;
+    }
+}
 
 /// <summary>Provides a first-in, first-out queue for generated Vela programs.</summary>
 /// <typeparam name="T">The element type.</typeparam>
@@ -148,14 +184,15 @@ public sealed class RingBuffer<T> : IEnumerable<T>
     /// <returns><see langword="false"/> when the buffer is full; otherwise, <see langword="true"/>.</returns>
     public bool TryEnqueue(T value)
     {
-        if (_count == _items.Length)
+        var items = _items;
+        var count = _count;
+        if (count == items.Length)
         {
             return false;
         }
 
-        var tail = (_head + _count) % _items.Length;
-        _items[tail] = value;
-        _count++;
+        items[VelaCircular.FreeSlot(_head, count, items.Length)] = value;
+        _count = count + 1;
         return true;
     }
 
@@ -163,15 +200,18 @@ public sealed class RingBuffer<T> : IEnumerable<T>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> Dequeue()
     {
-        if (_count == 0)
+        var count = _count;
+        if (count == 0)
         {
             return Option.None<T>();
         }
 
-        var value = _items[_head];
-        _items[_head] = default!;
-        _head = (_head + 1) % _items.Length;
-        _count--;
+        var items = _items;
+        var head = _head;
+        var value = items[head];
+        items[head] = default!;
+        _head = VelaCircular.Next(head, items.Length);
+        _count = count - 1;
         return Option.Some(value);
     }
 
@@ -227,13 +267,7 @@ public sealed class RingBuffer<T> : IEnumerable<T>
                 return false;
             }
 
-            var index = _head + _offset;
-            if (index >= _buffer.Length)
-            {
-                index -= _buffer.Length;
-            }
-
-            _current = _buffer[index];
+            _current = _buffer[VelaCircular.Slot(_head, _offset, _buffer.Length)];
             return true;
         }
 

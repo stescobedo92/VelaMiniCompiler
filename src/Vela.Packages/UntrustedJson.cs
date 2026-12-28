@@ -21,7 +21,8 @@ internal static class UntrustedJson
     /// that does not decompress gives the second one with gzip and deflate, and the third one with Brotli.
     /// </summary>
     internal static bool IsBadAnswer(Exception exception) =>
-        exception is HttpRequestException or InvalidDataException or InvalidOperationException;
+        exception is HttpRequestException or HttpIOException or InvalidDataException
+            or (InvalidOperationException and not ObjectDisposedException);
 
     /// <summary>
     /// Parses <paramref name="json"/> and decodes all its text. <see cref="JsonDocument"/> leaves that for later, and an escape

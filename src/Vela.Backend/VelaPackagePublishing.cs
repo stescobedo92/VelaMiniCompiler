@@ -45,7 +45,7 @@ public static class VelaPackageArchive
     /// <summary>Packs the package at <paramref name="packagePath"/> into a <c>.vpkg</c> archive.</summary>
     /// <remarks>
     /// The archive has the manifest, the sources under <c>src</c>, the license and the readme and icon that the manifest
-    /// names. Registries compare names ignoring case, so the archive carries the name in lower case. The finished archive
+    /// names. None of them can be a link. Registries compare names ignoring case, so the archive carries the name in lower case. The finished archive
     /// passes the same validation as in a registry, so a mistake is reported here and not after the upload.
     /// </remarks>
     /// <param name="packagePath">A package directory or explicit <c>vela.toml</c> path.</param>
@@ -63,6 +63,12 @@ public static class VelaPackageArchive
 
         var name = manifest.Name.ToLowerInvariant();
         var destination = Path.GetFullPath(outputDirectory ?? Path.Combine(manifest.RootDirectory, "artifacts"));
+        RequireNoLinks(manifest.RootDirectory, manifest.ManifestPath);
+        if (outputDirectory is null)
+        {
+            RequireNoLinks(manifest.RootDirectory, destination);
+        }
+
         Directory.CreateDirectory(destination);
         var archivePath = Path.Combine(destination, $"{name}.{version}{Extension}");
         var staging = $"{archivePath}.{Guid.NewGuid():N}.tmp";
@@ -124,7 +130,15 @@ public static class VelaPackageArchive
     private static List<(string FullPath, string RelativePath)> CollectFiles(VelaPackageManifest manifest)
     {
         var root = manifest.RootDirectory;
-        var files = Directory.EnumerateFiles(Path.Combine(root, "src"), "*.vela", SearchOption.AllDirectories)
+        var sources = Path.Combine(root, "src");
+
+        // A folder is returned before it is opened, so this stops before the content of a linked one.
+        foreach (var folder in Directory.EnumerateDirectories(sources, "*", SearchOption.AllDirectories).Prepend(sources))
+        {
+            RequireNoLinks(root, folder);
+        }
+
+        var files = Directory.EnumerateFiles(sources, "*.vela", SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal)
             .Select(source => (source, Path.GetRelativePath(root, source).Replace('\\', '/')))
             .ToList();
@@ -151,7 +165,28 @@ public static class VelaPackageArchive
             }
         }
 
+        foreach (var (fullPath, _) in files)
+        {
+            RequireNoLinks(root, fullPath);
+        }
+
         return files;
+    }
+
+    /// <summary>
+    /// Refuses a link between the package folder and <paramref name="path"/>. Links come with the sources of a project, and
+    /// one of them could publish a private file of this computer, or write the archive in another folder.
+    /// </summary>
+    private static void RequireNoLinks(string root, string path)
+    {
+        for (var current = Path.GetFullPath(path); current.Length > root.Length; current = Path.GetDirectoryName(current)!)
+        {
+            // Other reparse points, such as the files of OneDrive, have no target.
+            if (new FileInfo(current).LinkTarget is not null)
+            {
+                throw new VelaRegistryException($"'{current}' is a link, and 'vela package pack' only uses the files of the package. Replace it with a copy, or remove it.");
+            }
+        }
     }
 
     /// <summary>Writes one file and returns its path and hash, reading it only once.</summary>
@@ -523,7 +558,8 @@ public sealed class VelaRegistryClient : IDisposable
             {
                 401 => "The registry rejected the API key. Run 'vela package login' with a valid key from your publisher profile.",
                 403 => "The registry refused to publish this package with this API key.",
-                409 => $"{package} already exists in the registry. Bump the version and pack again.",
+                409 when detail is null => $"{package} already exists in the registry. Bump the version and pack again.",
+                409 => $"The registry cannot add {package}.",
                 413 => "The registry rejected the archive because it is too large.",
                 429 or 507 => $"The registry does not accept {package} now.",
                 >= 300 and < 400 => $"The registry answered with a redirect to '{response.Headers.Location}', and an API key does not follow redirects. Use the final address as the source.",

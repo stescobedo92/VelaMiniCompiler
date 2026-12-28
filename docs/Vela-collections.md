@@ -19,7 +19,7 @@ worst-case guarantees for hash tables.
 | `SortedMap<K, V>` | balanced search tree | `set`, `try_get`, `remove` O(log n); `first_key`/`last_key` O(log n) | keys must have a defined ordering |
 | `SortedSet<T>` | balanced search tree | `add`, `contains`, `remove` O(log n); iteration is ascending | values must have a defined ordering |
 | `Deque<T>` | growable circular array | `push_front`, `push_back`, `pop_front`, `pop_back` O(1) amortized | growth or `reserve` can copy O(n) items |
-| `PriorityQueue<T>` | binary min-heap | `push`, `pop` O(log n); `peek` O(1) | serves the smallest value first; values need a defined ordering |
+| `PriorityQueue<T>` | min-heap with four children per node | `push`, `pop` O(log n); `peek` O(1) | serves the smallest value first; values need a defined ordering |
 | `LinkedList<T>` | doubly linked list | `push_front`, `push_back`, `pop_front`, `pop_back` O(1) | `contains` and `remove` by value are O(n); nodes are not contiguous |
 | `OrderedMap<K, V>` | hash index plus insertion-ordered linked list | lookup, `set`, `remove`, first/last key O(1) expected | stores both a node index and linked entry per key |
 | `MultiMap<K, V>` | hash map to value lists plus first-seen key order | `add` O(1) expected; grouped snapshot O(values for key) | value search/removal within one key is linear |
