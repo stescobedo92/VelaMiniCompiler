@@ -60,7 +60,7 @@ vela package pack [package-directory] [--version semver] [--output dir]
 vela package login [--source url]
 vela package push <archive.vpkg> [--source url]
 vela package logout [--source url]
-vela package restore [package-directory] [--locked]
+vela package restore [package-directory] [--locked] [--offline]
 vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
@@ -77,7 +77,7 @@ Un programa que termina con un [fallo que nadie capturó](../guides/failures#unc
 
 Vela admite Native AOT para SQLite. Las aplicaciones HTTP usan el framework por defecto. Para [publicar el servidor nativo](/es/overview/development#aot) usa `--mode native-aot`. El modo AOT explícito genera código nativo o informa del error. Consulta los [adaptadores probados](/es/overview/next#adapters). `--target` acepta identificadores de .NET y los alias `windows`, `linux`, `macos`, `wasm`, `wasm32` y `wasi`. `vela targets` muestra los destinos y la disponibilidad de AOT desde el equipo actual. Usa un equipo del sistema operativo de destino para AOT o elige un modo portátil. Para archivos individuales sin modo de publicación, `--target wasm32` y `--target wasi` usan [Clang por defecto](/es/overview/release-06#wasm). Consulta las [herramientas para navegador y WASI](/es/overview/next#targets).
 
-`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto y en los comandos que compilan uno. La CLI rechaza usos incompatibles al analizar los argumentos.
+`--check` y `--write` pertenecen a `fmt`. `--filter` y `--coverage` se aplican a `test`. `--deny-warnings` se reserva para `vet`. `--trusted-root` y `--allow-unsigned` solo se admiten en `package restore` y son mutuamente excluyentes. `--locked` solo se admite en `package restore` de un proyecto y en los comandos que compilan uno, y `--offline` solo en `package restore` de un proyecto. La CLI rechaza usos incompatibles al analizar los argumentos.
 
 ## Archivos de bloqueo {#locks}
 
@@ -160,13 +160,13 @@ vela fmt src --check
 
 - **trust** fija la raíz de un registro firmado cuando coincide con `--fingerprint`. Sin una huella muestra la que sirve el registro, no fija nada y termina con el código 2.
 - **search** muestra los paquetes que coinciden con su última versión y todas las publicadas. En una fuente estática el filtro se aplica en tu equipo.
-- **add** descarga la versión más reciente del intervalo con sus dependencias, escribe `name = { version = "...", source = "..." }` en `vela.toml` y anota las versiones exactas en `vela.lock`. Si un paso falla, ambos archivos quedan igual. `VELA_CACHE_DIR` cambia el destino de caché.
-- **restore**, en un proyecto o con su directorio, descarga todo lo que indica `vela.lock`. Ejecútalo después de clonar. Rechaza un archivo cuyo SHA-256 no sea el del bloqueo. Con `--locked` falla en lugar de modificar el bloqueo, también cuando falta o no tiene el resumen de un archivo. Con el nombre de un paquete descarga solo ese y `--version` admite un intervalo.
+- **add** descarga la versión más reciente del intervalo con sus dependencias, escribe `name = { version = "...", source = "..." }` en `vela.toml` y anota las versiones exactas en `vela.lock`. Sin intervalo escribe la versión más reciente y las compatibles con ella, como `^1.2.0`. Si un paso falla, ambos archivos quedan igual. `VELA_CACHE_DIR` cambia el destino de caché.
+- **restore**, en un proyecto o con su directorio, descarga todo lo que indica `vela.lock`. Ejecútalo después de clonar. Rechaza un archivo cuyo SHA-256 no sea el del bloqueo. Lo que ya está en la caché se comprueba con el bloqueo, sin preguntar al registro. `--offline` no pregunta nunca a un registro: falla cuando la caché no tiene un paquete. Con `--locked` falla en lugar de modificar el bloqueo, también cuando falta o no tiene el resumen de un archivo. Con el nombre de un paquete descarga solo ese y `--version` admite un intervalo.
 - **remove** quita la declaración y actualiza el bloqueo, manteniendo la copia de caché para otros proyectos.
 - **update** pasa cada dependencia a la versión más reciente de su intervalo. Con un nombre y `--version` cambia una dependencia a otro intervalo. También rechaza otro archivo para la versión bloqueada.
 - **outdated** compara la versión bloqueada, la más reciente del intervalo y la última publicada.
 
-Un proyecto usa una sola versión de cada paquete. La aplicación elige primero y una petición incompatible de una dependencia es un error que nombra ambas. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
+Un proyecto usa una sola versión de cada paquete: la más reciente que aceptan la aplicación y todas sus dependencias. Cuando uno de ellos decide la versión de otro, el comando lo dice. Cuando ninguna sirve para todos, el error nombra dos paquetes que se excluyen. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
 
 ### Restauración y confianza {#restore-and-trust}
 Para confiar en un registro firmado, obtén la huella o el archivo de su raíz por un canal autenticado independiente.
