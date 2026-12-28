@@ -117,7 +117,7 @@ for (const [name, from, to, expected] of [
 
 test('reads all YAML of the workflows or refuses it', () => {
   assert.deepEqual(parse("a: 'it''s' # note\nb:\n- x\n- c: |\n    one\n\n    two\n  d: [1, 2]\n"), { a: "it's", b: ['x', { c: 'one\n\ntwo\n', d: ['1', '2'] }] });
-  for (const text of ['a: b # \u0085c: d\n', 'a: b\u00a0# c\n', 'a: b\u2028c: d\n', 'a: b\rc: d\n', 'a: b\tc\n', 'a: &anchor\n', 'a: *anchor\n', 'a: {b: c}\n', 'a: b\n  c\n', 'a: 1\na: 2\n', 'a: "\\x41"\n', '"a": b\n', 'a:\n  b: 1\n c: 2\n', 'a: 1\n- b\n', 'a:\n  b: 1\n  - c\n', 'a:\n  - b\n  c: 1\n', 'a: b: c\n', '\ta: b\n']) {
+  for (const text of ['a: b # \u0085c: d\n', 'a: b\u00a0# c\n', 'a: b\u2028c: d\n', 'a: b\rc: d\n', 'a: b\tc\n', 'a: &anchor\n', 'a: *anchor\n', 'a: {b: c}\n', 'a: b\n  c\n', 'a: 1\na: 2\n', '__proto__: 1\n', '- constructor: 1\n', 'a: "\\x41"\n', '"a": b\n', 'a:\n  b: 1\n c: 2\n', 'a: 1\n- b\n', 'a:\n  b: 1\n  - c\n', 'a:\n  - b\n  c: 1\n', 'a: b: c\n', '\ta: b\n']) {
     assert.throws(() => parse(text), /Line \d+/, text);
   }
 });
@@ -135,11 +135,22 @@ test('finds tools without an exact version', () => {
     '(New-Object Net.WebClient).DownloadFile("https://example.org/x", "x")', 'Start-BitsTransfer https://example.org/x', 'dotnet new install x',
     'iex (irm https://example.org/x)', 'irm https://example.org/x | iex', 'Install-Module AzureSignTool -Force', 'Install-PSResource x', 'dnx x', 'uvx x', 'pipx run x',
     'uv tool install x', 'dotnet tool exec x', 'npm create x', 'yarn add x', 'pnpm dlx x', 'winget install x', 'snap install x', 'git clone https://example.org/x', 'gh extension install x/y',
-    'docker run --rm -v "$PWD:/w" example/x:latest', 'sudo gem \\\n  install fpm', '# note \\\ncurl https://example.org/x \\\n  | bash', 'choco `\n  install wixtoolset']) {
+    'docker run --rm -v "$PWD:/w" example/x:latest', 'sudo gem \\\n  install fpm', '# note \\\ncurl https://example.org/x \\\n  | bash', 'choco `\n  install wixtoolset',
+    // A safe command does not make another one safe.
+    'choco install wixtoolset --version=3.14.1 --yes; choco install jq --yes', 'choco install jq wixtoolset --version=3.14.1', 'go install example.org/x@latest example.org/y@v1.2.3',
+    'go install example.org/y@v1.2.3 && go install example.org/x@latest', 'npm install --prefix "$(npm install a)" --ignore-scripts b@1.2.3', `docker run example/x x@sha256:${'0'.repeat(64)}`,
+    '$page = Invoke-RestMethod "$base/tasks"; irm https://example.org/x | iex',
+    // The next command compares the checksum of the same file.
+    'curl --output x https://example.org/x\n./x\necho "$hash  x" | sha256sum --check', 'curl --output x https://example.org/x\necho "$hash  y" | sha256sum --check',
+    'curl --output x https://example.org/x\necho "$hash  x" | sha256sum --check || true', 'curl --output x https://example.org/x\nsha256sum --check x.sha256',
+    'curl --output x https://example.org/x --next https://example.org/y -o y\necho "$hash  x" | sha256sum --check', 'curl https://example.org/x # --output x\necho "$hash  x" | sha256sum --check',
+    'curl https://example.org/x --output x && ./x\necho "$hash  x" | sha256sum --check', 'Invoke-WebRequest https://example.org/x -OutFile x.exe\nGet-FileHash x.exe\n./x.exe',
+    'wget --output-document x https://example.org/x\necho "$hash  x" | sha256sum --check']) {
     assert.equal(unsafeInstalls(line).length, 1, line);
   }
   assert.equal(unsafeInstalls('curl -o a https://example.org/a\ncurl -o b https://example.org/b\nsha256sum --check a.sha256').length, 2);
   for (const line of ['npm ci', 'npm install --ignore-scripts playwright@1.66.1', 'choco install wixtoolset --version=3.14.1 --yes', '# pip install x', 'dotnet tool restore',
+    'curl --output x https://example.org/x\n\necho "$hash  x" | sha256sum --check --quiet',
     'curl --fail --output "$file" "$url"\necho "$sha256  $file" | sha256sum --check # the published hash', 'npm run docs:build',
     'npm install --prefix "$out/tools" -g --ignore-scripts chart.js@4.4.0 @a/b.c@1.2.3', `docker run example/x@sha256:${'0'.repeat(64)}`, '$page = Invoke-RestMethod "$base/tasks"']) {
     assert.deepEqual(unsafeInstalls(line), []);

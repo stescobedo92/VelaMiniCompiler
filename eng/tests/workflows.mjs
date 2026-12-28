@@ -59,6 +59,8 @@ export function parse(text) {
         const entry = /^([\w.-]+):(?:\s+(.*))?$/.exec(line);
         if (!entry) fail('this YAML is not supported');
         if (Object.hasOwn(result, entry[1])) fail('a repeated key');
+        // Such as "__proto__", which would change the object instead of adding a job to it.
+        if (entry[1] in {}) fail('this name is not allowed');
         at++;
         result[entry[1]] = value(entry[2] ?? '', start);
       }
@@ -144,40 +146,38 @@ function expressions(value) {
 const hasSecret = value => expressions(value).some(expression => /\bsecrets\b/i.test(expression));
 
 // Tools that are downloaded at run time need an exact version, and "null" is a tool that cannot have one here. The packages of
-// Ubuntu have the signature of the distribution.
+// Ubuntu have the signature of the distribution. A safe command is the complete line, so that no other command can follow it.
 const tools = [
   [/\b(?:gem|pip3?|pipx|uv|cargo|brew|winget|snap)\s.*\binstall\b/i, null],
   [/\b(?:npx|bunx|dnx|uvx|pipx run|dotnet tool exec|dotnet new install|gh extension|gh release download|add-apt-repository)\b/i, null],
   [/\bnpm .*\b(?:exec|x|create|init)\b/i, null],
-  [/\bnpm .*\b(?:install|i|add)\b/i, /^(?=.* --ignore-scripts )[^;&|]*\bnpm install(?: --prefix "[^"]*"| -[\w-]+)*(?: (?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+)+$/],
+  [/\bnpm .*\b(?:install|i|add)\b/i, /^(?=.* --ignore-scripts )npm install(?: --prefix "[^"(`]*"| -[\w-]+)*(?: (?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+)+$/],
   [/\b(?:pnpm|yarn|bun)\s.*\b(?:install|i|add|dlx|x|create)\b/i, null],
   [/\b(?:Install|Save)-(?:Module|Script|PSResource|Package)\b/i, null],
   [/\bgit\s.*\bclone\b/i, null],
-  [/\b(?:docker|podman)\s.*\b(?:run|pull|create)\b/i, /@sha256:[0-9a-f]{64}\b/],
-  [/\bchoco .*\b(?:install|upgrade)\b/i, /--version=\d+(?:\.\d+)+(?:\s|$)/],
-  [/\bdotnet tool (?:install|update)\b/i, /--version \d+\.\d+\.\d+(?:\s|$)/],
-  [/\bgo (?:install|run) \S*[a-z]\.[a-z]+\//, /@(?:v\d+\.\d+\.\d+|\$\w*version)\b/],
+  [/\b(?:docker|podman)\s.*\b(?:run|pull|create)\b/i, /^docker run(?: --rm)? [\w./-]+@sha256:[0-9a-f]{64}$/],
+  [/\bchoco .*\b(?:install|upgrade)\b/i, /^choco install [\w.-]+ --version=\d+(?:\.\d+)+(?: --[\w-]+)*$/],
+  [/\bdotnet tool (?:install|update)\b/i, null],
+  [/\bgo (?:install|run) \S*[a-z]\.[a-z]+\//, /^(?:GOBIN="[^"(`]*" )?go install [\w./-]+@v\d+\.\d+\.\d+$/],
   // "$base" is a server that a test starts on this computer.
-  [/\b(?:irm|Invoke-RestMethod|DownloadString|DownloadFile|Start-BitsTransfer)\b/i, /^[^|(]*"\$base\//],
+  [/\b(?:irm|Invoke-RestMethod|DownloadString|DownloadFile|Start-BitsTransfer)\b/i, /^(?:\$\w+ = )?Invoke-RestMethod "\$base\/[^"(]*"(?: -\w+ (?:\w+|'[^']*'))*$/],
 ];
 
-// Any other download goes to a file, and the same script compares the checksums, with one command for each download.
+// Any other download is one file of curl, and the next command compares its checksum.
 const download = /\b(?:curl|wget|iwr|Invoke-WebRequest)\b/i;
-const toFile = /^[^|`(<;&]*\s(?:--output|-o|-OutFile)\s[^|`(<;&]*$/i;
-const checksum = /\bsha256sum --check\b(?!.*\|\|)|\bGet-FileHash\b/;
+const toFile = /^curl(?: (?!#|--(?:o|remote|next|config)|-\w*[oOJK])[^\s|`(<>;&]+)* --output ("?)([\w$./-]+)\1(?: (?!#|--(?:o|remote|next|config)|-\w*[oOJK])[^\s|`(<>;&]+)*$/;
+const checksum = /^echo "(?:\$\w+|[0-9a-f]{64}) ([\w$./-]+)" \| sha256sum --check(?: --quiet)?(?: #.*)?$/;
 
 export function unsafeInstalls(text) {
   const code = text.split(/\r?\n/).map(line => line.trim()).filter(line => !line.startsWith('#')).join('\n');
   // A command can continue on the next line, after "\" in Bash and after "`" in PowerShell.
-  const lines = code.replace(/[\\`]\n/g, ' ').split('\n').map(line => line.replace(/\s+/g, ' '));
-  // The text after "#" can be a comment. It must not make a line safe, and it can also be a part of a command.
-  const safeWith = (pattern, line) => pattern.test(line) && pattern.test(line.replace(/ #.*$/, ''));
-  const downloads = lines.filter(line => download.test(line));
-  const checked = downloads.length <= lines.filter(line => safeWith(checksum, line)).length;
-  return [
-    ...downloads.filter(line => !checked || !safeWith(toFile, line)),
-    ...lines.filter(line => tools.some(([tool, safe]) => tool.test(line) && !(safe && safeWith(safe, line)))),
-  ];
+  const lines = code.replace(/[\\`]\n/g, ' ').split('\n').map(line => line.replace(/\s+/g, ' ')).filter(line => line !== '');
+  const isChecked = (line, next = '') => {
+    const file = toFile.exec(line)?.[2];
+    return file !== undefined && file === checksum.exec(next)?.[1];
+  };
+  return lines.filter((line, index) =>
+    (download.test(line) && !isChecked(line, lines[index + 1])) || tools.some(([tool, safe]) => tool.test(line) && !safe?.test(line)));
 }
 
 // Every published file has an attestation of its origin and one of its components, a job without secrets compares it with its
