@@ -22,6 +22,7 @@ The compiler contains this module, so a program can use it **without installing 
 | --- |
 | `http.use_jwt(HttpServer, Text, Text, Text) -> Void` |
 | `http.use_jwt_keys(HttpServer, Text, Text, fn() -> Text) -> Void` |
+| `http.use_jwt_public_keys(HttpServer, Text, Text, fn() -> Text) -> Void` |
 | `http.claim(HttpRequest, Text) -> Text` |
 | `http.has_role(HttpRequest, Text) -> Bool` |
 | `http.allow_origin(HttpServer, Text) -> Void` |

@@ -101,7 +101,7 @@ Call `http.issue_token` in an `@anonymous` route after you check the password of
 - Everyone who has the token can read its claims. Do not put secrets in them.
 - A token cannot be cancelled on its own. Use a short duration, and check in a policy what can change sooner, such as a blocked account.
 
-Tokens from another program also work. They need the algorithm HS256, the same issuer and audience, an expiry date, and the roles in the claim `role`.
+Tokens from another program also work. They need the algorithm HS256, the same issuer and audience, an expiry date, and the roles in the claim `role`. When that program signs with RS256 or ES256, [use its public keys](#public-keys).
 
 ## Replace the keys {#keys}
 
@@ -125,6 +125,56 @@ If the keys cannot be read or a line is not valid, the server uses the previous 
 - Only the user of the server should be able to read the file. Do not add it to the repository.
 - Replace the file in one step, as the example does. A server that reads half of a file could take an incomplete secret.
 - The function can also read a secret manager. Requests wait for it, so it must answer quickly.
+
+## Accept tokens signed with RS256 or ES256 {#public-keys}
+
+With HS256, a server that can check a token can also create one. With RS256 or ES256, the program that signs keeps a private key and your server only has the public one. Use them when another program does the login, or when several services accept the same tokens.
+
+::: info After Vela 0.13.0
+`http.use_jwt_public_keys` needs a version later than 0.13.0.
+:::
+
+```vela
+include vela.core.http as http;
+include vela.core.io as io;
+
+fn main() -> Int {
+    let server = http.create_server("127.0.0.1", 8080);
+    http.use_jwt_public_keys(server, "https://login.example", "invoices-api", fn() -> Text {
+        return io.read_text("keys.txt");
+    });
+    http.route(server, "GET", "/me", fn(req: HttpRequest) -> HttpResponse {
+        return http.response(200, req.subject);
+    });
+    return http.run(server);
+}
+```
+
+The function returns one `id:algorithm:key` on each line. The id is the `kid` of the tokens.
+
+```text
+2027-01:ES256:<public key in Base64, on one line>
+2026-12:RS256:<the previous public key>
+```
+
+Get the third part from a private key or from a file that starts with `BEGIN PUBLIC KEY`:
+
+```sh
+openssl pkey -in private.pem -pubout -outform DER | openssl base64 -A
+openssl pkey -pubin -in public.pem -outform DER | openssl base64 -A
+```
+
+| Algorithm | Key |
+| --- | --- |
+| `RS256` | RSA of 2048 to 4096 bits |
+| `ES256` | The curve P-256 |
+
+- Each key accepts only the algorithm on its line. A token whose header says another one receives 401, also with `none` or `HS256`. So does a token with the header `crit`, because the server knows no critical header.
+- A token needs the issuer and the audience of the server, an expiry date, and the roles in the claim `role`. A token without `kid` is checked with all the keys of its algorithm, which takes longer, so prefer tokens with it.
+- Use an audience that the other program writes only in the tokens for this API. The server does not look at the header `typ`, so another kind of token with the same audience also works.
+- The server reads the keys again [as it does with secrets](#keys). To change a key, add the new one before the other program signs with it, and remove the previous one when its tokens have expired.
+- `http.issue_token` fails on this server, because it has no private key.
+- Only somebody you trust should be able to change the file. A public key is not a secret, but whoever adds one can sign tokens.
 
 ## Limit the requests of each client {#limits}
 

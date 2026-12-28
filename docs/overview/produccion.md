@@ -102,7 +102,7 @@ A review of the core library for 0.9 found 27 weaknesses, and 19 are closed. The
 | Limit | What to do |
 | --- | --- |
 | A connection to PostgreSQL uses encryption only if the server offers it, and does not check the certificate | Write [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) in the connection string. |
-| Tokens are signed with HS256 only, so whoever can check a token can also create one | Do not share the key with another service. |
+| `issue_token` signs with HS256 only, so whoever can check one of its tokens can also create one | Do not share the key with another service. To accept the tokens of another program, use [its public keys](../guides/protect-api#public-keys). |
 | `use_tls` reads the certificate once | Restart the server after you renew it, or let a proxy handle TLS. |
 | A gRPC client does not ask whether a certificate was revoked | Use certificates that last a short time. |
 | `request_get` and `client_post` return the body of an error as if it were an answer | Use the functions that return an `HttpResponse`, and check `status`. |

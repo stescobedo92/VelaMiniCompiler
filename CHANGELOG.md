@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
+
+### Changed
+
+- **HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key in PEM or Base64 as a secret, because anybody could sign tokens with it.
+
 ## 0.13.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-13-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-13-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)

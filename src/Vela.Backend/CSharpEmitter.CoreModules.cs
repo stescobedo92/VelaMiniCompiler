@@ -540,6 +540,8 @@ internal sealed partial class CSharpEmitter
         "use_jwt" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.HttpServer, VelaType.Text, VelaType.Text, VelaType.Text], v => $"{v[0]}.UseJwt({v[1]}, {v[2]}, {v[3]})"),
         "use_jwt_keys" => EmitCoreFunction(call, operation, arguments, VelaType.Unit,
             [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([], VelaType.Text)], v => $"{v[0]}.UseJwtKeys({v[1]}, {v[2]}, {v[3]})"),
+        "use_jwt_public_keys" => EmitCoreFunction(call, operation, arguments, VelaType.Unit,
+            [VelaType.HttpServer, VelaType.Text, VelaType.Text, CreateFunctionType([], VelaType.Text)], v => $"{v[0]}.UseJwtPublicKeys({v[1]}, {v[2]}, {v[3]})"),
         "issue_token" => EmitCoreFunction(call, operation, arguments, VelaType.Text,
             arguments.Length == 5
                 ? [VelaType.HttpServer, VelaType.Text, new VelaType("List", [VelaType.Text]), VelaType.Int, new VelaType("HashMap", [VelaType.Text, VelaType.Text])]

@@ -108,7 +108,7 @@ Una revisión de la biblioteca base para la 0.9 encontró 27 debilidades, y 19 e
 | Límite | Qué hacer |
 | --- | --- |
 | Una conexión con PostgreSQL solo se cifra si el servidor lo ofrece, y no comprueba el certificado | Escribe [`SSL Mode=VerifyFull`](../guides/data#postgres-tls) en la cadena de conexión. |
-| Los tokens solo se firman con HS256, así que quien puede comprobar un token también puede crearlo | No compartas la clave con otro servicio. |
+| `issue_token` solo firma con HS256, así que quien puede comprobar uno de sus tokens también puede crearlo | No compartas la clave con otro servicio. Para aceptar los tokens de otro programa, usa [sus claves públicas](../guides/protect-api#public-keys). |
 | `use_tls` lee el certificado una sola vez | Reinicia el servidor después de renovarlo, o deja TLS en manos de un proxy. |
 | Un cliente gRPC no pregunta si un certificado fue revocado | Usa certificados de corta duración. |
 | `request_get` y `client_post` devuelven el cuerpo de un error como si fuera una respuesta | Usa las funciones que devuelven un `HttpResponse` y comprueba `status`. |

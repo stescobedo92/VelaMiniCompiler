@@ -146,6 +146,7 @@ public sealed class DevelopmentTests
             fn main() -> Void {
                 let server = http.create_server("127.0.0.1", 0);
                 http.use_jwt_keys(server, "issuer", "api", fn() -> Text { return "keys"; });
+                http.use_jwt_public_keys(server, "issuer", "api", fn() -> Text { return "keys"; });
                 http.controller(server, Api());
                 print(http.issue_token(server, "ada", Vector<Text>(), 5));
                 print(http.issue_token(server, "ada", Vector<Text>(), 5, HashMap<Text, Text>()));
@@ -153,6 +154,7 @@ public sealed class DevelopmentTests
             """));
         Assert.False(result.HasErrors, string.Join('\n', result.Diagnostics.Select(static item => item.Message)));
         Assert.Contains(expected, result.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains(".UseJwtPublicKeys(\"issuer\", \"api\", ", result.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

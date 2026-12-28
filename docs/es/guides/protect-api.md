@@ -101,7 +101,7 @@ Llama a `http.issue_token` en una ruta `@anonymous` después de comprobar la con
 - Quien tiene el token puede leer sus datos. No guardes secretos en ellos.
 - Un token no se puede anular por separado. Usa una duración corta y comprueba en una política lo que pueda cambiar antes, como una cuenta bloqueada.
 
-También sirven los tokens de otro programa. Necesitan el algoritmo HS256, el mismo emisor y la misma audiencia, una fecha de caducidad y los roles en el dato `role`.
+También sirven los tokens de otro programa. Necesitan el algoritmo HS256, el mismo emisor y la misma audiencia, una fecha de caducidad y los roles en el dato `role`. Si ese programa firma con RS256 o ES256, [usa sus claves públicas](#public-keys).
 
 ## Cambiar las claves {#keys}
 
@@ -125,6 +125,56 @@ Si las claves no se pueden leer o una línea no es válida, el servidor usa las 
 - Solo el usuario del servidor debería poder leer el archivo. No lo añadas al repositorio.
 - Sustituye el archivo en un solo paso, como hace el ejemplo. Un servidor que lea medio archivo podría tomar un secreto incompleto.
 - La función también puede consultar un gestor de secretos. Las peticiones la esperan, así que debe responder rápido.
+
+## Aceptar tokens firmados con RS256 o ES256 {#public-keys}
+
+Con HS256, un servidor que puede comprobar un token también puede crearlo. Con RS256 o ES256, el programa que firma guarda una clave privada y tu servidor solo tiene la pública. Úsalos cuando otro programa se encarga del inicio de sesión o cuando varios servicios aceptan los mismos tokens.
+
+::: info Después de Vela 0.13.0
+`http.use_jwt_public_keys` necesita una versión posterior a la 0.13.0.
+:::
+
+```vela
+include vela.core.http as http;
+include vela.core.io as io;
+
+fn main() -> Int {
+    let server = http.create_server("127.0.0.1", 8080);
+    http.use_jwt_public_keys(server, "https://login.example", "invoices-api", fn() -> Text {
+        return io.read_text("keys.txt");
+    });
+    http.route(server, "GET", "/me", fn(req: HttpRequest) -> HttpResponse {
+        return http.response(200, req.subject);
+    });
+    return http.run(server);
+}
+```
+
+La función devuelve un `id:algoritmo:clave` en cada línea. El id es el `kid` de los tokens.
+
+```text
+2027-01:ES256:<clave pública en Base64, en una sola línea>
+2026-12:RS256:<la clave pública anterior>
+```
+
+Obtén la tercera parte de una clave privada o de un archivo que empieza por `BEGIN PUBLIC KEY`:
+
+```sh
+openssl pkey -in private.pem -pubout -outform DER | openssl base64 -A
+openssl pkey -pubin -in public.pem -outform DER | openssl base64 -A
+```
+
+| Algoritmo | Clave |
+| --- | --- |
+| `RS256` | RSA de 2048 a 4096 bits |
+| `ES256` | La curva P-256 |
+
+- Cada clave acepta solo el algoritmo de su línea. Un token cuya cabecera indica otro recibe 401, también con `none` o `HS256`. Lo mismo ocurre con un token que lleva la cabecera `crit`, porque el servidor no conoce ninguna cabecera crítica.
+- Un token necesita el emisor y la audiencia del servidor, una fecha de caducidad y los roles en el dato `role`. Un token sin `kid` se comprueba con todas las claves de su algoritmo y tarda más, así que es mejor que lo lleve.
+- Usa una audiencia que el otro programa escriba solo en los tokens para esta API. El servidor no mira la cabecera `typ`, así que también sirve otro tipo de token con la misma audiencia.
+- El servidor vuelve a leer las claves [igual que los secretos](#keys). Para cambiar una clave, añade la nueva antes de que el otro programa firme con ella y quita la anterior cuando hayan caducado sus tokens.
+- `http.issue_token` falla en este servidor, porque no tiene clave privada.
+- Solo alguien de confianza debería poder cambiar el archivo. Una clave pública no es un secreto, pero quien añade una puede firmar tokens.
 
 ## Limitar las peticiones de cada cliente {#limits}
 
