@@ -765,7 +765,7 @@ internal sealed partial class CSharpEmitter
         var previousAsync = _isEmittingAsyncFunction;
         var previousLoopDepth = _loopDepth;
         var outerWriter = _writer;
-        var outerBody = (_body, _hasClosures, _hasHandlers);
+        var outerBody = (_body, _hasClosures, _hasHandlers, _isLambda);
         var outerSums = (_loopSums, _returned);
         var outerStart = _functionStart;
         (_loopSums, _returned) = (null, null);
@@ -796,7 +796,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _writer = outerWriter;
-            (_body, _hasClosures, _hasHandlers) = outerBody;
+            (_body, _hasClosures, _hasHandlers, _isLambda) = outerBody;
             (_loopSums, _returned) = outerSums;
             _functionStart = outerStart;
             _isEmittingAsyncFunction = previousAsync;

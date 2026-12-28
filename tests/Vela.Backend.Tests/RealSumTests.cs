@@ -433,6 +433,7 @@ public sealed class RealSumTests
     [InlineData("for x in numbers { let y = 1.0 / x; loud(y); }")]
     [InlineData("for s in shapes { total += 1.0 / s.area(scale); }")]
     [InlineData("for s in shapes { total += s.area(scale * 2.0); }")]
+    [InlineData("for x in numbers { total += square(x * 2.0); }")]
     [InlineData("for p in points { total += p.twice(scale); }")]
     [InlineData("for k in wholes { total += Double(k * 2); }")]
     [InlineData("for x in numbers { total += larger(x); }")]
@@ -626,6 +627,49 @@ public sealed class RealSumTests
             }
             fn main() -> Void { for price in [10.0, 1.0e200, 20.0] { run(Totals(0.0, 0.0), price); } }
             """);
+    }
+
+    [Fact]
+    public void ALambdaOfADefaultValueKeepsWhatWasAlreadyInAStruct()
+    {
+        // The variables of the parameters before a default value have no name of their own.
+        GeneratedProgram.RunBothWays("""
+            struct Totals { var net: Double; var tax: Double; }
+            interface Report { fn show(totals: Totals, change: Fn<(), Void> = fn() -> Void { print("report"); }) -> Void; }
+            class Page(totals: Totals, change: Fn<(), Void> = fn() -> Void { totals.net = totals.net * 2.0; totals.tax = totals.net * totals.net; }) implements Report {
+                fn run() -> Void { try { change(); } catch VelaRuntimeException error { print(error.message); } print($"{totals.net} {totals.tax}"); }
+                fn show(totals: Totals, change: Fn<(), Void> = fn() -> Void { print("report"); }) -> Void { change(); print(totals.net); }
+            }
+            fn run(totals: Totals, change: Fn<(), Void> = fn() -> Void { totals.net = totals.net * 2.0; totals.tax = totals.net * totals.net; }) -> Void {
+                try { change(); } catch VelaRuntimeException error { print(error.message); }
+                print($"{totals.net} {totals.tax}");
+            }
+            fn main() -> Void {
+                for price in [10.0, 1.0e200] {
+                    let totals = Totals(price, 0.0);
+                    run(totals);
+                    let page = Page(Totals(price, 0.0));
+                    page.run();
+                    page.show(totals);
+                }
+            }
+            """);
+    }
+
+    [Fact]
+    public void ALambdaThatOnlyReadsAStructTestsItsLoopOnce()
+    {
+        const string source = """
+            struct Rates { var tax: Double; var fixed_cost: Double; }
+            fn run(numbers: List<Double>) -> Double {
+                let rates = Rates(1.21, 2.0);
+                let cost = fn() -> Double { var total = 0.0; for x in numbers { total += x * rates.tax + rates.fixed_cost; } return total; };
+                return cost();
+            }
+            fn main() -> Void { print(run([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0])); }
+            """;
+        Assert.Contains(Together, Function(source, "run"), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
     }
 
     [Theory]

@@ -74,7 +74,7 @@ A `Double` or `Float` operation fails when its result is infinite or undefined. 
 
 | Code | What the program checks |
 | --- | --- |
-| `total + shape.area(scale)` | Only the sum. The method must be a single short `return` with operations of real numbers, fields and parameters, and each argument a value without operations. With an interface, all the classes that implement it need a method like that |
+| `total + shape.area(scale)` | Only the sum. The method must be a single short `return` with operations of real numbers, fields and parameters, the object a variable or a field, and each argument a value without operations. With an interface, all the classes that implement it need a method like that |
 | `for x in numbers { total += x; }` | The variables, once, at the end of the loop, from 12 elements. The loop goes over a `List` or an `Array`, and each statement of its body gives a `Double` or `Float` to a `let` or to a local variable declared before the loop |
 
 If a check fails, the program repeats those operations and checks each one. The failure has the same message and the same line, and the variables have the same values. In a loop with many elements, the failure therefore arrives after the loop has read them all.
@@ -86,10 +86,10 @@ These loops check each iteration:
 - Loops with an `if`, a `var`, a counter such as `count += 1`, a `let` that is not a real number, a `print`, a change to a field or a pattern such as `for (price, units) in lines`. If you need to count and add, `numbers.count` or a second loop keeps the sum fast.
 - Loops that call a function or a method of your program, unless it is a single short `return` with operations. An `if` in that `return` keeps the checks, and so does a method that calls another one.
 - Loops that use `math.sin`, `math.pow` or a rounding with decimals, such as `math.round(x, 2)`. `math.sqrt`, `math.abs`, `math.min`, `math.max` and the roundings without decimals are fine.
-- Loops with an operation in the argument of a method, such as `total += item.cost(rate * 2.0)`, or with `Int` operations, such as `Double(units * 2)`. Write `let double_rate = rate * 2.0; total += item.cost(double_rate);` and `Double(units) * 2.0`.
+- Loops with an operation in the argument of a function or a method of your program, such as `total += item.cost(rate * 2.0)`, or with `Int` operations, such as `Double(units * 2)`. Write `let double_rate = rate * 2.0; total += item.cost(double_rate);` and `Double(units) * 2.0`.
 - Loops with two or more values that the variables do not show, such as `1.0 / (x * a) + 1.0 / (x * b)` or `math.min(x * a, 5.0) + math.min(x * b, 6.0)`: a divisor can be infinite and its quotient zero, and a minimum can hide an infinite operand.
 - Loops over a row of a `List<List<Double>>` that the same function creates.
-- Loops in a method of a `struct` that use `self`, or in a function that contains a lambda.
+- Loops of a method of a `struct` that use `self` in their body, or in a function that contains a lambda.
 
 A division by the result of a method and a comparison with it also keep the check of the method, because they can hide its failure.
 

@@ -29,6 +29,9 @@ internal sealed partial class CSharpEmitter
     // A handler in the same function can read the variables that an unfinished group has changed.
     private bool _hasHandlers;
 
+    // The function around a lambda can read the structs that the lambda has changed.
+    private bool _isLambda;
+
     /// <summary>
     /// Consecutive statements whose results are tested together. Their assignments wait until the test succeeds, so when it
     /// fails the checked statements start from the same state and leave the program exactly as if they had always run.
@@ -820,9 +823,11 @@ internal sealed partial class CSharpEmitter
     {
         var names = group.Names.Where(variable => !variable.IsConstant && !group.Declared.Contains(variable.CSharpCode)).ToArray();
 
-        // The function has copies of the local variables and of the structs in them, so what it changes there is lost.
-        var changesCopies = group.Locals.Count > 0 || (group.Stores.Count > 0 && names.Any(variable => IsStruct(variable.Type)));
-        var isSeparate = (!changesCopies || (!_hasHandlers && !_hasClosures))
+        // The function has copies of the local variables and of the structs in them, so what it changes there is lost. The code
+        // around a lambda can read a struct after the failure, even if the variable is not a var.
+        var isRead = _hasHandlers || _hasClosures;
+        var losesChanges = (group.Locals.Count > 0 && isRead) || (group.Stores.Count > 0 && (isRead || _isLambda) && names.Any(variable => IsStruct(variable.Type)));
+        var isSeparate = !losesChanges
             && _currentObject?.Syntax.Kind != ObjectDeclarationKind.Struct
             && names.All(static variable => IsCSharpName(variable.CSharpCode) || variable.CSharpCode.StartsWith("this", StringComparison.Ordinal));
         if (!isSeparate)
