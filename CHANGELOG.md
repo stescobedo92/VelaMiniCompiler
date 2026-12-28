@@ -30,9 +30,9 @@
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 - `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 0.6 s instead of 3.1 s, and the next one 0.03 s instead of 0.56 s.
-- `text.try_parse_int`, `text.try_parse_long` and `text.try_parse_double` read a number of the usual length in 30% to 80% less time, also with an exponent, as in `1.5e-7`. A text that is not a number, or that has spaces, takes 1 to 4 ns more. The results are the same.
-- `text.format_double` takes about 80% less time when the result has up to 15 digits, and `text.from_double` about 60% less with up to six decimals, as in a price. The text is the same.
-- `Int(x)`, `UInt(x)` and `Long(x)` take from 30% to 60% less time in a loop when `x` is a `Double` or a `Float`. A value that does not fit still fails in the same place.
+- `text.try_parse_double` reads a number with few digits, such as a price, in about 60% less time, also with an exponent, as in `1.5e-7`, or with spaces around it. A text that is not a number takes 70% less. Random numbers with 15 to 17 digits take from 40% less to 7% more, and the ones with an exponent above 22 up to 30% more. The results are the same.
+- `text.format_double` takes about 80% less time when the result has up to 15 digits. `text.from_double`, and a `Double` inside a text, as in `$"{price} each"`, take from 45% to 65% less for numbers below 10^9 with up to six decimals. The text is the same.
+- `Int(x)`, `UInt(x)` and `Long(x)` take from 20% to 60% less time in a loop when `x` is a `Double` or a `Float`. A value that does not fit still fails in the same place. The compiler does the conversion when it knows the number, as in `Int(1.0 / STEP)`, so a division by it is a fast one.
 
 ### Added
 
