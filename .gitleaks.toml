@@ -1,0 +1,28 @@
+# Settings of the secret scan, eng/tests/secrets.mjs. Each exception is one exact value that is public on purpose.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "CoreSecurityTests.cs: text that a test decrypts with the key 00 01 02 ... 1f of the same test"
+targetRules = ["generic-api-key"]
+regexes = ['''^AaChoqOkpaanqKmqq6d2HQ01qmXeQley4yeYQnL7Z5Wywcr5jTefNV5r7deK$''']
+
+[[allowlists]]
+description = "SecurityTests.cs: expected result of test case 6 of RFC 4231"
+targetRules = ["generic-api-key"]
+regexes = ['''^60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54$''']
+
+[[allowlists]]
+description = "docs/registry-security.md: public identifier of an API key, not its secret part, in an example of the log"
+targetRules = ["generic-api-key"]
+regexes = ['''^4f1c09d2a7b35e68$''']
+
+[[allowlists]]
+description = "common-passwords.mjs: SHA-256 of the public list that it downloads"
+targetRules = ["generic-api-key"]
+regexes = ['''^c2e5696882c603b76bb67a47ee970897e5a76fc4c3f5547abe3d0ca340c576e0$''']
+
+[[rules]]
+id = "key-file"
+description = "A file that holds a private key"
+path = '''(?i)\.(?:jks|pvk|snk)$'''

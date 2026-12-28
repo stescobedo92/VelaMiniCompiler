@@ -96,9 +96,11 @@ See [Secrets and encryption](/guides/secrets-and-encryption) for the limits of e
 ## Supply chain
 
 Restore and build fail on known-vulnerable NuGet packages
-(`NuGetAuditMode=all`, NU190x as errors). CI runs the full test matrix, a
-vulnerable-package gate, CodeQL, and Dependabot for NuGet and GitHub
-Actions. The SDK is pinned by `global.json` (`latestFeature` within the
+(`NuGetAuditMode=all`, NU190x as errors). CI runs the full test matrix, CodeQL
+for C#, JavaScript and the workflows, fuzzing of the code that reads files and
+messages of other people, a search for secrets, and a check for vulnerable and
+deprecated packages. Dependabot updates NuGet, npm and GitHub Actions. You can
+[check where a download was built and what it contains](/release/installers#verify). The SDK is pinned by `global.json` (`latestFeature` within the
 pinned major), so a new major SDK never arrives silently.
 
 A build does not run the MSBuild files, the analyzers or the source generators of
