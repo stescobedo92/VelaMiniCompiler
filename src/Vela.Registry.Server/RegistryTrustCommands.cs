@@ -7,7 +7,6 @@ namespace Vela.Registry.Server;
 internal static class RegistryTrustCommands
 {
     private const string RootKeyFile = "root.key.pem";
-    private const string OldKeyAdvice = $"If '{RootKeyFile}.old' is there, a renewal stopped before its end: give that file the name '{RootKeyFile}' and try again.";
     private static readonly TimeSpan RootLifetime = TimeSpan.FromDays(365);
 
     public static void Initialize(string directory, TimeProvider clock, TextWriter output)
@@ -41,22 +40,34 @@ internal static class RegistryTrustCommands
         var roots = new Dictionary<int, byte[]>();
         RegistryTrust.ReadRoots(keys, roots);
         var current = RegistryTrust.Verify(roots);
+        var version = current.Version + 1;
+        var name = version.ToString(CultureInfo.InvariantCulture) + ".root.json";
+        var rootDocument = Path.Combine(keys, name);
         var rootPath = Path.Combine(offline, RootKeyFile);
-        if (!File.Exists(rootPath))
-        {
-            throw new InvalidOperationException($"'{rootPath}' does not exist. {OldKeyAdvice}");
-        }
-
-        using var root = TufSigningKey.Load(rootPath);
-        if (!current.Signed.Roles[TufVerifier.RootRole].KeyIds.Contains(root.Id, StringComparer.Ordinal))
-        {
-            throw new InvalidOperationException($"'{rootPath}' is not the root key of this registry. {OldKeyAdvice}");
-        }
-
         var targetsPath = Path.Combine(keys, RegistryTrust.TargetsKeyFile);
+        if (File.Exists(rootDocument + ".new"))
+        {
+            // The last renewal stopped before its document had a name, so nobody knows the keys that it created.
+            RestoreReplaced(rootPath, current.Signed.Roles[TufVerifier.RootRole]);
+            RestoreReplaced(targetsPath, current.Signed.Roles[TufVerifier.TargetsRole]);
+        }
+
+        using var root = File.Exists(rootPath) ? TufSigningKey.Load(rootPath) : null;
+        if (root is null || !IsNamedBy(root, current.Signed.Roles[TufVerifier.RootRole]))
+        {
+            // The key can be the one of a later document that is not here, and then only it can sign the next one.
+            throw new InvalidOperationException(
+                $"'{rootPath}' is not the root key that {current.Version}.root.json names. If you replaced the root key later, keep this one and copy the "
+                + $"root documents of the server that '{keys}' does not have. If not, restore the key from your backup.");
+        }
+
+        if (!newTargetsKey && !File.Exists(targetsPath))
+        {
+            throw new InvalidOperationException($"'{targetsPath}' does not exist. Copy it from the server, or create another one with --new-targets-key.");
+        }
+
         using var targets = newTargetsKey ? TufSigningKey.Create() : TufSigningKey.Load(targetsPath);
         using var nextRoot = newRootKey ? TufSigningKey.Create() : null;
-        var version = current.Version + 1;
         var expires = clock.GetUtcNow() + RootLifetime;
         var content = nextRoot is null
             ? TufDocuments.SignRoot(version, expires, (root.Id, root.PublicKey), (targets.Id, targets.PublicKey), root)
@@ -65,8 +76,7 @@ internal static class RegistryTrustCommands
         var fingerprint = RegistryTrust.Verify(roots).Fingerprint;
 
         // Everything is on the disk before a file takes its name, so a full disk or a missing permission leaves the keys that work.
-        var name = version.ToString(CultureInfo.InvariantCulture) + ".root.json";
-        var rootDocument = Path.Combine(keys, name);
+        // The document is the first one that is written and the last one that takes its name: '.new' says that a renewal stopped.
         using (var stream = File.Create(rootDocument + ".new"))
         {
             stream.Write(content);
@@ -95,9 +105,10 @@ internal static class RegistryTrustCommands
 
         File.Move(rootDocument + ".new", rootDocument);
         output.WriteLine($"{name} created, valid until {expires:yyyy-MM-dd}. Fingerprint for new clients: {fingerprint}");
-        // The server also needs the key when a renewal that stopped had created it.
-        var sameTargetsKey = current.Signed.Roles[TufVerifier.TargetsRole].KeyIds.Contains(targets.Id, StringComparer.Ordinal);
-        output.WriteLine($"Copy {(sameTargetsKey ? name : name + " and " + RegistryTrust.TargetsKeyFile)} to the server's keys directory and restart the server.");
+
+        // The key of the server is the one of the current document, also when somebody replaced the file by hand.
+        var copies = IsNamedBy(targets, current.Signed.Roles[TufVerifier.TargetsRole]) ? name : $"{name} and {RegistryTrust.TargetsKeyFile}";
+        output.WriteLine($"Copy {copies} to the server's keys directory and restart the server.");
         if (nextRoot is not null)
         {
             output.WriteLine($"'{rootPath}' is the new root key: replace the one of your backup. The next roots need it, not '{RootKeyFile}.old'.");
@@ -113,9 +124,32 @@ internal static class RegistryTrustCommands
 
     private static void Replace(string path)
     {
-        File.Move(path, path + ".old", overwrite: true);
+        // The key of the targets can be only on the server.
+        if (File.Exists(path))
+        {
+            File.Move(path, path + ".old", overwrite: true);
+        }
+
         File.Move(path + ".new", path);
     }
+
+    /// <summary>Gives its name again to a key that a renewal had already replaced when it stopped.</summary>
+    private static void RestoreReplaced(string path, TufRoleDefinition role)
+    {
+        if (!File.Exists(path + ".old"))
+        {
+            return;
+        }
+
+        // Without this check, the one of an earlier renewal would replace the key in use.
+        using var old = TufSigningKey.Load(path + ".old");
+        if (IsNamedBy(old, role))
+        {
+            File.Move(path + ".old", path, overwrite: true);
+        }
+    }
+
+    private static bool IsNamedBy(TufSigningKey key, TufRoleDefinition role) => role.KeyIds.Contains(key.Id, StringComparer.Ordinal);
 
     private static (string Offline, string Keys) Paths(string directory)
     {

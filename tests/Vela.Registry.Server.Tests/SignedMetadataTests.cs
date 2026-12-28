@@ -220,35 +220,110 @@ public sealed class SignedMetadataTests
             [.. Directory.GetFiles(trust, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).Select(static file => KeyValuePair.Create(file, File.ReadAllText(file)))];
     }
 
-    [Fact]
-    public async Task ARenewalThatStoppedCanBeRepeated()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task ARenewalThatStoppedCanBeRepeated(bool newRootKey, bool newTargetsKey)
     {
         await using var registry = await RegistryFixture.CreateAsync();
-        var trust = Path.Combine(registry.Root, "trust");
-        var (root, targets) = (Path.Combine(trust, "offline", "root.key.pem"), Path.Combine(registry.KeysPath, "targets.key.pem"));
+        var (trust, keys) = (Path.Combine(registry.Root, "trust"), registry.KeysPath);
         await registry.StopAsync();
 
-        // It stops after the root key and before the targets key. No document names the new root key.
-        var folder = Directory.CreateDirectory(targets + ".old");
-        Assert.ThrowsAny<Exception>(() => Renew(newKeys: true));
-        folder.Delete();
-        Assert.Contains("root.key.pem.old", Assert.Throws<InvalidOperationException>(() => Renew(newKeys: false)).Message, StringComparison.Ordinal);
-        File.Delete(root);
-        Assert.Contains("root.key.pem.old", Assert.Throws<InvalidOperationException>(() => Renew(newKeys: false)).Message, StringComparison.Ordinal);
-        File.Move(root + ".old", root);
+        // Both keys had already changed once, so there is an older one of each.
+        RegistryTrustCommands.Renew(trust, newRootKey: true, newTargetsKey: true, registry.Clock, TextWriter.Null);
+        var before = Files();
+        RegistryTrustCommands.Renew(trust, newRootKey, newTargetsKey, registry.Clock, TextWriter.Null);
+        var after = Files();
 
-        // It stops after the targets key: the next renewal says that the server needs it, also without the option.
-        File.Move(targets + ".new", targets, overwrite: true);
-        Assert.Contains("Copy 2.root.json and targets.key.pem to", Renew(newKeys: false), StringComparison.Ordinal);
+        // The names that each step gives, in their order. A renewal can stop before any of them.
+        List<(string From, string To)> steps =
+        [
+            .. newRootKey ? Replaced("offline/root.key.pem") : [],
+            .. newTargetsKey ? Replaced("keys/targets.key.pem") : [],
+            ("keys/3.root.json.new", "keys/3.root.json")
+        ];
+        for (var done = 0; done < steps.Count; done++)
+        {
+            foreach (var file in Directory.GetFiles(trust, "*", SearchOption.AllDirectories))
+            {
+                File.Delete(file);
+            }
+
+            foreach (var (name, content) in before)
+            {
+                File.WriteAllText(Path.Combine(trust, name), content);
+            }
+
+            foreach (var (from, to) in steps.Where(static step => step.From.EndsWith(".new", StringComparison.Ordinal)))
+            {
+                File.WriteAllText(Path.Combine(trust, from), after[to]);
+            }
+
+            foreach (var (from, to) in steps.Take(done))
+            {
+                File.Move(Path.Combine(trust, from), Path.Combine(trust, to), overwrite: true);
+            }
+
+            RegistryTrustCommands.Renew(trust, newRootKey, newTargetsKey, registry.Clock, TextWriter.Null);
+            var repeated = Files();
+            Assert.Equal(after.Keys, repeated.Keys);
+            Assert.Equal(newRootKey, repeated["offline/root.key.pem"] != before["offline/root.key.pem"]);
+            Assert.Equal(before[newRootKey ? "offline/root.key.pem" : "offline/root.key.pem.old"], repeated["offline/root.key.pem.old"]);
+            Assert.Equal(before[newTargetsKey ? "keys/targets.key.pem" : "keys/targets.key.pem.old"], repeated["keys/targets.key.pem.old"]);
+        }
+
         await registry.StartAsync();
         await registry.StartAndPublishOneAsync();
         Assert.Single(await registry.VerifiedTargetsAsync());
-        Assert.Contains("Copy 3.root.json to", Renew(newKeys: false), StringComparison.Ordinal);
 
-        string Renew(bool newKeys)
+        static (string From, string To)[] Replaced(string name) => [(name, name + ".old"), (name + ".new", name)];
+
+        SortedDictionary<string, string> Files() => new(
+            Directory.GetFiles(trust, "*", SearchOption.AllDirectories).ToDictionary(file => Path.GetRelativePath(trust, file).Replace('\\', '/'), File.ReadAllText),
+            StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARenewalNeverReplacesARootKeyThatItDoesNotKnow()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        var (root, targets, second) = (Path.Combine(trust, "offline", "root.key.pem"), Path.Combine(registry.KeysPath, "targets.key.pem"), Path.Combine(registry.KeysPath, "2.root.json"));
+        await registry.StopAsync();
+
+        // Somebody moved the document to the server instead of copying it. Its root key is the only one that can sign the next one.
+        Renew(newRootKey: true);
+        File.Move(second, second + ".moved");
+        var key = await File.ReadAllTextAsync(root);
+        Assert.Contains("keep this one and copy the root documents of the server", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
+        Assert.Equal(key, await File.ReadAllTextAsync(root));
+        File.Move(second + ".moved", second);
+        Assert.Contains("Copy 3.root.json to", Renew(), StringComparison.Ordinal);
+
+        File.Move(root, root + ".moved");
+        Assert.Contains("restore the key from your backup", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
+        File.Move(root + ".moved", root);
+
+        // The key of the targets can be only on the server.
+        File.Delete(targets);
+        Assert.Contains("--new-targets-key", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
+        Assert.Contains("Copy 4.root.json and targets.key.pem to", Renew(newTargetsKey: true), StringComparison.Ordinal);
+
+        // Somebody replaced it by hand.
+        File.Delete(targets);
+        using (var other = TufSigningKey.Create())
+        {
+            other.Save(targets);
+        }
+
+        Assert.Contains("Copy 5.root.json and targets.key.pem to", Renew(), StringComparison.Ordinal);
+        await registry.StartAsync();
+
+        string Renew(bool newRootKey = false, bool newTargetsKey = false)
         {
             var output = new StringWriter();
-            RegistryTrustCommands.Renew(trust, newKeys, newKeys, registry.Clock, output);
+            RegistryTrustCommands.Renew(trust, newRootKey, newTargetsKey, registry.Clock, output);
             return output.ToString();
         }
     }
