@@ -104,8 +104,9 @@ public sealed class CollectionTests
     public void Vector_ALoopFollowsTheElementsToALargerArray()
     {
         Check(static value => value);
-        Check(static value => (Int128)value);
-        Check(static value => value.ToString(CultureInfo.InvariantCulture));
+        Check(Text);
+        Check(static value => (value, Text(value)));
+        Check(Large);
 
         static void Check<T>(Func<int, T> create)
         {
@@ -125,25 +126,36 @@ public sealed class CollectionTests
     }
 
     [Fact]
-    public void Vector_ALoopDoesNotCopyALargeElementTwice()
+    public void Vector_ALoopReadsASmallElementOnceAndDoesNotKeepACopyOfALargeOne()
     {
-        var vector = new VelaVector<Int128>([4, 5]);
-        var enumerator = vector.GetEnumerator();
-        Assert.True(enumerator.MoveNext());
+        Check(static value => value, isSmall: true);
+        Check(Text, isSmall: true);
+        Check(static value => (value, Text(value)), isSmall: true);
+        Check(Large, isSmall: false);
 
-        // The enumerator has no copy of the element, so it finds the new one.
-        vector.At(0, "test") = 6;
-        Assert.Equal(6, enumerator.Current);
+        static void Check<T>(Func<int, T> create, bool isSmall)
+        {
+            var vector = new VelaVector<T>([create(4), create(5)]);
+            var enumerator = vector.GetEnumerator();
+            Assert.True(enumerator.MoveNext());
+            Assert.Equal(create(4), enumerator.Current);
+            vector.At(0, "test") = create(6);
+            Assert.Equal(create(isSmall ? 4 : 6), enumerator.Current);
 
-        Assert.True(enumerator.MoveNext());
-        Assert.False(enumerator.MoveNext());
-        Assert.False(enumerator.MoveNext());
-        Assert.Equal(5, enumerator.Current);
+            Assert.True(enumerator.MoveNext());
+            Assert.False(enumerator.MoveNext());
+            Assert.False(enumerator.MoveNext());
+            Assert.Equal(create(5), enumerator.Current);
+        }
     }
 
     [Fact]
     public void Vector_AnEnumeratorThatHasNotStartedReadsNoMemory() =>
-        Assert.Throws<IndexOutOfRangeException>(static () => new VelaVector<Int128>([4]).GetEnumerator().Current);
+        Assert.Throws<IndexOutOfRangeException>(static () => new VelaVector<(long, long, string)>([Large(4)]).GetEnumerator().Current);
+
+    private static string Text(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static (long, long, string) Large(int value) => (value, -value, Text(value));
 
     [Theory]
     [InlineData(0, -1)]

@@ -23,7 +23,7 @@
 - A loop that reads what the iteration before wrote, such as a running sum in the rows of a table, no longer looks for vectors in each row. It takes from 10% to 25% less time with rows of 16 to 40 elements. One that reads other rows of the table that it writes, such as the elimination of a matrix, takes up to 25% less with rows of 12 to 48.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
-- A `for` over a list copies each struct or record once. It copied those that do not fit in a register twice. A loop that uses all the fields of a struct with six `Double`, or that gives a record of four to a function, takes from 13% to 26% less time.
+- A `for` over a list no longer makes a second copy in memory of a struct or a record of more than 16 bytes. A loop that gives a record of four `Double` to a function takes 15% less time, and one that reads some of the fields of a struct with six takes from 26% to 35% less. Where .NET already avoided that copy, some loops take from 3% to 12% more, such as one that reads two fields of a record of 24 bytes.
 
 ### Added
 

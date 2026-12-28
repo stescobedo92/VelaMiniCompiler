@@ -293,11 +293,13 @@ public sealed partial class VelaVector<T> : ICollection<T>
     public struct Enumerator : IEnumerator<T>
     {
         private readonly VelaVector<T> _vector;
-        private int _index;
         private readonly int _version;
 
-        // An element that fits in a register is read once, here. A larger one stays in the array until the loop copies it,
-        // because .NET would copy it in memory twice.
+        // The next element when they are small, and the current one when they are large.
+        private int _index;
+
+        // .NET keeps a small element in registers, so it is read once, here. It would copy a large one in memory, and the
+        // loop copies it again. That one stays in the array.
         private T? _current;
         private T[] _items;
 
@@ -305,23 +307,26 @@ public sealed partial class VelaVector<T> : ICollection<T>
         {
             _vector = vector;
             _version = vector._version;
-            _items = vector._array;
+            _index = IsSmall ? 0 : -1;
+            _items = IsSmall ? null! : vector._array;
         }
 
-        /// <summary>Gets the current element.</summary>
+        /// <summary>
+        /// Gets the current element. Read it before the vector changes: a large element is read from the vector each time.
+        /// </summary>
         public readonly T Current
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => FitsInRegister ? _current! : _items[_index - 1];
+            get => IsSmall ? _current! : _items[_index];
         }
 
         readonly object? IEnumerator.Current => Current;
 
         // .NET knows the answer when it compiles the loop, so only one of the two forms is left.
-        private static bool FitsInRegister
+        private static bool IsSmall
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => Unsafe.SizeOf<T>() <= sizeof(long);
+            get => Unsafe.SizeOf<T>() <= 2 * sizeof(long);
         }
 
         /// <summary>Advances to the next element.</summary>
@@ -333,7 +338,7 @@ public sealed partial class VelaVector<T> : ICollection<T>
             // Every step reads the array again. Reserving room replaces it, and is not a change of the vector.
             var vector = _vector;
             var items = vector._array;
-            var index = _index;
+            var index = IsSmall ? _index : _index + 1;
             if (_version != vector._version)
             {
                 ThrowChanged();
@@ -344,16 +349,17 @@ public sealed partial class VelaVector<T> : ICollection<T>
                 return false;
             }
 
-            if (FitsInRegister)
+            if (IsSmall)
             {
                 _current = items[index];
+                _index = index + 1;
             }
             else
             {
                 _items = items;
+                _index = index;
             }
 
-            _index = index + 1;
             return true;
         }
 
