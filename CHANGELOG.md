@@ -7,6 +7,7 @@
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 - **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
+- **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
 
 ### Performance
 
@@ -20,11 +21,17 @@
 
 ### Fixed
 
+- **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 - A loop over an `Array<Double>` did not report the overflow of an `Int` in some indexes when the operations after it gave a valid index, as in `values[(j + 1 - 1) - k]` when `j` is the largest `Int`.
 
+### Security
+
+- **Collections:** `HashSet`, `OrderedMap`, `SortedMap`, `MultiMap`, `LruCache`, `UnionFind` and `HashMap`, except `HashMap<Int, Int>`, which has its own table, compute the hash of numbers, `Date`, `Instant` and `Uuid` with a secret of the process. An operation keeps its expected cost with any of these keys that a client sends. Finding a number takes 2 or 3 ns more in a small set, which is about twice the time, and 6 to 9 ns more among a million random numbers. Adding one usually takes up to 30% more. The largest differences are with a million keys, where finding can take 2.5 times as long with `Double` and 3.5 times with a `Decimal` of more than 19 digits. Compile your programs again.
+
 ### Documentation
 
+- [Performance](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#general) compares fourteen more programs with C++, Rust, Go and C#. They were written after the optimizer, and in them Vela is behind C++, Rust and Go, and level with C#. `node benchmarks/languages/run.mjs --suite general` repeats the comparison.
 - The [stability policy](https://stescobedo92.github.io/VelaMiniCompiler/reference/stability.html) says what 1.x will keep compatible, how a function is retired, how long each version gets fixes and what 1.0 still needs.
 
 ## 0.14.0 — 2026-12-28

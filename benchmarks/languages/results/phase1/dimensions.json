@@ -1,67 +1,72 @@
 {
   "processor": "12th Gen Intel(R) Core(TM) i9-12900K",
   "system": "win32 x64",
-  "rounds": 5,
+  "rounds": 15,
   "cores": "",
   "hello": {
-    "coldBuildMs": 14834.8981,
-    "unchangedBuildMs": 424.7600000000002,
-    "oneLineEditBuildMs": 7431.7370999999985,
+    "coldBuildMs": 6437.4454000000005,
+    "unchangedBuildMs": 233.17450000000008,
+    "oneLineEditBuildMs": 3820.1742000000004,
     "check": {
-      "n": 5,
-      "min": 276.69530000000304,
-      "median": 293.4733000000015,
-      "mad": 15.475200000000768,
-      "p95": 325.26490000000194
+      "n": 15,
+      "min": 154.0660000000007,
+      "median": 159.50940000000082,
+      "mad": 3.622800000001007,
+      "p95": 171.52149999999892
     },
     "executableBytes": 1187328,
     "start": {
-      "n": 5,
-      "min": 35.44539999999688,
-      "median": 46.60160000000178,
-      "mad": 7.607499999998254,
-      "p95": 54.209100000000035
+      "n": 15,
+      "min": 17.61830000000009,
+      "median": 18.537200000000666,
+      "mad": 0.5604000000002998,
+      "p95": 44.306399999999485
     }
   },
   "templates": {
     "console": {
-      "buildMs": 10360.034600000003,
+      "buildMs": 5398.8290000000015,
       "executableBytes": 1187328,
+      "executableExactName": false,
       "outputBytes": 1187328
     },
     "api": {
-      "buildMs": 9321.864099999999,
+      "buildMs": 5305.514000000003,
       "executableBytes": 162304,
-      "outputBytes": 1863778
+      "executableExactName": false,
+      "outputBytes": 1871970
     },
     "gui": {
-      "buildMs": 10522.234199999999,
+      "buildMs": 15620.081700000002,
       "executableBytes": 162304,
-      "outputBytes": 29061989
+      "executableExactName": false,
+      "outputBytes": 29063013
     }
   },
   "restore": {
     "fixtureDependencies": 0,
-    "coldMs": 288.2658999999985,
-    "warmMs": 263.3703999999998
+    "coldMs": 140.42569999999978,
+    "warmMs": 138.73319999999512
   },
   "editor": {
     "files": 50,
-    "diagnosticsAfterOpenMs": 724.4267000000036,
-    "diagnosticsAfterChangeMs": 177.47529999999824,
+    "diagnosticsAfterOpenMs": 496.933100000002,
+    "diagnosticsAfterChangeMs": 138.3643000000011,
     "hover": {
-      "n": 5,
-      "min": 0.2701999999990221,
-      "median": 0.38009999999485444,
-      "mad": 0.10989999999583233,
-      "p95": 11.300200000005134
+      "n": 15,
+      "min": 0.07789999999658903,
+      "median": 0.10349999999743886,
+      "mad": 0.009400000002642628,
+      "p95": 7.5600999999951455
     },
     "completion": {
-      "n": 5,
-      "min": 0.442799999997078,
-      "median": 0.6834999999991851,
-      "mad": 0.10760000000300352,
-      "p95": 10.667099999998754
-    }
+      "n": 15,
+      "min": 0.1900999999998021,
+      "median": 0.24199999999837019,
+      "mad": 0.03250000000116415,
+      "p95": 5.790499999995518
+    },
+    "hoverNulls": 0,
+    "completionNulls": 0
   }
 }

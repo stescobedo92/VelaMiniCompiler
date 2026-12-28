@@ -45,12 +45,12 @@ public sealed class VelaHashMap<TKey, TValue>
         }
         else
         {
-            _items = new Dictionary<TKey, TValue>(capacity, EqualityComparer<TKey>.Default);
+            _items = new Dictionary<TKey, TValue>(capacity, VelaKeyComparer<TKey>.Instance);
         }
     }
 
     /// <summary>Initializes the map of <see cref="VelaHashMap.ForInput"/>.</summary>
-    internal VelaHashMap(bool isShared) => _items = isShared ? NoInput : new(VelaInputKeyComparer<TKey>.Instance);
+    internal VelaHashMap(bool isShared) => _items = isShared ? NoInput : new(VelaKeyComparer<TKey>.Instance);
 
     /// <summary>Gets the number of key-value pairs stored in the map.</summary>
     public int Count => Numbers?.Count ?? _items.Count;
@@ -216,7 +216,7 @@ public sealed class VelaHashMap<TKey, TValue>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private Dictionary<TKey, TValue> First()
     {
-        return _items = new Dictionary<TKey, TValue>(VelaInputKeyComparer<TKey>.Instance);
+        return _items = new Dictionary<TKey, TValue>(VelaKeyComparer<TKey>.Instance);
     }
 
     /// <summary>Enumerates hash-map entries as key/value tuples without allocating an enumerator object.</summary>
@@ -259,8 +259,8 @@ public sealed class VelaHashMap<TKey, TValue>
 public static class VelaHashMap
 {
     /// <summary>
-    /// Creates an empty map for the keys of a request, a file or another source that the program does not control. Such keys
-    /// can have been chosen to make a map slow, so this one hashes numbers with a secret.
+    /// Creates an empty map for the fields of a message. Most of them stay empty, so they share their storage until they
+    /// receive a key.
     /// </summary>
     public static VelaHashMap<TKey, TValue> ForInput<TKey, TValue>() where TKey : notnull => new(isShared: true);
 
@@ -343,7 +343,7 @@ public sealed class VelaHashSet<T>
     public VelaHashSet(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _items = new HashSet<T>(capacity, EqualityComparer<T>.Default);
+        _items = new HashSet<T>(capacity, VelaKeyComparer<T>.Instance);
     }
 
     private VelaHashSet(HashSet<T> items) => _items = items;
@@ -379,7 +379,7 @@ public sealed class VelaHashSet<T>
     {
         // The larger set is copied without computing its hashes again.
         var (larger, smaller) = Count >= other.Count ? (_items, other._items) : (other._items, _items);
-        var result = new HashSet<T>(larger, EqualityComparer<T>.Default);
+        var result = new HashSet<T>(larger, VelaKeyComparer<T>.Instance);
         foreach (var item in smaller)
         {
             _ = result.Add(item);
