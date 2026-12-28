@@ -25,6 +25,9 @@ internal sealed class CodeWriter
     /// <summary>Removes everything written since <paramref name="start"/>.</summary>
     public void Truncate(int start) => _builder.Length = start;
 
+    /// <summary>Writes text before the one that starts at <paramref name="position"/>.</summary>
+    public void Insert(int position, string text) => _builder.Insert(position, text);
+
     public void AppendGenerated(ReadOnlySpan<char> text) => _builder.Append(text);
 
     /// <summary>Maps the next line to a source line, in the file of the previous directive when <paramref name="path"/> is null.</summary>

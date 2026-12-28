@@ -68,6 +68,12 @@ Add methods after a view to change it:
 
 Every control has a visible label, and the page supports the light and dark modes of the system.
 
+### Build only the views you need {#rendering}
+
+- `app.virtual_list(count, start, visible, row)` builds a column for up to `visible` rows starting at `start`. Your application supplies the window. `row` receives the absolute zero-based index. Supply a stable key when rows can move.
+- `app.lazy(visible, create)` calls `create` only when visible. `app.memo(key, version, create)` reuses a subtree at the same call site in the same session. Change the version whenever the content **or the captured actions** change. Up to 256 entries survive a render; entries unused in it expire.
+- In `update`, `context.batch(actions)` queues actions in order and redraws once after processing them. A single update can enqueue at most 4,096 actions, including those queued by its children.
+
 ## Store data on the device {#storage}
 
 `app.save(name, text)` stores a text and returns `false` when the system refuses. `app.load(name)` returns it, or an empty `Option`, and `app.remove(name)` deletes it. Use [`json.serialize` and `json.deserialize<T>`](../examples/data-formats#json) to store your records.

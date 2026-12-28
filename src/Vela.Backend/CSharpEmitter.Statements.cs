@@ -19,13 +19,19 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("private static int __script()");
         _writer.WriteLine("{");
         _writer.Indent();
+        if (_options.Profile)
+        {
+            _writer.WriteLine("using var __velaTiming = global::Vela.Runtime.VelaProfiler.Enter(\"<script>\");");
+        }
         var scope = new Scope(null);
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
         InspectBody(script);
         FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
         BeginFunctionStructs("script", script, isGeneric: false);
+        BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
+        WriteReused();
         ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
         _writer.Unindent();
@@ -103,7 +109,7 @@ internal sealed partial class CSharpEmitter
         foreach (var statement in region.Statements())
         {
             var isTail = tailReturnsValue && index == region.Operations.Length - 1;
-            var returns = EmitStatement(statement, scope, returnType, isTail);
+            var returns = EmitStatement(statement, scope, returnType, isTail, region.Operations.AsSpan(index + 1));
             if (returns && index < region.Operations.Length - 1)
             {
                 Report("VEL3011", region.Operations[index + 1].Source.Span, "Unreachable statement after a return.", "Remove the statement or move it before the return.");
@@ -122,16 +128,16 @@ internal sealed partial class CSharpEmitter
         return false;
     }
 
-    private bool EmitStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail)
+    private bool EmitStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail, ReadOnlySpan<HirStatement> following)
     {
         // An expression can contain statements, whose variables are not the ones of the statement around it.
         var namesAround = _namesUsed;
-        var returns = EmitOneStatement(operation, scope, returnType, isTail);
+        var returns = EmitOneStatement(operation, scope, returnType, isTail, following);
         _namesUsed = namesAround;
         return returns;
     }
 
-    private bool EmitOneStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail)
+    private bool EmitOneStatement(HirStatement operation, Scope scope, VelaType returnType, bool isTail, ReadOnlySpan<HirStatement> following)
     {
         var statement = operation.Source;
         _namesUsed = _optimize && operation is HirBinding or HirEvaluate { Expression: AssignmentExpressionSyntax } ? [] : null;
@@ -160,7 +166,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"{CSharpType(reached.Type)} {reachedName} = {reached.Code};");
                 return false;
             case HirBinding local:
-                EmitVariable(local.Name.Text, local.Annotation, local.Initializer, local.Mutable, scope, local.Name.Span);
+                EmitVariable(local, scope, following);
                 return false;
             case HirDeclaration { Syntax: ConstStatementSyntax constant }:
                 EmitLocalConstant(constant, scope);
@@ -230,17 +236,33 @@ internal sealed partial class CSharpEmitter
         return builder.ToString();
     }
 
-    private void EmitVariable(string name, TypeSyntax? declaredTypeSyntax, ExpressionSyntax initializer, bool mutable, Scope scope, TextSpan span)
+    private void EmitVariable(HirBinding local, Scope scope, ReadOnlySpan<HirStatement> following)
     {
+        var (name, span, initializer, mutable, declaredTypeSyntax) = (local.Name.Text, local.Name.Span, local.Initializer, local.Mutable, local.Annotation);
         var annotation = declaredTypeSyntax is null ? null : ResolveWrittenType(declaredTypeSyntax, declaredTypeSyntax.Span);
         var initializerResult = EmitExpression(initializer, scope, annotation);
+        if (_optimize && initializer is CallExpressionSyntax { Arguments.Count: 0 }
+            && initializerResult.Type.Name is "List" or "HashMap" or "HashSet")
+        {
+            initializerResult = WithInitialCapacity(local, initializerResult, scope, following);
+        }
         var declaredType = annotation ?? (RequireValue(initializerResult, initializer) ? initializerResult.Type : VelaType.Unknown);
         EnsureAssignable(declaredType, initializerResult.Type, initializer.Span);
         var symbol = new VariableSymbol(declaredType, mutable);
         var variable = AddVariable(scope, name, symbol, span);
         var value = Coerce(declaredType, initializerResult, initializer);
+        if (_optimize && !mutable && initializer is CallExpressionSyntax { Callee: NameExpressionSyntax { Identifier.Text: "Array" } })
+        {
+            symbol.FixedLength = value.FixedLength;
+        }
+
         SetRange(scope, symbol, value);
-        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
+        if (TryScratch(local, symbol, value, following))
+        {
+            return;
+        }
+
+        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareOwned(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
@@ -351,6 +373,12 @@ internal sealed partial class CSharpEmitter
         }
 
         RecordReturn(expression);
+        if (statement.Expression is CallExpressionSyntax && _tailFunction is { } function && expression.TailArguments is { } arguments)
+        {
+            WriteTailJump(function, arguments, statement);
+            return;
+        }
+
         _writer.WriteLine($"return {ConvertCode(returnType, expression, statement.Expression)};");
     }
 
@@ -527,6 +555,12 @@ internal sealed partial class CSharpEmitter
         if (returns)
         {
             RecordReturn(result);
+            if (expression is CallExpressionSyntax && _tailFunction is { } function && result.TailArguments is { } arguments)
+            {
+                WriteTailJump(function, arguments, expression);
+                return true;
+            }
+
             _writer.WriteLine($"return {ConvertCode(returnType, result, expression)};");
             return true;
         }
@@ -719,7 +753,9 @@ internal sealed partial class CSharpEmitter
             entryName = AddVariable(loopScope, loop.Syntax.Identifier.Text, element, loop.Syntax.Identifier.Span, BindingKind.LoopVariable, loop.Syntax.Span);
         }
 
-        if (loop.Syntax.IsDestructuring || !TryStartPartLoop(collection, loop.Syntax.Identifier.Span.Start, element))
+        var loopStart = _writer.Length;
+        if (loop.Syntax.IsDestructuring
+            || (!TryStartPartLoop(collection, loop.Syntax.Identifier.Span.Start, element) && !TryStartRowLoop(collection, loop.Syntax.Identifier.Span.Start, element)))
         {
             _writer.WriteLine($"foreach (var {entryName} in {LoopSource(collection)})");
             _writer.WriteLine("{");
@@ -759,6 +795,26 @@ internal sealed partial class CSharpEmitter
         LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (TableLoopOver(loop, scope, element) is var (before, after))
+        {
+            var normalLoop = _writer.Since(loopStart);
+            _writer.Truncate(loopStart);
+            foreach (var line in before)
+            {
+                _writer.WriteLine(line);
+            }
+
+            _writer.AppendGenerated(normalLoop);
+            foreach (var line in after)
+            {
+                _writer.WriteLine(line);
+            }
+        }
+        else if (WholeSumOver(loop, scope, elementType, _writer.Since(loopStart)) is { } sum)
+        {
+            _writer.Truncate(loopStart);
+            _writer.AppendGenerated(sum);
+        }
     }
 
     /// <summary>
@@ -805,9 +861,18 @@ internal sealed partial class CSharpEmitter
                 : new ValueRange(Math.Min(first.Max, last.Min + (range.IsInclusive ? 0 : 1)), first.Max)).Intersect(FullRange(elementType));
             if (stride.Min > 0)
             {
-                // The body only runs when the start comes before the end.
-                Refine(range.End, range.IsInclusive ? TokenKind.GreaterOrEqual : TokenKind.Greater, first, loopScope);
-                Refine(range.Start, range.IsInclusive ? TokenKind.LessOrEqual : TokenKind.Less, last, loopScope);
+                // The body only runs when the start comes before the end. A bound with the name of the loop variable is another
+                // variable, which the body cannot read.
+                void RefineBound(ExpressionSyntax bound, TokenKind operation, ValueRange other)
+                {
+                    if (Unwrap(bound) is not NameExpressionSyntax name || name.Identifier.Text != loop.Syntax.Identifier.Text)
+                    {
+                        Refine(bound, operation, other, loopScope);
+                    }
+                }
+
+                RefineBound(range.End, range.IsInclusive ? TokenKind.GreaterOrEqual : TokenKind.Greater, first);
+                RefineBound(range.Start, range.IsInclusive ? TokenKind.LessOrEqual : TokenKind.Less, last);
             }
         }
 
@@ -825,7 +890,7 @@ internal sealed partial class CSharpEmitter
             var firstName = "__velaRangeStart" + identifier;
             _writer.WriteLine($"{elementCSharp} {firstName} = {CoerceCode(elementType, start, range.Start)};");
             _writer.WriteLine($"{elementCSharp} {endName} = {CoerceCode(elementType, end, range.End)};");
-            if (BatchLoopText(loop, loopScope, loopVariable, identifier, firstName, endName) is { } batches)
+            if (!_localStorage && BatchLoopText(loop, loopScope, loopVariable, identifier, firstName, endName) is { } batches)
             {
                 _writer.AppendGenerated(batches);
                 _isInBatch = true;
@@ -903,16 +968,25 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (!_optimize || vectorStart is null || _diagnostics.HasErrors)
+        if (!_optimize || vectorStart is null || _hasShortRows || _localStorage || _diagnostics.HasErrors)
         {
             LeaveLoop(outerSums, scope);
             return;
         }
 
-        if ((VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
-            ?? JoinedLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
-            ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)) is { } lines)
+        if (TryJoinIterations(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, loopStart, header, binding))
         {
+            Decision(loop.Syntax, true, "Combined independent iterations");
+            LeaveLoop(outerSums, scope);
+            return;
+        }
+
+        if ((VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+            ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+            ?? TableLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
+            ?? WholeSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)) is { } lines)
+        {
+            Decision(loop.Syntax, true, "Generated a vector, table or reduction fast path with scalar fallback");
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
             foreach (var line in lines)
@@ -925,6 +999,7 @@ internal sealed partial class CSharpEmitter
         }
         else if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding) is { } keptLoop)
         {
+            Decision(loop.Syntax, true, "Reused elements across iterations");
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
             foreach (var line in RowLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) ?? [])
@@ -940,10 +1015,15 @@ internal sealed partial class CSharpEmitter
         }
         else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
         {
+            Decision(loop.Syntax, true, "Paired independent loops");
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
             _writer.AppendGenerated(twinLoop);
             _writer.AppendGenerated(normalLoop);
+        }
+        else
+        {
+            Decision(loop.Syntax, false, "No independent vector, table or reduction pattern proven for this range");
         }
 
         LeaveLoop(outerSums, scope);

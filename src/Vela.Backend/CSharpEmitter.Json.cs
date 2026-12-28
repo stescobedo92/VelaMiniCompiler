@@ -16,7 +16,7 @@ internal sealed partial class CSharpEmitter
     // The code that reads and writes each record and enum, by the name of its struct.
     private readonly SortedDictionary<string, string> _jsonFormats = new(StringComparer.Ordinal);
 
-    private ExpressionResult EmitRecordJson(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments)
+    private ExpressionResult EmitRecordJson(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments, bool httpBody = false)
     {
         var isWrite = operation.Text == "serialize";
         if ((!isWrite && call.TypeArguments.Count != 1) || arguments.Length != 1)
@@ -26,22 +26,61 @@ internal sealed partial class CSharpEmitter
         }
 
         var type = isWrite ? arguments[0].Type : ResolveWrittenType(call.TypeArguments[0], call.Span);
-        if (type.Name is not ("List" or "Array" or "HashMap") && !_records.ContainsKey(type.Name))
+        if (JsonTypes(type, call.Span) is not { } types)
         {
-            Report("VEL3045", call.Span, $"Expected a record, a list or a map, received {type}.");
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        var types = $"{CSharpType(type)}, {JsonFormat(type, call.Span)}";
+        var input = httpBody ? arguments[0].Type : VelaType.Text;
+        var partial = operation.Text == "read_partial" ? "true" : "false";
         return operation.Text switch
         {
             "serialize" => EmitCoreFunction(call, operation, arguments, VelaType.Text, [type],
                 values => $"VelaJson.Serialize<{types}>({values[0]}, {SourceLocationCode(call)})"),
-            "deserialize" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [type]), [VelaType.Text],
-                values => $"VelaJson.Deserialize<{types}>({values[0]})"),
-            _ => EmitCoreFunction(call, operation, arguments, new VelaType("Result", [type, VelaType.Text]), [VelaType.Text],
-                values => $"VelaJson.Read<{types}>({values[0]}, isPartial: {(operation.Text == "read_partial" ? "true" : "false")})")
+            "deserialize" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [type]), [input],
+                values => httpBody ? $"{values[0]}.DeserializeJson<{types}>()" : $"VelaJson.Deserialize<{types}>({values[0]})"),
+            _ => EmitCoreFunction(call, operation, arguments, new VelaType("Result", [type, VelaType.Text]), [input],
+                values => httpBody ? $"{values[0]}.ReadJson<{types}>(isPartial: {partial})" : $"VelaJson.Read<{types}>({values[0]}, isPartial: {partial})")
         };
+    }
+
+    private string? JsonTypes(VelaType type, TextSpan site)
+    {
+        if (type.Name is not ("List" or "Array" or "HashMap") && !_records.ContainsKey(type.Name))
+        {
+            Report("VEL3045", site, $"Expected a record, a list or a map, received {type}.");
+            return null;
+        }
+
+        return $"{CSharpType(type)}, {JsonFormat(type, site)}";
+    }
+
+    // Fuse only the direct core call. A text kept in a variable, a user function named serialize, and malformed
+    // calls (including named or generic arguments) still go through their usual paths.
+    private ExpressionResult? TryEmitJsonResponse(CallExpressionSyntax call, SyntaxToken operation, Scope scope)
+    {
+        if (call.Arguments is not [var first, { Expression: CallExpressionSyntax
+            {
+                Callee: MemberAccessExpressionSyntax { Member.Text: "serialize", Receiver: NameExpressionSyntax alias },
+                TypeArguments.Count: 0, Arguments: [{ IsNamed: false } value]
+            } json }]
+            || !_coreModuleAliases.TryGetValue(alias.Identifier.Text, out var module) || module != "vela.core.json"
+            || ResolveModule(alias, scope) is not null)
+        {
+            return null;
+        }
+
+        var arguments = EmitCoreArguments(call with { Arguments = [first, value] }, scope);
+        var type = arguments[1].Type;
+        if (JsonTypes(type, json.Span) is not { } types)
+        {
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var created = operation.Text == "created";
+        var method = created ? "CreatedJson" : "ResponseJson";
+        return EmitLocatedFunction(call, operation, arguments, VelaType.HttpResponse, [created ? VelaType.Text : VelaType.Int, type],
+            values => $"VelaHttpResults.{method}<{types}>({values[0]}, {values[1]}, {SourceLocationCode(json)})");
     }
 
     /// <summary>Returns the struct that reads and writes a type, and writes it when it is the first time.</summary>

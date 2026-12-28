@@ -7,6 +7,25 @@ description: "Resumen de las versiones publicadas de Vela."
 
 Consulta también los [cambios de desarrollo](/es/overview/evolucion).
 
+## 0.14.0 {#v0-14-0}
+
+**Sumas de comprobación, grafos y funciones más rápidos.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-13), calcular un CRC-32 tarda un 72 % menos, llamar a una función que el programa recibe, un 50 % menos, y visitar un grafo, un 29 % menos.
+
+- Un bucle que calcula un CRC con una tabla da ocho pasos a la vez.
+- Una suma de números enteros, o de lo que devuelve una función, calcula dos resultados a la vez.
+- Una lista de listas que no sale de su función contiene los elementos de las listas interiores, y no una referencia a cada una.
+- Un arreglo o una lista de números que cada vuelta de un bucle crea otra vez usa la memoria de la vuelta anterior.
+- Multiplicar matrices muy pequeñas, de hasta 7 × 7, tarda alrededor de un 18 % menos que en la 0.13. En la 0.13 tardaba más que en la 0.12.
+
+Consulta la [guía de rendimiento](../guides/performance-tuning) para medir CPU, asignaciones y recolecciones de basura, revisar las decisiones del compilador y comparar versiones. El compilador puede reservar espacio en colecciones, fusionar sumas de enteros y convertir llamadas directas de cola en saltos.
+
+También hay [colecciones compactas y compartidas](../language/collections#storage), [peticiones HTTP con cancelación](../guides/rest#async-client), [caché de respuestas GET públicas](../guides/rest#server-load), [lotes de SQLite](../guides/data#batches) y [vistas diferidas](../guides/apps#rendering).
+
+**Corregido:**
+
+- Un bucle que llena un arreglo de `Double` podía dar números incorrectos. Ocurría cuando su cuerpo usaba una variable y después declaraba otra con el mismo nombre, como en `let y = a[i] * k; let k = 8;`.
+- Un bucle podía continuar después de un desbordamiento, o terminar con un error de .NET tras una división entre cero. Ocurría cuando su variable tenía el nombre de su propio límite, como en `for n in 0..n`.
+
 ## 0.13.0 {#v0-13-0}
 
 **Bucles más rápidos sobre números.** Compila otra vez tu programa. En la [comparación con otros lenguajes](../overview/performance#from-0-12), comparar dos secuencias tarda un 56 % menos, multiplicar dos matrices, un 38 % menos, una imagen del conjunto de Mandelbrot, un 36 % menos, y una suma de divisiones, un 30 % menos.

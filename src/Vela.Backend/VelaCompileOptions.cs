@@ -17,6 +17,17 @@ public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool 
 {
     public bool Profile { get; init; }
 
+    public bool ProfileMemory { get; init; }
+    public bool ProfileGc { get; init; }
+    public bool ProfileCpu { get; init; }
+    public string? FoldedStacksPath { get; init; }
+    public string? ProfileOutput { get; init; }
+    public IReadOnlySet<string>? HotFunctions { get; init; }
+    public long? AllocationBudget { get; init; }
+
+    /// <summary>Optional observer of optimization decisions, including their location in Vela source.</summary>
+    public Action<string, bool, string>? OptimizationReport { get; init; }
+
     /// <summary>
     /// Gets whether the generated code omits the checks that cannot fail and groups the others. The results and the
     /// failures of a program are the same without it, which the tests of the optimizer rely on.

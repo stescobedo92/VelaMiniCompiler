@@ -92,6 +92,30 @@ public sealed class AppTests
         """;
 
     [Fact]
+    public async Task AppBuildsOnlyTheRowsInTheSelectedWindow()
+    {
+        var lines = await LanguageFeatureTests.RunAsync("""
+            include vela.core.app as app;
+            fn update(state: Int, action: Int, ctx: AppContext<Int>) -> Int {
+                if action == 0 { ctx.batch([1, 2]); }
+                return state + action;
+            }
+            fn row(index: Int) -> View { return app.text($"row {index}"); }
+            fn view(state: Int) -> View {
+                return app.memo("list", state, fn() -> View {
+                    return app.virtual_list(10000, state, 2, row);
+                });
+            }
+            fn main() -> Void {
+                let t = app.test(0, update, view);
+                t.send(0);
+                print(t.screen());
+            }
+            """);
+        Assert.Equal(["row 3", "row 4"], lines.Select(static line => line.Trim()));
+    }
+
+    [Fact]
     public async Task AnApplicationRunsInATest()
     {
         var lines = await LanguageFeatureTests.RunAsync(Tasks + """

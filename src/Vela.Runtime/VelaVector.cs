@@ -261,15 +261,25 @@ public sealed partial class VelaVector<T> : ICollection<T>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Grow()
     {
-        if (_array.Length == 0)
+        _array = Larger(_array, _count);
+    }
+
+    /// <summary>Returns an array with the same elements and room for more than <paramref name="count"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static T[] Larger(T[] items, int count)
+    {
+        if (items.Length == 0)
         {
             // Four references and eight Ints take the same memory. Most small lists then never leave an array behind.
-            _array = new T[Unsafe.SizeOf<T>() <= sizeof(int) ? 8 : 4];
-            return;
+            return new T[Unsafe.SizeOf<T>() <= sizeof(int) ? 8 : 4];
         }
 
-        Array.Resize(ref _array, Math.Max((int)Math.Min(_array.Length * 2L, Array.MaxLength), checked(_count + 1)));
+        Array.Resize(ref items, Math.Max((int)Math.Min(items.Length * 2L, Array.MaxLength), checked(count + 1)));
+        return items;
     }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    internal static void ThrowChanged() => throw new VelaConcurrencyException("The list changed while a loop was reading it.");
 
     /// <summary>Enumerates the elements in index order without allocating an enumerator object.</summary>
     public struct Enumerator : IEnumerator<T>
@@ -320,8 +330,5 @@ public sealed partial class VelaVector<T> : ICollection<T>
         public readonly void Dispose()
         {
         }
-
-        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        private static void ThrowChanged() => throw new VelaConcurrencyException("The list changed while a loop was reading it.");
     }
 }

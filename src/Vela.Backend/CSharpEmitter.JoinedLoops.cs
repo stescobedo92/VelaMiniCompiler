@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Vela.Backend.Optimization;
 using Vela.Backend.Semantics;
 using Vela.Core.Lexing;
@@ -27,6 +28,9 @@ internal sealed partial class CSharpEmitter
     // The vector that stands for the elements that remain after the last block, which are computed one by one.
     private const int SingleElement = -1;
 
+    // Whether the loop that is being written only runs when its rows are too short for vectors.
+    private bool _hasShortRows;
+
     /// <summary>One of the iterations that run together.</summary>
     private sealed class JoinedIteration(string cursor, Scope scope)
     {
@@ -39,10 +43,20 @@ internal sealed partial class CSharpEmitter
         public List<string> Conditions { get; } = [];
     }
 
-    /// <summary>Returns the lines of a loop that does the first iterations in groups of four, or null if the loop does something else.</summary>
+    /// <summary>The parts of a loop that does its first iterations in groups of four.</summary>
+    /// <param name="Name">The name of a function for the work.</param>
+    /// <param name="Type">The C# type of the elements.</param>
+    /// <param name="Start">The C# variable with the first value of the loop, which the work advances.</param>
+    /// <param name="End">The C# variable with the end of the loop.</param>
+    /// <param name="First">The C# variable with the first element of each iteration.</param>
+    /// <param name="Count">The C# variable with the number of elements of each iteration.</param>
+    /// <param name="Setup">The lines that declare the last two.</param>
+    private sealed record JoinedLoop(string Name, string Type, string Start, string End, string First, string Count, List<string> Setup, List<string> Work);
+
+    /// <summary>Returns the parts of a loop that does the first iterations in groups of four, or null if the loop does something else.</summary>
     /// <param name="start">The C# variable with the first value of the loop, which the lines advance.</param>
     /// <param name="end">The C# variable with the end of the loop, which is not part of it.</param>
-    private List<string>? JoinedLoopLines(HirFor loop, RangeExpressionSyntax range, Scope scope, VariableSymbol variable, string identifier, string start, string end)
+    private JoinedLoop? JoinedLoopOf(HirFor loop, RangeExpressionSyntax range, Scope scope, VariableSymbol variable, string identifier, string start, string end)
     {
         if (_semantic is not null || range.Step is not null || range.IsInclusive || !variable.Type.IsSameAs(VelaType.Int)
             || loop.Body.Statements is not [.., ForStatementSyntax { IsDestructuring: false, Collection: RangeExpressionSyntax { Step: null, IsInclusive: false } elements } inner]
@@ -105,6 +119,132 @@ internal sealed partial class CSharpEmitter
 
         bool Mentions(SyntaxNode node) => OperationTree.Walk(node).Any(child => child is NameExpressionSyntax used && varying.Contains(used.Identifier.Text));
     }
+
+    /// <summary>
+    /// Returns a loop with its long rows in a function of its own, or null when it would need something that only the place of the
+    /// loop has.
+    /// </summary>
+    /// <remarks>
+    /// The work with vectors needs all the registers. In the same function, .NET would take them from the loop that goes element by
+    /// element too, which is the only one that runs when the matrices are very small.
+    /// </remarks>
+    /// <param name="normalLoop">The loop without this optimization.</param>
+    /// <param name="header">The first line of the loop.</param>
+    /// <param name="binding">The line that gives its value to the variable of the loop.</param>
+    private string? SeparateJoinedLoop(JoinedLoop joined, HirFor loop, Scope scope, VelaType returnType, string normalLoop, string header, string binding)
+    {
+        if (_hasClosures || _isEmittingAsyncFunction || _currentObject is not null)
+        {
+            return null;
+        }
+
+        var text = string.Join('\n', joined.Work) + normalLoop;
+        List<(string Type, string Name)> parameters = [("int", joined.Start), ("int", joined.End), ("int", joined.First), ("long", joined.Count)];
+        foreach (var variable in scope.VisibleVariables())
+        {
+            if (variable.Items is { } items && UsesName(text, items))
+            {
+                parameters.Add((CSharpType(variable.Type.TypeArguments[0]) + "[]", items));
+            }
+
+            if (variable.Name != loop.Syntax.Identifier.Text && IsCSharpName(variable.CSharpCode) && UsesName(text, variable.CSharpCode))
+            {
+                if (variable.Value is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type))
+                {
+                    return null;
+                }
+
+                parameters.Add((CSharpType(variable.Type), variable.CSharpCode));
+            }
+        }
+
+        // A name that the function has declared before is something that these variables do not explain.
+        var before = GeneratedNames().Matches(_writer.Since(_functionStart)).Select(static name => name.Value).ToHashSet(StringComparer.Ordinal);
+        before.ExceptWith(parameters.Select(static parameter => parameter.Name));
+        if (GeneratedNames().Matches(text).Any(name => before.Contains(name.Value)))
+        {
+            return null;
+        }
+
+        var start = _writer.Length;
+        var diagnostics = _diagnostics.Items.Count;
+        var wasRecording = Intermediate.IsRecording;
+        Intermediate.IsRecording = false;
+        _hasShortRows = true;
+        _loopDepth++;
+        try
+        {
+            foreach (var line in joined.Setup)
+            {
+                _writer.WriteLine(line);
+            }
+
+            _writer.WriteLine($"if (VelaLoops.HasRows<{joined.Type}>({joined.Start}, {joined.End}, {joined.Count}))");
+            _writer.WriteLine("{");
+            _writer.WriteLine($"    {joined.Start} = {joined.Name}({string.Join(", ", parameters.Select(static parameter => parameter.Name))});");
+            _writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+            _writer.WriteLine($"    int {joined.Name}({string.Join(", ", parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}"))})");
+            _writer.WriteLine("    {");
+            foreach (var line in joined.Work)
+            {
+                _writer.WriteLine(line);
+            }
+
+            _writer.WriteLine();
+            _writer.AppendGenerated(normalLoop);
+            _writer.WriteLine($"        return {joined.End};");
+            _writer.WriteLine("    }");
+            _writer.WriteLine("}");
+            _writer.WriteLine();
+            _writer.WriteLine(header);
+            _writer.WriteLine("{");
+            _writer.Indent();
+            _writer.WriteLine(binding);
+            _ = EmitBlock(loop.Body, scope, returnType, isTailBlock: false);
+            _writer.Unindent();
+            _writer.WriteLine("}");
+            return _writer.Since(start);
+        }
+        finally
+        {
+            _loopDepth--;
+            _hasShortRows = false;
+            _writer.Truncate(start);
+            _diagnostics.Truncate(diagnostics);
+            Intermediate.IsRecording = wasRecording;
+        }
+    }
+
+    /// <summary>Writes a loop again so that it does its first iterations in groups of four, if it only adds to the same elements.</summary>
+    /// <param name="loopStart">Where the text of the loop without this optimization starts, which goes to the end.</param>
+    private bool TryJoinIterations(
+        HirFor loop, RangeExpressionSyntax range, Scope scope, VariableSymbol variable, VelaType returnType, string identifier,
+        string start, string end, int loopStart, string header, string binding)
+    {
+        if (JoinedLoopOf(loop, range, scope, variable, identifier, start, end) is not { } joined)
+        {
+            return false;
+        }
+
+        var normalLoop = _writer.Since(loopStart);
+        _writer.Truncate(loopStart);
+        if (SeparateJoinedLoop(joined, loop, scope, returnType, normalLoop, header, binding) is { } separate)
+        {
+            _writer.AppendGenerated(separate);
+            return true;
+        }
+
+        foreach (var line in joined.Setup.Concat(joined.Work).Append(string.Empty))
+        {
+            _writer.WriteLine(line);
+        }
+
+        _writer.AppendGenerated(normalLoop);
+        return true;
+    }
+
+    [GeneratedRegex("__vela[A-Za-z0-9_]+")]
+    private static partial Regex GeneratedNames();
 
     /// <summary>Declares a value that an iteration computes before its elements.</summary>
     /// <param name="reads">The collections that the values come from. The loop cannot change them.</param>
@@ -182,7 +322,7 @@ internal sealed partial class CSharpEmitter
     private string? JoinedCollection(ExpressionSyntax receiver, VelaType element, Scope scope) =>
         IsReal(element) ? VectorCollection(receiver, new VectorLoop(string.Empty, string.Empty, scope, scope) { Element = element }) : null;
 
-    private List<string>? WriteJoinedLoop(
+    private JoinedLoop? WriteJoinedLoop(
         ForStatementSyntax inner, RangeExpressionSyntax elements, IndexExpressionSyntax target, AssignmentExpressionSyntax sum,
         JoinedIteration[] iterations, HashSet<string> reads, string prefix, string start, string end)
     {
@@ -245,10 +385,8 @@ internal sealed partial class CSharpEmitter
             (read.Contains(prefix, StringComparison.Ordinal) ? conditions : written.Conditions).Add($"VelaLoops.AreApart({written.Target}, VelaLoops.All({read}))");
         }
 
-        return
+        List<string> work =
         [
-            $"int {first} = {fromCode};",
-            $"long {count} = (long){toCode} - {first};",
             $"if (VelaLoops.CanJoin<{type}>({start}, {end}, {count}))",
             "{",
             $"    int {last} = (int)({first} + {count} - 1);",
@@ -256,7 +394,7 @@ internal sealed partial class CSharpEmitter
             $"    if ({string.Join(" && ", written.Conditions)})",
             "    {",
             .. written.References.Select(static line => "        " + line),
-            $"        {type}[] {saved} = VelaBatch.Rent<{type}>({written.Target}.Length);",
+            $"        {type}[] {saved} = VelaBatch.Saved<{type}>({written.Target}.Length);",
             $"        while ((long){end} - {start} >= {group})",
             "        {",
             $"            {written.Target}.CopyTo({saved});",
@@ -297,10 +435,11 @@ internal sealed partial class CSharpEmitter
             "            }",
             "        }",
             string.Empty,
-            $"        VelaBatch.Return({saved});",
+            $"        VelaBatch.Release({saved});",
             "    }",
             "}"
         ];
+        return new JoinedLoop(prefix, type, start, end, first, count, [$"int {first} = {fromCode};", $"long {count} = (long){toCode} - {first};"], work);
 
         VectorLoop ElementsOf(JoinedIteration iteration, string suffix)
         {

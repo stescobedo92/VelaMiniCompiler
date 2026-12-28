@@ -55,6 +55,49 @@ public sealed class NumberLoopTests
         Assert.Contains("Double ", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void SmallMatricesUseALoopOfTheirOwn()
+    {
+        const string Source = Functions + """
+            fn product(a: Array<Double>, b: Array<Double>, c: Array<Double>, n: Int) -> Void {
+                for i in 0..n {
+                    for k in 0..n {
+                        let x = a[i * n + k];
+                        for j in 0..n { c[i * n + j] += x * b[k * n + j]; }
+                    }
+                }
+            }
+            fn attempt(a: Array<Double>, b: Array<Double>, c: Array<Double>, n: Int) -> Void {
+                try { product(a, b, c, n); } catch VelaRuntimeException error { print(error.message); }
+                show(c);
+            }
+            fn main() -> Void {
+                for n in 0..10 {
+                    let size = n * n;
+                    attempt(reals(size, 0.5), reals(size, 0.25), Array<Double>(size), n);
+                    let same = reals(size, 0.125);
+                    attempt(same, same, same, n);
+                    for place in 0..size {
+                        for value in [1.7e308, -1.7e308] {
+                            let a = reals(size, 3.0);
+                            let b = reals(size, 5.0);
+                            a[place] = value;
+                            attempt(a, reals(size, 5.0), reals(size, 1.0), n);
+                            b[place] = value;
+                            attempt(reals(size, 3.0), b, reals(size, 1.0), n);
+                        }
+                        // One of the arrays is too short, so an index is wrong in the middle of the work.
+                        attempt(reals(place, 3.0), reals(size, 5.0), reals(size, 1.0), n);
+                        attempt(reals(size, 3.0), reals(place, 5.0), reals(size, 1.0), n);
+                        attempt(reals(size, 3.0), reals(size, 5.0), reals(place, 1.0), n);
+                    }
+                }
+            }
+            """;
+        Assert.Contains("VelaLoops.HasRows<", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        Assert.Contains("Index", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("let x = a[i * w + k];", "c[i * w + j] += x * b[k * w + j]", true)]
     [InlineData("let x = a[i * w + k];", "c[i * w + j] -= b[k * w + j] / x", true)]

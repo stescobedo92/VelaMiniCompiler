@@ -30,11 +30,7 @@ public sealed class CallbackAndCapabilityTests
     [Fact]
     public void CatalogLoadsAndRejectsUnknownCapability()
     {
-        var catalogPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "eng", "capabilities", "vela-capabilities.json"));
-        if (!File.Exists(catalogPath))
-        {
-            catalogPath = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "eng", "capabilities", "vela-capabilities.json"));
-        }
+        var catalogPath = Path.Combine(VelaBackendTests.FindRepositoryRoot(), "eng", "capabilities", "vela-capabilities.json");
 
         Assert.True(File.Exists(catalogPath), $"Missing catalog at {catalogPath}");
         var catalog = VelaCapabilityCatalog.Load(catalogPath);
