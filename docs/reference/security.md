@@ -63,7 +63,8 @@ findings SEC-01 through SEC-12.
   and `.bat` files with `cmd.exe`, so their arguments cannot have quotation
   marks, percent signs or line breaks.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
-  requires a per-session token with a time-bounded handshake.
+  requires a per-session token with a time-bounded handshake. The adapter closes
+  the port when the program connects.
 
 ## Functions for your program {#functions}
 

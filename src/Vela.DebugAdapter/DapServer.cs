@@ -22,6 +22,12 @@ internal sealed class DapServer : IDisposable
     /// <summary>Maximum accepted DAP message body (16 MiB); larger frames are rejected before allocating.</summary>
     internal const int MaxMessageBytes = 16 * 1024 * 1024;
 
+    /// <summary>Longest accepted first line of a connection to the debug port. The one of a program has about 100 characters.</summary>
+    internal const int MaxHelloLength = 4096;
+
+    /// <summary>Connections that can wait at the same time without having said who they are.</summary>
+    internal const int MaxWaitingConnections = 64;
+
     private readonly Stream _input;
     private readonly Stream _output;
     private readonly Lock _writeGate = new();
@@ -680,8 +686,10 @@ internal sealed class DapServer : IDisposable
         {
             using var document = JsonDocument.Parse(hello);
             var root = document.RootElement;
-            if (!root.TryGetProperty("type", out var type) || !type.ValueEquals("hello"u8)
-                || !root.TryGetProperty("token", out var tokenElement) || tokenElement.GetString() is not { } presented)
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || !type.ValueEquals("hello"u8)
+                || !root.TryGetProperty("token", out var tokenElement) || tokenElement.ValueKind != JsonValueKind.String
+                || tokenElement.GetString() is not { } presented)
             {
                 return false;
             }
@@ -693,6 +701,115 @@ internal sealed class DapServer : IDisposable
         catch (JsonException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Accepts connections until one presents the session token in its first line. Then it closes the port and the others. Any
+    /// program of this computer can connect, so the connections wait at the same time and none of them delays the debuggee.
+    /// </summary>
+    /// <param name="listener">The started listener of the debug port.</param>
+    /// <param name="sessionToken">The token of this session.</param>
+    /// <param name="helloTimeout">How long a connection can take to send its first line.</param>
+    /// <returns>The connection of the debuggee and the reader of its next lines.</returns>
+    internal static async Task<(TcpClient Client, StreamReader Reader)> AcceptAuthenticatedAsync(TcpListener listener, string sessionToken, TimeSpan helloTimeout)
+    {
+        var waiting = new List<(TcpClient Client, Task<StreamReader?> Hello)>();
+        var next = AcceptAsync(listener.AcceptTcpClientAsync);
+        try
+        {
+            while (true)
+            {
+                await Task.WhenAny([next, .. waiting.Select(static connection => connection.Hello)]).ConfigureAwait(false);
+                for (var i = waiting.Count - 1; i >= 0; i--)
+                {
+                    var (client, hello) = waiting[i];
+                    if (!hello.IsCompleted)
+                    {
+                        continue;
+                    }
+
+                    waiting.RemoveAt(i);
+                    if (await hello.ConfigureAwait(false) is { } reader)
+                    {
+                        return (client, reader);
+                    }
+
+                    client.Dispose();
+                }
+
+                if (next.IsCompleted)
+                {
+                    if (waiting.Count == MaxWaitingConnections)
+                    {
+                        // The debuggee speaks as soon as it connects, so the oldest silent connection is not the debuggee.
+                        waiting[0].Client.Dispose();
+                        waiting.RemoveAt(0);
+                    }
+
+                    var client = await next.ConfigureAwait(false);
+                    waiting.Add((client, ReadHelloAsync(client, sessionToken, helloTimeout)));
+                    next = AcceptAsync(listener.AcceptTcpClientAsync);
+                }
+            }
+        }
+        finally
+        {
+            listener.Stop();
+            foreach (var (client, _) in waiting)
+            {
+                client.Dispose();
+            }
+
+            // A connection that arrived at the same time belongs to nobody.
+            _ = next.ContinueWith(static last => last.Result.Dispose(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Returns the next connection. One that the other side ended before it was accepted is an error of that one only.</summary>
+    internal static async Task<TcpClient> AcceptAsync(Func<Task<TcpClient>> accept)
+    {
+        while (true)
+        {
+            try
+            {
+                return await accept().ConfigureAwait(false);
+            }
+            catch (SocketException exception) when (exception.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+            {
+                // Wait for the next one.
+            }
+        }
+    }
+
+    /// <summary>Returns the reader of a connection whose first line has the session token, or null for any other one.</summary>
+    private static async Task<StreamReader?> ReadHelloAsync(TcpClient client, string sessionToken, TimeSpan timeout)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(timeout);
+            var reader = new StreamReader(client.GetStream(), Encoding.UTF8);
+            var line = new char[MaxHelloLength];
+            for (var length = 0; length < line.Length; length++)
+            {
+                // The reader has its own buffer, and keeps there what follows the line.
+                if (await reader.ReadAsync(line.AsMemory(length, 1), limit.Token).ConfigureAwait(false) == 0)
+                {
+                    return null;
+                }
+
+                if (line[length] == '\n')
+                {
+                    return IsValidHello(new string(line, 0, length), sessionToken) ? reader : null;
+                }
+            }
+
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+        {
+            // The connection ended, was closed to make room or said nothing in time.
+            return null;
         }
     }
 
@@ -1022,13 +1139,10 @@ internal sealed class DapServer : IDisposable
         {
             try
             {
-                if (!await AcceptAuthenticatedAsync().ConfigureAwait(false))
-                {
-                    return;
-                }
-
+                (_debuggee, var reader) = await AcceptAuthenticatedAsync(_listener!, _sessionToken, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                _debuggeeReader = reader;
+                _debuggeeWriter = new StreamWriter(_debuggee.GetStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
                 SendConfig();
-                var reader = _debuggeeReader!;
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
                     using var document = JsonDocument.Parse(line);
@@ -1054,49 +1168,11 @@ internal sealed class DapServer : IDisposable
                     _server.SendStopped(reason);
                 }
             }
-            catch (Exception exception) when (exception is IOException or SocketException or JsonException or ObjectDisposedException or OperationCanceledException)
+            catch (Exception exception) when (exception is IOException or SocketException or JsonException or InvalidOperationException or OperationCanceledException)
             {
                 // The debuggee went away; the exit watcher reports the end of the session.
             }
         }
-
-        /// <summary>Accepts connections until one presents the session token in its hello line.</summary>
-        /// <returns>Whether an authenticated debuggee connected.</returns>
-        private async Task<bool> AcceptAuthenticatedAsync()
-        {
-            while (true)
-            {
-                var candidate = await _listener!.AcceptTcpClientAsync().ConfigureAwait(false);
-                var stream = candidate.GetStream();
-                var reader = new StreamReader(stream, Encoding.UTF8);
-                string? hello;
-                using (var helloTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                {
-                    try
-                    {
-                        hello = await reader.ReadLineAsync(helloTimeout.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // A connection that never says hello must not hold the session hostage.
-                        hello = null;
-                    }
-                }
-
-                if (hello is not null && IsValidHello(hello))
-                {
-                    _debuggee = candidate;
-                    _debuggeeReader = reader;
-                    _debuggeeWriter = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-                    return true;
-                }
-
-                reader.Dispose();
-                candidate.Dispose();
-            }
-        }
-
-        private bool IsValidHello(string hello) => DapServer.IsValidHello(hello, _sessionToken);
 
         private async Task ForwardAsync(StreamReader reader, string category)
         {

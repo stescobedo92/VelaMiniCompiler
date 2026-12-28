@@ -1,4 +1,6 @@
 ﻿using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -42,8 +44,138 @@ public sealed class DapServerTests
     [InlineData("{\"type\":\"hello\",\"pid\":1}", false)]
     [InlineData("{\"type\":\"stopped\",\"token\":\"abc123\"}", false)]
     [InlineData("not json", false)]
+    [InlineData("", false)]
+    [InlineData("[]", false)]
+    [InlineData("5", false)]
+    [InlineData("{\"type\":5,\"token\":\"abc123\"}", false)]
+    [InlineData("{\"type\":\"hello\",\"token\":5}", false)]
     public void IsValidHelloRequiresTheSessionToken(string hello, bool expected) =>
         Assert.Equal(expected, DapServer.IsValidHello(hello, "abc123"));
+
+    [Fact]
+    public async Task ConnectionsWithoutTheTokenDoNotDelayTheDebuggee()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        // The time limit is longer than the test, so nothing here waits for it.
+        var accepted = DapServer.AcceptAuthenticatedAsync(listener, "abc123", TimeSpan.FromMinutes(5));
+        var others = new List<TcpClient>();
+        try
+        {
+            for (var i = 0; i < DapServer.MaxWaitingConnections + 5; i++)
+            {
+                others.Add(await ConnectAsync(port, string.Empty));
+            }
+
+            // The first ones left their place to the last ones.
+            await EndsAsync(others[0]);
+
+            foreach (var line in new[] { "[]\n", "{\"type\":\"hello\",\"token\":5}\n", "{\"type\":\"hello\",\"token\":\"wrong\"}\n" })
+            {
+                using var wrong = await ConnectAsync(port, line);
+                await EndsAsync(wrong);
+            }
+
+            using var debuggee = await ConnectAsync(port, "{\"type\":\"hello\",\"token\":\"abc123\"}\nnext\n");
+            var (client, reader) = await accepted.WaitAsync(TimeSpan.FromSeconds(30));
+            using (client)
+            {
+                Assert.Equal(((IPEndPoint)debuggee.Client.LocalEndPoint!).Port, ((IPEndPoint)client.Client.RemoteEndPoint!).Port);
+                Assert.Equal("next", await reader.ReadLineAsync());
+            }
+
+            foreach (var other in others)
+            {
+                await EndsAsync(other);
+            }
+
+            await Assert.ThrowsAnyAsync<SocketException>(() => ConnectAsync(port, string.Empty));
+        }
+        finally
+        {
+            others.ForEach(static other => other.Dispose());
+        }
+    }
+
+    [Theory]
+    [InlineData(SocketError.ConnectionReset, true)]
+    [InlineData(SocketError.ConnectionAborted, true)]
+    [InlineData(SocketError.OperationAborted, false)]
+    [InlineData(SocketError.TooManyOpenSockets, false)]
+    public async Task AConnectionThatEndsEarlyDoesNotEndTheOthers(SocketError error, bool continues)
+    {
+        using var client = new TcpClient();
+        var failures = 3;
+        var accepted = DapServer.AcceptAsync(() => failures-- > 0 ? Task.FromException<TcpClient>(new SocketException((int)error)) : Task.FromResult(client));
+
+        if (continues)
+        {
+            Assert.Same(client, await accepted);
+        }
+        else
+        {
+            Assert.Equal(error, (await Assert.ThrowsAsync<SocketException>(() => accepted)).SocketErrorCode);
+        }
+    }
+
+    [Fact]
+    public async Task ConnectionsThatResetDoNotDelayTheDebuggee()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        for (var i = 0; i < 20; i++)
+        {
+            // Without a wait, the end of the connection is a reset. Nobody has accepted it yet.
+            using var other = await ConnectAsync(port, string.Empty);
+            other.LingerState = new LingerOption(enable: true, seconds: 0);
+        }
+
+        var accepted = DapServer.AcceptAuthenticatedAsync(listener, "abc123", TimeSpan.FromMinutes(5));
+        using var debuggee = await ConnectAsync(port, "{\"type\":\"hello\",\"token\":\"abc123\"}\n");
+        (await accepted.WaitAsync(TimeSpan.FromSeconds(30))).Client.Dispose();
+    }
+
+    [Fact]
+    public async Task ALongFirstLineEndsTheConnection()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var accepted = DapServer.AcceptAuthenticatedAsync(listener, "abc123", TimeSpan.FromMinutes(5));
+
+        using (var other = await ConnectAsync(port, new string('x', DapServer.MaxHelloLength)))
+        {
+            await EndsAsync(other);
+        }
+
+        using var debuggee = await ConnectAsync(port, "{\"type\":\"hello\",\"token\":\"abc123\"}\n");
+        (await accepted.WaitAsync(TimeSpan.FromSeconds(30))).Client.Dispose();
+    }
+
+    private static async Task<TcpClient> ConnectAsync(int port, string text)
+    {
+        var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, port);
+        await client.GetStream().WriteAsync(Encoding.UTF8.GetBytes(text));
+        return client;
+    }
+
+    /// <summary>Waits until the other side closes a connection.</summary>
+    private static async Task EndsAsync(TcpClient client)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            Assert.Equal(0, await client.GetStream().ReadAsync(new byte[1], limit.Token));
+        }
+        catch (IOException)
+        {
+            // The other side closed it with data that it had not read.
+        }
+    }
 
     [Fact]
     public void ParseVariablesAndEvaluateResolveSnapshotPaths()
