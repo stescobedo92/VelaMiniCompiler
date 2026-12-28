@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Upgrading
+
+- **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.13 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
+
 ## 0.13.0 — 2026-12-24
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-13-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-13-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
