@@ -15,6 +15,9 @@ A program that you build with Vela contains the .NET runtime. It also contains t
 that it uses: for example, SQLite, Npgsql, DuckDB, gRPC, YamlDotNet or Avalonia. `vela build` downloads those
 packages from NuGet, and they are not part of a Vela release. Check their licenses before you distribute the program.
 
+The registry server, which you build from this repository, also contains a list of common passwords from
+[SecLists](https://github.com/danielmiessler/SecLists), © 2018 Daniel Miessler, under the MIT license.
+
 ## MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

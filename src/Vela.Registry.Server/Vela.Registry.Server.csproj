@@ -11,6 +11,9 @@
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="CommonPasswords.txt.gz" LogicalName="CommonPasswords.txt.gz" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Vela.Packages\Vela.Packages.csproj" />
     <InternalsVisibleTo Include="Vela.Registry.Server.Tests" />
     <InternalsVisibleTo Include="Vela.Registry.Benchmarks" />

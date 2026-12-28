@@ -147,7 +147,9 @@ internal sealed record ProfileRequest(string? DisplayName, string? Bio, string? 
 /// <param name="RevokeApiKeys">Whether to delete every API key as well: yes, unless it is <see langword="false"/>.</param>
 internal sealed record PasswordRequest(string? CurrentPassword, string? NewPassword, bool? RevokeApiKeys);
 
-internal sealed record CodeRequest(string? Code);
+/// <param name="Code">A code of the authenticator app.</param>
+/// <param name="Password">The account's password; needed when the sign-in is not recent.</param>
+internal sealed record EnableTwoFactorRequest(string? Code, string? Password);
 
 internal sealed record DisableTwoFactorRequest(string? Password, string? Code);
 
@@ -168,6 +170,15 @@ internal record ApiKeyResponse(
 internal sealed record CreatedApiKey(
     string Id, string Name, IReadOnlyList<string> Scopes, string Pattern, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? LastUsedAt, string Secret)
     : ApiKeyResponse(Id, Name, Scopes, Pattern, CreatedAt, ExpiresAt, LastUsedAt);
+
+/// <param name="Id">Names the session in this API; it is not its token.</param>
+/// <param name="CreatedAt">When the account signed in.</param>
+/// <param name="ExpiresAt">When it ends if nobody uses it again.</param>
+/// <param name="Current">Whether the request came from this session.</param>
+internal sealed record SessionResponse(string Id, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool Current);
+
+/// <param name="Password">The account's password; needed when the sign-in is not recent.</param>
+internal sealed record ConfirmationRequest(string? Password);
 
 internal sealed record InvitationResponse(string PackageId, string InvitedBy, DateTimeOffset CreatedAt);
 
@@ -215,13 +226,15 @@ internal sealed record RestoreSearchResult(string Name, string Version, string K
 [JsonSerializable(typeof(LoginRequest))]
 [JsonSerializable(typeof(ProfileRequest))]
 [JsonSerializable(typeof(PasswordRequest))]
-[JsonSerializable(typeof(CodeRequest))]
+[JsonSerializable(typeof(EnableTwoFactorRequest))]
 [JsonSerializable(typeof(DisableTwoFactorRequest))]
 [JsonSerializable(typeof(TwoFactorSetup))]
 [JsonSerializable(typeof(RecoveryCodes))]
 [JsonSerializable(typeof(ApiKeyRequest))]
 [JsonSerializable(typeof(IReadOnlyList<ApiKeyResponse>))]
 [JsonSerializable(typeof(CreatedApiKey))]
+[JsonSerializable(typeof(IReadOnlyList<SessionResponse>))]
+[JsonSerializable(typeof(ConfirmationRequest))]
 [JsonSerializable(typeof(IReadOnlyList<InvitationResponse>))]
 [JsonSerializable(typeof(IReadOnlyList<PendingInvitation>))]
 [JsonSerializable(typeof(ListingRequest))]

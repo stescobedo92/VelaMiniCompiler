@@ -167,6 +167,22 @@ internal static class RegistrySchema
             id INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL);
         ALTER TABLE tuf_targets ADD COLUMN signature TEXT NOT NULL DEFAULT '';
         ALTER TABLE tuf_targets DROP COLUMN content;
+        """,
+
+        // Grows when the password or two-factor authentication changes, so that a sign-in that began before does not count.
+        "ALTER TABLE users ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 0;",
+
+        // Sessions last 30 days at most, also the ones from before that limit.
+        "UPDATE sessions SET expires_at = min(expires_at, created_at + 2592000000);",
+
+        // What names have in common when only their separators differ. It is not unique, because older names and imports can match.
+        """
+        ALTER TABLE packages ADD COLUMN folded TEXT NOT NULL DEFAULT '';
+        ALTER TABLE prefixes ADD COLUMN folded TEXT NOT NULL DEFAULT '';
+        UPDATE packages SET folded = fold_name(name);
+        UPDATE prefixes SET folded = fold_name(prefix);
+        CREATE INDEX ix_packages_folded ON packages(folded);
+        CREATE INDEX ix_prefixes_folded ON prefixes(folded);
         """
     ];
 
@@ -175,6 +191,7 @@ internal static class RegistrySchema
     /// <summary>Applies the steps up to <paramref name="target"/>; tests create the database of an older version with it.</summary>
     internal static void Migrate(RegistrySession session, int target)
     {
+        session.Connection.CreateFunction<string, string>("fold_name", SimilarNames.Fold, isDeterministic: true);
         session.Execute("BEGIN IMMEDIATE");
         var applied = (int)session.Number("PRAGMA user_version");
         if (applied > Steps.Length)
