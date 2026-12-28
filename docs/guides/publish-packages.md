@@ -163,11 +163,12 @@ vela build
 when the author has unlisted one of them. Building never downloads anything: it
 uses the restored copies.
 
-`vela.lock` also has the SHA-256 of each archive. A published version never
-changes, so `restore`, `update` and `build` stop when the registry or the cache has
-another archive for a locked version, even with a valid signature. Ask the owner of
-the package or the operator of the registry what happened. To accept the new
-archive, delete the entry of that package from `vela.lock` and run
+`vela.lock` also has the SHA-256 of each archive, and only that archive is used. A
+published version never changes, so `restore` stops when it needs a locked version
+and the registry has another archive for it, even with a valid signature. A computer
+that has the right archive in its cache does not ask the registry, so it goes on.
+Ask the owner of the package or the operator of the registry what happened. To
+accept the new archive, delete the entry of that package from `vela.lock` and run
 `vela package restore`.
 
 A lock written by an earlier version of Vela has no hashes. It stays valid, and the
@@ -184,9 +185,20 @@ range such as `^1.0.0` never selects a prerelease. Name one explicitly, as in
 `examples.receipt@2.0.0-rc.1`, or use a range that contains one, such as
 `^2.0.0-rc.1`.
 
-An application uses one version of each package. When two packages need versions
-that are not compatible, the error names both. Add the dependency to the
-application with a version that both accept.
+An application uses one version of each package. When two packages accept
+different ranges, `restore` chooses the newest version that both accept. For
+example, `^1.0.0` and `~1.2.0` give the newest 1.2, and the command says which
+package decides it:
+
+```text
+Note acme.core is at v1.2.4, because 'acme.beta' needs ~1.2.0
+```
+
+A prerelease is chosen only when every range accepts it. A version that its author
+unlisted is chosen only when one of the packages names exactly that version. When
+there is no version for all, the error names two packages that exclude each other:
+use versions of them that accept the same one. The order of the dependencies in `vela.toml` and
+the speed of the network do not change the result.
 
 The name of a package can exist in two registries with other code. A dependency
 of a published package comes from the registry of that package, and two packages
@@ -210,4 +222,5 @@ when an archive has no hash. Without the option,
 
 `VELA_HOME` moves the cache, the trust records, the default registry and the
 stored credentials to another directory. Cache its `cache` directory to avoid
-downloading packages again.
+downloading packages again: `restore` checks what is there against `vela.lock`, and
+asks the registry only for what is missing.
