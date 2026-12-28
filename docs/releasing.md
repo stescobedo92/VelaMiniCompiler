@@ -97,7 +97,8 @@ The macOS installer stores `vela`, `vela-lsp` and `vela-dap` in
 `/usr/local/lib/vela` and creates a link to each one in `/usr/local/bin`. DEB and RPM
 packages use that same layout. Installers and portable archives include `runtime/` plus `global.json`; this support project is
 what lets an installed compiler lower and publish programs outside the Vela
-repository. The bare standalone binary is supplied for inspection, while the
+repository. The bare standalone binary is supplied for inspection. It has no
+`runtime/`, so it cannot build programs, not even inside the repository. The
 portable archive is the complete relocatable distribution.
 
 Every platform job creates a GitHub provenance attestation for the standalone
