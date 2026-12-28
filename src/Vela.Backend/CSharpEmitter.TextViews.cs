@@ -20,10 +20,11 @@ internal sealed partial class CSharpEmitter
     private bool UsesViews => _optimize && !_isEmittingAsyncFunction && !_options.DebugHooks;
 
     /// <summary>Finds the variables of a function that can be views.</summary>
-    private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync)
+    private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync, VelaType result, string? name)
     {
         InspectStatements(statements);
-        _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements) : OwnedCollections.None;
+        _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements, TextOperation) : OwnedCollections.None;
+        _builderEnds = BuilderEnds.Of(statements, !result.IsSameAs(VelaType.Unit), _owned.Builders, result.IsSameAs(VelaType.Text) ? null : name);
         _textViews = _optimize && !isAsync && !_options.DebugHooks && _coreModuleAliases.ContainsValue(TextModule)
             ? TextViews.Of(parameters, statements, TextOperation)
             : new HashSet<int>();

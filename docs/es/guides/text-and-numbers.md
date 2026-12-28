@@ -58,6 +58,7 @@ Position of 'dog': 2
 
 - `text.code_at` devuelve un número y no crea ningún texto, así que un bucle sobre un texto largo no usa memoria.
 - `value = value + part` en un bucle copia el texto cada vez. Un `TextBuilder` copia cada parte una sola vez. Úsalo cuando el número de partes no sea pequeño. Para una lista de partes basta `text.join`.
+- Una función puede crear su propio `TextBuilder`, llenarlo y devolver `to_text()`. Si nadie más tiene el constructor, el hilo vuelve a usar su memoria para el texto siguiente. Para escribir muchas partes en un texto largo, pasa el constructor a las funciones: cada parte se escribe una sola vez.
 - `counts.get_or(word, 0)` sustituye una búsqueda con `contains` y otra con el índice.
 
 ## Redondear importes {#rounding}

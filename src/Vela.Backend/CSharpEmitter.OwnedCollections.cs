@@ -113,6 +113,7 @@ internal sealed partial class CSharpEmitter
         _canUseStack = false;
         _reused.Clear();
         _bodyTupleKeys.Clear();
+        _takenBuilders.Clear();
         _functionStart = _writer.Length;
     }
 
