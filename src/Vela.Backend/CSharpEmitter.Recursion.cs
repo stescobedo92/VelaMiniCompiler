@@ -1,4 +1,5 @@
 using Vela.Backend.Semantics;
+using Vela.Core.Lexing;
 using Vela.Core.Syntax;
 
 namespace Vela.Backend;
@@ -94,13 +95,14 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>
-    /// Whether a function only returns a short expression. Its checks make it look large to .NET, which would then call it
-    /// instead of computing the expression in the loop that needs it.
+    /// Whether a function only returns a short expression, or the one that a match picks. Its checks make it look large to
+    /// .NET, which would then call it instead of computing the expression in the loop that needs it. A call also copies
+    /// every field of an enum with data, and the loop only needs the ones of one variant.
     /// </summary>
     private bool IsShort(FunctionDeclarationSyntax function)
     {
         if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
-            || OnlyResult(function) is not { } result)
+            || (OnlyResult(function) ?? (SyntaxNode?)OnlyMatch(function)) is not { } result)
         {
             return false;
         }
@@ -109,7 +111,9 @@ internal sealed partial class CSharpEmitter
         var nodes = 0;
         foreach (var node in OperationTree.Walk(result))
         {
-            if (++nodes > limit || node is LambdaExpressionSyntax or MatchExpressionSyntax
+            // Both ways to write a match have the same size here. One over texts compares characters, so a call adds little to it.
+            nodes += node is BlockSyntax or ReturnStatementSyntax ? 0 : 1;
+            if (nodes > limit || node is LambdaExpressionSyntax or ValueMatchPatternSyntax { Value: LiteralExpressionSyntax { LiteralToken.Kind: TokenKind.StringLiteral } }
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
@@ -131,6 +135,16 @@ internal sealed partial class CSharpEmitter
         [ExpressionStatementSyntax { Expression: not AssignmentExpressionSyntax and var value }] => value,
         _ => null
     };
+
+    /// <summary>Returns the match of a function that does nothing but return a value in each case, or null for any other function.</summary>
+    private static MatchStatementSyntax? OnlyMatch(FunctionDeclarationSyntax function) =>
+        function.Body.Statements is [MatchStatementSyntax match]
+        && match.Cases.All(static item => OnlyReturns(item.Body))
+        && (match.DefaultClause is null || OnlyReturns(match.DefaultClause.Body))
+            ? match
+            : null;
+
+    private static bool OnlyReturns(BlockSyntax block) => block.Statements is [ReturnStatementSyntax { Expression: not null }];
 
     /// <summary>Replaces the function written since <paramref name="start"/> with its copies.</summary>
     private void WriteUnrolled(int start, string name, int levels)

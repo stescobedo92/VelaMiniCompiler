@@ -1200,6 +1200,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"var {subjectName} = {subject.Code};");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var hasCase = false;
+        var isLastCertain = false;
         var everyCaseReturns = match.Cases.Count > 0;
         var outerBindingScope = _bindingScope;
         foreach (var matchCase in match.Cases)
@@ -1257,7 +1258,15 @@ internal sealed partial class CSharpEmitter
                     break;
             }
 
-            _writer.WriteLine(hasCase ? $"else if ({condition})" : $"if ({condition})");
+            isLastCertain = IsLastCaseCertain && match.DefaultClause is null && ReferenceEquals(matchCase, match.Cases[^1])
+                && IsExhaustiveMatch(subject.Type, isOption, isResult, isEnum ? enumSymbol : null, seen);
+            _writer.WriteLine((hasCase, isLastCertain) switch
+            {
+                (false, false) => $"if ({condition})",
+                (false, true) => "if (true)",
+                (true, false) => $"else if ({condition})",
+                (true, true) => "else"
+            });
             _writer.WriteLine("{");
             _writer.Indent();
             everyCaseReturns &= EmitBlock(matchCase.Body, caseScope, returnType, isTailBlock: isTail);
@@ -1290,7 +1299,7 @@ internal sealed partial class CSharpEmitter
             var missing = GetMissingMatchPatterns(subject.Type, enumSymbol, seen);
             Report("VEL3024", match.Span, $"Match over '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every variant/member or add a default block.");
         }
-        else
+        else if (!isLastCertain)
         {
             _writer.WriteLine("else");
             _writer.WriteLine("{");
@@ -1480,10 +1489,20 @@ internal sealed partial class CSharpEmitter
         || enumSymbol is not null && enumSymbol.Syntax.Members.All(member => seen.Contains("value|" + EscapeIdentifier(subjectType.Name) + "." + EscapeIdentifier(member.Identifier.Text)));
 
     /// <summary>
+    /// Whether the last case of an exhaustive match takes every value that the others leave, without a test. No other
+    /// value exists. <c>Bool</c>, <c>Option</c> and <c>Result</c> have two states, and each one excludes the other. A value
+    /// of an enum is always one of its members: its default value is the first one, and an enum has at least one (P009). Nothing
+    /// converts a number to an enum, native functions, NuGet packages and SQL columns cannot return one, and the
+    /// readers of JSON, GraphQL and gRPC only make a member that they found. A new way to make a value of an enum has to
+    /// reject the ones that are not a member too. Without optimizations the generated program keeps the test and its failure.
+    /// </summary>
+    private bool IsLastCaseCertain => _optimize;
+
+    /// <summary>
     /// Lowers a match expression to a C# switch expression, which evaluates the subject once and allocates
     /// nothing. Literal and enum cases become constant patterns (so the C# compiler can build jump tables),
-    /// variants become property patterns that bind the payload, and a verified-exhaustive match without a
-    /// default gets an unreachable throwing arm to satisfy C#'s own exhaustiveness check.
+    /// variants become property patterns that bind the payload, and the last arm of a verified-exhaustive match
+    /// takes every value that is left (see <see cref="IsLastCaseCertain"/>).
     /// </summary>
     private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope, VelaType? expected)
     {
@@ -1497,7 +1516,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var patterns = new List<string>(match.Arms.Count);
+        var patterns = new List<(string Test, string? Name)>(match.Arms.Count);
         var values = new List<(ExpressionResult Value, ExpressionSyntax Syntax)>(match.Arms.Count);
         var hasDefault = false;
         var outerBindingScope = _bindingScope;
@@ -1514,35 +1533,35 @@ internal sealed partial class CSharpEmitter
             {
                 case null:
                     hasDefault = true;
-                    patterns.Add("_");
+                    patterns.Add(("_", null));
                     break;
                 case VariantMatchPatternSyntax variant when isEnum && enumSymbol!.IsAlgebraic:
                     var armName = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
                     _ = BindAlgebraicPattern(variant.Qualifier, variant.Variant, variant, enumSymbol, armName, armScope, seen, variant.ModuleQualifier);
-                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(variant.Variant.Text)} }} {armName}");
+                    patterns.Add(($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(variant.Variant.Text)} }}", armName));
                     break;
                 case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax or MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax } } unitVariant }
                     when isEnum && enumSymbol!.IsAlgebraic:
                     _ = BindUnitVariant(unitVariant, enumSymbol, "__velaUnused", armScope, seen);
-                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(unitVariant.Member.Text)} }}");
+                    patterns.Add(($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(unitVariant.Member.Text)} }}", null));
                     break;
                 case var bareUnit when isEnum && enumSymbol!.IsAlgebraic && IsBareEnumMember(bareUnit, enumSymbol, out var unitVariantName):
                     _ = BindAlgebraicPattern(null, unitVariantName, null, enumSymbol, "__velaUnused", armScope, seen);
-                    patterns.Add($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(unitVariantName.Text)} }}");
+                    patterns.Add(($"{{ __velaCase: {EscapeIdentifier(enumSymbol.Key)}.__VelaCase.{EscapeIdentifier(unitVariantName.Text)} }}", null));
                     break;
                 case var bareMember when isEnum && IsBareEnumMember(bareMember, enumSymbol, out var memberName):
-                    patterns.Add(BindBareEnumMember(memberName, enumSymbol!, seen));
+                    patterns.Add((BindBareEnumMember(memberName, enumSymbol!, seen), null));
                     break;
                 case VariantMatchPatternSyntax variant:
                     var designation = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
                     _ = BindVariantPattern(variant, subject.Type, designation, isOption, isResult, armScope, seen);
                     patterns.Add(variant.Variant.Text switch
                     {
-                        "Some" => $"{{ HasValue: true }} {designation}",
-                        "None" => "{ IsNone: true }",
-                        "Ok" => $"{{ IsSuccess: true }} {designation}",
-                        "Err" => $"{{ IsFailure: true }} {designation}",
-                        _ => $"var {designation} when false"
+                        "Some" => ("{ HasValue: true }", designation),
+                        "None" => ("{ IsNone: true }", null),
+                        "Ok" => ("{ IsSuccess: true }", designation),
+                        "Err" => ("{ IsFailure: true }", designation),
+                        _ => ($"var {designation} when false", null)
                     });
                     break;
                 case ValueMatchPatternSyntax valuePattern:
@@ -1567,7 +1586,7 @@ internal sealed partial class CSharpEmitter
                         Report("VEL3024", valuePattern.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
                     }
 
-                    patterns.Add(CoerceCode(subject.Type, value, valuePattern));
+                    patterns.Add((CoerceCode(subject.Type, value, valuePattern), null));
                     break;
             }
 
@@ -1589,13 +1608,16 @@ internal sealed partial class CSharpEmitter
 
         var resultType = UnifyValueTypes(values, expected);
         var code = new StringBuilder("(").Append(subject.Code).Append(" switch { ");
-        for (var index = 0; index < patterns.Count; index++)
+        var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain;
+        foreach (var (index, (test, name)) in patterns.Index())
         {
-            code.Append(patterns[index]).Append(" => ").Append(BranchCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
+            var isTested = !isLastCertain || index < patterns.Count - 1;
+            code.Append(isTested ? test : name is null ? "_" : "var").Append(name is null ? "" : " " + name)
+                .Append(" => ").Append(BranchCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
         }
 
         // C# knows that 'true' and 'false' are every case, and rejects another one.
-        if (!hasDefault && !subject.Type.IsSameAs(VelaType.Bool))
+        if (!hasDefault && !isLastCertain && !subject.Type.IsSameAs(VelaType.Bool))
         {
             code.Append("_ => throw new InvalidOperationException(\"Unreachable exhaustive Vela match.\"), ");
         }

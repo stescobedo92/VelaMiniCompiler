@@ -13,6 +13,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- A `match` that names every case of an enum, an optional value or a `Result` does not test the last one, because no other value exists. A short function that only returns a `match` enters the loops that call it, so they do not copy the whole enum in each call.
 
 ### Added
 
