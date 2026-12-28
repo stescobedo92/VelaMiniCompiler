@@ -130,6 +130,12 @@ for (const [name, from, to, expected] of [
   });
 }
 
+test('only the site has one group for all its runs', () => {
+  const shared = good.replace(/on:[^]*cancel-in-progress: true/, 'on: [push]\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: pages\n  cancel-in-progress: false');
+  assert.deepEqual(findProblems('docs.yml', shared), []);
+  assert.ok(findProblems('ci.yml', shared).some(problem => /another run ends/.test(problem)));
+});
+
 test('reads all YAML of the workflows or refuses it', () => {
   assert.deepEqual(parse("a: 'it''s' # note\nb:\n- x\n- c: |\n    one\n\n    two\n  d: [1, 2]\n"), { a: "it's", b: ['x', { c: 'one\n\ntwo\n', d: ['1', '2'] }] });
   for (const text of ['a: b # \u0085c: d\n', 'a: b\u00a0# c\n', 'a: b\u2028c: d\n', 'a: b\rc: d\n', 'a: b\tc\n', 'a: &anchor\n', 'a: *anchor\n', 'a: {b: c}\n', 'a: b\n  c\n', 'a: 1\na: 2\n', '__proto__: 1\n', '- constructor: 1\n', 'a: "\\x41"\n', '"a": b\n', 'a:\n  b: 1\n c: 2\n', 'a: 1\n- b\n', 'a:\n  b: 1\n  - c\n', 'a:\n  - b\n  c: 1\n', 'a: b: c\n', '\ta: b\n']) {
