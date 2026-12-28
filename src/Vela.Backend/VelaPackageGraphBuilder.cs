@@ -4,7 +4,7 @@ namespace Vela.Backend;
 
 /// <summary>One registry dependency that must be located on disk.</summary>
 /// <param name="Name">The package name.</param>
-/// <param name="VersionRange">The accepted versions.</param>
+/// <param name="VersionRange">The accepted versions: the range of whoever asks first, and also those that refused another version.</param>
 /// <param name="Source">The registry, or <see langword="null"/> when neither the manifests nor the user name one.</param>
 /// <param name="LockedVersion">The version recorded in the lock file for the same range and registry.</param>
 /// <param name="ManifestPath">The manifest that declares the dependency.</param>
@@ -26,9 +26,11 @@ internal readonly record struct VelaLocatedPackage(string Directory, string? Arc
 /// </summary>
 /// <remarks>
 /// Packages are visited breadth first, so a version that the application asks for directly is chosen before any that its
-/// dependencies ask for. A later request for the same package must accept the chosen version; otherwise the graph is an
-/// error, because two versions of one module cannot be linked together. It must also ask the same registry: whoever publishes
-/// in one cannot take the place of a package of another. Only the application chooses the registry of a package for all.
+/// dependencies ask for. A later request for the same package must accept the chosen version, because two versions of one module
+/// cannot be linked together. When it does not, the selection starts again and that package has to satisfy this range as well,
+/// so the result is the newest version that both accept, or an error when there is none. A later request must also ask the same
+/// registry: whoever publishes in one cannot take the place of a package of another. Only the application chooses the registry
+/// of a package for all.
 /// <para>
 /// A package is located as soon as somebody asks for it, so several arrive at the same time. The choices do not depend on which
 /// one arrives first: they are made in the order above, and the same is true of the error when there is one.
@@ -38,11 +40,16 @@ internal sealed class VelaPackageGraphBuilder(
     IReadOnlyDictionary<string, VelaPackageLockPackage> locked,
     Func<VelaPackageRequest, CancellationToken, ValueTask<VelaLocatedPackage>> locate)
 {
+    // Each attempt adds a range, and a graph has few conflicts. The limit is for packages written to have no end.
+    private const int MaxAttempts = 100;
+
+    private readonly Dictionary<string, Refusal> _refusals = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<VelaPackageRequest, Task<VelaLocatedPackage>> _located = [];
     private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Selection> _selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private Node? _application;
+    private int _attempts;
 
     // Reading the user's settings is only worth it when a dependency has no registry of its own.
     private readonly Lazy<string?> _defaultSource = new(ReadDefaultSource);
@@ -52,7 +59,15 @@ internal sealed class VelaPackageGraphBuilder(
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
         {
-            return await SelectAsync(rootManifestPath, stopping.Token).ConfigureAwait(false);
+            VelaPackageGraph? graph;
+            while ((graph = await SelectAsync(rootManifestPath, stopping.Token).ConfigureAwait(false)) is null)
+            {
+                _selected.Clear();
+                _nodes.Clear();
+                _requested.Clear();
+            }
+
+            return graph;
         }
         finally
         {
@@ -63,7 +78,8 @@ internal sealed class VelaPackageGraphBuilder(
         }
     }
 
-    private async ValueTask<VelaPackageGraph> SelectAsync(string rootManifestPath, CancellationToken cancellationToken)
+    /// <summary>Selects the whole graph, or returns <see langword="null"/> when a package refused a version and there may be another one.</summary>
+    private async ValueTask<VelaPackageGraph?> SelectAsync(string rootManifestPath, CancellationToken cancellationToken)
     {
         var root = _application = Add(rootManifestPath, source: null, published: false, cancellationToken);
         var pending = new Queue<Node>();
@@ -75,6 +91,11 @@ internal sealed class VelaPackageGraphBuilder(
                 var (path, source) = dependency.VersionRange is null
                     ? (SelectLocal(node, dependency), node.Source)
                     : await SelectRegistryAsync(node, dependency, cancellationToken).ConfigureAwait(false);
+                if (path is null)
+                {
+                    return null;
+                }
+
                 if (!_nodes.TryGetValue(path, out var target))
                 {
                     target = Add(path, source, published: dependency.VersionRange is not null, cancellationToken);
@@ -111,9 +132,10 @@ internal sealed class VelaPackageGraphBuilder(
         foreach (var dependency in node.Manifest.Dependencies)
         {
             if (_requested.Add(dependency.Name) && dependency.VersionRange is not null
-                && SourceOf(node, dependency) is { } registry && (!published || VelaRegistrySource.IsSame(source, registry)))
+                && SourceOf(node, dependency) is { } registry && (!published || VelaRegistrySource.IsSame(source, registry))
+                && CreateRequest(node, dependency, registry) is { } request)
             {
-                _ = LocateAsync(CreateRequest(node, dependency, registry), cancellationToken);
+                _ = LocateAsync(request, cancellationToken);
             }
         }
 
@@ -157,7 +179,8 @@ internal sealed class VelaPackageGraphBuilder(
         return path;
     }
 
-    private async ValueTask<(string Path, string? Source)> SelectRegistryAsync(Node node, VelaPackageDependency dependency, CancellationToken cancellationToken)
+    /// <summary>Selects the version of a package. The path is <see langword="null"/> when the selection has to start again.</summary>
+    private async ValueTask<(string? Path, string? Source)> SelectRegistryAsync(Node node, VelaPackageDependency dependency, CancellationToken cancellationToken)
     {
         var range = dependency.VersionRange!;
         if (_selected.TryGetValue(dependency.Name, out var selection))
@@ -165,9 +188,10 @@ internal sealed class VelaPackageGraphBuilder(
             var version = selection.Version ?? VelaPackageResolver.LoadManifest(selection.Path).Version;
             if (!Accepts(range, version))
             {
-                throw new VelaPackageException(
-                    $"'{node.Manifest.Name}' needs '{dependency.Name}' {range}, but '{selection.RequestedBy}' selected version {version}. "
-                    + $"Declare a version of '{dependency.Name}' that both accept in the application.");
+                var explanation = $"'{node.Manifest.Name}' needs '{dependency.Name}' {range}, but '{selection.RequestedBy}' selected version {version}.";
+                return selection.VersionRange is not null && Refuse(dependency.Name, range, explanation)
+                    ? (null, null)
+                    : throw new VelaPackageException($"{explanation} Use versions of these packages that accept the same '{dependency.Name}'.");
             }
 
             return selection.VersionRange is null || selection.IsChosenByApplication || VelaRegistrySource.IsSame(selection.Source, SourceOf(node, dependency))
@@ -185,20 +209,50 @@ internal sealed class VelaPackageGraphBuilder(
                 + $"A published package can only depend on packages of its registry. If you trust the other one, declare '{dependency.Name}' in the application.");
         }
 
-        var (directory, archive) = await LocateAsync(CreateRequest(node, dependency, source), cancellationToken).ConfigureAwait(false);
+        var refusal = _refusals.GetValueOrDefault(dependency.Name);
+        string directory;
+        string? archive;
+        try
+        {
+            var request = CreateRequest(node, dependency, source) ?? throw new VelaPackageException("Their ranges have no version in common.");
+            (directory, archive) = await LocateAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (refusal is not null && exception is VelaPackageException or VelaRegistryRestoreException)
+        {
+            throw new VelaPackageException($"{refusal!.Explanation} No other version could be chosen for all. {exception.Message}");
+        }
+
         var path = VelaPackageResolver.ResolveManifestPath(directory);
         _selected.Add(dependency.Name, new Selection(path, Path.GetFileName(directory), range, source, archive, node.Manifest.Name, ReferenceEquals(node, _application)));
         return (path, source);
     }
 
-    private VelaPackageRequest CreateRequest(Node node, VelaPackageDependency dependency, string? source)
+    // Returns whether a new attempt can help: it cannot when the range was already there.
+    private bool Refuse(string name, string range, string explanation)
     {
-        // The lock is a file that anybody can edit, so its version counts only when the range accepts it.
+        if (!_refusals.TryGetValue(name, out var refusal))
+        {
+            _refusals.Add(name, refusal = new Refusal(explanation));
+        }
+
+        return ++_attempts < MaxAttempts && refusal.Ranges.Add(range);
+    }
+
+    /// <summary>Describes what to locate, or returns <see langword="null"/> when the known ranges exclude each other.</summary>
+    private VelaPackageRequest? CreateRequest(Node node, VelaPackageDependency dependency, string? source)
+    {
         var range = dependency.VersionRange!;
+        var accepted = _refusals.TryGetValue(dependency.Name, out var refusal) ? VelaVersionRanges.Intersect([range, .. refusal.Ranges]) : range;
+        if (accepted is null)
+        {
+            return null;
+        }
+
+        // The lock is a file that anybody can edit, so its version counts only when the range accepts it.
         var entry = locked.TryGetValue(dependency.Name, out var recorded) && string.Equals(recorded.Source, source, StringComparison.Ordinal) ? recorded : null;
-        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) && Accepts(range, entry!.Version) ? entry.Version : null;
+        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) && Accepts(accepted, entry!.Version) ? entry.Version : null;
         var lockedArchive = entry?.ArchiveHash is { } hash ? new VelaLockedArchive(entry.Version, hash) : null;
-        return new VelaPackageRequest(dependency.Name, range, source, lockedVersion, node.Manifest.ManifestPath, lockedArchive);
+        return new VelaPackageRequest(dependency.Name, accepted, source, lockedVersion, node.Manifest.ManifestPath, lockedArchive);
     }
 
     // A published package does not repeat its registry: its dependencies come from the one it came from.
@@ -243,6 +297,12 @@ internal sealed class VelaPackageGraphBuilder(
 
     /// <summary>The copy chosen for one package name; <c>Version</c> and <c>VersionRange</c> are null for a local path.</summary>
     internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string? ArchiveSha256, string RequestedBy, bool IsChosenByApplication);
+
+    /// <summary>The ranges that did not accept a version chosen before, and what happened with the first one.</summary>
+    private sealed record Refusal(string Explanation)
+    {
+        public HashSet<string> Ranges { get; } = new(StringComparer.Ordinal);
+    }
 
     private sealed class Node(VelaPackageManifest manifest, string? source, bool isPublished)
     {
