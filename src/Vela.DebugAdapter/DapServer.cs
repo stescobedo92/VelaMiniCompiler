@@ -85,6 +85,19 @@ internal sealed class DapServer : IDisposable
         }
 
         var requestSeq = message.TryGetProperty("seq", out var seqElement) && seqElement.TryGetInt32(out var seqValue) ? seqValue : 0;
+        try
+        {
+            await HandleRequestAsync(message, command, requestSeq).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception) when (exception is not ObjectDisposedException)
+        {
+            // JsonElement reports in this way an argument that is missing, has another type or is not a text of Unicode.
+            SendResponse(requestSeq, command, success: false, message: $"The arguments of '{command}' are not valid.");
+        }
+    }
+
+    private async Task HandleRequestAsync(JsonElement message, string command, int requestSeq)
+    {
         var arguments = message.TryGetProperty("arguments", out var argsElement) ? argsElement : default;
         switch (command)
         {
@@ -311,7 +324,12 @@ internal sealed class DapServer : IDisposable
         var results = new List<(int Line, bool Verified, string? Message)>();
         if (path is not null)
         {
-            var fullPath = Path.GetFullPath(path);
+            if (FullPathOrNull(path) is not { } fullPath)
+            {
+                SendResponse(requestSeq, "setBreakpoints", success: false, message: "The path of the source is not valid.");
+                return;
+            }
+
             string[]? lines = null;
             try
             {
@@ -375,6 +393,19 @@ internal sealed class DapServer : IDisposable
         });
     }
 
+    /// <summary>Returns the full form of a path of the client, or null when the text cannot be a path.</summary>
+    private static string? FullPathOrNull(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException)
+        {
+            return null;
+        }
+    }
+
     private List<string> BreakpointKeys()
     {
         var keys = new List<string>();
@@ -409,12 +440,29 @@ internal sealed class DapServer : IDisposable
             }
         }
 
+        if (FullPathOrNull(program) is not { } fullPath)
+        {
+            SendResponse(requestSeq, "launch", success: false, message: "The path in 'program' is not valid.");
+            return Task.CompletedTask;
+        }
+
+        var cwd = arguments.TryGetProperty("cwd", out var cwdElement) ? cwdElement.GetString() : null;
+        var velaPath = arguments.TryGetProperty("velaPath", out var velaElement) ? velaElement.GetString() : null;
+
+        // The system reads these texts until their first null character, so the rest would be lost without a message.
+        string?[] texts = [cwd, velaPath, .. args];
+        if (texts.Any(static text => text?.Contains('\0') == true))
+        {
+            SendResponse(requestSeq, "launch", success: false, message: "'cwd', 'velaPath' and 'args' cannot have null characters.");
+            return Task.CompletedTask;
+        }
+
         _launch = new LaunchConfig(
-            Path.GetFullPath(program),
+            fullPath,
             [.. args],
-            arguments.TryGetProperty("cwd", out var cwdElement) ? cwdElement.GetString() : null,
+            cwd,
             arguments.TryGetProperty("stopOnEntry", out var stopElement) && stopElement.ValueKind == JsonValueKind.True,
-            arguments.TryGetProperty("velaPath", out var velaElement) ? velaElement.GetString() : null);
+            velaPath);
         SendResponse(requestSeq, "launch", success: true);
         SendEvent("initialized");
         return Task.CompletedTask;

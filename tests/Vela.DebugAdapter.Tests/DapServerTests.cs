@@ -266,6 +266,38 @@ public sealed class DapServerTests
         }
     }
 
+    [Theory]
+    [InlineData("launch", "{\"program\":\"main.\\u0000vela\"}", "'program'")]
+    [InlineData("launch", "{\"program\":\"main.vela\",\"cwd\":\"fol\\u0000der\"}", "'cwd'")]
+    [InlineData("launch", "{\"program\":\"main.vela\",\"velaPath\":\"ve\\u0000la\"}", "'velaPath'")]
+    [InlineData("launch", "{\"program\":\"main.vela\",\"args\":[\"one\",\"t\\u0000wo\"]}", "'args'")]
+    [InlineData("setBreakpoints", "{\"source\":{\"path\":\"main.\\u0000vela\"},\"breakpoints\":[{\"line\":1}]}", "source")]
+    [InlineData("launch", "{\"program\":\"main.\\ud800vela\"}", "'launch'")]
+    [InlineData("launch", "{\"program\":\"main.vela\",\"args\":[8080]}", "'launch'")]
+    [InlineData("launch", "null", "'launch'")]
+    [InlineData("setBreakpoints", "{\"source\":\"main.vela\"}", "'setBreakpoints'")]
+    public async Task AnArgumentThatIsNotValidIsAnAnswerAndNotTheEnd(string command, string arguments, string reason)
+    {
+        var requests = new StringBuilder();
+        requests.Append(Frame($"{{\"seq\":1,\"type\":\"request\",\"command\":\"{command}\",\"arguments\":{arguments}}}"));
+        requests.Append(Frame(new JsonObject { ["seq"] = 2, ["type"] = "request", ["command"] = "configurationDone" }));
+        requests.Append(Frame(new JsonObject { ["seq"] = 3, ["type"] = "request", ["command"] = "disconnect" }));
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes(requests.ToString()));
+        using var output = new MemoryStream();
+        using var server = new DapServer(input, output);
+
+        Assert.Equal(0, await server.RunAsync());
+
+        var responses = ParseResponses(output);
+        var refused = Assert.Single(responses, item => (string?)item["command"] == command);
+        Assert.False((bool)refused["success"]!);
+        Assert.Contains(reason, (string)refused["message"]!, StringComparison.Ordinal);
+
+        // Nothing was launched, and the adapter still answers.
+        Assert.False((bool)Assert.Single(responses, static item => (string?)item["command"] == "configurationDone")["success"]!);
+        Assert.True((bool)Assert.Single(responses, static item => (string?)item["command"] == "disconnect")["success"]!);
+    }
+
     [Fact]
     public async Task InitializeAndSetBreakpointsRoundTrip()
     {
@@ -320,11 +352,10 @@ public sealed class DapServerTests
         }
     }
 
-    private static string Frame(JsonObject message)
-    {
-        var body = Encoding.UTF8.GetBytes(message.ToJsonString());
-        return $"Content-Length: {body.Length.ToString(CultureInfo.InvariantCulture)}\r\n\r\n{Encoding.UTF8.GetString(body)}";
-    }
+    private static string Frame(JsonObject message) => Frame(message.ToJsonString());
+
+    private static string Frame(string body) =>
+        $"Content-Length: {Encoding.UTF8.GetByteCount(body).ToString(CultureInfo.InvariantCulture)}\r\n\r\n{body}";
 
     private static List<JsonObject> ParseResponses(MemoryStream output)
     {
