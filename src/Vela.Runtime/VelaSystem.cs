@@ -283,19 +283,16 @@ public static class VelaSystem
         /// <summary>Reads until the end, so that the process never waits for somebody to read its output.</summary>
         internal async Task ReadAsync(StreamReader reader, CancellationToken cancellation)
         {
-            using (reader)
+            const int BlockSize = 4096;
+            using var text = new StreamReader(
+                new PartialReads(reader.BaseStream), reader.CurrentEncoding, detectEncodingFromByteOrderMarks: true, BlockSize);
+
+            // There is room for each block, so the two halves of a character are never in different ones.
+            var buffer = new char[BlockSize];
+            int count;
+            while ((count = await text.ReadAsync(buffer.AsMemory(), cancellation).ConfigureAwait(false)) > 0)
             {
-                var buffer = new char[4096];
-                var kept = 0;
-                int count;
-                while ((count = await reader.ReadAsync(buffer.AsMemory(kept), cancellation).ConfigureAwait(false)) > 0)
-                {
-                    // The first half of a character waits for the other one, so that a cut never separates them.
-                    count += kept;
-                    kept = char.IsHighSurrogate(buffer[count - 1]) ? 1 : 0;
-                    Append(buffer.AsSpan(0, count - kept));
-                    buffer[0] = buffer[count - 1];
-                }
+                Append(buffer.AsSpan(0, count));
             }
         }
 
@@ -321,6 +318,38 @@ public static class VelaSystem
                 _text.Append(text);
                 _bytes += bytes;
             }
+        }
+    }
+
+    /// <summary>
+    /// Leaves room in the buffer of a <see cref="StreamReader"/>. With a full buffer it waits for more before it returns the
+    /// text that it already has, and that text would be lost when the wait is cancelled.
+    /// </summary>
+    private sealed class PartialReads(Stream source) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            source.ReadAsync(buffer[..^1], cancellationToken);
+
+        public override int Read(byte[] buffer, int offset, int count) => source.Read(buffer, offset, count - 1);
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                source.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

@@ -113,6 +113,38 @@ public sealed class ProcessTests : IDisposable
         Assert.Equal(OperatingSystem.IsWindows() ? 4 : 1, result.StandardOutput.Split("127.0.0.1").Length - 1);
     }
 
+    [Theory]
+    [InlineData(2_048)]
+    [InlineData(2_049)]
+    [InlineData(6_144)]
+    public void TheOutputBeforeTheTimeLimitIsComplete(int characters)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The output has whole blocks of 4096 bytes, and it is still open at the limit.
+        var text = new string('é', characters);
+        var result = VelaSystem.Exec("sh", ["-c", "printf %s \"$1\"; sleep 20 &", "sh", text], 3_000, 100_000, Here);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Truncated);
+        Assert.Equal(text, result.StandardOutput);
+    }
+
+    [Fact]
+    public void AByteOrderMarkIsNotPartOfTheOutput()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Assert.Equal("é", VelaSystem.Exec("printf", ["\\357\\273\\277é"], 10_000, 100, Here).StandardOutput);
+        Assert.Equal("é", VelaSystem.Exec("printf", ["\\377\\376\\351\\000"], 10_000, 100, Here).StandardOutput);
+    }
+
     [Fact]
     public void ACutOutputHasNoGaps()
     {
@@ -139,7 +171,7 @@ public sealed class ProcessTests : IDisposable
             return;
         }
 
-        // The output is read in blocks of 4096, and the first one ends in the middle of a character.
+        // The output is read in blocks of about 4096 bytes, and the first one ends in the middle of a character.
         var ones = new string('1', 4095);
         var result = VelaSystem.Exec("printf", ["%s", ones + "😀😀"], 10_000, maximumBytes, Here);
 
