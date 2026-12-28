@@ -10,10 +10,10 @@
     },
     {
       "Name": "vela.std.http",
-      "Version": "0.1.0",
+      "Version": "0.1.1",
       "Kind": "source-library",
       "Path": "../../../packages/vela.std.http",
-      "ManifestHash": "3994d889f9c137e6163ab5053b4e6ac377ee062402a9b11eb132ef5d4f3d72af"
+      "ManifestHash": "ed148c1f5637a8caf0a29a0b4f50a87679cc9d65cbe484bf454d489f286f3f12"
     }
   ]
 }

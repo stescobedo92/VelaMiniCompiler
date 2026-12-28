@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- **Packages:** version 0.1.1 of `vela.std.cli`, `vela.std.config`, `vela.std.http`, `vela.std.log` and `vela.std.test` states its license, Apache-2.0.
 - **Packages:** a download that is too slow, a connection that ends in the middle of an archive, a registry that does not answer and a restore that waits for another one end with an error that says so. They kept the command waiting without a limit, or ended it with an internal error. `vela package push` shows the reason of the registry when it refuses a name, and not the advice for a repeated version.
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.

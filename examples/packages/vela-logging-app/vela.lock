@@ -10,10 +10,10 @@
     },
     {
       "Name": "vela.std.log",
-      "Version": "0.1.0",
+      "Version": "0.1.1",
       "Kind": "source-library",
       "Path": "../../../packages/vela.std.log",
-      "ManifestHash": "5908833655b2be41e186cb0b5aad586ddb0cd66807f2b09bb6a4a57adb1f2e6b"
+      "ManifestHash": "486fe80431479f3513773a1f2f9b78349a5443eb8608d73cbb6d9d98cf521062"
     }
   ]
 }
