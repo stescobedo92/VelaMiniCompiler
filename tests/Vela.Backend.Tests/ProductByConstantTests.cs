@@ -70,4 +70,18 @@ public sealed class ProductByConstantTests
         Assert.Contains("'Int multiplication'", output, StringComparison.Ordinal);
         Assert.Contains("'Long multiplication'", output, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void TheOperandsKeepTheirOrder()
+    {
+        const string Source = """
+            include vela.core.math as math;
+            fn next(name: Text, value: Int) -> Int { print(name); return value; }
+            fn main() -> Void {
+                print(math.max(math.min(next("left", 9), 5), 5) * next("right", 7));
+                print(next("left", 7) * math.max(math.min(next("right", 9), 5), 5));
+            }
+            """;
+        Assert.Equal(["left", "right", "35", "left", "right", "35"], GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n").TrimEnd().Split('\n'));
+    }
 }
