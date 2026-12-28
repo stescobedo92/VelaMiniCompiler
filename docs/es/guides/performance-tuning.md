@@ -75,11 +75,18 @@ Una operación con `Double` o `Float` falla cuando su resultado es infinito o in
 | Código | Qué comprueba el programa |
 | --- | --- |
 | `total + shape.area(scale)` | Solo la suma. El método tiene que ser un único `return` con operaciones, campos y parámetros. Con una interfaz, todas las clases que la implementan necesitan un método así |
-| `for x in numbers { total += x; }` | Hasta 256 vueltas a la vez, a partir de 24 elementos. El bucle recorre una `List` o un `Array`, y su cuerpo solo tiene `let` y asignaciones a variables locales `Double` o `Float` |
+| `for x in numbers { total += x; }` | Las variables, una vez, al terminar el bucle, a partir de 12 elementos. El bucle recorre una `List` o un `Array`, y su cuerpo solo tiene `let` y asignaciones a variables locales `Double` o `Float` |
 
-Si una comprobación falla, el programa repite esas operaciones una a una. El fallo tiene el mismo mensaje y la misma línea, y las variables tienen los mismos valores.
+Si una comprobación falla, el programa repite esas operaciones y comprueba cada una. El fallo tiene el mismo mensaje y la misma línea, y las variables tienen los mismos valores. Por eso, en un bucle con muchos elementos el fallo llega después de leerlos todos.
 
-Un `if`, un contador como `count += 1`, un `print` o un cambio en un campo dentro del bucle hacen que compruebe cada vuelta. Si necesitas contar y sumar, `numbers.count` o un segundo bucle mantienen rápida la suma. Dividir entre el resultado de un método o compararlo también conserva la comprobación del método, porque pueden ocultar su fallo.
+Estos bucles comprueban cada vuelta:
+
+- Los que tienen un `if`, un contador como `count += 1`, un `print` o un cambio en un campo. Si necesitas contar y sumar, `numbers.count` o un segundo bucle mantienen rápida la suma.
+- Los que llaman a una función con más de una instrucción, o a una como `math.sin` o `math.pow`. Las funciones con un único `return`, `math.sqrt`, `math.abs`, `math.min`, `math.max` y las que redondean no lo impiden.
+- Los que tienen dos o más valores que las variables no muestran, como `1.0 / (x * a) + 1.0 / (x * b)`: un divisor puede ser infinito y su cociente, cero.
+- Los de un método de un `struct` que usan `self`, y los de una función que contiene una lambda.
+
+Dividir entre el resultado de un método o compararlo también conserva la comprobación del método, porque pueden ocultar su fallo.
 
 ## Medir cada lote por separado {#example}
 

@@ -89,6 +89,9 @@ internal sealed partial class CSharpEmitter
     private static PureValue? PureOf(ExpressionResult value) =>
         value.Pure ?? (value.IsConstant && value.Type.IsNumeric ? new PureValue(value.Code) : null);
 
+    /// <summary>Returns the code of a value that can also run in another iteration or before a loop, or null if it cannot.</summary>
+    private static PureValue? MovableOf(ExpressionResult value) => PureOf(value) is { Kept.Count: 0, CallsMethods: false } pure ? pure : null;
+
     private static WideIndex? WideOf(ExpressionResult value) => value.Wide
         ?? (value.Type.IsSameAs(VelaType.Int) && PureOf(value) is { } pure ? new WideIndex($"(long){pure.Code}", RangeOf(value), null) : null);
 
@@ -663,12 +666,12 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        if (_realBatch is null)
+        if (_realSum is null)
         {
             return PureOf(value) is { MayBeMissing: false } pure && (pure.Checks > 0 || _group is not null) ? pure : null;
         }
 
-        // A batch repeats everything after a failure, so an element that does not exist can wait too.
+        // The normal loop repeats everything after a failure, so an element that does not exist can wait too.
         return (PureOf(value) ?? value.Unchecked) is { Kept.Count: 0 } known && (!known.MayBeMissing || IsReal(value.Type)) ? known : null;
     }
 
@@ -723,16 +726,16 @@ internal sealed partial class CSharpEmitter
             loop.IsAbandoned = true;
         }
 
-        if (_group is { } current && (value.Kept.Count > 0 || current.Tests.Count + value.Steps.Count >= MaximumGroupTests || value.Reads.Any(current.Stores.ContainsKey)))
+        if (_group is { } current && (value.Kept.Count > 0 || current.Tests.Count + value.Steps.Count >= MaximumGroupTests
+            || value.Reads.Any(current.Stores.ContainsKey)))
         {
-            // The names of the values that waited still exist, so the code of this value stays correct. A call cannot run
-            // before the failures and the assignments that come before it.
+            // The names of the values that waited still exist, so the code of this value stays correct.
             FlushGroup();
         }
 
-        if (_realBatch is { } batch)
+        if (_realSum is { } sum)
         {
-            batch.Statements++;
+            sum.Statements++;
         }
 
         var group = _group ??= new ArithmeticGroup(SourceLocationCode(source));
@@ -747,19 +750,28 @@ internal sealed partial class CSharpEmitter
         return group;
     }
 
-    private static void AddTest(ArithmeticGroup group, string name, PureValue value, VelaType type)
+    private void AddTest(ArithmeticGroup group, string name, PureValue value, VelaType type)
     {
-        if (value.IsVerifiable || value.MayBeMissing)
+        // In a loop that is tested once, a copy of a value takes its test, because the copy can be the variable that the end tests.
+        if (value.IsVerifiable || value.MayBeMissing || (_realSum is not null && group.Tests.Exists(test => value.Carries.Contains(test.Code))))
         {
             AddTest(group, name, value.Carries, type.IsSameAs(VelaType.Float));
         }
     }
 
-    private static void AddTest(ArithmeticGroup group, string name, IReadOnlyList<string> carries, bool isFloat)
+    private void AddTest(ArithmeticGroup group, string name, IReadOnlyList<string> carries, bool isFloat)
     {
+        var shown = carries;
+        if (_realSum is not null)
+        {
+            // The new test also finds what the tests that it replaces did, back to the value that the iteration started with.
+            var replaced = group.Tests.Where(test => carries.Contains(test.Code)).ToList();
+            shown = [.. carries.Except(replaced.Select(static test => test.Code)).Union(replaced.SelectMany(static test => test.Carries))];
+        }
+
         // The new test finds the failure of the values that this one carries.
         _ = group.Tests.RemoveAll(test => carries.Contains(test.Code));
-        group.Tests.Add((name, isFloat, carries));
+        group.Tests.Add((name, isFloat, shown));
     }
 
     /// <summary>Writes the test of the current group and the assignments that waited for it.</summary>
@@ -771,9 +783,9 @@ internal sealed partial class CSharpEmitter
         }
 
         _group = null;
-        if (_realBatch is { } batch)
+        if (_realSum is { } sum)
         {
-            KeepTests(batch, group);
+            KeepTests(sum, group);
         }
         else if (group.Tests.Count > 0)
         {

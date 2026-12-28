@@ -314,7 +314,7 @@ internal sealed partial class CSharpEmitter
             return Declare(counter, counter, null, null);
         }
 
-        if (!type.IsSameAs(VelaType.Double) || PureOf(low) is not { Kept.Count: 0 } lowValue || PureOf(high) is not { Kept.Count: 0 } highValue)
+        if (!type.IsSameAs(VelaType.Double) || MovableOf(low) is not { } lowValue || MovableOf(high) is not { } highValue)
         {
             return false;
         }

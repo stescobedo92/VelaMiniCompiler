@@ -240,13 +240,18 @@ internal sealed partial class CSharpEmitter
             _ = typeArguments.TryAdd(ownerNames[index], owner.TypeArguments[index]);
         }
 
-        var values = HasUncheckedMethod(call, owner.Name, method.Text, parameters.Count) ? new ExpressionResult[parameters.Count] : null;
+        var values = HasUncheckedMethod(call, owner, method.Text, parameters.Count) ? new ExpressionResult[parameters.Count] : null;
         var arguments = EmitArguments(call, new CallTarget(description, parameters, names, genericParameters), typeArguments, scope, values);
+        if (_realSum is { } sum && IsInterfaceType(owner))
+        {
+            sum.CallsInterface = true;
+        }
+
         return new ExpressionResult(
             CallResultType(returnType, asyncKeyword, method, names, typeArguments),
             $"{receiver.Code}.{EscapeIdentifier(method.Text)}{FormatTypeArguments(genericParameters, typeArguments)}({arguments})")
         {
-            Unchecked = values is null ? null : UncheckedCall(owner.Name, method.Text, receiver, values)
+            Unchecked = values is null ? null : UncheckedCall(method.Text, receiver, values)
         };
     }
 

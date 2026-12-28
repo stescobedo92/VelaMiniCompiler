@@ -75,11 +75,18 @@ A `Double` or `Float` operation fails when its result is infinite or undefined. 
 | Code | What the program checks |
 | --- | --- |
 | `total + shape.area(scale)` | Only the sum. The method must be a single `return` with operations, fields and parameters. With an interface, all the classes that implement it need a method like that |
-| `for x in numbers { total += x; }` | Up to 256 iterations at a time, from 24 elements. The loop goes over a `List` or an `Array`, and its body only has `let` and assignments to local `Double` or `Float` variables |
+| `for x in numbers { total += x; }` | The variables, once, at the end of the loop, from 12 elements. The loop goes over a `List` or an `Array`, and its body only has `let` and assignments to local `Double` or `Float` variables |
 
-If a check fails, the program repeats those operations one by one. The failure has the same message and the same line, and the variables have the same values.
+If a check fails, the program repeats those operations and checks each one. The failure has the same message and the same line, and the variables have the same values. In a loop with many elements, the failure therefore arrives after the loop has read them all.
 
-An `if`, a counter such as `count += 1`, a `print` or a change to a field inside the loop makes it check each iteration. If you need to count and add, `numbers.count` or a second loop keeps the sum fast. A division by the result of a method and a comparison with it also keep the check of the method, because they can hide its failure.
+These loops check each iteration:
+
+- Loops with an `if`, a counter such as `count += 1`, a `print` or a change to a field. If you need to count and add, `numbers.count` or a second loop keeps the sum fast.
+- Loops that call a function with more than one statement, or one such as `math.sin` or `math.pow`. Functions with a single `return`, `math.sqrt`, `math.abs`, `math.min`, `math.max` and the ones that round are fine.
+- Loops with two or more values that the variables do not show, such as `1.0 / (x * a) + 1.0 / (x * b)`: a divisor can be infinite and its quotient zero.
+- Loops in a method of a `struct` that use `self`, or in a function that contains a lambda.
+
+A division by the result of a method and a comparison with it also keep the check of the method, because they can hide its failure.
 
 ## Time one batch at a time {#example}
 

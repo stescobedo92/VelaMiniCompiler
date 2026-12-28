@@ -69,26 +69,11 @@ public sealed class VelaWholesTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(23)]
-    [InlineData(24, 24)]
-    [InlineData(256, 256)]
-    [InlineData(279, 256)] // Each of the last 23 numbers has its test.
-    [InlineData(280, 256, 280)]
-    [InlineData(600, 256, 512, 600)]
-    public void ASumHasBatchesWhileManyNumbersAreLeft(int count, params int[] ends)
-    {
-        Assert.Equal(ends.Length > 0, VelaBatch.IsLongSum(count));
-        var done = 0;
-        foreach (var end in ends)
-        {
-            done = VelaBatch.EndOfSum(done, count);
-            Assert.Equal(end, done);
-        }
-
-        Assert.Equal(0, VelaBatch.EndOfSum(done, count));
-        Assert.Equal(int.MaxValue, VelaBatch.EndOfSum(int.MaxValue - 100, int.MaxValue));
-    }
+    [InlineData(0, false)]
+    [InlineData(11, false)]
+    [InlineData(12, true)]
+    [InlineData(int.MaxValue, true)]
+    public void ASumWithEnoughNumbersTestsThemTogether(int count, bool expected) => Assert.Equal(expected, VelaBatch.IsLongSum(count));
 
     [Fact]
     public void AProductHasTheSignOfItsFactors()

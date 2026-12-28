@@ -1,4 +1,3 @@
-using System.Globalization;
 using Vela.Backend.Optimization;
 using Vela.Backend.Semantics;
 using Vela.Core.Syntax;
@@ -19,7 +18,7 @@ internal sealed partial class CSharpEmitter
 {
     private const string UncheckedPrefix = "__velaUnchecked_";
 
-    // The value that each method computes, or only what it reads when the method belongs to an interface.
+    // The value that each method computes, without code when the method belongs to an interface.
     private readonly Dictionary<(string Type, string Method), PureValue> _uncheckedMethods = [];
 
     /// <summary>Finds the methods that have a version without tests, before the program is written.</summary>
@@ -73,12 +72,8 @@ internal sealed partial class CSharpEmitter
                 var values = types.Select(type => _uncheckedMethods.GetValueOrDefault((type, method))).OfType<PureValue>().ToArray();
                 if (values.Length == types.Count && values.Any(static value => value.Checks > 0))
                 {
-                    _uncheckedMethods[(contract, method)] = new PureValue(string.Empty)
-                    {
-                        Checks = values.Max(static value => value.Checks),
-                        Reads = [.. values.SelectMany(static value => value.Reads).Distinct(StringComparer.Ordinal)]
-                    };
-                    needed.UnionWith(types.Select(type => (type, method)));
+                    _uncheckedMethods[(contract, method)] = new PureValue(string.Empty);
+                    needed.UnionWith(types.Append(contract).Select(type => (type, method)));
                 }
             }
         }
@@ -177,23 +172,24 @@ internal sealed partial class CSharpEmitter
         string.Join(", ", parameters.Select(parameter => $"{CSharpType(ResolveType(parameter.Type, [], parameter.Type.Span))} {ParameterName(parameter)}"));
 
     /// <summary>Whether a call can use the version without tests, which receives every argument by position.</summary>
-    private bool HasUncheckedMethod(CallExpressionSyntax call, string owner, string method, int parameters) =>
-        _uncheckedMethods.ContainsKey((owner, method)) && call.Arguments.Count == parameters && call.Arguments.All(static argument => !argument.IsNamed);
+    private bool HasUncheckedMethod(CallExpressionSyntax call, VelaType owner, string method, int parameters) =>
+        _uncheckedMethods.ContainsKey((owner.Name, method)) && !IsGenericParameter(owner)
+        && call.Arguments.Count == parameters && call.Arguments.All(static argument => !argument.IsNamed);
 
     /// <summary>
     /// Returns the call to the version without tests, or null when the object or an argument does more than read a value: the
     /// repetition that reports a failure computes them again.
     /// </summary>
-    private PureValue? UncheckedCall(string owner, string method, ExpressionResult receiver, ExpressionResult[] arguments)
+    private static PureValue? UncheckedCall(string method, ExpressionResult receiver, ExpressionResult[] arguments)
     {
-        var known = _uncheckedMethods[(owner, method)];
         var operands = arguments.Select(PureOf).Prepend(receiver.Pure).ToArray();
-        return operands.All(static operand => operand is { Checks: 0, Steps.Count: 0, Kept.Count: 0, MayBeMissing: false })
+        return operands.All(static operand => operand is { Checks: 0, Steps.Count: 0, Kept.Count: 0 })
             ? new PureValue($"{operands[0]!.Code}.{UncheckedPrefix}{method}({string.Join(", ", operands.Skip(1).Select(static operand => operand!.Code))})")
             {
                 MayBeMissing = true,
-                Checks = known.Checks,
-                Reads = [.. operands.SelectMany(static operand => operand!.Reads).Concat(known.Reads).Distinct(StringComparer.Ordinal)]
+                Checks = 1,
+                Reads = [.. operands.SelectMany(static operand => operand!.Reads)],
+                CallsMethods = true
             }
             : null;
     }
@@ -202,7 +198,7 @@ internal sealed partial class CSharpEmitter
     private static ExpressionResult TestedLater(ExpressionResult operand) =>
         operand.Unchecked is { } value ? operand with { Pure = value, CheckedCode = operand.Code } : operand;
 
-    /// <summary>Returns what the code that calls the methods of a type depends on, apart from the declaration itself.</summary>
+    /// <summary>Returns the methods of a type that have a version without tests, which the code that calls them depends on.</summary>
     private IEnumerable<string> UncheckedMethodsOf(StatementSyntax declaration)
     {
         var (owner, methods) = declaration switch
@@ -214,16 +210,10 @@ internal sealed partial class CSharpEmitter
         };
         if (owner is null || _uncheckedMethods.Count == 0)
         {
-            yield break;
+            return [];
         }
 
         var key = _modules.TypeKey(owner);
-        foreach (var method in methods)
-        {
-            if (_uncheckedMethods.TryGetValue((key, method), out var value))
-            {
-                yield return $"{method} {value.Checks.ToString(CultureInfo.InvariantCulture)} {string.Join(' ', value.Reads)}";
-            }
-        }
+        return methods.Where(method => _uncheckedMethods.ContainsKey((key, method)));
     }
 }

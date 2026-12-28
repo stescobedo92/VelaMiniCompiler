@@ -5,7 +5,8 @@ namespace Vela.Backend.Tests;
 
 /// <summary>
 /// Writes valid Vela programs with loops that add real numbers, some of them with the results of methods. Many of them reach
-/// infinity, divide by zero or read an element that does not exist after some iterations.
+/// infinity, divide by zero or read an element that does not exist after some iterations. Other loops change an object between
+/// the calls to its methods.
 /// </summary>
 internal sealed class RandomRealSums(int seed)
 {
@@ -59,7 +60,7 @@ internal sealed class RandomRealSums(int seed)
         {
             for (var call = 0; call < 4; call++)
             {
-                _text.Append(CultureInfo.InvariantCulture, $"    f{index}(shapes({Size()}, {Number()}), numbers({Size()}, {Number()}), {Number()});\n");
+                _text.Append(CultureInfo.InvariantCulture, $"    f{index}(shapes({Size()}, {Number()}), numbers({Size()}, {Number()}), One({Number()}), {Number()});\n");
             }
         }
 
@@ -69,14 +70,20 @@ internal sealed class RandomRealSums(int seed)
 
     private void Function(int index)
     {
-        _text.Append(CultureInfo.InvariantCulture, $"fn f{index}(shapes: List<Shape>, numbers: List<Double>, k: Double) -> Void {{\n    var s = {Number()};\n    var t = {Number()};\n    var u = {Number()};\n    try {{\n");
+        _text.Append(CultureInfo.InvariantCulture, $"fn f{index}(shapes: List<Shape>, numbers: List<Double>, o: One, k: Double) -> Void {{\n    var s = {Number()};\n    var t = {Number()};\n    var u = {Number()};\n    try {{\n");
         var loops = _random.Next(1, 3);
         for (var loop = 0; loop < loops; loop++)
         {
+            if (_random.Next(3) == 0)
+            {
+                ChangingLoop();
+                continue;
+            }
+
             var isShape = _random.Next(2) == 0;
             var item = Name(isShape ? "p" : "x");
             _text.Append(CultureInfo.InvariantCulture, $"        for {item} in {(isShape ? "shapes" : "numbers")} {{\n");
-            List<string> values = isShape ? ["k", $"{item}.area(k)", $"{item}.area(k)", $"{item}.edge(k, 2.0)", $"{item}.area({Number()})"] : ["k", item, item, item, "numbers[20]", "shapes[1].area(k)"];
+            List<string> values = isShape ? ["k", $"{item}.area(k)", $"{item}.area(k)", $"{item}.edge(k, 2.0)", $"{item}.area({Number()})"] : ["k", item, item, item, "numbers[20]", "shapes[1].area(k)", "o.area(k)"];
             var statements = _random.Next(1, 4);
             for (var statement = 0; statement < statements; statement++)
             {
@@ -98,7 +105,29 @@ internal sealed class RandomRealSums(int seed)
             _text.Append("        }\n");
         }
 
-        _text.Append("    } catch VelaRuntimeException error { print(error.message); }\n    print($\"{s} {t} {u}\");\n    var a = 0.0;\n    for p in shapes { try { a = p.area(1.0); print(a); } catch VelaRuntimeException error { print(error.message); break; } }\n}\n");
+        _text.Append("    } catch VelaRuntimeException error { print(error.message); }\n    print($\"{s} {t} {u} {o.a}\");\n    var a = 0.0;\n    for p in shapes { try { a = p.area(1.0); print(a); } catch VelaRuntimeException error { print(error.message); break; } }\n}\n");
+    }
+
+    /// <summary>Writes a loop with calls to the methods of an object and changes to the object between them.</summary>
+    private void ChangingLoop()
+    {
+        var (index, inner) = (Name("i"), Name("w"));
+        List<string> values = ["k", "s", "t", "o.a", "o.area(k)", "o.edge(k, 0.5)", $"Double({index})"];
+        _text.Append(CultureInfo.InvariantCulture, $"        for {index} in 0..{Size()} {{\n            var {inner} = {Number()};\n");
+        var statements = _random.Next(2, 5);
+        for (var statement = 0; statement < statements; statement++)
+        {
+            var count = Name("n");
+            var text = _random.Next(4) switch
+            {
+                0 => $"o.a = {Value(values, 2)};",
+                1 => $"var {count} = 0; while {count} < 9 && {inner} < {Value(values, 1)} {{ {inner} = {inner} * 2.0 + {Value(values, 1)}; {count} += 1; }}",
+                _ => $"{Pick(["s", "t", inner])} {Pick(["+=", "-=", "="])} {Value([.. values, inner], 2)};"
+            };
+            _text.Append(CultureInfo.InvariantCulture, $"            {text}\n");
+        }
+
+        _text.Append("        }\n");
     }
 
     private string Value(List<string> values, int depth) => depth == 0 || _random.Next(5) == 0
@@ -112,7 +141,7 @@ internal sealed class RandomRealSums(int seed)
             _ => $"({Value(values, depth - 1)} {Pick(["+", "-", "*", "*", "/", "%"])} {Value(values, depth - 1)})"
         };
 
-    private string Size() => Pick(["0", "2", "23", "24", "25", "40", "255", "256", "257", "300", "600"]);
+    private string Size() => Pick(["0", "2", "11", "12", "13", "24", "40", "300", "600"]);
 
     private string Number() => Pick(["1.0", "0.5", "0.001", "0.0", "2.0", "1.5", "-1.0", "0.25", "1.01", "-0.75", "1.0e150", "1.0e-200", "1.0e305", "3.0"]);
 

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Vela.Core.Source;
 using Xunit;
 
@@ -8,6 +10,7 @@ public sealed class RealSumTests
 {
     private const string Types = """
         include vela.core.math as math;
+        include vela.core.text as text;
         interface Shape { fn area(scale: Double) -> Double; }
         class Square(size: Double) implements Shape {
             var side: Double = size;
@@ -25,7 +28,7 @@ public sealed class RealSumTests
 
     private const string Unchecked = "__velaUnchecked_";
 
-    private const string Batches = "VelaBatch.EndOfSum(";
+    private const string Together = "VelaBatch.IsLongSum(";
 
     [Theory]
     [InlineData("1.0 + shape.area(scale)")]
@@ -100,7 +103,7 @@ public sealed class RealSumTests
             """;
         var code = GeneratedProgram.Generate(source, optimize: true);
         Assert.DoesNotContain(Unchecked, Function(source, "sum"), StringComparison.Ordinal);
-        Assert.DoesNotContain(Batches, code, StringComparison.Ordinal);
+        Assert.DoesNotContain(Together, code, StringComparison.Ordinal);
         Assert.DoesNotContain(Unchecked, code[code.IndexOf("interface Shape", StringComparison.Ordinal)..code.IndexOf("class Square", StringComparison.Ordinal)], StringComparison.Ordinal);
         Assert.Contains("program.vela:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
@@ -190,6 +193,154 @@ public sealed class RealSumTests
     }
 
     [Fact]
+    public void ACallStaysInItsStatementWhenALoopIsJoinedOrRepeated()
+    {
+        const string source = """
+            include vela.core.math as math;
+            class Limit(first: Double) {
+                var value: Double = first;
+                numbers: List<Double> = [first, 2.0];
+                fn times(k: Double) -> Double { return self.value * k; }
+                fn first_number() -> Double { return self.numbers[0] * 1.0; }
+            }
+            class Body(start: Double) { var x: Double = start; var v: Double = 1.0; }
+            fn condition(limit: Limit) -> Void {
+                for i in 0..8 {
+                    var x = 1.0;
+                    var steps = 0;
+                    while steps < 100 && x < limit.times(1.0) + 1.0 {
+                        x = x * 2.0;
+                        steps += 1;
+                    }
+                    limit.value = limit.value / 4.0;
+                    print(steps);
+                }
+            }
+            fn declared(limit: Limit) -> Void {
+                for i in 0..8 {
+                    let start = limit.first_number() + 1.0;
+                    var x = start;
+                    var steps = 0;
+                    while steps < 50 && x < 1000.0 {
+                        x = x * 2.0 + start;
+                        steps += 1;
+                    }
+                    limit.numbers[0] = limit.numbers[0] / 4.0;
+                    print($"{steps} {x}");
+                }
+            }
+            fn stored(limit: Limit, out: Array<Double>) -> Void {
+                for i in 0..out.length { out[i] = Double(i) * (limit.times(2.0) + 1.0); }
+                for i in 1..out.length { out[i] = out[i - 1] + limit.times(2.0) * 0.5; limit.value = out[i]; }
+            }
+            fn added(limit: Limit, rows: Array<Double>, out: Array<Double>, n: Int) -> Void {
+                for i in 0..n {
+                    let factor = limit.times(1.0) + rows[i];
+                    for j in 0..n { out[j] += factor * rows[i * n + j]; }
+                }
+            }
+            fn moved(limit: Limit, bodies: List<Body>) -> Void {
+                for step in 0..100 {
+                    for i in 0..bodies.count { bodies[i].v += limit.times(0.001) * bodies[i].x; bodies[i].x += bodies[i].v * 0.01; }
+                }
+            }
+            fn main() -> Void {
+                condition(Limit(1000.0));
+                declared(Limit(64.0));
+                let out = Array<Double>(40);
+                try { stored(Limit(3.0), out); } catch VelaRuntimeException error { print(error.message); }
+                print($"{out[1]} {out[7]} {out[39]}");
+                let rows = Array<Double>(256);
+                for i in 0..256 { rows[i] = Double(i); }
+                let sums = Array<Double>(16);
+                added(Limit(2.0), rows, sums, 16);
+                print($"{sums[0]} {sums[15]}");
+                let bodies = List<Body>();
+                for i in 0..10 { bodies.append(Body(Double(i))); }
+                moved(Limit(2.0), bodies);
+                print($"{bodies[1].x} {bodies[9].v}");
+                try { moved(Limit(1.0e308), bodies); } catch VelaRuntimeException error { print(error.message); }
+                print($"{bodies[1].x} {bodies[9].v}");
+            }
+            """;
+        Assert.Contains("limit.__velaUnchecked_times(1.0d) + 1.0d", Function(source, "condition"), StringComparison.Ordinal);
+        Assert.StartsWith("10\n8\n6\n5\n3\n1\n1\n1\n", GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ATypeParameterWithTheNameOfAClassIsAnotherType()
+    {
+        const string source = """
+            interface Shape { fn area(k: Double) -> Double; }
+            class Other(a: Double) implements Shape { fn area(k: Double) -> Double { print(k); return a * k; } }
+            class Plain(a: Double) { fn area(k: Double) -> Double { return a + k * 2.0; } }
+            fn once<Plain: Shape>(item: Plain, k: Double) -> Double { return item.area(k) + 1.0; }
+            fn all<Plain: Shape>(items: List<Plain>, k: Double) -> Double { var total = 0.0; for item in items { total += item.area(k); } return total; }
+            fn main() -> Void {
+                print(once(Other(1.0), 2.0));
+                print(all([Other(1.0), Other(2.0)], 2.0));
+                let plain = Plain(1.0);
+                print(plain.area(2.0) + 1.0);
+            }
+            """;
+        var code = GeneratedProgram.Generate(source, optimize: true);
+        Assert.DoesNotContain("item." + Unchecked, code, StringComparison.Ordinal);
+        Assert.Contains("plain." + Unchecked, code, StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AVariableThatALaterStatementReplacesKeepsItsFailure()
+    {
+        // The sums between both statements are so many that they do not wait for the same test.
+        var names = Enumerable.Range(0, 40).Select(static index => "s" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var source = $$"""
+            fn run(numbers: List<Double>) -> Void {
+                var t = 100.0;
+                {{string.Join(" ", names.Select(static name => $"var {name} = 0.0;"))}}
+                for x in numbers {
+                    t = t * x;
+                    {{string.Join(" ", names.Select(static name => $"{name} += x * 1.0e-200;"))}}
+                    t = 5.0;
+                }
+                print(t + {{string.Join(" + ", names)}});
+            }
+            fn main() -> Void {
+                let numbers = List<Double>();
+                for i in 0..64 { numbers.append(1.0); }
+                run(numbers);
+                numbers[40] = 1.7e308;
+                numbers[41] = 1.7e308;
+                run(numbers);
+            }
+            """;
+        Assert.Contains(Together, Function(source, "run"), StringComparison.Ordinal);
+        Assert.Contains("program.vela:5:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALambdaSeesTheVariablesOfALoop()
+    {
+        const string source = """
+            fn run(numbers: List<Double>) -> Double {
+                var total = 0.0;
+                let read = fn() -> Double { return total; };
+                for x in numbers { total += x; }
+                let before = read();
+                for x in numbers { total += x; }
+                return before + read();
+            }
+            fn main() -> Void {
+                let numbers = List<Double>();
+                for i in 0..100 { numbers.append(Double(i)); }
+                print(run(numbers));
+            }
+            """;
+        Assert.DoesNotContain(Together, Function(source, "run"), StringComparison.Ordinal);
+        Assert.Equal("14850\n", GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
     public void OtherWaysToBuildKeepTheMethodsAsTheyAre()
     {
         const string source = Types + """
@@ -201,7 +352,7 @@ public sealed class RealSumTests
         {
             var code = VelaCompiler.Compile(new SourceText(program, "program.vela"), options).GeneratedSource!;
             Assert.DoesNotContain(Unchecked, code, StringComparison.Ordinal);
-            Assert.DoesNotContain(Batches, code, StringComparison.Ordinal);
+            Assert.DoesNotContain(Together, code, StringComparison.Ordinal);
         }
 
         // A program in C# can implement the interface of a library.
@@ -216,6 +367,9 @@ public sealed class RealSumTests
     [InlineData("for s in shapes { total = total - s.area(scale) * 2.0; }")]
     [InlineData("for s in shapes { let a = s.area(scale); total += a; other -= a * a; }")]
     [InlineData("for s in shapes { let a = s.area(scale); let b = 1.0 / (a - 6.0); total += b; }")]
+    [InlineData("for x in numbers { let next = total * 0.5 + x; total = next; }")]
+    [InlineData("for x in numbers { let next = total * 2.0 + x; other = total; total = next; }")]
+    [InlineData("for x in numbers { let y = x - other; let sum = total + y; other = (sum - total) - y; total = sum; }")]
     [InlineData("for x in numbers { total += x; }")]
     [InlineData("for x in numbers { total += 1.0 / x; }")]
     [InlineData("for x in numbers { total += 1.0 % (x * 1.0e10); }")]
@@ -231,7 +385,6 @@ public sealed class RealSumTests
     [InlineData("for x in numbers { other += total; total += x; }")]
     [InlineData("for x in numbers { total = total * 0.5 + x; }")]
     [InlineData("for x in numbers { total = x - total * 2.0; }")]
-    [InlineData("for x in numbers { total = 1.0 / (total * x * 1.0e200); }")]
     [InlineData("for x in numbers { small += Float(x); }")] // The conversion fails before the sum.
     [InlineData("for x in numbers { small = small - Float(x) * 2.0f; total += Double(small); }")]
     [InlineData("for x in numbers { let y = numbers[30]; total += y * x; }")] // Some lists do not have the element.
@@ -244,10 +397,10 @@ public sealed class RealSumTests
     [InlineData("for p in points { total += p.x * p.y; }")]
     [InlineData("for p in points { total += p.dot(scale); }")]
     [InlineData("for x in numbers { for y in numbers { total += x * y; } }")]
-    public void ALoopThatOnlyComputesTestsManyIterationsAtOnce(string loop)
+    public void ALoopThatOnlyComputesTestsItsIterationsTogether(string loop)
     {
         var source = Program(loop);
-        Assert.Contains(Batches, Function(source, "run"), StringComparison.Ordinal);
+        Assert.Contains(Together, Function(source, "run"), StringComparison.Ordinal);
         Assert.Contains("program.vela:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 
@@ -263,6 +416,10 @@ public sealed class RealSumTests
     [InlineData("for x in numbers { let y = loud(x); total += y; }")]
     [InlineData("for x in numbers { let y = 1.0 / x; loud(y); }")]
     [InlineData("for s in shapes { total += 1.0 / s.area(scale); }")]
+    [InlineData("for x in numbers { total = 1.0 / (total * x * 1.0e200); }")] // Two values that no sum shows cost more than their tests.
+    [InlineData("for x in numbers { let a = x * 1.0e200; let b = x * 1.0e300; total += 1.0 / a + 1.0 / b; }")]
+    [InlineData("for part in text.split(\"1,2,3\", \",\") { total += Double(text.length(part)); }")]
+    [InlineData("for part in text.split(\"1,2,3\", \",\") { total += 1.5; }")] // The parts are not in a list.
     [InlineData("for p in points { holder.side += p.x; }")]
     [InlineData("for x in numbers { array[0] += x; }")]
     [InlineData("for x in numbers { total += x; defer print(x); }")]
@@ -271,13 +428,112 @@ public sealed class RealSumTests
     [InlineData("for s in shapes { let a = s.area(scale); total += 1.0; }")] // Nothing uses the value.
     [InlineData("for x in numbers { let y = numbers[30]; total += 1.0; }")]
     [InlineData("for x in numbers { var d = x; total += d; }")]
+    [InlineData("for x in numbers { var total = x * 1.0e200; total += 1.0; }")] // The other variable with that name keeps its value.
     [InlineData("for i in 0..numbers.count { total += numbers[i]; }")]
     [InlineData("for x in numbers { let f = fn(y: Double) -> Double { return y * x; }; total += f(2.0); }")]
     public void ALoopThatDoesSomethingElseTestsEachIteration(string loop)
     {
         var source = Program(loop);
-        Assert.DoesNotContain(Batches, Function(source, "run"), StringComparison.Ordinal);
+        Assert.DoesNotContain(Together, Function(source, "run"), StringComparison.Ordinal);
         _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData("let items = Array<Double>(12); for q in 0..12 { items[q] = Double(q); }", "items[i]")]
+    [InlineData("let items = List<Double>(); for q in 0..12 { items.append(Double(q)); }", "items[i]")]
+    [InlineData("let items = [1.0, 2.0, 3.0];", "items[i % 3]")]
+    [InlineData("let items = List<List<Double>>(); for q in 0..12 { items.append([Double(q), 1.0]); }", "items[i][0]", false)]
+    [InlineData("let items = List<Point>(); for q in 0..12 { items.append(Point(Double(q), 1.0)); }", "items[i].x", false)]
+    [InlineData("var item = Point(1.0, 2.0);", "item.y")]
+    [InlineData("var item = Pair(1.0, 2.0);", "item.first")]
+    [InlineData("let item = Least(3.0);", "item.sides[0]")]
+    [InlineData("let item = Least(3.0);", "item.area(0.5)")]
+    [InlineData("let item = 7;", "Double(item + i)")]
+    public void ALoopInsideAnotherOneReadsWhatTheOtherOneKeeps(string setup, string value, bool isTogether = true)
+    {
+        string[] outer = ["for i in 0..12 { LOOP }", "var i = 0; while i < 12 { LOOP i += 1; }", "for i in wholes { LOOP }", "for i in 0..12 { for j in 0..3 { LOOP } }"];
+        string[] collections = ["numbers", "array", "rows[i % 2]", "[1.0, 2.0, other]"];
+        var functions = outer.SelectMany((_, first) => collections.Select((_, second) => (first, second))).Select(pair => $$"""
+            fn run{{pair.first}}{{pair.second}}(numbers: List<Double>, array: Array<Double>, rows: List<List<Double>>, wholes: List<Int>, scale: Double) -> Void {
+                var total = 0.0;
+                var other = 1.0;
+                {{setup}}
+                try { {{outer[pair.first].Replace("LOOP", $"for x in {collections[pair.second]} {{ total += x * {value} * scale; }} other += total * 0.5;", StringComparison.Ordinal)}} } catch VelaRuntimeException error { print(error.message); }
+                print($"{total} {other}");
+            }
+
+            """).ToArray();
+        var source = Types + "record Point { x: Double; y: Double; }\nstruct Pair { first: Double; second: Double; }\n" + string.Concat(functions) + $$"""
+            fn main() -> Void {
+                for scale in [1.0, 1.0e306] {
+                    let numbers = List<Double>();
+                    let array = Array<Double>(30);
+                    let rows = List<List<Double>>();
+                    let wholes = List<Int>();
+                    rows.append(List<Double>());
+                    rows.append(List<Double>());
+                    for i in 0..30 { numbers.append(Double(i)); array[i] = Double(i); rows[i % 2].append(Double(i)); if i < 12 { wholes.append(i); } }
+                    {{string.Concat(outer.SelectMany((_, first) => collections.Select((_, second) => $"run{first}{second}(numbers, array, rows, wholes, scale); ")))}}
+                }
+            }
+            """;
+        Assert.Equal(isTogether, Function(source, "run00").Contains(Together, StringComparison.Ordinal));
+        Assert.Contains("program.vela:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ListsInsideOthersAndMethodsOfStructsTestEachIteration()
+    {
+        const string source = """
+            struct Group { numbers: List<Double>; k: Double; fn sum() -> Double { var total = 0.0; for x in self.numbers { total += x * self.k; } return total; } }
+            record Factor { k: Double; fn sum(numbers: List<Double>) -> Double { var total = 0.0; for x in numbers { total += x * self.k; } return total; } }
+            fn rows(numbers: List<Double>, scale: Double) -> Double {
+                let table = List<List<Double>>();
+                for i in 0..4 { table.append(List<Double>()); }
+                for x in numbers { table[1].append(x); }
+                var total = 0.0;
+                for i in 0..4 { for x in table[i] { total += x * scale; } }
+                for row in table { for x in row { total += x; } }
+                for i in 0..4 { let row = table[i]; for x in row { total += x; } }
+                return total;
+            }
+            fn main() -> Void {
+                let numbers = List<Double>();
+                for i in 0..30 { numbers.append(Double(i)); }
+                for scale in [2.0, 1.0e306] {
+                    try { print(rows(numbers, scale)); } catch VelaRuntimeException error { print(error.message); }
+                    try { print(Group(numbers, scale).sum()); } catch VelaRuntimeException error { print(error.message); }
+                    try { print(Factor(scale).sum(numbers)); } catch VelaRuntimeException error { print(error.message); }
+                }
+
+                print(rows(numbers, 1.0e306));
+            }
+            """;
+        Assert.DoesNotContain(Together, Function(source, "rows"), StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(GeneratedProgram.Generate(source, optimize: true), Regex.Escape(Together))); // The one of the record.
+        Assert.Contains("program.vela:8:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AVariableTakesTheTestOfTheValueThatItCopies()
+    {
+        var code = Function(Program("for x in numbers { let next = total * 0.5 + x; total = next; }"), "run");
+        Assert.Contains(Together, code, StringComparison.Ordinal);
+        Assert.DoesNotContain("__velaHidden", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OnlyTheCallsOfAnInterfaceNeedToCountTheirClasses()
+    {
+        const string source = Types + """
+            fn interfaces(shapes: List<Shape>) -> Double { var total = 0.0; for shape in shapes { total += shape.area(2.0); } return total; }
+            fn classes(squares: List<Square>) -> Double { var total = 0.0; for square in squares { total += square.area(2.0); } return total; }
+            fn numbers(values: List<Double>) -> Double { var total = 0.0; for x in values { total += x; } return total; }
+            fn main() -> Void { print($"{interfaces([Square(1.0)])} {classes([Square(1.0)])} {numbers([1.0])}"); }
+            """;
+        Assert.DoesNotContain("AggressiveOptimization", Function(source, "interfaces"), StringComparison.Ordinal);
+        Assert.Contains("AggressiveOptimization", Function(source, "classes"), StringComparison.Ordinal);
+        Assert.Contains("AggressiveOptimization", Function(source, "numbers"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -307,7 +563,7 @@ public sealed class RealSumTests
                 print(all([1], List<Double>()));
             }
             """;
-        Assert.Equal(4, GeneratedProgram.Generate(source, optimize: true).Split(Batches).Length - 1);
+        Assert.Equal(4, GeneratedProgram.Generate(source, optimize: true).Split(Together).Length - 1);
         Assert.Contains("program.vela:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 
@@ -319,7 +575,7 @@ public sealed class RealSumTests
     public void RandomProgramsGiveTheSameResults(int seed)
     {
         var source = RandomRealSums.Create(seed);
-        Assert.Contains(Batches, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        Assert.Contains(Together, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -338,8 +594,8 @@ public sealed class RealSumTests
             print($"{total} {other} {small} {count} {holder.side} {array.length}");
         }
         fn main() -> Void {
-            for size in [0, 1, 23, 24, 25, 256, 257, 279, 280, 300] {
-                for place in [-1, 0, 22, 23, 24, 255, 256, 279, 299] {
+            for size in [0, 1, 11, 12, 13, 24, 300] {
+                for place in [-1, 0, 10, 11, 12, 23, 299] {
                     if place < size {
                         for value in [0.0, 1.0e200, -1.7e308] {
                             let shapes = List<Shape>();
@@ -355,7 +611,7 @@ public sealed class RealSumTests
                                 wholes.append(i);
                                 points.append(Point(number, number));
                             }
-                            run(shapes, numbers, array, wholes, points, Square(1.0), if place == 23 { 1.0e307 } else { 2.0 });
+                            run(shapes, numbers, array, wholes, points, Square(1.0), if place == 11 { 1.0e307 } else { 2.0 });
                         }
                     }
                 }

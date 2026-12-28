@@ -9,7 +9,8 @@ namespace Vela.Runtime;
 /// <summary>
 /// Supports loops that change the numbers of objects and check the results of many iterations at once. The loop saves each
 /// object before it changes it. If a result is not finite, it puts the objects back as they were, and the normal loop
-/// repeats those iterations and reports the failure in its place.
+/// repeats those iterations and reports the failure in its place. A loop that only adds numbers saves nothing, because it works
+/// with copies of its variables.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class VelaBatch
@@ -41,19 +42,12 @@ public static class VelaBatch
     // With less than this in each iteration, the loop around the steps costs more than their checks.
     private const int LeastSteps = 4;
 
-    // The numbers that a loop adds before it tests their sum. With more, the test is already too little to measure.
-    private const int NumbersOfSum = 256;
+    // With fewer numbers, calling the function that adds them costs as much as the tests that it does not do.
+    private const int LeastNumbersOfSum = 12;
 
-    // With fewer numbers, preparing the batch costs more than testing each sum.
-    private const int LeastNumbersOfSum = 24;
-
-    /// <summary>Tells whether a sum has enough numbers for a batch.</summary>
+    /// <summary>Tells whether a sum has enough numbers to test them together.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsLongSum(int count) => count >= LeastNumbersOfSum;
-
-    /// <summary>Gets the end of the next batch of a sum, or 0 when so few of its numbers are left that each one has its test.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int EndOfSum(int done, int count) => count - done < LeastNumbersOfSum ? 0 : Math.Min(count - done, NumbersOfSum) + done;
 
     /// <summary>Tells whether a loop has enough iterations.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
