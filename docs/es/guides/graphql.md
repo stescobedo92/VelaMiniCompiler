@@ -157,6 +157,7 @@ El servidor cierra el canal cuando el cliente se desconecta, cuando lo cierras t
 | Niveles de campos | 20 | `gql.limits(schema, niveles, campos, elementos)` |
 | Campos de todas las operaciones del documento, con los fragmentos expandidos | 2000 | `gql.limits` |
 | Elementos de listas en una respuesta | 100 000 | `gql.limits` |
+| Tamaño de una respuesta | 102 400 000 bytes | `gql.limits`: 1024 bytes por elemento, y 16 MiB como mínimo |
 | Tamaño de los argumentos que leen los campos | 1 MiB más 10 veces el tamaño del documento y sus variables | `gql.limits`: cada campo por encima de 2048 añade 512 bytes |
 | Anidamiento del texto del documento | 64 | Fijo |
 | Caracteres de un nombre, como un alias | 256 | Fijo |

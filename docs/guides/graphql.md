@@ -157,6 +157,7 @@ The server closes the channel when the client disconnects, when you close it you
 | Levels of fields | 20 | `gql.limits(schema, levels, fields, items)` |
 | Fields in all the operations of a document, after expanding fragments | 2,000 | `gql.limits` |
 | List items in a response | 100,000 | `gql.limits` |
+| Size of a response | 102,400,000 bytes | `gql.limits`: 1,024 bytes for each item, and at least 16 MiB |
 | Size of the arguments that the fields read | 1 MiB plus 10 times the size of the document and its variables | `gql.limits`: each field over 2,048 adds 512 bytes |
 | Nesting of the document text | 64 | Fixed |
 | Characters of a name, such as an alias | 256 | Fixed |

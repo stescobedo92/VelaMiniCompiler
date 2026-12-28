@@ -68,10 +68,12 @@ findings SEC-01 through SEC-12.
   if a process in the background keeps it open.
 - **Collections:** the hash of a key depends on a secret of each process, so a
   client cannot choose keys that make a map or a set slow. This includes numbers,
-  dates, text, tuples, records, structs, enums and optional values. `FrozenMap` and
-  `FrozenSet` do not promise it: use them only with keys that you trust. A tuple whose
-  types depend on the parameter of a generic function has it, but each operation takes
-  about 40 ns more.
+  dates, text, tuples, records, structs, enums and optional values, also behind an
+  interface or `Any`. `FrozenMap` and `FrozenSet` do not promise it: use them only with
+  keys that you trust. All the values of `Secret`, and all the `CryptoKey` of one size,
+  have the same hash, which says nothing about them, so do not use many as keys. A tuple
+  that a generic declaration makes with its own type parameter and gives to another one
+  has a secret hash, but each operation takes about 50 ns more.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
   requires a per-session token with a time-bounded handshake. The adapter closes
   the port when the program connects.
