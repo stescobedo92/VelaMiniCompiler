@@ -174,7 +174,7 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
     {
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = UntrustedJson.Parse(json);
             var root = document.RootElement;
             var total = root.TryGetProperty("total", out var totalElement) && totalElement.TryGetInt32(out var totalValue) ? totalValue : 0;
             var results = new List<VelaPackageSearchResult>();
@@ -195,8 +195,9 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
 
             return new VelaPackageSearchPage(total, results);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
+            // JsonElement throws the second one for a value of another type, such as a number in place of a name.
             throw new VelaRegistryRestoreException($"Registry search at '{url}' returned invalid JSON.", exception);
         }
     }

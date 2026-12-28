@@ -168,6 +168,41 @@ public sealed class ServiceIndexTests : IDisposable
         Assert.Contains("does not support search", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("""{"results":[{"name":"acme\ud800"}]}""")]
+    [InlineData("""{"results":[{"na\udc00me":"acme.math"}]}""")]
+    [InlineData("""{"results":[{"name":5}]}""")]
+    [InlineData("""{"results":["acme.math"]}""")]
+    public async Task SearchExplainsAnAnswerThatItCannotRead(string answer)
+    {
+        ServeIndex(("SearchDocument/1.0.0", Base + "search.json"));
+        _responses[Base + "search.json"] = Encoding.UTF8.GetBytes(answer);
+        using var client = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.SearchAsync(Index, "math"));
+        Assert.Contains("search.json", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"resources":[{"@type":"Package\ud800","@id":"https://pages.example/"}]}""")]
+    [InlineData("""{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"https://pages.example/\udfff"}]}""")]
+    public async Task AnIndexWithHalfOfACharacterIsInvalid(string index)
+    {
+        _responses[Index] = Encoding.UTF8.GetBytes(index);
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("is not valid JSON", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AVersionListWithHalfOfACharacterIsMalformed()
+    {
+        ServeIndex();
+        _responses[Base + "packages/acme.math/index.json"] = """{"versions":["1.0.0\ud800"]}"""u8.ToArray();
+        using var client = CreateClient(new FakeRegistryHandler(_responses), allowUnsignedHttp: true);
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("is malformed", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TrustPinsOnlyTheExpectedRoot()
     {

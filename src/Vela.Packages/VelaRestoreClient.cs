@@ -1051,7 +1051,7 @@ public sealed class VelaRestoreClient : IDisposable
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(indexJson);
+            document = UntrustedJson.Parse(indexJson);
         }
         catch (JsonException ex)
         {

@@ -180,6 +180,28 @@ public sealed class DevelopmentTests
         }
     }
 
+    [Theory]
+    [InlineData("demo = { path = \"../de\0mo\" }", "path")]
+    [InlineData("demo = { path = \"../de\\u0000mo\" }", "path")]
+    [InlineData("demo = { version = \"1.0.0\", source = \"../fe\\u0000ed\" }", "source")]
+    public void ADependencyWithANullCharacterNamesTheLine(string dependency, string part)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "src"));
+            File.WriteAllText(Path.Combine(directory.FullName, "src", "main.vela"), "fn main() -> Void {}");
+            File.WriteAllText(Path.Combine(directory.FullName, "vela.toml"),
+                "[package]\nname = \"app\"\nversion = \"1.0.0\"\nkind = \"application\"\n[dependencies]\n" + dependency);
+            var error = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.LoadManifest(directory.FullName));
+            Assert.Contains($"vela.toml:6: dependency 'demo' has a null character in its {part}.", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public void PortableLoweringFoldsConstantsAndRetainsCheckedOperations()
     {

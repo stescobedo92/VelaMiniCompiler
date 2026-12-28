@@ -16,6 +16,10 @@
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
 
+### Fixed
+
+- **Packages:** a null character in a dependency of `vela.toml`, and half of a character in the JSON of a registry (`\ud800`), are reported as an error of that file or that registry. They ended the command with an internal error. Nothing without a valid signature was accepted.
+
 ### Documentation
 
 - The [stability policy](https://stescobedo92.github.io/VelaMiniCompiler/reference/stability.html) says what 1.x will keep compatible, how a function is retired, how long each version gets fixes and what 1.0 still needs.

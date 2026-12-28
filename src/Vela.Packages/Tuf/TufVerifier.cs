@@ -244,7 +244,7 @@ public static class TufVerifier
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json, EnvelopeOptions);
+            document = UntrustedJson.Parse(json, EnvelopeOptions);
         }
         catch (JsonException ex)
         {

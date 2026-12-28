@@ -89,7 +89,7 @@ public sealed class VelaServiceIndex
         var resources = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = UntrustedJson.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("resources", out var items)
                 || items.ValueKind != JsonValueKind.Array)

@@ -67,6 +67,27 @@ public sealed class TufVerifierTests
         privateKey.Dispose();
     }
 
+    [Theory]
+    [InlineData("""{"signature\ud800s":[],"signed":{"_type":"targets"}}""")]
+    [InlineData("""{"signatures":[{"keyid":"\ud800","sig":""}],"signed":{"_type":"targets"}}""")]
+    [InlineData("""{"signatures":[],"signed":{"_type":"\udc00\ud800"}}""")]
+    [InlineData("""{"signatures":[],"signed":{"_type":"targets","targets":{"a\ud800":{}}}}""")]
+    public void VerifyTargets_RejectsHalfOfACharacter(string targetsJson)
+    {
+        var (privateKey, publicKey) = TufTestSigner.CreateTestKey();
+        var (rootJson, _) = TufTestSigner.SignTargets(privateKey, publicKey, new Dictionary<string, TufTargetFile>());
+        var error = Assert.Throws<TufVerificationException>(() => TufVerifier.VerifyTargets(rootJson, targetsJson));
+        Assert.Contains("not valid JSON", error.Message, StringComparison.Ordinal);
+        privateKey.Dispose();
+    }
+
+    [Fact]
+    public void AWholeCharacterCanBeWrittenWithEscapes()
+    {
+        using var document = UntrustedJson.Parse("""{"\ud83d\ude00":["\ud83d\ude00"]}""");
+        Assert.Equal("\U0001F600", Assert.Single(document.RootElement.EnumerateObject()).Name);
+    }
+
     [Fact]
     public void VerifyTargets_RejectsDuplicateSignedMember()
     {
