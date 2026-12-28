@@ -672,7 +672,8 @@ internal sealed partial class CSharpEmitter
         }
 
         // The normal loop repeats everything after a failure, so an element that does not exist can wait too.
-        return (PureOf(value) ?? value.Unchecked) is { Kept.Count: 0 } known && (!known.MayBeMissing || IsReal(value.Type)) ? known : null;
+        var known = PureOf(value) ?? value.Unchecked;
+        return known is { Kept.Count: 0 } ? known : null;
     }
 
     /// <summary>Declares a variable whose value the group verifies later. Returns false when the value cannot wait.</summary>
@@ -762,11 +763,10 @@ internal sealed partial class CSharpEmitter
     private void AddTest(ArithmeticGroup group, string name, IReadOnlyList<string> carries, bool isFloat)
     {
         var shown = carries;
-        if (_realSum is not null)
+        if (_realSum is { } sum)
         {
-            // The new test also finds what the tests that it replaces did, back to the value that the iteration started with.
-            var replaced = group.Tests.Where(test => carries.Contains(test.Code)).ToList();
-            shown = [.. carries.Except(replaced.Select(static test => test.Code)).Union(replaced.SelectMany(static test => test.Carries))];
+            // The new test also finds what the tests that it replaces did, back to the values that the iteration started with.
+            shown = [.. carries.Concat(group.Tests.Where(test => carries.Contains(test.Code)).SelectMany(static test => test.Carries)).Where(sum.Names.Contains).Distinct()];
         }
 
         // The new test finds the failure of the values that this one carries.

@@ -28,7 +28,7 @@ public sealed class RealSumTests
 
     private const string Unchecked = "__velaUnchecked_";
 
-    private const string Together = "VelaBatch.IsLongSum(";
+    private const string Together = "VelaBatch.IsLongSum";
 
     [Theory]
     [InlineData("1.0 + shape.area(scale)")]
@@ -422,6 +422,8 @@ public sealed class RealSumTests
     [InlineData("for x in numbers { total += x; if total > 50.0 { break; } }")]
     [InlineData("for x in numbers { total += x; count += 1; }")]
     [InlineData("for x in numbers { let k = Int(x); total += x; }")]
+    [InlineData("for x in numbers { let isBig = x > 1.0; total += x; }")]
+    [InlineData("for x in numbers { total += math.min(x * 1.5, 5.0) + math.min(x * 2.5, 6.0); }")]
     [InlineData("for x in numbers { let k = wholes[0] + 1; total += x; }")]
     [InlineData("for x in numbers { let k = wholes[0]; total += x; }")]
     [InlineData("for x in numbers { total += loud(x); }")]
@@ -536,7 +538,25 @@ public sealed class RealSumTests
     }
 
     [Fact]
-    public void OnlyTheCallsOfAnInterfaceNeedToCountTheirClasses()
+    public void CompilingALoopTakesMemoryInProportionToItsSize()
+    {
+        static long Allocated(int count)
+        {
+            // Each value carries the one before, so a list with all the previous names would grow with every statement.
+            var statements = string.Concat(Enumerable.Range(1, count).Select(static index => string.Create(CultureInfo.InvariantCulture, $"let a{index} = a{index - 1} * 1.5 + x; total += a{index};\n")));
+            var source = $"fn sum(numbers: List<Double>) -> Double {{ var total = 0.0; for x in numbers {{ let a0 = x * 0.5;\n{statements}}} return total; }}\nfn main() -> Void {{ print(sum([1.0])); }}";
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Assert.Contains(Together, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        _ = Allocated(10);
+        var (small, large) = (Allocated(500), Allocated(4000));
+        Assert.True(large < 12 * small, string.Create(CultureInfo.InvariantCulture, $"8 times as many statements took {(double)large / small:0.0} times as much memory."));
+    }
+
+    [Fact]
+    public void OnlyANativeProgramTestsTheCallsOfAnInterfaceTogether()
     {
         const string source = Types + """
             fn interfaces(shapes: List<Shape>) -> Double { var total = 0.0; for shape in shapes { total += shape.area(2.0); } return total; }
@@ -544,9 +564,9 @@ public sealed class RealSumTests
             fn numbers(values: List<Double>) -> Double { var total = 0.0; for x in values { total += x; } return total; }
             fn main() -> Void { print($"{interfaces([Square(1.0)])} {classes([Square(1.0)])} {numbers([1.0])}"); }
             """;
-        Assert.DoesNotContain("AggressiveOptimization", Function(source, "interfaces"), StringComparison.Ordinal);
-        Assert.Contains("AggressiveOptimization", Function(source, "classes"), StringComparison.Ordinal);
-        Assert.Contains("AggressiveOptimization", Function(source, "numbers"), StringComparison.Ordinal);
+        Assert.Contains("VelaBatch.IsLongSumOfCalls(", Function(source, "interfaces"), StringComparison.Ordinal);
+        Assert.Contains("VelaBatch.IsLongSum(", Function(source, "classes"), StringComparison.Ordinal);
+        Assert.Contains("VelaBatch.IsLongSum(", Function(source, "numbers"), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -600,6 +620,29 @@ public sealed class RealSumTests
                 print($"{votes[0]} {flags[0]}");
             }
             """);
+    }
+
+    [Fact]
+    public void AProgramCanUseTheNamesOfTheGeneratedCode()
+    {
+        const string source = """
+            interface Shape { fn area(scale: Double) -> Double; }
+            class Square(size: Double) implements Shape {
+                fn area(scale: Double) -> Double { return size * scale; }
+                fn __velaUnchecked_area(scale: Double) -> Double { return 1.0; }
+            }
+            class Circle(size: Double) implements Shape { fn area(scale: Double) -> Double { return size * scale * 3.0; } }
+            fn main() -> Void {
+                let System = [1.0, 2.0, 3.0];
+                var total = System[0] * 2.0 + System[1] * System[2];
+                try { for x in System { total += x; } } catch VelaRuntimeException error { print(error.message); }
+                let shapes: List<Shape> = [Square(2.0), Circle(total)];
+                for shape in shapes { total += shape.area(2.0); }
+                print(total + Square(3.0).area(2.0) + Square(3.0).__velaUnchecked_area(2.0));
+            }
+            """;
+        Assert.Contains(Together, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
     }
 
     [Fact]

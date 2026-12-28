@@ -76,6 +76,9 @@ public sealed class VelaWholesTests
     public void ASumWithEnoughNumbersTestsThemTogether(int count, bool expected) => Assert.Equal(expected, VelaBatch.IsLongSum(count));
 
     [Fact]
+    public void ThisProcessCompilesTheCallsOfASumWhileItRuns() => Assert.False(VelaBatch.IsLongSumOfCalls(1000));
+
+    [Fact]
     public void AProductHasTheSignOfItsFactors()
     {
         Assert.Equal(Vector128.Create(-6L, (long)int.MinValue * int.MinValue), VelaWholes.Multiply(Vector128.Create(2L, int.MinValue), Vector128.Create(-3L, int.MinValue)));

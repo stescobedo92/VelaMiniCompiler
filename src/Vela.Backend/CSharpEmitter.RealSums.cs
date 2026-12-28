@@ -34,6 +34,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets or sets whether an iteration calls a method of an interface.</summary>
         public bool CallsInterface { get; set; }
 
+        /// <summary>Gets the C# names of the variables that the loop changes.</summary>
+        public HashSet<string> Names { get; } = [.. Changed.Keys.Select(static variable => variable.CSharpCode)];
+
         /// <summary>Gets the C# variables that the end of the loop tests.</summary>
         public HashSet<string> Tests { get; } = new(StringComparer.Ordinal);
 
@@ -43,11 +46,11 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Returns a loop over a collection that tests its operations once, or null if it does something else than computing real numbers.</summary>
     /// <param name="scope">The scope with the variable of the loop.</param>
-    /// <param name="normalLoop">The loop without this optimization.</param>
-    private string? RealSumOver(HirFor loop, ExpressionResult collection, Scope scope, VelaType returnType, string normalLoop)
+    /// <param name="loopStart">Where the text of the loop without this optimization starts, which goes to the end.</param>
+    private string? RealSumOver(HirFor loop, ExpressionResult collection, Scope scope, VelaType returnType, int loopStart)
     {
         // A list that has its elements in another one or in a text does not give them as a span of its own.
-        if (!_optimize || _semantic is not null || _hasClosures || _options.Profile || _diagnostics.HasErrors
+        if (!_optimize || _semantic is not null || _hasClosures || _diagnostics.HasErrors
             || loop.Syntax.IsDestructuring || collection.Place != ListPlace.Own || collection.View is not null
             || collection.Type is not { Name: "Array" or "List", TypeArguments: [var element] } || (collection.Type.Name == "Array" && PlainElement(collection.Type) is null)
             || !scope.TryLookup(loop.Syntax.Identifier.Text, out var variable) || ChangedNumbers(loop.Body, scope) is not { } changed)
@@ -74,22 +77,23 @@ internal sealed partial class CSharpEmitter
         _rangeIdentifier++;
 
         var results = changed.Keys.Select((number, index) => (Number: number, Name: $"{name}_{index.ToString(CultureInfo.InvariantCulture)}")).ToArray();
+        var normalLoop = _writer.Since(loopStart);
         var start = _writer.Length;
         if (PureOf(collection) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0 })
         {
             // Both loops use the list, and only one of them can compute it.
+            var computed = $" in {LoopSource(collection)})";
             _writer.WriteLine($"var {items} = {collection.Code};");
             collection = new ExpressionResult(collection.Type, items);
-            var header = normalLoop.IndexOf("foreach", StringComparison.Ordinal);
-            var end = normalLoop.IndexOf('\n', header);
-            normalLoop = $"{normalLoop[..header]}foreach (var {variable.CSharpCode} in {LoopSource(collection)}){normalLoop[end..]}";
+            var end = normalLoop.IndexOf(computed, StringComparison.Ordinal);
+            normalLoop = $"{normalLoop[..end]} in {LoopSource(collection)}){normalLoop[(end + computed.Length)..]}";
         }
 
         var elements = collection.Items ?? $"({collection.Code}).Items";
         var count = collection.Items is not null || collection.Type.Name == "Array" ? "Length" : "Count";
         var (isFinite, done) = ("__velaFinite" + identifier, "__velaDone" + identifier);
         var arguments = parameters.Skip(1).Select(static parameter => parameter.Name).Prepend(elements).Concat(results.Select(result => $"out {CSharpType(result.Number.Type)} {result.Name}"));
-        _writer.WriteLine($"if (VelaBatch.IsLongSum({collection.Items ?? $"({collection.Code})"}.{count}))");
+        _writer.WriteLine($"if (VelaBatch.{(sum.CallsInterface ? "IsLongSumOfCalls" : "IsLongSum")}({collection.Items ?? $"({collection.Code})"}.{count}))");
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine($"bool {isFinite} = {name}({string.Join(", ", arguments)});");
@@ -106,10 +110,9 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"{done}: ;");
         _writer.WriteLine();
 
-        // The JIT compiler starts with slow code, which a loop with few elements would not make up for. The calls through an interface do,
-        // because the slow code counts the classes that they find, and the fast one then calls their methods directly.
-        var options = "System.Runtime.CompilerServices.MethodImplOptions.NoInlining" + (sum.CallsInterface ? string.Empty : " | System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization");
-        _writer.WriteLine($"[System.Runtime.CompilerServices.MethodImpl({options})]");
+        // The JIT compiler starts with slow code, which a loop with few elements would not make up for.
+        const string options = "global::System.Runtime.CompilerServices.MethodImplOptions";
+        _writer.WriteLine($"[global::System.Runtime.CompilerServices.MethodImpl({options}.NoInlining | {options}.AggressiveOptimization)]");
         _writer.WriteLine($"bool {name}({string.Join(", ", parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}").Concat(results.Select(result => $"out {CSharpType(result.Number.Type)} {result.Name}")))})");
         _writer.WriteLine("{");
         _writer.Indent();

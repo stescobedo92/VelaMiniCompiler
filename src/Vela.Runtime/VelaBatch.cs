@@ -49,6 +49,14 @@ public static class VelaBatch
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsLongSum(int count) => count >= LeastNumbersOfSum;
 
+    /// <summary>Tells whether to test together the numbers of a sum that calls a method of an interface to get each one.</summary>
+    /// <remarks>
+    /// The JIT compiler starts with slow code, which counts the classes that a call finds, to call their methods directly
+    /// afterwards. A function only for the sum would start again, and take longer than the tests that it does not do.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsLongSumOfCalls(int count) => !RuntimeFeature.IsDynamicCodeCompiled && IsLongSum(count);
+
     /// <summary>Tells whether a loop has enough iterations.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsLong(int start, int end) => Vector128.IsHardwareAccelerated && (long)end - start >= LeastIterations;

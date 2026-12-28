@@ -36,7 +36,7 @@ internal sealed partial class CSharpEmitter
             var members = new Scope(null);
             _ = members.TryAdd("self", new VariableSymbol(record.ToType(), false, "this") { Name = "self", Kind = BindingKind.Parameter });
             _currentRecord = record.Key;
-            AddUncheckedMethods(record.Key, record.Syntax.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function), members);
+            AddUncheckedMethods(record.Key, record.Syntax, record.Syntax.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function), members);
             _currentRecord = null;
         }
 
@@ -46,7 +46,7 @@ internal sealed partial class CSharpEmitter
             if (type.GenericNames.Length == 0)
             {
                 _currentObject = type;
-                AddUncheckedMethods(type.Key, type.Syntax.Members.OfType<ObjectMethodSyntax>().Select(static method => method.Function), ConstructorValues(type));
+                AddUncheckedMethods(type.Key, type.Syntax, type.Syntax.Members.OfType<ObjectMethodSyntax>().Select(static method => method.Function), ConstructorValues(type));
                 _currentObject = null;
             }
 
@@ -101,8 +101,14 @@ internal sealed partial class CSharpEmitter
         return members;
     }
 
-    private void AddUncheckedMethods(string owner, IEnumerable<FunctionDeclarationSyntax> methods, Scope members)
+    private void AddUncheckedMethods(string owner, StatementSyntax declaration, IEnumerable<FunctionDeclarationSyntax> methods, Scope members)
     {
+        if (DeclaredMembers.Of(declaration).Any(static member => member.Name.Text.StartsWith(UncheckedPrefix, StringComparison.Ordinal)))
+        {
+            // The names of the program come first.
+            return;
+        }
+
         foreach (var method in methods)
         {
             if (method.ReturnType is NamedTypeSyntax { Qualifier: null, Identifier.Text: "Double" or "Float" } && method.GenericParameters.Count == 0
