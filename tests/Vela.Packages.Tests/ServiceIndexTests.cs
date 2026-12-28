@@ -270,6 +270,7 @@ public sealed class ServiceIndexTests : IDisposable
 
     [Theory]
     [InlineData("file:///tmp/a%00b", "has a null character")]
+    [InlineData("https://xn--é.example/", "has an invalid host name")]
     [InlineData("ftp://pages.example/", "is not supported")]
     [InlineData("feed", "is not a valid absolute URI")]
     public async Task AnAddressThatCannotBeARegistryIsExplained(string source, string reason)

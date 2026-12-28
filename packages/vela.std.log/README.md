@@ -23,3 +23,6 @@ fn main() -> Void {
 | `log.json(payload)` | One line of JSON that you already have |
 
 Errors go to standard error, and the other levels to standard output.
+
+A message or a name with control characters, such as a line break, is written as a JSON text: `"one\ntwo"`. What somebody
+else writes in a message cannot add a line to the log or change the terminal.

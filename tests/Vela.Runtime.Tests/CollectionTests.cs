@@ -76,6 +76,7 @@ public sealed class CollectionTests
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
+    [InlineData(6)]
     public void Vector_ALoopNoticesEveryChange(int change)
     {
         var vector = new VelaVector<int>([1, 2, 3]);
@@ -90,10 +91,31 @@ public sealed class CollectionTests
                     case 2: vector.Pop(); break;
                     case 3: vector.Clear(); break;
                     case 4: vector.Insert(0, 9, "test"); break;
-                    default: vector.RemoveAt(0, "test"); break;
+                    case 5: vector.RemoveAt(0, "test"); break;
+                    default: vector.RemoveAt(vector.Count - 1, "test"); break;
                 }
             }
         });
+    }
+
+    [Theory]
+    [InlineData(0, -1)]
+    [InlineData(0, 0)]
+    [InlineData(2, -1)]
+    [InlineData(2, 2)]
+    [InlineData(2, int.MinValue)]
+    public void Vector_RemovingAnIndexThatItDoesNotHaveFailsAndChangesNothing(int count, int index)
+    {
+        var vector = new VelaVector<int>(8);
+        for (var value = 0; value < count; value++)
+        {
+            vector.Append(value);
+        }
+
+        var error = Assert.Throws<VelaIndexOutOfRangeException>(() => vector.RemoveAt(index, "list.vela:3:5"));
+
+        Assert.Equal("list.vela:3:5", error.SourceLocation);
+        Assert.Equal(Enumerable.Range(0, count), vector);
     }
 
     [Fact]
@@ -103,7 +125,7 @@ public sealed class CollectionTests
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static WeakReference[] Fill(VelaVector<object> vector)
         {
-            var added = Enumerable.Range(0, 4).Select(static _ => new object()).ToArray();
+            var added = Enumerable.Range(0, 5).Select(static _ => new object()).ToArray();
             foreach (var item in added)
             {
                 vector.Append(item);
@@ -111,6 +133,7 @@ public sealed class CollectionTests
 
             vector.Pop();
             vector.RemoveAt(0, "test");
+            vector.RemoveAt(vector.Count - 1, "test");
             vector.Clear();
             return [.. added.Select(static item => new WeakReference(item))];
         }

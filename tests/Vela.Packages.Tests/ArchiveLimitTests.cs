@@ -100,6 +100,23 @@ public sealed class ArchiveLimitTests : IDisposable
     }
 
     [Fact]
+    public void Unpack_RefusesTooManyRecordsBeforeReadingThem()
+    {
+        const ushort Headers = 60_000;
+        var header = new byte[46];
+        BinaryPrimitives.WriteUInt32LittleEndian(header, 0x02014b50);
+        var directory = Enumerable.Repeat(header, Headers).SelectMany(static bytes => bytes).ToArray();
+        var path = Path.Combine(_root, "flood.vlpkg");
+        File.WriteAllBytes(path, [.. directory, .. EndRecord(Headers, (uint)directory.Length, 0)]);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var error = Assert.Throws<VelaDependencyArchiveException>(() => VelaDependencyArchive.Unpack(path, Path.Combine(_root, "flood")));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Contains("exceeds the limit of 10000 entries", error.Message, StringComparison.Ordinal);
+        Assert.True(allocated < 1024 * 1024, $"{allocated:N0} bytes were allocated for a refused archive.");
+    }
+
+    [Fact]
     public void Inspect_AcceptsAnArchiveWithAComment()
     {
         var path = Path.Combine(_root, "comment.vpkg");
@@ -113,6 +130,7 @@ public sealed class ArchiveLimitTests : IDisposable
         }
 
         Assert.Equal("acme.demo", VelaPackageArchiveInspector.Inspect(path, 1024, 4, requireFileList: false).Manifest.Name);
+        Assert.True(File.Exists(Path.Combine(VelaDependencyArchive.Unpack(path, Path.Combine(_root, "comment")), "vela.toml")));
     }
 
     private static byte[] EndRecord(ushort entries, uint size, uint offset, ushort comment = 0, ushort disk = 0)

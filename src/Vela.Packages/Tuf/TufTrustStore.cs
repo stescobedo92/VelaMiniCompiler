@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -32,6 +33,9 @@ internal sealed class TufTrustStore
     }
 
     public string RootDirectory { get; }
+
+    /// <summary>Gets how long a command waits for another one that uses the same registry.</summary>
+    internal TimeSpan LockTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
     /// <summary>Normalizes a registry URI so equivalent spellings share one trust record.</summary>
     public static string NormalizeSource(Uri registryUri)
@@ -72,13 +76,14 @@ internal sealed class TufTrustStore
     /// Acquires the cross-process update lock for one normalized source. The returned stream must be held for the
     /// entire load-verify-save sequence so concurrent restores cannot lose a root rotation or targets floor.
     /// </summary>
+    /// <exception cref="VelaRegistryRestoreException">Another process kept the lock for <see cref="LockTimeout"/>.</exception>
     public async Task<FileStream> AcquireLockAsync(string source, CancellationToken cancellationToken)
     {
         var lockDirectory = Path.Combine(RootDirectory, "locks");
         var lockPath = Path.Combine(lockDirectory, Path.GetFileName(GetRecordPath(source)) + ".lock");
         CreateOwnerOnlyDirectory(RootDirectory);
         CreateOwnerOnlyDirectory(lockDirectory);
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var waiting = Stopwatch.StartNew();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -97,9 +102,16 @@ internal sealed class TufTrustStore
 
                 return new FileStream(lockPath, options);
             }
-            catch (IOException) when (DateTime.UtcNow < deadline)
+            catch (IOException) when (waiting.Elapsed < LockTimeout)
             {
                 await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                throw new VelaRegistryRestoreException(
+                    $"The trust of registry '{source}' is still in use after {LockTimeout.TotalSeconds:0} seconds. Another vela command is probably restoring from it: "
+                    + $"wait until it ends and try again. ('{lockPath}': {ex.Message})",
+                    ex);
             }
             catch (UnauthorizedAccessException ex)
             {

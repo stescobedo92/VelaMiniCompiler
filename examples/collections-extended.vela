@@ -32,7 +32,7 @@ fn main() -> Void {
     print(window.peek_back().value);
     print(window.count);
 
-    // PriorityQueue is a binary min-heap; comparable to std::priority_queue / BinaryHeap.
+    // PriorityQueue is a min-heap; comparable to std::priority_queue / BinaryHeap.
     var tasks = PriorityQueue<Int>(8);
     tasks.push(5);
     tasks.push(1);

@@ -636,13 +636,13 @@ internal sealed partial class CSharpEmitter
 
         var name = "__velaCompound" + _compoundIdentifier++.ToString(CultureInfo.InvariantCulture);
         var symbol = new VariableSymbol(value.Type, false, name) { Name = name, Kind = BindingKind.Synthetic };
-        if (_optimize && isRealIndex && value.Pure is null && value.Wide is { } wide)
+        if (_optimize && isRealIndex && value.Pure is null && value.Wide is { HasTestedFactors: false } wide)
         {
             // Computed with 64 bits, the index needs no test of its own: a wrong one finds no element.
             _writer.WriteLine($"long {name} = {wide.Code};");
             _ = statementScope.TryAdd(name, symbol with
             {
-                Value = value with { Code = WideIndex.Exact(name, value.CheckedCode), Wide = wide with { Code = name }, IsReadBefore = true }
+                Value = value with { Code = WideIndex.Exact(name, value.CheckedCode), Wide = wide.Named(name), IsReadBefore = true }
             });
             return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
         }
@@ -952,6 +952,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"long {endName} = {CoerceCode(VelaType.Long, end, range.End)};");
             _writer.WriteLine($"long {stepName} = {(step is null ? "1L" : CoerceCode(VelaType.Long, step, range.Step!))};");
             _writer.WriteLine($"ulong {countName} = VelaRange.Count({startName}, {endName}, {stepName}, {(range.IsInclusive ? "true" : "false")}, {SourceLocationCode(range)});");
+            loopStart = _writer.Length;
             _writer.WriteLine($"for (ulong {indexName} = 0; {indexName} < {countName}; {indexName}++)");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -974,6 +975,11 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (_localStorage && !_diagnostics.HasErrors)
+        {
+            FillBeforeRange(loop, range, loopScope, identifier, loopStart, loopVariable.Range ?? FullRange(elementType), stride);
+        }
+
         if (!_optimize || vectorStart is null || _hasShortRows || _localStorage || _diagnostics.HasErrors)
         {
             LeaveLoop(outerSums, scope);
@@ -1069,7 +1075,7 @@ internal sealed partial class CSharpEmitter
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         var scan = ScanPlace(loop, condition.Code, scope);
         var header = $"while ({condition.Code})";
-        var start = _writer.Length;
+        var loopStart = _writer.Length;
         _writer.WriteLine(header);
         _writer.WriteLine("{");
         _writer.Indent();
@@ -1090,7 +1096,11 @@ internal sealed partial class CSharpEmitter
         _writer.Unindent();
         _writer.WriteLine("}");
         _loop!.Scan = scan;
-        AddSecondVersion(start, header, counter: null, condition.Code, string.Empty, scope);
+        AddSecondVersion(loopStart, header, counter: null, condition.Code, string.Empty, scope);
+        if (_localStorage && !_diagnostics.HasErrors)
+        {
+            FillBeforeWhile(loop, scope, bodyScope, loopStart);
+        }
     }
 
     private bool EmitLoopControl(SyntaxToken keyword, string emittedKeyword)

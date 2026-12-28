@@ -163,7 +163,7 @@ public sealed class IncrementalBuildTests
         var parent = Directory.CreateTempSubdirectory("vela-parent-").FullName;
         try
         {
-            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
+            foreach (var name in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.Config" })
             {
                 File.WriteAllText(Path.Combine(parent, name),
                     "<Project><Target Name=\"Injected\" BeforeTargets=\"Restore;Build;CoreCompile\"><Error Text=\"injected\" /></Target></Project>");

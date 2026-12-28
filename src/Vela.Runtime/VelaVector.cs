@@ -187,34 +187,17 @@ public sealed partial class VelaVector<T> : ICollection<T>
         _version++;
     }
 
-    /// <summary>Removes and returns the element at <paramref name="index"/>. The elements after it move up.</summary>
-    public T RemoveAt(int index, string sourceLocation)
-    {
-        VelaGuards.RequireIndex(index, _count, sourceLocation);
-        return Take(index);
-    }
+    /// <summary>
+    /// Removes and returns the element at <paramref name="index"/>. The elements after it move up. A program that uses a list as
+    /// a stack removes the last one, which moves nothing.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public T RemoveAt(int index, string sourceLocation) =>
+        index == _count - 1 && index >= 0 ? TakeLast() : TakeChecked(index, sourceLocation);
 
     /// <summary>Removes and returns the last element when the vector is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
-    public Option<T> Pop()
-    {
-        if (_count == 0)
-        {
-            return Option.None<T>();
-        }
-
-        var items = _array;
-        var last = _count - 1;
-        var value = items[last];
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-        {
-            items[last] = default!;
-        }
-
-        _count = last;
-        _version++;
-        return Option.Some(value);
-    }
+    public Option<T> Pop() => _count == 0 ? Option.None<T>() : Option.Some(TakeLast());
 
     /// <summary>Ensures that the vector can store at least <paramref name="capacity"/> elements without growing.</summary>
     /// <param name="capacity">The requested minimum capacity.</param>
@@ -246,6 +229,31 @@ public sealed partial class VelaVector<T> : ICollection<T>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Removes the last element of a vector that has one.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private T TakeLast()
+    {
+        var items = _array;
+        var last = _count - 1;
+        var value = items[last];
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            items[last] = default!;
+        }
+
+        _count = last;
+        _version++;
+        return value;
+    }
+
+    // Out of line, so that RemoveAt adds only the path of the last element to the loops that call it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T TakeChecked(int index, string sourceLocation)
+    {
+        VelaGuards.RequireIndex(index, _count, sourceLocation);
+        return Take(index);
+    }
 
     /// <summary>Removes the element at a valid index and closes the gap.</summary>
     private T Take(int index)

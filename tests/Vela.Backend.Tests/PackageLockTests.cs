@@ -57,6 +57,58 @@ public sealed class PackageLockTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(false, true)]
+    public void ALockFileThatIsALinkIsNotWritten(bool targetExists, bool toItself = false)
+    {
+        var directory = CreateDirectory();
+        var outside = CreateDirectory();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory, "src"));
+            File.WriteAllText(Path.Combine(directory, "vela.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkind = \"application\"\n");
+            File.WriteAllText(Path.Combine(directory, "src", "main.vela"), "fn main() -> Void { }");
+            var target = Path.Combine(outside, "settings.json");
+            if (targetExists)
+            {
+                File.WriteAllText(target, "{}");
+            }
+
+            var lockPath = Path.Combine(directory, "vela.lock");
+            File.CreateSymbolicLink(lockPath, toItself ? lockPath : target);
+
+            var failure = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.Resolve(directory));
+
+            Assert.Contains("vela.lock' is a link", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(targetExists ? "{}" : null, File.Exists(target) ? File.ReadAllText(target) : null);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "https://a.example/v3/index.json", "1.0.0", "https://a.example/v3/index.json", "v1.0.0 (new)")]
+    [InlineData("1.0.0", "https://a.example/v3/index.json", "1.0.0", "https://a.example/v3/index.json", null)]
+    [InlineData("1.0.0", "https://a.example/v3/", "1.0.0", "https://a.example/v3/index.json", null)]
+    [InlineData("1.0.0", "https://a.example/v3/", "1.1.0", "https://a.example/v3/", "v1.0.0 -> v1.1.0")]
+    [InlineData("1.0.0", "https://a.example/", "1.0.0", "https://b.example/", "v1.0.0 from https://a.example/ -> v1.0.0 from https://b.example/")]
+    [InlineData("1.0.0", "https://me:secret@a.example/", "1.0.0", "https://b.example/", "v1.0.0 from an address with a user name or a password -> v1.0.0 from https://b.example/")]
+    [InlineData("1.0.0", "https://xn--é.example/", "1.0.0", "https://b.example/", "v1.0.0 from https://xn--é.example/ -> v1.0.0 from https://b.example/")]
+    [InlineData("1.0.0", "file:///tmp/a%00b", "1.0.0", "https://b.example/", "v1.0.0 from file:///tmp/a%00b -> v1.0.0 from https://b.example/")]
+    public void AChangeOfVersionOrRegistryIsDescribed(string? oldVersion, string oldSource, string version, string source, string? expected)
+    {
+        var before = oldVersion is null ? null : Entry(oldVersion, oldSource);
+
+        Assert.Equal(expected, Entry(version, source).DescribeChange(before));
+
+        static VelaPackageLockPackage Entry(string version, string source) => new("acme.math", version, "source-library", "registry", "", source, "^1.0.0");
+    }
+
     [Fact]
     public void RegistryDependencyResolvesFromCacheAndLocksPortably()
     {
