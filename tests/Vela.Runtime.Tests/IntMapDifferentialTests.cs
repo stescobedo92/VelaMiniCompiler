@@ -161,14 +161,15 @@ public sealed class IntMapDifferentialTests
         int[] group = [.. Enumerable.Range(First, Group).Select(slot => bySlot[slot].First())];
         int[] others = [.. Enumerable.Range(0, Capacity).Select(index => bySlot[First + 40 + (2 * index)].First())];
         var late = bySlot[First].ElementAt(1);
-        var map = new VelaHashMap<int, int>(Capacity);
+        var extra = bySlot[First + 30].First();
+        var map = new VelaIntMap(Capacity);
         foreach (var key in others)
         {
             map.Set(key, key);
         }
 
-        // The last position gets a key of the group and the first ones the rest, so the new index is almost full when it has no
-        // place for a key.
+        // The last position gets a key of the group and the first ones the rest, so the new index has almost all the keys when it
+        // has no place for one.
         Assert.True(map.Remove(others[^1]));
         map.Set(late, late);
         for (var index = Group - 1; index >= 0; index--)
@@ -181,11 +182,13 @@ public sealed class IntMapDifferentialTests
             map.Set(key, key);
         }
 
-        map.Reserve(Capacity + 1);
+        // The map is full, so this key makes it grow.
+        map.Set(extra, extra);
 
-        int[] expected = [.. others[Group..^1], .. group, late];
+        int[] expected = [.. others[Group..^1], .. group, late, extra];
         Assert.Equal(expected.Length, map.Count);
-        Assert.All(expected, key => Assert.True(map.Contains(key)));
+        Assert.InRange(map.AverageProbes(), 0, 4);
+        Assert.All(expected, key => Assert.Equal(key, map.Find(key)));
         Assert.All(expected, key => Assert.True(map.Remove(key)));
         Assert.Equal(0, map.Count);
     }
