@@ -31,6 +31,7 @@ internal sealed class DeclarationFingerprints
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
+    /// <param name="getUnchecked">Returns the methods of a type that others can call without their tests, which depends on their bodies.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -39,7 +40,8 @@ internal sealed class DeclarationFingerprints
         VelaModuleIndex modules,
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
-        Func<FunctionDeclarationSyntax, int[]> getStructs)
+        Func<FunctionDeclarationSyntax, int[]> getStructs,
+        Func<StatementSyntax, IEnumerable<string>> getUnchecked)
     {
         _source = source;
         _getLocation = getLocation;
@@ -92,6 +94,11 @@ internal sealed class DeclarationFingerprints
             foreach (var index in syntax is FunctionDeclarationSyntax receiver ? getStructs(receiver) : [])
             {
                 _key.Append(index);
+            }
+
+            foreach (var method in getUnchecked(syntax))
+            {
+                _key.Append(method);
             }
 
             foreach (var span in isWritten ? [TextSpan.FromBounds(StartOf(syntax), syntax.Span.End)] : InterfaceOf(syntax))

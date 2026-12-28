@@ -41,6 +41,12 @@ internal sealed class PureValue(string code)
     /// </summary>
     internal IReadOnlyList<string> Carries { get; init; } = [];
 
+    /// <summary>
+    /// Gets whether the value calls methods of the program. They only compute, but no expression shows what they read, so the
+    /// value cannot leave its statement nor its iteration.
+    /// </summary>
+    internal bool CallsMethods { get; init; }
+
     /// <summary>Creates the value of an operation, with everything its operands need.</summary>
     internal static PureValue Combine(string code, PureValue left, PureValue right, int checks = 0, bool isVerifiable = false, bool mayBeMissing = false, IReadOnlyList<string>? carries = null) => new(code)
     {
@@ -50,7 +56,8 @@ internal sealed class PureValue(string code)
         Checks = left.Checks + right.Checks + checks,
         Steps = Join(left.Steps, right.Steps),
         Reads = Join(left.Reads, right.Reads),
-        Kept = Join(left.Kept, right.Kept)
+        Kept = Join(left.Kept, right.Kept),
+        CallsMethods = left.CallsMethods || right.CallsMethods
     };
 
     /// <summary>
@@ -70,7 +77,8 @@ internal sealed class PureValue(string code)
         Checks = operand.Checks + checks,
         Steps = operand.Steps,
         Reads = operand.Reads,
-        Kept = operand.Kept
+        Kept = operand.Kept,
+        CallsMethods = operand.CallsMethods
     };
 
     /// <summary>Gives the value a name, under which it is tested.</summary>
@@ -79,7 +87,8 @@ internal sealed class PureValue(string code)
         Checks = Checks,
         Steps = [.. Steps, new PureStep(name, type, Code, Carries)],
         Reads = Reads,
-        Kept = Kept
+        Kept = Kept,
+        CallsMethods = CallsMethods
     };
 
     private static IReadOnlyList<T> Join<T>(IReadOnlyList<T> left, IReadOnlyList<T> right) =>

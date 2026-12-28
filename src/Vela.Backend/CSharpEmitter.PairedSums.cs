@@ -322,7 +322,7 @@ internal sealed partial class CSharpEmitter
             value = ConvertNumeric(VelaType.Double, value, expression);
         }
 
-        if (!value.Type.IsSameAs(VelaType.Double) || PureOf(value) is not { Kept.Count: 0 } pure)
+        if (!value.Type.IsSameAs(VelaType.Double) || MovableOf(value) is not { } pure)
         {
             return null;
         }
@@ -435,7 +435,7 @@ internal sealed partial class CSharpEmitter
     {
         var low = EmitExpression(expression, scope.Low);
         var high = EmitExpression(expression, scope.High);
-        return low.Type.IsSameAs(VelaType.Double) && PureOf(low) is { Steps.Count: 0, Kept.Count: 0 } first && PureOf(high) is { Steps.Count: 0, Kept.Count: 0 } second
+        return low.Type.IsSameAs(VelaType.Double) && MovableOf(low) is { Steps.Count: 0 } first && MovableOf(high) is { Steps.Count: 0 } second
             ? new PairedValue($"VelaPairs.Of({first.Code}, {second.Code})", first.Checks > 0)
             : null;
     }

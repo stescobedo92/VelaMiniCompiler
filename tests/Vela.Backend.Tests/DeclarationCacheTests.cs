@@ -177,6 +177,32 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void ACallDependsOnWhetherAllTheMethodsThatItReachesOnlyCompute()
+    {
+        static VelaSourceDocument[] Program(string body, string other = "") =>
+        [
+            Unit("shape.vela", "interface Shape { fn area(scale: Double) -> Double; }"),
+            Unit("square.vela", "class Square(side: Double) implements Shape { fn area(scale: Double) -> Double { return side * side * scale; } }"),
+            Unit("circle.vela", $"class Circle(radius: Double) implements Shape {{ fn area(scale: Double) -> Double {{ {body} }} }}"),
+            Unit("other.vela", $"fn other() -> Int {{ let a = 1; return a; }} {other}"),
+            Unit("sum.vela", "fn sum(shapes: List<Shape>) -> Double { var total = 0.0; for shape in shapes { total += shape.area(2.0); } return total; }"),
+            Unit("main.vela", "fn main() -> Void { print(sum([Square(1.0), Circle(2.0)])); print(other()); }")
+        ];
+
+        const string Computes = "return radius * radius * scale * 3.0;";
+        const string Prints = "print(scale); return radius * scale;";
+        const string AnotherPrints = "class Line() implements Shape { fn area(scale: Double) -> Double { print(scale); return scale; } }";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(Computes), cache, 0);
+        AssertSameAsClean(Program(Computes), cache, 5);
+        AssertSameAsClean(Program("return radius * radius * scale * 3.5;"), cache, 4);
+        AssertSameAsClean(Program(Prints), cache, 1);
+        AssertSameAsClean(Program(Computes), cache, 1);
+        AssertSameAsClean(Program(Computes, AnotherPrints), cache, 1);
+        AssertSameAsClean(Program(Computes), cache, 1);
+    }
+
+    [Fact]
     public void ACallDependsOnTheFunctionsThatItsTargetReceivesAsStructs()
     {
         static VelaSourceDocument[] Program(string body, string step) =>

@@ -68,6 +68,16 @@ public sealed class VelaWholesTests
         Assert.Same(before, VelaBatch.Saved<double>(4096));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(11, false)]
+    [InlineData(12, true)]
+    [InlineData(int.MaxValue, true)]
+    public void ASumWithEnoughNumbersTestsThemTogether(int count, bool expected) => Assert.Equal(expected, VelaBatch.IsLongSum(count));
+
+    [Fact]
+    public void ThisProcessCompilesTheCallsOfASumWhileItRuns() => Assert.False(VelaBatch.IsLongSumOfCalls(1000));
+
     [Fact]
     public void AProductHasTheSignOfItsFactors()
     {

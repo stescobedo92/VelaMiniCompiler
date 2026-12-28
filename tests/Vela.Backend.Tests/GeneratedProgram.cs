@@ -45,6 +45,9 @@ internal static class GeneratedProgram
     // A program that starts replaces the redirected console of its process, which here is the one of all the tests.
     private const string ConsoleSetup = "VelaEnvironment.Initialize(args);";
 
+    // These loops are only for native programs, so without a change no test in this process would run them.
+    private const string NativeOnly = "VelaBatch.IsLongSumOfCalls(";
+
     static GeneratedProgram() => ThreadOutput.Install();
 
     public static string Generate(string source, bool optimize)
@@ -60,9 +63,10 @@ internal static class GeneratedProgram
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
-    public static Func<string> Prepare(string source, bool optimize)
+    public static Func<string> Prepare(string source, bool optimize) => Prepare(Generate(source, optimize));
+
+    private static Func<string> Prepare(string generated)
     {
-        var generated = Generate(source, optimize);
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
         var options = new CSharpParseOptions(LanguageVersion.Latest);
@@ -100,8 +104,14 @@ internal static class GeneratedProgram
     public static string RunBothWays(string source)
     {
         var expected = Run(source, optimize: false);
-        var actual = Run(source, optimize: true);
+        var optimized = Generate(source, optimize: true);
+        var actual = Prepare(optimized)();
         Assert.Equal(expected, actual);
+        if (optimized.Contains(NativeOnly, StringComparison.Ordinal))
+        {
+            Assert.Equal(expected, Prepare(optimized.Replace(NativeOnly, "VelaBatch.IsLongSum(", StringComparison.Ordinal))());
+        }
+
         return actual;
     }
 }

@@ -669,7 +669,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var result = EmitExpression(expression, scope);
-        if (!result.Type.IsSameAs(VelaType.Double) || PureOf(result) is not { Kept.Count: 0 } pure)
+        if (!result.Type.IsSameAs(VelaType.Double) || MovableOf(result) is not { } pure)
         {
             return null;
         }

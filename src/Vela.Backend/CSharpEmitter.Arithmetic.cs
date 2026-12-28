@@ -29,6 +29,9 @@ internal sealed partial class CSharpEmitter
     // A handler in the same function can read the variables that an unfinished group has changed.
     private bool _hasHandlers;
 
+    // The function around a lambda can read the structs that the lambda has changed.
+    private bool _isLambda;
+
     /// <summary>
     /// Consecutive statements whose results are tested together. Their assignments wait until the test succeeds, so when it
     /// fails the checked statements start from the same state and leave the program exactly as if they had always run.
@@ -37,7 +40,8 @@ internal sealed partial class CSharpEmitter
     {
         public string Location { get; } = location;
 
-        public List<(string Code, bool IsFloat)> Tests { get; } = [];
+        /// <summary>Gets the values that have to be finite, with the variables that make each one infinite or NaN when they are.</summary>
+        public List<(string Code, bool IsFloat, IReadOnlyList<string> Carries)> Tests { get; } = [];
 
         /// <summary>Gets the statements that repeat the group, with the type of the ones that declare a variable.</summary>
         public List<(string? Type, string Code)> Checked { get; } = [];
@@ -88,6 +92,9 @@ internal sealed partial class CSharpEmitter
     private static PureValue? PureOf(ExpressionResult value) =>
         value.Pure ?? (value.IsConstant && value.Type.IsNumeric ? new PureValue(value.Code) : null);
 
+    /// <summary>Returns the code of a value that can also run in another iteration or before a loop, or null if it cannot.</summary>
+    private static PureValue? MovableOf(ExpressionResult value) => PureOf(value) is { Kept.Count: 0, CallsMethods: false } pure ? pure : null;
+
     private static WideIndex? WideOf(ExpressionResult value) => value.Wide
         ?? (value.Type.IsSameAs(VelaType.Int) && PureOf(value) is { } pure ? new WideIndex($"(long){pure.Code}", RangeOf(value), null) : null);
 
@@ -119,6 +126,14 @@ internal sealed partial class CSharpEmitter
 
         var (first, second) = (left, right);
         string Single() => $"VelaNumeric.{method}({first.Code}, {second.Code}, {location})";
+        if (IsReal(type))
+        {
+            // A number divided by infinity is zero, so a divisor has to test itself. So does what comes before an operand that
+            // stays in its place, because that operand can change something.
+            right = operation is TokenKind.Slash or TokenKind.Percent ? right : TestedLater(right);
+            left = PureOf(right) is { Kept.Count: 0 } ? TestedLater(left) : left;
+        }
+
         if (!_optimize || !IsReal(type) || OperandOf(ref left, leftNames) is not { } leftValue || OperandOf(ref right, rightNames) is not { } rightValue)
         {
             return new ExpressionResult(type, Single());
@@ -647,10 +662,28 @@ internal sealed partial class CSharpEmitter
         && module == "vela.core.math"
         && (member.Member.Text is "sqrt" or "abs" or "min" or "max" || (call.Arguments.Count == 1 && member.Member.Text is "round" or "round_even" or "floor" or "ceil" or "truncate"));
 
+    /// <summary>Returns the code of a value that can wait for the test of a group, or null when it cannot or has nothing to test.</summary>
+    private PureValue? ValueOfGroup(ExpressionResult value)
+    {
+        if (!_optimize)
+        {
+            return null;
+        }
+
+        if (_realSum is null)
+        {
+            return PureOf(value) is { MayBeMissing: false } pure && (pure.Checks > 0 || _group is not null) ? pure : null;
+        }
+
+        // The normal loop repeats everything after a failure, so an element that does not exist can wait too.
+        var known = PureOf(value) ?? value.Unchecked;
+        return known is { Kept.Count: 0 } ? known : null;
+    }
+
     /// <summary>Declares a variable whose value the group verifies later. Returns false when the value cannot wait.</summary>
     private bool TryJoinGroup(string name, VelaType type, ExpressionResult value, SyntaxNode source)
     {
-        if (!_optimize || PureOf(value) is not { MayBeMissing: false } pure || (pure.Checks == 0 && _group is null))
+        if (ValueOfGroup(value) is not { } pure)
         {
             return false;
         }
@@ -666,8 +699,7 @@ internal sealed partial class CSharpEmitter
 
     private bool TryJoinGroup(PendingStore store, SyntaxNode source)
     {
-        if (!_optimize || !IsReal(store.Value.Type) || PureOf(store.Value) is not { MayBeMissing: false } pure || (pure.Checks == 0 && _group is null)
-            || (pure.Kept.Count > 0 && !store.IsFixed))
+        if (!IsReal(store.Value.Type) || ValueOfGroup(store.Value) is not { } pure || (pure.Kept.Count > 0 && !store.IsFixed))
         {
             return false;
         }
@@ -699,11 +731,16 @@ internal sealed partial class CSharpEmitter
             loop.IsAbandoned = true;
         }
 
-        if (_group is { } current && (value.Kept.Count > 0 || current.Tests.Count + value.Steps.Count >= MaximumGroupTests || value.Reads.Any(current.Stores.ContainsKey)))
+        if (_group is { } current && (value.Kept.Count > 0 || current.Tests.Count + value.Steps.Count >= MaximumGroupTests
+            || value.Reads.Any(current.Stores.ContainsKey)))
         {
-            // The names of the values that waited still exist, so the code of this value stays correct. A call cannot run
-            // before the failures and the assignments that come before it.
+            // The names of the values that waited still exist, so the code of this value stays correct.
             FlushGroup();
+        }
+
+        if (_realSum is { } sum)
+        {
+            sum.Statements++;
         }
 
         var group = _group ??= new ArithmeticGroup(SourceLocationCode(source));
@@ -718,19 +755,27 @@ internal sealed partial class CSharpEmitter
         return group;
     }
 
-    private static void AddTest(ArithmeticGroup group, string name, PureValue value, VelaType type)
+    private void AddTest(ArithmeticGroup group, string name, PureValue value, VelaType type)
     {
-        if (value.IsVerifiable)
+        // In a loop that is tested once, a copy of a value takes its test, because the copy can be the variable that the end tests.
+        if (value.IsVerifiable || value.MayBeMissing || (_realSum is not null && group.Tests.Exists(test => value.Carries.Contains(test.Code))))
         {
             AddTest(group, name, value.Carries, type.IsSameAs(VelaType.Float));
         }
     }
 
-    private static void AddTest(ArithmeticGroup group, string name, IReadOnlyList<string> carries, bool isFloat)
+    private void AddTest(ArithmeticGroup group, string name, IReadOnlyList<string> carries, bool isFloat)
     {
+        var shown = carries;
+        if (_realSum is { } sum)
+        {
+            // The new test also finds what the tests that it replaces did, back to the values that the iteration started with.
+            shown = [.. carries.Concat(group.Tests.Where(test => carries.Contains(test.Code)).SelectMany(static test => test.Carries)).Where(sum.Names.Contains).Distinct()];
+        }
+
         // The new test finds the failure of the values that this one carries.
         _ = group.Tests.RemoveAll(test => carries.Contains(test.Code));
-        group.Tests.Add((name, isFloat));
+        group.Tests.Add((name, isFloat, shown));
     }
 
     /// <summary>Writes the test of the current group and the assignments that waited for it.</summary>
@@ -742,7 +787,11 @@ internal sealed partial class CSharpEmitter
         }
 
         _group = null;
-        if (group.Tests.Count > 0)
+        if (_realSum is { } sum)
+        {
+            KeepTests(sum, group);
+        }
+        else if (group.Tests.Count > 0)
         {
             var values = group.Tests.Select(static test => test.Code).ToList();
             var isFloat = group.Tests.TrueForAll(static test => test.IsFloat);
@@ -773,7 +822,12 @@ internal sealed partial class CSharpEmitter
     private void WriteReplay(ArithmeticGroup group)
     {
         var names = group.Names.Where(variable => !variable.IsConstant && !group.Declared.Contains(variable.CSharpCode)).ToArray();
-        var isSeparate = (group.Locals.Count == 0 || (!_hasHandlers && !_hasClosures))
+
+        // The function has copies of the local variables and of the structs in them, so what it changes there is lost. The code
+        // around a lambda can read a struct after the failure, even if the variable is not a var.
+        var isRead = _hasHandlers || _hasClosures;
+        var losesChanges = (group.Locals.Count > 0 && isRead) || (group.Stores.Count > 0 && (isRead || _isLambda) && names.Any(variable => IsStruct(variable.Type)));
+        var isSeparate = !losesChanges
             && _currentObject?.Syntax.Kind != ObjectDeclarationKind.Struct
             && names.All(static variable => IsCSharpName(variable.CSharpCode) || variable.CSharpCode.StartsWith("this", StringComparison.Ordinal));
         if (!isSeparate)
@@ -791,7 +845,7 @@ internal sealed partial class CSharpEmitter
         var parameters = names.Where(static variable => IsCSharpName(variable.CSharpCode) && variable.CSharpCode != "this")
             .DistinctBy(static variable => variable.CSharpCode).ToArray();
         _writer.WriteLine($"throw {name}({string.Join(", ", parameters.Select(static variable => variable.CSharpCode).Concat(group.Kept.Select(static kept => kept.Name)))});");
-        _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         _writer.WriteLine($"Exception {name}({string.Join(", ", parameters.Select(static variable => $"{ReplayType(variable)} {variable.CSharpCode}").Concat(group.Kept.Select(static kept => $"{kept.Type} {kept.Name}")))})");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -806,7 +860,11 @@ internal sealed partial class CSharpEmitter
     }
 
     // An index of 64 bits stands for an Int.
-    private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : CSharpType(variable.Type);
+    private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : VariableType(variable);
+
+    /// <summary>Returns the C# type of a variable, which is another one when an array never leaves its function.</summary>
+    private static string VariableType(VariableSymbol variable) =>
+        variable.IsSpan ? "VelaLocalInts" : variable.IsPacked ? "VelaPackedFlags" : CSharpType(variable.Type);
 
     private static bool IsCSharpName(string code) => code.Length > 0 && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;
 

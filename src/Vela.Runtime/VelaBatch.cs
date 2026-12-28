@@ -9,7 +9,8 @@ namespace Vela.Runtime;
 /// <summary>
 /// Supports loops that change the numbers of objects and check the results of many iterations at once. The loop saves each
 /// object before it changes it. If a result is not finite, it puts the objects back as they were, and the normal loop
-/// repeats those iterations and reports the failure in its place.
+/// repeats those iterations and reports the failure in its place. A loop that only adds numbers saves nothing, because it works
+/// with copies of its variables.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class VelaBatch
@@ -40,6 +41,21 @@ public static class VelaBatch
 
     // With less than this in each iteration, the loop around the steps costs more than their checks.
     private const int LeastSteps = 4;
+
+    // With fewer numbers, calling the function that adds them costs as much as the tests that it does not do.
+    private const int LeastNumbersOfSum = 12;
+
+    /// <summary>Tells whether a sum has enough numbers to test them together.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsLongSum(int count) => count >= LeastNumbersOfSum;
+
+    /// <summary>Tells whether to test together the numbers of a sum that calls a method of an interface to get each one.</summary>
+    /// <remarks>
+    /// The JIT compiler starts with slow code, which counts the classes that a call finds, to call their methods directly
+    /// afterwards. A function only for the sum would start again, and take longer than the tests that it does not do.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsLongSumOfCalls(int count) => !RuntimeFeature.IsDynamicCodeCompiled && IsLongSum(count);
 
     /// <summary>Tells whether a loop has enough iterations.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

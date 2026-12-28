@@ -140,22 +140,9 @@ internal sealed partial class CSharpEmitter
 
         var text = string.Join('\n', joined.Work) + normalLoop;
         List<(string Type, string Name)> parameters = [("int", joined.Start), ("int", joined.End), ("int", joined.First), ("long", joined.Count)];
-        foreach (var variable in scope.VisibleVariables())
+        if (!TryAddParameters(parameters, text, scope.VisibleVariables().Where(variable => variable.Name != loop.Syntax.Identifier.Text)))
         {
-            if (variable.Items is { } items && UsesName(text, items))
-            {
-                parameters.Add((CSharpType(variable.Type.TypeArguments[0]) + "[]", items));
-            }
-
-            if (variable.Name != loop.Syntax.Identifier.Text && IsCSharpName(variable.CSharpCode) && UsesName(text, variable.CSharpCode))
-            {
-                if (variable.Value is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type))
-                {
-                    return null;
-                }
-
-                parameters.Add((CSharpType(variable.Type), variable.CSharpCode));
-            }
+            return null;
         }
 
         // A name that the function has declared before is something that these variables do not explain.
@@ -182,7 +169,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"if (VelaLoops.HasRows<{joined.Type}>({joined.Start}, {joined.End}, {joined.Count}))");
             _writer.WriteLine("{");
             _writer.WriteLine($"    {joined.Start} = {joined.Name}({string.Join(", ", parameters.Select(static parameter => parameter.Name))});");
-            _writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+            _writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
             _writer.WriteLine($"    int {joined.Name}({string.Join(", ", parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}"))})");
             _writer.WriteLine("    {");
             foreach (var line in joined.Work)
@@ -213,6 +200,33 @@ internal sealed partial class CSharpEmitter
             _diagnostics.Truncate(diagnostics);
             Intermediate.IsRecording = wasRecording;
         }
+    }
+
+    /// <summary>
+    /// Adds the variables that a part of a function uses to the parameters of a function for that part. Returns false when no
+    /// parameter can give the value of one of them.
+    /// </summary>
+    private static bool TryAddParameters(List<(string Type, string Name)> parameters, string text, IEnumerable<VariableSymbol> variables)
+    {
+        foreach (var variable in variables)
+        {
+            if (variable.Items is { } items && UsesName(text, items))
+            {
+                parameters.Add((CSharpType(variable.Type.TypeArguments[0]) + "[]", items));
+            }
+
+            if (IsCSharpName(variable.CSharpCode) && UsesName(text, variable.CSharpCode))
+            {
+                if (variable.Value is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type))
+                {
+                    return false;
+                }
+
+                parameters.Add((VariableType(variable), variable.CSharpCode));
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Writes a loop again so that it does its first iterations in groups of four, if it only adds to the same elements.</summary>
@@ -283,7 +297,7 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            if (PureOf(value) is not { Kept.Count: 0 } pure)
+            if (MovableOf(value) is not { } pure)
             {
                 return false;
             }
