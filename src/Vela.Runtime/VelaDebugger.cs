@@ -79,6 +79,9 @@ public static class VelaDebugger
                 }
 
                 var reason = isBreakpoint ? "breakpoint" : "step";
+
+                // The person sees what the program printed until here.
+                VelaConsole.Settle();
                 Send(BuildStoppedJson(sourceLocation, reason, variables));
                 WaitForCommand();
             }

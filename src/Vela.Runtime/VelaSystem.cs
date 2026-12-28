@@ -66,6 +66,8 @@ public static class VelaSystem
             file = found.HasValue ? found.Value : throw new VelaProcessException($"Program '{program}' is not in the folders of PATH.", sourceLocation);
         }
 
+        // The other program can write to the same place.
+        VelaConsole.Flush();
         try
         {
             return Run(CreateStartInfo(file, [.. arguments], sourceLocation), timeoutMilliseconds, maximumOutputBytes);
