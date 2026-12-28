@@ -140,6 +140,18 @@ internal sealed partial class CSharpEmitter
         return key is null ? null : _enums.GetValueOrDefault(key);
     }
 
+    /// <summary>Returns the enum of a value, or null. A type parameter can have the name of an enum.</summary>
+    private EnumSymbol? EnumOf(VelaType type) => IsGenericParameter(type) ? null : _enums.GetValueOrDefault(type.Name);
+
+    /// <summary>
+    /// Returns the C# name of a member of an enum, or of the function that creates a variant. It starts at the root because
+    /// a variable or a field can have the name of the enum, and C# would read a member of that value instead.
+    /// </summary>
+    private static string EnumMemberCode(EnumSymbol symbol, string member) => $"global::Vela.Generated.{EscapeIdentifier(symbol.Key)}.{EscapeIdentifier(member)}";
+
+    /// <summary>Returns the C# name of the tag of a variant (see <see cref="EnumMemberCode"/>).</summary>
+    private static string VariantTagCode(EnumSymbol symbol, string variant) => $"global::Vela.Generated.{EscapeIdentifier(symbol.Key)}.__VelaCase.{EscapeIdentifier(variant)}";
+
     private ExpressionResult EmitModuleMember(SyntaxToken name, string module, VelaType? expected)
     {
         if (_modules.ConstantKey(module, name) is { } key && _constants.TryGetValue(key, out var constant))

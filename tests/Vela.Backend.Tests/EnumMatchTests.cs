@@ -1,3 +1,4 @@
+using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -83,7 +84,7 @@ public sealed class EnumMatchTests
                 "circle 1.5, circle, circle 1.5", "rect 2 3, rect 3, rect 2", "empty, empty, empty", "Green", "Yellow", "Red", "Green",
                 "some 4", "none", "failed", "10", "7", "alone", "4", "4", "Green circle 0", "11"
             ],
-            output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            Lines(output));
     }
 
     [Theory]
@@ -107,6 +108,72 @@ public sealed class EnumMatchTests
     }
 
     [Theory]
+    [InlineData("match x { case Red { return \"red\"; } case Green { return \"green\"; } case Blue { return \"blue\"; } }")]
+    [InlineData("match x { case Light.Red { return \"red\"; } case Light.Green { return \"green\"; } case Light.Blue { return \"blue\"; } }")]
+    [InlineData("return match x { case Red => \"red\", case Green => \"green\", case Blue => \"blue\" };")]
+    [InlineData("return match x { case Light.Red => \"red\", case Light.Green => \"green\", case Light.Blue => \"blue\" };")]
+    [InlineData("switch x { case Light.Red { return \"red\"; } case Light.Green { return \"green\"; } case Light.Blue { return \"blue\"; } }")]
+    public void AVariableWithTheNameOfTheEnumDoesNotChangeACase(string body)
+    {
+        string[] places =
+        [
+            $"fn pick(x: Light, Light: Lamp) -> Text {{ {body} }}",
+            $"fn pick(x: Light, lamp: Lamp) -> Text {{ let Light = lamp; {body} }}",
+            $"fn pick(x: Light, lamp: Lamp) -> Text {{ for Light in [lamp] {{ {body} }} return \"none\"; }}",
+            $"class Room(lamp: Lamp) {{ var Light: Lamp = lamp; fn pick(x: Light) -> Text {{ {body} }} }} fn pick(x: Light, lamp: Lamp) -> Text {{ return Room(lamp).pick(x); }}"
+        ];
+        foreach (var place in places)
+        {
+            var output = GeneratedProgram.RunBothWays($$"""
+                enum Light { Red, Green, Blue }
+                record Lamp { Red: Light; Green: Light; Blue: Light; }
+                {{place}}
+                fn main() -> Void { for x in [Light.Red, Light.Green, Light.Blue] { print(pick(x, Lamp(Light.Green, Light.Blue, Light.Red))); } }
+                """);
+            Assert.Equal(["red", "green", "blue"], Lines(output));
+        }
+    }
+
+    [Fact]
+    public void AVariableOnlyHidesTheMembersThatItHas()
+    {
+        var output = GeneratedProgram.RunBothWays("""
+            enum Light { Red, Green, Blue }
+            enum Shape { Circle(radius: Int), Empty }
+            record Lamp { Red: Light; size: Int; }
+            class Room(lamp: Lamp) {
+                var Light: Lamp = lamp;
+                var Shape: Int = 3;
+                fn first() -> Light { return Light.Red; }
+                fn own() -> Light { return self.Light.Red; }
+                fn circle() -> Shape { return Shape.Circle(self.Shape); }
+                fn radius(shape: Shape) -> Int { return match shape { case Shape.Circle(r) => r, case Empty => 0 - self.Shape }; }
+                fn area(shape: Shape) -> Int { match shape { case Circle(r) { return 3 * r * r; } case Shape.Empty { return 0; } } }
+            }
+            fn field(Light: Lamp) -> Light { return Light.Red; }
+            fn member(Light: Lamp) -> Light { return Light.Blue; }
+            fn same(Light: Light) -> Bool { return Light == Light.Red; }
+            fn main() -> Void {
+                let lamp = Lamp(Light.Green, 4);
+                let room = Room(lamp);
+                print($"{room.first()} {room.own()} {room.radius(room.circle())} {room.radius(Shape.Empty)} {room.area(room.circle())} {room.area(Shape.Empty)}");
+                print($"{field(lamp)} {member(lamp)} {same(Light.Red)} {same(Light.Blue)}");
+            }
+            """);
+        Assert.Equal(["Red Green 3 -3 27 0", "Green Blue True False"], Lines(output));
+    }
+
+    [Theory]
+    [InlineData("return match x { case A => 1 };", "Match does not support values of type 'T'.")]
+    [InlineData("match x { case T.A { return 1; } }", "Match does not support values of type 'T'.")]
+    [InlineData("switch x { case T.A { return 1; } }", "Switch does not support values of type 'T'.")]
+    public void ATypeParameterWithTheNameOfAnEnumIsNotTheEnum(string body, string message)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"enum T {{ A }} fn pick<T>(x: T) -> Int {{ {body} }} fn main() -> Void {{ print(pick<Int>(3)); }}", "generic.vela"));
+        Assert.Equal(message, compilation.Diagnostics[0].Message);
+    }
+
+    [Theory]
     [InlineData(true, "return match shape { case Circle(r) => r, case Rect(w, h) => w * h };")]
     [InlineData(true, "match shape { case Circle(r) { return r; } case Rect(w, h) { return w * h; } }")]
     [InlineData(true, "return match n { case 1 => 10, case 2 => 20, default => 0 };")]
@@ -124,9 +191,20 @@ public sealed class EnumMatchTests
             fn pick(shape: Shape, n: Int, text: Text) -> Int { {{body}} }
             fn main() -> Void { print(pick(Shape.Rect(2, 3), 1, "a")); }
             """;
-        var lines = GeneratedProgram.Generate(source, optimize: true).Split('\n');
-        var declaration = Array.FindIndex(lines, static line => line.Contains("static int pick(", StringComparison.Ordinal));
-        Assert.Equal(isShort, lines[declaration - 1].Contains(InliningHint, StringComparison.Ordinal));
+        Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
         GeneratedProgram.RunBothWays(source);
+    }
+
+    private static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>Whether the function whose declaration has <paramref name="name"/> asks .NET to expand its calls.</summary>
+    private static bool HasHint(string generated, string name)
+    {
+        var lines = generated.Split('\n');
+        var declaration = Array.FindIndex(lines, line => line.TrimStart() is var text
+            && (text.StartsWith("public ", StringComparison.Ordinal) || text.StartsWith("internal ", StringComparison.Ordinal))
+            && text.Contains(name, StringComparison.Ordinal));
+        Assert.True(declaration > 0, generated);
+        return lines[declaration - 1].Contains(InliningHint, StringComparison.Ordinal);
     }
 }

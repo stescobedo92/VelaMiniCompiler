@@ -1066,33 +1066,10 @@ internal sealed partial class CSharpEmitter
     {
         if (ResolveEnum(member.Receiver, scope, out var enumName) is { } enumSymbol)
         {
-            var enumText = DescribeSource(member.Receiver);
-            var enumMember = enumSymbol.Syntax.Members.FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
-            ReferenceType(enumName, enumSymbol.Key);
-            ReferenceMember(member.Member, enumSymbol.Key);
-            if (enumMember is not null)
-            {
-                ReportAttributeUse(enumSymbol.Syntax.Attributes ?? [], enumName.Span, $"enum '{enumSymbol.DisplayName}'");
-                ReportAttributeUse(enumMember.Attributes ?? [], member.Member.Span, $"enum member '{enumSymbol.DisplayName}.{member.Member.Text}'");
-                var code = $"{EscapeIdentifier(enumSymbol.Key)}.{EscapeIdentifier(member.Member.Text)}";
-                if (enumMember.Fields is not { Count: > 0 })
-                {
-                    return new ExpressionResult(enumSymbol.ToType(), code);
-                }
-
-                // Without its data, a variant is the function that creates it.
-                var constructor = CreateFunctionType(GetAlgebraicLayout(enumSymbol).Variants[member.Member.Text].FieldTypes, enumSymbol.ToType());
-                if (VelaCallbackEmitter.IsSupportedSignature(constructor))
-                {
-                    return new ExpressionResult(constructor, $"(({CSharpType(constructor)}){code})");
-                }
-
-                Report("VEL3009", member.Member.Span, $"Variant '{enumText}.{member.Member.Text}' carries data.", $"Construct it with '{enumText}.{member.Member.Text}(...)'.");
-                return new ExpressionResult(VelaType.Unknown, code);
-            }
-
-            Report("VEL3009", member.Member.Span, $"Enum '{enumText}' does not contain case '{member.Member.Text}'.", "Use a declared enum member.");
-            return new ExpressionResult(VelaType.Unknown, $"{EscapeIdentifier(enumSymbol.Key)}.{EscapeIdentifier(member.Member.Text)}");
+            // A variable with the name of the enum hides it when it has a field with the name of the member.
+            return member.Receiver is NameExpressionSyntax variable && scope.TryLookup(variable.Identifier.Text, out _) && EmitField(member.Member, EmitExpression(variable, scope)) is { } field
+                ? field
+                : EmitEnumMember(member, enumName, enumSymbol);
         }
 
         if (ResolveModule(member.Receiver, scope) is { } module)
@@ -1101,6 +1078,37 @@ internal sealed partial class CSharpEmitter
         }
 
         return EmitMemberOf(member, EmitExpression(member.Receiver, scope));
+    }
+
+    private ExpressionResult EmitEnumMember(MemberAccessExpressionSyntax member, SyntaxToken enumName, EnumSymbol symbol)
+    {
+        var enumText = DescribeSource(member.Receiver);
+        var enumMember = symbol.Syntax.Members.FirstOrDefault(candidate => candidate.Identifier.Text == member.Member.Text);
+        var code = EnumMemberCode(symbol, member.Member.Text);
+        ReferenceType(enumName, symbol.Key);
+        ReferenceMember(member.Member, symbol.Key);
+        if (enumMember is null)
+        {
+            Report("VEL3009", member.Member.Span, $"Enum '{enumText}' does not contain case '{member.Member.Text}'.", "Use a declared enum member.");
+            return new ExpressionResult(VelaType.Unknown, code);
+        }
+
+        ReportAttributeUse(symbol.Syntax.Attributes ?? [], enumName.Span, $"enum '{symbol.DisplayName}'");
+        ReportAttributeUse(enumMember.Attributes ?? [], member.Member.Span, $"enum member '{symbol.DisplayName}.{member.Member.Text}'");
+        if (enumMember.Fields is not { Count: > 0 })
+        {
+            return new ExpressionResult(symbol.ToType(), code);
+        }
+
+        // Without its data, a variant is the function that creates it.
+        var constructor = CreateFunctionType(GetAlgebraicLayout(symbol).Variants[member.Member.Text].FieldTypes, symbol.ToType());
+        if (VelaCallbackEmitter.IsSupportedSignature(constructor))
+        {
+            return new ExpressionResult(constructor, $"(({CSharpType(constructor)}){code})");
+        }
+
+        Report("VEL3009", member.Member.Span, $"Variant '{enumText}.{member.Member.Text}' carries data.", $"Construct it with '{enumText}.{member.Member.Text}(...)'.");
+        return new ExpressionResult(VelaType.Unknown, code);
     }
 
     private ExpressionResult EmitMemberOf(MemberAccessExpressionSyntax member, ExpressionResult receiver)
@@ -2042,7 +2050,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        var target = $"{EscapeIdentifier(symbol.Key)}.{EscapeIdentifier(variantName.Text)}";
+        var target = EnumMemberCode(symbol, variantName.Text);
         if (variant.Fields.Count == 0)
         {
             Report("VEL3006", call.Span, $"Variant '{enumName.Text}.{variantName.Text}' carries no data.", $"Write '{enumName.Text}.{variantName.Text}' without parentheses.");
