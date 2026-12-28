@@ -86,8 +86,12 @@ internal static class TestRegistry
 internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> responses, Func<byte[], HttpContent>? toContent = null) : HttpMessageHandler
 {
     private readonly ConcurrentQueue<string> _requestedUris = [];
+    private readonly ConcurrentQueue<Version> _requestedVersions = [];
 
     public IReadOnlyCollection<string> RequestedUris => _requestedUris;
+
+    /// <summary>Gets the newest version of HTTP that each request accepts.</summary>
+    public IReadOnlyCollection<Version> RequestedVersions => _requestedVersions;
 
     /// <summary>Gets the answer for a document that the registry does not have.</summary>
     public HttpStatusCode MissingStatus { get; init; } = HttpStatusCode.NotFound;
@@ -96,6 +100,7 @@ internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> re
     {
         var uri = request.RequestUri!.AbsoluteUri;
         _requestedUris.Enqueue(uri);
+        _requestedVersions.Enqueue(request.Version);
         return Task.FromResult(responses.TryGetValue(uri, out var body)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = toContent?.Invoke(body) ?? new ByteArrayContent(body) }
             : new HttpResponseMessage(MissingStatus));

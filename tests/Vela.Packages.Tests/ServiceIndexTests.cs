@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
@@ -204,6 +205,66 @@ public sealed class ServiceIndexTests : IDisposable
         Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
         Assert.Equal(3, handler.RequestsOf(Index));
         Assert.Equal(3, handler.RequestsOf(Base + "packages/acme.math/1.0.0/package.vlpkg"));
+    }
+
+    [Theory]
+    [InlineData(Index, false)]
+    [InlineData(Base + "tuf/targets.json", false)]
+    [InlineData(Base + "packages/acme.math/1.0.0/package.vlpkg", false)]
+    [InlineData(Base + "tuf/targets.json", true)]
+    [InlineData(Base + "packages/acme.math/1.0.0/package.vlpkg", true)]
+    public async Task AnAnswerThatBreaksInTheMiddleIsAskedForAgain(string document, bool isReset)
+    {
+        // A server that ends too early and a connection that somebody resets are different exceptions.
+        var problem = isReset ? new IOException("Connection reset by peer.") : new HttpIOException(HttpRequestError.ResponseEnded);
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var handler = new InterceptingHandler(new FakeRegistryHandler(_responses), (uri, count, _) => Task.FromResult(uri == document && count <= 2
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream(_responses[document].AsMemory(0, _responses[document].Length / 2), problem)) }
+            : null));
+        using var client = CreateSharingClient(handler);
+
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+        Assert.Equal(3, handler.RequestsOf(document));
+    }
+
+    [Fact]
+    public async Task ARegistryThatAsksForAShortWaitGetsIt()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var waiting = new Stopwatch();
+        var handler = new InterceptingHandler(new FakeRegistryHandler(_responses), (uri, count, _) =>
+        {
+            if (uri != Index || count > 1)
+            {
+                waiting.Stop();
+                return Task.FromResult<HttpResponseMessage?>(null);
+            }
+
+            waiting.Start();
+            return Fail(HttpStatusCode.ServiceUnavailable, HttpRequestError.Unknown, retryAfter: 1);
+        });
+        using var client = CreateSharingClient(handler);
+
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+        Assert.InRange(waiting.Elapsed, TimeSpan.FromMilliseconds(900), TimeSpan.FromSeconds(30));
+    }
+
+    [Fact]
+    public async Task EveryRequestAcceptsHttp2()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var handler = new FakeRegistryHandler(_responses);
+        using var client = CreateSharingClient(handler);
+
+        await client.RestoreAsync("acme.math", "*", Index);
+
+        Assert.All(handler.RequestedVersions, static version => Assert.Equal(HttpVersion.Version20, version));
     }
 
     [Theory]
@@ -473,6 +534,15 @@ public sealed class ServiceIndexTests : IDisposable
     {
         var stream = new MemoryStream(body);
         return new StreamContent(encoding == "br" ? new BrotliStream(stream, CompressionMode.Decompress) : new GZipStream(stream, CompressionMode.Decompress));
+    }
+
+    /// <summary>Gives some bytes and then fails, like a connection that ends in the middle of an answer.</summary>
+    private sealed class BrokenStream(ReadOnlyMemory<byte> start, Exception problem) : MemoryStream(start.ToArray())
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            await base.ReadAsync(buffer, cancellationToken) is > 0 and var read ? read : throw problem;
+
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken) => Task.FromException(problem);
     }
 
     private VelaRestoreClient CreateClient(FakeRegistryHandler handler, bool allowUnsignedHttp = false) =>

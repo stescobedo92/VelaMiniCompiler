@@ -31,6 +31,9 @@ public class VelaRegistryRestoreException : Exception
         : base(message, innerException)
     {
     }
+
+    /// <summary>Gets how long to wait before the same request may work, or <see langword="null"/> when it would fail again.</summary>
+    internal TimeSpan? RetryAfter { get; init; }
 }
 
 /// <summary>The registry has another archive for a version whose archive a lock file records.</summary>
@@ -76,7 +79,6 @@ public sealed class VelaRestoreClient : IDisposable
     private readonly VelaPackageCache _cache;
     private readonly VelaRestoreOptions _options;
     private readonly TufTrustStore _trustStore;
-    private readonly TransientRetryHandler _retry;
     private readonly HttpClient _http;
 
     // The registries that are being opened or stay open, by source. It is also the lock of its own content.
@@ -105,15 +107,9 @@ public sealed class VelaRestoreClient : IDisposable
         _options = options;
         _trustStore = new TufTrustStore(options.TrustStoreDirectory);
         // Signed targets list every package of a registry, so they are worth compressing.
-        _retry = new TransientRetryHandler(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All });
-        _http = new HttpClient(_retry)
-        {
-            Timeout = TimeSpan.FromSeconds(30),
-            MaxResponseContentBufferSize = MaxMetadataBytes,
-
-            // With HTTPS, a server that has HTTP/2 answers all the packages in one connection. Any other one gets HTTP/1.1.
-            DefaultRequestVersion = HttpVersion.Version20
-        };
+        _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All });
+        _http.Timeout = TimeSpan.FromSeconds(30);
+        _http.MaxResponseContentBufferSize = MaxMetadataBytes;
     }
 
     /// <summary>Initializes a client with an explicit cache, HTTP handler and trust options (v0.4 constructor order).</summary>
@@ -125,12 +121,8 @@ public sealed class VelaRestoreClient : IDisposable
     /// <summary>Gets the time in which a download must bring at least 64 KiB or end.</summary>
     internal TimeSpan ProgressLimit { get; init; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>Gets the wait before a request is sent again.</summary>
-    internal TimeSpan RetryDelay
-    {
-        get => _retry.Delay;
-        init => _retry.Delay = value;
-    }
+    /// <summary>Gets the wait before a request that failed is sent again.</summary>
+    internal TimeSpan RetryDelay { get; init; } = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Gets the package cache used by this client.</summary>
     public VelaPackageCache Cache => _cache;
@@ -265,7 +257,7 @@ public sealed class VelaRestoreClient : IDisposable
             await using var trustLock = await _trustStore.AcquireLockAsync(source, cancellationToken).ConfigureAwait(false);
             var record = _trustStore.TryLoad(source);
             var trust = new TrustContext(source, _trustStore.GetRecordPath(source), record, ExplicitRoot: null, IsHttp: !registryUri.IsFile, Required: true);
-            var tuf = registryUri.IsFile ? null : (await VelaServiceIndex.LoadAsync(_http, registryUri, cancellationToken).ConfigureAwait(false)).Tuf;
+            var tuf = registryUri.IsFile ? null : (await LoadIndexAsync(registryUri, cancellationToken).ConfigureAwait(false)).Tuf;
             var rootJson = tuf is null
                 ? ReadMetadataFile(trust, Path.Combine(registryUri.LocalPath, TufDirectoryName, RootFileName))
                 : await TryDownloadStringAsync(new Uri(tuf, RootFileName), allowMissing: true, cancellationToken).ConfigureAwait(false)
@@ -345,9 +337,12 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !UnsignedAllowed(isHttp: true));
-        var index = await VelaServiceIndex.LoadAsync(_http, registryUri, cancellationToken).ConfigureAwait(false);
+        var index = await LoadIndexAsync(registryUri, cancellationToken).ConfigureAwait(false);
         return new OpenRegistry(trust, index, await LoadHttpTargetsAsync(trust, registryUri, index.Tuf, cancellationToken).ConfigureAwait(false));
     }
+
+    private Task<VelaServiceIndex> LoadIndexAsync(Uri registryUri, CancellationToken cancellationToken) =>
+        RegistryRequest.RetryAsync(() => VelaServiceIndex.LoadAsync(_http, registryUri, cancellationToken), RetryDelay, cancellationToken);
 
     private async Task<OpenRegistry> LoadFileRegistryAsync(Uri registryUri, CancellationToken cancellationToken)
     {
@@ -1188,9 +1183,12 @@ public sealed class VelaRestoreClient : IDisposable
         (await TryDownloadStringAsync(url, allowMissing: false, cancellationToken).ConfigureAwait(false))!;
 
     // With allowMissing, HTTP 404 (and 403, which static object stores return for missing keys) yields null.
-    private async Task<string?> TryDownloadStringAsync(Uri url, bool allowMissing, CancellationToken cancellationToken)
+    private Task<string?> TryDownloadStringAsync(Uri url, bool allowMissing, CancellationToken cancellationToken) =>
+        RegistryRequest.RetryAsync(() => TryDownloadStringOnceAsync(url, allowMissing, cancellationToken), RetryDelay, cancellationToken);
+
+    private async Task<string?> TryDownloadStringOnceAsync(Uri url, bool allowMissing, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = RegistryRequest.Get(url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         // Buffered reads are capped by HttpClient.MaxResponseContentBufferSize (endless-data protection).
@@ -1202,19 +1200,28 @@ public sealed class VelaRestoreClient : IDisposable
 
         if (!response.IsSuccessStatusCode)
         {
-            throw new VelaRegistryRestoreException($"Registry request to '{url}' failed with HTTP {(int)response.StatusCode}.");
+            throw new VelaRegistryRestoreException($"Registry request to '{url}' failed with HTTP {(int)response.StatusCode}.")
+            {
+                RetryAfter = RegistryRequest.GetRetryAfter(response)
+            };
         }
 
         return await UntrustedJson.ReadTextAsync(response.Content, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task DownloadFileAsync(Uri url, string destinationPath, long maxBytes, CancellationToken cancellationToken)
+    private Task<long> DownloadFileAsync(Uri url, string destinationPath, long maxBytes, CancellationToken cancellationToken) =>
+        RegistryRequest.RetryAsync(() => DownloadFileOnceAsync(url, destinationPath, maxBytes, cancellationToken), RetryDelay, cancellationToken);
+
+    private async Task<long> DownloadFileOnceAsync(Uri url, string destinationPath, long maxBytes, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = RegistryRequest.Get(url);
         using var response = await SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            throw new VelaRegistryRestoreException($"Registry download from '{url}' failed with HTTP {(int)response.StatusCode}.");
+            throw new VelaRegistryRestoreException($"Registry download from '{url}' failed with HTTP {(int)response.StatusCode}.")
+            {
+                RetryAfter = RegistryRequest.GetRetryAfter(response)
+            };
         }
 
         if (response.Content.Headers.ContentLength > maxBytes)
@@ -1223,8 +1230,8 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await using var file = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize, useAsync: true);
-        await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
+        await using var file = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, CopyBufferSize, useAsync: true);
+        return await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -1238,7 +1245,7 @@ public sealed class VelaRestoreClient : IDisposable
         }
         catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex))
         {
-            throw new VelaRegistryRestoreException($"Registry request to '{request.RequestUri}' failed: {ex.Message}", ex);
+            throw new VelaRegistryRestoreException($"Registry request to '{request.RequestUri}' failed: {ex.Message}", ex) { RetryAfter = RegistryRequest.GetRetryAfter(ex) };
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -1246,7 +1253,7 @@ public sealed class VelaRestoreClient : IDisposable
         }
     }
 
-    private async Task CopyBoundedAsync(
+    private async Task<long> CopyBoundedAsync(
         Stream source,
         Stream destination,
         long maxBytes,
@@ -1256,9 +1263,9 @@ public sealed class VelaRestoreClient : IDisposable
         var buffer = ArrayPool<byte>.Shared.Rent(CopyBufferSize);
         using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         stalled.CancelAfter(ProgressLimit);
+        long total = 0;
         try
         {
-            long total = 0;
             long checkpoint = 0;
             int read;
             while ((read = await ReadAsync().ConfigureAwait(false)) > 0)
@@ -1283,6 +1290,8 @@ public sealed class VelaRestoreClient : IDisposable
             ArrayPool<byte>.Shared.Return(buffer);
         }
 
+        return total;
+
         // Only the reads: an error of the destination, such as a full disk, is not one of the registry.
         async ValueTask<int> ReadAsync()
         {
@@ -1292,7 +1301,7 @@ public sealed class VelaRestoreClient : IDisposable
             }
             catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex) || ex is IOException)
             {
-                throw new VelaRegistryRestoreException($"'{description}' could not be read until its end: {ex.Message}", ex);
+                throw new VelaRegistryRestoreException($"'{description}' could not be read until its end: {ex.Message}", ex) { RetryAfter = RegistryRequest.GetRetryAfter(ex) };
             }
             catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
             {
