@@ -224,7 +224,8 @@ internal sealed partial class CSharpEmitter
         var builder = new StringBuilder();
         foreach (var variable in scope.VisibleVariables())
         {
-            if (variable.Kind == BindingKind.Synthetic || variable.Name is "_" || variable.Type.IsUnknown)
+            // An argument that a default value reads has no name.
+            if (variable.Kind == BindingKind.Synthetic || variable.Name is "_" or "" || variable.Type.IsUnknown)
             {
                 continue;
             }

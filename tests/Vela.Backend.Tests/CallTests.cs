@@ -170,6 +170,20 @@ public sealed class CallTests
             await LanguageFeatureTests.RunAsync(compilation));
     }
 
+    /// <summary>The debugger shows the variables that a function value can use, but the arguments of the call have no name.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADefaultFunctionValueReadsSomeOfTheParametersBeforeIt(bool debugHooks)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            fn run(first: Int, second: Int, show: Fn<(), Void> = fn() -> Void { print(second); }) -> Void { show(); }
+            fn main() -> Void { let items = [1, 2]; run(items.count, items.count + 1); }
+            """, "defaults.vela"), new VelaCompileOptions(DebugHooks: debugHooks));
+        Assert.Empty(compilation.Diagnostics);
+        Assert.Equal(["3"], await LanguageFeatureTests.RunAsync(compilation));
+    }
+
     [Fact]
     public async Task AnyExpressionWithAFunctionTypeCanBeCalled()
     {
