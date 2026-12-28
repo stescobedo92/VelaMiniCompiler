@@ -16,6 +16,9 @@ internal sealed record GraphqlLimits(int Depth = 20, int Fields = 2_000, int Ite
     /// much more than the size of the document and its variables, which is what the client sent.
     /// </summary>
     public long Arguments(long sent) => Math.Max(1_048_576, Fields * 512L) + 10 * sent;
+
+    /// <summary>The size of a response in bytes. A few items can have long texts, so there is a minimum.</summary>
+    public int Size => (int)Math.Clamp(Items * 1_024L, 16_777_216, Array.MaxLength);
 }
 
 /// <summary>What is left of the limits of one document. All its operations share it.</summary>

@@ -35,7 +35,7 @@ public sealed partial class LspServer : IDisposable
     private readonly Stream _output;
     private readonly TextWriter _log;
     private readonly int _maxContentLength;
-    private readonly TimeSpan _diagnosticsDelay;
+    private readonly TimeSpan? _diagnosticsDelay;
     private bool _shutdownRequested;
     private bool _exitRequested;
 
@@ -44,13 +44,17 @@ public sealed partial class LspServer : IDisposable
     {
     }
 
-    internal LspServer(Stream input, Stream output, TextWriter log, int maxContentLength, TimeSpan diagnosticsDelay)
+    /// <param name="diagnosticsDelay">
+    /// How long a change waits for the next one, or <see langword="null"/> to publish the diagnostics only when the input
+    /// ends. Then nothing runs beside the messages, and the same input always does the same work in the same order.
+    /// </param>
+    internal LspServer(Stream input, Stream output, TextWriter log, int maxContentLength, TimeSpan? diagnosticsDelay)
     {
         _input = input ?? throw new ArgumentNullException(nameof(input));
         _output = output ?? throw new ArgumentNullException(nameof(output));
         ArgumentNullException.ThrowIfNull(log);
         ArgumentOutOfRangeException.ThrowIfNegative(maxContentLength);
-        ArgumentOutOfRangeException.ThrowIfLessThan(diagnosticsDelay, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(diagnosticsDelay ?? TimeSpan.Zero, TimeSpan.Zero);
         _log = TextWriter.Synchronized(log);
         _maxContentLength = maxContentLength;
         _diagnosticsDelay = diagnosticsDelay;
@@ -62,7 +66,7 @@ public sealed partial class LspServer : IDisposable
     public async Task<int> RunAsync(CancellationToken cancellationToken = default)
     {
         using var stopDiagnostics = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var diagnosticsLoop = RunDiagnosticsLoopAsync(stopDiagnostics.Token);
+        var diagnosticsLoop = _diagnosticsDelay is null ? null : RunDiagnosticsLoopAsync(stopDiagnostics.Token);
         var inputEnded = false;
         try
         {
@@ -82,7 +86,7 @@ public sealed partial class LspServer : IDisposable
             }
 
             await _flushDiagnostics.CancelAsync().ConfigureAwait(false);
-            await diagnosticsLoop.ConfigureAwait(false);
+            await (diagnosticsLoop ?? RunDiagnosticsLoopAsync(stopDiagnostics.Token)).ConfigureAwait(false);
         }
 
         return _shutdownRequested ? 0 : 1;
@@ -500,9 +504,9 @@ public sealed partial class LspServer : IDisposable
             while (true)
             {
                 await _diagnosticsSignal.WaitAsync(stopToken).ConfigureAwait(false);
-                if (_diagnosticsDelay > TimeSpan.Zero)
+                if (_diagnosticsDelay is { } delay && delay > TimeSpan.Zero)
                 {
-                    await Task.Delay(_diagnosticsDelay, _flushDiagnostics.Token)
+                    await Task.Delay(delay, _flushDiagnostics.Token)
                         .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 }
 
