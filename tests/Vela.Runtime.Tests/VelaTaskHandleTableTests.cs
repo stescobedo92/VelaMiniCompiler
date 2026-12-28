@@ -105,8 +105,15 @@ public sealed class VelaTaskHandleTableTests
         var handle = tasks.Create(async token =>
         {
             started.Set();
-            using var registration = token.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), observed);
-            await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Only cancellation ends the wait. A callback of the token could be removed before it runs.
+                observed.TrySetResult();
+            }
         });
 
         Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
@@ -122,18 +129,25 @@ public sealed class VelaTaskHandleTableTests
         Assert.True(tasks.Release(first).IsSuccess);
 
         var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = tasks.Create(async token =>
         {
-            using var registration = token.Register(static state => ((TaskCompletionSource)state!).TrySetResult(), cancelled);
-            started.TrySetResult();
-            await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            started.TrySetResult(token);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Only cancellation ends the wait. A callback of the token could be removed before it runs.
+                cancelled.TrySetResult();
+            }
         });
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
+        var token = await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
 
         Assert.Equal(first.Slot, second.Slot);
         Assert.Equal(VelaAbiStatus.StaleHandle, tasks.Release(first).Status);
-        Assert.False(cancelled.Task.IsCompleted);
+        Assert.False(token.IsCancellationRequested);
 
         Assert.True(tasks.Release(second).IsSuccess);
         await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(true);
