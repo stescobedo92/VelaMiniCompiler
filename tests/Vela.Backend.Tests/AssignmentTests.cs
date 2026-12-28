@@ -53,6 +53,9 @@ public sealed class AssignmentTests
     [InlineData("let y = if (x = n) > 2 { x = 8 } else { 0 }; print(y); print(x);", "8 8")]
     [InlineData("let y = match x = n { case 3 => 1, default => 0 }; print(y); print(x);", "1 3")]
     [InlineData("let y = match n { case 4 => 0, default => x = n }; print(y); print(x);", "3 3")]
+    [InlineData("""let m = HashMap<Text, Int>(); print(match m["a"] = n { case 3 => 1, default => 0 }); print(m["a"]);""", "1 3")]
+    [InlineData("""let m = OrderedMap<Text, Int>(); print(match m["a"] = n { case 3 => 1, default => 0 }); print(m["a"]);""", "1 3")]
+    [InlineData("""let m = SortedMap<Text, Int>(); print(match m["a"] = n { case 3 => 1, default => 0 }); print(m["a"]);""", "1 3")]
     [InlineData("""var s = ""; match s = "b" { case "b" { print("yes"); } default { print("no"); } } print(s);""", "yes b")]
     [InlineData("var c = Color.Red; print(match c = Color.Blue { case Color.Red => 1, case Color.Blue => 2 }); print(c == Color.Blue);", "2 True")]
     [InlineData("switch (x = n) + 1 { case 4 { print(x); } default { print(0); } }", "3")]
@@ -113,6 +116,9 @@ public sealed class AssignmentTests
     [InlineData("fn result(l: List<Int>, n: Int) -> Int { l[0] = n; }", "3")]
     [InlineData("fn result(l: List<Int>, n: Int) -> Int { return l[0] = l[1] = n; }", "3")]
     [InlineData("fn result(l: List<Int>, n: Int) -> Bool { var x = 0; return n > 0 && (x = n) > 2; }", "True")]
+    [InlineData("""include vela.core.text as text; fn result(l: List<Int>, n: Int) -> Text { var s = "abc"; s = text.slice(s, 0, 2); }""", "ab")]
+    [InlineData("""include vela.core.text as text; fn result(l: List<Int>, n: Int) -> Text { var s = "abc"; (s = text.slice(s, 0, 2)); }""", "ab")]
+    [InlineData("""include vela.core.text as text; fn result(l: List<Int>, n: Int) -> Text { var s = ""; if n > 5 { s = "x"; } else { s = text.trim(" ab "); } }""", "ab")]
     public void AFunctionCanReturnAnAssignment(string function, string expected) =>
         Assert.Equal(expected, GeneratedProgram.RunBothWays(function + " fn main() -> Void { print(result([1, 2], 3)); }").Trim());
 

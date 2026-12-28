@@ -1676,7 +1676,8 @@ internal sealed partial class CSharpEmitter
         var stored = Coerce(variable.Type, value, assignment.Value);
         if (variable.View is { } view)
         {
-            return Assigned(variable.Type, view, () => stored.View ?? stored.Code);
+            // The value of the assignment is a text of its own. Only the last statement of a function uses it.
+            return Assigned(variable.Type, view, () => stored.View ?? stored.Code) with { Build = () => $"({view} = {stored.View ?? stored.Code}).ToString()" };
         }
 
         var assigned = variable.Items is { } items
