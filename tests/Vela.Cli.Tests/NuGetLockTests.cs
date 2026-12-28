@@ -85,24 +85,13 @@ public sealed class NuGetLockTests : IDisposable
         CreatePackage(feed, "Vela.Test.Inner", string.Empty);
         CreatePackage(feed, "Vela.Test.Outer", "<dependency id=\"Vela.Test.Inner\" version=\"1.0.0\" />");
 
-        // NuGet reads the settings of the folders above the generated project.
-        await File.WriteAllTextAsync(Path.Combine(_folder, "NuGet.Config"),
-            $"""
-            <configuration>
-              <packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /><add key="test" value="{feed}" /></packageSources>
-              <packageSourceMapping>
-                <clear />
-                <packageSource key="nuget.org"><package pattern="*" /></packageSource>
-                <packageSource key="test"><package pattern="Vela.Test.*" /></packageSource>
-              </packageSourceMapping>
-            </configuration>
-            """);
         await File.WriteAllTextAsync(Path.Combine(_folder, "vela.toml"),
             "[package]\nname = \"words\"\nversion = \"0.1.0\"\nkind = \"application\"\n\n[nuget]\nVela.Test.Outer = { version = \"1.0.0\" }\n");
         await File.WriteAllTextAsync(Path.Combine(_folder, "src", "main.vela"), "print(\"tasks\");\n");
 
         var (code, output) = await StartAsync(Vela, ["run", _folder], new Dictionary<string, string?>
         {
+            ["RestoreAdditionalProjectSources"] = feed,
             ["VELA_BUILD_DIR"] = Path.Combine(_folder, "work"),
             ["NUGET_PACKAGES"] = Path.Combine(_folder, "packages"),
             ["NUGET_FALLBACK_PACKAGES"] = Environment.GetEnvironmentVariable("NUGET_PACKAGES")
@@ -111,6 +100,23 @@ public sealed class NuGetLockTests : IDisposable
 
         Assert.True(code == 0, output);
         Assert.True(File.Exists(Path.Combine(_folder, "packages", "vela.test.inner", "1.0.0", "analyzers", "dotnet", "cs", "Vela.Test.Inner.dll")), output);
+    }
+
+    [Fact]
+    public async Task TheSettingsAboveTheBuildFolderDoNotCount()
+    {
+        // NuGet stops at these settings if it reads them.
+        await File.WriteAllTextAsync(Path.Combine(_folder, "NuGet.Config"), "injected");
+        var program = Path.Combine(_folder, "alone.vela");
+        await File.WriteAllTextAsync(program, "print(\"alone\");\n");
+
+        var (code, output) = await StartAsync(Vela, ["run", program], new Dictionary<string, string?>
+        {
+            ["VELA_BUILD_DIR"] = Path.Combine(_folder, "work")
+        });
+
+        Assert.True(code == 0, output);
+        Assert.Contains("alone", output, StringComparison.Ordinal);
     }
 
     private static void CreatePackage(string feed, string id, string dependency)

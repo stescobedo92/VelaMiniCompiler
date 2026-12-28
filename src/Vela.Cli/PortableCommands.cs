@@ -30,8 +30,8 @@ internal static partial class VelaCommandLine
             Directory.CreateDirectory(output);
             var stem = Path.Combine(output, Path.GetFileNameWithoutExtension(input));
             var ir = stem + ".ll";
-            OutputFiles.WriteText(ir, module.Ir);
-            OutputFiles.WriteText(stem + ".h", module.Header);
+            await OutputFiles.WriteTextAsync(ir, module.Ir, cancellation);
+            await OutputFiles.WriteTextAsync(stem + ".h", module.Header, cancellation);
             if (target == "llvm")
             {
                 renderer.Success("LLVM", ir);
