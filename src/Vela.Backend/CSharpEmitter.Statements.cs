@@ -193,10 +193,10 @@ internal sealed partial class CSharpEmitter
             case HirBranch conditional:
                 return EmitIf(conditional, scope, returnType, isTail);
             case HirFor loop:
-                EmitCheckedLoop(() => EmitFor(loop, scope, returnType));
+                EmitFor(loop, scope, returnType);
                 return false;
             case HirWhile loop:
-                EmitCheckedLoop(() => EmitWhile(loop, scope, returnType));
+                EmitWhile(loop, scope, returnType);
                 return false;
             case HirLoopTransfer transfer:
                 return EmitLoopControl(transfer.Keyword, transfer.Continue ? "continue" : "break");

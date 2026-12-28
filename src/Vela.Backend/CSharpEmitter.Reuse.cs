@@ -42,7 +42,6 @@ internal sealed partial class CSharpEmitter
         _callArgumentIdentifier = 0;
         _compoundIdentifier = 0;
         _rangeIdentifier = 0;
-        _checkedLoopIdentifier = 0;
         _armIdentifier = 0;
         _valueIdentifier = 0;
         _hasClosures = true;

@@ -38,7 +38,7 @@ public sealed class ConstantFoldingTests
     {
         var generated = CompileMain("let a: Int = env.argument_count();\n    let value: Int = a * 60 * 24;", "include vela.core.env as env;\n");
 
-        Assert.Contains("VelaNumeric.MultiplyBy(VelaNumeric.MultiplyBy(a, 60, \"folding.vela:4:24\"), 24, \"folding.vela:4:29\")", generated, StringComparison.Ordinal);
+        Assert.Contains("VelaNumeric.MultiplyBy(VelaNumeric.MultiplyBy(a, 60, -35791394, 35791394, \"folding.vela:4:24\"), 24, -89478485, 89478485, \"folding.vela:4:29\")", generated, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -247,12 +247,10 @@ internal sealed partial class CSharpEmitter
         var repeated = $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})";
         string Separate() => operation switch
         {
+            TokenKind.Star when (ProductByConstant(type, left, right, location) ?? ProductByConstant(type, right, left, location)) is { } product => product,
             TokenKind.Plus when isOrdered => $"VelaNumeric.Increase({left.Code}, {right.Code}, {location})",
             TokenKind.Plus when canSwap => $"VelaNumeric.Increase({right.Code}, {left.Code}, {location})",
             TokenKind.Minus when isOrdered => $"VelaNumeric.Decrease({left.Code}, {right.Code}, {location})",
-            TokenKind.Star when IsFactor(right) => $"VelaNumeric.MultiplyBy({left.Code}, {right.Code}, {location})",
-            TokenKind.Star when IsFactor(left) => $"VelaNumeric.MultiplyBy({right.Code}, {left.Code}, {location})",
-            TokenKind.Star => $"VelaNumeric.Multiply({MarkOfProduct(type, location)}{left.Code}, {right.Code}, {location})",
             _ => $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})"
         };
         return new ExpressionResult(type, null!)
@@ -265,11 +263,21 @@ internal sealed partial class CSharpEmitter
         };
     }
 
-    /// <summary>Gets whether a product by this value only needs to compare the other operand, because the value is a constant.</summary>
-    private static bool IsFactor(ExpressionResult value)
+    /// <summary>
+    /// Returns a product that only compares <paramref name="value"/> with the limits from which it does not fit, or null when
+    /// the value of <paramref name="factor"/> is not known. Without a result for -1, 0 and 1, whose limits are not a quotient.
+    /// </summary>
+    private static string? ProductByConstant(VelaType type, ExpressionResult value, ExpressionResult factor, string location)
     {
-        var range = RangeOf(value);
-        return value.IsConstant && range.Min == range.Max && range.Min is < -1 or > 1;
+        var (constant, last) = RangeOf(factor);
+        if (constant != last || constant is >= -1 and <= 1 || PureOf(factor) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0 })
+        {
+            return null;
+        }
+
+        var full = FullRange(type);
+        var (smallest, largest) = constant > 0 ? (full.Min / constant, full.Max / constant) : (full.Max / constant, full.Min / constant);
+        return string.Create(CultureInfo.InvariantCulture, $"VelaNumeric.MultiplyBy({value.Code}, {factor.Code}, {smallest}, {largest}, {location})");
     }
 
     private static WideIndex? CombineWide(TokenKind operation, string symbol, VelaType type, ExpressionResult left, ExpressionResult right) =>
