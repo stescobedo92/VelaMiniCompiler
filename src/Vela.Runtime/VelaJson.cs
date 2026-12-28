@@ -171,18 +171,15 @@ public static class VelaJson
     private static bool TryRead<T, TFormat>(string json, ref VelaJsonInput input, out T value)
         where TFormat : struct, IVelaJson<T>
     {
-        // An array has room for three bytes of each character, or the text is too long.
-        if (json.Length >= Array.MaxLength / 3)
-        {
-            value = default!;
-            return input.Fail("the text is too long");
-        }
-
-        var bytes = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(json.Length));
-        // A failed conversion can leave a partial prefix without returning a byte count.
-        var length = bytes.Length;
+        byte[] bytes = [];
+        var length = 0;
         try
         {
+            // An array does not have room for three bytes of each character when the text is enormous.
+            bytes = ArrayPool<byte>.Shared.Rent(json.Length < Array.MaxLength / 3 ? StrictUtf8.GetMaxByteCount(json.Length) : StrictUtf8.GetByteCount(json));
+
+            // A failed conversion can leave a partial prefix without returning a byte count.
+            length = bytes.Length;
             length = StrictUtf8.GetBytes(json, bytes);
             return TryRead<T, TFormat>(bytes.AsSpan(0, length), ref input, out value);
         }
@@ -190,6 +187,12 @@ public static class VelaJson
         {
             value = default!;
             return input.Fail("the text is not valid Unicode");
+        }
+        catch (ArgumentException) when (bytes.Length == 0)
+        {
+            // The text has more bytes than an array.
+            value = default!;
+            return input.Fail("the text is too long");
         }
         finally
         {
