@@ -8,7 +8,7 @@ namespace Vela.Runtime;
 public static class VelaProfiler
 {
     private static readonly ConcurrentDictionary<string, Counter> Totals = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, long> Stacks = new(StringComparer.Ordinal);
+    private static readonly StackTimes Stacks = new(16384);
     private static bool _memory;
     private static bool _gc;
     private static Process? _cpu;
@@ -44,6 +44,27 @@ public static class VelaProfiler
         public readonly Frame? Parent = parent;
         public readonly string Path = parent is null ? name : parent.Path.Length >= 1024 ? parent.Path : parent.Path + ";" + name;
         public long ChildTicks;
+    }
+
+    /// <summary>The time of each call path. Recursion can make any number of them, so the ones past the limit share a line.</summary>
+    internal sealed class StackTimes(int limit)
+    {
+        public const string Other = "[other]";
+
+        private readonly ConcurrentDictionary<string, long> _items = new(StringComparer.Ordinal);
+        private int _count;
+
+        public IEnumerable<KeyValuePair<string, long>> Items => _items;
+
+        public void Add(string path, long ticks)
+        {
+            if (!_items.ContainsKey(path) && (Volatile.Read(ref _count) >= limit || Interlocked.Increment(ref _count) > limit))
+            {
+                path = Other;
+            }
+
+            _items.AddOrUpdate(path, static (_, added) => added, static (_, sum, added) => sum + added, ticks);
+        }
     }
 
     internal sealed class Counter
@@ -96,7 +117,7 @@ public static class VelaProfiler
                 }
 
                 var own = Math.Max(0, duration - _current.ChildTicks);
-                Stacks.AddOrUpdate(_current.Path, static (_, ticks) => ticks, static (_, sum, ticks) => sum + ticks, own);
+                Stacks.Add(_current.Path, own);
             }
 
             Interlocked.Add(ref _counter.Ticks, duration);
@@ -146,7 +167,7 @@ public static class VelaProfiler
 
         if (_foldedPath is not null)
         {
-            Save(_foldedPath, Stacks.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            Save(_foldedPath, Stacks.Items.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => string.Create(CultureInfo.InvariantCulture, $"{pair.Key} {pair.Value}")));
         }
     }
