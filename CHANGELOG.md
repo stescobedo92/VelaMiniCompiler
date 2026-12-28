@@ -14,6 +14,7 @@
 
 ### Security
 
+- **Registry server:** every answer has a restrictive `Content-Security-Policy` and `Referrer-Policy`, and `Strict-Transport-Security` over HTTPS. If your proxy adds the last one, remove it there.
 - **Registry server:** a new package name cannot differ from another one only in its separators, such as `acme-http` and `acme.http`. A reserved prefix also covers the names with other separators. Existing packages do not change.
 - **Registry server:** a new password cannot be one of the most used ones. The handle, the email address and the name of the registry do not count towards its length. Current passwords keep working.
 - **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.

@@ -101,7 +101,7 @@ internal static class RegistryEndpoints
             }
 
             // The publisher chose these bytes: nothing in them may run, even when the address is opened directly.
-            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+            context.Response.Headers.ContentSecurityPolicy = RegistryApplication.ContentPolicy + "; sandbox";
             context.Response.Headers.CacheControl = Immutable;
             return Results.File(
                 Path.Combine(PackagePublisher.VersionDirectory(settings, file.Name, file.Version), PackagePublisher.IconFile),

@@ -12,6 +12,9 @@ namespace Vela.Registry.Server;
 /// <summary>Builds the registry host.</summary>
 public static class RegistryApplication
 {
+    /// <summary>For answers that are data: a browser that opens one directly loads, runs and embeds nothing.</summary>
+    internal const string ContentPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
     // Everything but a package upload is small JSON.
     private const int MaxJsonBodyBytes = 64 * 1024;
 
@@ -49,7 +52,7 @@ public static class RegistryApplication
         PackagePublisher.EmptyUploads(settings, app.Services.GetRequiredService<TimeProvider>().GetUtcNow());
         app.Services.GetRequiredService<RegistryTrust>().PublishRoots(settings.RootsPath);
         app.Services.GetRequiredService<TargetsPublisher>().RenewAsync(CancellationToken.None).GetAwaiter().GetResult();
-        app.Use(AddDefaultHeaders);
+        AddDefaultHeaders(app, settings);
         app.UseExceptionHandler();
         app.UseStatusCodePages();
         if (settings.TrustedProxies.Count != 0)
@@ -121,20 +124,37 @@ public static class RegistryApplication
         key, _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
 
     // The exception handler clears the headers of a failed response, so the defaults are added when it starts.
-    private static Task AddDefaultHeaders(HttpContext context, RequestDelegate next)
+    private static void AddDefaultHeaders(WebApplication app, RegistrySettings settings)
     {
-        context.Response.OnStarting(static state =>
+        Func<object, Task> add = state =>
         {
-            var headers = ((HttpContext)state).Response.Headers;
+            var context = (HttpContext)state;
+            var headers = context.Response.Headers;
             headers.XContentTypeOptions = "nosniff";
+            headers["Referrer-Policy"] = "no-referrer";
+            if (headers.ContentSecurityPolicy.Count == 0)
+            {
+                headers.ContentSecurityPolicy = ContentPolicy;
+            }
+
             if (headers.CacheControl.Count == 0)
             {
                 headers.CacheControl = "no-store";
             }
 
+            if (settings.RequireHttps && context.Request.IsHttps)
+            {
+                // Other sites below this domain are not the registry's to decide on, so it does not include them.
+                headers.StrictTransportSecurity = "max-age=31536000";
+            }
+
             return Task.CompletedTask;
-        }, context);
-        return next(context);
+        };
+        app.Use((context, next) =>
+        {
+            context.Response.OnStarting(add, context);
+            return next(context);
+        });
     }
 
     private static async Task WriteProblems(HttpContext context, RequestDelegate next)

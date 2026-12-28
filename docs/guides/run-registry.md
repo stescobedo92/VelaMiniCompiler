@@ -97,6 +97,9 @@ packages.example {
 }
 ```
 
+The server sends its own [security headers](/registry-security#headers), so do not
+add them again in the proxy.
+
 An upload may take ten minutes. If you set a limit for the body in the proxy, such
 as `read_body` in the `servers` options of Caddy, make it longer than that. Limit
 the memory of the container too: 640 MB are enough for the default settings.

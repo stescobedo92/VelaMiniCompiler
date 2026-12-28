@@ -82,6 +82,8 @@ packages.example {
 }
 ```
 
+El servidor envía sus propias [cabeceras de seguridad](/es/registry-security#headers), así que no las repitas en el proxy.
+
 Una carga puede durar diez minutos. Si limitas en el proxy el tiempo para recibir el contenido, como con `read_body` en las opciones `servers` de Caddy, usa un valor mayor. Limita también la memoria del contenedor. Bastan 640 MB con los ajustes predeterminados.
 
 Crea la primera cuenta de administración. El comando lee la contraseña de su entrada, por lo que no queda en el historial de la consola.

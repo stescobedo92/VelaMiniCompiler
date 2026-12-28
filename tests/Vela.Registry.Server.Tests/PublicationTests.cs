@@ -55,8 +55,39 @@ public sealed class PublicationTests
         using var icon = await registry.Client.GetAsync("api/v1/packages/acme.demo/1.0.0/icon");
         Assert.Equal(TestArchive.Png, await icon.Content.ReadAsByteArrayAsync());
         Assert.Equal("image/png", icon.Content.Headers.ContentType!.MediaType);
-        Assert.Contains("default-src 'none'", Assert.Single(icon.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+        Assert.Equal(RegistryApplication.ContentPolicy + "; sandbox", Assert.Single(icon.Headers.GetValues("Content-Security-Policy")));
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await registry.Client.GetAsync("api/v1/packages/acme.plain/1.0.0/icon"));
+    }
+
+    [Theory]
+    [InlineData("https://packages.example.test", "https", true)]
+    [InlineData("https://packages.example.test", "http", false)]
+    [InlineData(null, "https", false)]
+    public async Task EveryAnswerHasTheHeadersThatProtectBrowsers(string? publicUrl, string scheme, bool onlyHttps)
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("TrustedProxies", "127.0.0.1"));
+        if (publicUrl is not null)
+        {
+            await registry.RestartAsync(("PublicUrl", publicUrl));
+        }
+
+        foreach (var (path, status) in new[]
+        {
+            ("health", HttpStatusCode.OK), ("v3/index.json", HttpStatusCode.OK), ("v3/tuf/root.json", HttpStatusCode.OK),
+            ("api/v1/auth/me", HttpStatusCode.Unauthorized), ("api/v1/packages/nothing", HttpStatusCode.NotFound), ("nothing", HttpStatusCode.NotFound)
+        })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Add("X-Forwarded-Proto", scheme);
+            using var response = await registry.Client.SendAsync(request);
+            Assert.True(status == response.StatusCode || (publicUrl is not null && scheme == "http" && response.StatusCode == HttpStatusCode.Forbidden), path);
+            Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+            Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+            Assert.Equal(
+                "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
+            Assert.Equal(onlyHttps, response.Headers.TryGetValues("Strict-Transport-Security", out var transport));
+            Assert.Equal(onlyHttps ? ["max-age=31536000"] : [], transport ?? []);
+        }
     }
 
     [Theory]

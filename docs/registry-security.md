@@ -178,6 +178,23 @@ Two points need your attention:
   already in use, the answer is neutral, but it is not the answer of a new
   account. Keep registration closed if that matters to you.
 
+## Headers of the answers {#headers}
+
+Every answer has these headers, so a browser that opens one directly loads, runs and
+embeds nothing:
+
+| Header | Value |
+| --- | --- |
+| `Content-Security-Policy` | `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Strict-Transport-Security` | `max-age=31536000`, over HTTPS only |
+
+The last one tells browsers to use only HTTPS with this address for a year. Your proxy
+must report the protocol in `X-Forwarded-Proto`, as [the guide](/guides/run-registry#server)
+says. The pages of the gallery web site are not part of this server and need their own
+headers.
+
 ## Remove a malicious package {#removal}
 
 Unlisting hides a version from new projects, but projects that locked it can still

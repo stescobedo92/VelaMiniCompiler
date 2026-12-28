@@ -126,6 +126,19 @@ Hay dos puntos que requieren tu atención.
 - Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
 - El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
 
+## Cabeceras de las respuestas {#headers}
+
+Todas las respuestas llevan estas cabeceras, para que un navegador que abra una directamente no cargue, ejecute ni incruste nada.
+
+| Cabecera | Valor |
+| --- | --- |
+| `Content-Security-Policy` | `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Strict-Transport-Security` | `max-age=31536000`, solo con HTTPS |
+
+La última indica a los navegadores que usen solo HTTPS con esta dirección durante un año. El proxy debe indicar el protocolo en `X-Forwarded-Proto`, como explica [la guía](/es/guides/run-registry#server). Las páginas del sitio web de la galería no forman parte de este servidor y necesitan sus propias cabeceras.
+
 ## Quitar un paquete malicioso {#removal}
 
 Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la tienen bloqueada aún pueden descargarla. Quien administra el servidor la quita con estos comandos, también mientras está en marcha.
