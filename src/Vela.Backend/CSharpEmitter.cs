@@ -1767,11 +1767,7 @@ internal sealed partial class CSharpEmitter
                 var location = SourceLocationCode(index);
                 if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var written))
                 {
-                    return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
-                    {
-                        Build = () => ElementPut(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location),
-                        Write = () => ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location)
-                    };
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location));
                 }
 
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
@@ -1818,7 +1814,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitParenthesized(ParenthesizedExpressionSyntax expression, Scope scope, VelaType? expected)
     {
         var inner = EmitExpression(expression.Expression, scope, expected);
-        if (inner.IntConstant is not null || inner.View is not null || inner.Write is not null || (_optimize && inner.Build is not null))
+        if (inner.IntConstant is not null || inner.View is not null || (_optimize && inner.Build is not null))
         {
             return inner;
         }
