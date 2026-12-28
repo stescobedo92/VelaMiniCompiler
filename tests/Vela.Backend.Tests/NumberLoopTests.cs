@@ -669,6 +669,26 @@ public sealed class NumberLoopTests
         Assert.InRange(generated.IndexOf("if (VelaLoops.AreIndependent(", StringComparison.Ordinal), 0, generated.IndexOf("VelaLoops.Window(", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void AChainOfVariablesDoesNotDoubleTheCode()
+    {
+        // The code of an index has the ones of its variables, and each one uses the one before twice.
+        var chain = string.Concat(Enumerable.Range(1, 60).Select(static i => $"let v{i} = v{i - 1} - v{i - 1} + i; "));
+        var source = $$"""
+            fn main() -> Void {
+                let a = Array<Double>(300);
+                let b = Array<Double>(300);
+                for i in 0..300 { b[i] = Double(i) * 0.5; }
+                for i in 0..300 { let v0 = i; {{chain}} a[v60] = b[v60] * 0.25; }
+                var sum = 0.0;
+                for i in 0..300 { sum = sum * 0.998 + a[i]; }
+                print(sum);
+            }
+            """;
+        Assert.InRange(GeneratedProgram.Generate(source, optimize: true).Length, 1, 100_000);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     // An Int just below the largest one is valid in the middle of an index, although no array has an element there.
     [Theory]
     [InlineData("(j + u - 1 + 1) - first", 0, 0, "VelaElements.Read(")]

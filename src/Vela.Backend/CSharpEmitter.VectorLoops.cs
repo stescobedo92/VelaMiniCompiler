@@ -18,6 +18,9 @@ internal sealed partial class CSharpEmitter
     // The smallest block has two vectors, and the smallest vector has two elements.
     private const int LeastIterationsOfBlock = 4;
 
+    // The code of an Int has the code of the variables that it uses, so a chain of them could double it at every step.
+    private const int MaximumValueLength = 2000;
+
     /// <summary>The value of an expression in one vector of a block.</summary>
     /// <param name="Code">Creates the code for a vector of the block.</param>
     /// <param name="IsComputed">Whether an operation produced the value, so it may not be finite.</param>
@@ -170,7 +173,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var isReal = IsReal(first.Type);
-            if (!isReal && (slope is null || ElementIndex(first) is null || ElementIndex(last) is null))
+            if (!isReal && (slope is null || first.Code.Length > MaximumValueLength || ElementIndex(first) is null || ElementIndex(last) is null))
             {
                 return false;
             }
