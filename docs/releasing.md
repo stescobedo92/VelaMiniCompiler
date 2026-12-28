@@ -20,8 +20,8 @@ These GitHub Actions workflows take part in a release:
   rules of the workflows, and fails for a deprecated or vulnerable package.
 - `CodeQL` analyzes C#, JavaScript and the workflows. `CodeQL self-test` proves
   every week that the analysis finds a planted weakness in each one.
-- `Fuzzing` runs for 5 minutes for each target in a pull request, and for 8 hours
-  for each target when you start it by hand.
+- `Fuzzing` runs for 5 minutes for each target in a pull request. When you start it
+  by hand, each target gets 8 hours of work: four processes of 2 hours.
 
 ## Ship a new version
 

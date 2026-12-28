@@ -40,9 +40,10 @@ Alternatives:
 
 In a release the signing secrets reach only the steps that import a certificate, sign
 or notarize, and the job `signing_preflight`, which checks that they exist and receives
-them in every run, signed or not. Only the jobs that build can attest. The job that runs
-the published programs can change an artifact of the run, so the publication verifies
-the list of files, their names and each attestation again.
+all of them except the passphrase of the Linux key in every run, signed or not. Only the
+jobs that build can attest. The job that runs the published programs can change an
+artifact of the run, so the publication verifies the list of files, their names and
+each attestation again.
 
 gitleaks does not read the repository itself, because then it skips lock files,
 images and binary files, obeys a `.gitleaksignore` file, misses a secret that lies
@@ -59,6 +60,8 @@ files that overlap. A file has its real name only for the rules that need it.
 - A pull request that touches the compiler, the package client, the language server
   or the debug adapter takes about 15 more minutes of CI for fuzzing. It runs in
   parallel with the tests.
+- The rules of the workflows know the common tools that download others. They help the
+  person who reviews a change and do not stop somebody who hides a download.
 - Fuzzing of 5 minutes finds shallow defects only. The long run gives each target 8
   hours of work, as four processes of 2 hours, and is a manual step of a release.
 - `xunit` 2 is deprecated without a known vulnerability. The exception ends on
