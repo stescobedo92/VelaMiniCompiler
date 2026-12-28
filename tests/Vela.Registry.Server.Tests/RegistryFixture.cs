@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -77,7 +78,7 @@ internal sealed class RegistryFixture : IAsyncDisposable
         };
         foreach (var (key, value) in settings)
         {
-            values["Registry:" + key] = value;
+            values[key.Contains(':', StringComparison.Ordinal) ? key : "Registry:" + key] = value;
         }
 
         var fixture = new RegistryFixture(root, address, values, clock);
@@ -186,6 +187,16 @@ internal sealed class RegistryFixture : IAsyncDisposable
         using var response = await browser.PostAsync("api/v1/auth/login", new { login = handle, password = Password });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return browser;
+    }
+
+    /// <summary>
+    /// Authenticates a browser as the server does when a request begins, so that a test can change something before the request ends.
+    /// </summary>
+    public Task<Caller> AuthenticateAsync(Browser browser)
+    {
+        var context = new DefaultHttpContext { Request = { Method = HttpMethods.Get } };
+        context.Request.Headers.Cookie = browser.Cookies.GetCookieHeader(Address);
+        return Services.GetRequiredService<RequestGuard>().RequireSessionAsync(context);
     }
 
     /// <summary>Uploads as the CLI does.</summary>
