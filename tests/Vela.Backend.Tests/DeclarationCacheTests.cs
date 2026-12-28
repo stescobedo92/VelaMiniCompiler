@@ -104,6 +104,27 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void TheStoredNamesOfNestedLambdasDoNotGrowWithTheirDepth()
+    {
+        const int depth = 60;
+        var starts = string.Concat(Enumerable.Range(0, depth).Select(static level => $"let f{level} = fn(a{level}: Int) -> Int {{ "));
+        var ends = string.Concat(Enumerable.Range(0, depth).Reverse().Select(static level => $"return {(level == depth - 1 ? "0 + " : $"f{level + 1}")}(a{level}); }}; "));
+        VelaSourceDocument[] program =
+        [
+            Unit("a_function_with_a_long_name.vela", $"fn a_function_with_a_long_name(at: Int) -> Int {{ {starts}{ends}return f0(at); }}"),
+            Unit("main.vela", "fn main() -> Int { return a_function_with_a_long_name(1); }")
+        ];
+        var cache = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, cache, 0);
+        cache.Persist();
+
+        // With the names of all the outer lambdas in each one, the summary has more than 60,000 characters.
+        var code = VelaCompiler.Compile(program).GeneratedSource!;
+        Assert.InRange(new FileInfo(CachePath).Length, 1, code.Length + 20_000);
+        AssertSameAsClean(program, VelaSyntaxCache.Open(CachePath), 2);
+    }
+
+    [Fact]
     public void AProgramThatPrefersSizeDoesNotReuseTheCodeOfAFasterOne()
     {
         VelaSourceDocument[] program =

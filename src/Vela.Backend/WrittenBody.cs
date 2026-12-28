@@ -4,21 +4,21 @@ namespace Vela.Backend;
 
 /// <summary>The generated code of a function, a method or the script, and the calls that it has.</summary>
 /// <param name="name">The name of the body in the call graph.</param>
+/// <param name="function">The function or method, or null for the code of something else.</param>
 /// <param name="start">Where its code starts.</param>
-internal sealed class WrittenBody(string name, int start)
+internal sealed class WrittenBody(string name, FunctionDeclarationSyntax? function, int start)
 {
     public string Name => name;
+
+    public FunctionDeclarationSyntax? Function => function;
 
     public int Start => start;
 
     public int End { get; set; }
 
-    /// <summary>Gets or sets the function, or null if the code is of something else or comes from the cache.</summary>
-    public FunctionDeclarationSyntax? Function { get; set; }
-
     /// <summary>
     /// Gets or sets where the declaration starts, where its name ends and where its body ends, counted from the start of the
-    /// code. It is null for what is not a function, and for a function that has two versions.
+    /// code. It is null for what is not a function, and for a function that has several versions.
     /// </summary>
     public (int Start, int Name, int End)? Declaration { get; set; }
 

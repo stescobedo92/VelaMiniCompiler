@@ -69,7 +69,10 @@ public sealed class VelaSyntaxCache
             return;
         }
 
-        var characters = 0L;
+        // The bodies that come from the stored file already have their summaries in it.
+        var summaries = _current.Where(static item => item.Value.Text is not null)
+            .ToDictionary(static item => item.Key, static item => item.Value.Summary!.Write() + EndOfSummary);
+        var characters = summaries.Values.Sum(static summary => (long)summary.Length);
         foreach (var body in _current.Values)
         {
             characters += body.Text?.Length ?? body.Length;
@@ -88,7 +91,7 @@ public sealed class VelaSyntaxCache
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
             using (var file = File.OpenHandle(temporary, FileMode.CreateNew, FileAccess.Write))
             {
-                RandomAccess.Write(file, Serialize(), 0);
+                RandomAccess.Write(file, Serialize(summaries), 0);
             }
 
             File.Move(temporary, _path, overwrite: true);
@@ -199,16 +202,14 @@ public sealed class VelaSyntaxCache
         _previous = bodies;
     }
 
-    private byte[] Serialize()
+    private byte[] Serialize(Dictionary<UInt128, string> summaries)
     {
         var length = HeaderLength + _current.Count * EntryLength + sizeof(uint);
-        var summaries = new Dictionary<UInt128, string>();
         foreach (var (key, body) in _current)
         {
             if (body.Text is { } text)
             {
-                var summary = summaries[key] = body.Summary!.Write() + EndOfSummary;
-                length += Encoding.UTF8.GetByteCount(summary) + Encoding.UTF8.GetByteCount(text);
+                length += Encoding.UTF8.GetByteCount(summaries[key]) + Encoding.UTF8.GetByteCount(text);
             }
             else
             {

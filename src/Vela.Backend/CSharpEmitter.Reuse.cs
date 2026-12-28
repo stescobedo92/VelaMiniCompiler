@@ -62,7 +62,7 @@ internal sealed partial class CSharpEmitter
     private bool TryReuse(FunctionDeclarationSyntax function, string name, string? owner, out BodyMark mark)
     {
         BeginDeclaration();
-        BeginBody(name);
+        BeginBody(name, function);
         if (_fingerprints is null || function.FfiKeyword is not null)
         {
             mark = default;

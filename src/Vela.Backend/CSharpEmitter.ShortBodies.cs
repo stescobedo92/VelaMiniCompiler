@@ -41,7 +41,7 @@ internal sealed partial class CSharpEmitter
     private WrittenBody? _written;
     private string? _caller;
 
-    // One while the condition of a loop or a lambda is written: both usually run many times.
+    // One while the condition of a loop is written.
     private int _hiddenLoops;
 
     /// <summary>How the callers of a function treat its body.</summary>
@@ -201,37 +201,32 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private void BeginBody(string name)
+    private void BeginBody(string name, FunctionDeclarationSyntax? function = null)
     {
         _caller = name;
-        _written = new WrittenBody(name, _writer.Length);
+        _written = new WrittenBody(name, function, _writer.Length);
     }
 
-    /// <summary>Starts the code of a lambda, which can run without the function that has it. Returns what to restore later.</summary>
-    private (string? Caller, int HiddenLoops) BeginLambda(LambdaExpressionSyntax lambda, VelaType type)
+    /// <summary>Starts the code of a lambda, which can run without the function that has it. Returns the caller to restore later.</summary>
+    private string? BeginLambda(LambdaExpressionSyntax lambda, VelaType type)
     {
-        var outer = (_caller, _hiddenLoops);
-        if (_caller is not null)
+        var outer = _caller;
+        if (outer is not null)
         {
-            var name = BodySurvey.NameOf(_caller, lambda);
+            var name = BodySurvey.NameOf(outer, lambda);
             RecordValue(name, type);
             _caller = name;
         }
 
-        _hiddenLoops = 1;
         return outer;
     }
 
-    /// <summary>Notes where the declaration of a function is, to change it or to write its copy later.</summary>
+    /// <summary>Notes where the declaration of a function is, to change it or to write its copy later. Its text must not change.</summary>
     /// <param name="header">The code of the declaration up to its name.</param>
-    private void MarkDeclaration(FunctionDeclarationSyntax function, string header)
+    private void MarkDeclaration(string header)
     {
-        _written!.Function = function;
-        if (SpecializedParameters(function).Length == 0)
-        {
-            var start = _writer.Length + _writer.Indentation - _written.Start;
-            _written.Declaration = (start, start + header.Length, 0);
-        }
+        var start = _writer.Length + _writer.Indentation - _written!.Start;
+        _written.Declaration = (start, start + header.Length, 0);
     }
 
     private void MarkDeclarationEnd()
@@ -316,7 +311,7 @@ internal sealed partial class CSharpEmitter
         var chosen = ChooseExpansions(recursive, runByRecursion);
         var copied = new HashSet<string>(chosen.Values.SelectMany(static sites => sites.Values), StringComparer.Ordinal);
         var suffix = ExpandedSuffix;
-        while (copied.Count > 0 && _source.Text.Contains(suffix, StringComparison.Ordinal))
+        while (copied.Count > 0 && program.Contains(suffix, StringComparison.Ordinal))
         {
             suffix += "_";
         }

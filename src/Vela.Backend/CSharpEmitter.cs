@@ -807,7 +807,7 @@ internal sealed partial class CSharpEmitter
             _functionStart = outerStart;
             _isEmittingAsyncFunction = previousAsync;
             _loopDepth = previousLoopDepth;
-            (_caller, _hiddenLoops) = outerCaller;
+            _caller = outerCaller;
         }
 
         var parameterList = string.Join(

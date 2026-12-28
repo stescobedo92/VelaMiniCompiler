@@ -310,6 +310,7 @@ internal sealed partial class CSharpEmitter
         Dictionary<string, VelaType> substitutions,
         out string[] dependencies)
     {
+        RecordCall(ConstructorBody(symbol.Key));
         var parameters = symbol.Syntax.ConstructorParameters;
         var dependencyList = new List<string>();
         if (parameters.Count == 0)

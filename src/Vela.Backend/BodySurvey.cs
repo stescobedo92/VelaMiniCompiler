@@ -11,7 +11,12 @@ internal static class BodySurvey
     private const int OptionSize = 6;
 
     /// <summary>Returns the name of a lambda in the call graph.</summary>
-    public static string NameOf(string caller, LambdaExpressionSyntax lambda) => string.Create(CultureInfo.InvariantCulture, $"{caller}#{lambda.Span.Start}");
+    /// <param name="caller">The name of the function or the lambda that has it.</param>
+    public static string NameOf(string caller, LambdaExpressionSyntax lambda)
+    {
+        var end = caller.IndexOf('#', StringComparison.Ordinal);
+        return string.Create(CultureInfo.InvariantCulture, $"{caller.AsSpan(0, end < 0 ? caller.Length : end)}#{lambda.Span.Start}");
+    }
 
     /// <summary>Returns how many variables .NET needs for a node, compared to others.</summary>
     public static int SizeOf(SyntaxNode node) => node is MemberAccessExpressionSyntax { Member.Text: "value" or "has_value" } ? OptionSize : 1;

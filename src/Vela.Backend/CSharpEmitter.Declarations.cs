@@ -592,7 +592,7 @@ internal sealed partial class CSharpEmitter
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
         WriteInliningHint(function);
         var header = $"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}";
-        MarkDeclaration(function, header);
+        MarkDeclaration(header);
         _writer.WriteLine($"{header}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -829,7 +829,11 @@ internal sealed partial class CSharpEmitter
         {
             WriteInliningHint(function);
             var header = $"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}";
-            MarkDeclaration(function, header);
+            if (levels == 0)
+            {
+                MarkDeclaration(header);
+            }
+
             _writer.WriteLine($"{header}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         }
 
