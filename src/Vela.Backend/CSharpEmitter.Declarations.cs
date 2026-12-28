@@ -438,9 +438,9 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
-            foreach (var (code, _) in values)
+            foreach (var (field, value) in fields.Zip(values))
             {
-                _writer.WriteLine($"this.{code} = {code};");
+                _writer.WriteLine($"{FieldInitialization(field, value.Type, value.Code)};");
             }
 
             _writer.Unindent();
