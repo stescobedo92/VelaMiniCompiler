@@ -1498,9 +1498,9 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope, VelaType? expected)
     {
         var subject = EmitExpression(match.Subject, scope);
-        if (match.Subject is BinaryExpressionSyntax && subject.Type.IsSameAs(VelaType.Bool))
+        if (match.Subject is BinaryExpressionSyntax)
         {
-            // In C# 'switch' goes before a comparison.
+            // In C# 'switch' goes before every operator with two values.
             subject = subject with { Code = $"({subject.Code})" };
         }
 

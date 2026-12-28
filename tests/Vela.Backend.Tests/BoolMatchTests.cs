@@ -21,7 +21,7 @@ public sealed class BoolMatchTests
     }
 
     [Fact]
-    public void AComparisonNeedsNoParentheses() => Assert.Equal("1 2 2 1 1 1", GeneratedProgram.RunBothWays("""
+    public void AnOperationNeedsNoParentheses() => Assert.Equal("1 2 2 1 1 1 found 1 1", GeneratedProgram.RunBothWays("""
         fn number(flag: Bool) -> Int { return match flag { case true => 1, case false => 2 }; }
         fn show(k: Double, n: Int, t: Text) -> Void {
             let first = match k > 1.0 { case true => 1, case false => 2 };
@@ -30,7 +30,10 @@ public sealed class BoolMatchTests
             let fourth = match t == "a" { case true => 1, case false => 2 };
             let fifth = match true ^ (n > 3) { case true => 1, case false => 2 };
             let sixth = match n < 3 || k >= 1.5 { case true => 1, case false => 2 };
-            print($"{first} {second} {third} {fourth} {fifth} {sixth}");
+            let text = match t + "b" { case "ab" => "found", default => "unknown" };
+            let part = match "x" + t + "b" { case "xab" => 1, default => 2 };
+            let whole = match n * 2 - 1 { case 5 => 1, default => 2 };
+            print($"{first} {second} {third} {fourth} {fifth} {sixth} {text} {part} {whole}");
         }
         fn main() -> Void { show(1.5, 3, "a"); }
         """).Trim());
