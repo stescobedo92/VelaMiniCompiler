@@ -24,6 +24,8 @@
 
 ### Fixed
 
+- A program that catches a failure keeps what it had already assigned to a field of a `struct`. Until 0.14, `t.net = price * 2.0; t.tax = t.net * t.net;` could lose the new `t.net` when the second operation failed.
+- A real number operation can use the length or an element of a local `Array<Int>` or `Array<Bool>` that never leaves its function, and a variable can have the name `System`. Until 0.14 some of these programs did not compile.
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.

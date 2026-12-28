@@ -74,6 +74,7 @@ internal sealed partial class CSharpEmitter
             }
 
             FlushGroup();
+            symbol.IsPacked = true;
             _writer.WriteLine($"var {symbol.CSharpCode} = new VelaPackedFlags({value.Code[prefix.Length..]};");
             Decision(local.Syntax, true, "Packed a non-escaping Bool array into words");
         }

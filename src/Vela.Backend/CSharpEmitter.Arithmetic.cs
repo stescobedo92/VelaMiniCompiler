@@ -818,7 +818,10 @@ internal sealed partial class CSharpEmitter
     private void WriteReplay(ArithmeticGroup group)
     {
         var names = group.Names.Where(variable => !variable.IsConstant && !group.Declared.Contains(variable.CSharpCode)).ToArray();
-        var isSeparate = (group.Locals.Count == 0 || (!_hasHandlers && !_hasClosures))
+
+        // The function has copies of the local variables and of the structs in them, so what it changes there is lost.
+        var changesCopies = group.Locals.Count > 0 || (group.Stores.Count > 0 && names.Any(variable => IsStruct(variable.Type)));
+        var isSeparate = (!changesCopies || (!_hasHandlers && !_hasClosures))
             && _currentObject?.Syntax.Kind != ObjectDeclarationKind.Struct
             && names.All(static variable => IsCSharpName(variable.CSharpCode) || variable.CSharpCode.StartsWith("this", StringComparison.Ordinal));
         if (!isSeparate)
@@ -836,7 +839,7 @@ internal sealed partial class CSharpEmitter
         var parameters = names.Where(static variable => IsCSharpName(variable.CSharpCode) && variable.CSharpCode != "this")
             .DistinctBy(static variable => variable.CSharpCode).ToArray();
         _writer.WriteLine($"throw {name}({string.Join(", ", parameters.Select(static variable => variable.CSharpCode).Concat(group.Kept.Select(static kept => kept.Name)))});");
-        _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         _writer.WriteLine($"Exception {name}({string.Join(", ", parameters.Select(static variable => $"{ReplayType(variable)} {variable.CSharpCode}").Concat(group.Kept.Select(static kept => $"{kept.Type} {kept.Name}")))})");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -851,7 +854,11 @@ internal sealed partial class CSharpEmitter
     }
 
     // An index of 64 bits stands for an Int.
-    private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : CSharpType(variable.Type);
+    private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : VariableType(variable);
+
+    /// <summary>Returns the C# type of a variable, which is another one when an array never leaves its function.</summary>
+    private static string VariableType(VariableSymbol variable) =>
+        variable.IsSpan ? "VelaLocalInts" : variable.IsPacked ? "VelaPackedFlags" : CSharpType(variable.Type);
 
     private static bool IsCSharpName(string code) => code.Length > 0 && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;
 

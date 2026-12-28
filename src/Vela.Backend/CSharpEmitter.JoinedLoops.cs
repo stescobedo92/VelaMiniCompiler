@@ -169,7 +169,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"if (VelaLoops.HasRows<{joined.Type}>({joined.Start}, {joined.End}, {joined.Count}))");
             _writer.WriteLine("{");
             _writer.WriteLine($"    {joined.Start} = {joined.Name}({string.Join(", ", parameters.Select(static parameter => parameter.Name))});");
-            _writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+            _writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
             _writer.WriteLine($"    int {joined.Name}({string.Join(", ", parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}"))})");
             _writer.WriteLine("    {");
             foreach (var line in joined.Work)
@@ -222,7 +222,7 @@ internal sealed partial class CSharpEmitter
                     return false;
                 }
 
-                parameters.Add((CSharpType(variable.Type), variable.CSharpCode));
+                parameters.Add((VariableType(variable), variable.CSharpCode));
             }
         }
 

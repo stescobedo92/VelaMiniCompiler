@@ -549,6 +549,59 @@ public sealed class RealSumTests
         Assert.Contains("AggressiveOptimization", Function(source, "numbers"), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("try { totals.net += item.cost(2.0); totals.tax = totals.net * totals.net; } catch VelaRuntimeException error { print(error.message); }")]
+    [InlineData("try { totals.net = item.cost(2.0) + 0.0; let tax = totals.net * totals.net; totals.tax = tax; } catch VelaRuntimeException error { print(error.message); }")]
+    [InlineData("try { totals.net = price * 2.0; totals.tax = totals.net * totals.net; } catch VelaRuntimeException error { print(error.message); }")]
+    [InlineData("try { pair.first.net = price * 2.0; pair.first.tax = pair.first.net * pair.first.net; } catch VelaRuntimeException error { print(error.message); }")]
+    [InlineData("try { shared.net = price * 2.0; shared.tax = shared.net * shared.net; } catch VelaRuntimeException error { print(error.message); }")]
+    [InlineData("try { list[0].net = price * 2.0; list[0].tax = list[0].net * list[0].net; } catch VelaRuntimeException error { print(error.message); }")]
+    public void AFailureKeepsWhatWasAlreadyInAStruct(string statement)
+    {
+        // The repetition that reports a failure has a copy of each struct, and the program can read the original later.
+        GeneratedProgram.RunBothWays($$"""
+            struct Totals { var net: Double; var tax: Double; }
+            struct Pair { var first: Totals; var second: Double; }
+            class Shared() { var net: Double = 0.0; var tax: Double = 0.0; }
+            class Item(price: Double) { fn cost(units: Double) -> Double { return price * units; } }
+            fn main() -> Void {
+                var totals = Totals(0.0, 0.0);
+                var pair = Pair(Totals(0.0, 0.0), 1.0);
+                let shared = Shared();
+                let list = [Totals(0.0, 0.0)];
+                for price in [10.0, 1.0e200, 20.0] {
+                    let item = Item(price);
+                    {{statement}}
+                    print($"{totals.net} {totals.tax} {pair.first.net} {pair.first.tax} {shared.net} {shared.tax} {list[0].net} {list[0].tax}");
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData("let x = 1.0 + item.cost(Double(votes.length) + Double(flags.length)); print(x);")]
+    [InlineData("let x = scale * Double(votes.length) + scale * Double(flags.length) * scale; let y = x * scale; print(y);")]
+    [InlineData("var mean = 0.0; for x in numbers { mean += x / Double(votes.length) + Double(flags.length); } print(mean);")]
+    [InlineData("var mean = 0.0; try { for x in numbers { mean += x / Double(votes.length) + Double(flags.length); } } catch VelaRuntimeException error { print(error.message); } print(mean);")]
+    public void AnArrayThatNeverLeavesItsFunctionCanBeInASum(string statements)
+    {
+        // These arrays have a C# type of their own, which the functions that receive them have to use.
+        GeneratedProgram.RunBothWays($$"""
+            class Item(price: Double) { fn cost(units: Double) -> Double { return price * units; } }
+            fn main() -> Void {
+                let votes = Array<Int>(5);
+                let flags = Array<Bool>(5000);
+                let numbers = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0];
+                let item = Item(3.0);
+                let scale = numbers[1];
+                votes[0] = 2;
+                flags[0] = true;
+                {{statements}}
+                print($"{votes[0]} {flags[0]}");
+            }
+            """);
+    }
+
     [Fact]
     public void LoopsOfOtherKindsOfFunctionsWork()
     {
