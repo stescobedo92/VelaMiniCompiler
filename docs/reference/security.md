@@ -99,3 +99,11 @@ A build does not run the MSBuild files, the analyzers or the source generators o
 the packages in the `[nuget]` section of your program, nor those of their
 dependencies. The code of a package runs when your program calls it. Even so, build
 only programs that you trust.
+
+In a build, NuGet reads the settings of your user and of the computer, and the
+`NuGet.Config` files from your user folder up to the root of the drive. It does not
+read any other, such as one beside the compiler or your program. To use a private
+feed, add it to the
+[`NuGet.Config` of your user](https://learn.microsoft.com/nuget/consume-packages/configuring-nuget-behavior).
+A build does not install, update or repair the workloads of the SDK. Use
+`dotnet workload` for that.

@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
@@ -13,6 +14,17 @@ internal static class VelaOrdering
     public static IComparer<T> Comparer<T>() => typeof(T) == typeof(string)
         ? (IComparer<T>)(object)StringComparer.Ordinal
         : System.Collections.Generic.Comparer<T>.Default;
+}
+
+/// <summary>Chooses the size of the array that replaces a full one.</summary>
+internal static class VelaCapacity
+{
+    /// <summary>
+    /// Returns twice <paramref name="length"/> and at least <paramref name="minimum"/>, without passing the largest array. The
+    /// result is never below <paramref name="needed"/>, so asking for more than the largest array fails when it is created.
+    /// </summary>
+    public static int Next(int length, int minimum, int needed) =>
+        Math.Max((int)Math.Min(Math.Max(length * 2L, minimum), Array.MaxLength), needed);
 }
 
 /// <summary>
@@ -280,34 +292,51 @@ public sealed class VelaDeque<T> : IEnumerable<T>
     /// <param name="value">The value to add.</param>
     public void PushFront(T value)
     {
-        EnsureRoom();
-        _head = (_head - 1 + _items.Length) % _items.Length;
-        _items[_head] = value;
-        _count++;
+        var items = _items;
+        var count = _count;
+        if (count == items.Length)
+        {
+            items = Grow();
+        }
+
+        var head = _head;
+        head = (head == 0 ? items.Length : head) - 1;
+        items[head] = value;
+        _head = head;
+        _count = count + 1;
     }
 
     /// <summary>Adds <paramref name="value"/> to the back of the deque.</summary>
     /// <param name="value">The value to add.</param>
     public void PushBack(T value)
     {
-        EnsureRoom();
-        _items[(_head + _count) % _items.Length] = value;
-        _count++;
+        var items = _items;
+        var count = _count;
+        if (count == items.Length)
+        {
+            items = Grow();
+        }
+
+        items[VelaCircular.FreeSlot(_head, count, items.Length)] = value;
+        _count = count + 1;
     }
 
     /// <summary>Removes and returns the front value when the deque is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> PopFront()
     {
-        if (_count == 0)
+        var count = _count;
+        if (count == 0)
         {
             return Option.None<T>();
         }
 
-        var value = _items[_head];
-        _items[_head] = default!;
-        _head = (_head + 1) % _items.Length;
-        _count--;
+        var items = _items;
+        var head = _head;
+        var value = items[head];
+        items[head] = default!;
+        _head = VelaCircular.Next(head, items.Length);
+        _count = count - 1;
         return Option.Some(value);
     }
 
@@ -320,7 +349,7 @@ public sealed class VelaDeque<T> : IEnumerable<T>
             return Option.None<T>();
         }
 
-        var tail = (_head + _count - 1) % _items.Length;
+        var tail = VelaCircular.Slot(_head, _count - 1, _items.Length);
         var value = _items[tail];
         _items[tail] = default!;
         _count--;
@@ -335,7 +364,7 @@ public sealed class VelaDeque<T> : IEnumerable<T>
     /// <returns>An option containing the back value, or an empty option.</returns>
     public Option<T> PeekBack() => _count == 0
         ? Option.None<T>()
-        : Option.Some(_items[(_head + _count - 1) % _items.Length]);
+        : Option.Some(_items[VelaCircular.Slot(_head, _count - 1, _items.Length)]);
 
     /// <summary>Ensures capacity for at least <paramref name="capacity"/> elements.</summary>
     /// <param name="capacity">The requested minimum capacity.</param>
@@ -396,13 +425,7 @@ public sealed class VelaDeque<T> : IEnumerable<T>
                 return false;
             }
 
-            var index = _head + _offset;
-            if (index >= _buffer.Length)
-            {
-                index -= _buffer.Length;
-            }
-
-            _current = _buffer[index];
+            _current = _buffer[VelaCircular.Slot(_head, _offset, _buffer.Length)];
             return true;
         }
 
@@ -419,36 +442,42 @@ public sealed class VelaDeque<T> : IEnumerable<T>
         }
     }
 
-    private void EnsureRoom()
+    // It stays out of the pushes, so that they are small enough to become part of the loop that calls them.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T[] Grow()
     {
-        if (_count == _items.Length)
-        {
-            Resize(Math.Max(MinimumCapacity, _items.Length * 2));
-        }
+        Resize(VelaCapacity.Next(_items.Length, MinimumCapacity, checked(_count + 1)));
+        return _items;
     }
 
     private void Resize(int capacity)
     {
         var next = new T[capacity];
-        for (var index = 0; index < _count; index++)
-        {
-            next[index] = _items[(_head + index) % _items.Length];
-        }
-
+        var beforeWrap = Math.Min(_count, _items.Length - _head);
+        Array.Copy(_items, _head, next, 0, beforeWrap);
+        Array.Copy(_items, 0, next, beforeWrap, _count - beforeWrap);
         _items = next;
         _head = 0;
     }
 }
 
 /// <summary>
-/// Provides a binary min-heap priority queue for generated Vela programs, comparable to
+/// Provides a min-heap priority queue for generated Vela programs, comparable to
 /// C++ std::priority_queue, Java PriorityQueue, Rust BinaryHeap, and Go container/heap.
 /// Push and pop are O(log n); peek is O(1). The smallest value is served first.
 /// </summary>
+/// <remarks>
+/// The heap has four children per node and moves its values exactly as <see cref="PriorityQueue{TElement, TPriority}"/> does,
+/// so values that compare equal and still differ, such as <c>0.0</c> and <c>-0.0</c>, leave in the same order. It keeps each
+/// value once, because here the value is its own priority.
+/// </remarks>
 /// <typeparam name="T">The ordered element type.</typeparam>
 public sealed class VelaPriorityQueue<T> : IEnumerable<T>
 {
-    private readonly PriorityQueue<T, T> _items;
+    private const int MinimumGrowth = 4;
+
+    private T[] _items;
+    private int _count;
 
     /// <summary>Initializes an empty priority queue with the runtime default capacity.</summary>
     public VelaPriorityQueue()
@@ -461,41 +490,91 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
     public VelaPriorityQueue(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _items = new PriorityQueue<T, T>(capacity, VelaOrdering.Comparer<T>());
+        _items = capacity == 0 ? [] : new T[capacity];
     }
 
     /// <summary>Gets the number of elements stored in the queue.</summary>
-    public int Count => _items.Count;
+    public int Count => _count;
 
     /// <summary>Gets the number of elements that fit before the next capacity expansion.</summary>
-    public int Capacity => _items.EnsureCapacity(0);
+    public int Capacity => _items.Length;
 
     /// <summary>Adds <paramref name="value"/> to the queue.</summary>
     /// <param name="value">The value to add.</param>
-    public void Push(T value) => _items.Enqueue(value, value);
+    public void Push(T value)
+    {
+        if (_count == _items.Length)
+        {
+            Grow(checked(_count + 1));
+        }
+
+        var items = _items;
+        var slot = _count++;
+        while (slot > 0)
+        {
+            var parent = (slot - 1) >> 2;
+            var above = items[parent];
+            if (!VelaCompare.IsBefore(value, above))
+            {
+                break;
+            }
+
+            items[slot] = above;
+            slot = parent;
+        }
+
+        items[slot] = value;
+    }
 
     /// <summary>Removes and returns the smallest value when the queue is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
-    public Option<T> Pop() => _items.TryDequeue(out var value, out _)
-        ? Option.Some(value)
-        : Option.None<T>();
+    public Option<T> Pop()
+    {
+        if (_count == 0)
+        {
+            return Option.None<T>();
+        }
+
+        var first = _items[0];
+        var last = _items[--_count];
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            _items[_count] = default!;
+        }
+
+        if (_count > 0)
+        {
+            Sink(_items.AsSpan(0, _count), last);
+        }
+
+        return Option.Some(first);
+    }
 
     /// <summary>Returns the smallest value without removing it when the queue is not empty.</summary>
     /// <returns>An option containing the smallest value, or an empty option.</returns>
-    public Option<T> Peek() => _items.TryPeek(out var value, out _)
-        ? Option.Some(value)
-        : Option.None<T>();
+    public Option<T> Peek() => _count == 0 ? Option.None<T>() : Option.Some(_items[0]);
 
     /// <summary>Ensures capacity for at least <paramref name="capacity"/> elements.</summary>
     /// <param name="capacity">The requested minimum capacity.</param>
     public void Reserve(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _ = _items.EnsureCapacity(capacity);
+        if (capacity > _items.Length)
+        {
+            Grow(capacity);
+        }
     }
 
     /// <summary>Removes every element from the queue.</summary>
-    public void Clear() => _items.Clear();
+    public void Clear()
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            _items.AsSpan(0, _count).Clear();
+        }
+
+        _count = 0;
+    }
 
     /// <summary>
     /// Returns an enumerator over a sorted snapshot in pop order (smallest first) without draining the queue.
@@ -504,12 +583,8 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
     /// <returns>An enumerator over the sorted snapshot.</returns>
     public List<T>.Enumerator GetEnumerator()
     {
-        var snapshot = new List<T>(_items.Count);
-        foreach (var (element, _) in _items.UnorderedItems)
-        {
-            snapshot.Add(element);
-        }
-
+        var snapshot = new List<T>(_count);
+        snapshot.AddRange(_items.AsSpan(0, _count));
         snapshot.Sort(VelaOrdering.Comparer<T>());
         return snapshot.GetEnumerator();
     }
@@ -517,6 +592,63 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>
+    /// Puts <paramref name="value"/> in the empty root of <paramref name="items"/> and moves the smallest children up until it
+    /// fits. Among equal children the first one moves.
+    /// </summary>
+    private static void Sink(Span<T> items, T value)
+    {
+        var slot = 0;
+        while (slot < (items.Length - 1) >> 2)
+        {
+            // Which child of a pair is smaller is close to a coin toss, so the pairs are compared without a jump.
+            var first = (4 * slot) + 1;
+            var children = items.Slice(first, 4);
+            int left = Unsafe.BitCast<bool, byte>(VelaCompare.IsBefore(children[1], children[0]));
+            var right = 2 + Unsafe.BitCast<bool, byte>(VelaCompare.IsBefore(children[3], children[2]));
+            var smallest = children[left];
+            var other = children[right];
+            if (VelaCompare.IsBefore(other, smallest))
+            {
+                smallest = other;
+                left = right;
+            }
+
+            if (!VelaCompare.IsBefore(smallest, value))
+            {
+                items[slot] = value;
+                return;
+            }
+
+            items[slot] = smallest;
+            slot = first + left;
+        }
+
+        // Only the last node that has children can have fewer than four, and they have no children.
+        if (slot <= (items.Length - 2) >> 2)
+        {
+            var smallest = (4 * slot) + 1;
+            for (var next = smallest + 1; next < items.Length; next++)
+            {
+                if (VelaCompare.IsBefore(items[next], items[smallest]))
+                {
+                    smallest = next;
+                }
+            }
+
+            if (VelaCompare.IsBefore(items[smallest], value))
+            {
+                items[slot] = items[smallest];
+                slot = smallest;
+            }
+        }
+
+        items[slot] = value;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Grow(int needed) => Array.Resize(ref _items, VelaCapacity.Next(_items.Length, _items.Length + MinimumGrowth, needed));
 }
 
 /// <summary>
