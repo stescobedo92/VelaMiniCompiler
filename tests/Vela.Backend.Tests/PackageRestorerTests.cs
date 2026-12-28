@@ -61,6 +61,29 @@ public sealed class PackageRestorerTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "demo", "vela.lock")));
     }
 
+    [Theory]
+    [InlineData("file", "^1.0.0", "acme.b")]
+    [InlineData("file", "^1.0.0", "aaa.b")]
+    [InlineData("http", "^1.0.0", "acme.b")]
+    [InlineData("http", "1.0.0", "acme.b")]
+    public async Task APackageThatOnlyAnExcludedVersionNeedsMayNotExist(string kind, string range, string excluding)
+    {
+        // acme.a 1.1.0 needs a package that the registry does not have, but another package only accepts acme.a 1.0.0.
+        var registry = kind == "file" ? new Uri(Path.Combine(_root, "registry") + Path.DirectorySeparatorChar).AbsoluteUri : Registry;
+        Publish("acme.a", "1.0.0");
+        Publish("acme.a", "1.1.0", $"acme.lost = \"{range}\"");
+        Publish(excluding, "1.0.0", "acme.a = \"1.0.0\"");
+        _answers[$"{Registry}packages/acme.a/index.json"] = "{\"versions\":[\"1.0.0\",\"1.1.0\"]}"u8.ToArray();
+        _answers[$"{Registry}packages/acme.a/1.0.0/manifest.json"] = "{}"u8.ToArray();
+        var application = WriteApplication(
+            $"acme.a = {{ version = \"^1.0.0\", source = \"{registry}\" }}\n{excluding} = {{ version = \"^1.0.0\", source = \"{registry}\" }}");
+        using var client = CreateClient();
+
+        var graph = await VelaPackageRestorer.RestoreAsync(application, client);
+
+        Assert.Equal("1.0.0", graph.Packages.Single(static package => package.Name == "acme.a").Version);
+    }
+
     [Fact]
     public async Task AnOfflineRestoreLooksInTheCacheOfTheClient()
     {
@@ -94,18 +117,18 @@ public sealed class PackageRestorerTests : IDisposable
 
     private VelaRestoreClient CreateClient(Func<string, Task>? before = null) => new(
         new VelaPackageCache(Path.Combine(_root, "cache")),
-        new VelaRestoreOptions { AllowUnsignedHttp = true, ReuseVerifiedMetadata = true, TrustStoreDirectory = Path.Combine(_root, "trust") },
+        new VelaRestoreOptions { AllowUnsignedHttp = true, AllowUnsignedFile = true, ReuseVerifiedMetadata = true, TrustStoreDirectory = Path.Combine(_root, "trust") },
         new Answers(_answers, before));
 
-    private void Publish(string name, string version)
+    private void Publish(string name, string version, string dependencies = "")
     {
         var source = Path.Combine(_root, "source", name);
         Directory.CreateDirectory(Path.Combine(source, "src"));
-        File.WriteAllText(Path.Combine(source, "vela.toml"), $"[package]\nname = \"{name}\"\nversion = \"{version}\"\nkind = \"source-library\"\n");
+        File.WriteAllText(Path.Combine(source, "vela.toml"), $"[package]\nname = \"{name}\"\nversion = \"{version}\"\nkind = \"source-library\"\n\n[dependencies]\n{dependencies}\n");
         File.WriteAllText(Path.Combine(source, "src", "lib.vela"), "pub fn value() -> Int { return 1; }");
         _answers[$"{Registry}packages/{name}/index.json"] = Encoding.UTF8.GetBytes($"{{\"versions\":[\"{version}\"]}}");
-        _answers[$"{Registry}packages/{name}/{version}/package.vlpkg"] =
-            File.ReadAllBytes(VelaDependencyArchive.Pack(source, Path.Combine(_root, "archives", name + VelaDependencyArchive.Extension)));
+        var archive = Path.Combine(_root, "registry", name, version, $"package{VelaDependencyArchive.Extension}");
+        _answers[$"{Registry}packages/{name}/{version}/package.vlpkg"] = File.ReadAllBytes(VelaDependencyArchive.Pack(source, archive));
     }
 
     private string WriteApplication(string dependencies)

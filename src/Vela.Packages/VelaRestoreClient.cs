@@ -300,7 +300,7 @@ public sealed class VelaRestoreClient : IDisposable
             var tuf = registryUri.IsFile ? null : (await LoadIndexAsync(registryUri, cancellationToken).ConfigureAwait(false)).Tuf;
             var rootJson = tuf is null
                 ? ReadMetadataFile(trust, Path.Combine(registryUri.LocalPath, TufDirectoryName, RootFileName))
-                : await TryDownloadStringAsync(new Uri(tuf, RootFileName), allowMissing: true, cancellationToken).ConfigureAwait(false)
+                : await TryDownloadStringAsync(new Uri(tuf, RootFileName), cancellationToken).ConfigureAwait(false)
                     ?? throw new VelaRegistryRestoreException($"Registry '{source}' is not signed: it has no TUF root.");
             var latest = TufVerifier.ParseRoot(rootJson);
             var served = TufVerifier.LoadTrustedRoot(latest);
@@ -459,10 +459,6 @@ public sealed class VelaRestoreClient : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var trust = registry.Trust;
         var packageRoot = Path.Combine(root, packageName);
-        if (!Directory.Exists(packageRoot))
-        {
-            throw new VelaRegistryRestoreException($"Package '{packageName}' was not found in file registry '{root}'.");
-        }
 
         // A verified registry chooses the version from its signed targets, exactly like an HTTP registry: removing the
         // newer version directories must not steer the restore to an older version that is still signed.
@@ -483,6 +479,10 @@ public sealed class VelaRestoreClient : IDisposable
             }
 
             target = signedTarget;
+        }
+        else if (!Directory.Exists(packageRoot))
+        {
+            throw new VelaRegistryRestoreException($"Package '{packageName}' was not found in file registry '{root}'.") { HasNoVersion = true };
         }
         else
         {
@@ -812,7 +812,7 @@ public sealed class VelaRestoreClient : IDisposable
     {
         try
         {
-            return await TryDownloadStringAsync(url, allowMissing: true, cancellationToken).ConfigureAwait(false);
+            return await TryDownloadStringAsync(url, cancellationToken).ConfigureAwait(false);
         }
         catch (VelaRegistryRestoreException ex)
         {
@@ -1081,7 +1081,7 @@ public sealed class VelaRestoreClient : IDisposable
     /// <summary>Only for error messages: whether an on-disk version directory satisfies the ranges.</summary>
     private static bool HasVersionDirectory(string packageRoot, VelaVersionRanges versions)
     {
-        foreach (var directory in Directory.EnumerateDirectories(packageRoot))
+        foreach (var directory in Directory.Exists(packageRoot) ? Directory.EnumerateDirectories(packageRoot) : [])
         {
             if (SemVer.TryParse(Path.GetFileName(directory), out var version) && versions.Accept(version))
             {
@@ -1157,12 +1157,12 @@ public sealed class VelaRestoreClient : IDisposable
     {
         if (versions.FindExact() is { } exact && versions.Accept(exact))
         {
-            _ = await DownloadStringAsync(new Uri(registryUri, $"packages/{packageName}/{exact}/manifest.json"), cancellationToken).ConfigureAwait(false);
+            _ = await DownloadOfPackageAsync($"packages/{packageName}/{exact}/manifest.json").ConfigureAwait(false);
             return exact;
         }
 
         var indexUrl = new Uri(registryUri, $"packages/{packageName}/index.json");
-        var indexJson = await DownloadStringAsync(indexUrl, cancellationToken).ConfigureAwait(false);
+        var indexJson = await DownloadOfPackageAsync($"packages/{packageName}/index.json").ConfigureAwait(false);
         JsonDocument document;
         try
         {
@@ -1195,23 +1195,27 @@ public sealed class VelaRestoreClient : IDisposable
             .Where(versions.Accept)
             .Max();
         return newest ?? throw new VelaRegistryRestoreException($"No published version of '{packageName}' satisfies {versions}.") { HasNoVersion = true };
+
+        async Task<string> DownloadOfPackageAsync(string path)
+        {
+            var url = new Uri(registryUri, path);
+            return await TryDownloadStringAsync(url, cancellationToken).ConfigureAwait(false)
+                ?? throw new VelaRegistryRestoreException($"Package '{packageName}' {versions} was not found: the registry does not have '{url}'.") { HasNoVersion = true };
+        }
     }
 
-    private async Task<string> DownloadStringAsync(Uri url, CancellationToken cancellationToken) =>
-        (await TryDownloadStringAsync(url, allowMissing: false, cancellationToken).ConfigureAwait(false))!;
+    // HTTP 404 (and 403, which static object stores return for missing keys) yields null.
+    private Task<string?> TryDownloadStringAsync(Uri url, CancellationToken cancellationToken) =>
+        RegistryRequest.RetryAsync(() => TryDownloadStringOnceAsync(url, cancellationToken), RetryDelay, cancellationToken);
 
-    // With allowMissing, HTTP 404 (and 403, which static object stores return for missing keys) yields null.
-    private Task<string?> TryDownloadStringAsync(Uri url, bool allowMissing, CancellationToken cancellationToken) =>
-        RegistryRequest.RetryAsync(() => TryDownloadStringOnceAsync(url, allowMissing, cancellationToken), RetryDelay, cancellationToken);
-
-    private async Task<string?> TryDownloadStringOnceAsync(Uri url, bool allowMissing, CancellationToken cancellationToken)
+    private async Task<string?> TryDownloadStringOnceAsync(Uri url, CancellationToken cancellationToken)
     {
         using var request = RegistryRequest.Get(url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         // Buffered reads are capped by HttpClient.MaxResponseContentBufferSize (endless-data protection).
         using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
-        if (allowMissing && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
         {
             return null;
         }
