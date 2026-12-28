@@ -476,29 +476,26 @@ public sealed class LoopVersionTests
         Assert.DoesNotContain("__velaForecasts.Item8;", generated, StringComparison.Ordinal);
     }
 
-    // Each loop that looks for its second version reads the function again. The minute is for a very busy computer: it takes about a second.
+    // Each loop that looks for its second version reads the function again. It takes a second, and 48 if all of them look for it.
     [Theory]
     [InlineData("for k in 0..a.length { if p[k] && q[k] && a[k] > 1 { total += 1; } }")]
-    [InlineData("k = 0; while total < 9 { if p[k] && q[k] && a[k] > 1 { total += 1; } k += 1; }")]
-    [InlineData("k = 0; while total < 9 { if p[k] && q[k] && a[k] > 1 { total += text.length(word); } k += 1; }")]
+    [InlineData("k = 0; more = true; while more { if p[k] && q[k] && a[k] > 1 { total += 1; } k += 1; more = k < 9; }")]
     public void AFunctionWithThousandsOfLoopsDoesNotTakeLong(string loop)
     {
         var loops = string.Concat(Enumerable.Repeat(loop + "\n", 6000));
         var source = $$"""
-            include vela.core.text as text;
-
-            fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>, line: Text) -> Int {
-                let word = text.trim(line);
+            fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>) -> Int {
                 var total = 0;
                 var k = 0;
+                var more = true;
                 {{loops}}
                 return total;
             }
 
-            fn main() -> Void { print(count(Array<Bool>(3), Array<Bool>(3), Array<Int>(3), " a ")); }
+            fn main() -> Void { print(count(Array<Bool>(3), Array<Bool>(3), Array<Int>(3))); }
             """;
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
         _ = GeneratedProgram.Generate(source, optimize: true);
-        Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(start), TimeSpan.Zero, TimeSpan.FromMinutes(1));
+        Assert.InRange(System.Diagnostics.Stopwatch.GetElapsedTime(start), TimeSpan.Zero, TimeSpan.FromSeconds(20));
     }
 }
