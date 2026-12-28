@@ -7,6 +7,8 @@ description: "Configura un cliente DAP y examina el programa durante una pausa."
 
 `vela-dap --stdio` implementa Debug Adapter Protocol. Lanza `vela run` con comprobaciones por instrucción. El programa se conecta mediante un canal local autenticado y se detiene en puntos de interrupción o al avanzar paso a paso.
 
+Los instaladores, los archivos portátiles y los scripts `eng/install-local.ps1` y `eng/install-local.sh` colocan `vela-dap` junto a `vela`. Los instaladores y los scripts también lo dejan disponible en el `PATH`. Si tu instalación es anterior y no incluye `vela-dap`, compílalo desde el repositorio con uno de esos scripts.
+
 ## Configuración de inicio {#launch-configuration}
 Adapta esta configuración a tu cliente DAP.
 

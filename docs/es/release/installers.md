@@ -12,6 +12,7 @@ Los instaladores y los archivos portátiles de la rama de desarrollo incluyen lo
 
 - `vela` o `vela.exe`, el compilador.
 - `vela-lsp` o `vela-lsp.exe`, el servidor de lenguaje para editores.
+- `vela-dap` o `vela-dap.exe`, el [adaptador de depuración](/es/guides/debugging).
 - `runtime/`, el proyecto de ejecución base.
 - `ui-runtime/`, `http-runtime/`, `grpc-runtime/`, `sqlite-runtime/` y `postgres-runtime/`, los adaptadores.
 - `eng/capabilities/vela-capabilities.json`, el catálogo firmado.

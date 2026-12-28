@@ -338,8 +338,8 @@ Positions use UTF-16. Each document version is compiled once and shared by
 diagnostics and requests; while a document does not parse, completion and
 navigation keep using its last successful analysis.
 
-`vela-dap --stdio` is a Debug Adapter Protocol server. Its launch configuration
-takes `program` (a `.vela` file or package directory), optional `args`, `cwd`,
+`vela-dap --stdio` is a Debug Adapter Protocol server, installed next to `vela`
+in the same way as `vela-lsp`. Its launch configuration takes `program` (a `.vela` file or package directory), optional `args`, `cwd`,
 `stopOnEntry`, and `velaPath`; it launches through `vela run` with statement
 hooks and provides breakpoints, continue/step, pause, and stack traces. While
 stopped it serves a bounded snapshot of the visible variables (collections,

@@ -93,10 +93,9 @@ The Windows setup executable is a WiX Burn graphical wizard. It installs the
 MSI per-machine, requests elevation, supports repair/uninstall, and updates the
 machine `PATH`. The MSI remains suitable for enterprise deployment tools.
 
-The macOS installer stores the binaries at `/usr/local/lib/vela/vela` and
-`/usr/local/lib/vela/vela-lsp` and creates `/usr/local/bin/vela` and
-`/usr/local/bin/vela-lsp`. DEB and RPM packages use that same layout. Installers and
-portable archives include `runtime/` plus `global.json`; this support project is
+The macOS installer stores `vela`, `vela-lsp` and `vela-dap` in
+`/usr/local/lib/vela` and creates a link to each one in `/usr/local/bin`. DEB and RPM
+packages use that same layout. Installers and portable archives include `runtime/` plus `global.json`; this support project is
 what lets an installed compiler lower and publish programs outside the Vela
 repository. The bare standalone binary is supplied for inspection, while the
 portable archive is the complete relocatable distribution.
@@ -151,9 +150,9 @@ credentials are configured. Tags must use exactly `vX.Y.Z`, because MSI versions
 require numeric three-part versions.
 
 For a quick unsigned packaging validation, run **Package smoke tests**; it builds
-and extracts every installer format and invokes the compiler from the installed
-layout. For a versioned dry run, use **Actions → Release compiler → Run
-workflow**, set `sign=false` and `publish=false`. For a recovery release, use
+the installers, runs programs from the extracted layout, then installs the MSI,
+PKG and DEB and debugs a program with `vela-dap` from the `PATH`. For a versioned dry
+run, use **Actions → Release compiler → Run workflow**, set `sign=false` and `publish=false`. For a recovery release, use
 `sign=true` and `publish=true` only when the corresponding signed Git tag already
 exists.
 
@@ -190,11 +189,11 @@ sudo installer -pkg vela-0.2.0-macos-arm64.pkg -target /
 vela --help
 ```
 
-The installer creates the global `/usr/local/bin/vela` and `/usr/local/bin/vela-lsp`
-links. Uninstall with:
+The installer creates the global links `vela`, `vela-lsp` and `vela-dap` in
+`/usr/local/bin`. Uninstall with:
 
 ```bash
-sudo rm -f /usr/local/bin/vela /usr/local/bin/vela-lsp
+sudo rm -f /usr/local/bin/vela /usr/local/bin/vela-lsp /usr/local/bin/vela-dap
 sudo rm -rf /usr/local/lib/vela
 ```
 
