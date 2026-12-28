@@ -442,4 +442,19 @@ internal sealed record VelaPackageLockPackage(
     string ManifestHash,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VersionRange = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArchiveHash = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArchiveHash = null)
+{
+    /// <summary>Says what changed since <paramref name="before"/>, or returns <see langword="null"/> for the same package.</summary>
+    public string? DescribeChange(VelaPackageLockPackage? before)
+    {
+        if (before is null)
+        {
+            return $"v{Version} (new)";
+        }
+
+        // The same version of another registry can have other code, so the two sources are shown.
+        return VelaRegistrySource.IsSame(before.Source, Source)
+            ? before.Version == Version ? null : $"v{before.Version} -> v{Version}"
+            : $"v{before.Version} from {before.Source} -> v{Version} from {Source}";
+    }
+}

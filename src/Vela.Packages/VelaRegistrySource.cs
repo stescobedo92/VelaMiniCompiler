@@ -92,6 +92,12 @@ public static class VelaRegistrySource
                 $"Registry source '{source}' is neither an absolute URL, such as https://HOST/v3/index.json, nor an existing directory.");
     }
 
+    /// <summary>Returns whether two addresses name the same registry, such as its base URL and its service index.</summary>
+    public static bool IsSame(string? left, string? right) =>
+        string.Equals(left, right, StringComparison.Ordinal)
+        || (Uri.TryCreate(left, UriKind.Absolute, out var first) && Uri.TryCreate(right, UriKind.Absolute, out var second)
+            && string.Equals(Tuf.TufTrustStore.NormalizeSource(first), Tuf.TufTrustStore.NormalizeSource(second), StringComparison.Ordinal));
+
     /// <summary>Reads the address of a registry that a manifest, a setting or an option names.</summary>
     /// <exception cref="VelaRegistryRestoreException">It is not an absolute file, http or https URL.</exception>
     internal static Uri ParseAddress(string source)
