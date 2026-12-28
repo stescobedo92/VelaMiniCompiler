@@ -199,6 +199,7 @@ public static class RegistryApplication
     /// <summary>
     /// Keeps a refusal from replacing the cookie of the browser: the request can have renewed a session whose token another
     /// one replaced since then.
+    /// When the token is still good, the browser keeps the older expiry until the next renewal, a day later at most.
     /// </summary>
     private static void RemoveCookie(HttpContext context) => context.Response.Headers.SetCookie = default;
 

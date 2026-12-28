@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -211,6 +212,20 @@ public sealed class CredentialChangeTests
         Assert.False(refused.Headers.Contains("Set-Cookie"));
         await RegistryFixture.AssertProblemAsync(status, code, refused);
         await ana.GetJsonAsync("api/v1/auth/me");
+    }
+
+    [Fact]
+    public async Task ARequestThatTheServerCannotReadDoesNotSendACookie()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("MaxPackageBytes", "1024"));
+        using var ana = await registry.SignUpAsync("ana");
+        registry.Clock.Advance(TimeSpan.FromDays(2));
+
+        // JSON content has no known length, so the limit is reached after the session was renewed.
+        using var body = new MultipartFormDataContent { { JsonContent.Create(new string('a', 300_000)), "other" } };
+        using var refused = await ana.SendAsync(HttpMethod.Put, "api/v2/package", body);
+        Assert.False(refused.Headers.Contains("Set-Cookie"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.RequestEntityTooLarge, "package_too_large", refused);
     }
 
     private static async Task AssertRefusedAsync(RegistryFixture registry, Func<Task> change, params Func<Task>[] requests)
