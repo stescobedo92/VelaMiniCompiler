@@ -314,6 +314,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonFormats();
+        EmitTupleComparers();
         EmitManagedCalls();
         EmitGraphqlTypes();
         EmitGrpcTypes();
@@ -2532,7 +2533,20 @@ internal sealed partial class CSharpEmitter
                 constraint = constraint with { InterfaceType = interfaceType.Substitute(substitutions) };
             }
 
-            if (substitutions.TryGetValue(parameter.Identifier.Text, out var argument) && !argument.IsUnknown && !Satisfies(argument, constraint))
+            if (!substitutions.TryGetValue(parameter.Identifier.Text, out var argument) || argument.IsUnknown)
+            {
+                continue;
+            }
+
+            if (Satisfies(argument, constraint))
+            {
+                if (constraint.Kind == ConstraintKind.Equatable)
+                {
+                    // The declaration can use it as a key.
+                    AddTupleComparers(argument);
+                }
+            }
+            else
             {
                 Report(
                     "VEL3037",
@@ -2944,6 +2958,12 @@ internal sealed partial class CSharpEmitter
 
     private void EnsureHashable(VelaType type, TextSpan span)
     {
+        AddTupleComparers(type);
+        CheckHashable(type, span);
+    }
+
+    private void CheckHashable(VelaType type, TextSpan span)
+    {
         if (type.IsUnknown || type.Name is "Int" or "UInt" or "Long" or "Float" or "Double" or "Decimal" or "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Option" or "Result" || _records.ContainsKey(type.Name) || _enums.ContainsKey(type.Name) || _objects.TryGetValue(type.Name, out var objectSymbol) && objectSymbol.Syntax.Kind == ObjectDeclarationKind.Struct)
         {
             return;
@@ -2953,7 +2973,7 @@ internal sealed partial class CSharpEmitter
         {
             foreach (var element in type.TypeArguments)
             {
-                EnsureHashable(element, span);
+                CheckHashable(element, span);
             }
         }
         else if (!IsGenericParameter(type))
