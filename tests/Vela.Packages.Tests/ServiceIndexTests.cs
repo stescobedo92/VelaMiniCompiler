@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Vela.Packages.Tuf;
@@ -134,6 +136,94 @@ public sealed class ServiceIndexTests : IDisposable
         await client.RestoreAsync("acme.b", "*", Index);
         Assert.Single(handler.RequestedUris, static uri => uri.EndsWith("targets.json", StringComparison.Ordinal));
         Assert.Single(handler.RequestedUris, static uri => uri == Index);
+    }
+
+    [Fact]
+    public async Task RestoresAtTheSameTimeVerifyTheRegistryOnce()
+    {
+        var names = Enumerable.Range(0, 12).Select(static number => $"acme.p{number}").ToArray();
+        Array.ForEach(names, name => Publish(name, "1.0.0"));
+        ServeIndex();
+        Sign();
+        var handler = new InterceptingHandler(new FakeRegistryHandler(_responses), static async (_, _, _) =>
+        {
+            await Task.Yield();
+            return null;
+        });
+        using var client = CreateSharingClient(handler);
+
+        var restored = await Task.WhenAll(names.Select(name => Task.Run(() => client.RestoreAsync(name, "*", Index))));
+
+        Assert.Equal(names, restored.Select(static package => package.Name));
+        Assert.All(restored, static package => Assert.True(File.Exists(Path.Combine(package.Path, "vela.toml"))));
+        Assert.Equal(1, handler.RequestsOf(Index));
+        Assert.Equal(1, handler.RequestsOf(Base + "tuf/targets.json"));
+    }
+
+    [Fact]
+    public async Task RestoresAtTheSameTimeShareTheErrorAndTheNextOneAsksAgain()
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var answer = new TaskCompletionSource<HttpResponseMessage?>();
+        var handler = new InterceptingHandler(new FakeRegistryHandler(_responses), (uri, count, _) => uri == Index && count == 1 ? answer.Task : Task.FromResult<HttpResponseMessage?>(null));
+        using var client = CreateSharingClient(handler);
+        using var cancelled = new CancellationTokenSource();
+
+        // Each call returns when it waits for the answer, so all of them wait for the same one.
+        var restores = Enumerable.Range(0, 5).Select(_ => client.RestoreAsync("acme.math", "*", Index)).ToArray();
+        var stopped = client.RestoreAsync("acme.math", "*", Index, cancelled.Token);
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stopped);
+        answer.SetResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+
+        foreach (var restore in restores)
+        {
+            Assert.Contains("HTTP 404", (await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => restore)).Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(1, handler.RequestsOf(Index));
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, HttpRequestError.Unknown)]
+    [InlineData(HttpStatusCode.InternalServerError, HttpRequestError.Unknown)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, HttpRequestError.Unknown)]
+    [InlineData(null, HttpRequestError.ConnectionError)]
+    [InlineData(null, HttpRequestError.ResponseEnded)]
+    public async Task AFailureThatPassesIsTriedAgain(HttpStatusCode? status, HttpRequestError error)
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var handler = new InterceptingHandler(new FakeRegistryHandler(_responses), (_, count, _) => count <= 2 ? Fail(status, error) : Task.FromResult<HttpResponseMessage?>(null));
+        using var client = CreateSharingClient(handler);
+
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+        Assert.Equal(3, handler.RequestsOf(Index));
+        Assert.Equal(3, handler.RequestsOf(Base + "packages/acme.math/1.0.0/package.vlpkg"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, HttpRequestError.Unknown, 0, 3)]
+    [InlineData(null, HttpRequestError.ConnectionError, 0, 3)]
+    [InlineData(HttpStatusCode.TooManyRequests, HttpRequestError.Unknown, 60, 1)]
+    [InlineData(HttpStatusCode.NotFound, HttpRequestError.Unknown, 0, 1)]
+    [InlineData(HttpStatusCode.Unauthorized, HttpRequestError.Unknown, 0, 1)]
+    [InlineData(null, HttpRequestError.SecureConnectionError, 0, 1)]
+    [InlineData(null, HttpRequestError.NameResolutionError, 0, 1)]
+    public async Task AFailureThatStaysIsReported(HttpStatusCode? status, HttpRequestError error, int retryAfter, int requests)
+    {
+        ServeIndex();
+        var handler = new InterceptingHandler(new FakeRegistryHandler(_responses), (_, _, _) => Fail(status, error, retryAfter));
+        using var client = CreateSharingClient(handler);
+
+        var failure = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+
+        Assert.Contains(status is { } code ? $"HTTP {(int)code}" : error.ToString(), failure.Message, StringComparison.Ordinal);
+        Assert.Equal(requests, handler.RequestsOf(Index));
     }
 
     [Fact]
@@ -387,6 +477,21 @@ public sealed class ServiceIndexTests : IDisposable
 
     private VelaRestoreClient CreateClient(FakeRegistryHandler handler, bool allowUnsignedHttp = false) =>
         new(new VelaPackageCache(Path.Combine(_root, "cache")), TestRegistry.Options(_root, allowUnsignedHttp), handler);
+
+    private VelaRestoreClient CreateSharingClient(HttpMessageHandler handler) =>
+        new(new VelaPackageCache(Path.Combine(_root, "cache")), TestRegistry.Options(_root) with { ReuseVerifiedMetadata = true }, handler) { RetryDelay = TimeSpan.Zero };
+
+    private static Task<HttpResponseMessage?> Fail(HttpStatusCode? status, HttpRequestError error, int retryAfter = 0)
+    {
+        if (status is not { } code)
+        {
+            return Task.FromException<HttpResponseMessage?>(new HttpRequestException(error, error.ToString()));
+        }
+
+        var response = new HttpResponseMessage(code);
+        response.Headers.RetryAfter = retryAfter == 0 ? null : new RetryConditionHeaderValue(TimeSpan.FromSeconds(retryAfter));
+        return Task.FromResult<HttpResponseMessage?>(response);
+    }
 
     private void Publish(string name, string version, string baseUrl = Base, bool unlisted = false)
     {
