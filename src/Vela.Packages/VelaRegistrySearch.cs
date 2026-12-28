@@ -141,7 +141,7 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
         {
             response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is HttpRequestException or InvalidDataException)
+        catch (Exception exception) when (UntrustedJson.IsBadAnswer(exception))
         {
             throw new VelaRegistryRestoreException($"Registry search at '{url}' failed: {exception.Message}", exception);
         }

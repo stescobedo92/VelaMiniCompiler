@@ -238,18 +238,34 @@ public sealed class ServiceIndexTests : IDisposable
     }
 
     [Theory]
-    [InlineData(Index)]
-    [InlineData(Base)]
-    public async Task ABodyThatCannotBeDecompressedNamesItsAddress(string source)
+    [InlineData(Index, "gzip")]
+    [InlineData(Base, "gzip")]
+    [InlineData(Index, "br")]
+    [InlineData(Base, "br")]
+    public async Task ABodyThatCannotBeDecompressedNamesItsAddress(string source, string encoding)
     {
-        _responses[Index] = _responses[Base + "tuf/root.json"] = _responses[Base + "search?q=math&skip=0&take=20"] = "not gzip"u8.ToArray();
-        static HttpContent Decompress(byte[] body) => new StreamContent(new GZipStream(new MemoryStream(body), CompressionMode.Decompress));
-        using var client = CreateClient(new FakeRegistryHandler(_responses, Decompress));
+        _responses[Index] = _responses[Base + "tuf/root.json"] = _responses[Base + "search?q=math&skip=0&take=20"] = "not compressed"u8.ToArray();
+        using var client = CreateClient(new FakeRegistryHandler(_responses, body => Decompress(body, encoding)));
         var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(source, null));
         Assert.Contains(source, error.Message, StringComparison.Ordinal);
-        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses, Decompress));
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses, body => Decompress(body, encoding)));
         error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => search.SearchAsync(source, "math"));
         Assert.Contains(source, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("gzip")]
+    [InlineData("br")]
+    public async Task AnArchiveThatCannotBeDecompressedNamesItsAddress(string encoding)
+    {
+        const string Archive = Base + "packages/acme.math/1.0.0/package.vlpkg";
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var broken = _responses[Archive] = "not compressed"u8.ToArray();
+        using var client = CreateClient(new FakeRegistryHandler(_responses, body => body == broken ? Decompress(body, encoding) : new ByteArrayContent(body)));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains(Archive, error.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -271,6 +287,10 @@ public sealed class ServiceIndexTests : IDisposable
             Assert.Contains(reason, error.Message, StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public void AnEmptySourceIsExplained() =>
+        Assert.Contains("is empty", Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize(" ")).Message, StringComparison.Ordinal);
 
     [Fact]
     public async Task AVersionListWithHalfOfACharacterIsMalformed()
@@ -355,6 +375,13 @@ public sealed class ServiceIndexTests : IDisposable
         Assert.Equal(new Uri(_root).AbsoluteUri, VelaRegistrySource.Normalize(_root));
         Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize("ftp://registry.example/"));
         Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize("packages.example"));
+    }
+
+    // What the handler of the real client does with an answer that declares an encoding.
+    private static StreamContent Decompress(byte[] body, string encoding)
+    {
+        var stream = new MemoryStream(body);
+        return new StreamContent(encoding == "br" ? new BrotliStream(stream, CompressionMode.Decompress) : new GZipStream(stream, CompressionMode.Decompress));
     }
 
     private VelaRestoreClient CreateClient(FakeRegistryHandler handler, bool allowUnsignedHttp = false) =>

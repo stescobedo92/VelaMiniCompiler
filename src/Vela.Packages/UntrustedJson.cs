@@ -6,14 +6,22 @@ namespace Vela.Packages;
 internal static class UntrustedJson
 {
     /// <summary>
-    /// Reads the body of an answer as UTF-8, which is what JSON uses (RFC 8259). The character set that the registry declares
-    /// is not used: .NET throws <see cref="InvalidOperationException"/> when it does not know its name.
+    /// Reads the body of an answer as UTF-8, which is what JSON uses (RFC 8259), unless it starts with the mark of another
+    /// Unicode encoding. The character set that the registry declares is not used: .NET throws
+    /// <see cref="InvalidOperationException"/> when it does not know its name.
     /// </summary>
     internal static Task<string> ReadTextAsync(HttpContent content, CancellationToken cancellationToken)
     {
         content.Headers.ContentType = null;
         return content.ReadAsStringAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// Whether the network or the registry is the cause of <paramref name="exception"/>, thrown while a body arrives. A body
+    /// that does not decompress gives the second one with gzip and deflate, and the third one with Brotli.
+    /// </summary>
+    internal static bool IsBadAnswer(Exception exception) =>
+        exception is HttpRequestException or InvalidDataException or InvalidOperationException;
 
     /// <summary>
     /// Parses <paramref name="json"/> and decodes all its text. <see cref="JsonDocument"/> leaves that for later, and an escape

@@ -1120,7 +1120,14 @@ public sealed class VelaRestoreClient : IDisposable
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using var file = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize, useAsync: true);
-        await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex))
+        {
+            throw new VelaRegistryRestoreException($"Registry download from '{url}' failed: {ex.Message}", ex);
+        }
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -1132,7 +1139,7 @@ public sealed class VelaRestoreClient : IDisposable
         {
             return await _http.SendAsync(request, completionOption, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex))
         {
             throw new VelaRegistryRestoreException($"Registry request to '{request.RequestUri}' failed: {ex.Message}", ex);
         }

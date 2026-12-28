@@ -71,8 +71,13 @@ public static class VelaRegistrySource
     /// <exception cref="VelaRegistryRestoreException">The value is neither.</exception>
     public static string Normalize(string source)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        ArgumentNullException.ThrowIfNull(source);
         source = source.Trim();
+        if (source.Length == 0)
+        {
+            throw new VelaRegistryRestoreException("The registry source is empty. It must be an absolute URL or an existing directory.");
+        }
+
         if (Uri.TryCreate(source, UriKind.Absolute, out var uri))
         {
             // On Windows "C:\registry" is already an absolute file URI, but only its escaped form survives a round trip.
