@@ -218,10 +218,11 @@ internal static partial class VelaCommandLine
         }
 
         var output = options.OutputDirectory ?? Path.Combine(Directory.GetCurrentDirectory(), "docs", "api");
+        OutputFiles.RequireNoLinks(output);
         if (output.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-            File.WriteAllText(output, string.Join(Environment.NewLine, pages.Select(static page => page.Markdown)), new System.Text.UTF8Encoding(false));
+            OutputFiles.WriteText(output, string.Join(Environment.NewLine, pages.Select(static page => page.Markdown)));
             renderer.Success("Finished", $"documentation for {pages.Count} file(s) in {output}");
             return 0;
         }
@@ -232,12 +233,12 @@ internal static partial class VelaCommandLine
         index.AppendLine();
         foreach (var (name, markdown) in pages)
         {
-            File.WriteAllText(Path.Combine(output, name + ".md"), markdown, new System.Text.UTF8Encoding(false));
+            OutputFiles.WriteText(Path.Combine(output, name + ".md"), markdown);
             index.Append("- [").Append(name).Append("](").Append(name).AppendLine(".md)");
             renderer.Detail("Documented", name + ".md");
         }
 
-        File.WriteAllText(Path.Combine(output, "index.md"), index.ToString(), new System.Text.UTF8Encoding(false));
+        OutputFiles.WriteText(Path.Combine(output, "index.md"), index.ToString());
         renderer.Success("Finished", $"documentation for {pages.Count} file(s) in {output}");
         return 0;
     }

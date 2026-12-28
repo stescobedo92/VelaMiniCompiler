@@ -8,6 +8,7 @@
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 - **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
+- **Changed, tools:** `vela doc` and `vela portable` stop when the path where they write goes through a symbolic link that is inside the working folder. If the link is yours, write the real folder in `--output`.
 
 ### Performance
 

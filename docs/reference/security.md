@@ -43,6 +43,9 @@ findings SEC-01 through SEC-12.
   name to look for.
 - **Runtime.** A build compiles the runtime projects that are installed with the
   compiler. The folder of your program does not change which ones.
+- **Links.** `vela doc` and `vela portable` do not write through a symbolic link
+  that is inside the working folder, because a project can include one. They stop
+  and name it. They follow the links of other folders.
 
 ## Runtime adapters
 
