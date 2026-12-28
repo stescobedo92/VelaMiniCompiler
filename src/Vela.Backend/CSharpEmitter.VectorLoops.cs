@@ -15,6 +15,9 @@ internal sealed partial class CSharpEmitter
     // With more operations than this in each element, a block of four vectors does not fit in the registers.
     private const int MaximumOperationsOfWideBlock = 5;
 
+    // The smallest block has two vectors, and the smallest vector has two elements.
+    private const int LeastIterationsOfBlock = 4;
+
     /// <summary>The value of an expression in one vector of a block.</summary>
     /// <param name="Code">Creates the code for a vector of the block.</param>
     /// <param name="IsComputed">Whether an operation produced the value, so it may not be finite.</param>
@@ -43,6 +46,15 @@ internal sealed partial class CSharpEmitter
 
         public string? Target { get; set; }
 
+        /// <summary>Gets or sets the element that the loop writes.</summary>
+        public IndexExpressionSyntax? Written { get; set; }
+
+        /// <summary>Gets or sets the index that the first iteration writes.</summary>
+        public string? FirstWritten { get; set; }
+
+        /// <summary>Gets the variables of type Int that each iteration declares.</summary>
+        public List<LetStatementSyntax> Integers { get; } = [];
+
         /// <summary>Gets how much each Int of an iteration grows in the next one.</summary>
         public Dictionary<string, int> Slopes { get; } = new(StringComparer.Ordinal) { [variable] = 1 };
 
@@ -50,6 +62,9 @@ internal sealed partial class CSharpEmitter
         public Dictionary<string, VectorValue?> Values { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, string> Windows { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Gets the conditions about the distance between two indexes, which come before the setup.</summary>
+        public List<string> Distances { get; } = [];
 
         public List<string> Setup { get; } = [];
 
@@ -169,6 +184,7 @@ internal sealed partial class CSharpEmitter
             else
             {
                 vector.Slopes[name] = slope!.Value;
+                vector.Integers.Add(let);
                 RequireNoOverflow(first, vector.Conditions);
                 RequireNoOverflow(last, vector.Conditions);
             }
@@ -373,13 +389,21 @@ internal sealed partial class CSharpEmitter
         : $"VelaLoops.Load(ref {window}, {vector.Position}, {lane})";
 
     /// <summary>
+    /// Tells whether the loop reads what an iteration so near writes that they are always in the same block. The conditions
+    /// of such a loop would never be true.
+    /// </summary>
+    private static bool IsOfNearIteration(IndexExpressionSyntax index, VectorLoop vector) =>
+        vector.Written is { } written && KeptElements.IsSame(index.Receiver, written.Receiver)
+        && DistanceOf(index.Index, written.Index, vector.Integers) is not (null or 0 or <= -LeastIterationsOfBlock or >= LeastIterationsOfBlock);
+
+    /// <summary>
     /// Returns the name of a reference to the elements that the loop reads or writes, or the name of a vector if all
     /// iterations use the same element.
     /// </summary>
     private string? VectorWindow(IndexExpressionSyntax index, VectorLoop vector)
     {
         var slope = Slope(index.Index, vector);
-        if (slope is not (0 or 1) || vector.Varies(index.Receiver) || (slope == 0 && vector.Target is null)
+        if (slope is not (0 or 1) || vector.Varies(index.Receiver) || (slope == 0 && vector.Target is null) || IsOfNearIteration(index, vector)
             || VectorCollection(index.Receiver, vector) is not { } collection
             || ElementIndex(EmitExpression(index.Index, vector.First)) is not { } first || ElementIndex(EmitExpression(index.Index, vector.Last)) is not { } last)
         {
@@ -398,6 +422,12 @@ internal sealed partial class CSharpEmitter
         if (vector.Target is null)
         {
             vector.Target = window;
+            vector.Written = index;
+            vector.FirstWritten = first;
+        }
+        else if (slope == 1 && !vector.IsJoined && KeptElements.IsSame(index.Receiver, vector.Written!.Receiver))
+        {
+            vector.Distances.Add($"VelaLoops.AreIndependent({vector.FirstWritten}, {first}, {vector.Count})");
         }
         else
         {
@@ -449,11 +479,6 @@ internal sealed partial class CSharpEmitter
         var size = $"{vectors.ToString(CultureInfo.InvariantCulture)} * System.Numerics.Vector<{type}>.Count";
         List<string> lines =
         [
-            $"long {vector.Count} = (long){end} - {start}{(isInclusive ? " + 1" : string.Empty)};",
-            $"if (VelaLoops.IsLong<{type}>({vector.Count}, {vectors.ToString(CultureInfo.InvariantCulture)}))",
-            "{",
-            $"    int {first} = (int){start};",
-            $"    int {last} = (int)({start} + {vector.Count} - 1);",
             .. vector.Setup.Select(static line => "    " + line),
             $"    if ({string.Join(" && ", vector.Conditions)})",
             "    {",
@@ -499,7 +524,20 @@ internal sealed partial class CSharpEmitter
 
         lines.Add($"        {start} += {(isLongCursor ? string.Empty : "(int)")}{vector.Position};");
         lines.Add("    }");
-        lines.Add("}");
-        return lines;
+        if (vector.Distances.Count > 0)
+        {
+            lines = [$"    if ({string.Join(" && ", vector.Distances)})", "    {", .. lines.Select(static line => line.Length == 0 ? line : "    " + line), "    }"];
+        }
+
+        return
+        [
+            $"long {vector.Count} = (long){end} - {start}{(isInclusive ? " + 1" : string.Empty)};",
+            $"if (VelaLoops.IsLong<{type}>({vector.Count}, {vectors.ToString(CultureInfo.InvariantCulture)}))",
+            "{",
+            $"    int {first} = (int){start};",
+            $"    int {last} = (int)({start} + {vector.Count} - 1);",
+            .. lines,
+            "}"
+        ];
     }
 }

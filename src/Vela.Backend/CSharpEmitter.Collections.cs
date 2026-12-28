@@ -556,6 +556,7 @@ internal sealed partial class CSharpEmitter
         if (canonicalName is "HashMap" or "HashSet" or "OrderedMap" or "MultiMap" or "LruCache" or "UnionFind")
         {
             EnsureHashable(typeArguments[0], call.Span);
+            PrepareTupleKeys(typeArguments[0]);
         }
 
         if (canonicalName is "SortedMap" or "SortedSet" or "PriorityQueue")

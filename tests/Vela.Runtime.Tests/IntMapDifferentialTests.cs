@@ -49,6 +49,185 @@ public sealed class IntMapDifferentialTests
         Assert.InRange(map.AverageProbes(), 0, 4);
     }
 
+    // The multipliers are public, so somebody can look for keys that they put together.
+    private static uint ShortHash(int key) => (uint)(((uint)key * 0x9E3779B97F4A7C15UL) >> 32);
+
+    private static uint OldLongHash(int key)
+    {
+        var product = (uint)key * 0x9E3779B97F4A7C15UL;
+        return (uint)(((product ^ (product >> 32)) * 0xD6E8FEB86659FD93UL) >> 32);
+    }
+
+    private static IEnumerable<int> KeysWithSmall(Func<int, uint> hash) => Enumerable.Range(0, int.MaxValue).Where(key => hash(key) < uint.MaxValue / 1_000);
+
+    [Fact]
+    public void ChosenKeysStayNearTheirSlot()
+    {
+        var map = new VelaIntMap(0);
+        foreach (var key in KeysWithSmall(ShortHash).Take(100).Concat(KeysWithSmall(OldLongHash).Take(20_000)))
+        {
+            map.Set(key, key);
+        }
+
+        Assert.InRange(map.Count, 20_000, 20_100);
+        Assert.InRange(map.AverageProbes(), 0, 4);
+    }
+
+    [Fact]
+    public void ALongGroupOfKeysDoesNotSlowTheOtherSearches()
+    {
+        // Each key is in its first slot, but the slots are next to each other.
+        const int Count = 100_000;
+        var keys = new int?[Count];
+        var absent = new List<int>();
+        for (var key = 0; absent.Count < 1_000 || keys.Contains(null); key++)
+        {
+            var slot = (int)(((ulong)ShortHash(key) * (2 * Count)) >> 32);
+            if (slot < Count && keys[slot] is null)
+            {
+                keys[slot] = key;
+            }
+            else if (slot < 1_000)
+            {
+                absent.Add(key);
+            }
+        }
+
+        var map = new VelaHashMap<int, int>(Count);
+        foreach (var key in keys)
+        {
+            map.Set(key!.Value, 1);
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var round = 0; round < 100; round++)
+        {
+            Assert.DoesNotContain(absent, map.Contains);
+            Assert.DoesNotContain(absent, map.Remove);
+        }
+
+        foreach (var key in keys)
+        {
+            Assert.True(map.Remove(key!.Value));
+        }
+
+        Assert.Equal(0, map.Count);
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1_000);
+    }
+
+    [Fact]
+    public void AKeyAtTheLimitOfASearchIsFound()
+    {
+        const int Slots = 2_000;
+        const int Limit = 16;
+        var bySlot = Enumerable.Range(0, 200_000).ToLookup(static key => (int)(((ulong)ShortHash(key) * Slots) >> 32));
+        foreach (var first in new[] { 0, 700, Slots - 5 })
+        {
+            // The last key of the first group is 16 slots after its own, and each key of the last group one slot after.
+            int[][] groups =
+            [
+                [Key(0, 0), .. Enumerable.Range(1, Limit - 1).Select(slot => Key(slot, 0)), Key(0, 1)],
+                [.. Enumerable.Range(0, Limit + 1).Select(order => Key(0, order)), .. Enumerable.Range(0, Limit).Select(order => Key(Limit, order))],
+                [Key(0, 0), Key(0, 1), .. Enumerable.Range(1, 39).Select(slot => Key(slot, 0))]
+            ];
+            foreach (var keys in groups)
+            {
+                foreach (var removed in keys)
+                {
+                    var map = new VelaHashMap<int, int>(Slots / 2);
+                    foreach (var key in keys.Concat(keys))
+                    {
+                        map.Set(key, key);
+                    }
+
+                    Assert.Equal(keys.Length, map.Count);
+                    Assert.True(map.Remove(removed));
+                    Assert.All(keys, key => Assert.Equal(key != removed, map.Contains(key)));
+                }
+            }
+
+            int Key(int slot, int order) => bySlot[(first + slot) % Slots].ElementAt(order);
+        }
+    }
+
+    [Fact]
+    public void AMapThatGrowsWithoutAPlaceForAKeyKeepsAllOfThem()
+    {
+        const int Capacity = 100;
+        const int Slots = 4 * Capacity;
+        const int First = 100;
+        const int Group = 17;
+        var bySlot = Enumerable.Range(0, 200_000).ToLookup(static key => (int)(((ulong)ShortHash(key) * Slots) >> 32));
+        int[] group = [.. Enumerable.Range(First, Group).Select(slot => bySlot[slot].First())];
+        int[] others = [.. Enumerable.Range(0, Capacity).Select(index => bySlot[First + 40 + (2 * index)].First())];
+        var late = bySlot[First].ElementAt(1);
+        var extra = bySlot[First + 30].First();
+        var map = new VelaIntMap(Capacity);
+        foreach (var key in others)
+        {
+            map.Set(key, key);
+        }
+
+        // The last position gets a key of the group and the first ones the rest, so the new index has almost all the keys when it
+        // has no place for one.
+        Assert.True(map.Remove(others[^1]));
+        map.Set(late, late);
+        for (var index = Group - 1; index >= 0; index--)
+        {
+            Assert.True(map.Remove(others[index]));
+        }
+
+        foreach (var key in group)
+        {
+            map.Set(key, key);
+        }
+
+        // The map is full, so this key makes it grow.
+        map.Set(extra, extra);
+
+        int[] expected = [.. others[Group..^1], .. group, late, extra];
+        Assert.Equal(expected.Length, map.Count);
+        Assert.InRange(map.AverageProbes(), 0, 4);
+        Assert.All(expected, key => Assert.Equal(key, map.Find(key)));
+        Assert.All(expected, key => Assert.True(map.Remove(key)));
+        Assert.Equal(0, map.Count);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(20)]
+    [InlineData(200)]
+    [InlineData(2_000)]
+    public void OperationsWithKeysOfNearSlotsMatchDictionary(int nearness)
+    {
+        var random = new Random(nearness);
+        int[] keys = [.. Enumerable.Range(0, int.MaxValue).Where(key => ShortHash(key) < uint.MaxValue / (uint)nearness).Take(300)];
+        for (var round = 0; round < 20; round++)
+        {
+            var expected = new Dictionary<int, int>();
+            var map = new VelaHashMap<int, int>(random.Next(200));
+            for (var step = 0; step < 1_000; step++)
+            {
+                var key = keys[random.Next(keys.Length)];
+                if (random.Next(step < 500 ? 4 : 2) == 0)
+                {
+                    Assert.Equal(expected.Remove(key), map.Remove(key));
+                }
+                else
+                {
+                    map.Set(key, expected[key] = step);
+                }
+
+                Assert.Equal(expected.Count, map.Count);
+            }
+
+            Assert.All(keys, key => Assert.Equal(expected.GetValueOrDefault(key, -1), map.GetOr(key, -1)));
+            AssertContents(expected, map);
+            map.Reserve(1_000);
+            AssertContents(expected, map);
+        }
+    }
+
     [Fact]
     public void MixedOperationsMatchDictionaryAcrossGrowthAndClear()
     {

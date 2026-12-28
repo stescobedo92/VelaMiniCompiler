@@ -500,7 +500,8 @@ internal sealed partial class CSharpEmitter
         var result = new ExpressionResult(type, receiver.Items is { } items
             ? $"VelaElements.Get({items}, {index.Code}, {location})"
             : $"{receiver.Code}.Get({index.Code}, {location})");
-        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || receiver.Pure is not { } collection || ElementIndex(index) is not { } place)
+        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || receiver.Pure is not { } collection
+            || index.Wide is { HasTestedFactors: true } || ElementIndex(index) is not { } place)
         {
             return result;
         }
