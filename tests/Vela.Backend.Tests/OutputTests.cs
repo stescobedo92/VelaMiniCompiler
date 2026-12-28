@@ -62,6 +62,7 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
                 await concurrent.task_group_join_async(group, cancellation);
                 return 0;
             }
+            if mode == "resumed" { await concurrent.sleep_async(1, concurrent.create()); }
             for i in 0..20000 {
                 print($"línea {i}");
                 if mode == "errors" && i % 7 == 0 { console.write_error_line($"error {i}"); }
@@ -206,6 +207,22 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
 
         Assert.Equal(1, exitCode);
         Assert.StartsWith("error: IOException: File too large", error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFailureThatEndsTheProgramIsToldOnce()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        // After the wait the program prints in a thread of the pool, where the end tells the failure of a line that waited.
+        var (exitCode, error) = await RunInShellAsync("resumed", $"> \"{File}\"", before: "trap '' XFSZ; ulimit -f 200; DOTNET_EnableWriteXorExecute=0 ");
+
+        Assert.Equal(1, exitCode);
+        Assert.StartsWith("error: IOException: File too large", error, StringComparison.Ordinal);
+        Assert.Equal(error.IndexOf("error:", StringComparison.Ordinal), error.LastIndexOf("error:", StringComparison.Ordinal));
     }
 
     [Fact]

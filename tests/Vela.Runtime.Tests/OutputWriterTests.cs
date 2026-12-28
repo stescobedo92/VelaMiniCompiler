@@ -158,23 +158,77 @@ public sealed class OutputWriterTests
         Assert.EndsWith("back" + Environment.NewLine, stream.Text, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void AFailureReachesEachThreadWhoseTextIsLost()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFailureReachesOnlyTheThreadsWhoseTextIsLost(bool isSettled)
     {
         var full = new IOException("full");
         var stream = new Writes();
         var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Never };
-        WriteUntilALineWaits(output, stream);
-        stream.Failure = full;
-        Exception? failure = null;
-        var other = CreateApart(Thread.CurrentThread, () => failure = Record.Exception(output.Flush));
-        other.Start();
-        other.Join();
-        Assert.Same(full, failure);
+        Exception? own = null;
+        Exception? next = null;
+        Exception? others = null;
+        var printer = new Thread(() =>
+        {
+            WriteUntilALineWaits(output, stream);
+            stream.Failure = full;
+            if (isSettled)
+            {
+                output.Settle();
+                stream.Failure = null;
+            }
 
-        // The other thread took the failure of its write, but the line was of this one.
-        stream.Failure = null;
-        Assert.Same(full, Assert.Throws<IOException>(() => output.WriteLine("next")));
+            var other = CreateApart(Thread.CurrentThread, () => others = Record.Exception(output.Flush));
+            other.Start();
+            other.Join();
+            stream.Failure = null;
+            own = Record.Exception(() => output.WriteLine("lost"));
+            next = Record.Exception(() => output.WriteLine("next"));
+        });
+        printer.Start();
+        printer.Join();
+
+        // The other thread takes the failure of a write that it makes, but the line was not its own.
+        Assert.Same(isSettled ? null : full, others);
+        Assert.Same(full, own);
+        Assert.Null(next);
+        Assert.Null(output.Finish());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheEndAlsoTellsAFailureThatATaskTook(bool isSettled)
+    {
+        // The next task that runs in this thread of the pool can be another one.
+        var full = new IOException("full");
+        var stream = new Writes();
+        var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Never };
+        var failure = await Task.Run(() =>
+        {
+            WriteUntilALineWaits(output, stream);
+            stream.Failure = full;
+            if (isSettled)
+            {
+                output.Settle();
+            }
+
+            return Record.Exception(output.Flush);
+        });
+
+        Assert.Same(full, failure);
+        Assert.Same(full, output.Finish());
+        Assert.Null(output.Finish());
+    }
+
+    [Fact]
+    public async Task TheEndDoesNotTellTheFailureOfATextThatDidNotWait()
+    {
+        var full = new IOException("full");
+        var output = new VelaOutputWriter(new Writes { Failure = full }, Utf8);
+
+        Assert.Same(full, await Task.Run(() => Record.Exception(() => output.WriteLine("line"))));
         Assert.Null(output.Finish());
     }
 

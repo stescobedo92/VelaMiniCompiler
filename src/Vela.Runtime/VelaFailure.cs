@@ -19,10 +19,15 @@ public static class VelaFailure
         !Debugger.IsAttached && !(isApp && (OperatingSystem.IsAndroid() || OperatingSystem.IsBrowser()))
         && !ReferenceEquals(Console.OpenStandardError(), Stream.Null);
 
+    /// <summary>The last failure that the program wrote to standard error, without its wrappers.</summary>
+    internal static Exception? Reported { get; private set; }
+
     /// <summary>Writes <paramref name="failure"/> to standard error.</summary>
     /// <returns>The exit code of the program, which is 1.</returns>
     public static int Report(Exception failure)
     {
+        ArgumentNullException.ThrowIfNull(failure);
+        Reported = Unwrap(failure);
         try
         {
             return Report(failure, Console.Error, Environment.GetEnvironmentVariable(BacktraceVariable) == "1");

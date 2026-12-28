@@ -61,8 +61,12 @@ public static class VelaConsole
     {
         if (Output?.Finish() is { } failure)
         {
-            // The program believes that it printed everything.
-            VelaFailure.Report(failure);
+            // The program believes that it printed everything, unless this is the failure that ended it.
+            if (failure != VelaFailure.Reported)
+            {
+                VelaFailure.Report(failure);
+            }
+
             Environment.ExitCode = 1;
         }
     }

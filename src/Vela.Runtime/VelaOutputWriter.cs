@@ -31,6 +31,7 @@ internal sealed class VelaOutputWriter : TextWriter
     private ulong _writers;
     private Exception? _failure;
     private ulong _untold;
+    private Exception? _failureInPool;
     private long _periodStart;
     private int _periodWrites;
     private volatile bool _immediate;
@@ -89,7 +90,7 @@ internal sealed class VelaOutputWriter : TextWriter
 
     public override Encoding Encoding => _encoding;
 
-    // Two threads can share a bit. One of them then waits for the other as for itself.
+    // Two threads can share a bit. One of them then waits for the other as for itself, or takes its failure.
     private static ulong CurrentWriter => 1UL << Environment.CurrentManagedThreadId;
 
     public override void Write(char value) => Append(new ReadOnlySpan<char>(in value), endsLine: false);
@@ -154,7 +155,7 @@ internal sealed class VelaOutputWriter : TextWriter
         }
     }
 
-    /// <summary>Writes what waits, for a caller that cannot fail. The next text or the end of the program tells a failure.</summary>
+    /// <summary>Writes what waits, for a caller that cannot fail. A thread that lost text hears of a failure in its next one.</summary>
     internal void Settle()
     {
         if (Volatile.Read(ref _count) == 0)
@@ -172,14 +173,14 @@ internal sealed class VelaOutputWriter : TextWriter
     /// Writes what waits because the program ends, however long its reader takes: nothing that the program printed is lost.
     /// From here on nothing waits.
     /// </summary>
-    /// <returns>The failure that no text could tell, or null.</returns>
+    /// <returns>The failure that no text told, or that perhaps the wrong task heard of, or null.</returns>
     internal Exception? Finish()
     {
         _immediate = true;
 
         // From here on, a thread that prints sees the change, or this one sees its text.
         Interlocked.MemoryBarrierProcessWide();
-        if (Volatile.Read(ref _count) == 0 && Volatile.Read(ref _failure) is null)
+        if (Volatile.Read(ref _count) == 0 && Volatile.Read(ref _failure) is null && Volatile.Read(ref _failureInPool) is null)
         {
             // Another thread can still be writing an error that nobody reads.
             return null;
@@ -188,8 +189,9 @@ internal sealed class VelaOutputWriter : TextWriter
         lock (_gate)
         {
             SettleLocked();
-            var failure = _failure;
+            var failure = _failure ?? _failureInPool;
             _failure = null;
+            _failureInPool = null;
             _untold = 0;
             return failure;
         }
@@ -254,13 +256,14 @@ internal sealed class VelaOutputWriter : TextWriter
                 Copy(CoreNewLine);
             }
 
-            _writers |= CurrentWriter;
-
             // A recursion without end stops the process at once, so the lines that it prints near its end do not wait.
             if (_immediate || (isFirst && !CanWait()) || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
             {
                 WriteWaiting();
+                return;
             }
+
+            _writers |= CurrentWriter;
         }
     }
 
@@ -294,6 +297,11 @@ internal sealed class VelaOutputWriter : TextWriter
         {
             // This thread hears of it now, and the others that printed something of it later.
             KeepFailure(error, _writers & ~CurrentWriter);
+            if ((_writers & CurrentWriter) != 0)
+            {
+                KeepFailureInPool(error);
+            }
+
             throw;
         }
         finally
@@ -354,7 +362,20 @@ internal sealed class VelaOutputWriter : TextWriter
                 _failure = null;
             }
 
+            KeepFailureInPool(failure);
             ExceptionDispatchInfo.Throw(failure);
+        }
+    }
+
+    /// <summary>
+    /// Tasks share the threads of the pool, so the task that hears of a failure there can be another one than the task that
+    /// printed the lost text. The end of the program tells it too.
+    /// </summary>
+    private void KeepFailureInPool(Exception error)
+    {
+        if (Thread.CurrentThread.IsThreadPoolThread)
+        {
+            _failureInPool = error;
         }
     }
 
