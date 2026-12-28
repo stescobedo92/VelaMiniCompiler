@@ -44,8 +44,8 @@ internal sealed class BuilderEnds
     /// <param name="hasResult">Whether the function returns a value, which can be the one of its last expression.</param>
     /// <param name="uses">The positions where the program uses each text builder, in order, by the position of its variable.</param>
     /// <param name="name">
-    /// The name of the function, or null when its calls to itself do not matter: a text that they return usually goes into the
-    /// one in use, which then needs more memory in each level.
+    /// The name of the function, or null when a text builder can be in use while it calls itself. That is worth it when the calls
+    /// return a text, because it usually goes into the one in use: the texts are longer, and memory that is already large saves more.
     /// </param>
     internal static BuilderEnds Of(IReadOnlyList<StatementSyntax> statements, bool hasResult, IReadOnlyDictionary<int, int[]> uses, string? name)
     {

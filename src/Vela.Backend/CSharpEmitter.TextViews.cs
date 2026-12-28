@@ -19,7 +19,12 @@ internal sealed partial class CSharpEmitter
     /// <summary>Gets whether a view can be in the generated code. An asynchronous function keeps its variables outside the stack.</summary>
     private bool UsesViews => _optimize && !_isEmittingAsyncFunction && !_options.DebugHooks;
 
-    /// <summary>Finds the variables of a function that can be views.</summary>
+    /// <summary>Finds the variables of a function that can be views, and those whose collection or text builder nothing else has.</summary>
+    /// <param name="parameters">The parameters of the function.</param>
+    /// <param name="statements">The statements of the function.</param>
+    /// <param name="isAsync">Whether the function is asynchronous.</param>
+    /// <param name="result">The type that the function returns.</param>
+    /// <param name="name">The name of the function, or null for the statements outside any function.</param>
     private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync, VelaType result, string? name)
     {
         InspectStatements(statements);
