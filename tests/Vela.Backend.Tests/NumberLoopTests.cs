@@ -658,7 +658,7 @@ public sealed class NumberLoopTests
                         if k == 5 { c[400] = 1.7e308; c[401] = 1.7e308; }
                         try { work(numbers(), c, w, h, z, k); } catch VelaRuntimeException error { print(error.message); }
                         var sum = 0.0;
-                        for i in 0..900 { sum = sum * 0.75 + c[i] / 4.0; }
+                        for i in 0..900 { sum = sum * 0.998 + c[i] / 1000.0; }
                         print(sum);
                     }
                 }
