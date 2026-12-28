@@ -26,11 +26,12 @@ internal static partial class VelaCommandLine
 
             var module = VelaPortable.Emit(compilation, target == "native", target == "wasi");
             var output = Path.GetFullPath(options.OutputDirectory ?? Path.Combine("target", "portable", target));
+            OutputFiles.RequireNoLinks(output);
             Directory.CreateDirectory(output);
             var stem = Path.Combine(output, Path.GetFileNameWithoutExtension(input));
             var ir = stem + ".ll";
-            await File.WriteAllTextAsync(ir, module.Ir, cancellation);
-            await File.WriteAllTextAsync(stem + ".h", module.Header, cancellation);
+            await OutputFiles.WriteTextAsync(ir, module.Ir, cancellation);
+            await OutputFiles.WriteTextAsync(stem + ".h", module.Header, cancellation);
             if (target == "llvm")
             {
                 renderer.Success("LLVM", ir);
@@ -49,6 +50,7 @@ internal static partial class VelaCommandLine
                 "object" => OperatingSystem.IsWindows() ? ".obj" : ".o",
                 _ => OperatingSystem.IsWindows() ? ".exe" : ".out"
             });
+            OutputFiles.RequireNoLinks(binary);
             if (target is "wasm32" or "wasi")
             {
                 args.Add("--target=wasm32-unknown-unknown");

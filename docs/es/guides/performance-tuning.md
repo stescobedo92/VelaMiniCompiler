@@ -101,6 +101,20 @@ Algunos bucles se ejecutan como antes, elemento a elemento:
 
 Un bucle que compara números `Long` necesita [`--cpu x86-64-v3`](./targets#native-options), porque sin esa opción el procesador solo compara dos a la vez. Busca `Chose the values` en la salida de `--optimization-report`, que también dice cuándo un bucle necesita esa opción.
 
+## Marcar posiciones en un arreglo de Bool {#bool-arrays}
+
+Un `Array<Bool>` guardado en un `let` que solo usas por índice o con `length` puede ocupar un bit por elemento en lugar de un byte. La función debe crearlo fuera de sus bucles, y no puede devolverlo, pasarlo a otra función ni contener una lambda. Si la longitud es constante, debe ser de 1024 o más.
+
+En ese arreglo, el compilador sustituye los bucles que solo escriben un valor a distancias regulares, como estos tres:
+
+```vela
+for j in (i * i)..=n step i { composite[j] = true; }
+for y in 0..height { cells[y * width + x] = alive; }
+while j <= n { composite[j] = true; j += i; }
+```
+
+El bucle también puede ir hacia atrás, con un paso negativo, un índice como `n - 1 - i` o `j -= i`. El programa comprueba los límites una sola vez y cambia muchos elementos a la vez si la distancia es menor de 64 y el bucle es largo. Los bucles de 16 vueltas o menos se ejecutan como antes. También los que se saldrían del arreglo, que fallan en la misma vuelta. El valor puede ser `true`, `false` o una variable. Otra instrucción en el cuerpo, un valor calculado o un índice como `j * j` impiden esta optimización. Busca `Packed` y `Filled` en la salida de `--optimization-report`.
+
 ## Medir cada lote por separado {#example}
 
 Guarda este programa como `visits.vela`. Mide la creación y el llenado de ambas colecciones. La medición con el [reloj monotónico](./date-and-time#elapsed) termina antes de las comprobaciones. Tras el último lote, el programa imprime las muestras en microsegundos y después las ordena para el resumen.

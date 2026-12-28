@@ -80,7 +80,9 @@ read the arguments of a program, and the shell keeps them in its history.
 
 The first push of a name makes you its owner. You can invite other owners on the
 package page, where you also see the invitations that nobody has answered and can
-withdraw them. A version never changes once it is published: to correct a mistake,
+withdraw them. A registry can refuse a new name that looks like one of another
+owner, or that starts with a [reserved prefix](/registry-security); the error
+gives its reason. A version never changes once it is published: to correct a mistake,
 publish a new version and unlist or deprecate the wrong one.
 
 A registry limits how much one account publishes in a day and keeps in total. The
@@ -93,8 +95,13 @@ keys, unless you clear the checkbox.
 ::: tip Dependencies of a library
 A published package can only depend on packages of the same registry. Replace
 `path` dependencies with published versions before packing; `pack` names the
-ones that are left.
+ones that are left. A restore refuses a published package that uses a local path
+or names another registry.
 :::
+
+`pack` does not follow links. It stops when the license, the readme, the icon, a
+source or the `artifacts` folder is one, because a link can publish a private file
+of your computer.
 
 ## 4. Trust the registry {#trust}
 
@@ -181,6 +188,12 @@ An application uses one version of each package. When two packages need versions
 that are not compatible, the error names both. Add the dependency to the
 application with a version that both accept.
 
+The name of a package can exist in two registries with other code. A dependency
+of a published package comes from the registry of that package, and two packages
+that want the same name from two registries are an error. Only the application
+chooses: declare that package in its `vela.toml`, with the `source` that you
+trust. `update` shows every package whose registry changes.
+
 ## In CI {#ci}
 
 ```sh
@@ -191,7 +204,8 @@ vela build --locked
 ```
 
 `--locked` fails instead of changing `vela.lock`: when the file is missing, when it
-does not match `vela.toml`, and when an archive has no hash. Without the option,
+does not match `vela.toml`, when it has a version that a range does not accept, and
+when an archive has no hash. Without the option,
 `restore` corrects the file, and in CI nobody would see that it was not committed.
 
 `VELA_HOME` moves the cache, the trust records, the default registry and the

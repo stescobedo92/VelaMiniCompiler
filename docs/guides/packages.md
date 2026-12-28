@@ -79,7 +79,8 @@ vela package remove acme.math
 cache (`~/.vela/cache`, or `VELA_CACHE_DIR`) and write `vela.lock`. Builds only
 read that cache. They use the locked versions and refuse copies that were not
 verified against the declared registry, or whose archive is not the one that
-`vela.lock` records. The results of `search` never decide what is trusted: the
+`vela.lock` records. `vela check` and `vela vet` never write the lock, and no
+command writes it through a link. The results of `search` never decide what is trusted: the
 signed list does.
 
 Functions exported by a source package are prefixed with the package's last

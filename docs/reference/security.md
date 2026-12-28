@@ -43,6 +43,12 @@ findings SEC-01 through SEC-12.
   name to look for.
 - **Runtime.** A build compiles the runtime projects that are installed with the
   compiler. The folder of your program does not change which ones.
+- **Links.** `vela doc` and `vela portable` do not write through a symbolic link
+  that is inside the working folder, because a project can include one. They stop
+  and name it. They follow the links of other folders.
+- **Messages.** The control characters and the marks of direction in a source, a
+  manifest or an answer of a registry are visible characters in the messages of
+  `vela`, such as `␛`. The output of your program is not changed.
 
 ## Runtime adapters
 
@@ -61,7 +67,8 @@ findings SEC-01 through SEC-12.
   marks, percent signs or line breaks. The time limit includes the output, even
   if a process in the background keeps it open.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
-  requires a per-session token with a time-bounded handshake.
+  requires a per-session token with a time-bounded handshake. The adapter closes
+  the port when the program connects.
 
 ## Functions for your program {#functions}
 
@@ -87,3 +94,16 @@ Restore and build fail on known-vulnerable NuGet packages
 vulnerable-package gate, CodeQL, and Dependabot for NuGet and GitHub
 Actions. The SDK is pinned by `global.json` (`latestFeature` within the
 pinned major), so a new major SDK never arrives silently.
+
+A build does not run the MSBuild files, the analyzers or the source generators of
+the packages in the `[nuget]` section of your program, nor those of their
+dependencies. The code of a package runs when your program calls it. Even so, build
+only programs that you trust.
+
+In a build, NuGet reads the settings of your user and of the computer, and the
+`NuGet.Config` files from your user folder up to the root of the drive. It does not
+read any other, such as one beside the compiler or your program. To use a private
+feed, add it to the
+[`NuGet.Config` of your user](https://learn.microsoft.com/nuget/consume-packages/configuring-nuget-behavior).
+A build does not install, update or repair the workloads of the SDK. Use
+`dotnet workload` for that.

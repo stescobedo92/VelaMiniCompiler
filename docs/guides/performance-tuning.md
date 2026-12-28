@@ -101,6 +101,20 @@ Some loops run as before, one element at a time:
 
 A loop that compares `Long` numbers needs [`--cpu x86-64-v3`](./targets#native-options), because without it the processor compares only two at a time. Look for `Chose the values` in the output of `--optimization-report`, which also says when a loop needs that option.
 
+## Mark positions in a Bool array {#bool-arrays}
+
+An `Array<Bool>` kept in a `let` that you only use by index or through `length` can take one bit per element instead of one byte. The function must create it outside its loops, and must not return it, pass it to another function or contain a lambda. A constant length must be at least 1,024.
+
+In that array, the compiler replaces the loops that only write one value at regular distances, such as these three:
+
+```vela
+for j in (i * i)..=n step i { composite[j] = true; }
+for y in 0..height { cells[y * width + x] = alive; }
+while j <= n { composite[j] = true; j += i; }
+```
+
+The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once, and changes many elements at a time when the distance is less than 64 and the loop is long. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Packed` and `Filled`.
+
 ## Time one batch at a time {#example}
 
 Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.

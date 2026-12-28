@@ -686,7 +686,7 @@ public sealed class VelaBuildService
             inputs["source"],
             inputs["project"],
             inputs["nuget"],
-            "isolated-sdk-artifacts-v1",
+            "isolated-sdk-artifacts-v2",
             appFiles,
             inputs["global"],
             VelaBuildCache.RuntimeStamp(GetReferencedRuntimeProjects(compilation, platform == VelaAppPlatform.Desktop)));
@@ -1055,6 +1055,7 @@ public sealed class VelaBuildService
                  </ItemGroup>
                  {VelaAppProject.Items(platform)}
                  {(browser ? BrowserAotVerification : "")}
+                 {(compilation.NuGet.Count > 0 ? PackagesWithoutAnalyzers : "")}
                </Project>
                """;
     }
@@ -1141,6 +1142,16 @@ public sealed class VelaBuildService
           <Copy SourceFiles="@(_VelaApplication)" DestinationFiles="$(MSBuildProjectDirectory)/vela-application.bc"
                 Condition="'@(_VelaApplication)' != ''" />
           <WriteLinesToFile File="$(MSBuildProjectDirectory)/vela-aot.stamp" Lines="linked" Overwrite="true" />
+        </Target>
+        """;
+
+    // ExcludeAssets does not stop the SDK from giving the compiler the analyzers and generators of a package, nor those of its
+    // dependencies. The ones of the SDK for trimming and AOT also come from a package, and stay.
+    private const string PackagesWithoutAnalyzers = """
+        <Target Name="VelaRemovePackageAnalyzers" AfterTargets="ResolvePackageAssets">
+          <ItemGroup>
+            <ResolvedAnalyzers Remove="@(ResolvedAnalyzers)" Condition="'%(ResolvedAnalyzers.NuGetPackageId)' != 'Microsoft.NET.ILLink.Tasks'" />
+          </ItemGroup>
         </Target>
         """;
 
@@ -1447,6 +1458,26 @@ public sealed class VelaBuildService
         }
     }
 
+    /// <summary>
+    /// The folder where NuGet starts to look for settings, up to the root of the drive. NuGet would start at each project, and a
+    /// build must not depend on the folders above the compiler or the workspace. The settings of the user and of the computer
+    /// count in any case.
+    /// </summary>
+    private static readonly string NuGetSettingsRoot = FindNuGetSettingsRoot();
+
+    private static string FindNuGetSettingsRoot()
+    {
+        var folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+        if (folder.Length == 0)
+        {
+            // An empty value would leave the search as it was.
+            folder = Path.GetFullPath("/");
+        }
+
+        // MSBuild gives a meaning to these characters in the value of a property.
+        return string.Concat(folder.Select(static letter => "%$@'\"();,?*".Contains(letter) ? $"%{(int)letter:X2}" : letter.ToString()));
+    }
+
     private static async Task<ProcessResult> RunDotnetAsync(List<string> arguments, string workingDirectory, CancellationToken cancellationToken, string? tools = null)
     {
         using var process = new Process
@@ -1486,6 +1517,10 @@ public sealed class VelaBuildService
         // output below open, and reading it would take 15 minutes.
         process.StartInfo.Environment.Remove("MSBUILDENSURESTDOUTFORTASKPROCESSES");
 
+        // A build does not change the SDK. "dotnet workload" updates and repairs the workloads when the user asks for it.
+        process.StartInfo.Environment["DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE"] = "true";
+        process.StartInfo.Environment["DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK"] = "true";
+
         if (arguments.Contains("-p:PublishAot=true"))
         {
             VelaNativeLinker.AddInstaller(process.StartInfo.Environment);
@@ -1499,6 +1534,12 @@ public sealed class VelaBuildService
         process.StartInfo.ArgumentList.Add(arguments[0]);
         process.StartInfo.ArgumentList.Add("--artifacts-path");
         process.StartInfo.ArgumentList.Add(Path.GetFullPath(Path.Combine(workingDirectory, "..", "artifacts")));
+
+        // The runtime projects are beside the compiler and not in the isolated folder, so the files above them do not count either.
+        process.StartInfo.ArgumentList.Add("-p:ImportDirectoryBuildProps=false");
+        process.StartInfo.ArgumentList.Add("-p:ImportDirectoryBuildTargets=false");
+        process.StartInfo.ArgumentList.Add("-p:ImportDirectoryPackagesProps=false");
+        process.StartInfo.ArgumentList.Add("-p:RestoreRootConfigDirectory=" + NuGetSettingsRoot);
         for (var i = 1; i < arguments.Count; i++)
         {
             process.StartInfo.ArgumentList.Add(arguments[i]);
