@@ -217,10 +217,14 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
 
         var message = AccountService.Trim(request.Message, 4000, "message") ?? throw RegistryProblem.Invalid("Describe the problem.", "message");
         return database.WriteAsync(
-            session => session.Execute(
-                "INSERT INTO reports(package_id, user_id, reason, message, created_at) VALUES($package, $user, $reason, $message, $now)",
-                ("$package", PackageCatalog.FindPackage(session, id)), ("$user", caller.UserId), ("$reason", request.Reason), ("$message", message),
-                ("$now", clock.GetUtcNow())),
+            session =>
+            {
+                caller.EnsureStillValid(session);
+                session.Execute(
+                    "INSERT INTO reports(package_id, user_id, reason, message, created_at) VALUES($package, $user, $reason, $message, $now)",
+                    ("$package", PackageCatalog.FindPackage(session, id)), ("$user", caller.UserId), ("$reason", request.Reason), ("$message", message),
+                    ("$now", clock.GetUtcNow()));
+            },
             cancellationToken);
     }
 

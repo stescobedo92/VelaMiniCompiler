@@ -135,7 +135,7 @@ internal sealed class AccountService(
         static row => new MeResponse(row.GetString(0), row.Text(1), row.GetString(2), row.Text(3), row.Text(4), row.GetBoolean(5), row.GetBoolean(6)),
         ("$id", userId))) ?? throw RegistryProblem.Unauthenticated();
 
-    public async Task UpdateProfileAsync(long userId, ProfileRequest request, CancellationToken cancellationToken)
+    public async Task UpdateProfileAsync(Caller caller, ProfileRequest request, CancellationToken cancellationToken)
     {
         var website = Trim(request.Website, 300, "website");
         if (website is not null && (!Uri.TryCreate(website, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp)))
@@ -146,9 +146,13 @@ internal sealed class AccountService(
         var displayName = Trim(request.DisplayName, 100, "displayName");
         var bio = Trim(request.Bio, 1000, "bio");
         await database.WriteAsync(
-            session => session.Execute(
-                "UPDATE users SET display_name = $name, bio = $bio, website = $website WHERE id = $id",
-                ("$name", displayName), ("$bio", bio), ("$website", website), ("$id", userId)),
+            session =>
+            {
+                caller.EnsureStillValid(session);
+                session.Execute(
+                    "UPDATE users SET display_name = $name, bio = $bio, website = $website WHERE id = $id",
+                    ("$name", displayName), ("$bio", bio), ("$website", website), ("$id", caller.UserId));
+            },
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -335,9 +339,10 @@ internal sealed class AccountService(
         return created;
     }
 
-    public Task DeleteApiKeyAsync(long userId, string id, CancellationToken cancellationToken) => database.WriteAsync(session =>
+    public Task DeleteApiKeyAsync(Caller caller, string id, CancellationToken cancellationToken) => database.WriteAsync(session =>
     {
-        if (session.Execute("DELETE FROM api_keys WHERE id = $id AND user_id = $user", ("$id", id), ("$user", userId)) == 0)
+        caller.EnsureStillValid(session);
+        if (session.Execute("DELETE FROM api_keys WHERE id = $id AND user_id = $user", ("$id", id), ("$user", caller.UserId)) == 0)
         {
             throw RegistryProblem.NotFound("There is no such API key.");
         }

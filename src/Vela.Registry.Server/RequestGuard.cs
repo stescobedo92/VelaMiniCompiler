@@ -108,9 +108,15 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         expires = expires < last ? expires : last;
         if (expires - found.Expires > TimeSpan.FromDays(1) || (expires == last && found.Expires < last))
         {
-            await database.WriteAsync(
+            var renewed = await database.WriteAsync(
                 session => session.Execute("UPDATE sessions SET expires_at = $expires WHERE hash = $hash", ("$expires", expires), ("$hash", hash)),
                 context.RequestAborted).ConfigureAwait(false);
+            if (renewed == 0)
+            {
+                // It ended after the read above. Its cookie must not replace the one of the change that ended it.
+                throw RegistryProblem.Unauthenticated();
+            }
+
             WriteCookie(context, token);
         }
 
@@ -234,6 +240,8 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
     {
         var options = CookieOptions();
         options.MaxAge = SessionLifetime;
+        // The same request can renew the session and then replace its token. Only the last one counts.
+        context.Response.Headers.SetCookie = default;
         context.Response.Cookies.Append(CookieName, token, options);
     }
 

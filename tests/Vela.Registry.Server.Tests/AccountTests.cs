@@ -126,6 +126,11 @@ public sealed class AccountTests
         Assert.Single((await laptop.GetJsonAsync("api/v1/account/sessions")).EnumerateArray());
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await EndAsync(laptop, id, null));
 
+        // One that nobody ended is not listed either once it expires.
+        registry.Clock.Advance(TimeSpan.FromDays(15));
+        await Browser.SucceedAsync(phone.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        Assert.True(Assert.Single((await phone.GetJsonAsync("api/v1/account/sessions")).EnumerateArray()).GetProperty("current").GetBoolean());
+
         static Task<HttpResponseMessage> EndAsync(Browser browser, string id, string? password) =>
             browser.PostAsync($"api/v1/account/sessions/{id}/end", new { password });
     }

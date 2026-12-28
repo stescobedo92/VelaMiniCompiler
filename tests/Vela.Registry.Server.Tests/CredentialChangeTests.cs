@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -21,6 +22,9 @@ public sealed class CredentialChangeTests
         await AssertRefusedAsync(
             registry,
             () => accounts.ResetPasswordAsync("ana", NewPassword, disableTwoFactor: false, CancellationToken.None),
+            () => accounts.UpdateProfileAsync(caller, new ProfileRequest("Eve", "bio", "https://other.example"), CancellationToken.None),
+            () => accounts.DeleteApiKeyAsync(caller, "0011223344556677", CancellationToken.None),
+            () => accounts.EndSessionAsync(caller, "0011223344556677", new ConfirmationRequest(null), CancellationToken.None),
             () => accounts.CreateApiKeyAsync(caller, new ApiKeyRequest("ci", ApiKeyGrant.AllScopes, "*", 30, null), CancellationToken.None),
             () => accounts.ChangePasswordAsync(caller, new PasswordRequest(RegistryFixture.Password, "another-good-one", false), CancellationToken.None),
             () => accounts.EnableTwoFactorAsync(caller, new EnableTwoFactorRequest(code, null), CancellationToken.None),
@@ -35,7 +39,7 @@ public sealed class CredentialChangeTests
         }
 
         // Without a code: two-factor authentication did not start.
-        await Browser.SucceedAsync(ana.PostAsync("api/v1/auth/login", new { login = "ana", password = NewPassword }));
+        Assert.Equal(JsonValueKind.Null, (await ana.PostJsonAsync("api/v1/auth/login", new { login = "ana", password = NewPassword })).GetProperty("website").ValueKind);
     }
 
     [Fact]
@@ -77,11 +81,13 @@ public sealed class CredentialChangeTests
             () => packages.RemoveOwnerAsync(caller, "acme.demo", "bea", CancellationToken.None),
             () => packages.AnswerInvitationAsync(caller, "bea.demo", accept: true, CancellationToken.None),
             () => packages.SetListedAsync(caller, "acme.demo", "1.0.0", new ListingRequest(false), CancellationToken.None),
+            () => packages.ReportAsync(caller, "bea.demo", new ReportRequest("malware", "text"), CancellationToken.None),
             () => packages.SetDeprecationAsync(caller, "acme.demo", "1.0.0", new DeprecationRequest("legacy", null, null), CancellationToken.None));
 
         Assert.Equal(2, (await registry.GetJsonAsync("api/v1/packages/acme.demo/owners")).GetArrayLength());
         Assert.Equal(1, (await registry.GetJsonAsync("api/v1/packages/bea.demo/owners")).GetArrayLength());
         Assert.Empty((await cleo.GetJsonAsync("api/v1/account/invitations")).EnumerateArray());
+        Assert.Empty(packages.Reports(skip: 0, take: 10).Items);
         Assert.True((await registry.VerifiedTargetsAsync()).ContainsKey(TestArchive.Target("acme.demo", "1.0.0")));
     }
 
@@ -103,18 +109,23 @@ public sealed class CredentialChangeTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ASignInWithThePreviousPasswordDoesNotOutliveTheChange(bool reset)
+    [InlineData("reset-password", 0)]
+    [InlineData("disable-account", 0)]
+    [InlineData("password", 1)]
+    public async Task ASignInWithThePreviousPasswordDoesNotOutliveTheChange(string change, int sessions)
     {
         await using var registry = await RegistryFixture.CreateAsync();
         using var ana = await registry.SignUpAsync("ana");
         var accounts = registry.Services.GetRequiredService<AccountService>();
         var guard = registry.Services.GetRequiredService<RequestGuard>();
         var proven = await accounts.SignInAsync(new LoginRequest("ana", RegistryFixture.Password, null), network: 1, CancellationToken.None);
-        if (reset)
+        if (change == "reset-password")
         {
             await accounts.ResetPasswordAsync("ana", NewPassword, disableTwoFactor: false, CancellationToken.None);
+        }
+        else if (change == "disable-account")
+        {
+            await registry.CommandAsync(change, "ana", "--yes");
         }
         else
         {
@@ -123,7 +134,7 @@ public sealed class CredentialChangeTests
 
         var problem = await Assert.ThrowsAsync<RegistryProblem>(() => guard.SignInAsync(new DefaultHttpContext(), proven));
         Assert.Equal("invalid_credentials", problem.Code);
-        Assert.Equal((reset ? 0 : 1, 0), CountCredentials(registry));
+        Assert.Equal((sessions, 0), CountCredentials(registry));
     }
 
     [Fact]
@@ -153,6 +164,30 @@ public sealed class CredentialChangeTests
         await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = NewPassword }));
         await ana.GetJsonAsync("api/v1/auth/me");
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await copy.GetAsync("api/v1/auth/me"));
+    }
+
+    [Fact]
+    public async Task ASessionThatEndsWhileItIsRenewedIsRefused()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        registry.Clock.Advance(TimeSpan.FromDays(2));
+        await AssertRefusedAsync(
+            registry,
+            () => registry.Services.GetRequiredService<AccountService>().ResetPasswordAsync("ana", NewPassword, disableTwoFactor: false, CancellationToken.None),
+            () => registry.AuthenticateAsync(ana));
+    }
+
+    [Fact]
+    public async Task AnAnswerHasOneSessionCookie()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        registry.Clock.Advance(TimeSpan.FromDays(2));
+        using var response = await ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = NewPassword });
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Single(response.Headers.GetValues("Set-Cookie"));
+        await ana.GetJsonAsync("api/v1/auth/me");
     }
 
     private static async Task AssertRefusedAsync(RegistryFixture registry, Func<Task> change, params Func<Task>[] requests)

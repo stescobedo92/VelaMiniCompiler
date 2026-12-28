@@ -145,7 +145,7 @@ internal static class RegistryEndpoints
         account.MapPut("/profile", static async (HttpContext context, RequestGuard guard, AccountService accounts, ProfileRequest request) =>
         {
             var caller = await guard.RequireSessionAsync(context);
-            await accounts.UpdateProfileAsync(caller.UserId, request, context.RequestAborted);
+            await accounts.UpdateProfileAsync(caller, request, context.RequestAborted);
             return accounts.Me(caller.UserId);
         });
         account.MapPut("/password", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, PasswordRequest request) =>
@@ -181,7 +181,7 @@ internal static class RegistryEndpoints
         });
         account.MapDelete("/api-keys/{id}", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, string id) =>
         {
-            await accounts.DeleteApiKeyAsync((await guard.RequireSessionAsync(context)).UserId, id, context.RequestAborted);
+            await accounts.DeleteApiKeyAsync(await guard.RequireSessionAsync(context), id, context.RequestAborted);
             log.Changed(context, "api-key-deleted", id);
             return Results.NoContent();
         });
