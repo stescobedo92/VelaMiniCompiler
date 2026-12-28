@@ -112,12 +112,14 @@ internal sealed partial class CSharpEmitter
         _localStorage = false;
         _canUseStack = false;
         _reused.Clear();
+        _bodyTupleKeys.Clear();
         _functionStart = _writer.Length;
     }
 
     /// <summary>Declares the variables with the collections of the previous iterations, before everything else of the function.</summary>
     private void WriteReused()
     {
+        WriteBodyTupleKeys(_functionStart);
         if (_arenaLength > 0)
         {
             var length = _arenaLength.ToString(CultureInfo.InvariantCulture);

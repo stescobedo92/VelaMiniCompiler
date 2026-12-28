@@ -11,6 +11,9 @@ internal ref struct GraphqlParser
 {
     private const int MaximumNesting = 64;
 
+    // A document can use a name many times, and an alias is written again for each item of a list.
+    private const int MaximumName = 256;
+
     private enum Token : byte { End, Punctuator, Spread, Name, Int, Float, String }
 
     private readonly string _text;
@@ -401,6 +404,10 @@ internal ref struct GraphqlParser
                 _position++;
             }
             while (_position < _text.Length && (IsNameStart(_text[_position]) || char.IsAsciiDigit(_text[_position])));
+            if (_position - _start > MaximumName)
+            {
+                throw Error($"A name has more than {MaximumName} characters.");
+            }
         }
         else if (char.IsAsciiDigit(current) || current == '-')
         {
