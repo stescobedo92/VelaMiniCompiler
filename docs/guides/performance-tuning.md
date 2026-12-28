@@ -171,8 +171,8 @@ The check before the loop takes as long as a few iterations, so a loop that has 
 
 Nobody knows how many iterations a `while` has, or a `for` with `break` or `return`. They check each cell in the first two, and then the first and the last index of the rest, if all of this is true:
 
-- The body is short, of about ten simple statements, and has no `continue`.
-- An index has arithmetic, such as `row * width + column`, or the loop uses more cells than it changes. `while i < n && a[i] != x { i += 1; }` checks every index.
+- The body is short and has no `continue`. The arithmetic of the indexes also counts: a body with four assignments and two conditions over the cells of a table is already too long.
+- An index has arithmetic, such as `row * width + column`, or the loop uses two or more different cells and does not change all of them. A `while` that only looks for `a[i]` or adds it to a total checks every index, and so does one that swaps `a[i]` and `a[j]`.
 - A `while` is in a function without function values and without `try`.
 
 The gain starts with rows of two or three cells and grows with their length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.

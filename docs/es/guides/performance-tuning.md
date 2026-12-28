@@ -171,8 +171,8 @@ La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucl
 
 Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`. Esos comprueban cada celda en las dos primeras, y después el primer y el último índice de las demás, si se cumple todo esto:
 
-- El cuerpo es corto, de unas diez instrucciones sencillas, y no tiene `continue`.
-- Un índice tiene operaciones, como `row * width + column`, o el bucle usa más celdas de las que cambia. `while i < n && a[i] != x { i += 1; }` comprueba todos los índices.
+- El cuerpo es corto y no tiene `continue`. Las operaciones de los índices también cuentan: un cuerpo con cuatro asignaciones y dos condiciones sobre las celdas de una tabla ya es demasiado largo.
+- Un índice tiene operaciones, como `row * width + column`, o el bucle usa dos celdas distintas o más y no las cambia todas. Un `while` que solo busca `a[i]` o lo suma a un total comprueba todos los índices, y también uno que intercambia `a[i]` y `a[j]`.
 - Un `while` está en una función sin valores de función y sin `try`.
 
 La mejora empieza en las filas de dos o tres celdas y crece con su longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.
