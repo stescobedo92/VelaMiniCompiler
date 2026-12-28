@@ -564,6 +564,9 @@ public sealed class AccountTests
         var recovery = (await ana.PostJsonAsync("api/v1/account/two-factor/enable", new { code = first })).GetProperty("recoveryCodes")
             .EnumerateArray().Select(static item => item.GetString()!).ToArray();
         Assert.Equal(10, recovery.Distinct().Count());
+
+        // 125 bits: only a fast hash of each code is stored, so nobody may be able to try them all.
+        Assert.All(recovery, static code => Assert.Matches("^[a-z2-7]{5}(-[a-z2-7]{5}){4}$", code));
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await ana.PostAsync("api/v1/account/two-factor/setup"));
 
         using var browser = registry.OpenBrowser();

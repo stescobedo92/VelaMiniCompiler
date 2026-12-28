@@ -93,12 +93,12 @@ internal static class OneTimeCodes
         return bits == 0 ? text.ToString() : text.Append(Alphabet[(buffer << (5 - bits)) & 31]).ToString();
     }
 
-    /// <summary>Creates a code such as <c>k7mqp-2xw4r</c> with 50 random bits.</summary>
-    public static string CreateRecoveryCode()
-    {
-        var text = RandomNumberGenerator.GetString(Alphabet, 10).ToLowerInvariant();
-        return $"{text[..5]}-{text[5..]}";
-    }
+    /// <summary>
+    /// Creates a code such as <c>k7mqp-2xw4r-ab3de-9xyzz-q2w5t</c> with 125 random bits. The database has only its fast hash, so
+    /// it must be as hard to enumerate as a token.
+    /// </summary>
+    public static string CreateRecoveryCode() =>
+        string.Join('-', RandomNumberGenerator.GetString(Alphabet, 25).ToLowerInvariant().Chunk(5).Select(static group => new string(group)));
 
     public static string NormalizeRecoveryCode(string code) =>
         code.Replace("-", string.Empty, StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
