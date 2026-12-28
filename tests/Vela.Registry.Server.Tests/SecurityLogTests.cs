@@ -24,7 +24,7 @@ public sealed class SecurityLogTests
         await RegistryFixture.AssertProblemAsync(
             HttpStatusCode.Unauthorized, "unauthenticated", await ana.PutAsync("api/v1/account/profile", new { displayName = "Ana" }));
 
-        // Anybody can repeat a read many times a minute, so without an account it is not recorded, with whatever headers it has.
+        // A read can be repeated many times a minute, so it is not recorded, with whatever headers it has.
         using (var read = new HttpRequestMessage(HttpMethod.Get, "api/v1/auth/me") { Headers = { { "X-Vela-ApiKey", "x" } } })
         {
             await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await registry.Client.SendAsync(read));
@@ -122,6 +122,7 @@ public sealed class SecurityLogTests
 
         await Browser.SucceedAsync(ana.DeleteAsync("api/v1/packages/acme.demo/owners/bea"));
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await bea.PostAsync("api/v1/admin/prefixes", new { prefix = "acme", owner = "bea" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await bea.GetAsync("api/v1/admin/reports"));
         await Browser.SucceedAsync(admin.PostAsync("api/v1/admin/prefixes", new { prefix = "Acme.*", owner = "ana" }));
         await Browser.SucceedAsync(admin.DeleteAsync("api/v1/admin/prefixes/acme"));
         ana.Origin = "https://other.example";

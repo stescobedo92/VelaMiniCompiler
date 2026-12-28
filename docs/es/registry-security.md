@@ -162,7 +162,7 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 
 `key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
 
-Las lecturas sin cuenta y las solicitudes que superan los límites generales por minuto no se anotan, porque cualquiera puede repetirlas muchas veces. Búscalas en el registro de tu proxy. Lo demás todavía puede crecer si llega desde muchas direcciones, así que limita el tamaño del registro, como hace [el ejemplo](/es/guides/run-registry#server).
+Las lecturas rechazadas y las solicitudes que superan los límites generales por minuto no se anotan, porque se pueden repetir muchas veces. Búscalas en el registro de tu proxy. Lo demás todavía puede crecer si llega desde muchas direcciones, así que limita el tamaño del registro, como hace [el ejemplo](/es/guides/run-registry#server). Con ese límite, muchas solicitudes rechazadas expulsan los sucesos más antiguos. Si quieres conservarlos como prueba, envía el registro a otro sistema.
 
 `reset-password`, `create-admin` y los comandos que quitan paquetes o cambian límites se ejecutan fuera del servidor. Están en el historial que muestra `audit`.
 

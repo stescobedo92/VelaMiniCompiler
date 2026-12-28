@@ -30,9 +30,8 @@ internal sealed partial class SecurityLog(ILogger<SecurityLog> logger)
     /// <summary>Records a refusal that says something about the security of an account or a package.</summary>
     public void Refused(HttpContext context, RegistryProblem problem)
     {
-        // A read without an account changes nothing, and anybody can repeat it many more times a minute than a write.
-        var caller = context.Features.Get<Caller>();
-        if ((caller is null && (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)))
+        // A refused read changes nothing, and it can be repeated many more times a minute than a write.
+        if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)
             || !(problem.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status429TooManyRequests
                 || problem.Code is "invalid_credentials" or "invalid_code"))
         {
@@ -47,6 +46,7 @@ internal sealed partial class SecurityLog(ILogger<SecurityLog> logger)
         }
 
         // The route and not the path, which can contain anything.
+        var caller = context.Features.Get<Caller>();
         var client = Client(context);
         var request = $"{context.Request.Method} {(context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "-"}";
         var detail = OneLine(problem.Message);

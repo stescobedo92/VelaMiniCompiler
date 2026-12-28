@@ -224,10 +224,11 @@ tokens, keys and email addresses are never in the log. A refused sign-in of an a
 that does not exist has `account=-`, because some people type their password in the
 field of the name.
 
-Reads without an account and requests above the general limits per minute are not
-recorded, because anybody can repeat them many times: look for them in the log of your
-proxy. What is left can still grow with many addresses, so limit the size of the log, as
-[the example](/guides/run-registry#server) does.
+Refused reads and requests above the general limits per minute are not recorded, because
+they can be repeated many times: look for them in the log of your proxy. What is left
+can still grow with many addresses, so limit the size of the log, as
+[the example](/guides/run-registry#server) does. Then many refused requests push the
+older events out: to keep them as evidence, send the log to another system.
 
 `reset-password`, `create-admin` and the commands that remove packages or change limits
 run outside the server. They are in the history that `audit` shows.
