@@ -33,6 +33,23 @@ findings SEC-01 through SEC-12.
   index cannot move the publish endpoint to cleartext or to another origin.
   There is no built-in registry that could receive a key by mistake.
 
+## Tools of the compiler {#tools}
+
+- **Programs.** `vela` starts `dotnet`, Clang and the linker of a kernel by
+  their full path. It looks for them in the absolute folders of `PATH`, for the
+  linker also beside Clang and, on Windows, for Clang also where LLVM and Visual
+  Studio install it. The debug adapter looks for `vela` beside itself and then in
+  `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` and `velaPath` accept a path, or a
+  name to look for.
+- **Runtime.** A build compiles the runtime projects that are installed with the
+  compiler. The folder of your program does not change which ones.
+- **Links.** `vela doc` and `vela portable` do not write through a symbolic link
+  that is inside the working folder, because a project can include one. They stop
+  and name it. They follow the links of other folders.
+- **Messages.** The control characters and the marks of direction in a source, a
+  manifest or an answer of a registry are visible characters in the messages of
+  `vela`, such as `␛`. The output of your program is not changed.
+
 ## Runtime adapters
 
 - **SQL:** prefer `execute_params`/`query_params`; values bind through the
@@ -47,9 +64,11 @@ findings SEC-01 through SEC-12.
 - **Processes:** `system.exec` starts the program that `system.which` finds in
   `PATH`, never one of the current folder, and uses no shell. Windows runs `.cmd`
   and `.bat` files with `cmd.exe`, so their arguments cannot have quotation
-  marks, percent signs or line breaks.
+  marks, percent signs or line breaks. The time limit includes the output, even
+  if a process in the background keeps it open.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
-  requires a per-session token with a time-bounded handshake.
+  requires a per-session token with a time-bounded handshake. The adapter closes
+  the port when the program connects.
 
 ## Functions for your program {#functions}
 
@@ -75,3 +94,8 @@ Restore and build fail on known-vulnerable NuGet packages
 vulnerable-package gate, CodeQL, and Dependabot for NuGet and GitHub
 Actions. The SDK is pinned by `global.json` (`latestFeature` within the
 pinned major), so a new major SDK never arrives silently.
+
+A build does not run the MSBuild files, the analyzers or the source generators of
+the packages in the `[nuget]` section of your program, nor those of their
+dependencies. The code of a package runs when your program calls it. Even so, build
+only programs that you trust.

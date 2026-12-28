@@ -1,7 +1,7 @@
-// Builds the same nineteen tests in Vela, C++, Rust, Go and C#, runs them by turns and prints their times. Each test has
-// a process of its own, so that the memory that another one used does not change its time.
+// Builds the same tests in Vela, C++, Rust, Go and C#, runs them by turns and prints their times. Each test has a process
+// of its own, so that the memory that another one used does not change its time.
 //
-//   node benchmarks/languages/run.mjs [--rounds 3] [--warmup 1] [--only vela,rust] [--tests fib,trees] [--memory yes] [--cores 5555] [--profile standard|tuned] [--seed 1] [--bootstrap 2000]
+//   node benchmarks/languages/run.mjs [--suite standard|general] [--rounds 3] [--warmup 1] [--only vela,rust] [--tests fib,trees] [--memory yes] [--cores 5555] [--profile standard|tuned] [--seed 1] [--bootstrap 2000]
 //                                     [--vela "dotnet vela.dll"] [--json results.json]
 // Warm-up rounds record nothing, each recorded round shuffles the order with --seed, and the JSON
 // report carries every sample, the A/A noise and the section 6.5 verdicts. The tuned profile applies
@@ -12,10 +12,26 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
 import { join } from "node:path";
-import { exe, here, isWindows, onCores, output, printTable, readOptions, run, savedProgram } from "./tools.mjs";
+import { exe, here, isWindows, onCores, output as outputRoot, printTable, readOptions, run, savedProgram } from "./tools.mjs";
 import { summarize, improvement, overallImprovement, seededRandom, shuffled, ratioInterval, aaNoise, verdict, geometricMeanRatio } from "./statistics.mjs";
 
-const options = readOptions({ rounds: "3", warmup: "0", profile: "standard", seed: "1", bootstrap: "2000", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "", "vela-executable": "" });
+const options = readOptions({ suite: "standard", rounds: "3", warmup: "0", profile: "standard", seed: "1", bootstrap: "2000", only: "", tests: "", memory: "", cores: "", vela: process.env.VELA ?? "vela", json: "", baseline: "", regression: "", "vela-executable": "" });
+// Work on the compiler looks at the standard tests. The general ones are kept apart from it, to know whether an improvement
+// also reaches programs that nobody had in mind.
+const suites = {
+  standard: [
+    "fib", "sieve", "matrix", "nbody", "map", "trees", "fannkuch", "spectral", "mandelbrot",
+    "queens", "quicksort", "levenshtein", "crc", "shapes", "graph", "words", "closures", "sort", "text",
+  ],
+  general: [
+    "json", "dijkstra", "life", "lz", "vm", "bigint", "hash32", "kruskal", "bst", "knapsack", "lu", "logs", "collatz", "rpn",
+  ],
+};
+if (!Object.hasOwn(suites, options.suite)) {
+  throw new Error(`Unknown suite '${options.suite}'. Suites: ${Object.keys(suites).join(", ")}.`);
+}
+const sources = options.suite === "standard" ? here : join(here, options.suite);
+const output = options.suite === "standard" ? outputRoot : join(outputRoot, options.suite);
 const rounds = Number(options.rounds);
 const warmup = Number(options.warmup);
 const bootstrap = Number(options.bootstrap);
@@ -60,7 +76,7 @@ function buildCpp() {
   const args = tuned
     ? ["-std=c++20", "-O3", "-falign-functions=64", ...(x64v3 ? [`-march=${x64v3}`] : []), "-flto", "-ffp-contract=off", ...(isWindows ? ["-fuse-ld=lld"] : []), "main.cpp", "-o", target("cpp")]
     : ["-std=c++20", "-O2", "-falign-functions=64", "main.cpp", "-o", target("cpp")];
-  const folder = join(here, "cpp");
+  const folder = join(sources, "cpp");
   if (!cpp.setup) {
     return run(cpp.command, args, folder);
   }
@@ -78,7 +94,7 @@ const languages = [
     name: "vela",
     title: "Vela",
     version: () => run(velaCommand, [...velaArguments, "--version"]),
-    build: () => run(velaCommand, [...velaArguments, "build", join(here, "vela"), "--output", join(output, "vela"), ...(tuned && x64v3 ? ["--cpu", x64v3] : [])]),
+    build: () => run(velaCommand, [...velaArguments, "build", join(sources, "vela"), "--output", join(output, "vela"), ...(tuned && x64v3 ? ["--cpu", x64v3] : [])]),
     program: () => join(output, "vela", "main" + exe),
   },
   {
@@ -93,19 +109,19 @@ const languages = [
     version: () => run("rustc", ["--version"]),
     build: () => run("rustc", tuned
       ? ["--edition", "2024", "-C", "opt-level=3", ...(x64v3 ? ["-C", `target-cpu=${x64v3}`] : []), "-C", "lto=fat", "-C", "codegen-units=1", "main.rs", "-o", target("rust")]
-      : ["--edition", "2024", "-O", "main.rs", "-o", target("rust")], join(here, "rust")),
+      : ["--edition", "2024", "-O", "main.rs", "-o", target("rust")], join(sources, "rust")),
   },
   {
     name: "go",
     title: "Go",
     version: () => run("go", ["version"]),
-    build: () => run("go", ["build", "-o", target("go"), "."], join(here, "go"), tuned && x64v3 ? { GOAMD64: "v3" } : {}),
+    build: () => run("go", ["build", "-o", target("go"), "."], join(sources, "go"), tuned && x64v3 ? { GOAMD64: "v3" } : {}),
   },
   {
     name: "csharp",
     title: "C#",
     version: () => run("dotnet", ["--version"]),
-    build: () => run("dotnet", ["publish", "csharp.csproj", "-c", "Release", "-r", rid, "-o", join(output, "csharp"), "--nologo", "-v", "q", ...(tuned && x64v3 ? [`-p:IlcInstructionSet=${x64v3}`] : [])], join(here, "csharp")),
+    build: () => run("dotnet", ["publish", "csharp.csproj", "-c", "Release", "-r", rid, "-o", join(output, "csharp"), "--nologo", "-v", "q", ...(tuned && x64v3 ? [`-p:IlcInstructionSet=${x64v3}`] : [])], join(sources, "csharp")),
   },
 ];
 
@@ -178,10 +194,7 @@ if (baselinePath) {
 }
 
 const wanted = options.tests.split(",").filter(Boolean);
-const tests = [
-  "fib", "sieve", "matrix", "nbody", "map", "trees", "fannkuch", "spectral", "mandelbrot",
-  "queens", "quicksort", "levenshtein", "crc", "shapes", "graph", "words", "closures", "sort", "text",
-].filter((test) => wanted.length === 0 || wanted.includes(test));
+const tests = suites[options.suite].filter((test) => wanted.length === 0 || wanted.includes(test));
 if (!tests.length || wanted.some(test => !tests.includes(test))) {
   throw new Error("Unknown benchmark selection.");
 }
@@ -288,7 +301,7 @@ if (options.json) {
   writeFileSync(options.json, JSON.stringify({
     processor: cpus()[0].model.trim(),
     system: `${platform()} ${arch()}`,
-    rounds, warmup, profile: options.profile, pgo: false, seed, bootstrap, cores: options.cores, timeSavedPercent, comparisons,
+    suite: options.suite, rounds, warmup, profile: options.profile, pgo: false, seed, bootstrap, cores: options.cores, timeSavedPercent, comparisons,
     languages: ready.map(({ name, title, version, times, results, memory, samples, summary, aa }) => ({ name, title, version, times, results, memory, samples, summary, aa })),
   }, null, 2) + "\n");
 }

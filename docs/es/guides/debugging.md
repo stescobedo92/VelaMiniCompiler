@@ -29,7 +29,7 @@ Adapta esta configuración a tu cliente DAP.
 | `args` | Argumentos del programa después de `--` |
 | `cwd` | Directorio de trabajo. Por defecto, el del programa. |
 | `stopOnEntry` | Detenerse en la primera instrucción |
-| `velaPath` | Ruta al ejecutable. En su ausencia busca en `VELA_PATH`, junto al adaptador y después en `PATH`. |
+| `velaPath` | Ruta al ejecutable. En su ausencia busca en `VELA_PATH`, junto al adaptador y después en `PATH`. Un nombre sin carpeta se busca junto al adaptador y en `PATH`. |
 
 ## Qué puedes inspeccionar {#what-you-can-inspect}
 Durante la pausa se obtiene una instantánea de variables locales, parámetros, iteradores y variables de patrones. Las colecciones, tuplas, registros, `Option` y `Result` se expanden hasta 50 elementos y tres niveles. Los valores se preparan al detenerse.

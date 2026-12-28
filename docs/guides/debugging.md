@@ -37,7 +37,7 @@ Any DAP client can drive the adapter with a configuration like:
 | `args` | Arguments forwarded to the program after `--` |
 | `cwd` | Working directory (defaults to the program directory) |
 | `stopOnEntry` | Stop at the first statement |
-| `velaPath` | Explicit `vela` executable (defaults to `VELA_PATH`, an adjacent binary, then `PATH`) |
+| `velaPath` | Explicit `vela` executable (defaults to `VELA_PATH`, an adjacent binary, then `PATH`). A name without a folder is searched beside the adapter and in `PATH` |
 
 ## What you can inspect
 

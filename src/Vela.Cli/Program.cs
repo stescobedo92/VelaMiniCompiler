@@ -218,10 +218,11 @@ internal static partial class VelaCommandLine
         }
 
         var output = options.OutputDirectory ?? Path.Combine(Directory.GetCurrentDirectory(), "docs", "api");
+        OutputFiles.RequireNoLinks(output);
         if (output.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-            File.WriteAllText(output, string.Join(Environment.NewLine, pages.Select(static page => page.Markdown)), new System.Text.UTF8Encoding(false));
+            OutputFiles.WriteText(output, string.Join(Environment.NewLine, pages.Select(static page => page.Markdown)));
             renderer.Success("Finished", $"documentation for {pages.Count} file(s) in {output}");
             return 0;
         }
@@ -232,12 +233,12 @@ internal static partial class VelaCommandLine
         index.AppendLine();
         foreach (var (name, markdown) in pages)
         {
-            File.WriteAllText(Path.Combine(output, name + ".md"), markdown, new System.Text.UTF8Encoding(false));
+            OutputFiles.WriteText(Path.Combine(output, name + ".md"), markdown);
             index.Append("- [").Append(name).Append("](").Append(name).AppendLine(".md)");
             renderer.Detail("Documented", name + ".md");
         }
 
-        File.WriteAllText(Path.Combine(output, "index.md"), index.ToString(), new System.Text.UTF8Encoding(false));
+        OutputFiles.WriteText(Path.Combine(output, "index.md"), index.ToString());
         renderer.Success("Finished", $"documentation for {pages.Count} file(s) in {output}");
         return 0;
     }
@@ -1262,28 +1263,8 @@ internal static partial class VelaCommandLine
         return $"{length:N0} bytes ({length / 1024d / 1024d:F2} MiB; {status})";
     }
 
-    private static string FindRuntimeProject()
-    {
-        var installedRuntime = Path.Combine(AppContext.BaseDirectory, "runtime", "Vela.Runtime.csproj");
-        if (File.Exists(installedRuntime))
-        {
-            return installedRuntime;
-        }
-
-        foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
-        {
-            for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
-            {
-                var candidate = Path.Combine(directory.FullName, "src", "Vela.Runtime", "Vela.Runtime.csproj");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        throw new FileNotFoundException("Unable to locate the Vela runtime support project. Reinstall Vela or run the development CLI from the repository.");
-    }
+    private static string FindRuntimeProject() => FindAdapterRuntimeProject("runtime", "Vela.Runtime")
+        ?? throw new VelaPackageException($"The folder 'runtime' is not beside the compiler, in '{AppContext.BaseDirectory}'. Reinstall Vela with an installer or a portable archive.");
 
     private static VelaBuildService CreateBuildService() =>
         new(
@@ -1312,23 +1293,41 @@ internal static partial class VelaCommandLine
     private static string? FindPostgresRuntimeProject() =>
         FindAdapterRuntimeProject("postgres-runtime", "Vela.Postgres.Runtime");
 
+    /// <summary>
+    /// Returns a runtime project of this compiler, or null when it is missing. Its place depends only on where the compiler is.
+    /// </summary>
     private static string? FindAdapterRuntimeProject(string installedFolder, string projectFolderName)
     {
-        var installed = Path.Combine(AppContext.BaseDirectory, installedFolder, $"{projectFolderName}.csproj");
+        var file = $"{projectFolderName}.csproj";
+        var installed = Path.Combine(AppContext.BaseDirectory, installedFolder, file);
         if (File.Exists(installed))
         {
             return installed;
         }
 
-        foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        return FindRepositorySources(AppContext.BaseDirectory) is { } sources && Path.Combine(sources, projectFolderName, file) is var project && File.Exists(project)
+            ? project
+            : null;
+    }
+
+    /// <summary>
+    /// Returns the folder <c>src</c> of the repository when the compiler is a development build, or null for any other place. .NET
+    /// writes it below <c>src/Vela.Cli/bin</c>, below <c>tests/Vela.Cli.Tests/bin</c> for its tests, or below
+    /// <c>artifacts/bin/Vela.Cli</c> with <c>--artifacts-path</c>.
+    /// </summary>
+    internal static string? FindRepositorySources(string compilerDirectory)
+    {
+        for (var directory = new DirectoryInfo(compilerDirectory); directory is not null; directory = directory.Parent)
         {
-            for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
+            var repository = directory switch
             {
-                var candidate = Path.Combine(directory.FullName, "src", projectFolderName, $"{projectFolderName}.csproj");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
+                { Name: "bin", Parent: { Name: "Vela.Cli" or "Vela.Cli.Tests", Parent: { Name: "src" or "tests", Parent: var root } } } => root,
+                { Name: "Vela.Cli" or "Vela.Cli.Tests", Parent: { Name: "bin", Parent.Parent: var root } } => root,
+                _ => null
+            };
+            if (repository is not null)
+            {
+                return Path.Combine(repository.FullName, "src");
             }
         }
 
@@ -1923,13 +1922,13 @@ internal sealed class VelaConsoleRenderer
         }
     }
 
-    public void Title(string title) => _console.MarkupLine($"[bold deepskyblue1]{Markup.Escape(title)}[/]");
+    public void Title(string title) => _console.MarkupLine($"[bold deepskyblue1]{Escape(title)}[/]");
 
     public void Status(string verb, string message)
     {
         if (!_options.Quiet)
         {
-            _console.MarkupLine($"[bold {StatusColor(verb)}]{Markup.Escape(verb),12}[/] {Markup.Escape(message)}");
+            _console.MarkupLine($"[bold {StatusColor(verb)}]{Escape(verb),12}[/] {Escape(message)}");
         }
     }
 
@@ -1937,7 +1936,7 @@ internal sealed class VelaConsoleRenderer
     {
         if (!_options.Quiet)
         {
-            _console.MarkupLine($"[bold green]{Markup.Escape(verb),12}[/] [green]{Markup.Escape(message)}[/]");
+            _console.MarkupLine($"[bold green]{Escape(verb),12}[/] [green]{Escape(message)}[/]");
         }
     }
 
@@ -1945,11 +1944,13 @@ internal sealed class VelaConsoleRenderer
     {
         if (!_options.Quiet)
         {
-            _console.MarkupLine($"[dim {DetailColor(label)}]{Markup.Escape(label),12}[/] {Markup.Escape(message)}");
+            _console.MarkupLine($"[dim {DetailColor(label)}]{Escape(label),12}[/] {Escape(message)}");
         }
     }
 
-    public void Error(string code, string message) => _console.MarkupLine($"[bold red]error {Markup.Escape(code)}:[/] {Markup.Escape(message)}");
+    /// <summary>Writes an error. The lines after the first one are indented, so that none of them looks like another message.</summary>
+    public void Error(string code, string message) =>
+        _console.MarkupLine($"[bold red]error {Escape(code)}:[/] {string.Join("\n  ", message.Split(["\r\n", "\n"], StringSplitOptions.None).Select(Escape))}");
 
     public void PrintDiagnostics(VelaCompilation compilation)
     {
@@ -1958,15 +1959,15 @@ internal sealed class VelaConsoleRenderer
             var mapped = compilation.MapDiagnostic(diagnostic);
             var location = mapped.Source.GetLocation(mapped.Diagnostic.Span);
             var severity = mapped.Diagnostic.Severity == DiagnosticSeverity.Error ? "red" : "yellow";
-            _console.MarkupLine($"[bold {severity}]{mapped.Diagnostic.Severity.ToString().ToLowerInvariant()} {Markup.Escape(mapped.Diagnostic.Code)}:[/] {Markup.Escape(mapped.Diagnostic.Message)} [dim]at {Markup.Escape(location.FilePath)}:{location.Line}:{location.Column}[/]");
+            _console.MarkupLine($"[bold {severity}]{mapped.Diagnostic.Severity.ToString().ToLowerInvariant()} {Escape(mapped.Diagnostic.Code)}:[/] {Escape(mapped.Diagnostic.Message)} [dim]at {Escape(location.FilePath)}:{location.Line}:{location.Column}[/]");
             var excerpt = SourceExcerpt.Create(mapped.Source, mapped.Diagnostic.Span);
             _console.MarkupLine($"[dim]  |[/]");
-            _console.MarkupLine($"[dim]{location.Line,2} |[/] {Highlight(excerpt.Text)}");
+            _console.MarkupLine($"[dim]{location.Line,2} |[/] {Highlight(TerminalText.Plain(excerpt.Text))}");
             _console.MarkupLine($"[dim]  |[/] [bold {severity}]{new string(' ', excerpt.Column)}^{new string('~', excerpt.Length - 1)}[/]");
 
             if (!string.IsNullOrWhiteSpace(mapped.Diagnostic.Help))
             {
-                _console.MarkupLine($"[dim]  = help:[/] {Markup.Escape(mapped.Diagnostic.Help)}");
+                _console.MarkupLine($"[dim]  = help:[/] {Escape(mapped.Diagnostic.Help)}");
             }
         }
     }
@@ -1999,7 +2000,7 @@ internal sealed class VelaConsoleRenderer
         {
             foreach (var line in SplitLines(result.StandardOutput))
             {
-                _console.MarkupLine($"[dim]dotnet:[/] {Markup.Escape(line)}");
+                _console.MarkupLine($"[dim]dotnet:[/] {Escape(line)}");
             }
         }
 
@@ -2010,9 +2011,11 @@ internal sealed class VelaConsoleRenderer
 
         foreach (var line in SplitLines(result.StandardError))
         {
-            _console.MarkupLine($"[yellow]dotnet:[/] {Markup.Escape(line)}");
+            _console.MarkupLine($"[yellow]dotnet:[/] {Escape(line)}");
         }
     }
+
+    private static string Escape(string text) => Markup.Escape(TerminalText.Plain(text));
 
     private static string[] SplitLines(string value) => value.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 

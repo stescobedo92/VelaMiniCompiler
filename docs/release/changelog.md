@@ -19,6 +19,8 @@ Use the [performance guide](../guides/performance-tuning) to profile CPU, alloca
 
 New options include [shared and compact collections](../language/collections#storage), [cancellable HTTP requests](../guides/rest#async-client), [public GET caching](../guides/rest#server-load), [SQLite batches](../guides/data#batches) and [deferred views](../guides/apps#rendering).
 
+**Check your programs that send a body to an address that redirects.** The HTTP client no longer sends the body to another scheme, host or port. It raises `VelaNetworkException`. See [how to follow such a redirect](../guides/rest#client-safety-defaults).
+
 **Fixed:**
 
 - A loop that fills an array of `Double` could give wrong numbers. It happened when its body used a variable and then declared another one with the same name, as in `let y = a[i] * k; let k = 8;`.

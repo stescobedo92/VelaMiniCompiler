@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 
 namespace Vela.Runtime;
 
@@ -14,6 +16,12 @@ namespace Vela.Runtime;
 /// </remarks>
 public static class VelaNumeric
 {
+    // 2^63 - 2^13. The rounding of a product of 2^63 is at most 3 * 2^11.
+    private const double LargestSureProduct = 9223372036854767616d;
+
+    // 1.5 * 2^63. A product below it is far from 2^64, where the sign of the result would be right again.
+    private const double OverflowingProduct = 13835058055282163712d;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int Add(int left, int right, string location)
     {
@@ -239,7 +247,13 @@ public static class VelaNumeric
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static long Multiply(long left, long right, string location)
+    public static long Multiply(long left, long right, string location) => Bmi2.X64.IsSupported || ArmBase.Arm64.IsSupported
+        ? MultiplyWithHighHalf(left, right, location)
+        : MultiplyWithDouble(left, right, location);
+
+    /// <summary>Multiplies on a processor with an instruction for the high half of the product.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long MultiplyWithHighHalf(long left, long right, string location)
     {
         // The 128-bit product fits in a long only when the high half is the sign extension of the low half.
         var high = Math.BigMul(left, right, out long low);
@@ -249,6 +263,25 @@ public static class VelaNumeric
         }
 
         return low;
+    }
+
+    /// <summary>
+    /// Multiplies without the high half, which takes .NET four products when the program does not assume BMI2. By default, a
+    /// native program for x64 does not.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long MultiplyWithDouble(long left, long right, string location)
+    {
+        // The product as Double is within 3 * 2^-52 of the exact one, whatever the rounding mode. Between the two limits, a
+        // product that does not fit loses 2^64 once, so its sign is the wrong one.
+        var result = unchecked(left * right);
+        var size = Math.Abs((double)left * right);
+        if (size >= LargestSureProduct && (size >= OverflowingProduct || (left ^ right ^ result) < 0))
+        {
+            ThrowOverflow("Long multiplication", location);
+        }
+
+        return result;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -22,6 +22,12 @@ internal sealed class DapServer : IDisposable
     /// <summary>Maximum accepted DAP message body (16 MiB); larger frames are rejected before allocating.</summary>
     internal const int MaxMessageBytes = 16 * 1024 * 1024;
 
+    /// <summary>Longest accepted first line of a connection to the debug port. The one of a program has about 100 characters.</summary>
+    internal const int MaxHelloLength = 4096;
+
+    /// <summary>Connections that can wait at the same time without having said who they are.</summary>
+    internal const int MaxWaitingConnections = 64;
+
     private readonly Stream _input;
     private readonly Stream _output;
     private readonly Lock _writeGate = new();
@@ -79,6 +85,19 @@ internal sealed class DapServer : IDisposable
         }
 
         var requestSeq = message.TryGetProperty("seq", out var seqElement) && seqElement.TryGetInt32(out var seqValue) ? seqValue : 0;
+        try
+        {
+            await HandleRequestAsync(message, command, requestSeq).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception) when (exception is not ObjectDisposedException)
+        {
+            // JsonElement reports in this way an argument that is missing, has another type or is not a text of Unicode.
+            SendResponse(requestSeq, command, success: false, message: $"The arguments of '{command}' are not valid.");
+        }
+    }
+
+    private async Task HandleRequestAsync(JsonElement message, string command, int requestSeq)
+    {
         var arguments = message.TryGetProperty("arguments", out var argsElement) ? argsElement : default;
         switch (command)
         {
@@ -305,7 +324,12 @@ internal sealed class DapServer : IDisposable
         var results = new List<(int Line, bool Verified, string? Message)>();
         if (path is not null)
         {
-            var fullPath = Path.GetFullPath(path);
+            if (FullPathOrNull(path) is not { } fullPath)
+            {
+                SendResponse(requestSeq, "setBreakpoints", success: false, message: "The path of the source is not valid.");
+                return;
+            }
+
             string[]? lines = null;
             try
             {
@@ -369,6 +393,19 @@ internal sealed class DapServer : IDisposable
         });
     }
 
+    /// <summary>Returns the full form of a path of the client, or null when the text cannot be a path.</summary>
+    private static string? FullPathOrNull(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception exception) when (exception is ArgumentException or IOException)
+        {
+            return null;
+        }
+    }
+
     private List<string> BreakpointKeys()
     {
         var keys = new List<string>();
@@ -403,12 +440,29 @@ internal sealed class DapServer : IDisposable
             }
         }
 
+        if (FullPathOrNull(program) is not { } fullPath)
+        {
+            SendResponse(requestSeq, "launch", success: false, message: "The path in 'program' is not valid.");
+            return Task.CompletedTask;
+        }
+
+        var cwd = arguments.TryGetProperty("cwd", out var cwdElement) ? cwdElement.GetString() : null;
+        var velaPath = arguments.TryGetProperty("velaPath", out var velaElement) ? velaElement.GetString() : null;
+
+        // The system reads these texts until their first null character, so the rest would be lost without a message.
+        string?[] texts = [cwd, velaPath, .. args];
+        if (texts.Any(static text => text?.Contains('\0') == true))
+        {
+            SendResponse(requestSeq, "launch", success: false, message: "'cwd', 'velaPath' and 'args' cannot have null characters.");
+            return Task.CompletedTask;
+        }
+
         _launch = new LaunchConfig(
-            Path.GetFullPath(program),
+            fullPath,
             [.. args],
-            arguments.TryGetProperty("cwd", out var cwdElement) ? cwdElement.GetString() : null,
+            cwd,
             arguments.TryGetProperty("stopOnEntry", out var stopElement) && stopElement.ValueKind == JsonValueKind.True,
-            arguments.TryGetProperty("velaPath", out var velaElement) ? velaElement.GetString() : null);
+            velaPath);
         SendResponse(requestSeq, "launch", success: true);
         SendEvent("initialized");
         return Task.CompletedTask;
@@ -680,8 +734,10 @@ internal sealed class DapServer : IDisposable
         {
             using var document = JsonDocument.Parse(hello);
             var root = document.RootElement;
-            if (!root.TryGetProperty("type", out var type) || !type.ValueEquals("hello"u8)
-                || !root.TryGetProperty("token", out var tokenElement) || tokenElement.GetString() is not { } presented)
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || !type.ValueEquals("hello"u8)
+                || !root.TryGetProperty("token", out var tokenElement) || tokenElement.ValueKind != JsonValueKind.String
+                || tokenElement.GetString() is not { } presented)
             {
                 return false;
             }
@@ -693,6 +749,115 @@ internal sealed class DapServer : IDisposable
         catch (JsonException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Accepts connections until one presents the session token in its first line. Then it closes the port and the others. Any
+    /// program of this computer can connect, so the connections wait at the same time and none of them delays the debuggee.
+    /// </summary>
+    /// <param name="listener">The started listener of the debug port.</param>
+    /// <param name="sessionToken">The token of this session.</param>
+    /// <param name="helloTimeout">How long a connection can take to send its first line.</param>
+    /// <returns>The connection of the debuggee and the reader of its next lines.</returns>
+    internal static async Task<(TcpClient Client, StreamReader Reader)> AcceptAuthenticatedAsync(TcpListener listener, string sessionToken, TimeSpan helloTimeout)
+    {
+        var waiting = new List<(TcpClient Client, Task<StreamReader?> Hello)>();
+        var next = AcceptAsync(listener.AcceptTcpClientAsync);
+        try
+        {
+            while (true)
+            {
+                await Task.WhenAny([next, .. waiting.Select(static connection => connection.Hello)]).ConfigureAwait(false);
+                for (var i = waiting.Count - 1; i >= 0; i--)
+                {
+                    var (client, hello) = waiting[i];
+                    if (!hello.IsCompleted)
+                    {
+                        continue;
+                    }
+
+                    waiting.RemoveAt(i);
+                    if (await hello.ConfigureAwait(false) is { } reader)
+                    {
+                        return (client, reader);
+                    }
+
+                    client.Dispose();
+                }
+
+                if (next.IsCompleted)
+                {
+                    if (waiting.Count == MaxWaitingConnections)
+                    {
+                        // The debuggee speaks as soon as it connects, so the oldest silent connection is not the debuggee.
+                        waiting[0].Client.Dispose();
+                        waiting.RemoveAt(0);
+                    }
+
+                    var client = await next.ConfigureAwait(false);
+                    waiting.Add((client, ReadHelloAsync(client, sessionToken, helloTimeout)));
+                    next = AcceptAsync(listener.AcceptTcpClientAsync);
+                }
+            }
+        }
+        finally
+        {
+            listener.Stop();
+            foreach (var (client, _) in waiting)
+            {
+                client.Dispose();
+            }
+
+            // A connection that arrived at the same time belongs to nobody.
+            _ = next.ContinueWith(static last => last.Result.Dispose(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>Returns the next connection. One that the other side ended before it was accepted is an error of that one only.</summary>
+    internal static async Task<TcpClient> AcceptAsync(Func<Task<TcpClient>> accept)
+    {
+        while (true)
+        {
+            try
+            {
+                return await accept().ConfigureAwait(false);
+            }
+            catch (SocketException exception) when (exception.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+            {
+                // Wait for the next one.
+            }
+        }
+    }
+
+    /// <summary>Returns the reader of a connection whose first line has the session token, or null for any other one.</summary>
+    private static async Task<StreamReader?> ReadHelloAsync(TcpClient client, string sessionToken, TimeSpan timeout)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(timeout);
+            var reader = new StreamReader(client.GetStream(), Encoding.UTF8);
+            var line = new char[MaxHelloLength];
+            for (var length = 0; length < line.Length; length++)
+            {
+                // The reader has its own buffer, and keeps there what follows the line.
+                if (await reader.ReadAsync(line.AsMemory(length, 1), limit.Token).ConfigureAwait(false) == 0)
+                {
+                    return null;
+                }
+
+                if (line[length] == '\n')
+                {
+                    return IsValidHello(new string(line, 0, length), sessionToken) ? reader : null;
+                }
+            }
+
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException)
+        {
+            // The connection ended, was closed to make room or said nothing in time.
+            return null;
         }
     }
 
@@ -990,32 +1155,42 @@ internal sealed class DapServer : IDisposable
 
         private static string ResolveVelaPath(string? configured)
         {
-            if (!string.IsNullOrWhiteSpace(configured))
+            var chosen = string.IsNullOrWhiteSpace(configured) ? Environment.GetEnvironmentVariable("VELA_PATH") : configured;
+            if (string.IsNullOrEmpty(chosen))
             {
-                return configured;
+                chosen = "vela";
             }
 
-            if (Environment.GetEnvironmentVariable("VELA_PATH") is { Length: > 0 } fromEnvironment)
-            {
-                return fromEnvironment;
-            }
-
-            var executable = OperatingSystem.IsWindows() ? "vela.exe" : "vela";
-            var adjacent = Path.Combine(AppContext.BaseDirectory, executable);
-            return File.Exists(adjacent) ? adjacent : executable;
+            return Path.GetFileName(chosen) != chosen ? chosen : FindProgram(chosen)
+                ?? throw new InvalidOperationException($"'{chosen}' is not beside the debug adapter or in the folders of PATH. Set 'velaPath' to the path of the compiler.");
         }
+
+        /// <summary>
+        /// Returns the absolute path of a program that is beside this one or in one of the absolute folders of <c>PATH</c>, or null.
+        /// </summary>
+        private static string? FindProgram(string name)
+        {
+            // Windows completes a name without an extension with .exe when it starts a program.
+            var file = OperatingSystem.IsWindows() && !Path.HasExtension(name) ? name + ".exe" : name;
+            return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(Path.IsPathFullyQualified)
+                .Prepend(AppContext.BaseDirectory)
+                .Select(folder => Path.Combine(folder, file))
+                .FirstOrDefault(IsExecutable);
+        }
+
+        private static bool IsExecutable(string path) => File.Exists(path)
+            && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0);
 
         private async Task AcceptAndServeAsync()
         {
             try
             {
-                if (!await AcceptAuthenticatedAsync().ConfigureAwait(false))
-                {
-                    return;
-                }
-
+                (_debuggee, var reader) = await AcceptAuthenticatedAsync(_listener!, _sessionToken, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                _debuggeeReader = reader;
+                _debuggeeWriter = new StreamWriter(_debuggee.GetStream(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
                 SendConfig();
-                var reader = _debuggeeReader!;
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
                     using var document = JsonDocument.Parse(line);
@@ -1041,49 +1216,11 @@ internal sealed class DapServer : IDisposable
                     _server.SendStopped(reason);
                 }
             }
-            catch (Exception exception) when (exception is IOException or SocketException or JsonException or ObjectDisposedException or OperationCanceledException)
+            catch (Exception exception) when (exception is IOException or SocketException or JsonException or InvalidOperationException or OperationCanceledException)
             {
                 // The debuggee went away; the exit watcher reports the end of the session.
             }
         }
-
-        /// <summary>Accepts connections until one presents the session token in its hello line.</summary>
-        /// <returns>Whether an authenticated debuggee connected.</returns>
-        private async Task<bool> AcceptAuthenticatedAsync()
-        {
-            while (true)
-            {
-                var candidate = await _listener!.AcceptTcpClientAsync().ConfigureAwait(false);
-                var stream = candidate.GetStream();
-                var reader = new StreamReader(stream, Encoding.UTF8);
-                string? hello;
-                using (var helloTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                {
-                    try
-                    {
-                        hello = await reader.ReadLineAsync(helloTimeout.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // A connection that never says hello must not hold the session hostage.
-                        hello = null;
-                    }
-                }
-
-                if (hello is not null && IsValidHello(hello))
-                {
-                    _debuggee = candidate;
-                    _debuggeeReader = reader;
-                    _debuggeeWriter = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
-                    return true;
-                }
-
-                reader.Dispose();
-                candidate.Dispose();
-            }
-        }
-
-        private bool IsValidHello(string hello) => DapServer.IsValidHello(hello, _sessionToken);
 
         private async Task ForwardAsync(StreamReader reader, string category)
         {

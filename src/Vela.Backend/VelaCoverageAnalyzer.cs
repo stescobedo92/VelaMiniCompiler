@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Vela.Backend;
 
@@ -82,14 +83,19 @@ public static class VelaCoverageAnalyzer
             }
 
             var start = index + found + HitPrefix.Length;
-            var end = span[start..].IndexOf('"');
-            if (end < 0)
+            var end = start;
+            while (end < span.Length && span[end] != '"')
+            {
+                end += span[end] == '\\' ? 2 : 1;
+            }
+
+            if (end >= span.Length)
             {
                 break;
             }
 
-            locations.Add(Unescape(span.Slice(start, end)));
-            index = start + end + 1;
+            locations.Add(Unescape(span[start..end]));
+            index = end + 1;
         }
 
         return [.. locations];
@@ -152,8 +158,6 @@ public static class VelaCoverageAnalyzer
         return path.Length > 0 && line > 0;
     }
 
-    private static string Unescape(ReadOnlySpan<char> value) =>
-        value.IndexOf('\\') < 0
-            ? value.ToString()
-            : value.ToString().Replace("\\\\", "\\", StringComparison.Ordinal).Replace("\\\"", "\"", StringComparison.Ordinal);
+    /// <summary>Undoes <see cref="CSharpEmitter.EscapeText"/>, whose escapes mean the same in a regular expression.</summary>
+    private static string Unescape(ReadOnlySpan<char> value) => value.Contains('\\') ? Regex.Unescape(value.ToString()) : value.ToString();
 }

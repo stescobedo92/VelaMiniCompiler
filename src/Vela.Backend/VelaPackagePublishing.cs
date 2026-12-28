@@ -564,8 +564,9 @@ public sealed class VelaRegistryClient : IDisposable
             var text = string.Concat(detail.GetString()!.Where(static character => !char.IsControl(character)));
             return text.Length == 0 ? null : text.Length <= MaxDetailLength ? text : text[..MaxDetailLength] + "...";
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
+            // The second one is for an escape that is half of a character. The HTTP status explains the failure on its own.
             return null;
         }
     }

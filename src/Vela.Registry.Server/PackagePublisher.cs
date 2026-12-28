@@ -181,8 +181,8 @@ internal sealed class PackagePublisher(
     }
 
     /// <summary>
-    /// Publishes many archives in one transaction with one signature. The operator does it, so the limits of accounts do not
-    /// apply, and a version that was removed returns if the archive is the same.
+    /// Publishes many archives in one transaction with one signature. The operator does it, so the limits of accounts and the
+    /// rule about similar names do not apply, and a version that was removed returns if the archive is the same.
     /// </summary>
     /// <returns>How many versions are new, and why others that are not published either were skipped.</returns>
     public async Task<(int Added, IReadOnlyList<string> Skipped)> ImportAsync(Caller owner, IReadOnlyList<StagedPackage> batch)
@@ -264,6 +264,11 @@ internal sealed class PackagePublisher(
         }
 
         AuthorizeOwner(session, caller, id, staged);
+        if (id == 0)
+        {
+            PackageManager.EnsureNotConfusable(session, caller, staged.Name);
+        }
+
         quota.EnsureAccountAllows(session, caller.UserId, staged.StoredBytes, newPackage: id == 0);
         quota.EnsureSpace(session, staged.StoredBytes);
         return id;
@@ -314,7 +319,8 @@ internal sealed class PackagePublisher(
         if (id == 0)
         {
             id = session.Insert(
-                "INSERT INTO packages(name, created_at, updated_at) VALUES($name, $now, $now)", ("$name", manifest.Name), ("$now", now));
+                "INSERT INTO packages(name, folded, created_at, updated_at) VALUES($name, $folded, $now, $now)",
+                ("$name", manifest.Name), ("$folded", SimilarNames.Fold(manifest.Name)), ("$now", now));
             session.Execute("INSERT INTO owners(package_id, user_id) VALUES($package, $user)", ("$package", id), ("$user", caller.UserId));
         }
 

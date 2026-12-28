@@ -6,9 +6,14 @@
 
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
+- **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
+- **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
+- **Changed, tools:** `vela doc` and `vela portable` stop when the path where they write goes through a symbolic link that is inside the working folder. If the link is yours, write the real folder in `--output`.
+- **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
 
 ### Performance
 
+- A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 - Loops whose path depends on the data have two versions, and the program chooses while it runs. In the new one, a `while` that only moves an index, such as `while a[i] < pivot { i += 1; }`, compares four or more elements at once on x64 processors, and an `&&` or `||` of three or four elements of arrays has one jump instead of one for each element. While the processor can guess how they end, the loop uses the normal version. See [what they need and which cases take longer](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#after-0-14).
 - `i += 1` and `i -= 1` have no check after the program has read or changed `a[i]`, because that index is not negative and the next one fits in an `Int`.
 
@@ -17,13 +22,44 @@
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
 
+### Fixed
+
+- **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
+- The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
+- **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
+- **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.
+- **Tools:** the messages of `vela` show the control characters of a source, a manifest or a registry as visible characters, such as `␛`, and indent the second and next lines of an error. A Windows console without UTF-8 shows `?` instead of the symbols that its code page writes as control characters, such as `→`. The output of your program does not change.
+- **NuGet:** a build does not give the analyzers and the source generators of the packages in `[nuget]` to the compiler of C#.
+- **Tools:** the files `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` of the folders above an installed compiler do not change a build.
+
+### Security
+
+Compile your programs again to include the changes in collections, processes, JSON and GraphQL.
+
+- **Collections:** `HashSet`, `OrderedMap`, `SortedMap`, `MultiMap`, `LruCache`, `UnionFind` and `HashMap`, except `HashMap<Int, Int>`, which has its own table, compute the hash of numbers, `Date`, `Instant` and `Uuid` with a secret of the process. An operation keeps its expected cost with any of these keys that a client sends. Finding a number takes 2 or 3 ns more in a small set, which is about twice the time, and 6 to 9 ns more among a million random numbers. Adding one usually takes up to 30% more. The largest differences are with a million keys, where finding can take 2.5 times as long with `Double` and 3.5 times with a `Decimal` of more than 19 digits.
+- **Processes:** the time limit of `system.exec` includes the output. Until 0.14 a process that the program left in the background could keep the call waiting after the limit. Now the result has `timed_out`, `-1` as its exit code and what was written until then. An output that is cut at `max_output_bytes` has no gaps and ends in a whole character.
+- **JSON:** `json.is_valid` returns `false` for a text with half of a character, such as `"\ud800"`, as `json.read` and `json.deserialize` already did. `json.compact`, `json.pretty` and `json.try_get_text` report it as a format error that a program can handle, and the other `json.try_get` functions can report it when a name has it. `json.is_valid` takes about half the time with a short text.
+- **GraphQL:** the size of the arguments that the fields of a request read has a limit: 10 times what the request sends, and 1 MiB more. A request over the limit is refused before any field runs. A name that is repeated in an object written as the argument of an untyped field is an error, as in a typed one. When an operation has variables, a name with half of a character is an error of the request. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/graphql.html#limits).
+- **Registry server:** the log has a line for each sign-in, change of an account, key, package or owner, and each refused change, with the account, the key and the address. `audit` also lists `create-admin` and `reset-password`. See [the events](https://stescobedo92.github.io/VelaMiniCompiler/registry-security.html#security-log).
+- **Registry server:** the answers have a restrictive `Content-Security-Policy` and `Referrer-Policy`, and `Strict-Transport-Security` over HTTPS. If your proxy adds the last one, remove it there.
+- **Registry server:** a new package name cannot differ from another one only in its separators, such as `acme-http` and `acme.http`. A reserved prefix also covers the names with other separators. Existing packages do not change.
+- **Registry server:** a new password cannot be one of the most used ones. The handle, the email address and the name of the registry do not count towards its length. Current passwords keep working.
+- **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.
+- **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.
+- **Registry server:** after a change of password or of two-factor authentication, or after `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that makes the change gets a new token.
+
 ### Documentation
 
+- [Performance](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#general) compares fourteen more programs with C++, Rust, Go and C#. They were written after the optimizer, and in them Vela is behind C++, Rust and Go, and level with C#. `node benchmarks/languages/run.mjs --suite general` repeats the comparison.
 - The [stability policy](https://stescobedo92.github.io/VelaMiniCompiler/reference/stability.html) says what 1.x will keep compatible, how a function is retired, how long each version gets fixes and what 1.0 still needs.
 
 ## 0.14.0 — 2026-12-28
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-14-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-14-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
+
+### Upgrading
+
+- **Changed, HTTP:** the client raises `VelaNetworkException` when a redirect would send the body of a request to another scheme, host or port. Until 0.13 it sent the body there. This happens with a 307 or 308 answer, and with a 301 or 302 answer to a method other than `POST`. To accept the new address, call `http.request_send` with `max_redirects` 0, check `Location` against the origins you trust and make a new request. A redirect from `http` to `https` on the same host also drops the headers that are not public, such as `Authorization`. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/rest.html#client-safety-defaults).
 
 ### Performance
 

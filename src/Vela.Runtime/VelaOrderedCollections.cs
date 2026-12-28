@@ -38,7 +38,7 @@ public sealed class VelaSortedMap<TKey, TValue>
     public VelaSortedMap()
     {
         _keys = new SortedSet<TKey>(VelaOrdering.Comparer<TKey>());
-        _values = new Dictionary<TKey, TValue>(EqualityComparer<TKey>.Default);
+        _values = new Dictionary<TKey, TValue>(VelaKeyComparer<TKey>.Instance);
     }
 
     /// <summary>Gets the number of key-value pairs stored in the map.</summary>

@@ -255,7 +255,7 @@ When a redirect changes the scheme, host or port, only these headers
 follow it: `Accept`, `Accept-Encoding`, `Accept-Language`,
 `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`,
 `If-Modified-Since`, `If-None-Match`, `Range` and `User-Agent`. Before sending
-credentials to a redirect target, disable redirects, check `Location` against
+credentials or a body to a redirect target, disable redirects, check `Location` against
 the origins you trust and make a new request.
 
 The headers of a request are lines of text. Build them with `http.add_header`,

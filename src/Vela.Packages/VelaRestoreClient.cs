@@ -150,7 +150,7 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException(VelaPackageName.DescribeInvalidName(packageName));
         }
 
-        var registryUri = ParseRegistryUrl(registryUrl);
+        var registryUri = VelaRegistrySource.ParseAddress(registryUrl);
         try
         {
             await using var trustLock = await _trustStore.AcquireLockAsync(TufTrustStore.NormalizeSource(registryUri), cancellationToken).ConfigureAwait(false);
@@ -161,7 +161,7 @@ public sealed class VelaRestoreClient : IDisposable
         }
         catch (TufVerificationException ex)
         {
-            throw new VelaRegistryRestoreException(ex.Message, ex);
+            throw NotTrusted(registryUri, ex);
         }
         catch (VelaDependencyArchiveException ex)
         {
@@ -184,7 +184,7 @@ public sealed class VelaRestoreClient : IDisposable
     public async Task<VelaRegistryTrust> TrustAsync(string registryUrl, string? fingerprint, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registryUrl);
-        var registryUri = ParseRegistryUrl(registryUrl);
+        var registryUri = VelaRegistrySource.ParseAddress(registryUrl);
         var expected = fingerprint?.Trim().Replace(":", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
         if (expected is not null && (expected.Length != 64 || expected.AsSpan().ContainsAnyExcept(HexDigits)))
         {
@@ -234,24 +234,15 @@ public sealed class VelaRestoreClient : IDisposable
         }
         catch (TufVerificationException exception)
         {
-            throw new VelaRegistryRestoreException(exception.Message, exception);
+            throw NotTrusted(registryUri, exception);
         }
     }
 
     /// <inheritdoc />
     public void Dispose() => _http.Dispose();
 
-    private static Uri ParseRegistryUrl(string registryUrl)
-    {
-        if (!Uri.TryCreate(registryUrl, UriKind.Absolute, out var registryUri))
-        {
-            throw new VelaRegistryRestoreException($"Registry URL '{registryUrl}' is not a valid absolute URI.");
-        }
-
-        return registryUri.Scheme is "file" or "http" or "https"
-            ? registryUri
-            : throw new VelaRegistryRestoreException($"Registry scheme '{registryUri.Scheme}' is not supported.");
-    }
+    private static VelaRegistryRestoreException NotTrusted(Uri registryUri, TufVerificationException cause) =>
+        new($"Registry '{TufTrustStore.NormalizeSource(registryUri)}' cannot be trusted: {cause.Message}", cause);
 
     // The operator's fingerprint may be older than the last yearly renewal of the root.
     private async Task<TufTrustedRoot?> FindPublishedRootAsync(
@@ -1051,7 +1042,7 @@ public sealed class VelaRestoreClient : IDisposable
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(indexJson);
+            document = UntrustedJson.Parse(indexJson);
         }
         catch (JsonException ex)
         {
@@ -1110,7 +1101,7 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException($"Registry request to '{url}' failed with HTTP {(int)response.StatusCode}.");
         }
 
-        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return await UntrustedJson.ReadTextAsync(response.Content, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task DownloadFileAsync(Uri url, string destinationPath, long maxBytes, CancellationToken cancellationToken)
@@ -1129,7 +1120,14 @@ public sealed class VelaRestoreClient : IDisposable
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using var file = new FileStream(destinationPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, CopyBufferSize, useAsync: true);
-        await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await CopyBoundedAsync(stream, file, maxBytes, url.ToString(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex))
+        {
+            throw new VelaRegistryRestoreException($"Registry download from '{url}' failed: {ex.Message}", ex);
+        }
     }
 
     private async Task<HttpResponseMessage> SendAsync(
@@ -1141,7 +1139,7 @@ public sealed class VelaRestoreClient : IDisposable
         {
             return await _http.SendAsync(request, completionOption, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (UntrustedJson.IsBadAnswer(ex))
         {
             throw new VelaRegistryRestoreException($"Registry request to '{request.RequestUri}' failed: {ex.Message}", ex);
         }
