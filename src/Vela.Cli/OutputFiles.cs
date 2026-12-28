@@ -15,6 +15,14 @@ internal static class OutputFiles
         File.WriteAllText(path, text, new UTF8Encoding(false));
     }
 
+    /// <summary>Writes a text file and replaces a previous one, unless the user stops the command.</summary>
+    /// <exception cref="VelaPackageException">The path goes through a link of the working folder.</exception>
+    internal static Task WriteTextAsync(string path, string text, CancellationToken cancellation)
+    {
+        RequireNoLinks(path);
+        return File.WriteAllTextAsync(path, text, cancellation);
+    }
+
     /// <summary>
     /// Checks that a path does not go through a link that is inside the working folder. Those links come with the sources of a
     /// project, so they do not decide where a command writes. The ones of other folders belong to the user.

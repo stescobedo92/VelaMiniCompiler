@@ -3,6 +3,7 @@ include vela.core.time as time;
 include vela.core.json as json;
 include vela.core.console as console;
 include vela.core.text as text;
+include vela.core.encoding as encoding;
 
 class VelaLogger(
     logger_name: Text,
@@ -38,7 +39,7 @@ class VelaLogger(
             output = "{\"timestamp\":" + text.from_long(time.utc_unix_milliseconds()) + ",\"level\":" + json.quote(level_name) + ",\"logger\":" + json.quote(logger_name) + ",\"message\":" + json.quote(message) + context_json + "}";
         }
         else {
-            output = self.colorize(level, "[" + level_name + "] " + logger_name + ": " + one_line(message));
+            output = self.colorize(level, "[" + level_name + "] " + one_line(logger_name) + ": " + one_line(message));
         }
 
         if level == 4 {
@@ -62,11 +63,27 @@ class VelaLogger(
     }
 }
 
-// A message can contain what somebody else wrote. A line break would add a false line to the log, and an escape character
-// would change the terminal of whoever reads it.
+// A message can contain what somebody else wrote. A line break would add a false line to the log, and other control
+// characters would hide part of the line or change the terminal of whoever reads it. That message is written as JSON.
 fn one_line(message: Text) -> Text {
-    let lines = text.replace(text.replace(message, "\r", "\\r"), "\n", "\\n");
-    return text.replace(lines, text.from_code_point(27), "\\e");
+    if !has_control(message) {
+        return message;
+    }
+
+    // Base64 replaces half of a character, which a cut can leave at the end of a text. JSON does not accept it.
+    return json.quote(encoding.base64_decode(encoding.base64_encode(message)));
+}
+
+// The control characters are 0 to 31 and 127 to 159. A tab cannot do any of that.
+fn has_control(message: Text) -> Bool {
+    for code in 0..160 {
+        if (code < 32 && code != 9) || code > 126 {
+            if text.contains(message, text.from_code_point(code)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /// Creates a configurable logger. Levels are Trace=0, Debug=1, Info=2, Warn=3, Error=4.
