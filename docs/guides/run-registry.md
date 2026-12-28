@@ -163,8 +163,8 @@ something else shares the network. Otherwise that something chooses an address f
 attempt, and the limits of wrong passwords do not stop it. In the network of the example,
 start Caddy with `--ip 172.30.0.2` and use `Registry__TrustedProxies=172.30.0.2`. Docker
 gives the other containers an address of `--ip-range`, so none of them gets that one. A
-network without this option can give it to another container: remove its containers and the
-network, and create them again.
+network without this option can give it to another container: [save the
+log](#upgrade) of its containers, remove them and the network, and create them again.
 
 If the proxy is on another computer:
 
@@ -239,12 +239,12 @@ base images:
 docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
 ```
 
-The container that runs keeps the old image. Replace it, and save its log first, because
-Docker deletes the log with the container:
+The container that runs keeps the old image. Stop it, save its log and remove it. Docker
+deletes the log with the container:
 
 ```sh
-docker logs registry > registry.log 2>&1
-docker stop registry && docker rm registry
+docker stop registry
+docker logs registry > "registry-$(date +%F-%H%M%S).log" 2>&1 && docker rm registry
 ```
 
 Then repeat the `docker run` command. The data is in the volume `registry-data`.

@@ -131,7 +131,7 @@ packages.example {
 
 El puerto 8080 sigue respondiendo sin cifrar para `healthcheck`, así que no lo publiques. Reemplaza el certificado antes de que pasen los 365 días y reinicia los dos.
 
-El cifrado no dice quién se conecta. El servidor cree la dirección que indica un proxy de confianza, así que `Registry__TrustedProxies` debe tener solo la dirección del proxy cuando hay algo más en la red. Si no, ese otro equipo elige una dirección para cada intento, y los límites de contraseñas incorrectas no lo detienen. En la red del ejemplo, inicia Caddy con `--ip 172.30.0.2` y usa `Registry__TrustedProxies=172.30.0.2`. Docker da a los demás contenedores una dirección de `--ip-range`, así que ninguno recibe esa. Una red sin esta opción puede dársela a otro contenedor, así que quita sus contenedores y la red, y créalos de nuevo.
+El cifrado no dice quién se conecta. El servidor cree la dirección que indica un proxy de confianza, así que `Registry__TrustedProxies` debe tener solo la dirección del proxy cuando hay algo más en la red. Si no, ese otro equipo elige una dirección para cada intento, y los límites de contraseñas incorrectas no lo detienen. En la red del ejemplo, inicia Caddy con `--ip 172.30.0.2` y usa `Registry__TrustedProxies=172.30.0.2`. Docker da a los demás contenedores una dirección de `--ip-range`, así que ninguno recibe esa. Una red sin esta opción puede dársela a otro contenedor, así que [guarda el registro de eventos](#upgrade) de sus contenedores, quítalos junto con la red y créalos de nuevo.
 
 Si el proxy está en otro equipo, sigue estos pasos.
 
@@ -184,11 +184,11 @@ La imagen también contiene .NET y partes de Ubuntu, que tienen sus propias actu
 docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
 ```
 
-El contenedor en marcha sigue con la imagen anterior. Reemplázalo y guarda antes su registro de eventos, porque Docker lo borra con el contenedor.
+El contenedor en marcha sigue con la imagen anterior. Detenlo, guarda su registro de eventos y quítalo. Docker borra ese registro con el contenedor.
 
 ```sh
-docker logs registry > registry.log 2>&1
-docker stop registry && docker rm registry
+docker stop registry
+docker logs registry > "registry-$(date +%F-%H%M%S).log" 2>&1 && docker rm registry
 ```
 
 Después repite el comando `docker run`. Los datos están en el volumen `registry-data`.
