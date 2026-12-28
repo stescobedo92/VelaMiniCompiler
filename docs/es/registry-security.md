@@ -99,7 +99,7 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 - Una contraseña tiene de 10 a 256 caracteres, con al menos cinco distintos. El nombre de usuario, el correo, el nombre del registro y las palabras `vela`, `registry`, `package` y `packages` no cuentan para llegar a ellos. El servidor también rechaza unas 8900 de las [contraseñas más usadas](https://github.com/danielmiessler/SecLists).
 - Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas incorrectas en 15 minutos, el nombre escrito queda bloqueado para la red que las envió, y tras cien, para todas. Así, quien es dueño de la cuenta puede entrar desde otro lugar mientras alguien prueba contraseñas. El nombre de usuario y el correo se cuentan por separado, para que las respuestas no revelen que pertenecen a la misma cuenta.
 - Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
-- La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.
+- La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces. El reloj del teléfono puede tener hasta 30 segundos de error, adelantado o atrasado.
 - Una sesión termina 14 días después de su último uso y, como máximo, 30 días después de iniciarse. Está en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
 - Iniciar sesión cierra la que ya tenía el navegador. Una cuenta puede tener 50 sesiones, y un inicio de sesión más cierra la más antigua. Cada persona puede [ver sus sesiones y cerrar una](#sessions).
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
@@ -125,6 +125,38 @@ Hay dos puntos que requieren tu atención.
 
 - Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
 - El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
+
+## Qué guarda el servidor {#stored-data}
+
+Estos son todos los datos de personas y todos los secretos que guarda el servidor, de más a menos delicados.
+
+| Nivel | Datos | Dónde están y quién puede leerlos |
+| --- | --- | --- |
+| Secreto | Contraseñas, tokens de sesión, claves de API y códigos de recuperación | En la base de datos solo están sus resúmenes |
+| Secreto | Secretos de la verificación en dos pasos | En la base de datos, cifrados con las claves del directorio `protection` |
+| Secreto | Las claves de `protection` y la clave de destinos | En archivos que solo necesita leer el servicio. La clave de destinos no está en el directorio de datos ni en las copias |
+| Personal | Direcciones de correo | En la base de datos, sin cifrar. La API muestra cada una solo a su propia cuenta |
+| Personal | Direcciones desde las que se conectan los clientes | Solo en el [registro de eventos](#security-log). Tú decides quién lo lee y cuánto tiempo lo conservas |
+| Interno | Avisos sobre paquetes, prefijos reservados, límites de las cuentas e historial de `audit` | En la base de datos. Quien administra lee los dos primeros con la API y los demás con un comando |
+| Interno | Nombre, permisos y fechas de las claves de API, fechas de las sesiones e invitaciones | En la base de datos. La API los muestra a la cuenta, y las invitaciones también a los propietarios del paquete |
+| Público | Nombres de las cuentas y sus perfiles, paquetes, propietarios y número de descargas | Cualquiera puede leerlos. Una descarga se cuenta sin la dirección |
+
+Ningún comando borra una cuenta. `disable-account` la cierra y conserva su nombre y su correo, para que nadie más pueda usar ese nombre.
+
+## Claves y algoritmos {#cryptography}
+
+| Clave o valor | Algoritmo | Para qué sirve | Cuánto dura |
+| --- | --- | --- | --- |
+| Clave raíz, nunca en el servidor | ECDSA P-256 con SHA-256 | Firma el documento que dice qué claves son válidas | El documento dura un año. `renew-trust` firma el siguiente con la misma clave |
+| Clave de destinos | ECDSA P-256 con SHA-256 | Firma la lista de paquetes | Hasta `renew-trust --new-targets-key` |
+| Claves de `protection` | AES-256 en modo CBC con HMAC-SHA-256 | Cifran los secretos de la verificación en dos pasos | El servidor crea una nueva cada 90 días. Conserva las antiguas para leer lo que cifraron, así que no las borres |
+| Secreto de la verificación en dos pasos, 160 bits aleatorios | HMAC-SHA-1, como exigen RFC 6238 y las aplicaciones de códigos | Comprueba los códigos de seis cifras | Hasta que la persona desactive la verificación |
+| Contraseña | PBKDF2 con HMAC-SHA-512, 210 000 iteraciones y una sal aleatoria | Comprueba la contraseña | El siguiente inicio de sesión actualiza un resumen con menos iteraciones |
+| Token de sesión y clave de API, 256 bits aleatorios | SHA-256 | Encuentra la sesión o la clave | Una sesión, 30 días como máximo, y una clave, un año como máximo |
+| Código de recuperación, 125 bits aleatorios | SHA-256 | Sustituye a un código de seis cifras | Un uso |
+| Archivo de un paquete | SHA-256 | Detecta un archivo que cambió | Siempre, porque una versión no cambia |
+
+Cada clave sirve solo para lo que dice su fila. Los tres resúmenes de valores aleatorios no llevan sal, porque nadie puede probar tantos valores. El certificado y la clave de HTTPS son de tu proxy, y el servidor no los tiene.
 
 ## Cabeceras de las respuestas {#headers}
 

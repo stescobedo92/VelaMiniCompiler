@@ -137,7 +137,8 @@ the operator of the server can [remove one](#removal).
 - Ten wrong two-factor codes block the account for every network, because whoever
   sends them knows the password.
 - Two-factor authentication uses time-based codes, with ten recovery codes that
-  work once. A code cannot be used twice.
+  work once. A code cannot be used twice. The clock of the phone can be up to 30
+  seconds wrong in each direction.
 - A session ends 14 days after its last use, and 30 days after the sign-in at the
   latest. It is in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie. A request
   that uses the cookie to change something must come from the site's own origin.
@@ -179,6 +180,42 @@ Two points need your attention:
 - The registration form cannot send a confirmation email. When an address is
   already in use, the answer is neutral, but it is not the answer of a new
   account. Keep registration closed if that matters to you.
+
+## What the server stores {#stored-data}
+
+These are all the data about people and all the secrets that the server stores, from the
+most to the least sensitive:
+
+| Level | Data | Where it is and who can read it |
+| --- | --- | --- |
+| Secret | Passwords, session tokens, API keys and recovery codes | Only their hashes are in the database |
+| Secret | Secrets of two-factor authentication | In the database, encrypted with the keys of the `protection` directory |
+| Secret | The keys of `protection`, and the targets key | In files that only the service needs to read. The targets key is not in the data directory or in the backups |
+| Personal | Email addresses | In the database, without encryption. The API shows each one only to its own account |
+| Personal | The addresses that clients connect from | Only in the [log](#security-log). You decide who reads it and for how long you keep it |
+| Internal | Reports about packages, reserved prefixes, limits of the accounts and the history of `audit` | In the database. Administrators read the first two through the API, and the operator reads the others with a command |
+| Internal | Names, scopes and dates of API keys, dates of sessions, and invitations | In the database. The API shows them to the account, and invitations also to the owners of the package |
+| Public | Names of accounts and their profiles, packages, owners and download counts | Anyone can read them. A download is counted without the address |
+
+No command deletes an account. `disable-account` closes it and keeps its name and its
+email address, so that nobody else can take the name.
+
+## Keys and algorithms {#cryptography}
+
+| Key or value | Algorithm | What it is for | How long it lasts |
+| --- | --- | --- | --- |
+| Root key, never on the server | ECDSA P-256 with SHA-256 | Signs the document that says which keys are valid | The document lasts one year. `renew-trust` signs the next one with the same key |
+| Targets key | ECDSA P-256 with SHA-256 | Signs the list of packages | Until `renew-trust --new-targets-key` |
+| Keys of `protection` | AES-256 in CBC mode with HMAC-SHA-256 | Encrypt the secrets of two-factor authentication | The server creates a new one every 90 days. It keeps the old ones to read what they encrypted, so do not delete them |
+| Secret of two-factor authentication, 160 random bits | HMAC-SHA-1, as RFC 6238 and the authenticator apps require | Checks the six-digit codes | Until the person stops two-factor authentication |
+| Password | PBKDF2 with HMAC-SHA-512, 210,000 iterations and a random salt | Checks the password | The next sign-in updates a hash with fewer iterations |
+| Session token and API key, 256 random bits | SHA-256 | Finds the session or the key | 30 days at most for a session, one year at most for a key |
+| Recovery code, 125 random bits | SHA-256 | Replaces one six-digit code | One use |
+| Archive of a package | SHA-256 | Detects a file that changed | Always, because a version does not change |
+
+Each key is only for the purpose of its row. The three hashes of random values have no
+salt, because nobody can try so many values. The certificate and the key of HTTPS belong
+to your proxy, and the server does not have them.
 
 ## Headers of the answers {#headers}
 
