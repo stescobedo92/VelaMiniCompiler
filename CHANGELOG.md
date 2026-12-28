@@ -12,11 +12,15 @@
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
 - **Changed, tools:** `vela doc` and `vela portable` stop when the path where they write goes through a symbolic link that is inside the working folder. If the link is yours, write the real folder in `--output`.
 - **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
+- **Changed, NuGet:** a build reads the NuGet settings of your user and of the computer, and the `NuGet.Config` files from your user folder up to the root of the drive. Until 0.14 it also read those of the folders above the compiler and above `VELA_BUILD_DIR`. If one of them has a private feed, add it to the `NuGet.Config` of your user. A build also no longer looks for new versions of the workloads of the SDK or repairs them: use `dotnet workload update` and `dotnet workload repair`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#supply-chain).
 
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 - A `match` that names every case of an enum, an optional value or a `Result` does not test the last one, because no other value exists. A short function that only returns a `match` enters the loops that call it, so they do not copy the whole enum in each call. It stays a call when it creates lists or texts with values inside, or when no loop calls it. A recursion that calls the same function as a loop also gets its code, so it can use more stack in each level.
+- A loop that writes the same value at regular distances in an `Array<Bool>` that does not leave its function changes many elements at a time. The loop can go up or down, and be a `for` with a `step`, a `for` with an index such as `y * width + x`, or a `while`. The `sieve` test takes 36% less time. A loop that leaves the array still fails in the same iteration, with the same elements written. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/performance-tuning.html#bool-arrays).
+- A loop over an `Array<Double>` or an `Array<Float>` can use vectors when its index has more than one factor that the compiler does not know, as in `(z * height + y) * width + x`. With rows of 16 to 128 elements it takes from 45% to 90% less time.
+- A loop that reads what the iteration before wrote, such as a running sum in the rows of a table, no longer looks for vectors in each row. It takes from 10% to 25% less time with rows of 16 to 40 elements. One that reads other rows of the table that it writes, such as the elimination of a matrix, takes up to 25% less with rows of 12 to 48.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 
@@ -35,6 +39,7 @@
 - An enum with data can have exactly 256 variants.
 - A program with a field or a function called `System` builds when it also has a short function. Until 0.14 the generated C# could fail.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
+- A loop over an `Array<Double>` did not report the overflow of an `Int` in some indexes when the operations after it gave a valid index, as in `values[(j + 1 - 1) - k]` when `j` is the largest `Int`.
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
 - **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.

@@ -193,31 +193,46 @@ internal sealed partial class CSharpEmitter
         .Any(index => KeptElements.IsSame(index.Receiver, target.Receiver) && DistanceOf(index.Index, target.Index) == -1);
 
     /// <summary>Returns how far an index is from another one, or null when it is not always the same distance.</summary>
-    private static long? DistanceOf(ExpressionSyntax index, ExpressionSyntax other)
+    /// <param name="declared">The variables that both indexes can use in place of an expression, in the order of the program.</param>
+    private static long? DistanceOf(ExpressionSyntax index, ExpressionSyntax other, List<LetStatementSyntax>? declared = null)
     {
         var terms = new List<(ExpressionSyntax Term, int Count)>();
         var distance = Add(index, 1) + Add(other, -1);
+
+        // From the last one, all the uses of a variable are known before its value takes their place.
+        for (var last = (declared?.Count ?? 0) - 1; last >= 0; last--)
+        {
+            var let = declared![last];
+            var used = terms.FindIndex(each => each.Count != 0 && each.Term is NameExpressionSyntax name && name.Identifier.Text == let.Identifier.Text);
+            if (used >= 0)
+            {
+                var count = terms[used].Count;
+                terms[used] = (terms[used].Term, 0);
+                distance += Add(let.Initializer, count);
+            }
+        }
+
         return terms.TrueForAll(static term => term.Count == 0) ? distance : null;
 
-        long Add(ExpressionSyntax expression, int sign)
+        long Add(ExpressionSyntax expression, int count)
         {
             switch (Unwrap(expression))
             {
                 case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus } sum:
-                    return Add(sum.Left, sign) + Add(sum.Right, sign);
+                    return Add(sum.Left, count) + Add(sum.Right, count);
                 case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } difference:
-                    return Add(difference.Left, sign) + Add(difference.Right, -sign);
+                    return Add(difference.Left, count) + Add(difference.Right, -count);
                 case LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long and <= int.MaxValue and var value } }:
-                    return sign * value;
+                    return count * value;
                 case var term:
                     var known = terms.FindIndex(each => KeptElements.IsSame(each.Term, term));
                     if (known < 0)
                     {
-                        terms.Add((term, sign));
+                        terms.Add((term, count));
                     }
                     else
                     {
-                        terms[known] = (terms[known].Term, terms[known].Count + sign);
+                        terms[known] = (terms[known].Term, terms[known].Count + count);
                     }
 
                     return 0;
