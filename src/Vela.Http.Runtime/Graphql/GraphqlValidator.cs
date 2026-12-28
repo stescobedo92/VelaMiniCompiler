@@ -23,7 +23,7 @@ internal sealed class GraphqlValidator
     {
         _model = model;
         _document = document;
-        _budget = new GraphqlBudget(model.Limits);
+        _budget = new GraphqlBudget(model.Limits, document.Text.Length);
     }
 
     public static List<GraphqlRequestException> Validate(GraphqlModel model, GraphqlDocument document)
@@ -360,9 +360,9 @@ internal sealed class GraphqlValidator
                     : $"A variable cannot have the type '{type}'.", variable.Location);
                 type = null;
             }
-            else if (variable.Default is not null)
+            else if (variable.Default.Value is { } initial)
             {
-                GraphqlInputChecker.Check(type, variable.Default, isJson: false, (message, value) => Report(message, value.Location));
+                GraphqlInputChecker.Check(type, initial, isJson: false, (message, value) => Report(message, value.Location));
             }
 
             if (!variables.TryAdd(variable.Name, (variable, type)))
@@ -415,7 +415,7 @@ internal sealed class GraphqlValidator
         // A nullable variable can fill a required position if it has a default value.
         if (expected.Kind == GraphqlKind.NonNull && type.Kind != GraphqlKind.NonNull)
         {
-            return variable.Default is { Kind: not GraphqlValueKind.Null } && IsCompatible(type, expected.Item!);
+            return variable.Default.Value is { Kind: not GraphqlValueKind.Null } && IsCompatible(type, expected.Item!);
         }
 
         return IsCompatible(type, expected);

@@ -157,10 +157,12 @@ The server closes the channel when the client disconnects, when you close it you
 | Levels of fields | 20 | `gql.limits(schema, levels, fields, items)` |
 | Fields in all the operations of a document, after expanding fragments | 2,000 | `gql.limits` |
 | List items in a response | 100,000 | `gql.limits` |
+| Size of the arguments that the fields read | 1 MiB plus 10 times the size of the document and its variables | `gql.limits`: each field over 2,048 adds 512 bytes |
 | Nesting of the document text | 64 | Fixed |
 | Request body | The limit of the server | `http.set_max_body(server, bytes)` |
 
 - Check permissions inside the handler, or for the whole endpoint with `http.middleware`. An alias can request the same field several times.
+- An argument counts each time that a field reads it, also through a variable or a fragment. A request over this limit is refused before any field runs.
 - Call `gql.introspection(schema, false)` to hide the schema from clients.
 - Limit the size of each page in the handler, as `find` does in the example.
 - Add TLS, authentication and [rate limits](../overview/development#web) as for any other route.

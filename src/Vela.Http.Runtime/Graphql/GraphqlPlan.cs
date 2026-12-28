@@ -1,11 +1,22 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Vela.Http.Graphql;
 
 /// <summary>The fields to resolve on an object type, after merging every fragment that applies to it.</summary>
-internal sealed class GraphqlPlan(GraphqlPlanField[] fields)
+internal class GraphqlPlan(GraphqlPlanField[] fields)
 {
     public GraphqlPlanField[] Fields { get; } = fields;
+}
+
+/// <summary>The fields of an operation and what they read.</summary>
+internal sealed class GraphqlOperationPlan(GraphqlPlanField[] fields, long argumentsSize, Dictionary<string, long> variables) : GraphqlPlan(fields)
+{
+    /// <summary>The size of the arguments that the document has for these fields.</summary>
+    public long ArgumentsSize { get; } = argumentsSize;
+
+    /// <summary>How many times the fields read each variable.</summary>
+    public Dictionary<string, long> Variables { get; } = variables;
 }
 
 internal sealed class GraphqlPlanField(string name, GraphqlLocation location)
@@ -57,6 +68,8 @@ internal sealed class GraphqlPlanner
     private readonly GraphqlDocument _document;
     private readonly GraphqlContext? _context;
     private readonly GraphqlBudget _budget;
+    private readonly Dictionary<string, long> _variables = new(StringComparer.Ordinal);
+    private long _argumentsSize;
 
     private GraphqlPlanner(GraphqlModel model, GraphqlDocument document, GraphqlContext? context, GraphqlBudget budget)
     {
@@ -70,9 +83,13 @@ internal sealed class GraphqlPlanner
     /// Plans an operation. Without a <paramref name="context"/> the plan contains every field, whatever its
     /// <c>@skip</c> and <c>@include</c> say, which is what validation has to check.
     /// </summary>
-    public static GraphqlPlan Plan(
-        GraphqlModel model, GraphqlDocument document, GraphqlOperation operation, GraphqlContext? context, GraphqlBudget budget) =>
-        new GraphqlPlanner(model, document, context, budget).Merge(model.Root(operation.Kind)!, [operation.Selections], 1);
+    public static GraphqlOperationPlan Plan(
+        GraphqlModel model, GraphqlDocument document, GraphqlOperation operation, GraphqlContext? context, GraphqlBudget budget)
+    {
+        var planner = new GraphqlPlanner(model, document, context, budget);
+        var plan = planner.Merge(model.Root(operation.Kind)!, [operation.Selections], 1);
+        return new GraphqlOperationPlan(plan.Fields, planner._argumentsSize, planner._variables);
+    }
 
     private GraphqlPlan Merge(GraphqlType type, List<List<GraphqlSelection>> selections, int depth)
     {
@@ -126,6 +143,8 @@ internal sealed class GraphqlPlanner
         void Add(GraphqlFieldNode node, bool isIncluded)
         {
             _budget.UseField(node.Location);
+            _budget.UseArguments(node.ArgumentsSize, node.Location);
+            _argumentsSize += node.ArgumentsSize;
             if (!byName.TryGetValue(node.Key, out var group))
             {
                 group = new Group(node, _model.FindField(type, node.Name));
@@ -146,6 +165,10 @@ internal sealed class GraphqlPlanner
                 // Errors point to a field that was included.
                 group.Node = node;
                 groups.Add(group);
+                foreach (var variable in node.Variables)
+                {
+                    CollectionsMarshal.GetValueRefOrAddDefault(_variables, variable, out _)++;
+                }
             }
 
             if (node.Selections is not null)
@@ -241,9 +264,37 @@ internal sealed class GraphqlPlanner
     private static GraphqlRequestException Conflict(string name, GraphqlLocation location) =>
         new($"'{GraphqlInputChecker.Shorten(name)}' selects different fields or arguments. Give one of them an alias.", location);
 
-    private static bool HaveSameArguments(List<GraphqlArgument> first, List<GraphqlArgument> second) =>
-        first.Count == second.Count && first.TrueForAll(argument =>
-            second.Find(other => other.Name == argument.Name) is { } other && AreSame(argument.Value, other.Value));
+    private static bool HaveSameArguments(List<GraphqlArgument> first, List<GraphqlArgument> second)
+    {
+        if (first.Count != second.Count)
+        {
+            return false;
+        }
+
+        // Clients usually write the arguments in the same order. A search for each one would take too long with many of them.
+        Dictionary<string, GraphqlValue>? values = null;
+        for (var index = 0; index < first.Count; index++)
+        {
+            var (name, value, _) = first[index];
+            var other = second[index].Value;
+            if (second[index].Name != name)
+            {
+                values ??= second.DistinctBy(static argument => argument.Name, StringComparer.Ordinal)
+                    .ToDictionary(static argument => argument.Name, static argument => argument.Value, StringComparer.Ordinal);
+                if (!values.TryGetValue(name, out other))
+                {
+                    return false;
+                }
+            }
+
+            if (!AreSame(value, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool AreSame(GraphqlValue first, GraphqlValue second) =>
         first.Kind == second.Kind && first.Text == second.Text && HaveSameArguments(first.Fields, second.Fields)
