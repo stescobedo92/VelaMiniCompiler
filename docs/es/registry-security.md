@@ -54,7 +54,7 @@ Los límites se comprueban en la transacción que publica, por lo que varias car
 
 Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` protegen el disco y a los clientes de los paquetes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
 
-Una cuenta puede avisar a la administración una vez de cada paquete, y un aviso nuevo sustituye al anterior. El registro guarda 50 avisos de cada cuenta y 5000 en total, durante 180 días. Ocupan 60 MB como máximo, que `MaxTotalBytes` no cuenta.
+Una cuenta puede avisar a la administración una vez de cada paquete, y un aviso nuevo sustituye al anterior. El registro guarda 50 avisos de cada cuenta y 5000 en total, durante 180 días. Ocupan 60 MB como máximo, que `MaxTotalBytes` no cuenta. Cuando hay 5000, un aviso nuevo ocupa el lugar del más antiguo de la cuenta que tiene más, así que unas pocas cuentas no pueden dejar sin sitio a las demás y nadie pierde su único aviso. Para llenarlo hacen falta miles de cuentas con un aviso cada una. Entonces un aviso nuevo se rechaza con `registry_full` y el registro de eventos tiene una advertencia. En ese caso, cierra las altas y quita esas cuentas con [`disable-account`](#removal), que también borra sus avisos.
 
 ## Configurar la publicación {#configure-publication}
 

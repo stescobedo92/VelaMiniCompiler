@@ -67,7 +67,12 @@ Imports ignore the limits of the account, but not these two.
 
 An account can report each package to the administrators once, and a new report takes
 the place of its previous one. The registry keeps 50 reports of each account and 5,000 in
-total, for 180 days. They take at most 60 MB, which `MaxTotalBytes` does not count.
+total, for 180 days. They take at most 60 MB, which `MaxTotalBytes` does not count. With
+5,000, a new report takes the place of the oldest one of the account that has the most, so
+a few accounts cannot leave the others without a place, and nobody loses their only
+report. It takes thousands of accounts with one report each to fill it. Then a new one is
+refused with `registry_full`, and the log has a warning: close the registration and remove
+those accounts with [`disable-account`](#removal), which also removes their reports.
 
 ## Configure publication {#configure-publication}
 

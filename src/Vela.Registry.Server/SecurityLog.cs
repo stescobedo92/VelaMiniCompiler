@@ -50,6 +50,7 @@ internal sealed partial class SecurityLog(ILogger<SecurityLog> logger, TimeProvi
         // who looks for a weakness leaves.
         var level = problem.Code is not ("two_factor_required" or "password_required")
             && (problem.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status429TooManyRequests
+                    or StatusCodes.Status507InsufficientStorage
                 || problem.Code is "invalid_credentials" or "invalid_code")
             ? LogLevel.Warning
             : LogLevel.Information;

@@ -10,7 +10,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
     internal const int MaxReports = 5_000;
 
     /// <summary>How long a report waits for an administrator.</summary>
-    private static readonly TimeSpan ReportLifetime = TimeSpan.FromDays(180);
+    internal static readonly TimeSpan ReportLifetime = TimeSpan.FromDays(180);
 
     private static readonly string[] DeprecationReasons = ["legacy", "critical-bugs", "other"];
     private static readonly string[] ReportReasons = ["malware", "vulnerability", "copyright", "impersonation", "other"];
@@ -217,7 +217,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
 
     /// <summary>
     /// Keeps what somebody says about a package, for the administrators. Any account can write here, so there is a limit for
-    /// each one and for all of them, and an old report does not take a place for ever.
+    /// each one and for all of them, and a few accounts cannot take the places of the others.
     /// </summary>
     public Task ReportAsync(Caller caller, string id, ReportRequest request, CancellationToken cancellationToken)
     {
@@ -232,15 +232,14 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             {
                 caller.EnsureStillValid(session);
                 var package = PackageCatalog.FindPackage(session, id);
-                var now = clock.GetUtcNow();
-                session.Execute("DELETE FROM reports WHERE created_at < $old", ("$old", now - ReportLifetime));
                 session.Execute("DELETE FROM reports WHERE user_id = $user AND package_id = $package", ("$user", caller.UserId), ("$package", package));
-                if (session.Number("SELECT count(*) FROM reports WHERE user_id = $user", ("$user", caller.UserId)) >= MaxReportsPerAccount)
+                var own = session.Number("SELECT count(*) FROM reports WHERE user_id = $user", ("$user", caller.UserId));
+                if (own >= MaxReportsPerAccount)
                 {
                     throw RegistryProblem.Conflict("conflict", $"The registry keeps {MaxReportsPerAccount} reports of an account. Write to its administrators.");
                 }
 
-                if (session.Number("SELECT count(*) FROM reports") >= MaxReports)
+                if (session.Number("SELECT count(*) FROM reports") >= MaxReports && !MakeRoom(session, own))
                 {
                     throw new RegistryProblem(
                         StatusCodes.Status507InsufficientStorage, "registry_full", $"The registry keeps {MaxReports} reports and accepts no more now. Write to its administrators.");
@@ -248,10 +247,21 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
 
                 session.Execute(
                     "INSERT INTO reports(package_id, user_id, reason, message, created_at) VALUES($package, $user, $reason, $message, $now)",
-                    ("$package", package), ("$user", caller.UserId), ("$reason", request.Reason), ("$message", message), ("$now", now));
+                    ("$package", package), ("$user", caller.UserId), ("$reason", request.Reason), ("$message", message), ("$now", clock.GetUtcNow()));
             },
             cancellationToken);
     }
+
+    /// <summary>
+    /// Removes the oldest report of the account that has the most, when it still has as many as the one that writes now. So
+    /// many reports of a few accounts give their places to the others, and nobody loses the only one.
+    /// </summary>
+    private static bool MakeRoom(RegistrySession session, long own) => session.Execute(
+        """
+        DELETE FROM reports WHERE id = (
+            SELECT min(id) FROM reports GROUP BY user_id HAVING count(*) >= $least ORDER BY count(*) DESC, user_id LIMIT 1)
+        """,
+        ("$least", own + 2)) != 0;
 
     public Page<ReportResponse> Reports(int skip, int take) => database.Read(session => new Page<ReportResponse>(
         session.Number("SELECT count(*) FROM reports"),
