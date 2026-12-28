@@ -45,11 +45,11 @@ public sealed class VelaChoicesTests
     public void AShortLoopHasNoBlocks()
     {
         Assert.False(VelaChoices.HasBlocks<int>(8, 9));
-        Assert.True(VelaChoices.HasBlocks<int>(9, 9));
-        Assert.True(VelaChoices.HasBlocks<double>(long.MaxValue, 9));
+        Assert.Equal(Vector.IsHardwareAccelerated, VelaChoices.HasBlocks<int>(9, 9));
+        Assert.Equal(Vector.IsHardwareAccelerated, VelaChoices.HasBlocks<double>(long.MaxValue, 9));
         Assert.False(VelaChoices.HasBlocks<double>(-1, 9));
         Assert.False(VelaChoices.HasBlocks<int>(Vector<int>.Count - 1, 1));
-        Assert.True(VelaChoices.HasBlocks<int>(Vector<int>.Count, 1));
+        Assert.Equal(Vector.IsHardwareAccelerated, VelaChoices.HasBlocks<int>(Vector<int>.Count, 1));
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class VelaChoicesTests
         CheckChosen(static number => number + 1d);
     }
 
-    private static void CheckChosen<T>(Func<int, T> number) where T : struct, INumber<T>
+    private static unsafe void CheckChosen<T>(Func<int, T> number) where T : unmanaged, INumber<T>
     {
         var count = Vector<T>.Count;
         for (var chosen = 0; chosen < 1 << count; chosen++)
@@ -122,20 +122,28 @@ public sealed class VelaChoicesTests
             if (VelaChoices.HasChosenStores)
             {
                 var others = new T[items.Length];
-                VelaChoices.StoreChosen(Vector.GreaterThan(new Vector<T>(masks), Vector<T>.Zero), new Vector<T>(values), ref others[0], 1, 1);
-                CheckItems(others);
+                fixed (T* start = others)
+                {
+                    VelaChoices.StoreChosen(Vector.GreaterThan(new Vector<T>(masks), Vector<T>.Zero), new Vector<T>(values), start, 1, 1);
+                }
+
+                CheckItems(others, values);
             }
 
             Assert.Equal(chosen == (1 << count) - 1, VelaChoices.AreAll<T>(bits));
+            var repeated = new T[items.Length];
+            var vector = new Vector<T>(values);
             for (; bits != 0; bits &= bits - 1)
             {
-                VelaChoices.StoreFirst(bits, new Vector<T>(values), ref items[0], 1, 1);
+                VelaChoices.StoreFirst(bits, ref vector, ref items[0], 1, 1);
+                VelaChoices.StoreFirst(bits, values[^1], ref repeated[0], 1, 1);
             }
 
-            CheckItems(items);
+            CheckItems(items, values);
+            CheckItems(repeated, Enumerable.Repeat(values[^1], count).ToArray());
 
-            void CheckItems(T[] written) => Assert.Equal(
-                Enumerable.Range(0, written.Length).Select(index => index - count - 1 is var place && place >= 0 && place < count && (chosen >> place & 1) != 0 ? values[place] : T.Zero),
+            void CheckItems(T[] written, T[] expected) => Assert.Equal(
+                Enumerable.Range(0, written.Length).Select(index => index - count - 1 is var place && place >= 0 && place < count && (chosen >> place & 1) != 0 ? expected[place] : T.Zero),
                 written);
         }
     }

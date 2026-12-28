@@ -216,6 +216,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the numbers that are the same in all the iterations.</summary>
         public Dictionary<string, string> Repeated { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>Gets the numbers of the vectors that only repeat one, by the names of the vectors.</summary>
+        public Dictionary<string, string> Scalars { get; } = new(StringComparer.Ordinal);
+
         /// <summary>Gets the names of the conditions that are true in all the iterations of each mask.</summary>
         public Dictionary<string, HashSet<string>> Facts { get; } = new(StringComparer.Ordinal);
 
@@ -918,7 +921,8 @@ internal sealed partial class CSharpEmitter
         if (!loop.Repeated.TryGetValue(pure.Code, out var name))
         {
             name = loop.Repeated[pure.Code] = loop.Name("Repeated");
-            loop.References.Add($"var {name} = new {VectorClass}<{loop.Type}>({loop.Parameter(loop.Type, "Value", pure.Code)});");
+            var scalar = loop.Scalars[name] = loop.Parameter(loop.Type, "Value", pure.Code);
+            loop.References.Add($"var {name} = new {VectorClass}<{loop.Type}>({scalar});");
         }
 
         return name;
@@ -1085,6 +1089,7 @@ internal sealed partial class CSharpEmitter
         var (count, distance, done, end, chosen) = (names.Count, prefix + "Distance", prefix + "Done", prefix + "End", prefix + "Chosen");
         var written = loop.Windows.Values.Where(static window => window.IsWritten).ToArray();
         var changed = written.Where(static window => window is { IsList: true, IsAlwaysWritten: false }).ToArray();
+        var pinned = loop.Scans.SelectMany(static scan => scan).ToArray();
         var lanes = loop.Operations <= MaximumOperationsOfFourLanes ? 4 : loop.Operations <= MaximumOperationsOfTwoLanes ? 2 : 1;
         var least = loop.LeastIterations(loop.Windows.Count + distances.Count).ToString(CultureInfo.InvariantCulture);
         List<string> conditions = [$"VelaChoices.HasBlocks<{loop.Type}>({range.Count}, {least})", .. range.Conditions];
@@ -1104,7 +1109,7 @@ internal sealed partial class CSharpEmitter
             .. names.Conditions.Count == 0 ? [$"    {advance}"] : new[] { $"    if ({string.Join(" && ", names.Conditions)})", "    {", $"        {advance}", "    }" },
             string.Empty,
             "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]",
-            $"    static int {prefix}({string.Join(", ", loop.Parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}").Prepend($"long {count}"))})",
+            $"    static {(pinned.Length > 0 ? "unsafe " : string.Empty)}int {prefix}({string.Join(", ", loop.Parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}").Prepend($"long {count}"))})",
             "    {",
             .. loop.Setup.Select(static line => "        " + line),
             $"        if ({string.Join(" || ", loop.Windows.Values.Select(static window => $"{window.Name}Items.Length == 0"))})",
@@ -1118,9 +1123,19 @@ internal sealed partial class CSharpEmitter
             .. loop.Scans.Any() ? [$"        uint {chosen};"] : Array.Empty<string>(),
             $"        nint {done} = 0;"
         ];
+        var blocks = lines.Count;
         foreach (var vectors in lanes == 1 ? [1] : new[] { lanes, 1 })
         {
             WriteBlocks(vectors);
+        }
+
+        if (pinned.Length > 0)
+        {
+            // The instruction that writes the chosen elements needs an address. Fixing it again in each vector would take longer.
+            var inside = lines[blocks..].ConvertAll(static line => line.Length == 0 ? line : "    " + line);
+            lines.RemoveRange(blocks, inside.Count);
+            lines.Add($"        fixed ({loop.Type}* {string.Join(", ", pinned.Select(static window => $"{window.Name}Pinned = {window.Name}Items"))})");
+            lines.AddRange(["        {", .. inside.SkipLast(1), "        }", string.Empty]);
         }
 
         var note = written.Where(static window => window.IsList).ToArray();
@@ -1216,13 +1231,29 @@ internal sealed partial class CSharpEmitter
             lines.Add("                }");
             lines.Add("                else if (VelaChoices.HasChosenStores)");
             lines.Add("                {");
-            lines.AddRange(windows.Select(window => $"                    VelaChoices.StoreChosen({window.Stored!(lane)}, {window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
+            lines.AddRange(windows.Select(window => $"                    VelaChoices.StoreChosen({window.Stored!(lane)}, {window.StoredValue!(lane)}, {window.Name}Pinned, {loop.Position}, {lane.ToString(CultureInfo.InvariantCulture)});"));
             lines.Add("                }");
             lines.Add("                else");
             lines.Add("                {");
+
+            // The elements of a vector are read one by one from memory. It goes there once, before all of them.
+            var elements = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var value in windows.Select(window => window.StoredValue!(lane)).Distinct(StringComparer.Ordinal))
+            {
+                if (loop.Scalars.TryGetValue(value, out var scalar))
+                {
+                    elements.Add(value, scalar);
+                    continue;
+                }
+
+                var name = $"{prefix}Values{elements.Count.ToString(CultureInfo.InvariantCulture)}";
+                lines.Add($"                    var {name} = {value};");
+                elements.Add(value, "ref " + name);
+            }
+
             lines.Add($"                    for (; {chosen} != 0; {chosen} &= {chosen} - 1)");
             lines.Add("                    {");
-            lines.AddRange(windows.Select(window => $"                        VelaChoices.StoreFirst({chosen}, {window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
+            lines.AddRange(windows.Select(window => $"                        VelaChoices.StoreFirst({chosen}, {elements[window.StoredValue!(lane)]}, {PlaceOf(window, lane)});"));
             lines.Add("                    }");
             lines.Add("                }");
             lines.Add("            }");

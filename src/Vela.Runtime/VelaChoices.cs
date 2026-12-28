@@ -128,22 +128,20 @@ public static class VelaChoices
     /// </summary>
     /// <param name="mask">All the bits of the chosen elements, and none of the others.</param>
     /// <param name="values">The values.</param>
-    /// <param name="start">The first element of the window.</param>
+    /// <param name="start">The first element of the window, which cannot move.</param>
     /// <param name="position">The first element of the block.</param>
     /// <param name="vector">The vector of the block.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe void StoreChosen<T>(Vector<T> mask, Vector<T> values, ref T start, nint position, int vector) where T : struct
+    public static unsafe void StoreChosen<T>(Vector<T> mask, Vector<T> values, T* start, nint position, int vector) where T : unmanaged
     {
-        fixed (byte* place = &Unsafe.As<T, byte>(ref Unsafe.Add(ref start, position + ((nint)vector * Vector<T>.Count))))
+        var place = start + position + ((nint)vector * Vector<T>.Count);
+        if (sizeof(T) == sizeof(int))
         {
-            if (Unsafe.SizeOf<T>() == sizeof(int))
-            {
-                Avx2.MaskStore((int*)place, mask.AsVector256().AsInt32(), values.AsVector256().AsInt32());
-            }
-            else
-            {
-                Avx2.MaskStore((long*)place, mask.AsVector256().AsInt64(), values.AsVector256().AsInt64());
-            }
+            Avx2.MaskStore((int*)place, mask.AsVector256().AsInt32(), values.AsVector256().AsInt32());
+        }
+        else
+        {
+            Avx2.MaskStore((long*)place, mask.AsVector256().AsInt64(), values.AsVector256().AsInt64());
         }
     }
 
@@ -165,11 +163,13 @@ public static class VelaChoices
     /// <param name="position">The first element of the block.</param>
     /// <param name="vector">The vector of the block.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void StoreFirst<T>(uint chosen, Vector<T> values, ref T start, nint position, int vector) where T : struct
-    {
-        var index = BitOperations.TrailingZeroCount(chosen);
-        Unsafe.Add(ref start, position + ((nint)vector * Vector<T>.Count) + index) = Unsafe.Add(ref Unsafe.As<Vector<T>, T>(ref values), index);
-    }
+    public static void StoreFirst<T>(uint chosen, ref Vector<T> values, ref T start, nint position, int vector) where T : struct =>
+        StoreFirst(chosen, Unsafe.Add(ref Unsafe.As<Vector<T>, T>(ref values), (nint)(uint)BitOperations.TrailingZeroCount(chosen)), ref start, position, vector);
+
+    /// <summary>Writes the same value in the first of the chosen elements of a vector, and leaves the other ones as they are.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void StoreFirst<T>(uint chosen, T value, ref T start, nint position, int vector) where T : struct =>
+        Unsafe.Add(ref start, position + ((nint)vector * Vector<T>.Count) + (nint)(uint)BitOperations.TrailingZeroCount(chosen)) = value;
 
     /// <summary>Notes that a loop has changed the elements of a list, so that another one that is reading it notices.</summary>
     public static void NoteChange<T>(VelaVector<T>? list) => list?.NoteChange();

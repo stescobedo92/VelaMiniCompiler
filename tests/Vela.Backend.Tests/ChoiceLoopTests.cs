@@ -262,6 +262,8 @@ public sealed class ChoiceLoopTests
     [InlineData("Double", "if a[i] > k { b[i] = a[i] + k; }", true)]
     [InlineData("Double", "if a[i] > k { b[i] = (a[i] + k) * a[i]; }", false)]
     [InlineData("Double", "if a[i] > k { b[i] = math.sqrt(a[i]); }", false)]
+    [InlineData("Double", "if a[i] > c[0] { b[i] = a[i] - c[0]; }", true)]
+    [InlineData("Double", "if a[i] > c[0] && a[i] < k { b[i] = a[i] - c[0]; }", false)]
     [InlineData("Double", "b[i] = if a[i] > k { c[i] / a[i] } else { 0.0 };", false)]
     [InlineData("Double", "let s = c[i] / a[i]; if s < b[i] { b[i] = s; }", true)]
     [InlineData("Float", "if a[i] > k { b[i] = a[i] + k; }", true)]
