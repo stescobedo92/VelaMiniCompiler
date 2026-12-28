@@ -436,7 +436,9 @@ an optional target or an `Any` binding. Reading `.value` when no value exists th
 
 Comparing an optional with `null` or `nil` tests whether it is empty. Equality
 between two options, results, or structs compares their values. `Any` retains
-object identity equality; unbox it to compare the contained typed values.
+object identity equality; unbox it to compare the contained typed values. Whether
+two equal texts or records are the same object is not specified: it can depend on
+how the program was built.
 
 ```vela
 let boxed: Any = 42;

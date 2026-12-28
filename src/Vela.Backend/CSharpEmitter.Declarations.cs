@@ -163,7 +163,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var text = string.Join(", ", variant.Fields.Select((field, index) => $"{field.Identifier.Text}: {{{variant.SlotNames[index]}}}"));
-            _writer.WriteLine($"__VelaCase.{variantName} => string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\"{variant.Member.Identifier.Text}({text})\"),");
+            _writer.WriteLine($"__VelaCase.{variantName} => string.Create({InvariantCulture}, $\"{variant.Member.Identifier.Text}({text})\"),");
         }
 
         _writer.WriteLine("_ => string.Empty");

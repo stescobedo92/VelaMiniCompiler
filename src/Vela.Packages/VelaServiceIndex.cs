@@ -62,12 +62,12 @@ public sealed class VelaServiceIndex
         deadline.CancelAfter(Timeout);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, source);
+            using var request = RegistryRequest.Get(source);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new VelaRegistryRestoreException($"Unable to read the service index at {source}: HTTP {(int)response.StatusCode}.");
+                throw new VelaRegistryRestoreException($"Unable to read the service index at {source}: HTTP {(int)response.StatusCode}.") { RetryAfter = RegistryRequest.GetRetryAfter(response) };
             }
 
             await response.Content.LoadIntoBufferAsync(MaxIndexBytes, deadline.Token).ConfigureAwait(false);
@@ -75,7 +75,10 @@ public sealed class VelaServiceIndex
         }
         catch (Exception exception) when (UntrustedJson.IsBadAnswer(exception))
         {
-            throw new VelaRegistryRestoreException($"Unable to read the service index at {source}: {exception.Message}", exception);
+            throw new VelaRegistryRestoreException($"Unable to read the service index at {source}: {exception.Message}", exception)
+            {
+                RetryAfter = RegistryRequest.GetRetryAfter(exception)
+            };
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {

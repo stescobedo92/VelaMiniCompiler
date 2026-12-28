@@ -60,7 +60,7 @@ vela package pack [package-directory] [--version semver] [--output dir]
 vela package login [--source url]
 vela package push <archive.vpkg> [--source url]
 vela package logout [--source url]
-vela package restore [package-directory] [--locked]
+vela package restore [package-directory] [--locked] [--offline]
 vela package restore <name> [--version range] [--source url] [--trusted-root root.json | --allow-unsigned]
 vela package search [query] [--source url]
 vela package add <name>[@range] [package-directory] [--source url]
@@ -100,8 +100,8 @@ early and should use a matching host or a portable publish mode. See [the browse
 `--check` and `--write` are accepted only by `fmt`, `--filter` and
 `--coverage` only by `test`, `--deny-warnings` only by `vet`, and
 `--trusted-root`/`--allow-unsigned` only by `package restore` (and never
-together), and `--locked` only by `package restore` of a project and by the
-commands that compile one; any other use is rejected while parsing the command line.
+together), `--locked` only by `package restore` of a project and by the
+commands that compile one, and `--offline` only by `package restore` of a project; any other use is rejected while parsing the command line.
 
 ## Lock files {#locks}
 
@@ -262,11 +262,14 @@ without an argument the command prints it. A command uses `--source`, then
   published version. On a static feed the filter runs on your computer.
 - **add** downloads the newest version in the range with its dependencies,
   writes `name = { version = "...", source = "..." }` into `vela.toml`, and
-  records the exact versions in `vela.lock`. If a step fails, both files stay
+  records the exact versions in `vela.lock`. Without a range it writes the newest
+  version and the ones compatible with it, such as `^1.2.0`. If a step fails, both files stay
   unchanged. `VELA_CACHE_DIR` overrides the cache root.
 - **restore**, in a project or with its directory, downloads everything in
   `vela.lock`. Run it after cloning. It refuses an archive whose SHA-256 is not the
-  one in the lock. With `--locked` it fails instead of changing the lock, also when
+  one in the lock. What the cache already has is checked against the lock, and the
+  registry is not asked about it. `--offline` never asks a registry: it fails when
+  the cache does not have a package. With `--locked` it fails instead of changing the lock, also when
   the lock is missing or has no hash for an archive. With a package name it
   downloads only that package, and `--version` takes a range.
 - **remove** deletes the declaration and rewrites the lock; the cache copy
@@ -277,8 +280,10 @@ without an argument the command prints it. A command uses `--source`, then
 - **outdated** compares the locked version, the newest one in the range and the
   newest published one.
 
-A project uses one version of each package. The application chooses first, and
-an incompatible request from a dependency is an error that names both.
+A project uses one version of each package: the newest one that the application
+and all its dependencies accept. When one of them decides the version of another
+one, the command says so. When no version is good for all, the error names two
+packages that exclude each other.
 [Publish and consume packages](/guides/publish-packages) shows the commands in
 order.
 
