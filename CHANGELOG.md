@@ -47,10 +47,12 @@
 - The compiler no longer crashes on a `while` loop inside a `for` that calls a function with more than one statement, or one that calls itself.
 - A function that returns `Text` can end with an assignment such as `part = text.slice(part, 0, 2);`. With the optimizer it did not compile.
 - A function value can create a small `Array<Int>`, such as `Array<Int>(4)`. With the optimizer it did not compile.
-- A parameter, or the variable of a `for`, a `match` or a `catch`, can have the name of a function that the same block calls. The call finds the function, as it already did for a `let`.
+- A parameter, or the variable of a `for`, a `match` or a `catch`, can have the name of a function that the same block calls. The call finds the function, as it already did for a `let`. The default value of a parameter could use a variable of the caller with the name of its function, so compile again a program with such names.
 - A type or a function can have the name `System` or that of a member that every type has, such as `Equals` or `ToString`. A script can have a function named `script`. In a type, a method named `Equals` or `ReferenceEquals` that receives two values of type `Any` is the error `VEL3000`, instead of one of C#.
+- A field can have the name of a type of the generated code, such as `Task` or `Stack`, also in a call that names its arguments in another order. A class or a struct with one of these names shows it when it is printed, instead of `__t0__Task`.
+- A library can export with `ffi` a function of a file with `module`, or one named `Task` or `Stack`.
 - A field of a struct that is declared without `var` can be an optional `Text` or an optional interface.
-- `match x > 1.0 { case true => 1, case false => 2 }` compiles without parentheses around the comparison.
+- **`match` over two texts that are joined compares the whole text.** `match a + b { case "ab" => 1, default => 2 }` compared only `b` and then joined `a` to the result. `match x > 1.0 { ... }` did not compile without parentheses.
 - **Debugger:** a program can be debugged when the default value of a parameter is a function that does not read every parameter before it.
 - **Tools:** on Linux, `vela build` without `--target` finds the packages of the computer when .NET comes from the packages of the distribution, such as `dotnet-sdk-10.0` of Ubuntu. It asked for packages of `ubuntu.24.04-x64`, which do not exist.
 - **Packages:** version 0.1.1 of `vela.std.cli`, `vela.std.config`, `vela.std.http`, `vela.std.log` and `vela.std.test` states its license, Apache-2.0.
