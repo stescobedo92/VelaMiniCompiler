@@ -135,7 +135,9 @@ the Notary API private key too.
 The Linux private key must be ASCII-armored and `LINUX_GPG_KEY_ID` should be the
 full fingerprint. It stays only in the protected environment; the workflow
 exports its public key to the release. Signing secrets are never available to
-pull-request workflows, and each one is only in the step that signs with it.
+pull-request workflows. They reach the steps that import a certificate, sign or
+notarize, and also `Validate signing credentials`, which receives all of them except
+the passphrase in every run, signed or not.
 
 Before any platform publish starts, `Validate signing credentials` reports the
 exact missing secret names. A tag-triggered run continues unsigned when secrets
