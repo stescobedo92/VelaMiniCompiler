@@ -28,9 +28,10 @@ internal sealed partial class CSharpEmitter
         _bindingScope = script;
         InspectBody(script);
         FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
-        BeginFunctionStructs("script", script, isGeneric: false);
+        BeginFunctionStructs(name: null, script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
+        WriteForecasts();
         WriteReused();
         ReportUnusedBindings(scope);
         _writer.WriteLine("return 0;");
@@ -167,6 +168,7 @@ internal sealed partial class CSharpEmitter
                 return false;
             case HirBinding local:
                 EmitVariable(local, scope, following);
+                AssumeDone(local.Initializer, local.Name.Text, scope);
                 return false;
             case HirDeclaration { Syntax: ConstStatementSyntax constant }:
                 EmitLocalConstant(constant, scope);
@@ -189,14 +191,13 @@ internal sealed partial class CSharpEmitter
             case HirProtect guard:
                 return EmitTry(guard.Syntax, scope, returnType, isTail);
             case HirEvaluate eval:
-                return EmitExpressionStatement(eval.Expression, scope, returnType, isTail);
+                var isResult = EmitExpressionStatement(eval.Expression, scope, returnType, isTail);
+                AssumeDone(eval.Expression, eval.Expression is AssignmentExpressionSyntax { Target: NameExpressionSyntax changed } ? changed.Identifier.Text : null, scope);
+                return isResult;
             case HirBranch conditional:
                 return EmitIf(conditional, scope, returnType, isTail);
-            case HirFor loop:
-                EmitFor(loop, scope, returnType);
-                return false;
-            case HirWhile loop:
-                EmitWhile(loop, scope, returnType);
+            case HirFor or HirWhile:
+                EmitLoop(operation, scope, returnType);
                 return false;
             case HirLoopTransfer transfer:
                 return EmitLoopControl(transfer.Keyword, transfer.Continue ? "continue" : "break");
@@ -679,6 +680,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"if ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
+        AssumeDone(conditional.Condition, changed: null, scope);
         var thenScope = new Scope(scope);
         Assume(conditional.Condition, true, thenScope);
         var thenReturns = EmitBlock(conditional.Then, thenScope, returnType, isTail);
@@ -882,6 +884,8 @@ internal sealed partial class CSharpEmitter
         string? vectorStart = null;
         var header = string.Empty;
         var condition = string.Empty;
+        var test = string.Empty;
+        var advance = string.Empty;
         var binding = string.Empty;
         var isLongCursor = false;
         if (step is null && !range.IsInclusive)
@@ -898,7 +902,8 @@ internal sealed partial class CSharpEmitter
 
             loopStart = _writer.Length;
             vectorStart = firstName;
-            header = $"for ({elementCSharp} {cursor} = {firstName}; {cursor} < {endName}; {cursor}++)";
+            (test, advance) = ($"{cursor} < {endName}", cursor + "++");
+            header = $"for ({elementCSharp} {cursor} = {firstName}; {test}; {advance})";
             condition = $"{firstName} < {endName}";
             _writer.WriteLine(header);
             _writer.WriteLine("{");
@@ -917,7 +922,7 @@ internal sealed partial class CSharpEmitter
             var cursorCSharp = CSharpType(cursorType);
             _writer.WriteLine($"{cursorCSharp} {firstName} = {CoerceCode(cursorType, start, range.Start)};");
             _writer.WriteLine($"{cursorCSharp} {endName} = {CoerceCode(cursorType, end, range.End)};");
-            var advance = cursor + "++";
+            advance = cursor + "++";
             if (step is not null)
             {
                 _writer.WriteLine($"{cursorCSharp} {stepName} = {CoerceCode(cursorType, step, range.Step!)};");
@@ -928,7 +933,8 @@ internal sealed partial class CSharpEmitter
             loopStart = _writer.Length;
             vectorStart = firstName;
             isLongCursor = cursorType.IsSameAs(VelaType.Long);
-            header = $"for ({cursorCSharp} {cursor} = {firstName}; {cursor} {comparison} {endName}; {advance})";
+            test = $"{cursor} {comparison} {endName}";
+            header = $"for ({cursorCSharp} {cursor} = {firstName}; {test}; {advance})";
             condition = $"{firstName} {comparison} {endName}";
             _writer.WriteLine(header);
             _writer.WriteLine("{");
@@ -1030,6 +1036,9 @@ internal sealed partial class CSharpEmitter
         else
         {
             Decision(loop.Syntax, false, "No independent vector, table or reduction pattern proven for this range");
+            var counterType = header.StartsWith("for (long ", StringComparison.Ordinal) ? "long" : "int";
+            AddSecondVersion(loopStart, header, header["for (".Length..header.IndexOf(';', StringComparison.Ordinal)], test, advance, scope,
+                [(counterType, vectorStart), (counterType, endName), .. step is null ? Array.Empty<(string, string)>() : [(counterType, "__velaRangeStep" + identifier)]]);
         }
 
         LeaveLoop(outerSums, scope);
@@ -1064,8 +1073,10 @@ internal sealed partial class CSharpEmitter
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
+        var scan = ScanPlace(loop, condition.Code, scope);
+        var header = $"while ({condition.Code})";
         var loopStart = _writer.Length;
-        _writer.WriteLine($"while ({condition.Code})");
+        _writer.WriteLine(header);
         _writer.WriteLine("{");
         _writer.Indent();
         var bodyScope = new Scope(scope);
@@ -1084,6 +1095,8 @@ internal sealed partial class CSharpEmitter
         LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
+        _loop!.Scan = scan;
+        AddSecondVersion(loopStart, header, counter: null, condition.Code, string.Empty, scope);
         if (_localStorage && !_diagnostics.HasErrors)
         {
             FillBeforeWhile(loop, scope, bodyScope, loopStart);

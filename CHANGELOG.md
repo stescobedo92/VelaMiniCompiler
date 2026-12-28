@@ -23,6 +23,8 @@
 - A loop that reads what the iteration before wrote, such as a running sum in the rows of a table, no longer looks for vectors in each row. It takes from 10% to 25% less time with rows of 16 to 40 elements. One that reads other rows of the table that it writes, such as the elimination of a matrix, takes up to 25% less with rows of 12 to 48.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
+- Loops whose path depends on the data have two versions, and the program chooses while it runs. In the new one, a `while` that only moves an index, such as `while a[i] < pivot { i += 1; }`, compares four or more elements at once on x64 processors, and an `&&` or `||` of three or four elements of arrays has one jump instead of one for each element. When the processor can guess how they end, the loop uses the normal version. See [what they need and which cases take longer](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#after-0-14).
+- `i += 1` and `i -= 1` have no check after the program has read or changed `a[i]`, because that index is not negative and the next one fits in an `Int`.
 
 ### Added
 

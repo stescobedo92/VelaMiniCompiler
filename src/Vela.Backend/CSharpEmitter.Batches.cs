@@ -829,8 +829,10 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Whether an expression calls no function of the program, which could read a field that is about to change.</summary>
-    private bool IsPlainCode(ExpressionSyntax expression) => OperationTree.Walk(expression).OfType<CallExpressionSyntax>()
-        .All(call => IsMathFunction(call) || (call.Callee is NameExpressionSyntax name && TryGetNumericType(name.Identifier.Text, out _)));
+    private bool IsPlainCode(ExpressionSyntax expression) => OperationTree.Walk(expression).OfType<CallExpressionSyntax>().All(IsPlainCall);
+
+    private bool IsPlainCall(CallExpressionSyntax call) =>
+        IsMathFunction(call) || (call.Callee is NameExpressionSyntax name && TryGetNumericType(name.Identifier.Text, out _));
 
     private static string Lane(string vector, int lane) => $"VelaBatch.{(lane == 0 ? "Low" : "High")}({vector})";
 

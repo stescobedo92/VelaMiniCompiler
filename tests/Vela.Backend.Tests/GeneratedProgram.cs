@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Runtime.Loader;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Vela.Backend;
@@ -11,7 +12,7 @@ using Xunit;
 namespace Vela.Backend.Tests;
 
 /// <summary>Compiles and runs Vela programs inside the test process, without building a project.</summary>
-internal static class GeneratedProgram
+internal static partial class GeneratedProgram
 {
     // The implicit usings of the project that the compiler creates for a program.
     private const string Usings = """
@@ -60,9 +61,10 @@ internal static class GeneratedProgram
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
-    public static Func<string> Prepare(string source, bool optimize)
+    public static Func<string> Prepare(string source, bool optimize) => PrepareGenerated(Generate(source, optimize));
+
+    private static Func<string> PrepareGenerated(string generated)
     {
-        var generated = Generate(source, optimize);
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
         var options = new CSharpParseOptions(LanguageVersion.Latest);
@@ -100,10 +102,23 @@ internal static class GeneratedProgram
     public static string RunBothWays(string source)
     {
         var expected = Run(source, optimize: false);
-        var actual = Run(source, optimize: true);
+        var generated = Generate(source, optimize: true);
+        var actual = PrepareGenerated(generated)();
         Assert.Equal(expected, actual);
+
+        // The versions of a loop race after more iterations than a test has. A forecast that does not get the length does not wait.
+        var eager = ForecastLength().Replace(generated, "$1()$2");
+        Assert.DoesNotContain(".Starts((", eager, StringComparison.Ordinal);
+        if (eager != generated)
+        {
+            Assert.Equal(expected, PrepareGenerated(eager)());
+        }
+
         return actual;
     }
+
+    [GeneratedRegex(@"(__velaForecast\d+\.(?:Starts|Begin))\(.+\)(\)|;)(?=\r?$)", RegexOptions.Multiline)]
+    private static partial Regex ForecastLength();
 }
 
 /// <summary>Gives each thread its own console output, so that several programs can run at the same time.</summary>

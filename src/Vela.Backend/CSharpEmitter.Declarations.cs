@@ -562,7 +562,7 @@ internal sealed partial class CSharpEmitter
         var scope = new Scope(constructorScope);
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
-        InspectBody(function.Body.Span);
+        InspectBody(function.Body.Span, function.Identifier.Text);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
 
         foreach (var parameter in function.Parameters)
@@ -619,6 +619,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _isEmittingAsyncFunction = previousAsyncContext;
+            WriteForecasts();
             WriteReused();
         }
         if (!alwaysReturns && !returnType.IsSameAs(VelaType.Unit))
@@ -778,7 +779,7 @@ internal sealed partial class CSharpEmitter
         var scope = new Scope(null);
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
-        InspectBody(function.Body.Span);
+        InspectBody(function.Body.Span, function.Identifier.Text);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();
@@ -854,6 +855,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _tailFunction = null;
+            WriteForecasts();
             if (_hasTailJump)
             {
                 _writer.Insert(tailStart, "        __velaTail: ;" + Environment.NewLine);

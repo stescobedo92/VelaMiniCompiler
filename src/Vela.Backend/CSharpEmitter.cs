@@ -668,6 +668,11 @@ internal sealed partial class CSharpEmitter
             _ => UnsupportedExpression(expression)
         };
         op.Type = result.Type;
+        if (_loop is { } loop && result.Type.Name is "Double" or "Float")
+        {
+            loop.HasReals = true;
+        }
+
         if (result.Declaration is { } declaration && expression is not CallExpressionSyntax)
         {
             op.CallTarget = declaration;
@@ -765,7 +770,7 @@ internal sealed partial class CSharpEmitter
         var previousAsync = _isEmittingAsyncFunction;
         var previousLoopDepth = _loopDepth;
         var outerWriter = _writer;
-        var outerBody = (_body, _hasClosures, _hasHandlers);
+        var outerBody = (_body, _shape, _hasClosures, _hasHandlers);
         var outerSums = (_loopSums, _returned);
         var outerStart = _functionStart;
         (_loopSums, _returned) = (null, null);
@@ -790,13 +795,14 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"return {DefaultValue(returnType)};");
             }
 
+            WriteForecasts();
             body = _writer.ToString();
             isSmall = returnType.IsSameAs(VelaType.Long) && _returned is { } returned && returned.IsInside(ValueRange.Int);
         }
         finally
         {
             _writer = outerWriter;
-            (_body, _hasClosures, _hasHandlers) = outerBody;
+            (_body, _shape, _hasClosures, _hasHandlers) = outerBody;
             (_loopSums, _returned) = outerSums;
             _functionStart = outerStart;
             _isEmittingAsyncFunction = previousAsync;
@@ -1417,7 +1423,9 @@ internal sealed partial class CSharpEmitter
             // C#'s && and || short-circuit exactly like Vela's, so they are emitted directly.
             RequireBoolOperand(left, binary.Left, binary.OperatorToken.Text);
             RequireBoolOperand(right, binary.Right, binary.OperatorToken.Text);
-            return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+            var chain = new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+            AddFlatCondition(binary, chain.Code, scope);
+            return chain;
         }
 
         if (IsGenericParameter(left.Type) || IsGenericParameter(right.Type))
@@ -3471,6 +3479,10 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>What reading a synthetic binding gives, when it is more than its code.</summary>
         public ExpressionResult? Value { get; init; }
+
+        /// <summary>Whether its value is in one C# variable that has the C# type of <see cref="Type"/>, so another function can receive it.</summary>
+        /// <remarks>The code of a view of a text and of a shared record is not a name.</remarks>
+        public bool IsPlain => IsCSharpName(CSharpCode) && CSharpCode != "this" && Value is null && !IsSpan && !IsPacked && Place == ListPlace.Own;
     }
 
     private enum ConstraintKind
