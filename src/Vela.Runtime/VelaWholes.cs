@@ -72,10 +72,16 @@ public static class VelaWholes
     /// <param name="factor">2^<paramref name="shift"/> divided by the constant, plus one.</param>
     /// <param name="shift">31 plus the number of bits of the constant less one.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Vector128<long> Quotient(Vector128<long> value, long factor, int shift) => (Sse41.IsSupported
-        ? Sse2.Multiply(value.AsUInt32(), Vector128.Create(factor).AsUInt32())
-        : AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(value.AsUInt64()), AdvSimd.ExtractNarrowingLower(Vector128.Create(factor).AsUInt64())))
-        .AsInt64() >>> shift;
+    public static Vector128<long> Quotient(Vector128<long> value, long factor, int shift)
+    {
+        // The variable is necessary. With AVX-512, code that the JIT has not optimized yet reads a wrong operand when the
+        // vector is created inside the call to Multiply.
+        var factors = Vector128.Create(factor);
+        return (Sse41.IsSupported
+            ? Sse2.Multiply(value.AsUInt32(), factors.AsUInt32())
+            : AdvSimd.MultiplyWideningLower(AdvSimd.ExtractNarrowingLower(value.AsUInt64()), AdvSimd.ExtractNarrowingLower(factors.AsUInt64())))
+            .AsInt64() >>> shift;
+    }
 
     /// <summary>Returns the remainders of numbers from zero to 2^31 - 1 divided by a constant.</summary>
     /// <param name="value">The numbers.</param>
