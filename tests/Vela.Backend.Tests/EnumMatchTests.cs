@@ -325,6 +325,16 @@ public sealed class EnumMatchTests
         Assert.Equal(["1", "7"], Lines(output));
     }
 
+    [Theory]
+    [InlineData("return match x { case Light.Red => 1, case Light.Green => 2 };")]
+    [InlineData("match x { case Light.Red { return 1; } case Light.Green { return 2; } }")]
+    [InlineData("switch x { case Light.Red { return 1; } case Light.Green { return 2; } }")]
+    public void TheMemberOfACaseKeepsItsType(string body)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"enum Light {{ Red, Green }} fn pick(x: Light) -> Int {{ {body} }} fn main() -> Void {{ print(pick(Light.Red)); }}", "types.vela"));
+        Assert.Equal(3, compilation.Intermediate!.Describe(mir: true).Split('\n').Count(static line => line.Contains("= Member ", StringComparison.Ordinal) && line.TrimEnd().EndsWith(": Light", StringComparison.Ordinal)));
+    }
+
     /// <summary>Only a loop gains more than the code of every case costs. A recursion would also need more stack for each level.</summary>
     [Theory]
     [InlineData(true, "for shape in shapes { total += pick(shape); }")]

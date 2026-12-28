@@ -1117,7 +1117,7 @@ internal sealed partial class CSharpEmitter
             if (isEnum && switchCase.Value is MemberAccessExpressionSyntax member && IsCaseQualifier(member.Receiver, enumSymbol!, out var enumName))
             {
                 memberName = member.Member.Text;
-                value = EmitEnumMember(member, enumName, enumSymbol!);
+                value = EmitCaseMember(member, enumName, enumSymbol!);
             }
             else
             {
@@ -1490,7 +1490,15 @@ internal sealed partial class CSharpEmitter
     private string BindEnumMember(MemberAccessExpressionSyntax pattern, SyntaxToken enumName, EnumSymbol symbol, HashSet<string> seen)
     {
         AddCaseMember(pattern.Member, pattern.Span, seen);
-        return EmitEnumMember(pattern, enumName, symbol).Code;
+        return EmitCaseMember(pattern, enumName, symbol).Code;
+    }
+
+    /// <summary>Emits the member that a case names, and records its type like the one of any other expression.</summary>
+    private ExpressionResult EmitCaseMember(MemberAccessExpressionSyntax member, SyntaxToken enumName, EnumSymbol symbol)
+    {
+        var value = EmitEnumMember(member, enumName, symbol);
+        Intermediate.Instruction(member).Type = value.Type;
+        return value;
     }
 
     /// <summary>Records the member that a case names. Any other value has a prefix in <paramref name="seen"/>, so it never counts as a member.</summary>
