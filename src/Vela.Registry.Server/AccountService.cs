@@ -26,6 +26,9 @@ internal sealed class AccountService(
     private const int MaxApiKeys = 50;
     private const int RecoveryCodeCount = 10;
 
+    // A code with spaces around each hyphen fits.
+    private const int MaxCodeLength = 64;
+
     /// <summary>How long a session may create API keys after its password was typed.</summary>
     private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
 
@@ -42,7 +45,7 @@ internal sealed class AccountService(
     // Checked for unknown accounts, so that the answer takes as long as for a wrong password.
     private static readonly Lazy<string> AbsentPasswordHash = new(static () => Hasher.HashPassword(HasherUser, Secrets.CreateToken()));
 
-    private readonly IDataProtector _totpProtector = protection.CreateProtector("Vela.Registry.Totp.v1");
+    private readonly IPersistedDataProtector _totpProtector = (IPersistedDataProtector)protection.CreateProtector("Vela.Registry.Totp.v1");
 
     private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep, bool Disabled, long CredentialsVersion);
 
@@ -541,18 +544,24 @@ internal sealed class AccountService(
     {
         var counter = FailureCounter.Code(account.Id);
         throttle.EnsureAllowed(counter);
-        code ??= string.Empty;
-        var step = account.TotpSecret is null
-            ? 0
-            : OneTimeCodes.Verify(_totpProtector.Unprotect(Convert.FromBase64String(account.TotpSecret)), code, account.LastStep, clock.GetUtcNow());
+        code = code is { Length: <= MaxCodeLength } ? code : string.Empty;
+        var (step, secret) = VerifyTotp(account, code);
 
         // Both updates are conditional, so of two simultaneous requests with the same code only one succeeds.
         var accepted = await database.WriteAsync(
-            session => step > 0
-                ? session.Execute("UPDATE users SET totp_last_step = $step WHERE id = $id AND totp_last_step < $step", ("$step", step), ("$id", account.Id)) == 1
-                : account.TotpEnabled && code.Length <= 32 && session.Execute(
-                    "DELETE FROM recovery_codes WHERE user_id = $id AND hash = $hash",
-                    ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code)))) == 1,
+            session =>
+            {
+                if (step == 0)
+                {
+                    return account.TotpEnabled && session.Execute(
+                        "DELETE FROM recovery_codes WHERE user_id = $id AND hash = $hash",
+                        ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code)))) == 1;
+                }
+
+                return session.Execute(
+                    "UPDATE users SET totp_last_step = $step, totp_secret = iif(totp_secret = $old, $new, totp_secret) WHERE id = $id AND totp_last_step < $step",
+                    ("$step", step), ("$new", secret), ("$id", account.Id), ("$old", account.TotpSecret)) == 1;
+            },
             cancellationToken).ConfigureAwait(false);
         if (!accepted)
         {
@@ -561,5 +570,23 @@ internal sealed class AccountService(
         }
 
         throttle.Succeed(counter);
+    }
+
+    /// <summary>
+    /// Finds the time step of an authenticator code, and encrypts the secret again when its key is no longer the current one. A
+    /// setup in progress keeps its secret as it is, because the end of the setup looks for it.
+    /// </summary>
+    /// <returns>The step, or zero when the code is not valid, and the secret to store.</returns>
+    private (long Step, string? Secret) VerifyTotp(Account account, string code)
+    {
+        if (account.TotpSecret is not { } stored)
+        {
+            return default;
+        }
+
+        var secret = _totpProtector.DangerousUnprotect(
+            Convert.FromBase64String(stored), ignoreRevocationErrors: false, out var requiresMigration, out _);
+        var step = OneTimeCodes.Verify(secret, code, account.LastStep, clock.GetUtcNow());
+        return (step, step > 0 && requiresMigration && account.TotpEnabled ? Convert.ToBase64String(_totpProtector.Protect(secret)) : stored);
     }
 }

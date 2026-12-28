@@ -150,14 +150,16 @@ Ningún comando borra una cuenta. `disable-account` la cierra y conserva su nomb
 | --- | --- | --- | --- |
 | Clave raíz, nunca en el servidor | ECDSA P-256 con SHA-256 | Firma el documento que dice qué claves son válidas | El documento dura un año. `renew-trust` firma el siguiente con la misma clave |
 | Clave de destinos | ECDSA P-256 con SHA-256 | Firma la lista de paquetes | Hasta `renew-trust --new-targets-key` |
-| Claves de `protection` | AES-256 en modo CBC con HMAC-SHA-256 | Cifran los secretos de la verificación en dos pasos | El servidor crea una nueva cada 90 días. Conserva las antiguas para leer lo que cifraron, así que no las borres |
-| Secreto de la verificación en dos pasos, 160 bits aleatorios | HMAC-SHA-1, como exigen RFC 6238 y las aplicaciones de códigos | Comprueba los códigos de seis cifras | Hasta que la persona desactive la verificación |
+| Claves de `protection` | AES-256 en modo CBC con HMAC-SHA-256 | Cifran los secretos de la verificación en dos pasos | El servidor crea una nueva cada 90 días, y un inicio de sesión con código vuelve a cifrar el secreto de esa cuenta. Las antiguas leen los secretos de las demás cuentas, así que no las borres |
+| Secreto de la verificación en dos pasos, 160 bits aleatorios | HMAC-SHA-1, el predeterminado de RFC 6238 y el único que admiten todas las aplicaciones de códigos | Comprueba los códigos de seis cifras | Hasta que la persona desactive la verificación |
 | Contraseña | PBKDF2 con HMAC-SHA-512, 210 000 iteraciones y una sal aleatoria | Comprueba la contraseña | El siguiente inicio de sesión actualiza un resumen con menos iteraciones |
 | Token de sesión y clave de API, 256 bits aleatorios | SHA-256 | Encuentra la sesión o la clave | Una sesión, 30 días como máximo, y una clave, un año como máximo |
-| Código de recuperación, 125 bits aleatorios | SHA-256 | Sustituye a un código de seis cifras | Un uso |
+| Código de recuperación, 140 bits aleatorios | SHA-256 | Sustituye a un código de seis cifras | Un uso |
 | Archivo de un paquete | SHA-256 | Detecta un archivo que cambió | Siempre, porque una versión no cambia |
 
 Cada clave sirve solo para lo que dice su fila. Los tres resúmenes de valores aleatorios no llevan sal, porque nadie puede probar tantos valores. El certificado y la clave de HTTPS son de tu proxy, y el servidor no los tiene.
+
+La excepción son los códigos de recuperación de 10 caracteres. Las versiones anteriores los creaban con 50 bits aleatorios, y quien tenga una copia de la base de datos podría averiguarlos. Todavía sirven. Para sustituirlos, desactiva la verificación en dos pasos y actívala otra vez.
 
 ## Cabeceras de las respuestas {#headers}
 

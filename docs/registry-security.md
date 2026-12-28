@@ -208,16 +208,20 @@ email address, so that nobody else can take the name.
 | --- | --- | --- | --- |
 | Root key, never on the server | ECDSA P-256 with SHA-256 | Signs the document that says which keys are valid | The document lasts one year. `renew-trust` signs the next one with the same key |
 | Targets key | ECDSA P-256 with SHA-256 | Signs the list of packages | Until `renew-trust --new-targets-key` |
-| Keys of `protection` | AES-256 in CBC mode with HMAC-SHA-256 | Encrypt the secrets of two-factor authentication | The server creates a new one every 90 days. It keeps the old ones to read what they encrypted, so do not delete them |
-| Secret of two-factor authentication, 160 random bits | HMAC-SHA-1, as RFC 6238 and the authenticator apps require | Checks the six-digit codes | Until the person stops two-factor authentication |
+| Keys of `protection` | AES-256 in CBC mode with HMAC-SHA-256 | Encrypt the secrets of two-factor authentication | The server creates a new one every 90 days, and a sign-in with a code encrypts the secret of that account again. The old ones read the secrets of the other accounts, so do not delete them |
+| Secret of two-factor authentication, 160 random bits | HMAC-SHA-1, the default of RFC 6238 and the only one that every authenticator app supports | Checks the six-digit codes | Until the person stops two-factor authentication |
 | Password | PBKDF2 with HMAC-SHA-512, 210,000 iterations and a random salt | Checks the password | The next sign-in updates a hash with fewer iterations |
 | Session token and API key, 256 random bits | SHA-256 | Finds the session or the key | 30 days at most for a session, one year at most for a key |
-| Recovery code, 125 random bits | SHA-256 | Replaces one six-digit code | One use |
+| Recovery code, 140 random bits | SHA-256 | Replaces one six-digit code | One use |
 | Archive of a package | SHA-256 | Detects a file that changed | Always, because a version does not change |
 
 Each key is only for the purpose of its row. The three hashes of random values have no
 salt, because nobody can try so many values. The certificate and the key of HTTPS belong
 to your proxy, and the server does not have them.
+
+The recovery codes of 10 characters are the exception: older versions created them with
+50 random bits, and somebody with a copy of the database could find them. They still
+work. To replace them, stop two-factor authentication and start it again.
 
 ## Headers of the answers {#headers}
 
