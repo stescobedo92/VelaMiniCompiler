@@ -36,7 +36,15 @@ internal sealed class CodeWriter
         _builder.Append(' ', _indentation * 4).Append("#line ").Append(line);
         if (path is not null)
         {
-            _builder.Append(" \"").Append(path).Append('"');
+            _builder.Append(" \"");
+            foreach (var character in path)
+            {
+                // The name has no escapes: C# reads it as it is, up to the next quote or the end of the line. No control
+                // character is kept, because the messages of the build also show the name.
+                _builder.Append(character is '"' or '\u2028' or '\u2029' || char.IsControl(character) ? '\uFFFD' : character);
+            }
+
+            _builder.Append('"');
         }
 
         _builder.AppendLine();
