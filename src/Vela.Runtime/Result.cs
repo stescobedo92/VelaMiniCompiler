@@ -142,7 +142,7 @@ public readonly struct Result<T, TError> : IEquatable<Result<T, TError>>, IVelaC
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is Result<T, TError> other && Equals(other);
 
     /// <inheritdoc />
-    public override int GetHashCode() => IsSuccess ? HashCode.Combine(true, _value) : HashCode.Combine(false, _error);
+    public override int GetHashCode() => IsSuccess ? VelaHash.Combine(1, VelaHash.Hash(_value)) : VelaHash.Combine(0, VelaHash.Hash(_error));
 
     /// <inheritdoc />
     public override string ToString() => IsSuccess ? $"Ok({_value})" : $"Err({_error})";

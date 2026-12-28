@@ -179,6 +179,23 @@ public sealed class GraphqlArgumentTests
         Assert.Equal(40 * 49, _calls);
     }
 
+    [Theory]
+    [InlineData("{ NAME: __typename }")]
+    [InlineData("query NAME { __typename }")]
+    [InlineData("{ ...NAME } fragment NAME on Query { __typename }")]
+    [InlineData("query($NAME: String!) { length(text: $NAME) }")]
+    public void ANameHasALimit(string document)
+    {
+        var schema = CreateSchema();
+        var name = new string('n', 256);
+
+        Assert.StartsWith("""{"data":""", schema.Execute(document.Replace("NAME", name, StringComparison.Ordinal), $$"""{"{{name}}":"x"}"""), StringComparison.Ordinal);
+        Assert.Contains(
+            "A name has more than 256 characters.",
+            schema.Execute(document.Replace("NAME", name + "n", StringComparison.Ordinal), $$"""{"{{name}}n":"x"}"""),
+            StringComparison.Ordinal);
+    }
+
     private static string Repeat(string value, int count = Many) => string.Join(',', Enumerable.Repeat(value, count));
 
     private static string Aliases(string field, int count = Many) => string.Join(' ', Enumerable.Range(0, count).Select(index => $"f{index}: {field}"));

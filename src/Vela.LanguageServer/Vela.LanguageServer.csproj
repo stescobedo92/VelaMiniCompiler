@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Vela.LanguageServer.Tests" />
+    <InternalsVisibleTo Include="Vela.Fuzz" />
   </ItemGroup>
 
   <ItemGroup>
