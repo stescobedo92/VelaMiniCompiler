@@ -390,8 +390,8 @@ internal sealed partial class CSharpEmitter
         {
             var isWritten = statement switch
             {
-                LetStatementSyntax let => TryDeclareChoice(let.Identifier.Text, let.Type, let.Initializer, false, mask, loop, declared),
-                VarStatementSyntax variable => TryDeclareChoice(variable.Identifier.Text, variable.Type, variable.Initializer, true, mask, loop, declared),
+                LetStatementSyntax let => TryDeclareChoice(let.Identifier.Text, let.Type, let.Initializer, let, mask, loop, declared),
+                VarStatementSyntax variable => TryDeclareChoice(variable.Identifier.Text, variable.Type, variable.Initializer, null, mask, loop, declared),
                 IfStatementSyntax conditional => TryWriteLeast(conditional, mask, loop) || TryWriteBranches(conditional, mask, loop),
                 ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax assignment } => TryAssignChoice(assignment, mask, loop),
                 _ => false
@@ -413,7 +413,9 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    private bool TryDeclareChoice(string name, TypeSyntax? annotation, ExpressionSyntax initializer, bool isMutable, Func<int, string>? mask, ChoiceLoop loop, List<string> declared)
+    /// <summary>Declares a variable of the body for the iterations of a mask.</summary>
+    /// <param name="let">The statement when the variable cannot change, or null.</param>
+    private bool TryDeclareChoice(string name, TypeSyntax? annotation, ExpressionSyntax initializer, LetStatementSyntax? let, Func<int, string>? mask, ChoiceLoop loop, List<string> declared)
     {
         // The loop only knows one variable for each name.
         if (!UsesKnownNames(initializer, loop) || !loop.Used.Add(name))
@@ -424,7 +426,7 @@ internal sealed partial class CSharpEmitter
         var names = loop.Names;
         VariableSymbol first;
         VariableSymbol last;
-        if (!isMutable && !OperationTree.Walk(initializer).Any(static node => node is IndexExpressionSyntax) && IsPlainArithmetic(initializer) && Slope(initializer, names) is { } slope
+        if (let is not null && !OperationTree.Walk(initializer).Any(static node => node is IndexExpressionSyntax) && IsPlainArithmetic(initializer) && Slope(initializer, names) is { } slope
             && EmitExpression(initializer, names.First) is var from && EmitExpression(initializer, names.Last) is var to && ElementIndex(from) is not null && ElementIndex(to) is not null)
         {
             // It can be the index of an element.
@@ -436,6 +438,7 @@ internal sealed partial class CSharpEmitter
             RequireNoOverflow(from, names.Conditions);
             RequireNoOverflow(to, names.Conditions);
             names.Slopes[name] = slope;
+            names.Integers.Add(let);
             first = new VariableSymbol(from.Type, false, name) { Name = name, Value = from };
             last = new VariableSymbol(to.Type, false, name) { Name = name, Value = to };
         }
@@ -448,8 +451,8 @@ internal sealed partial class CSharpEmitter
 
             loop.Variables[name] = Named(value, "Number", loop);
             names.Values[name] = null;
-            var range = !isMutable && HasRange(loop.Element) ? RangeOf(EmitExpression(initializer, names.First)) : (ValueRange?)null;
-            first = last = new VariableSymbol(loop.Element, isMutable, name) { Name = name, Range = range };
+            var range = let is not null && HasRange(loop.Element) ? RangeOf(EmitExpression(initializer, names.First)) : (ValueRange?)null;
+            first = last = new VariableSymbol(loop.Element, let is null, name) { Name = name, Range = range };
         }
 
         declared.Add(name);
@@ -1015,7 +1018,7 @@ internal sealed partial class CSharpEmitter
 
                 if (written.Collection == other.Collection)
                 {
-                    var known = DistanceOf(other.Syntax.Index, written.Syntax.Index) * loop.IndexStep;
+                    var known = DistanceOf(other.Syntax.Index, written.Syntax.Index, loop.Names.Integers) * loop.IndexStep;
                     if (known is > -LeastChoiceDistance and < 0)
                     {
                         return false;
