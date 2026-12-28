@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -690,7 +691,7 @@ public sealed class AccountTests
         await SignInAsync();
         Assert.Equal(first, Stored());
 
-        var key = registry.Services.GetRequiredService<IKeyManager>().CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+        var key = await ReplaceProtectionKeyAsync(registry);
         registry.Clock.Advance(TimeSpan.FromMinutes(1));
         await RegistryFixture.AssertProblemAsync(
             HttpStatusCode.Unauthorized, "invalid_code", await ana.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password, code = "000000" }));
@@ -699,8 +700,7 @@ public sealed class AccountTests
         var second = Stored();
         Assert.NotEqual(first, second);
 
-        // The identifier of the key follows the four bytes that every protected value starts with.
-        Assert.Equal(key.KeyId, new Guid(Convert.FromBase64String(second).AsSpan(4, 16)));
+        Assert.Equal(key, KeyOf(Convert.FromBase64String(second)));
         await SignInAsync();
         Assert.Equal(second, Stored());
 
@@ -712,6 +712,33 @@ public sealed class AccountTests
 
         string Stored() => registry.Services.GetRequiredService<RegistryDatabase>().Read(
             static session => session.First("SELECT totp_secret FROM users WHERE handle = 'ana'", static reader => reader.GetString(0)))!;
+    }
+
+    [Fact]
+    public async Task TheSetupOfTheSecondFactorEndsAlsoWhenTheKeyChangesInTheMiddle()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        var secret = DecodeBase32((await ana.PostJsonAsync("api/v1/account/two-factor/setup")).GetProperty("secret").GetString()!);
+        await ReplaceProtectionKeyAsync(registry);
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/enable", new { code = Code(registry, secret) }));
+        Assert.True((await ana.GetJsonAsync("api/v1/auth/me")).GetProperty("twoFactorEnabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ThePasswordOfAChangeOfCredentialsCountsForTheNextTenMinutes()
+    {
+        const string Changed = "another long password";
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = Changed }));
+        await ana.CreateKeyAsync();
+
+        var secret = await EnableTwoFactorAsync(registry, ana);
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/disable", new { password = Changed, code = Code(registry, secret) }));
+        await ana.CreateKeyAsync();
     }
 
     [Fact]
@@ -819,6 +846,18 @@ public sealed class AccountTests
         Assert.Empty((await bea.GetJsonAsync("api/v1/account/api-keys")).EnumerateArray());
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await bea.DeleteAsync("api/v1/account/api-keys/" + id));
     }
+
+    /// <summary>Creates a key and waits until the server encrypts with it, because it loads the keys in the background.</summary>
+    private static async Task<Guid> ReplaceProtectionKeyAsync(RegistryFixture registry)
+    {
+        var key = registry.Services.GetRequiredService<IKeyManager>().CreateNewKey(DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90));
+        var protector = registry.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("test");
+        await PublicationTests.WaitUntilAsync(() => KeyOf(protector.Protect([1])) == key.KeyId);
+        return key.KeyId;
+    }
+
+    /// <summary>Reads the identifier of the key, which follows the four bytes that every protected value starts with.</summary>
+    private static Guid KeyOf(byte[] value) => new(value.AsSpan(4, 16));
 
     /// <summary>Turns two-factor authentication on and returns the secret of the authenticator app.</summary>
     private static async Task<byte[]> EnableTwoFactorAsync(RegistryFixture registry, Browser browser)
