@@ -1416,7 +1416,7 @@ internal sealed partial class CSharpEmitter
             // C#'s && and || short-circuit exactly like Vela's, so they are emitted directly.
             RequireBoolOperand(left, binary.Left, binary.OperatorToken.Text);
             RequireBoolOperand(right, binary.Right, binary.OperatorToken.Text);
-            return new ExpressionResult(VelaType.Bool, $"({left.Code} {binary.OperatorToken.Text} {right.Code})", IsConstant: left.IsConstant && right.IsConstant);
+            return JoinConditions(binary, left, right);
         }
 
         if (IsGenericParameter(left.Type) || IsGenericParameter(right.Type))
@@ -1486,8 +1486,12 @@ internal sealed partial class CSharpEmitter
 
             var comparisonType = instruction.Promote(GetNumericResultType(left.Type, right.Type, binary.Span));
             var (leftNumber, rightNumber) = (ConvertNumeric(comparisonType, left, binary.Left), ConvertNumeric(comparisonType, right, binary.Right));
-            return EmitRealComparison(operation, leftNumber, rightNumber, SourceLocationCode(binary.OperatorToken.Span))
+            var comparison = EmitRealComparison(operation, leftNumber, rightNumber, SourceLocationCode(binary.OperatorToken.Span))
                 ?? new ExpressionResult(VelaType.Bool, $"{leftNumber.Code} {binary.OperatorToken.Text} {rightNumber.Code}");
+            return comparison with
+            {
+                Comparison = HasRange(comparisonType) ? new WholeComparison(binary.Left, operation, binary.Right, leftNumber, rightNumber) : null
+            };
         }
 
         if (operation == TokenKind.Plus && left.Type.IsSameAs(VelaType.Text) && right.Type.IsSameAs(VelaType.Text))
@@ -1806,6 +1810,8 @@ internal sealed partial class CSharpEmitter
             Pure = inner.Pure,
             Wide = inner.Wide,
             Whole = inner.Whole,
+            Comparison = inner.Comparison,
+            Joined = inner.Joined,
             IsNotNegative = inner.IsNotNegative
         };
     }
@@ -3387,6 +3393,12 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets how the list of the value is kept, when it is not an object of its own.</summary>
         public ListPlace Place { get; init; }
+
+        /// <summary>Gets the comparison of whole numbers that the condition is.</summary>
+        public WholeComparison? Comparison { get; init; }
+
+        /// <summary>Gets the two conditions that the condition joins.</summary>
+        public JoinedConditions? Joined { get; init; }
 
         /// <summary>Gets whether a real number is zero, positive, infinity or NaN.</summary>
         public bool IsNotNegative { get; init; }
