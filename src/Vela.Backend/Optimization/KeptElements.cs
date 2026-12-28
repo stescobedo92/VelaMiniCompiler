@@ -22,7 +22,7 @@ internal sealed record FixedElement(string Array, ExpressionSyntax Index);
 internal sealed class KeptElements
 {
     private const int MaximumDistance = 4;
-    private const int MaximumOffset = 64;
+    internal const int MaximumOffset = 64;
 
     private readonly string _variable;
     private readonly Func<string, bool> _isArray;

@@ -834,7 +834,7 @@ internal sealed partial class CSharpEmitter
 
     private static string Lane(string vector, int lane) => $"VelaBatch.{(lane == 0 ? "Low" : "High")}({vector})";
 
-    private static ExpressionSyntax Unwrap(ExpressionSyntax expression) => expression is ParenthesizedExpressionSyntax group ? Unwrap(group.Expression) : expression;
+    private static ExpressionSyntax Unwrap(ExpressionSyntax expression) => LoopFlow.Unwrap(expression);
 
     private string TextOf(SyntaxNode node) => _source.Text.Substring(node.Span.Start, node.Span.Length);
 }

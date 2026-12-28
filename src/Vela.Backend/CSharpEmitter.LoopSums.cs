@@ -64,7 +64,9 @@ internal sealed partial class CSharpEmitter
     private Dictionary<VariableSymbol, LoopSum>? EnterLoop(StatementSyntax loop, Scope before, Scope body, Int128? iterations)
     {
         var outer = _loopSums;
-        _loops.Push(new LoopFlow(loop));
+
+        // So few iterations take less time than their result takes to reach the next iteration of the loop around them.
+        _loops.Push(iterations <= MaximumShortIterations && _loops.TryPeek(out var around) ? around : new LoopFlow(loop, IsConversion));
         _loopSums = iterations is { } count ? SumsOf(loop, before, count) : null;
         ForgetAssigned(loop, body);
         return outer;

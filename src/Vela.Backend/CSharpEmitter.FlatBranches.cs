@@ -14,7 +14,7 @@ namespace Vela.Backend;
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
-    // The most variables that a branch without an 'else' changes. The processor computes all of them in every iteration.
+    // The most sums in the two sides of a branch. The processor computes all of them in every iteration.
     private const int MaximumFlatSums = 2;
 
     // The most operations of the values of a branch, together.
@@ -24,22 +24,22 @@ internal sealed partial class CSharpEmitter
     private const int MaximumFlatComparisons = 4;
 
     /// <summary>A statement such as <c>x += value</c>, or <c>x = value</c> when it has no operator.</summary>
-    private sealed record FlatAssignment(AssignmentExpressionSyntax Syntax, NameExpressionSyntax Target, SyntaxToken? Operator, ExpressionSyntax Value);
+    private sealed record BranchAssignment(AssignmentExpressionSyntax Syntax, NameExpressionSyntax Target, SyntaxToken? Operator, ExpressionSyntax Value);
 
     /// <summary>A number that a branch uses.</summary>
     /// <param name="Code">The code, which cannot fail when the branch does not run.</param>
     /// <param name="IsZeroOutside">Whether the code gives zero when the branch does not run.</param>
-    private sealed record FlatValue(VelaType Type, string Code, ValueRange Range, bool IsZeroOutside = false);
+    private sealed record BranchValue(VelaType Type, string Code, ValueRange Range, bool IsZeroOutside = false);
 
     /// <summary>The code of the numbers that a condition becomes.</summary>
     /// <param name="One">1 or 0, as an Int.</param>
     /// <param name="All">-1 or 0, as a Long.</param>
-    private readonly record struct FlatCondition(string One, string All);
+    private readonly record struct BranchCondition(string One, string All);
 
     /// <summary>What the condition of a branch says about the values that the branch computes.</summary>
     /// <param name="Reads">The elements and fields that the condition reads whenever it runs, so reading them again cannot fail.</param>
     /// <param name="Even">The variable that is even when the branch runs, whose half is exact.</param>
-    private readonly record struct FlatFacts(List<ExpressionSyntax> Reads, string? Even);
+    private readonly record struct BranchFacts(List<ExpressionSyntax> Reads, string? Even);
 
     private bool TryEmitFlatBranch(HirBranch conditional, Scope scope)
     {
@@ -60,15 +60,26 @@ internal sealed partial class CSharpEmitter
         }
 
         // Two variables that take values are not a choice, and one value alone would have to read the variable that it replaces.
-        var isChoice = whenTrue.Concat(whenFalse).Any(static assignment => assignment.Operator is null);
+        // In a choice, 'x += value' computes 'x + value'.
+        List<BranchAssignment> assignments = [.. whenTrue, .. whenFalse];
+        var isChoice = assignments.Exists(static assignment => assignment.Operator is null);
         if ((isChoice && !(whenTrue is [var one] && whenFalse is [var other] && one.Target.Identifier.Text == other.Target.Identifier.Text))
+            || assignments.Sum(assignment => OperationsOf(assignment.Value) + (isChoice && assignment.Operator is not null ? 1 : 0)) > MaximumFlatOperations
             || SplitCondition(conditional, test.Sign is not null, flow, scope) is not var (guard, condition)
-            || !flow.GainsWithoutJump(condition, [.. whenTrue.Concat(whenFalse).Select(static assignment => assignment.Target.Identifier.Text)]))
+            || flow.IsSteady(condition))
         {
             return false;
         }
 
-        var facts = new FlatFacts(ReadsOf(guard, condition), null);
+        // A later iteration waits for the values to test its own condition. That only pays off when nobody can guess the
+        // condition and the values are quick to compute.
+        var isWaiting = flow.DependsOn(condition, [.. assignments.Select(static assignment => assignment.Target.Identifier.Text)], IsObject);
+        if (isWaiting && ((LoopFlow.ParityOf(condition) is null && !LoopFlow.ComparesNeighbours(condition)) || assignments.Exists(static assignment => HasProduct(assignment.Value))))
+        {
+            return false;
+        }
+
+        var facts = new BranchFacts(ReadsOf(guard, condition), null);
         var guarded = new Scope(scope);
         if (guard is not null)
         {
@@ -82,7 +93,7 @@ internal sealed partial class CSharpEmitter
         }
 
         // The processor skips the values with the jump, so an object that nobody has read yet would have to come from memory.
-        if (!whenTrue.Concat(whenFalse).All(assignment => IsNear(assignment.Value, facts.Reads, flow, guarded)))
+        if (!assignments.TrueForAll(assignment => IsNear(assignment.Value, facts.Reads, flow, guarded)))
         {
             return false;
         }
@@ -90,8 +101,9 @@ internal sealed partial class CSharpEmitter
         // The values come first, because a branch with one that can fail keeps its jump.
         var mask = "__velaMask" + _valueIdentifier++.ToString(CultureInfo.InvariantCulture);
         if (Examine(() => isChoice
-            ? ChoiceOf(condition, whenTrue[0], whenFalse[0], mask, facts, guarded)
-            : ValuesOf(condition, whenTrue, whenFalse, facts, guarded)) is not { } values)
+            ? ChosenValuesOf(condition, whenTrue[0], whenFalse[0], mask, facts, guarded)
+            : ValuesOf(condition, assignments, whenTrue.Count, facts, guarded)) is not { } values
+            || (isWaiting && values.Exists(static value => value.IsZeroOutside)))
         {
             return false;
         }
@@ -123,8 +135,8 @@ internal sealed partial class CSharpEmitter
             {
                 var isTrue = index < whenTrue.Count;
                 var factor = values.Count == 1 ? number
-                    : isTrue ? new FlatCondition($"(int)(-{mask})", mask)
-                    : new FlatCondition($"(int)({mask} + 1)", $"~{mask}");
+                    : isTrue ? new BranchCondition($"(int)(-{mask})", mask)
+                    : new BranchCondition($"(int)({mask} + 1)", $"~{mask}");
                 WriteFlatSum(isTrue ? whenTrue[index] : whenFalse[index - whenTrue.Count], values[index], factor, condition, isTrue, guarded, scope);
             }
         }
@@ -132,6 +144,9 @@ internal sealed partial class CSharpEmitter
         _writer.Unindent();
         _writer.WriteLine("}");
         return true;
+
+        bool IsObject(string name) => name == "self"
+            || (scope.TryLookup(name, out var variable) && !(variable.Type.IsNumeric || variable.Type.Name is "Bool" or "Text" || IsValueRecord(variable.Type)));
     }
 
     /// <summary>
@@ -141,7 +156,7 @@ internal sealed partial class CSharpEmitter
     /// <param name="canAllRun">Whether all the conditions can run, because none of them can fail.</param>
     private (ExpressionSyntax? Guard, ExpressionSyntax Condition)? SplitCondition(HirBranch conditional, bool canAllRun, LoopFlow flow, Scope scope)
     {
-        var condition = LoopFlow.Unwrap(conditional.Condition);
+        var condition = Unwrap(conditional.Condition);
         if (condition is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both)
         {
             return (null, condition);
@@ -155,7 +170,7 @@ internal sealed partial class CSharpEmitter
             return (null, condition);
         }
 
-        var last = LoopFlow.Unwrap(both.Right);
+        var last = Unwrap(both.Right);
         return isSplit && last is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } ? (both.Left, last) : null;
     }
 
@@ -181,14 +196,14 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns the statements of a block that only assigns to variables of whole numbers, or null for any other block.</summary>
-    private static List<FlatAssignment>? AssignmentsOf(BlockSyntax block, Scope scope)
+    private static List<BranchAssignment>? AssignmentsOf(BlockSyntax block, Scope scope)
     {
         if (block.Statements.Count is 0 or > MaximumFlatSums)
         {
             return null;
         }
 
-        var assignments = new List<FlatAssignment>();
+        var assignments = new List<BranchAssignment>();
         foreach (var statement in block.Statements)
         {
             if (statement is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax target } assignment }
@@ -204,13 +219,13 @@ internal sealed partial class CSharpEmitter
                     return null;
                 }
 
-                assignments.Add(new FlatAssignment(
+                assignments.Add(new BranchAssignment(
                     assignment, target, new SyntaxToken(assignment.BinaryOperatorKind, assignment.EqualsToken.Span, assignment.EqualsToken.Text[..^1]), assignment.Value));
             }
             else
             {
                 var sum = SumOf(assignment);
-                assignments.Add(new FlatAssignment(assignment, target, sum?.OperatorToken, sum?.Right ?? assignment.Value));
+                assignments.Add(new BranchAssignment(assignment, target, sum?.OperatorToken, sum?.Right ?? assignment.Value));
             }
         }
 
@@ -224,10 +239,10 @@ internal sealed partial class CSharpEmitter
     private static List<ExpressionSyntax> ReadsOf(ExpressionSyntax? guard, ExpressionSyntax condition)
     {
         var reads = new List<ExpressionSyntax>();
-        for (; guard is not null; guard = LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } both ? both.Left : null)
+        for (; guard is not null; guard = Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } both ? both.Left : null)
         {
             // All the conditions of a guard run before what it protects.
-            if (!AddReads(LoopFlow.Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } pair ? pair.Right : guard, reads))
+            if (!AddReads(Unwrap(guard) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand } pair ? pair.Right : guard, reads))
             {
                 return [];
             }
@@ -268,7 +283,7 @@ internal sealed partial class CSharpEmitter
     /// <summary>Whether each condition only needs what is near when the ones before it have run, so running all of them costs little.</summary>
     private bool ReadsNear(ExpressionSyntax condition, List<ExpressionSyntax> reads, LoopFlow flow, Scope scope)
     {
-        condition = LoopFlow.Unwrap(condition);
+        condition = Unwrap(condition);
         return condition is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.AmpersandAmpersand or TokenKind.PipePipe } both
             ? ReadsNear(both.Left, reads, flow, scope) && IsNear(both.Right, reads, flow, scope) && ReadsNear(both.Right, reads, flow, scope)
             : AddReads(condition, reads);
@@ -303,20 +318,19 @@ internal sealed partial class CSharpEmitter
         call is { Callee: NameExpressionSyntax name, TypeArguments.Count: 0, Arguments: [{ IsNamed: false }] } && TryGetNumericType(name.Identifier.Text, out _);
 
     /// <summary>Returns what each statement adds, or null when computing one of them could fail or do something else.</summary>
-    private List<FlatValue>? ValuesOf(ExpressionSyntax condition, List<FlatAssignment> whenTrue, List<FlatAssignment> whenFalse, FlatFacts facts, Scope scope)
+    /// <param name="whenTrue">How many of the assignments run when the condition is true. The others run when it is false.</param>
+    private List<BranchValue>? ValuesOf(ExpressionSyntax condition, List<BranchAssignment> assignments, int whenTrue, BranchFacts facts, Scope scope)
     {
-        var assignments = whenTrue.Concat(whenFalse).ToList();
-        if (assignments.Sum(static assignment => OperationsOf(assignment.Value)) > MaximumFlatOperations
-            || (assignments.Count > 1 && assignments.Exists(assignment => ReadsAny(assignment.Value, assignments))))
+        if (assignments.Count > 1 && assignments.Exists(assignment => ReadsAny(assignment.Value, assignments)))
         {
             return null;
         }
 
-        var values = new List<FlatValue>();
+        var values = new List<BranchValue>();
         foreach (var assignment in assignments)
         {
             _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
-            var (branch, known) = FactsOf(condition, values.Count < whenTrue.Count, facts, scope);
+            var (branch, known) = FactsOf(condition, values.Count < whenTrue, facts, scope);
             if (FlatValueOf(assignment.Value, variable.Type, known, scope, branch) is not { } value || !value.Type.IsSameAs(variable.Type))
             {
                 return null;
@@ -329,7 +343,7 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Whether a value uses a variable that one of the assignments changes.</summary>
-    private static bool ReadsAny(ExpressionSyntax value, List<FlatAssignment> assignments) => OperationTree.Walk(value).Any(node =>
+    private static bool ReadsAny(ExpressionSyntax value, List<BranchAssignment> assignments) => OperationTree.Walk(value).Any(node =>
         node is NameExpressionSyntax name && assignments.Exists(assignment => assignment.Target.Identifier.Text == name.Identifier.Text));
 
     /// <summary>
@@ -338,7 +352,7 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private static int OperationsOf(ExpressionSyntax value) => OperationTree.Walk(value).Sum(static node => node switch
     {
-        BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash or TokenKind.Percent } division => LoopFlow.Unwrap(division.Right) switch
+        BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash or TokenKind.Percent } division => Unwrap(division.Right) switch
         {
             LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long number } } => long.IsPow2(number) ? 1 : 3,
             _ => MaximumFlatOperations + 1
@@ -347,20 +361,18 @@ internal sealed partial class CSharpEmitter
         _ => 0
     });
 
-    /// <summary>Returns the two values of a choice, or null when they need too many operations or one that has to keep its jump.</summary>
-    private List<FlatValue>? ChoiceOf(ExpressionSyntax condition, FlatAssignment whenTrue, FlatAssignment whenFalse, string mask, FlatFacts facts, Scope scope)
+    private static bool HasProduct(ExpressionSyntax value) => OperationTree.Walk(value).Any(static node => node is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Star });
+
+    /// <summary>Returns the two values of a choice, or null when one of them has to keep its jump.</summary>
+    private List<BranchValue>? ChosenValuesOf(ExpressionSyntax condition, BranchAssignment whenTrue, BranchAssignment whenFalse, string mask, BranchFacts facts, Scope scope)
     {
-        var values = new List<FlatValue>();
-        var operations = 0;
+        var values = new List<BranchValue>();
         foreach (var (assignment, isTrue) in new[] { (whenTrue, true), (whenFalse, false) })
         {
-            // 'x += value' is a choice as 'x = x + value'.
             _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
             var expression = assignment.Operator is { } sign ? new BinaryExpressionSyntax(assignment.Target, sign, assignment.Value) : assignment.Value;
-            operations += OperationsOf(expression);
             var (branch, known) = FactsOf(condition, isTrue, facts, scope);
-            if (operations > MaximumFlatOperations
-                || (FlatValueOf(expression, variable.Type, known, scope, branch) ?? Masked(expression, variable.Type, isTrue ? mask : "~" + mask, known, scope, branch)) is not { } value
+            if ((FlatValueOf(expression, variable.Type, known, scope, branch) ?? Masked(expression, variable.Type, isTrue ? mask : "~" + mask, known, scope, branch)) is not { } value
                 || !value.Type.IsSameAs(variable.Type))
             {
                 return null;
@@ -373,7 +385,7 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns what is known in the branch that runs when the condition is <paramref name="isTrue"/>.</summary>
-    private (Scope Branch, FlatFacts Facts) FactsOf(ExpressionSyntax condition, bool isTrue, FlatFacts facts, Scope scope)
+    private (Scope Branch, BranchFacts Facts) FactsOf(ExpressionSyntax condition, bool isTrue, BranchFacts facts, Scope scope)
     {
         var branch = new Scope(scope);
         Assume(condition, isTrue, branch);
@@ -403,7 +415,7 @@ internal sealed partial class CSharpEmitter
     /// <param name="expected">The type of the variable that receives it, or null for a part of a value, which keeps its own type.</param>
     /// <param name="always">What is known whether the branch runs or not.</param>
     /// <param name="branch">What is known when the branch runs.</param>
-    private FlatValue? FlatValueOf(ExpressionSyntax expression, VelaType? expected, FlatFacts facts, Scope always, Scope branch)
+    private BranchValue? FlatValueOf(ExpressionSyntax expression, VelaType? expected, BranchFacts facts, Scope always, Scope branch)
     {
         // A sum that fits when the branch runs does not need a check, and nobody uses its result when the branch does not run.
         // Any other operation, such as a division, must be proved without the condition.
@@ -422,7 +434,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var range = RangeOf(result);
-        return new FlatValue(result.Type, pure.Code, RangeOf(expression, branch) is { } known ? range.Intersect(known) : range);
+        return new BranchValue(result.Type, pure.Code, RangeOf(expression, branch) is { } known ? range.Intersect(known) : range);
     }
 
     /// <summary>Returns an Int as the Long that receives it. Its operations have already run as Int, where they can overflow.</summary>
@@ -430,7 +442,7 @@ internal sealed partial class CSharpEmitter
         value.Type.IsSameAs(VelaType.Int) && expected.IsSameAs(VelaType.Long) ? ConvertNumeric(expected, value, source) : value;
 
     /// <summary>Replaces what the condition makes safe or exact with names: the elements that it has read and the half of an even number.</summary>
-    private ExpressionSyntax WithFacts(ExpressionSyntax expression, FlatFacts facts, Scope names)
+    private ExpressionSyntax WithFacts(ExpressionSyntax expression, BranchFacts facts, Scope names)
     {
         switch (expression)
         {
@@ -444,14 +456,14 @@ internal sealed partial class CSharpEmitter
                 var type = EmitExpression(half, names).Type;
                 var range = RangeOf(variable, names);
                 var code = $"({EmitExpression(number, names).Code} >> 1)";
-                return Named(new FlatValue(type, type.IsSameAs(variable.Type) ? code : $"((long){code})", new ValueRange(range.Min >> 1, range.Max >> 1)), half, names);
+                return NameValue(new BranchValue(type, type.IsSameAs(variable.Type) ? code : $"((long){code})", new ValueRange(range.Min >> 1, range.Max >> 1)), half, names);
             case BinaryExpressionSyntax binary:
                 return binary with { Left = WithFacts(binary.Left, facts, names), Right = WithFacts(binary.Right, facts, names) };
             case CallExpressionSyntax call when IsConversion(call):
                 return call with { Arguments = [call.Arguments[0] with { Expression = WithFacts(call.Arguments[0].Expression, facts, names) }] };
             case IndexExpressionSyntax index when facts.Reads.Exists(read => KeptElements.IsSame(read, index)) && EmitExpression(index.Receiver, names).Type.Name is "Array" or "List":
                 var element = EmitExpression(index, names);
-                return HasRange(element.Type) ? Named(new FlatValue(element.Type, element.Code, RangeOf(element)), index, names) : index;
+                return HasRange(element.Type) ? NameValue(new BranchValue(element.Type, element.Code, RangeOf(element)), index, names) : index;
             default:
                 return expression;
         }
@@ -461,7 +473,7 @@ internal sealed partial class CSharpEmitter
     /// Returns a value made of sums and products whose operands are zero when the branch does not run, so none of them fails,
     /// or null for any other value.
     /// </summary>
-    private FlatValue? Masked(ExpressionSyntax expression, VelaType expected, string mask, FlatFacts facts, Scope always, Scope branch)
+    private BranchValue? Masked(ExpressionSyntax expression, VelaType expected, string mask, BranchFacts facts, Scope always, Scope branch)
     {
         var names = new Scope(branch);
         if (Visit(expression) is not { } masked)
@@ -471,33 +483,37 @@ internal sealed partial class CSharpEmitter
 
         // Every part of the value is zero when the branch does not run, and so is the Long that an Int becomes.
         var result = Widened(EmitExpression(masked, names), expected, expression);
-        return HasRange(result.Type) ? new FlatValue(result.Type, result.Code, RangeOf(result).Union(ValueRange.Of(0)), IsZeroOutside: true) : null;
+        return HasRange(result.Type) ? new BranchValue(result.Type, result.Code, RangeOf(result).Union(ValueRange.Of(0)), IsZeroOutside: true) : null;
+
+        ExpressionSyntax? Factor(ExpressionSyntax operand) =>
+            FlatValueOf(operand, null, facts, always, branch) is { } value ? NameValue(value, operand, names) : Visit(operand);
 
         ExpressionSyntax? Visit(ExpressionSyntax operand)
         {
-            operand = LoopFlow.Unwrap(operand);
+            operand = Unwrap(operand);
             if (FlatValueOf(operand, null, facts, always, branch) is { } value)
             {
-                return Named(new FlatValue(value.Type, WithMask(value, mask), value.Range.Union(ValueRange.Of(0))), operand, names);
+                return NameValue(new BranchValue(value.Type, WithMask(value, mask), value.Range.Union(ValueRange.Of(0))), operand, names);
             }
 
-            if (operand is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star } binary || Visit(binary.Left) is not { } left)
+            if (operand is not BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star } binary)
             {
                 return null;
             }
 
-            // Zero times any number is zero.
-            var right = binary.OperatorToken.Kind == TokenKind.Star && FlatValueOf(binary.Right, null, facts, always, branch) is { } factor
-                ? Named(factor, binary.Right, names)
-                : Visit(binary.Right);
-            return right is null ? null : binary with { Left = left, Right = right };
+            // Zero times any number is zero. A product by a constant is faster, so a literal factor stays as it is.
+            var isProduct = binary.OperatorToken.Kind == TokenKind.Star;
+            var isLeftFree = isProduct && Unwrap(binary.Left) is LiteralExpressionSyntax;
+            return (isLeftFree ? binary.Left : Visit(binary.Left)) is { } left && (isProduct && !isLeftFree ? Factor(binary.Right) : Visit(binary.Right)) is { } right
+                ? binary with { Left = left, Right = right }
+                : null;
         }
     }
 
-    private static string WithMask(FlatValue value, string mask) => value.Type.IsSameAs(VelaType.Int) ? $"({value.Code} & (int){mask})" : $"({value.Code} & {mask})";
+    private static string WithMask(BranchValue value, string mask) => value.Type.IsSameAs(VelaType.Int) ? $"({value.Code} & (int){mask})" : $"({value.Code} & {mask})";
 
     /// <summary>Gives a name to a value, for the expressions that use it.</summary>
-    private NameExpressionSyntax Named(FlatValue value, ExpressionSyntax source, Scope scope)
+    private NameExpressionSyntax NameValue(BranchValue value, ExpressionSyntax source, Scope scope)
     {
         var name = NextValueName();
         _ = scope.TryAdd(name, new VariableSymbol(value.Type, false, name)
@@ -509,7 +525,7 @@ internal sealed partial class CSharpEmitter
         return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, source.Span, name));
     }
 
-    private FlatCondition EmitFlatCondition(ExpressionSyntax condition, Scope scope)
+    private BranchCondition EmitFlatCondition(ExpressionSyntax condition, Scope scope)
     {
         if (LoopFlow.ParityOf(condition) is var (number, isOdd))
         {
@@ -518,18 +534,22 @@ internal sealed partial class CSharpEmitter
             {
                 // The last bit is also right for the negative numbers.
                 var bit = $"({value.Code} & 1)";
-                return isOdd ? new FlatCondition($"(int){bit}", $"-(long){bit}") : new FlatCondition($"((int){bit} ^ 1)", $"((long){bit} - 1)");
+                return isOdd ? new BranchCondition($"(int){bit}", $"-(long){bit}") : new BranchCondition($"((int){bit} ^ 1)", $"((long){bit} - 1)");
             }
         }
 
         var result = EmitExpression(condition, scope);
         EnsureAssignable(VelaType.Bool, result.Type, condition.Span);
         var code = result.Sign?.Invoke() ?? result.Code;
-        return new FlatCondition($"VelaBranchless.One({code})", $"VelaBranchless.All({code})");
+
+        // The processor tests whether an element is equal to a number while it reads it, which takes less than operations with its bits.
+        var readsElement = Unwrap(condition) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.EqualsEquals or TokenKind.BangEquals } test
+            && (Unwrap(test.Left) is IndexExpressionSyntax || Unwrap(test.Right) is IndexExpressionSyntax);
+        return new BranchCondition($"VelaBranchless.One({(readsElement ? result.Code : code)})", $"VelaBranchless.All({code})");
     }
 
     /// <summary>Writes a sum that adds zero when the branch does not run.</summary>
-    private void WriteFlatSum(FlatAssignment assignment, FlatValue value, FlatCondition condition, ExpressionSyntax test, bool isTrue, Scope guarded, Scope scope)
+    private void WriteFlatSum(BranchAssignment assignment, BranchValue value, BranchCondition condition, ExpressionSyntax test, bool isTrue, Scope guarded, Scope scope)
     {
         _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
         var before = RangeOf(variable, scope);
@@ -544,13 +564,13 @@ internal sealed partial class CSharpEmitter
             Range = value.Range.Union(ValueRange.Of(0))
         };
         WriteLineDirective(assignment.Syntax);
-        var sum = new BinaryExpressionSyntax(assignment.Target, assignment.Operator!, Named(added, assignment.Value, branch));
+        var sum = new BinaryExpressionSyntax(assignment.Target, assignment.Operator!, NameValue(added, assignment.Value, branch));
         WriteFlatAssignment(assignment, sum, branch);
         SetRangeAfter(variable, before, branch, scope);
     }
 
     /// <summary>Writes the assignment of one of two values.</summary>
-    private void WriteChoice(FlatAssignment assignment, List<FlatValue> values, string mask, Scope scope)
+    private void WriteChoice(BranchAssignment assignment, List<BranchValue> values, string mask, Scope scope)
     {
         _ = scope.TryLookup(assignment.Target.Identifier.Text, out var variable);
         var (first, second) = (values[0], values[1]);
@@ -559,11 +579,11 @@ internal sealed partial class CSharpEmitter
             ? $"({(first.IsZeroOutside ? first.Code : WithMask(first, mask))} | {(second.IsZeroOutside ? second.Code : WithMask(second, "~" + mask))})"
             : $"({second.Code} ^ (({first.Code} ^ {second.Code}) & {(isInt ? "(int)" : string.Empty)}{mask}))";
         var names = new Scope(scope);
-        WriteFlatAssignment(assignment, Named(new FlatValue(variable.Type, code, first.Range.Union(second.Range)), assignment.Value, names), names);
+        WriteFlatAssignment(assignment, NameValue(new BranchValue(variable.Type, code, first.Range.Union(second.Range)), assignment.Value, names), names);
         SetRangeAfter(variable, null, names, scope);
     }
 
-    private void WriteFlatAssignment(FlatAssignment assignment, ExpressionSyntax value, Scope scope)
+    private void WriteFlatAssignment(BranchAssignment assignment, ExpressionSyntax value, Scope scope)
     {
         var equals = new SyntaxToken(TokenKind.Equals, assignment.Syntax.EqualsToken.Span, "=");
         WriteAssignment(EmitAssignment(new AssignmentExpressionSyntax(assignment.Target, equals, value), scope), assignment.Syntax, scope);

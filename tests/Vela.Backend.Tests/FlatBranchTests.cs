@@ -46,7 +46,7 @@ public sealed class FlatBranchTests
     [InlineData("if flags[i] { total += 1; }")]
     [InlineData("if Double(x) > 2.5 { total += 1; }")]
     [InlineData("if (x & 1) == 1 { total = (total >> 1) ^ 40961; } else { total = total >> 1; }")]
-    [InlineData("if big % 2L == 0L { big = big / 2L; } else { big = 3L * big + 1L; }")]
+    [InlineData("if big % 2L == 0L { big = big / 2L; } else { big = big - 1L; }")]
     [InlineData("if a[other] < a[other + 1] { other += 1; }")]
     [InlineData("if i < 3 { other += 2; other -= 2; } else if x > 3 { total += 1; }")]
     public void AShortBranchThatDependsOnTheDataHasNoJump(string branch)
@@ -67,7 +67,13 @@ public sealed class FlatBranchTests
     [InlineData("if total < x { total += 1; }")]
     [InlineData("if a[other] < k { other += 1; }")]
     [InlineData("if a[other] <= a[x] { other += 1; }")]
+    [InlineData("if other > 1000 { if a[other + 100] <= a[other] { other += 1; } }")]
     [InlineData("let middle = (total + 10) / 2; if a[middle % 10] < k { total = middle + 1; } else { total = middle; }")]
+
+    // Nobody can guess these conditions, but the next iteration would wait for a product or for a sum that can fail.
+    [InlineData("if total % 2 == 0 { total = total / 2; } else { total = (total & 1023) * 3; }")]
+    [InlineData("if big % 2L == 0L { big = big / 2L; } else { big = 3L * big + 1L; }")]
+    [InlineData("if (total & 1) == 1 { total = total + k; } else { total = total >> 1; }")]
 
     // The values can fail, do something else or cost more than the jump.
     [InlineData("if x > 3 { total += 100 / x; }")]
@@ -127,21 +133,17 @@ public sealed class FlatBranchTests
     [Fact]
     public void AnOperationThatDoesNotRunDoesNotFail()
     {
-        // Both values can overflow, and each one does it for a number that takes the other branch.
+        // Some of the even numbers are too large for the product, which only the odd ones compute.
         const string source = """
             fn run(numbers: List<Long>) -> Text {
                 var result = "";
-                for number in numbers {
-                    var n = number;
-                    var steps = 0;
+                for n in numbers {
+                    var next = 0L;
                     try {
-                        while n != 1L && steps < 5 {
-                            if n % 2L == 0L { n = n / 2L; } else { n = 3L * n + 1L; }
-                            steps += 1;
-                        }
-                        result += $"{n} {steps};";
+                        if n % 2L == 0L { next = n / 2L; } else { next = 3L * n + 1L; }
+                        result += $"{next};";
                     } catch VelaRuntimeException error {
-                        result += $"{n} {steps} {error.message};";
+                        result += $"{n} {next} {error.message};";
                     }
                 }
                 return result;
@@ -151,8 +153,12 @@ public sealed class FlatBranchTests
                 print(run([7L, 0L, -7L, -8L, 9223372036854775807L, 9223372036854775806L, -9223372036854775807L, 3074457345618258603L, 3074457345618258601L]));
             }
             """;
-        Assert.Contains("program.vela:8:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
-        Assert.Equal(1, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+        Assert.Contains("program.vela:6:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+        var code = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Equal(1, CountFlat(code));
+
+        // The product by a constant is faster, so the mask goes to the other factor.
+        Assert.Contains("VelaNumeric.Multiply(3L, (n & ~__velaMask0)", code, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -278,6 +284,129 @@ public sealed class FlatBranchTests
     }
 
     [Theory]
+    [InlineData("", "if cell.kind == 7 { total += cursor.current.amount; }", true)]
+
+    // A method or a function can put another object in the field.
+    [InlineData("cursor.move(cell);", "if cell.kind == 7 { total += cursor.current.amount; }", false)]
+    [InlineData("move(cursor, cell);", "if cell.kind == 7 { total += cursor.current.amount; }", false)]
+    [InlineData("cursor.current = cell;", "if cell.kind == 7 { total += cursor.current.amount; }", false)]
+
+    // So the processor guesses a field only when the loop has no calls.
+    [InlineData("", "if cursor.mode == 2 { total += 1; }", false)]
+    [InlineData("cursor.move(cell);", "if cursor.mode == 2 { total += 1; }", true)]
+    public void ACallCanChangeTheFieldsOfAnObject(string before, string branch, bool isFlat)
+    {
+        var source = $$"""
+            class Cell(start: Int) { var kind: Int = start % 8; var amount: Int = start; }
+
+            class Cursor(first: Cell) {
+                var current: Cell = first;
+                var mode: Int = 1;
+                fn move(to: Cell) -> Void { self.current = to; self.mode = to.kind; }
+            }
+
+            fn move(cursor: Cursor, to: Cell) -> Void { cursor.move(to); }
+
+            fn run(cells: List<Cell>, cursor: Cursor) -> Int {
+                var total = 0;
+                for cell in cells {
+                    {{before}}
+                    {{branch}}
+                }
+                return total;
+            }
+
+            fn main() -> Void {
+                let cells = List<Cell>();
+                for i in 0..40 { cells.append(Cell(i * 5)); }
+                print(run(cells, Cursor(cells[3])));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat ? 1 : 0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+
+    // The size decides what the next iteration reads, through an object.
+    [InlineData("let b = reader.peek();", "reader.skip(size);", false)]
+    [InlineData("let b = reader.peek();", "skip(reader, size);", false)]
+    [InlineData("let b = bytes[reader.at % 40];", "reader.skip(size);", false)]
+    [InlineData("reader.step = size; reader.move(); let b = reader.peek();", "", false)]
+    [InlineData("let b = queue.pop_front().value;", "queue.push_back(size * 90);", false)]
+    [InlineData("let b = self.peek();", "self.skip(size);", false)]
+
+    // These calls only give the size to other values.
+    [InlineData("let b = reader.peek();", "reader.skip(1); total = larger(size, b);", true)]
+    [InlineData("let b = reader.peek();", "reader.skip(1); sizes.append(size);", true)]
+    public void AResultThatComesBackThroughAnObjectKeepsItsJump(string before, string after, bool isFlat)
+    {
+        var source = $$"""
+            class Reader(bytes: Array<Int>) {
+                var at: Int = 0;
+                var step: Int = 1;
+                fn peek() -> Int { return bytes[self.at % 40]; }
+                fn skip(size: Int) -> Void { self.at += size; }
+                fn move() -> Void { self.at += self.step; }
+                fn run(reader: Reader, queue: Deque<Int>, sizes: List<Int>) -> Int {
+                    var total = 0;
+                    var size = 1;
+                    for i in 0..40 {
+                        {{before}}
+                        if b >= 128 { size = 2; } else { size = 1; }
+                        {{after}}
+                        total += size * (i + 1);
+                    }
+                    return total + reader.at + self.at;
+                }
+            }
+
+            fn skip(reader: Reader, size: Int) -> Void { reader.skip(size); }
+
+            fn larger(left: Int, right: Int) -> Int { return if left > right { left } else { right }; }
+
+            fn main() -> Void {
+                let bytes = Array<Int>(40);
+                let queue = Deque<Int>();
+                for i in 0..40 { bytes[i] = i * 91 % 256; queue.push_back(bytes[i]); }
+                print(Reader(bytes).run(Reader(bytes), queue, List<Int>()));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat ? 1 : 0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+
+    // The loop around waits for the size after two iterations, and after many ones it does not matter.
+    [InlineData("0..2", false)]
+    [InlineData("0..bytes.length / 2", true)]
+    public void AShortLoopIsAPartOfTheLoopAroundIt(string range, bool isFlat)
+    {
+        var source = $$"""
+            fn run(bytes: Array<Int>) -> Int {
+                var at = 0;
+                var groups = 0;
+                while at < bytes.length / 2 {
+                    var size = 1;
+                    for k in {{range}} { if bytes[at + k] >= 128 { size += 1; } }
+                    at += size;
+                    groups += 1;
+                }
+                return groups;
+            }
+
+            fn main() -> Void {
+                let bytes = Array<Int>(40);
+                for i in 0..40 { bytes[i] = i * 91 % 256; }
+                print(run(bytes));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat ? 1 : 0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
 
     // The size changes in every iteration, and the owner is another object each time.
     [InlineData("if size > limit { total += 1; }", "", true)]
@@ -323,7 +452,7 @@ public sealed class FlatBranchTests
 
         source.Append("    }\n    print(count);\n}\n");
         _ = GeneratedProgram.RunBothWays(source.ToString());
-        Assert.InRange(CountFlat(GeneratedProgram.Generate(source.ToString(), optimize: true)), 100, 256);
+        Assert.InRange(CountFlat(GeneratedProgram.Generate(source.ToString(), optimize: true)), 50, 256);
     }
 
     [Fact]
