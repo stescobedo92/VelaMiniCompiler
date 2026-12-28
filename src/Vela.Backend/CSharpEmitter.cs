@@ -2175,12 +2175,13 @@ internal sealed partial class CSharpEmitter
     /// <summary>
     /// Emits a C# interpolated string formatted with the invariant culture. The interpolated string handler
     /// formats into a pooled buffer without boxing value types, so the only allocation is the resulting string,
-    /// and output does not depend on the machine's culture.
+    /// and output does not depend on the machine's culture. The optimizer has shorter ways for the common texts.
     /// </summary>
     private ExpressionResult EmitInterpolatedString(InterpolatedStringExpressionSyntax interpolated, Scope scope)
     {
         var awaits = _awaits;
         var builder = new StringBuilder();
+        var holes = new ExpressionResult[interpolated.Holes.Count];
         for (var index = 0; index < interpolated.TextTokens.Count; index++)
         {
             AppendInterpolatedText(builder, interpolated.TextTokens[index].Value as string ?? string.Empty);
@@ -2201,15 +2202,16 @@ internal sealed partial class CSharpEmitter
                 RequireValue(hole, interpolated.Holes[index]);
             }
 
+            holes[index] = hole;
+
             // Parentheses keep ':' and '?' in the hole from being read as a format specifier.
             builder.Append("{(").Append(hole.Code).Append(")}");
         }
 
         // The handler that avoids boxing lives on the stack, and C# cannot keep it while it waits.
-        var format = _awaits == awaits
-            ? "string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\""
-            : "global::System.FormattableString.Invariant($\"";
-        return new ExpressionResult(VelaType.Text, $"{format}{builder}\")");
+        return new ExpressionResult(VelaType.Text, _awaits == awaits
+            ? InterpolatedText(interpolated, holes, builder.ToString())
+            : $"global::System.FormattableString.Invariant($\"{builder}\")");
     }
 
     private static void AppendInterpolatedText(StringBuilder builder, string text)
