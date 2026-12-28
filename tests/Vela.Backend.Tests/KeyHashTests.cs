@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -274,5 +275,17 @@ public sealed class KeyHashTests
             .SkipWhile(line => !line.StartsWith(declaration, StringComparison.Ordinal)).Skip(2)
             .TakeWhile(static line => line.StartsWith("global::Vela.Runtime.VelaHash.AddTuple<", StringComparison.Ordinal))
             .Select(static line => line["global::Vela.Runtime.VelaHash.".Length..^"();".Length])];
+    }
+
+    [Theory]
+    [InlineData("record Item { id: Int; fn Equals(other: Item) -> Bool { return true; } }", true)]
+    [InlineData("record Item<T> { id: T; fn Equals(other: Item<T>) -> Bool { return true; } }", true)]
+    [InlineData("record Item { id: Int; fn Equals(other: Int) -> Bool { return self.id == other; } }", false)]
+    [InlineData("struct Item { id: Int; fn Equals(other: Item) -> Bool { return true; } }", false)]
+    public void ARecordCannotReplaceTheComparisonOfItsFields(string declaration, bool isRefused)
+    {
+        var diagnostics = VelaCompiler.Compile(new SourceText(declaration + " fn main() -> Void { print(1); }")).Diagnostics;
+
+        Assert.Equal(isRefused ? ["VEL3000"] : Array.Empty<string>(), diagnostics.Select(static diagnostic => diagnostic.Code));
     }
 }

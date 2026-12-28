@@ -241,6 +241,12 @@ internal sealed partial class CSharpEmitter
         {
             foreach (var method in methods)
             {
+                if (method.Function is { Identifier: { Text: "Equals" } name, Parameters: [var other] } && ResolveType(other.Type, genericNames, other.Type.Span).IsSameAs(type))
+                {
+                    // It would replace the comparison of the fields but not their hash, so a set could keep two equal records.
+                    Report("VEL3000", name.Span, $"'Equals' cannot be a method of '{record.Identifier.Text}' that receives another '{record.Identifier.Text}'.", "Two records are equal when their fields are. Choose another name.");
+                }
+
                 EmitObjectMethod(method.Function, record.Identifier.Text, symbol, genericNames, instance);
             }
         }
