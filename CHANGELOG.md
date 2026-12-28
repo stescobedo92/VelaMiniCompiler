@@ -6,6 +6,12 @@
 
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
+- **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
+- **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
+
+### Performance
+
+- A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 
 ### Added
 
@@ -21,6 +27,10 @@
 - **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.
 - **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.
 - **Registry server:** after a change of password or of two-factor authentication, or after `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that makes the change gets a new token.
+
+### Fixed
+
+- The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 
 ### Documentation
 

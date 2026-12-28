@@ -400,6 +400,26 @@ public sealed class NumberLoopTests
     }
 
     [Fact]
+    public void AProductOfTwoLongsFailsInItsPlaceOnlyWhenItDoesNotFit()
+    {
+        const string Source = """
+            fn times(a: Long, b: Long) -> Long {
+                return a * b;
+            }
+            fn main() -> Void {
+                let edge = 4611686018427387904L;
+                for (a, b) in [(3037000499L, 3037000499L), (3037000500L, 3037000500L), (0L - edge, 2L), (edge, 2L), (4294967296L, 4294967296L)] {
+                    try { print(times(a, b)); } catch VelaRuntimeException error { print(error.message); }
+                }
+            }
+            """;
+        const string Failure = "Arithmetic overflow during 'Long multiplication'. (program.vela:2:14)";
+        Assert.Equal(
+            ["9223372030926249001", Failure, "-9223372036854775808", Failure, Failure],
+            GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n'));
+    }
+
+    [Fact]
     public void AnElementWithAComputedIndexCanChangeWithTheResultOfAFunction()
     {
         const string Source = """

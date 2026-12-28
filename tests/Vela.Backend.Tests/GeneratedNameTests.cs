@@ -1,3 +1,5 @@
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Vela.Core.Source;
 using Xunit;
 
@@ -103,4 +105,49 @@ public sealed class GeneratedNameTests
             """);
         Assert.Equal(["3", "True", "False"], lines);
     }
+
+    [Theory]
+    [InlineData("folder/a b.vela", "folder/a b.vela")]
+    [InlineData("C:\\folder\\new.vela", "C:\\folder\\new.vela")]
+    [InlineData("a\"b.vela", "a\uFFFDb.vela")]
+    [InlineData("a\\\"b.vela", "a\\\uFFFDb.vela")]
+    [InlineData("a\nb.vela", "a\uFFFDb.vela")]
+    [InlineData("a\rb.vela", "a\uFFFDb.vela")]
+    [InlineData("a\u0085b.vela", "a\uFFFDb.vela")]
+    [InlineData("a\u2028b.vela", "a\uFFFDb.vela")]
+    [InlineData("a\u2029b.vela", "a\uFFFDb.vela")]
+    public void ASourceFileCanHaveAnyName(string path, string mapped)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { let a = [1]; print(a[0]); }", path));
+        Assert.Empty(compilation.Diagnostics);
+
+        var tree = CSharpSyntaxTree.ParseText(compilation.GeneratedSource!);
+        Assert.Empty(tree.GetDiagnostics());
+        var names = tree.GetRoot().DescendantNodes(descendIntoTrivia: true).OfType<LineDirectiveTriviaSyntax>()
+            .Select(static directive => directive.File.Text)
+            .Where(static name => name.Length > 0);
+        Assert.Equal($"\"{mapped}\"", Assert.Single(names));
+        Assert.Contains(tree.GetRoot().DescendantTokens(), token => token.Value is string text && text.StartsWith(path + ":", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("C:\\new\\test.vela")]
+    [InlineData("a\"b.vela")]
+    [InlineData("a\\\"b\\.vela")]
+    [InlineData("a\tb\u001B.vela")]
+    [InlineData("a\u0085b\u2028c\u2029.vela")]
+    public void CoverageCountsTheStatementsOfAFileWithAnyName(string path)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { let a = 1; print(a); }", path), new VelaCompileOptions(Coverage: true));
+        var file = Assert.Single(VelaCoverageAnalyzer.Analyze(compilation.GeneratedSource!, new HashSet<string> { path + ":1:21" }).Files);
+        Assert.Equal((path, 2, 1), (file.FilePath, file.TotalStatements, file.CoveredStatements));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATextCanContainAnyEndOfLine(bool optimize) =>
+        Assert.Equal("a\u2028b\u2029c\u0085d 1\u2028", GeneratedProgram.Run("""
+            fn main() -> Void { let n = 1; print("aLSbPScNLd" + $" {n}LS"); }
+            """.Replace("LS", "\u2028", StringComparison.Ordinal).Replace("PS", "\u2029", StringComparison.Ordinal).Replace("NL", "\u0085", StringComparison.Ordinal), optimize).TrimEnd('\r', '\n'));
 }

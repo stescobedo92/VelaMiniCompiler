@@ -433,7 +433,7 @@ public sealed class VelaBuildService
         {
             StartInfo = new ProcessStartInfo
             {
-                FileName = "dotnet",
+                FileName = VelaTools.Dotnet(),
                 WorkingDirectory = Environment.CurrentDirectory,
                 UseShellExecute = false
             }
@@ -1453,7 +1453,7 @@ public sealed class VelaBuildService
         {
             StartInfo = new ProcessStartInfo
             {
-                FileName = "dotnet",
+                FileName = VelaTools.Dotnet(),
                 WorkingDirectory = workingDirectory,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,

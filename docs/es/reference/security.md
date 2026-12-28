@@ -13,6 +13,10 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 - **Restauraciones firmadas.** En HTTP(S), los destinos firmados TUF determinan la versión y los límites de descarga. La raíz procede de `vela package trust --fingerprint`, `--trusted-root`, `VELA_TUF_ROOT` o una fijación anterior por origen. La confianza en el primer uso requiere `VELA_TRUST_ON_FIRST_USE=1` y, para HTTP sin cifrar fuera del equipo, también `VELA_ALLOW_INSECURE_TOFU=1`. Los registros sin firma requieren `--allow-unsigned` o `VELA_ALLOW_UNSIGNED=1`. La caché registra el origen y la compilación comprueba su correspondencia.
 - **Credenciales.** Windows cifra las claves de la galería con DPAPI para el usuario actual y migra los valores antiguos al escribirlos. En Unix solo el propietario debe tener acceso. La publicación fuera de la interfaz local exige HTTPS y el índice del servicio no puede llevar el destino a HTTP ni a otro origen. Ningún registro incorporado puede recibir una clave por error.
 
+## Herramientas del compilador {#tools}
+
+- **Programas.** `vela` inicia `dotnet`, Clang y el enlazador de un kernel con su ruta completa. Los busca en las carpetas absolutas de `PATH`, el enlazador también junto a Clang y, en Windows, Clang también donde lo instalan LLVM y Visual Studio. El adaptador de depuración busca `vela` en su propia carpeta y después en `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` y `velaPath` aceptan una ruta o un nombre que buscar.
+
 ## Adaptadores de ejecución {#runtime-adapters}
 
 - **SQL.** Usa `execute_params` y `query_params` para vincular los valores en el controlador.

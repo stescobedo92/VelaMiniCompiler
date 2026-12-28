@@ -14,6 +14,15 @@ public sealed class CheckedArithmeticTests
     private static readonly long[] LongEdges = [long.MinValue, long.MinValue + 1, -4294967296L, -3037000500L, -2, -1, 0, 1, 2, 3037000500L, 4294967296L, long.MaxValue - 1, long.MaxValue];
     private static readonly uint[] UIntEdges = [0U, 1U, 2U, 65535U, 65536U, uint.MaxValue - 1U, uint.MaxValue];
 
+    /// <summary>The operator, which chooses a method for the processor, and both methods.</summary>
+    private static readonly Func<long, long, string, long>[] LongProducts = [VelaNumeric.Multiply, VelaNumeric.MultiplyWithHighHalf, VelaNumeric.MultiplyWithDouble];
+
+    /// <summary>Products where the result starts to be wrong, or to have the right sign again.</summary>
+    private static readonly Int128[] ProductLimits =
+    [
+        .. new[] { 1, 2, 3, 4 }.SelectMany(static times => new[] { times * ((Int128)1 << 63), -times * ((Int128)1 << 63) })
+    ];
+
     [Fact]
     public void IntOperators_MatchCheckedSemantics()
     {
@@ -51,6 +60,75 @@ public sealed class CheckedArithmeticTests
             }
 
             AssertSame(() => checked(-left), () => VelaNumeric.Negate(left, Location));
+        }
+    }
+
+    [Fact]
+    public void LongMultiplication_IsExactAroundTheLimits()
+    {
+        // For each divisor, the products on both sides of the largest and of the smallest Long, and the first ones that are
+        // wrong by 2^64 or more, where the lost bits can leave a result with the right sign.
+        var random = new Random(20261228);
+        for (var round = 0; round < 2_000; round++)
+        {
+            var right = Wide(random);
+            foreach (var limit in ProductLimits)
+            {
+                var nearest = limit / right;
+                for (var distance = -2; distance <= 2; distance++)
+                {
+                    if (nearest + distance is var left && left >= long.MinValue && left <= long.MaxValue)
+                    {
+                        AssertProduct((long)left, right);
+                        AssertProduct(right, (long)left);
+                    }
+                }
+            }
+        }
+
+        foreach (var left in LongEdges)
+        {
+            foreach (var right in LongEdges)
+            {
+                AssertProduct(left, right);
+            }
+        }
+
+        // The divisors of the largest Long, whose products are the limit itself.
+        foreach (var divisor in (long[])[1, 7, 49, 73, 127, 337, 92737, 649657, long.MaxValue])
+        {
+            AssertProduct(divisor, long.MaxValue / divisor);
+            AssertProduct(-divisor, long.MaxValue / divisor);
+        }
+
+        // The powers of two, whose negative product is the smallest Long.
+        for (var bit = 0; bit < 63; bit++)
+        {
+            AssertProduct(1L << bit, long.MinValue >> bit);
+            AssertProduct(1L << bit, 1L << (63 - bit));
+        }
+    }
+
+    [Fact]
+    public void LongMultiplication_MatchesTheExactProductOfNumbersOfAnySize()
+    {
+        var random = new Random(63);
+        for (var round = 0; round < 100_000; round++)
+        {
+            AssertProduct(Wide(random), Wide(random));
+        }
+    }
+
+    [Fact]
+    public void LongMultiplication_ReportsTheOperationAndItsPlace()
+    {
+        foreach (var multiply in LongProducts)
+        {
+            foreach (var (left, right) in new[] { (3037000500L, 3037000500L), (long.MinValue, -1L), (1L << 32, 1L << 32), (long.MaxValue, long.MinValue) })
+            {
+                var exception = Assert.Throws<VelaOverflowException>(() => multiply(left, right, Location));
+                Assert.Equal($"Arithmetic overflow during 'Long multiplication'. ({Location})", exception.Message);
+            }
         }
     }
 
@@ -164,6 +242,31 @@ public sealed class CheckedArithmeticTests
         var toDecimal = Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToDecimal(double.MaxValue, Location));
         Assert.IsType<OverflowException>(toDecimal.InnerException);
         Assert.Throws<VelaOverflowException>(() => VelaNumeric.ToFloat(double.MaxValue, Location));
+    }
+
+    /// <summary>Returns a number, not zero, that has any number of bits with the same probability.</summary>
+    private static long Wide(Random random)
+    {
+        var value = random.NextInt64(long.MinValue, long.MaxValue) >> random.Next(64);
+        return value == 0 ? 1 : value;
+    }
+
+    private static void AssertProduct(long left, long right)
+    {
+        var exact = (Int128)left * right;
+        var fits = exact >= long.MinValue && exact <= long.MaxValue;
+        foreach (var multiply in LongProducts)
+        {
+            try
+            {
+                var result = multiply(left, right, Location);
+                Assert.True(fits && result == (long)exact, $"{left} * {right} gave {result}");
+            }
+            catch (VelaOverflowException)
+            {
+                Assert.False(fits, $"{left} * {right} did not fit");
+            }
+        }
     }
 
     private static void AssertSame<T>(Func<T> expected, Func<T> actual)
