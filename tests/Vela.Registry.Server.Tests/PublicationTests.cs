@@ -181,6 +181,7 @@ public sealed class PublicationTests
     [InlineData("acme.demo", "1.0.0", "icon = \"missing.png\"", "")]
     [InlineData("acme.demo", "1.0.0", "", "acme.core = { path = \"../core\" }")]
     [InlineData("acme.demo", "1.0.0", "", "acme.core = { version = \"1.0.0\", source = \"https://elsewhere.test/v3/index.json\" }")]
+    [InlineData("acme.demo", "1.0.0", "", "acme.core = { version = \"1.0.0\", source = \"file:///registry/%00\" }")]
     [InlineData("acme.demo", "1.0.0", "", "acme.core = \"not a range\"")]
     public async Task InvalidManifestsAreRejected(string name, string version, string manifest, string dependencies)
     {
