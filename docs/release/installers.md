@@ -14,6 +14,7 @@ Installers and portable archives include:
 
 - `vela` / `vela.exe`
 - `vela-lsp` / `vela-lsp.exe` — the language server for editors
+- `vela-dap` / `vela-dap.exe` — the [debug adapter](/guides/debugging)
 - `runtime/` — core runtime project
 - `ui-runtime/`, `http-runtime/`, `grpc-runtime/` — adapters
 - `global.json` — SDK pin

@@ -10,6 +10,12 @@ program through `vela run` with statement hooks compiled in; the program
 connects back over an authenticated loopback channel and stops at breakpoints
 or statement by statement while stepping.
 
+The installers, the portable archives, and `eng/install-local.ps1` /
+`eng/install-local.sh` put `vela-dap` next to `vela`. The installers and the
+scripts also make it available on the `PATH`; on macOS and Linux the script links
+it in `~/.local/bin`, which must already be on your `PATH`. If your installation is older and
+has no `vela-dap`, build it from the repository with one of those scripts.
+
 ## Launch configuration
 
 Any DAP client can drive the adapter with a configuration like:
