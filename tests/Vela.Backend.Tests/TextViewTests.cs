@@ -25,7 +25,9 @@ public sealed partial class TextViewTests
             var expected = GeneratedProgram.Run(source, optimize: false);
             var actual = GeneratedProgram.Run(source, optimize: true);
             Assert.True(expected == actual, $"Seed {seed.ToString(CultureInfo.InvariantCulture)} gives another result.");
-            Assert.InRange(ViewDeclaration().Count(GeneratedProgram.Generate(source, optimize: true)), 100, int.MaxValue);
+            var generated = GeneratedProgram.Generate(source, optimize: true);
+            Assert.InRange(ViewDeclaration().Count(generated), 100, int.MaxValue);
+            Assert.All(["VelaNumberText.Join(", "string.Concat("], way => Assert.Contains(way, generated, StringComparison.Ordinal));
         });
     }
 

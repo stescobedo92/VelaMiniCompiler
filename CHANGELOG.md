@@ -14,6 +14,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- `$"..."` creates its text without a buffer from the pool of .NET when its values are texts, `Bool` or numbers and it has up to four parts with at most one number, or two numbers with a text between them and at most one before them. A loop that creates `$"{first} {last}"` takes 39% less time, `$"{count}"` 34%, `$"{x},{y}"` 25% and `$"{name}: {count}"` 19%. A function that creates these texts also needs less stack. The text is the same.
 
 ### Added
 
