@@ -27,7 +27,8 @@ internal readonly record struct VelaLocatedPackage(string Directory, string? Arc
 /// <remarks>
 /// Packages are visited breadth first, so a version that the application asks for directly is chosen before any that its
 /// dependencies ask for. A later request for the same package must accept the chosen version; otherwise the graph is an
-/// error, because two versions of one module cannot be linked together.
+/// error, because two versions of one module cannot be linked together. It must also ask the same registry: whoever publishes
+/// in one cannot take the place of a package of another. Only the application chooses the registry of a package for all.
 /// </remarks>
 internal sealed class VelaPackageGraphBuilder(
     IReadOnlyDictionary<string, VelaPackageLockPackage> locked,
@@ -35,13 +36,14 @@ internal sealed class VelaPackageGraphBuilder(
 {
     private readonly Dictionary<string, Selection> _selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.OrdinalIgnoreCase);
+    private Node? _application;
 
     // Reading the user's settings is only worth it when a dependency has no registry of its own.
     private readonly Lazy<string?> _defaultSource = new(ReadDefaultSource);
 
     public async ValueTask<VelaPackageGraph> BuildAsync(string rootManifestPath)
     {
-        var root = Add(rootManifestPath, source: null);
+        var root = _application = Add(rootManifestPath, source: null, published: false);
         var pending = new Queue<Node>();
         pending.Enqueue(root);
         while (pending.TryDequeue(out var node))
@@ -53,7 +55,7 @@ internal sealed class VelaPackageGraphBuilder(
                     : await SelectRegistryAsync(node, dependency).ConfigureAwait(false);
                 if (!_nodes.TryGetValue(path, out var target))
                 {
-                    target = Add(path, source);
+                    target = Add(path, source, published: dependency.VersionRange is not null);
                     pending.Enqueue(target);
                 }
 
@@ -77,19 +79,26 @@ internal sealed class VelaPackageGraphBuilder(
         };
     }
 
-    private Node Add(string manifestPath, string? source)
+    private Node Add(string manifestPath, string? source, bool published)
     {
-        var node = new Node(VelaPackageResolver.LoadManifest(manifestPath), source);
+        var node = new Node(VelaPackageResolver.LoadManifest(manifestPath), source, published);
         _nodes.Add(manifestPath, node);
         return node;
     }
 
     private string SelectLocal(Node node, VelaPackageDependency dependency)
     {
+        if (node.IsPublished)
+        {
+            throw new VelaPackageException(
+                $"'{node.Manifest.Name}' comes from a registry and uses '{dependency.Name}' from the local path '{dependency.Path}'. "
+                + "A published package can only depend on packages of its registry. Use another version of it, or tell its author.");
+        }
+
         var path = VelaPackageResolver.ResolveManifestPath(dependency.Path);
         if (!_selected.TryGetValue(dependency.Name, out var selection))
         {
-            _selected.Add(dependency.Name, new Selection(path, null, null, null, null, node.Manifest.Name));
+            _selected.Add(dependency.Name, new Selection(path, null, null, null, null, node.Manifest.Name, ReferenceEquals(node, _application)));
         }
         else if (selection.VersionRange is not null)
         {
@@ -107,24 +116,44 @@ internal sealed class VelaPackageGraphBuilder(
         if (_selected.TryGetValue(dependency.Name, out var selection))
         {
             var version = selection.Version ?? VelaPackageResolver.LoadManifest(selection.Path).Version;
-            return SemVer.TryParse(version, out var parsed) && (SemVer.Satisfies(parsed, range) || range.Trim() == version)
-                ? (selection.Path, selection.Source)
-                : throw new VelaPackageException(
+            if (!Accepts(range, version))
+            {
+                throw new VelaPackageException(
                     $"'{node.Manifest.Name}' needs '{dependency.Name}' {range}, but '{selection.RequestedBy}' selected version {version}. "
                     + $"Declare a version of '{dependency.Name}' that both accept in the application.");
+            }
+
+            return selection.VersionRange is null || selection.IsChosenByApplication || VelaRegistrySource.IsSame(selection.Source, SourceOf(node, dependency))
+                ? (selection.Path, selection.Source)
+                : throw new VelaPackageException(
+                    $"'{node.Manifest.Name}' needs '{dependency.Name}' from {SourceOf(node, dependency)}, but '{selection.RequestedBy}' uses the one of {selection.Source}. "
+                    + $"Two packages can have the same name there. Declare '{dependency.Name}' in the application, with the registry that you trust for it.");
         }
 
-        // A published package does not repeat its registry: its dependencies come from the one it came from.
-        var source = dependency.Source ?? node.Source ?? _defaultSource.Value;
+        var source = SourceOf(node, dependency);
+        if (node.IsPublished && !VelaRegistrySource.IsSame(node.Source, source))
+        {
+            throw new VelaPackageException(
+                $"'{node.Manifest.Name}' comes from {node.Source} and asks another registry, {source}, for '{dependency.Name}'. "
+                + $"A published package can only depend on packages of its registry. If you trust the other one, declare '{dependency.Name}' in the application.");
+        }
+
+        // The lock is a file that anybody can edit, so its version counts only when the range accepts it.
         var entry = locked.TryGetValue(dependency.Name, out var recorded) && string.Equals(recorded.Source, source, StringComparison.Ordinal) ? recorded : null;
-        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) ? entry!.Version : null;
+        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) && Accepts(range, entry!.Version) ? entry.Version : null;
         var lockedArchive = entry?.ArchiveHash is { } hash ? new VelaLockedArchive(entry.Version, hash) : null;
         var (directory, archive) = await locate(
             new VelaPackageRequest(dependency.Name, range, source, lockedVersion, node.Manifest.ManifestPath, lockedArchive)).ConfigureAwait(false);
         var path = VelaPackageResolver.ResolveManifestPath(directory);
-        _selected.Add(dependency.Name, new Selection(path, Path.GetFileName(directory), range, source, archive, node.Manifest.Name));
+        _selected.Add(dependency.Name, new Selection(path, Path.GetFileName(directory), range, source, archive, node.Manifest.Name, ReferenceEquals(node, _application)));
         return (path, source);
     }
+
+    // A published package does not repeat its registry: its dependencies come from the one it came from.
+    private string? SourceOf(Node node, VelaPackageDependency dependency) => dependency.Source ?? node.Source ?? _defaultSource.Value;
+
+    private static bool Accepts(string range, string version) =>
+        SemVer.TryParse(version, out var parsed) && (SemVer.Satisfies(parsed, range) || range.Trim() == version);
 
     private static void Order(Node node, List<VelaPackageManifest> ordered)
     {
@@ -161,13 +190,16 @@ internal sealed class VelaPackageGraphBuilder(
     }
 
     /// <summary>The copy chosen for one package name; <c>Version</c> and <c>VersionRange</c> are null for a local path.</summary>
-    internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string? ArchiveSha256, string RequestedBy);
+    internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string? ArchiveSha256, string RequestedBy, bool IsChosenByApplication);
 
-    private sealed class Node(VelaPackageManifest manifest, string? source)
+    private sealed class Node(VelaPackageManifest manifest, string? source, bool isPublished)
     {
         public VelaPackageManifest Manifest { get; } = manifest;
 
         public string? Source { get; } = source;
+
+        /// <summary>Whether it came from a registry, so somebody else wrote its manifest.</summary>
+        public bool IsPublished { get; } = isPublished;
 
         public List<Node> Dependencies { get; } = [];
 

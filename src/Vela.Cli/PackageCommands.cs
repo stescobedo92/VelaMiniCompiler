@@ -58,7 +58,7 @@ internal static partial class VelaCommandLine
         renderer.Detail("Location", VelaRegistrySource.SettingsPath);
         if (Environment.GetEnvironmentVariable(VelaRegistrySource.Variable) is { Length: > 0 } current)
         {
-            renderer.Detail("Warning", $"{VelaRegistrySource.Variable} is set to '{current}' and takes precedence");
+            renderer.Detail("Warning", $"{VelaRegistrySource.Variable} is set to {VelaRegistrySource.Describe(current)} and takes precedence");
         }
 
         return 0;
@@ -310,7 +310,7 @@ internal static partial class VelaCommandLine
                 : $"Registry dependency '{specificName}' is not declared in '{manifest.ManifestPath}'.");
         }
 
-        var before = VelaPackageResolver.ReadLockedVersions(project);
+        var before = VelaPackageResolver.ReadLock(manifest.ManifestPath);
         renderer.Status("Updating", specificName ?? $"{dependencies.Length} registry dependenc{(dependencies.Length == 1 ? "y" : "ies")}");
         using var client = CreateRestoreClient(options, renderer);
         await EditAndRestoreAsync(
@@ -329,15 +329,15 @@ internal static partial class VelaCommandLine
             client,
             specificName is null ? static _ => true : name => string.Equals(name, specificName, StringComparison.OrdinalIgnoreCase),
             cancellationToken);
-        foreach (var (name, version) in VelaPackageResolver.ReadLockedVersions(project))
+        foreach (var (name, entry) in VelaPackageResolver.ReadLock(manifest.ManifestPath))
         {
-            if (!before.TryGetValue(name, out var previous) || previous != version)
+            if (entry.DescribeChange(before.GetValueOrDefault(name)) is { } change)
             {
-                renderer.Detail(name, previous is null ? $"v{version} (new)" : $"v{previous} -> v{version}");
+                renderer.Detail(name, change);
             }
             else if (dependencies.Any(dependency => dependency.Name == name))
             {
-                renderer.Detail(name, $"v{version} (latest allowed)");
+                renderer.Detail(name, $"v{entry.Version} (latest allowed)");
             }
         }
 
