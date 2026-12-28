@@ -1055,6 +1055,7 @@ public sealed class VelaBuildService
                  </ItemGroup>
                  {VelaAppProject.Items(platform)}
                  {(browser ? BrowserAotVerification : "")}
+                 {(compilation.NuGet.Count > 0 ? PackagesWithoutAnalyzers : "")}
                </Project>
                """;
     }
@@ -1141,6 +1142,16 @@ public sealed class VelaBuildService
           <Copy SourceFiles="@(_VelaApplication)" DestinationFiles="$(MSBuildProjectDirectory)/vela-application.bc"
                 Condition="'@(_VelaApplication)' != ''" />
           <WriteLinesToFile File="$(MSBuildProjectDirectory)/vela-aot.stamp" Lines="linked" Overwrite="true" />
+        </Target>
+        """;
+
+    // ExcludeAssets does not stop the SDK from giving the compiler the analyzers and generators of a package, nor those of its
+    // dependencies. The ones of the SDK for trimming and AOT also come from a package, and stay.
+    private const string PackagesWithoutAnalyzers = """
+        <Target Name="VelaRemovePackageAnalyzers" AfterTargets="ResolvePackageAssets">
+          <ItemGroup>
+            <ResolvedAnalyzers Remove="@(ResolvedAnalyzers)" Condition="'%(ResolvedAnalyzers.NuGetPackageId)' != 'Microsoft.NET.ILLink.Tasks'" />
+          </ItemGroup>
         </Target>
         """;
 

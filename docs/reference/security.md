@@ -93,3 +93,8 @@ Restore and build fail on known-vulnerable NuGet packages
 vulnerable-package gate, CodeQL, and Dependabot for NuGet and GitHub
 Actions. The SDK is pinned by `global.json` (`latestFeature` within the
 pinned major), so a new major SDK never arrives silently.
+
+A build does not run the MSBuild files, the analyzers or the source generators of
+the packages in the `[nuget]` section of your program, nor those of their
+dependencies. The code of a package runs when your program calls it. Even so, build
+only programs that you trust.
