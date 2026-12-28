@@ -98,6 +98,7 @@ public sealed class PackageLockTests
     [InlineData("1.0.0", "https://a.example/v3/", "1.1.0", "https://a.example/v3/", "v1.0.0 -> v1.1.0")]
     [InlineData("1.0.0", "https://a.example/", "1.0.0", "https://b.example/", "v1.0.0 from https://a.example/ -> v1.0.0 from https://b.example/")]
     [InlineData("1.0.0", "https://me:secret@a.example/", "1.0.0", "https://b.example/", "v1.0.0 from an address with a user name or a password -> v1.0.0 from https://b.example/")]
+    [InlineData("1.0.0", "https://xn--é.example/", "1.0.0", "https://b.example/", "v1.0.0 from https://xn--é.example/ -> v1.0.0 from https://b.example/")]
     [InlineData("1.0.0", "file:///tmp/a%00b", "1.0.0", "https://b.example/", "v1.0.0 from file:///tmp/a%00b -> v1.0.0 from https://b.example/")]
     public void AChangeOfVersionOrRegistryIsDescribed(string? oldVersion, string oldSource, string version, string source, string? expected)
     {

@@ -80,7 +80,6 @@ public sealed class EndToEndTests
         Assert.Contains("v1.1.0", await user.SucceedAsync("package", "restore", "acme.greeting", "--version", "1.1.0"), StringComparison.Ordinal);
     }
 
-    /// <summary>Somebody who controls the registry has its signing key, so only the lock file notices another archive.</summary>
     [Fact]
     public async Task ADefaultRegistryWithAPasswordIsExplainedWithoutRepeatingIt()
     {
@@ -95,6 +94,7 @@ public sealed class EndToEndTests
         Assert.DoesNotContain("hidden-word", refusal + warning, StringComparison.Ordinal);
     }
 
+    /// <summary>Somebody who controls the registry has its signing key, so only the lock file notices another archive.</summary>
     [Fact]
     public async Task ALockedArchiveIsNotReplacedByAnotherThatTheRegistrySigned()
     {

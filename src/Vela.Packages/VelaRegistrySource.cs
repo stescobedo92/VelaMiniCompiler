@@ -15,9 +15,9 @@ public static class VelaRegistrySource
     private const string SettingName = "registrySource";
     private const long MaxSettingsBytes = 1024 * 1024;
 
-    // It does not repeat the address, which has a secret.
     private const string CredentialsMessage =
-        "The address of the registry has a user name or a password. Vela does not send them. Write the address without them.";
+        "The address of the registry has, or seems to have, a user name or a password, so it is not shown here. Vela does not send them. "
+        + "Write the address without them.";
 
     /// <summary>Gets the path of the user's settings file.</summary>
     public static string SettingsPath => Path.Combine(VelaUserDirectory.Location, "config.json");
@@ -140,7 +140,7 @@ public static class VelaRegistrySource
             || (Identity(left) is { } identity && string.Equals(identity, Identity(right), StringComparison.Ordinal));
 
         static string? Identity(string? source) =>
-            Uri.TryCreate(source, UriKind.Absolute, out var address) && !HasNullCharacter(address) ? Tuf.TufTrustStore.NormalizeSource(address) : null;
+            Uri.TryCreate(source, UriKind.Absolute, out var address) && IsUsable(address) ? Tuf.TufTrustStore.NormalizeSource(address) : null;
     }
 
     /// <summary>Reads the address of a registry that a manifest, a setting or an option names.</summary>
@@ -162,13 +162,29 @@ public static class VelaRegistrySource
             throw new VelaRegistryRestoreException($"Registry scheme '{address.Scheme}' is not supported.");
         }
 
-        return HasNullCharacter(address)
-            ? throw new VelaRegistryRestoreException($"Registry URL '{source}' has a null character.")
-            : address;
+        return IsUsable(address)
+            ? address
+            : throw new VelaRegistryRestoreException($"Registry URL '{source}' has {(address.IsFile ? "a null character" : "an invalid host name")}.");
     }
 
-    // "%00" in a file URL is a null character, which no path can have.
-    private static bool HasNullCharacter(Uri address) => address.IsFile && address.LocalPath.Contains('\0');
+    /// <summary>Returns whether an address that .NET could read also names something: some fail later, when they are used.</summary>
+    private static bool IsUsable(Uri address)
+    {
+        if (address.IsFile)
+        {
+            // "%00" is a null character.
+            return !address.LocalPath.Contains('\0');
+        }
+
+        try
+        {
+            return address.IdnHost.Length != 0;
+        }
+        catch (UriFormatException)
+        {
+            return false;
+        }
+    }
 
     private static JsonObject? ReadSettings()
     {
