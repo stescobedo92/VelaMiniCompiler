@@ -205,21 +205,24 @@ public sealed class VelaPackagePublishingTests
         Assert.Contains(expectedFragment, failure.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task PushShowsTheReasonOfTheRegistryWithoutControlCharacters()
+    [Theory]
+    [InlineData("""{"code":"invalid_package","detail":"The icon\u001b[2J is too large."}""", " The registry says: The icon[2J is too large.")]
+    [InlineData("""{"code":"invalid_package","detail":"The icon\ud800 is too large."}""", "")]
+    public async Task PushShowsTheReasonOfTheRegistryWhenItIsText(string answer, string reason)
     {
         var root = CreatePackage("vela.demo", "0.1.0", "source-library");
         try
         {
             var archivePath = VelaPackageArchive.Pack(root);
-            using var client = new VelaRegistryClient(new StubHttpHandler(static _ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+            using var client = new VelaRegistryClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
             {
-                Content = new StringContent("""{"code":"invalid_package","detail":"The icon\u001b[2J is too large."}""", Encoding.UTF8, "application/problem+json")
+                Content = new StringContent(answer, Encoding.UTF8, "application/problem+json")
             }));
 
             var failure = await Assert.ThrowsAsync<VelaRegistryException>(
                 () => client.PushAsync(archivePath, "https://registry.example/api/v2/package", "secret-key"));
-            Assert.EndsWith("The registry says: The icon[2J is too large.", failure.Message, StringComparison.Ordinal);
+            Assert.EndsWith(reason, failure.Message, StringComparison.Ordinal);
+            Assert.Equal(reason.Length != 0, failure.Message.Contains("The registry says", StringComparison.Ordinal));
         }
         finally
         {
