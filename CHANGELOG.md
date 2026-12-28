@@ -13,6 +13,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 
 ### Added
 
@@ -23,6 +24,7 @@
 
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
+- **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and a larger one can be read past its end. Until 0.14 both failed with an index outside the array.
 
 ### Security
 

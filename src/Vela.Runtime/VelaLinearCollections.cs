@@ -1,8 +1,25 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 
 namespace Vela.Runtime;
 
 #pragma warning disable CA1711 // Queue and Stack are intentional standard-library API names.
+
+/// <summary>Finds the positions of a circular buffer.</summary>
+internal static class VelaCircular
+{
+    /// <summary>
+    /// Returns the position of the element that is <paramref name="offset"/> places after <paramref name="head"/>. A head inside
+    /// the buffer and an offset up to its length wrap once at most, so a comparison replaces the division. Subtracting the
+    /// length first keeps every step inside the range of <see cref="int"/>, also in the largest buffer.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Slot(int head, int offset, int length)
+    {
+        var beforeWrap = length - head;
+        return offset < beforeWrap ? head + offset : offset - beforeWrap;
+    }
+}
 
 /// <summary>Provides a first-in, first-out queue for generated Vela programs.</summary>
 /// <typeparam name="T">The element type.</typeparam>
@@ -153,8 +170,7 @@ public sealed class RingBuffer<T> : IEnumerable<T>
             return false;
         }
 
-        var tail = (_head + _count) % _items.Length;
-        _items[tail] = value;
+        _items[VelaCircular.Slot(_head, _count, _items.Length)] = value;
         _count++;
         return true;
     }
@@ -170,7 +186,7 @@ public sealed class RingBuffer<T> : IEnumerable<T>
 
         var value = _items[_head];
         _items[_head] = default!;
-        _head = (_head + 1) % _items.Length;
+        _head = VelaCircular.Slot(_head, 1, _items.Length);
         _count--;
         return Option.Some(value);
     }
@@ -227,13 +243,7 @@ public sealed class RingBuffer<T> : IEnumerable<T>
                 return false;
             }
 
-            var index = _head + _offset;
-            if (index >= _buffer.Length)
-            {
-                index -= _buffer.Length;
-            }
-
-            _current = _buffer[index];
+            _current = _buffer[VelaCircular.Slot(_head, _offset, _buffer.Length)];
             return true;
         }
 
