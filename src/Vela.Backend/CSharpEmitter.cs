@@ -653,7 +653,7 @@ internal sealed partial class CSharpEmitter
             MirOpcode.Unary => EmitUnary((UnaryExpressionSyntax)op.Source, scope),
             MirOpcode.Await => EmitAwait((AwaitExpressionSyntax)op.Source, scope),
             MirOpcode.Binary or MirOpcode.AndThen or MirOpcode.OrElse => EmitBinary(op, scope),
-            MirOpcode.Store => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Store => AssignedValue(EmitAssignment((AssignmentExpressionSyntax)op.Source, scope)),
             MirOpcode.Group => EmitParenthesized((ParenthesizedExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Tuple => EmitTuple((TupleExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Call => EmitCall((CallExpressionSyntax)op.Source, scope),
@@ -1606,6 +1606,17 @@ internal sealed partial class CSharpEmitter
         }
     }
 
+    /// <summary>
+    /// Returns an assignment that is a part of another expression. In C# every operator goes before an assignment, so its code
+    /// needs parentheses, also where the program does not write them.
+    /// </summary>
+    private static ExpressionResult AssignedValue(ExpressionResult assignment) => assignment.Write is not null ? assignment : assignment with
+    {
+        Code = null!,
+        Build = () => $"({assignment.Code})",
+        Write = () => assignment.Code
+    };
+
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
     {
         BeginLoopSum(assignment, scope);
@@ -1755,12 +1766,17 @@ internal sealed partial class CSharpEmitter
                 var location = SourceLocationCode(index);
                 if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var written))
                 {
-                    return new ExpressionResult(receiver.Type.TypeArguments[0], ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location));
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
+                    {
+                        Build = () => ElementPut(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location),
+                        Write = () => ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location)
+                    };
                 }
 
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
-                    Build = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
+                    Build = () => ElementPut(receiver, indexValue.Code, element.Code, location),
+                    Write = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
                     Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } place ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
@@ -3348,6 +3364,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Creates <see cref="Code"/> when somebody needs it. An operand of a larger expression often does not.</summary>
         public Func<string>? Build { get; init; }
+
+        /// <summary>Creates the code of an assignment that is a statement. <see cref="Code"/> also has its value.</summary>
+        public Func<string>? Write { get; init; }
 
         /// <summary>Gets code with the same result whose checks are out of line, for the repetition that reports a failure.</summary>
         public string CheckedCode

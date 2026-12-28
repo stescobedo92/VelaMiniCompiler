@@ -13,7 +13,19 @@ internal sealed record HirBinding(StatementSyntax Syntax, SyntaxToken Name, Type
     ExpressionSyntax Initializer, bool Mutable) : HirStatement(Syntax, FlowExit.Next, []);
 internal sealed record HirEvaluate(ExpressionStatementSyntax Syntax) : HirStatement(Syntax, FlowExit.Next, [])
 {
-    internal ExpressionSyntax Expression => Syntax.Expression;
+    /// <summary>Gets the expression. An assignment in parentheses is the same statement as without them.</summary>
+    internal ExpressionSyntax Expression { get; } = WithoutGroup(Syntax.Expression);
+
+    private static ExpressionSyntax WithoutGroup(ExpressionSyntax expression)
+    {
+        var inner = expression;
+        while (inner is ParenthesizedExpressionSyntax group)
+        {
+            inner = group.Expression;
+        }
+
+        return inner is AssignmentExpressionSyntax { IsCompound: false } ? inner : expression;
+    }
 }
 internal sealed record HirReturn(ReturnStatementSyntax Syntax) : HirStatement(Syntax, FlowExit.Return, [])
 {

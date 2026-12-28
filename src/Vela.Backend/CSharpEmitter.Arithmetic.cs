@@ -529,6 +529,10 @@ internal sealed partial class CSharpEmitter
         ? $"VelaElements.Set({items}, {index}, {value}, {location})"
         : $"{receiver.Code}.Set({index}, {value}, {location})";
 
+    /// <summary>Returns the code that changes an element and has its new value.</summary>
+    private static string ElementPut(ExpressionResult receiver, string index, string value, string location) =>
+        $"VelaElements.Put({receiver.Items ?? receiver.Code}, {index}, {value}, {location})";
+
     /// <summary>
     /// Declares a variable with the elements of an array, which never change place. Reading an element then does not look
     /// for them first, and .NET can move their checks out of a loop.
@@ -816,7 +820,7 @@ internal sealed partial class CSharpEmitter
         if (assignment.Store is not { } store || !TryJoinGroup(store, source))
         {
             FlushGroup();
-            _writer.WriteLine($"{assignment.Code};");
+            _writer.WriteLine($"{assignment.Write?.Invoke() ?? assignment.Code};");
         }
 
         if (assignment.Store is { Local: { } variable } known)
