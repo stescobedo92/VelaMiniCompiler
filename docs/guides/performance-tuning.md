@@ -72,7 +72,26 @@ For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and
 
 An `Array<Bool>` kept in a `let` that you only use by index or through `length` can take one bit per element instead of one byte. The function must create it outside its loops, and must not return it, pass it to another function or contain a lambda. A constant length must be at least 1,024.
 
-In that array, the compiler replaces the loops that only write one value at regular distances, such as these three:
+Bits are not always faster. The compiler keeps one byte per element when a loop uses elements of the same array that are near each other, such as the neighbours of a cell in a grid:
+
+```vela
+if !wall[at - width] && !wall[at + 1] { … }
+for side in 0..4 { if !seen[(y + dy[side]) * width + x + dx[side]] { … } }
+if can[i - weight] { can[i] = true; }
+```
+
+These loops take from 10% to 30% less time with bytes in most of our tests, but the array takes eight times more memory: 1 MB for each million elements, as in the arrays of `Bool` that a function returns or passes to another one. Creating it also takes longer. We measured a search that creates the array of a grid of 1,000 × 1,000 in each call. It took two or three times as long with bytes when it visited 1,000 cells or fewer, and less time when it visited 30,000 or more. For many short searches, create the array once and clear only the elements that each search used.
+
+The array stays in bits in the other cases:
+
+- Each iteration uses one element, as when a loop goes through a row.
+- The positions have no relation between them, as the nodes of a graph.
+- A loop marks elements at a distance that the loop around it changes, as in a sieve. This case takes priority over a loop that uses elements near each other.
+- The compiler cannot follow the index, such as one with `math.min` or with a function that has more than one expression.
+
+Check `--optimization-report` for `Packed`, which means bits, and `Kept a Bool array in bytes`.
+
+The compiler also replaces the loops that only write one value at regular distances, such as these three:
 
 ```vela
 for j in (i * i)..=n step i { composite[j] = true; }
@@ -80,7 +99,7 @@ for y in 0..height { cells[y * width + x] = alive; }
 while j <= n { composite[j] = true; j += i; }
 ```
 
-The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once, and changes many elements at a time when the distance is less than 64 and the loop is long. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Packed` and `Filled`.
+The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once. It changes many elements at a time when the loop is long and the distance is less than 64. In an array with bytes, it does so only when the elements follow each other. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Filled`.
 
 ## Time one batch at a time {#example}
 

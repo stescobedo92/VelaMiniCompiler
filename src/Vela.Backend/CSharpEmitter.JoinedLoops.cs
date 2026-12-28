@@ -259,7 +259,7 @@ internal sealed partial class CSharpEmitter
 
         if (value.Type.IsSameAs(VelaType.Int))
         {
-            if (ElementIndex(value) is null)
+            if (!IsShortIndex(value))
             {
                 return false;
             }

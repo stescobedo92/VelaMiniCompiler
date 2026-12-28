@@ -147,7 +147,7 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns what an assignment adds to its variable or subtracts from it, or null when it does something else.</summary>
-    private static (string Operation, ExpressionSyntax Value)? AddedValue(AssignmentExpressionSyntax assignment)
+    internal static (string Operation, ExpressionSyntax Value)? AddedValue(AssignmentExpressionSyntax assignment)
     {
         var sum = assignment.IsCompound ? null : SumOf(assignment);
         var value = sum?.Right ?? assignment.Value;
@@ -192,7 +192,7 @@ internal sealed partial class CSharpEmitter
         var slope = Slope(let.Initializer, scope.Names);
         var first = EmitExpression(let.Initializer, scope.Names.First);
         var last = EmitExpression(let.Initializer, scope.Names.Last);
-        var isIndex = slope is not null && ElementIndex(first) is not null && ElementIndex(last) is not null;
+        var isIndex = slope is not null && IsShortIndex(first) && IsShortIndex(last);
         foreach (var each in new[] { scope.Low, scope.High })
         {
             var value = EmitExpression(let.Initializer, each);

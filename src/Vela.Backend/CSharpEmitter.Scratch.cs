@@ -10,9 +10,10 @@ internal sealed partial class CSharpEmitter
 {
     private int _arenaLength;
     private bool _localStorage;
+    private bool _hasFlags;
     private bool _canUseStack;
 
-    private const string FilledFlags = "Filled packed flags with one call";
+    private const string FilledFlags = "Filled flags with one call";
 
     // Local storage cannot be passed, returned, boxed, captured or shared with another thread. Inspect
     // every use after the declaration. A shadowing declaration can only make this test more conservative.
@@ -78,8 +79,15 @@ internal sealed partial class CSharpEmitter
                 return false;
             }
 
+            symbol.IsFlags = true;
+            _hasFlags = true;
+            if (FlagPlaces.AreBetterInBytes(local.Name.Text, following, call => CalledFunction(call) is { } function && CanExpand(call, function) ? (function, OnlyResult(function)!) : null))
+            {
+                Decision(local.Syntax, true, "Kept a Bool array in bytes, because a loop uses flags that are near each other");
+                return false;
+            }
+
             FlushGroup();
-            symbol.IsPacked = true;
             _writer.WriteLine($"var {symbol.CSharpCode} = new VelaPackedFlags({value.Code[prefix.Length..]};");
             Decision(local.Syntax, true, "Packed a non-escaping Bool array into words");
         }
@@ -104,7 +112,7 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>
     /// Returns the condition that does all the work of a loop that only writes the same flag at regular distances in an
-    /// array of bits, or null when the loop does something else:
+    /// array of flags, or null when the loop does something else:
     /// <code>
     /// for y in 0..height {
     ///     cells[y * width + x] = true;
@@ -119,9 +127,9 @@ internal sealed partial class CSharpEmitter
     /// <param name="identifier">The number that makes the names of the new C# variables unique.</param>
     /// <param name="start">The C# code of the first value of the variable.</param>
     /// <param name="bounds">The C# code of the end, the step and whether the end is included.</param>
-    private string? PackedFill(StatementSyntax write, string name, Scope scope, string identifier, string start, string bounds)
+    private string? FlagFill(StatementSyntax write, string name, Scope scope, string identifier, string start, string bounds)
     {
-        if (PackedTarget(write, scope) is not { } flags
+        if (FlagTarget(write, scope) is not { } flags
             || write is not ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { IsCompound: false, Target: IndexExpressionSyntax target } assignment }
             || !scope.TryLookup(name, out var counter) || !counter.Type.IsSameAs(VelaType.Int)
             || CountUses(target.Index, name) == 0 || !IsStraight(target.Index, name) || !IsPlainArithmetic(target.Index)
@@ -146,10 +154,10 @@ internal sealed partial class CSharpEmitter
         string? PositionAt(string number) => ElementIndex(EmitExpression(target.Index, IterationScope(scope, name, counter, number)));
     }
 
-    /// <summary>Returns the array of bits that a statement writes in, or null when it does something else.</summary>
-    private static VariableSymbol? PackedTarget(StatementSyntax write, Scope scope) =>
+    /// <summary>Returns the array of flags that a statement writes in, or null when it does something else.</summary>
+    private static VariableSymbol? FlagTarget(StatementSyntax write, Scope scope) =>
         write is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: IndexExpressionSyntax { Receiver: NameExpressionSyntax array } } }
-            && scope.TryLookup(array.Identifier.Text, out var flags) && flags.IsPacked ? flags : null;
+            && scope.TryLookup(array.Identifier.Text, out var flags) && flags.IsFlags ? flags : null;
 
     /// <summary>
     /// Whether an Int changes by the same amount each time that a variable does. All its operations are exact between two
@@ -168,21 +176,21 @@ internal sealed partial class CSharpEmitter
     /// <summary>Writes the condition of a loop over numbers before the loop, which then only runs when the condition is false.</summary>
     /// <param name="values">The values that the variable of the loop can have.</param>
     /// <param name="stride">The values that the step can have.</param>
-    private void FillBeforeRange(HirFor loop, RangeExpressionSyntax range, Scope scope, string identifier, int loopStart, ValueRange values, ValueRange stride)
+    private bool TryFillBeforeRange(HirFor loop, RangeExpressionSyntax range, Scope scope, string identifier, int loopStart, ValueRange values, ValueRange stride)
     {
         // VelaRange.TryBounds always refuses a loop with 16 iterations or fewer.
         var shortestStep = Int128.Max(1, Int128.Max(stride.Min, -(Int128)stride.Max));
-        if (IterationsOver(values) <= 16 * shortestStep)
+        if (!_hasFlags || IterationsOver(values) <= 16 * shortestStep)
         {
-            return;
+            return false;
         }
 
         // The counter of the loop can be a Long, but the three numbers of the range are Int when the variable is.
         var bounds = $"(int)__velaRangeEnd{identifier}, {(range.Step is null ? "1" : "(int)__velaRangeStep" + identifier)}, {(range.IsInclusive ? "true" : "false")}";
         if (loop.Body.Statements is not [var write]
-            || PackedFill(write, loop.Syntax.Identifier.Text, scope, identifier, "(int)__velaRangeStart" + identifier, bounds) is not { } fill)
+            || FlagFill(write, loop.Syntax.Identifier.Text, scope, identifier, "(int)__velaRangeStart" + identifier, bounds) is not { } fill)
         {
-            return;
+            return false;
         }
 
         Decision(loop.Syntax, true, FilledFlags);
@@ -192,6 +200,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         _writer.AppendGenerated(normalLoop);
         _writer.WriteLine("}");
+        return true;
     }
 
     /// <summary>
@@ -207,7 +216,7 @@ internal sealed partial class CSharpEmitter
     private void FillBeforeWhile(HirWhile loop, Scope scope, Scope bodyScope, int loopStart)
     {
         if (loop.Body.Statements is not [var write, ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax counter } advance }]
-            || PackedTarget(write, bodyScope) is null
+            || FlagTarget(write, bodyScope) is null
             || AddedValue(advance) is not var (operation, step)
             || Unwrap(loop.Condition) is not BinaryExpressionSyntax { Left: NameExpressionSyntax tested } condition || tested.Identifier.Text != counter.Identifier.Text
             || (operation, condition.OperatorToken.Kind) is not (("+", TokenKind.Less or TokenKind.LessOrEqual) or ("-", TokenKind.Greater or TokenKind.GreaterOrEqual))
@@ -220,7 +229,7 @@ internal sealed partial class CSharpEmitter
         var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var isInclusive = condition.OperatorToken.Kind is TokenKind.LessOrEqual or TokenKind.GreaterOrEqual;
         var bounds = $"{end}, {(operation == "+" ? distance : $"unchecked(-({distance}))")}, {(isInclusive ? "true" : "false")}";
-        if (PackedFill(write, counter.Identifier.Text, bodyScope, identifier, variable.CSharpCode, bounds) is not { } fill)
+        if (FlagFill(write, counter.Identifier.Text, bodyScope, identifier, variable.CSharpCode, bounds) is not { } fill)
         {
             return;
         }

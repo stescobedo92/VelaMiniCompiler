@@ -414,7 +414,7 @@ public sealed class StorageTests
     [InlineData("for j in 0..50 { a[j * k * j] = true; }")]
     [InlineData("for j in 0..size { a[j] = j % 3 == 0; }")]
     [InlineData("for j in 0..size { a[j] = a[size - 1]; }")]
-    [InlineData("for j in 1..size { a[j] = true; a[j - 1] = false; }")]
+    [InlineData("for j in 1..size { a[j] = true; a[j / 2] = false; }")]
     [InlineData("for j in 0..size { a[k] = true; }")]
     [InlineData("for j in 0..size { if j % 5 == 0 { a[j] = true; } }")]
     [InlineData("for j in 0..size { let k = 2; a[k] = true; }")]

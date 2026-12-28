@@ -72,7 +72,26 @@ En un `HashMap<Int, Int>`, un bucle que actualiza una clave a partir de su valor
 
 Un `Array<Bool>` guardado en un `let` que solo usas por índice o con `length` puede ocupar un bit por elemento en lugar de un byte. La función debe crearlo fuera de sus bucles, y no puede devolverlo, pasarlo a otra función ni contener una lambda. Si la longitud es constante, debe ser de 1024 o más.
 
-En ese arreglo, el compilador sustituye los bucles que solo escriben un valor a distancias regulares, como estos tres:
+Los bits no siempre son más rápidos. El compilador mantiene un byte por elemento cuando un bucle usa elementos cercanos entre sí del mismo arreglo, como las vecinas de una casilla en una cuadrícula:
+
+```vela
+if !wall[at - width] && !wall[at + 1] { … }
+for side in 0..4 { if !seen[(y + dy[side]) * width + x + dx[side]] { … } }
+if can[i - weight] { can[i] = true; }
+```
+
+Con bytes, estos bucles tardan entre un 10 % y un 30 % menos en la mayoría de nuestras pruebas, pero el arreglo ocupa ocho veces más memoria: 1 MB por cada millón de elementos, como los arreglos de `Bool` que una función devuelve o pasa a otra. También tarda más en crearse. Medimos una búsqueda que crea en cada llamada el arreglo de una cuadrícula de 1000 × 1000. Con bytes tardó el doble o el triple cuando visitaba 1000 casillas o menos, y tardó menos cuando visitaba 30 000 o más. Si haces muchas búsquedas cortas, crea el arreglo una sola vez y limpia solo los elementos que usó cada búsqueda.
+
+El arreglo se queda en bits en los demás casos:
+
+- Cada vuelta usa un solo elemento, como cuando un bucle recorre una fila.
+- Las posiciones no tienen relación entre sí, como los nodos de un grafo.
+- Un bucle marca elementos a una distancia que cambia el bucle que lo contiene, como en una criba. Este caso tiene prioridad sobre un bucle que use elementos cercanos entre sí.
+- El compilador no puede seguir el índice, como uno con `math.min` o con una función que tiene más de una expresión.
+
+Busca en la salida de `--optimization-report` `Packed`, que significa bits, y `Kept a Bool array in bytes`.
+
+El compilador también sustituye los bucles que solo escriben un valor a distancias regulares, como estos tres:
 
 ```vela
 for j in (i * i)..=n step i { composite[j] = true; }
@@ -80,7 +99,7 @@ for y in 0..height { cells[y * width + x] = alive; }
 while j <= n { composite[j] = true; j += i; }
 ```
 
-El bucle también puede ir hacia atrás, con un paso negativo, un índice como `n - 1 - i` o `j -= i`. El programa comprueba los límites una sola vez y cambia muchos elementos a la vez si la distancia es menor de 64 y el bucle es largo. Los bucles de 16 vueltas o menos se ejecutan como antes. También los que se saldrían del arreglo, que fallan en la misma vuelta. El valor puede ser `true`, `false` o una variable. Otra instrucción en el cuerpo, un valor calculado o un índice como `j * j` impiden esta optimización. Busca `Packed` y `Filled` en la salida de `--optimization-report`.
+El bucle también puede ir hacia atrás, con un paso negativo, un índice como `n - 1 - i` o `j -= i`. El programa comprueba los límites una sola vez. Cambia muchos elementos a la vez si el bucle es largo y la distancia es menor de 64. En un arreglo con bytes, solo lo hace si los elementos son consecutivos. Los bucles de 16 vueltas o menos se ejecutan como antes. También los que se saldrían del arreglo, que fallan en la misma vuelta. El valor puede ser `true`, `false` o una variable. Otra instrucción en el cuerpo, un valor calculado o un índice como `j * j` impiden esta optimización. Busca `Filled` en la salida de `--optimization-report`.
 
 ## Medir cada lote por separado {#example}
 
