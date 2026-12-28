@@ -9,18 +9,15 @@ namespace Vela.Backend;
 /// <remarks>
 /// The tests take as long as a few iterations. A <c>for</c> loop starts with them when it has enough numbers. Nobody knows how
 /// many iterations a <c>while</c> loop has, or a loop with a <c>break</c>, and most of the time they are very few. Those start
-/// with some iterations of the normal loop, and only the ones that have more get to the tests.
+/// with the first iterations of the normal loop, one after the other, and only the ones that have more get to the tests.
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
-    // Nobody knows how many iterations some loops have. They have these ones of the normal loop before the tests, one after the
-    // other, unless the code of their body is longer than this.
+    // How many iterations of the normal loop go before the tests when nobody knows how many there are.
     private const int FirstIterations = 2;
 
-    private const int MaximumFirstCode = 1500;
-
-    // With a longer body, the normal loop counts its iterations and makes the tests in this one.
-    private const int IterationWithTests = 5;
+    // With them, the program has the body four times. This is how many parts the syntax of a body can have.
+    private const int MaximumRepeatedSize = 100;
 
     // The body is written twice, so a very long one is not worth it.
     private const int MaximumLinearCode = 40_000;
@@ -34,19 +31,17 @@ internal sealed partial class CSharpEmitter
     private sealed record KnownRange(VariableSymbol Variable, ValueRange? Range);
 
     /// <summary>Returns the copy of a <c>for</c> loop that does not test its indexes, or null when it is not worth it.</summary>
-    /// <param name="isInside">Whether the code goes at the start of the body of the normal loop.</param>
-    private string? LinearForText(HirFor loop, RangeExpressionSyntax range, LinearLoop linear, Scope scope, VariableSymbol variable, VelaType returnType, bool isInside) =>
+    private string? LinearForText(HirFor loop, RangeExpressionSyntax range, LinearLoop linear, Scope scope, VariableSymbol variable, VelaType returnType) =>
         WithoutTrace(() =>
         {
             WriteLinearLoop(
                 linear,
-                (LinearHeader(linear), null),
+                LinearHeader(linear),
                 [LinearBinding(linear, variable)],
                 loop.Body,
                 range is { Step: null, IsInclusive: false } ? loop.Syntax.Identifier.Text : null,
                 scope,
-                returnType,
-                after: isInside ? ["break;"] : null);
+                returnType);
             return string.Empty;
         });
 
@@ -55,8 +50,7 @@ internal sealed partial class CSharpEmitter
     /// can test before it.
     /// </summary>
     /// <param name="before">What was known about the variables of the loop before the normal one was written.</param>
-    /// <param name="isInside">Whether the code goes at the start of the body of the normal loop, where its condition is true.</param>
-    private (LinearLoop Linear, string Text)? LinearWhileText(HirWhile loop, Scope scope, VelaType returnType, IReadOnlyList<KnownRange> before, bool isInside)
+    private (LinearLoop Linear, string Text)? LinearWhileText(HirWhile loop, Scope scope, VelaType returnType, IReadOnlyList<KnownRange> before)
     {
         if (_diagnostics.HasErrors)
         {
@@ -78,7 +72,7 @@ internal sealed partial class CSharpEmitter
             var linear = new LinearLoop("__velaLinear" + _rangeIdentifier.ToString(CultureInfo.InvariantCulture), null);
             HideAssigned(linear, loop.Syntax);
             FindCounters(loop.Syntax, linear, scope);
-            if (linear.Counters.Count == 0 || LinearWhileText(loop, linear, scope, returnType, isInside) is not { } text)
+            if (linear.Counters.Count == 0 || LinearWhileText(loop, linear, scope, returnType) is not { } text)
             {
                 return null;
             }
@@ -92,7 +86,7 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    private string? LinearWhileText(HirWhile loop, LinearLoop linear, Scope scope, VelaType returnType, bool isInside) =>
+    private string? LinearWhileText(HirWhile loop, LinearLoop linear, Scope scope, VelaType returnType) =>
         WithoutTrace(() =>
         {
             var state = new LoopState();
@@ -138,14 +132,14 @@ internal sealed partial class CSharpEmitter
                 Assume(loop.Condition, true, bodyScope);
                 WriteLinearLoop(
                     linear,
-                    isInside ? ("do", $"while ({condition});") : ($"while ({condition})", null),
+                    $"while ({condition})",
                     [.. used.Select(static counter => $"int {counter.Alias} = (int){counter.Name};")],
                     loop.Body,
                     cursor: null,
                     bodyScope,
                     returnType,
                     [.. used.Zip(names, static (counter, name) => $"long {counter.Name} = {name};")],
-                    [.. used.Zip(names, static (counter, name) => $"{name} = (int){counter.Name};"), .. isInside ? ["break;"] : Array.Empty<string>()]);
+                    [.. used.Zip(names, static (counter, name) => $"{name} = (int){counter.Name};")]);
             }
             finally
             {
@@ -158,7 +152,10 @@ internal sealed partial class CSharpEmitter
             return string.Empty;
         });
 
-    /// <summary>Whether the elements that a loop finds are most of its work, so a loop that ends soon can pay for the larger code.</summary>
+    /// <summary>
+    /// Whether a loop that can end soon saves enough with the elements that it finds: an index with arithmetic, or more elements
+    /// than the ones that it changes.
+    /// </summary>
     private static bool IsWorthwhile(LinearLoop linear, SyntaxNode loop)
     {
         // An element that repeats is only found once. One that changes has to wait for the memory anyway.
@@ -166,7 +163,7 @@ internal sealed partial class CSharpEmitter
         var changes = OperationTree.Walk(loop).OfType<AssignmentExpressionSyntax>().Select(static assignment => assignment.Target).OfType<IndexExpressionSyntax>()
             .Where(linear.Elements.ContainsKey).Select(target => linear.Elements[target]).Distinct().Count();
         var operations = elements.Sum(static each => OperationTree.Walk(each.Key.Index).Count(static node => node is BinaryExpressionSyntax));
-        return elements.Length + operations > 1 && changes < elements.Length;
+        return elements.Length + operations > 1 && changes < elements.Length + operations;
     }
 
     /// <summary>
@@ -198,13 +195,9 @@ internal sealed partial class CSharpEmitter
             .Select(variable => new KnownRange(variable, scope.TryGetFact(variable, out var range) ? range : null))];
 
     /// <summary>Whether the program can have the first iterations of a loop one after the other.</summary>
-    /// <param name="bodyStart">Where the body of the normal loop starts, after its brace. It is the last thing that has been written.</param>
-    private bool CanRepeatFirst(int bodyStart)
-    {
+    private static bool CanRepeatFirst(BlockSyntax body) =>
         // Out of the loop, there is no other iteration to continue with.
-        var body = _writer.Since(bodyStart);
-        return body.Length <= MaximumFirstCode && !body.Contains("continue;", StringComparison.Ordinal);
-    }
+        OperationTree.Walk(body).Take(MaximumRepeatedSize + 1).Count() <= MaximumRepeatedSize && !OperationTree.Walk(body).Any(static node => node is ContinueStatementSyntax);
 
     /// <summary>Writes the tests of a loop, and after them the normal loop and the one without tests.</summary>
     /// <param name="loop">The loop without tests, in a block.</param>
@@ -263,41 +256,14 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("while (false);");
     }
 
-    /// <summary>Writes the tests and a loop at the start of the body of the normal one, which gets there after some iterations.</summary>
-    /// <param name="loop">The loop without tests, in a block. It ends the normal one.</param>
-    /// <param name="start">Where the normal loop starts.</param>
-    /// <param name="bodyStart">Where the body of the normal loop starts, after its brace.</param>
-    private void WriteLoopInside(LinearLoop linear, string loop, int start, int bodyStart)
-    {
-        var body = _writer.Since(bodyStart);
-        _writer.Truncate(bodyStart);
-        var iterations = linear.Prefix + "Iterations";
-        _writer.WriteLine($"if (unchecked(--{iterations}) == 0)");
-        _writer.WriteLine("{");
-        if (linear.Range is { } range)
-        {
-            _writer.WriteLine(LastNumber(range));
-        }
-
-        _writer.WriteLine($"if ({LinearCondition(linear)})");
-        _writer.AppendGenerated(loop);
-        _writer.WriteLine("}");
-
-        // The two bodies have variables with the same names. The brace that ends the normal loop closes this block.
-        _writer.WriteLine("{");
-        _writer.AppendGenerated(body);
-        _writer.WriteLine("}");
-        _writer.Insert(start, $"int {iterations} = {IterationWithTests.ToString(CultureInfo.InvariantCulture)};{Environment.NewLine}");
-    }
-
     /// <summary>Writes a loop that uses the elements directly, in a block.</summary>
-    /// <param name="ends">The line that starts the loop, and the one that ends it if it needs one.</param>
+    /// <param name="header">The line that starts the loop.</param>
     /// <param name="bindings">The lines that declare the variables of the loop.</param>
     /// <param name="cursor">The variable of a loop over consecutive numbers, or null.</param>
     /// <param name="before">The lines that declare what the loop needs.</param>
     /// <param name="after">The lines that follow the loop.</param>
     private void WriteLinearLoop(
-        LinearLoop linear, (string First, string? Last) ends, string[] bindings, BlockSyntax body, string? cursor, Scope scope, VelaType returnType, string[]? before = null, string[]? after = null)
+        LinearLoop linear, string header, string[] bindings, BlockSyntax body, string? cursor, Scope scope, VelaType returnType, string[]? before = null, string[]? after = null)
     {
         _writer.WriteLine("{");
         _writer.Indent();
@@ -306,7 +272,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine(line);
         }
 
-        _writer.WriteLine(ends.First);
+        _writer.WriteLine(header);
         _writer.WriteLine("{");
         _writer.Indent();
         foreach (var binding in bindings)
@@ -321,11 +287,6 @@ internal sealed partial class CSharpEmitter
         _loopDepth--;
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (ends.Last is { } final)
-        {
-            _writer.WriteLine(final);
-        }
-
         foreach (var line in after ?? [])
         {
             _writer.WriteLine(line);

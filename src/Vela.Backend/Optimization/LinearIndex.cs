@@ -106,7 +106,8 @@ internal sealed class LinearIndex
             return null;
         }
 
-        if (left.Constant is { } first && right.Constant is { } second)
+        // Not every index with the same value for any name is a number: in "m * m - m * m" the product can overflow.
+        if (left is { _left: null, Constant: { } first } && right is { _left: null, Constant: { } second })
         {
             // C# does not compile a constant that overflows. The program fails when it computes this one.
             return ValueRange.Apply(operation, ValueRange.Of(first), ValueRange.Of(second)) is { } number && number.IsInside(ValueRange.Int) ? OfNumber((int)number.Min) : null;

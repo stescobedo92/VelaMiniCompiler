@@ -68,7 +68,6 @@ internal static partial class WatchedElements
         .Replace("VelaLoops.Element(", "Watch.Element(", StringComparison.Ordinal)
         .Replace("global::System.Runtime.CompilerServices.Unsafe.Add(", "Watch.Add(", StringComparison.Ordinal) + Watch;
 
-    // The condition that counts iterations also has an unchecked operation.
-    [GeneratedRegex(@"if \((!?)((?!unchecked\(--).*\bunchecked\(.*)\)(\r?)$", RegexOptions.Multiline)]
+    [GeneratedRegex(@"if \((!?)(.*\bunchecked\(.*)\)(\r?)$", RegexOptions.Multiline)]
     private static partial Regex Condition();
 }

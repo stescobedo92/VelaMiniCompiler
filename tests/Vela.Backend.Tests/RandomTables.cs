@@ -324,7 +324,7 @@ internal sealed partial class RandomTables(int seed)
             return _indexes[_random.Next(_indexes.Count)] + Pick(["", "", " - 1", " + 1", " + n", " - n"]);
         }
 
-        return _random.Next(depth > 0 ? 24 : 20) switch
+        return _random.Next(depth > 0 ? 25 : 20) switch
         {
             < 5 => $"{Row} * n + c{Pick(["", "", " - 1", " + 1", " + 2"])}",
             < 7 => $"({Row} - 1) * n + c{Pick(["", " - 1", " + 1"])}",
@@ -342,6 +342,7 @@ internal sealed partial class RandomTables(int seed)
             20 => $"{Index(0)} + {Index(0)} - {Index(0)}",
             21 => $"m * m + {Index(0)} - m * m",
             22 => $"({Index(0)}) * {Pick(["k", "m", "2", "-1", "0"])}",
+            23 => $"{Pick(["m * m - m * m", "(m + k) - (k + m)", "k * m * 0"])} + {Pick(["c", "1", "k"])}",
             _ => $"b[{Index(0)}] + {Pick(["c", "k"])}"
         };
     }

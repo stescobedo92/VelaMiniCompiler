@@ -162,12 +162,20 @@ fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
 Todos los índices se comprueban. En un bucle como el interior, donde cada vuelta cambia los índices en la misma cantidad, el programa comprueba el primero y el último antes de empezar y después usa las celdas directamente. Si alguno de los dos no existe, comprueba cada celda como siempre, y falla en la misma y con el mismo mensaje.
 
 - Funciona en un bucle que no tiene otro dentro: un `for` sobre un rango de `Int`, o un `while` cuya condición limita una variable que solo crece o solo disminuye, como en `while j >= 0 && values[j] > x`. La cantidad tiene que ser un número escrito en el código, como en `j -= 1`.
-- El arreglo tiene números o `Bool`. Es una variable o un parámetro, y el bucle no le asigna otro arreglo. Si es un campo, dale un nombre antes del bucle: `let cells = grid.cells;`. Un `List` comprueba cada índice.
+- El arreglo tiene números o `Bool`. Es una variable o un parámetro, y el bucle no le asigna otro arreglo. Si es un campo, dale un nombre antes del bucle: `let cells = grid.cells;`. En un método, haz lo mismo con los campos que usa el índice: `let width = self.width;`. Un `List` comprueba cada índice.
 - El índice se calcula con `+`, `-` y `*`, y en él solo cambia la variable del bucle. En `values[order[i]]`, solo `order[i]` se comprueba antes del bucle.
 - Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
 - Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
 
-La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`, y esos comprueban los índices después de sus primeras vueltas. Uno que solo busca un elemento, como `while i < n && a[i] != x`, comprueba todos los índices, porque puede acabar en cualquier momento. La mejora empieza en las filas de dos o tres celdas y crece con su longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.
+La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. También lo hace uno con tanto trabajo aparte para cada celda que nadie notaría la diferencia.
+
+Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`. Esos comprueban cada celda en las dos primeras, y después el primer y el último índice de las demás, si se cumple todo esto:
+
+- El cuerpo es corto, de unas diez instrucciones sencillas, y no tiene `continue`.
+- Un índice tiene operaciones, como `row * width + column`, o el bucle usa más celdas de las que cambia. `while i < n && a[i] != x { i += 1; }` comprueba todos los índices.
+- Un `while` está en una función sin valores de función y sin `try`.
+
+La mejora empieza en las filas de dos o tres celdas y crece con su longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.
 
 `vela build --optimization-report` muestra estos bucles con el texto `Checked the indexes once`. Uno que además guarda un elemento para la vuelta siguiente, como `a[i - 1]`, puede mostrar en su lugar `Reused elements across iterations`.
 

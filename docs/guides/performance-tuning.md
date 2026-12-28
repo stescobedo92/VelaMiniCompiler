@@ -162,12 +162,20 @@ fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
 Every index is checked. In a loop like the inner one, where each iteration changes the indexes by the same amount, the program checks the first and the last one before it starts and then uses the cells directly. If one of them does not exist, it checks each cell as always, and fails in the same one with the same message.
 
 - It works in a loop that has no other loop inside: a `for` over a range of `Int`, or a `while` whose condition limits a variable that only grows or only shrinks, as in `while j >= 0 && values[j] > x`. The amount has to be a number in the source, such as `j -= 1`.
-- The array has numbers or `Bool`. It is a variable or a parameter, and the loop does not assign another array to it. If it is a field, give it a name before the loop: `let cells = grid.cells;`. A `List` checks each index.
+- The array has numbers or `Bool`. It is a variable or a parameter, and the loop does not assign another array to it. If it is a field, give it a name before the loop: `let cells = grid.cells;`. In a method, do the same with the fields that the index uses: `let width = self.width;`. A `List` checks each index.
 - The index is made with `+`, `-` and `*`, and only the variable of the loop changes in it. In `values[order[i]]`, only `order[i]` is checked before the loop.
 - A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
 - Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
 
-The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. Nobody knows how many a `while` has, or a `for` with `break` or `return`, and those check the indexes after their first iterations. One that only looks for an element, such as `while i < n && a[i] != x`, checks every index, because it can end at any moment. The gain starts with rows of two or three cells and grows with their length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.
+The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. So does one with so much other work for each cell that nobody would notice the difference.
+
+Nobody knows how many iterations a `while` has, or a `for` with `break` or `return`. They check each cell in the first two, and then the first and the last index of the rest, if all of this is true:
+
+- The body is short, of about ten simple statements, and has no `continue`.
+- An index has arithmetic, such as `row * width + column`, or the loop uses more cells than it changes. `while i < n && a[i] != x { i += 1; }` checks every index.
+- A `while` is in a function without function values and without `try`.
+
+The gain starts with rows of two or three cells and grows with their length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.
 
 `vela build --optimization-report` shows these loops with the text `Checked the indexes once`. One that also keeps an element for the next iteration, such as `a[i - 1]`, can show `Reused elements across iterations` instead.
 

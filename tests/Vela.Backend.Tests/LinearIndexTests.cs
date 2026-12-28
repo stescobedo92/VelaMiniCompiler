@@ -74,11 +74,12 @@ public sealed class LinearIndexTests
     [InlineData("for i in 0..7 { let k = i + 1; let j = k - 1; s += a[k] - a[j]; }", 8, "7", 1)]
 
     // While loops, which have some iterations of the normal loop first.
+    [InlineData("for r in 0..2 { var c = 0; while c < 8 { a[r * 8 + c] = 3; c += 1; } } for x in a { s += x; }", 16, "48", 2)]
+    [InlineData("var i = 14; while i >= 0 { a[i + 1] = i; i -= 1; } s = a[15] * 100 + a[1];", 16, "1400", 1)]
     [InlineData("var i = 0; while i < a.length { s += a[i] * b[i]; i += 1; } s = s * 100 + i;", 12, "50612", 1)]
     [InlineData("var i = 11; while i >= 0 && a[i] > b[2] { a[i] = 0; i -= 1; } s = i;", 12, "2", 1)]
     [InlineData("var i = 0; var j = 15; while i < j { let t = a[i]; a[i] = a[j] + b[i]; a[j] = t; i += 1; j -= 1; } s = i * 10 + j;", 16, "87", 1)]
     [InlineData("var i = 0; while i < 15 { s += a[i] + b[i]; i = i + 2; } s = s * 100 + i;", 16, "11216", 1)]
-    [InlineData("var i = -1; while i < 11 { i += 1; if a[i] % 2 == 0 { continue; } s += b[i]; } s = s * 100 + i;", 12, "3611", 1)]
     [InlineData("var i = 0; while true { if i >= 12 { break; } s += a[i] * b[i]; i += 1; }", 12, "506", 1)]
     [InlineData("var i = 0; while true { if i >= 12 { return s; } s += a[i] * b[i]; i += 1; }", 12, "506", 1)]
     [InlineData("var i = 0; while i < 12 { if a[i] + b[i] == 18 { break; } i += 1; } s = i;", 12, "9", 1)]
@@ -98,8 +99,6 @@ public sealed class LinearIndexTests
     [InlineData("for i in 0..12 { if a[i] + b[i] == 18 { return i; } }", 12, "9", 1)]
     [InlineData("for i in 11..=0 step -1 { if a[i] + b[i] == 4 { s = i; break; } }", 12, "2", 1)]
     [InlineData("for i in 0..=15 step 2 { if a[i] + b[i] == 28 { s += i; break; } s += 100; }", 16, "714", 1)]
-    [InlineData("for i in 0..16 { if a[i] % 2 == 0 { continue; } if b[i] == 13 { s = i; break; } s += 100; }", 16, "13", 1)]
-    [InlineData("for i in 15..=0 step -1 { if a[i] % 2 == 0 { continue; } if b[i] == 3 { s += i; break; } s += 100; }", 16, "603", 1)]
     public void ALoopChecksItsIndexesOnce(string body, int count, string result, int fastLoops)
     {
         var output = Run(body, count, fastLoops);
@@ -131,6 +130,14 @@ public sealed class LinearIndexTests
     [InlineData("for i in 0..8 { a[i + (2147483647 * 2 + 2)] = 9; }", 8, "Arithmetic overflow during 'Int multiplication'", "0 1 2 3 4 5 6 7")]
     [InlineData("for i in 0..8 { a[i - 2147483647 - 5 + 2147483647 + 5] = 9; }", 8, "Arithmetic overflow during 'Int subtraction'", "0 1 2 3 4 5 6 7")]
     [InlineData("for i in 0..8 { a[-i * m + i * m + i] = 9; }", 8, "Arithmetic overflow during 'Int multiplication'", "9 9 9 3 4 5 6 7")]
+
+    // The parts with names add up to zero, but one of the operations overflows.
+    [InlineData("for i in 0..8 { a[i] = 9; if i > 4 { s += b[m * m - m * m + 1]; } }", 8, "Arithmetic overflow during 'Int multiplication'", "9 9 9 9 9 9 6 7")]
+    [InlineData("for i in 0..8 { a[i] = 9; if i > 4 { s += b[1 + (m * m - m * m)]; } }", 8, "Arithmetic overflow during 'Int multiplication'", "9 9 9 9 9 9 6 7")]
+    [InlineData("for i in 0..8 { a[i] = 9; if i > 4 { s += b[(m * m - m * m + 1) * i]; } }", 8, "Arithmetic overflow during 'Int multiplication'", "9 9 9 9 9 9 6 7")]
+    [InlineData("for i in 0..8 { a[i] = 9; if i > 4 { s += b[m * m * 0 + 1]; } }", 8, "Arithmetic overflow during 'Int multiplication'", "9 9 9 9 9 9 6 7")]
+    [InlineData("for i in 0..8 { a[i] = 9; if i > 4 { let one = (m + n + m + m) - (m + m + m + n) + 1; s += b[i - one]; } }", 8, "Arithmetic overflow during 'Int addition'", "9 9 9 9 9 9 6 7")]
+    [InlineData("var i = 0; while i < 12 { a[i] = 9; if i > 8 { s += b[m * m - m * m + 1]; } i += 1; }", 12, "Arithmetic overflow during 'Int multiplication'", "9 9 9 9 9 9 9 9 9 9 10 11")]
 
     // The product wraps around 64 bits, and gives zero.
     [InlineData("let w = 65536; let q = w * (a.length / 8); for i in 0..8 { a[w * q * w * q + i] = 9; }", 8, "Arithmetic overflow during 'Int multiplication'", "0 1 2 3 4 5 6 7")]
@@ -177,7 +184,6 @@ public sealed class LinearIndexTests
     // For loops that can end at any moment.
     [InlineData("for i in 0..20 { if a[i] + b[i] == 99 { break; } a[i] = 9; }", 12, "Index 12 is outside the valid range [0, 11] for length 12.", "9 9 9 9 9 9 9 9 9 9 9 9")]
     [InlineData("for i in 11..=-1 step -1 { if a[i] + b[i + 1] == 99 { return i; } a[i] = 9; }", 12, "Index -1 is outside the valid range [0, 11] for length 12.", "9 9 9 9 9 9 9 9 9 9 9 9")]
-    [InlineData("for i in 0..13 { if a[i] == 50 { continue; } if b[i] == 99 { break; } a[i] = 9; }", 12, "Index 12 is outside the valid range [0, 11] for length 12.", "9 9 9 9 9 9 9 9 9 9 9 9")]
     public void AFailureHappensInTheSamePlace(string body, int count, string message, string elements, int fastLoops = 0)
     {
         var output = Run(body, count, fastLoops);
@@ -191,6 +197,7 @@ public sealed class LinearIndexTests
     [InlineData("for i in 0..20 { if i == a.length { break; } s += a[i] + a[i + 0]; }", 12, "132")]
     [InlineData("for i in 0..20 { if a[i] + b[i] == 18 { s = i; break; } }", 12, "9")]
     [InlineData("var i = 0; while i < 20 { if a[i] + b[i] == 18 { break; } i += 1; } s = i;", 12, "9")]
+    [InlineData("var i = 0; while i < n - 8 { s += a[(i + i - 2147483647 - 1) * 1073741824 * 4]; i += 1; }", 8, "0")]
     [InlineData("var i = 0; while i < 2147483647 { if a[i] == 9 || a[i + 2] == 9 { break; } i += 1; } s = i;", 12, "7")]
     [InlineData("var i = 14; while i >= 0 && s < 3 { i -= 3; s += a[i] / 5 + b[i] / 5; } s = i;", 12, "11")]
 
@@ -488,6 +495,7 @@ public sealed class LinearIndexTests
     [InlineData("while i < a.length && a[i] != x { i += 1; }")]
     [InlineData("while i < x { let kept = a[i]; a[i] = a[x]; a[x] = kept; i += 1; x -= 1; }")]
     [InlineData("for k in 0..a.length { if a[k] == x { return k; } }")]
+    [InlineData("while i < a.length { x += a[i]; i += 1; }")]
     public void ALoopWithLittleWorkIsWrittenOnce(string loop)
     {
         // It usually ends soon, and the functions that call this one can have its code if it is short.
@@ -504,6 +512,47 @@ public sealed class LinearIndexTests
             """, optimize: true);
         Assert.DoesNotContain("Unsafe.Add", generated, StringComparison.Ordinal);
     }
+
+    [Theory]
+
+    // The normal loop, and the one without tests.
+    [InlineData("for k in 0..n { s += a[k]; if s == 12345 { s = 0; } }", 2)]
+    [InlineData("for k in 0..n { if s == 12345 { continue; } s += a[k]; }", 2)]
+
+    // Nobody knows how many iterations there are, so the first two go before the tests.
+    [InlineData("for k in 0..n { s += a[k] * a[k + n]; if s == 12345 { break; } }", 4)]
+    [InlineData("var k = 0; while k < n { s += a[k] * a[k + n]; k += 1; if s == 12345 { s = 0; } }", 4)]
+
+    // They cannot continue with the next iteration.
+    [InlineData("for k in 0..n { s += a[k] * a[k + n]; if s == 12345 { continue; } if s == 0 { break; } }", 1)]
+    [InlineData("var k = 0; while k < n { s += a[k] * a[k + n]; k += 1; if s == 12345 { continue; } s += 1; }", 1)]
+    public void TheProgramHasABodyAsManyTimesAsItsLoopNeeds(string loop, int times)
+    {
+        var generated = GenerateLoop(loop);
+        Assert.Equal(times, generated.Split("== 12345").Length - 1);
+        Assert.Equal(times == 4, generated.Contains("while (false);", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("for k in 0..n {{ s += a[k];{0} }}", 18, 30)]
+    [InlineData("for k in 0..n {{ s += a[k] * a[k + n]; if s == 0 {{ break; }}{0} }}", 6, 12)]
+    [InlineData("var k = 0; while k < n {{ s += a[k] * a[k + n];{0} k += 1; }}", 6, 12)]
+    public void ALoopWithMuchOtherWorkIsWrittenOnce(string loop, int few, int many)
+    {
+        Assert.Contains("Unsafe.Add", Generate(few), StringComparison.Ordinal);
+        Assert.DoesNotContain("Unsafe.Add", Generate(many), StringComparison.Ordinal);
+
+        string Generate(int statements) => GenerateLoop(string.Format(CultureInfo.InvariantCulture, loop, string.Concat(Enumerable.Repeat(" if s > n { s -= n; }", statements))));
+    }
+
+    [Theory]
+
+    // One with more tests for each element needs more.
+    [InlineData("for i in 0..n { s = s * 3 % 1000 + a[i]; }", 1, 0)]
+    [InlineData("for i in 0..n { s = s * 3 % 1000 + a[i]; }", 2, 1)]
+    [InlineData("let w = math.min(m, 1); for i in 0..n { s = s * 3 % 1000 + b[w * w + i * w + w]; }", 5, 0)]
+    [InlineData("let w = math.min(m, 1); for i in 0..n { s = s * 3 % 1000 + b[w * w + i * w + w]; }", 6, 1)]
+    public void TheTestsNeedEnoughIterations(string loop, int count, int fastLoops) => _ = Run(loop, count, fastLoops);
 
     [Fact]
     public void ALoopCountsWithTheSameNumbersOnEveryPlatform()
@@ -524,6 +573,16 @@ public sealed class LinearIndexTests
         _ = Run(Source, fastLoops: 2);
         Assert.DoesNotContain("nint __vela", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
     }
+
+    private static string GenerateLoop(string loop) => GeneratedProgram.Generate($$"""
+        fn work(a: Array<Int>, n: Int) -> Int {
+            var s = 0;
+            {{loop}}
+            return s;
+        }
+
+        fn main() -> Void { print(work(Array<Int>(9), 4)); }
+        """, optimize: true);
 
     private static void AssertMemory(string source)
     {

@@ -28,6 +28,9 @@ internal sealed partial class CSharpEmitter
     // Two indexes that are farther from each other than this do not share a base.
     private const long MaximumLinearOffset = 1 << 20;
 
+    // A loop with more other work for each element takes the same time without the tests. This is in parts of the syntax.
+    private const int MaximumElementSize = 200;
+
     // Each condition can make the limits of a variable longer.
     private const int MaximumLimitCode = 200;
 
@@ -223,7 +226,8 @@ internal sealed partial class CSharpEmitter
             _ = FindLinear(loop.Body, linear, state, scope);
             return null;
         });
-        return TryAddTests(linear) && (numbers.Max - numbers.Min) / Math.Abs((long)(step ?? 1)) >= linear.MinimumIterations - 1 ? linear : null;
+        return OperationTree.Walk(loop.Body).Count() <= MaximumElementSize * linear.Elements.Count && TryAddTests(linear)
+            && (numbers.Max - numbers.Min) / Math.Abs((long)(step ?? 1)) >= linear.MinimumIterations - 1 ? linear : null;
     }
 
     /// <summary>Whether an iteration can end a loop before its last number.</summary>
@@ -776,14 +780,12 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns the code of a number that is some units after another one.</summary>
-    private static string Moved(string code, long distance)
+    private static string Moved(string code, long distance) => distance switch
     {
-        var units = Int128.Abs(distance).ToString(CultureInfo.InvariantCulture);
-        return distance switch
-        {
-            0 => code,
-            > 0 => $"{code} + {units}",
-            _ => $"{code} - {units}"
-        };
-    }
+        0 => code,
+        > 0 => $"{code} + {distance.ToString(CultureInfo.InvariantCulture)}",
+        // The opposite of this number is not a Long.
+        long.MinValue => $"{code} + {LinearIndex.Literal(distance)}",
+        _ => $"{code} - {(-distance).ToString(CultureInfo.InvariantCulture)}"
+    };
 }

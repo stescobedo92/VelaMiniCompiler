@@ -1011,9 +1011,8 @@ internal sealed partial class CSharpEmitter
 
         // Nobody knows how many iterations this loop has, so the first ones have the tests of the normal one.
         var canEndEarly = CanEndEarly(loop);
-        var isInside = canEndEarly && !CanRepeatFirst(bodyStart);
-        var linearStart = isInside ? "__velaRangeValue" + identifier : vectorStart;
-        var linear = LinearForOf(loop, range, loopScope, loopVariable, identifier, linearStart, endName, stride, step is null ? 1 : step.IntConstant);
+        var linear = canEndEarly && !CanRepeatFirst(loop.Body) ? null
+            : LinearForOf(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, stride, step is null ? 1 : step.IntConstant);
         if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear: null) is { } keptLoop)
         {
             Decision(loop.Syntax, true, "Reused elements across iterations");
@@ -1046,14 +1045,10 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(normalLoop);
         }
         else if (linear is not null && (!canEndEarly || IsWorthwhile(linear, loop.Body))
-            && LinearForText(loop, range, linear, loopScope, loopVariable, returnType, isInside) is { } linearLoop)
+            && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
         {
             Decision(loop.Syntax, true, "Checked the indexes once");
-            if (isInside)
-            {
-                WriteLoopInside(linear, linearLoop, loopStart, bodyStart);
-            }
-            else if (canEndEarly)
+            if (canEndEarly)
             {
                 var cursor = $"{(isLongCursor ? "long" : elementCSharp)} __velaRangeValue{identifier} = {vectorStart};";
                 var advance = step is null ? $"{vectorStart}++;" : $"{vectorStart} += __velaRangeStep{identifier};";
@@ -1100,7 +1095,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
-        if (!MayHaveLinearIndexes(loop))
+        if (!MayHaveLinearIndexes(loop) || !CanRepeatFirst(loop.Body))
         {
             WriteWhile(loop, scope, returnType);
             return;
@@ -1109,19 +1104,9 @@ internal sealed partial class CSharpEmitter
         var known = RangesOfAssigned(loop.Syntax, scope);
         var start = _writer.Length;
         var (condition, bodyStart) = WriteWhile(loop, scope, returnType);
-        var isInside = !CanRepeatFirst(bodyStart);
-        if (LinearWhileText(loop, scope, returnType, known, isInside) is not var (linear, linearLoop))
+        if (LinearWhileText(loop, scope, returnType, known) is var (linear, linearLoop))
         {
-            return;
-        }
-
-        Decision(loop.Syntax, true, "Checked the indexes once");
-        if (isInside)
-        {
-            WriteLoopInside(linear, linearLoop, start, bodyStart);
-        }
-        else
-        {
+            Decision(loop.Syntax, true, "Checked the indexes once");
             WriteFirstIterations(condition, linear, linearLoop, start, bodyStart);
         }
     }
