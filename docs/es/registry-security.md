@@ -52,9 +52,9 @@ Los tamaños se indican en bytes. Incluye solo tu propio proxy en `TrustedProxie
 
 Los límites se comprueban en la transacción que publica, por lo que varias cargas simultáneas no pueden superarlos. Los días empiezan a las 00:00 UTC. `vela-registry set-limits` muestra los límites de una cuenta y permite darle otros.
 
-Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` protegen el disco y a los clientes de los paquetes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
+Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` evitan que los paquetes llenen el disco o sobrecarguen a los clientes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
 
-Una cuenta puede avisar a la administración una vez de cada paquete, y un aviso nuevo sustituye al anterior. El registro guarda 50 avisos de cada cuenta y 5000 en total, durante 180 días. Ocupan 60 MB como máximo, que `MaxTotalBytes` no cuenta. Cuando hay 5000, un aviso nuevo ocupa el lugar del más antiguo de la cuenta que tiene más, así que unas pocas cuentas no pueden dejar sin sitio a las demás y nadie pierde su único aviso. Para llenarlo hacen falta miles de cuentas con un aviso cada una. Entonces un aviso nuevo se rechaza con `registry_full` y el registro de eventos tiene una advertencia. En ese caso, cierra las altas y quita esas cuentas con [`disable-account`](#removal), que también borra sus avisos.
+Una cuenta puede avisar a la administración una vez de cada paquete, y un aviso nuevo sustituye al anterior. El registro guarda 50 avisos de cada cuenta y 5000 en total, durante 180 días. Ocupan 60 MB como máximo, que `MaxTotalBytes` no cuenta. Cuando hay 5000, un aviso nuevo ocupa el lugar del más antiguo de la cuenta que tiene más, así que unas pocas cuentas no pueden dejar sin sitio a las demás y nadie pierde su único aviso. Una cuenta que tiene casi tantos como esa recibe `registry_full`, y el registro de eventos tiene una advertencia. Una cuenta sin avisos solo lo recibe cuando miles de cuentas tienen uno cada una. En ese caso, cierra las altas y quita esas cuentas con [`disable-account`](#removal), que también borra sus avisos. Un registro que ya tenía más de 5000 antes de este límite los conserva hasta que cumplen 180 días.
 
 ## Configurar la publicación {#configure-publication}
 
@@ -124,11 +124,12 @@ La lista no dice desde qué dirección o navegador se abrió cada sesión, porqu
 
 ### Lo que queda en tus manos {#account-risks}
 
-Hay tres puntos que requieren tu atención.
+Hay cuatro puntos que requieren tu atención.
 
 - Sirve solo el registro y su sitio con el nombre de `Registry__PublicUrl`. Una página de otra aplicación con ese nombre podría usar la sesión de quien la visita.
 - Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
 - El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
+- Quien pierde el teléfono y los códigos de recuperación necesita `reset-password` con `--disable-two-factor`. Antes de ejecutarlo, comprueba quién lo pide, con una llamada o en persona y con el mismo cuidado que cuando le diste la cuenta. Un mensaje desde su correo no basta, porque quien se apoderó del buzón puede enviarlo.
 
 ## Qué guarda el servidor {#stored-data}
 
@@ -159,8 +160,9 @@ Ningún comando borra una cuenta. `disable-account` la cierra y conserva su nomb
 | Token de sesión y clave de API, 256 bits aleatorios | SHA-256 | Encuentra la sesión o la clave | Una sesión, 30 días como máximo, y una clave, un año como máximo |
 | Código de recuperación, 140 bits aleatorios | SHA-256 | Sustituye a un código de seis cifras | Un uso |
 | Archivo de un paquete | SHA-256 | Detecta un archivo que cambió | Siempre, porque una versión no cambia |
+| Certificado y clave para el proxy, solo si [los añades](/es/guides/run-registry#internal-https) | Los de tu certificado, ECDSA P-256 en la guía | Cifran la conexión entre el proxy y el servidor | La fecha del certificado, 365 días en la guía |
 
-Cada clave sirve solo para lo que dice su fila. Los tres resúmenes de valores aleatorios no llevan sal, porque nadie puede probar tantos valores. El certificado y la clave de HTTPS son de tu proxy, y el servidor no los tiene.
+Cada clave sirve solo para lo que dice su fila. Los tres resúmenes de valores aleatorios no llevan sal, porque nadie puede probar tantos valores. El certificado y la clave de la dirección pública son de tu proxy, y el servidor no los tiene.
 
 La excepción son los códigos de recuperación de 10 caracteres. Las versiones anteriores los creaban con 50 bits aleatorios, y quien tenga una copia de la base de datos podría averiguarlos. Todavía sirven. Para sustituirlos, desactiva la verificación en dos pasos y actívala otra vez.
 
@@ -199,7 +201,7 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 | `prefix-reserved`, `prefix-released` | Quien administra cambia un prefijo reservado |
 | `refused` | El servidor rechaza un cambio. `code` es el de la respuesta |
 
-Una línea `refused` tiene el nivel `Warning` cuando la contraseña o el código son incorrectos, la clave de API no es válida, falta la sesión o el permiso, o se supera un límite. Las demás, como los datos que no son válidos, tienen el nivel `Information`. Su `detail` es `-` cuando algo no existe, porque el nombre que alguien escribió puede ser una dirección de correo. Un contenido que el servidor no puede leer también lleva `account=-`, porque el servidor busca la sesión después. Una dirección, un método o un tipo de contenido que el servidor no tiene no cambian nada y no se anotan.
+Una línea `refused` tiene el nivel `Warning` cuando la contraseña o el código son incorrectos, la clave de API no es válida, falta la sesión o el permiso, o se supera un límite. Las demás, como los datos que no son válidos, tienen el nivel `Information`. Su `detail` es `-` cuando algo no existe o un paquete no es válido, porque lo que alguien escribió puede ser una dirección de correo. Un contenido que el servidor no puede leer también lleva `account=-`, porque el servidor busca la sesión después. Una dirección, un método o un tipo de contenido que el servidor no tiene no cambian nada y no se anotan.
 
 `key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
 

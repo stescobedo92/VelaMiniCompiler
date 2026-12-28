@@ -77,7 +77,7 @@ The container listens on port 8080 as user 1654, without a shell. Copy
 
 ```sh
 sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
-docker network create --subnet 172.30.0.0/24 registry
+docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 registry
 docker run -d --name registry --network registry --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --log-opt max-size=50m --log-opt max-file=5 \
@@ -153,10 +153,27 @@ packages.example {
 }
 ```
 
-Port 8080 keeps answering without encryption for `healthcheck`, so do not publish it. If
-the proxy is on another computer, publish 8443 only for its address, put that address in
-`Registry__TrustedProxies` and add `tls_server_name registry` below `tls_trust_pool`.
+Port 8080 keeps answering without encryption for `healthcheck`, so do not publish it.
 Replace the certificate before the 365 days end and restart both.
+
+Encryption does not say who connects. The server believes the address that a trusted
+proxy reports, so `Registry__TrustedProxies` must have only the address of the proxy when
+something else shares the network. Otherwise that something chooses an address for each
+attempt, and the limits of wrong passwords do not stop it. In the network of the example,
+start Caddy with `--ip 172.30.0.2` and use `Registry__TrustedProxies=172.30.0.2`. Docker
+gives the other containers an address of `--ip-range`, so none of them gets that one. A
+network without this option can give it to another container: create the network again.
+
+If the proxy is on another computer:
+
+1. Publish the port on the private address of this one: `-p 10.0.0.5:8443:8443`.
+2. Put the address of the proxy in `Registry__TrustedProxies`. In Caddy, use
+   `reverse_proxy https://10.0.0.5:8443` and add `tls_server_name registry` below
+   `tls_trust_pool`.
+3. Let only the proxy reach the port, with the firewall of your network or of your
+   provider. `-p` chooses the address that listens, not who can connect, and the rules of
+   `ufw` do not apply to the ports that Docker publishes. The rules for one computer go
+   in the [`DOCKER-USER` chain](https://docs.docker.com/engine/network/firewall-iptables/).
 
 ## 4. Or export a static feed {#static}
 
@@ -211,6 +228,17 @@ version of vela-registry.` The backup is the only way back.
 
 To go back, stop the server and restore the backup with the old version. Everything
 published after the backup is lost, so check the upgrade soon.
+
+The image also has .NET and parts of Ubuntu, which get their own security updates. Build it
+again every month, also when the registry has no new version. `--pull` brings the newest
+base images:
+
+```sh
+docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
+```
+
+The container that runs keeps the old image. Remove it with `docker rm -f registry` and
+repeat the `docker run` command: the data is in the volume `registry-data`.
 
 ### Renew the root {#renew}
 

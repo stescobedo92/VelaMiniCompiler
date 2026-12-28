@@ -65,7 +65,7 @@ El contenedor escucha en el puerto 8080 con el usuario 1654 y no incluye una con
 
 ```sh
 sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
-docker network create --subnet 172.30.0.0/24 registry
+docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 registry
 docker run -d --name registry --network registry --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --log-opt max-size=50m --log-opt max-file=5 \
@@ -129,7 +129,15 @@ packages.example {
 }
 ```
 
-El puerto 8080 sigue respondiendo sin cifrar para `healthcheck`, así que no lo publiques. Si el proxy está en otro equipo, publica el 8443 solo para su dirección, pon esa dirección en `Registry__TrustedProxies` y añade `tls_server_name registry` debajo de `tls_trust_pool`. Reemplaza el certificado antes de que pasen los 365 días y reinicia los dos.
+El puerto 8080 sigue respondiendo sin cifrar para `healthcheck`, así que no lo publiques. Reemplaza el certificado antes de que pasen los 365 días y reinicia los dos.
+
+El cifrado no dice quién se conecta. El servidor cree la dirección que indica un proxy de confianza, así que `Registry__TrustedProxies` debe tener solo la dirección del proxy cuando hay algo más en la red. Si no, ese otro equipo elige una dirección para cada intento, y los límites de contraseñas incorrectas no lo detienen. En la red del ejemplo, inicia Caddy con `--ip 172.30.0.2` y usa `Registry__TrustedProxies=172.30.0.2`. Docker da a los demás contenedores una dirección de `--ip-range`, así que ninguno recibe esa. Una red sin esta opción puede dársela a otro contenedor, por lo que debes crear la red de nuevo.
+
+Si el proxy está en otro equipo, sigue estos pasos.
+
+1. Publica el puerto en la dirección privada de este equipo con `-p 10.0.0.5:8443:8443`.
+2. Pon la dirección del proxy en `Registry__TrustedProxies`. En Caddy, usa `reverse_proxy https://10.0.0.5:8443` y añade `tls_server_name registry` debajo de `tls_trust_pool`.
+3. Permite que solo el proxy llegue al puerto, con el firewall de tu red o de tu proveedor. `-p` elige la dirección que escucha, no quién se conecta, y las reglas de `ufw` no se aplican a los puertos que publica Docker. Las reglas para un solo equipo van en la [cadena `DOCKER-USER`](https://docs.docker.com/engine/network/firewall-iptables/).
 
 ## 4. O exportar una fuente estática {#static}
 
@@ -169,6 +177,14 @@ Una versión nueva puede cambiar la base de datos al arrancar. Después, una ver
 3. Ejecuta `healthcheck` y restaura un paquete desde un proyecto.
 
 Para volver atrás, detén el servidor y restaura la copia con la versión anterior. Se pierde todo lo que se publicó después de la copia, así que comprueba pronto la actualización.
+
+La imagen también contiene .NET y partes de Ubuntu, que tienen sus propias actualizaciones de seguridad. Vuelve a construirla cada mes, aunque el registro no tenga una versión nueva. `--pull` trae las imágenes base más recientes.
+
+```sh
+docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
+```
+
+El contenedor en marcha sigue con la imagen anterior. Quítalo con `docker rm -f registry` y repite el comando `docker run`. Los datos están en el volumen `registry-data`.
 
 ### Renovar la raíz {#renew}
 

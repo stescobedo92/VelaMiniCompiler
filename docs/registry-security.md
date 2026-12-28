@@ -70,9 +70,11 @@ the place of its previous one. The registry keeps 50 reports of each account and
 total, for 180 days. They take at most 60 MB, which `MaxTotalBytes` does not count. With
 5,000, a new report takes the place of the oldest one of the account that has the most, so
 a few accounts cannot leave the others without a place, and nobody loses their only
-report. It takes thousands of accounts with one report each to fill it. Then a new one is
-refused with `registry_full`, and the log has a warning: close the registration and remove
-those accounts with [`disable-account`](#removal), which also removes their reports.
+report. An account that has about as many as that one gets `registry_full` instead, and the
+log has a warning. An account without reports gets it only when thousands of accounts have
+one each. Then close the registration and remove those accounts with
+[`disable-account`](#removal), which also removes their reports. A registry that already
+had more than 5,000 before the limit keeps them until they are 180 days old.
 
 ## Configure publication {#configure-publication}
 
@@ -183,7 +185,7 @@ server does not store it. To end all the others, change the password.
 
 ### Your part {#account-risks}
 
-Three points need your attention:
+Four points need your attention:
 
 - Serve only the registry and its site under the name of `Registry__PublicUrl`. A page of
   another application on that name could use the session of whoever visits it.
@@ -193,6 +195,10 @@ Three points need your attention:
 - The registration form cannot send a confirmation email. When an address is
   already in use, the answer is neutral, but it is not the answer of a new
   account. Keep registration closed if that matters to you.
+- Somebody who loses the phone and the recovery codes needs `reset-password` with
+  `--disable-two-factor`. Before you run it, check who asks, with a call or in person and as
+  carefully as when you gave them the account. A message from their email address is not
+  enough, because whoever took the mailbox can send it.
 
 ## What the server stores {#stored-data}
 
@@ -225,10 +231,11 @@ email address, so that nobody else can take the name.
 | Session token and API key, 256 random bits | SHA-256 | Finds the session or the key | 30 days at most for a session, one year at most for a key |
 | Recovery code, 140 random bits | SHA-256 | Replaces one six-digit code | One use |
 | Archive of a package | SHA-256 | Detects a file that changed | Always, because a version does not change |
+| Certificate and key for the proxy, only if you [add them](/guides/run-registry#internal-https) | The ones of your certificate: ECDSA P-256 in the guide | Encrypt the connection between the proxy and the server | The date of the certificate: 365 days in the guide |
 
 Each key is only for the purpose of its row. The three hashes of random values have no
-salt, because nobody can try so many values. The certificate and the key of HTTPS belong
-to your proxy, and the server does not have them.
+salt, because nobody can try so many values. The certificate and the key of the public
+address belong to your proxy, and the server does not have them.
 
 The recovery codes of 10 characters are the exception: older versions created them with
 50 random bits, and somebody with a copy of the database could find them. They still
@@ -278,8 +285,8 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 A `refused` line has the level `Warning` for a wrong password or code, an API key that is
 not valid, a change without a session, an action without permission, and a limit. The
 others, such as data that is not valid, have the level `Information`. Their `detail` is
-`-` when something does not exist, because the name that somebody typed can be an email
-address. A body that the server cannot read also has `account=-`, because the server looks
+`-` when something does not exist or a package is not valid, because what somebody typed
+can be an email address. A body that the server cannot read also has `account=-`, because the server looks
 for the session after it. An address, a method or a type of content that the server does
 not have changes nothing and is not recorded.
 
