@@ -55,6 +55,106 @@ public sealed class NumberConversionTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("-")]
+    [InlineData("+")]
+    [InlineData(".")]
+    [InlineData("-.")]
+    [InlineData("--1")]
+    [InlineData("1-")]
+    [InlineData("5.")]
+    [InlineData(".5")]
+    [InlineData("-.5")]
+    [InlineData("1.2.3")]
+    [InlineData("0")]
+    [InlineData("-0")]
+    [InlineData("-0.0")]
+    [InlineData("+7")]
+    [InlineData(" 7")]
+    [InlineData("7 ")]
+    [InlineData("7\0")]
+    [InlineData("\u00007")]
+    [InlineData("1,000")]
+    [InlineData("1_000")]
+    [InlineData("0x10")]
+    [InlineData("1/2")]
+    [InlineData("1:2")]
+    [InlineData("\u0663")]
+    [InlineData("\uff11\uff12")]
+    [InlineData("\u22125")]
+    [InlineData("1e5")]
+    [InlineData("1E+5")]
+    [InlineData("-1.5e-7")]
+    [InlineData("1.e5")]
+    [InlineData(".5e1")]
+    [InlineData("0e999")]
+    [InlineData("-0e5")]
+    [InlineData("1e22")]
+    [InlineData("1e23")]
+    [InlineData("1e-22")]
+    [InlineData("1e-23")]
+    [InlineData("9007199254740992e22")]
+    [InlineData("1e0000000000000000001")]
+    [InlineData("1e-999999999999999999")]
+    [InlineData("1E400")]
+    [InlineData("e5")]
+    [InlineData(".e5")]
+    [InlineData("1e")]
+    [InlineData("1e+")]
+    [InlineData("1e+-5")]
+    [InlineData("1e--5")]
+    [InlineData("1e5.0")]
+    [InlineData("1e5 ")]
+    [InlineData("NaN")]
+    [InlineData("Infinity")]
+    [InlineData("-Infinity")]
+    [InlineData("999999999")]
+    [InlineData("-999999999")]
+    [InlineData("0000000001")]
+    [InlineData("2147483647")]
+    [InlineData("-2147483648")]
+    [InlineData("2147483648")]
+    [InlineData("999999999999999999")]
+    [InlineData("-999999999999999999")]
+    [InlineData("9223372036854775807")]
+    [InlineData("-9223372036854775808")]
+    [InlineData("9223372036854775808")]
+    [InlineData("9999999999999999999")]
+    [InlineData("99999999999999999999")]
+    [InlineData("9007199254740992")]
+    [InlineData("9007199254740993")]
+    [InlineData("-9007199254740993")]
+    [InlineData("900719925474099.3")]
+    [InlineData("0.000000000000000001")]
+    [InlineData("0.0000000000000000001")]
+    [InlineData("12345678901234567.89")]
+    [InlineData("12345678901234567890123456789e-12")]
+    [InlineData("0.00000000000000000000000000000000000000000001")]
+    public void TextsAreReadAsDotNetDoes(string text) => CheckRead(text);
+
+    [Fact]
+    public void RandomTextsAreReadAsDotNetDoes()
+    {
+        const string signs = "-+.0123456789 e,\t\0";
+        var random = new Random(51);
+        foreach (var value in Doubles())
+        {
+            CheckRead(value.ToString(CultureInfo.InvariantCulture));
+            CheckRead(value.ToString("F" + random.Next(8), CultureInfo.InvariantCulture));
+            CheckRead(value.ToString("E" + random.Next(18), CultureInfo.InvariantCulture));
+
+            // Most of the characters are digits, so that many of the texts are a number.
+            var characters = new char[random.Next(23)];
+            for (var index = 0; index < characters.Length; index++)
+            {
+                characters[index] = random.Next(12) == 0 ? signs[random.Next(signs.Length)] : (char)('0' + random.Next(10));
+            }
+
+            CheckRead(new string(characters));
+        }
+    }
+
+    [Theory]
     [InlineData(12.5, 2, "12.50")]
     [InlineData(-0.004, 2, "0.00")]
     [InlineData(99999999.999, 3, "99999999.999")]
@@ -63,6 +163,21 @@ public sealed class NumberConversionTests
     [InlineData(double.NaN, 2, null)]
     [InlineData(double.NegativeInfinity, 2, null)]
     public void OnlyNumbersWithFewDigitsHaveAShortWay(double value, int decimals, string? expected) => Assert.Equal(expected, VelaRealText.TryFixed(value, decimals));
+
+    private static void CheckRead(string text)
+    {
+        var isInt = int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ofInt);
+        Assert.Equal(isInt ? Option.Some(ofInt) : Option.None<int>(), VelaTextOperations.TryParseInt(text));
+
+        var isLong = long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ofLong);
+        Assert.Equal(isLong ? Option.Some(ofLong) : Option.None<long>(), VelaTextOperations.TryParseLong(text));
+
+        // The bits are different for zero and for negative zero, which are equal.
+        var isDouble = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var ofDouble) && double.IsFinite(ofDouble);
+        var read = VelaTextOperations.TryParseDouble(text);
+        Assert.Equal(isDouble, read.HasValue);
+        Assert.Equal(isDouble ? BitConverter.DoubleToInt64Bits(ofDouble) : 0L, isDouble ? BitConverter.DoubleToInt64Bits(read.Value) : 0L);
+    }
 
     private static IEnumerable<double> Doubles()
     {
