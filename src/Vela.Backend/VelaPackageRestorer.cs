@@ -86,7 +86,7 @@ public static class VelaPackageRestorer
         {
             const string Remedy = "Run 'vela package restore' without --offline";
             var copy = VelaPackageResolver.FindInCache(request, client.Cache, Remedy);
-            return client.IsTrustedCopy(request.Name, Path.GetFileName(copy.Directory), request.Source, cancellationToken)
+            return client.IsTrustedCopy(request.Name, Path.GetFileName(copy.Directory), copy.ArchiveSha256, request.Source, cancellationToken)
                 ? copy
                 : throw new VelaPackageException(
                     $"The copy of '{request.Name}' {Path.GetFileName(copy.Directory)} in the package cache was not verified with the root that you trust now for '{request.Source}'. {Remedy}.");

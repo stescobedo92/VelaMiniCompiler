@@ -148,17 +148,21 @@ public sealed class TrustedRestoreTests
         if (error is not null)
         {
             Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.FindLocked("acme.demo", source, locked)).Message, StringComparison.Ordinal);
-            Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.IsTrustedCopy("acme.demo", "1.0.0", source)).Message, StringComparison.Ordinal);
+            Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.IsTrustedCopy("acme.demo", "1.0.0", locked.Sha256, source)).Message, StringComparison.Ordinal);
             return;
         }
 
         Assert.Equal(expected, client.FindLocked("acme.demo", source, locked) is not null);
-        Assert.Equal(expected, client.IsTrustedCopy("acme.demo", "1.0.0", source));
+        Assert.Equal(expected, client.IsTrustedCopy("acme.demo", "1.0.0", locked.Sha256, source));
+
+        // Another command may have placed this copy after the caller looked at the one that was here.
+        Assert.False(client.IsTrustedCopy("acme.demo", "1.0.0", new string('0', 64), source));
+        Assert.False(client.IsTrustedCopy("acme.demo", "1.0.0", archiveSha256: null, source));
         if (change == "the copy does not say which root")
         {
             // The registry is asked once, and then the copy says it.
             await fixture.Restore(client);
-            Assert.True(client.IsTrustedCopy("acme.demo", "1.0.0", source));
+            Assert.True(client.IsTrustedCopy("acme.demo", "1.0.0", locked.Sha256, source));
         }
     }
 

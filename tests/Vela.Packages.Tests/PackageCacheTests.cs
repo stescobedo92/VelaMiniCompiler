@@ -225,15 +225,18 @@ public sealed class PackageCacheTests : IDisposable
         Assert.Equal("original", await File.ReadAllTextAsync(file));
     }
 
-    [Fact]
-    public async Task WaitingForAnotherCommandHasAnEnd()
+    [Theory]
+    [InlineData(FileShare.None)]
+    [InlineData(FileShare.ReadWrite)]
+    public async Task WaitingForAnotherCommandHasAnEnd(FileShare share)
     {
+        // Whoever lets others read the file still excludes a command that wants it for itself.
         var locked = new VelaLockedArchive(Version, (await RestoreAsync()).ArchiveSha256!);
         await File.WriteAllTextAsync(Path.Combine(Copy, "src", "lib.vela"), "tampered");
         using var client = Client();
         using var impatient = new VelaRestoreClient(new VelaPackageCache(_packages.RootDirectory) { LockTimeout = TimeSpan.FromMilliseconds(50) }, TestRegistry.Options(_root));
         using var stopping = new CancellationTokenSource(50);
-        using var held = HoldReplaceLock();
+        using var held = HoldReplaceLock(share);
 
         Assert.Contains("is still in use", Assert.Throws<VelaRegistryRestoreException>(() => impatient.FindLocked(Name, _source, locked)).Message, StringComparison.Ordinal);
         Assert.Throws<OperationCanceledException>(() => client.FindLocked(Name, _source, locked, stopping.Token));
@@ -295,7 +298,8 @@ public sealed class PackageCacheTests : IDisposable
         return TufTestSigner.SignTargets(key, Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()), new Dictionary<string, TufTargetFile>()).Item1;
     }
 
-    private FileStream HoldReplaceLock() => new(Path.Combine(Cache.RootDirectory, ".replace.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    private FileStream HoldReplaceLock(FileShare share = FileShare.None) =>
+        new(Path.Combine(Cache.RootDirectory, ".replace.lock"), FileMode.OpenOrCreate, share == FileShare.None ? FileAccess.ReadWrite : FileAccess.Read, share);
 
     private VelaRestoreClient Client() => new(_packages, TestRegistry.Options(_root));
 

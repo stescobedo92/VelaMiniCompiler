@@ -51,14 +51,17 @@ public sealed class VersionRangesTests
     public void ADependencyNeedsAWholeRangeThatCanBeRead(string range, bool expected) =>
         Assert.Equal(expected, VelaPackageDependencySpec.TryParse($"\"{range}\"", out _));
 
-    [Fact]
-    public async Task ARestoreExplainsARangeThatCannotBeRead()
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task ARestoreExplainsARangeThatCannotBeRead(string range)
     {
         using var client = new VelaRestoreClient(new VelaPackageCache(Path.GetTempPath()), TestRegistry.Options(Path.GetTempPath()));
 
-        var failure = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.demo", "abc", "https://registry.example/"));
+        var failure = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.demo", range, "https://registry.example/"));
 
-        Assert.Contains("'abc' is not a range of versions", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"'{range}' is not a range of versions", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]

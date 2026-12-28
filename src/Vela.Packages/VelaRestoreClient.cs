@@ -140,7 +140,7 @@ public sealed class VelaRestoreClient : IDisposable
         string registryUrl,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
+        ArgumentNullException.ThrowIfNull(versionRange);
         return VelaPackageDependencySpec.IsRange(versionRange)
             ? await RestoreAsync(packageName, new VelaVersionRanges(versionRange), registryUrl, locked: null, cancellationToken).ConfigureAwait(false)
             : throw new VelaRegistryRestoreException($"'{versionRange}' is not a range of versions. Write one such as '^1.2.0', '>=1.0.0 <2.0.0' or '1.2.3'.");
@@ -234,14 +234,19 @@ public sealed class VelaRestoreClient : IDisposable
     /// <summary>Returns whether the copy of a version in the cache was verified with what the user trusts now, without asking its registry.</summary>
     /// <param name="packageName">The package name.</param>
     /// <param name="version">The version.</param>
+    /// <param name="archiveSha256">
+    /// The hash of the archive of that copy, or <see langword="null"/> when it has none. Another command can replace the copy after
+    /// the caller looked at it, and then the answer is about an archive that the caller does not have.
+    /// </param>
     /// <param name="registryUrl">The registry source.</param>
     /// <param name="cancellationToken">Stops waiting for another command that repairs a package.</param>
     /// <exception cref="VelaRegistryRestoreException">The address of the registry is not valid, or neither is what the user trusts.</exception>
-    public bool IsTrustedCopy(string packageName, string version, string registryUrl, CancellationToken cancellationToken = default)
+    public bool IsTrustedCopy(string packageName, string version, string? archiveSha256, string registryUrl, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(registryUrl);
         var registryUri = VelaRegistrySource.ParseAddress(registryUrl);
-        return FindTrustedOrigin(_cache.ForRegistry(registryUri), registryUri, packageName, version, cancellationToken) is not null;
+        return FindTrustedOrigin(_cache.ForRegistry(registryUri), registryUri, packageName, version, cancellationToken) is { } origin
+            && (origin.ArchiveSha256 ?? archiveSha256) == archiveSha256;
     }
 
     private VelaCopyOrigin? FindTrustedOrigin(
