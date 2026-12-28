@@ -35,7 +35,8 @@ documentation.
 
 The server signs every publication with the targets key. If that key is stolen,
 the root key replaces it, and clients accept the change. If the root key is lost
-or stolen, every client has to trust a new root by hand.
+or stolen, every client has to trust a new root by hand. The server starts with the
+new root after you delete the folder `tuf` of its data directory.
 
 ## 2. Try it on your computer {#local}
 
@@ -261,7 +262,12 @@ Copy the files that the command names to the server and restart it. Clients foll
 the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
 replaces the targets key: use it when the server may have been compromised. If the command
-stops before its end, run it again.
+stops before its end, run it again, and then copy `targets.key.pem` and every
+`N.root.json` of `trust/keys`.
+
+The folder `tuf` of the data directory has every root that the server has published. If
+`trust/keys` does not have one of them, copy it from there before you run the command:
+clients reject another root with the same number, and the server does not start with it.
 
 `--new-root-key` replaces the root key, for example when other people will keep it. The
 old key signs the new root for the last time and stays in `offline` as

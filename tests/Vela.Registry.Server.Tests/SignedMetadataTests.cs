@@ -307,7 +307,9 @@ public sealed class SignedMetadataTests
 
         // The key of the targets can be only on the server.
         File.Delete(targets);
-        Assert.Contains("--new-targets-key", Assert.Throws<InvalidOperationException>(() => Renew()).Message, StringComparison.Ordinal);
+        var missing = Assert.Throws<InvalidOperationException>(() => Renew()).Message;
+        Assert.Contains("Copy from the server the root documents", missing, StringComparison.Ordinal);
+        Assert.Contains("--new-targets-key", missing, StringComparison.Ordinal);
         Assert.Contains("Copy 4.root.json and targets.key.pem to", Renew(newTargetsKey: true), StringComparison.Ordinal);
 
         // Somebody replaced it by hand.
@@ -326,6 +328,49 @@ public sealed class SignedMetadataTests
             RegistryTrustCommands.Renew(trust, newRootKey, newTargetsKey, registry.Clock, output);
             return output.ToString();
         }
+    }
+
+    [Fact]
+    public async Task ServerRefusesAnotherRootWithTheVersionOfAPublishedOne()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var trust = Path.Combine(registry.Root, "trust");
+        var (first, second) = (Path.Combine(registry.KeysPath, "1.root.json"), Path.Combine(registry.KeysPath, "2.root.json"));
+        var published = Path.Combine(registry.DataPath, "tuf", "2.root.json");
+        await registry.StopAsync();
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+        await registry.StartAsync();
+        var known = TufVerifier.LoadTrustedRoot(await registry.Client.GetStringAsync("v3/tuf/root.json"));
+        await registry.StopAsync();
+
+        // The computer with the root key did not have the second root, so it signed another one.
+        File.Delete(second);
+        registry.Clock.Advance(TimeSpan.FromDays(1));
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+        var refused = (await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync)).Message;
+        Assert.Contains("The 2.root.json of", refused, StringComparison.Ordinal);
+        Assert.Equal(known.Fingerprint, TufVerifier.LoadTrustedRoot(await File.ReadAllTextAsync(published)).Fingerprint);
+
+        // What the message says works, and clients follow the chain.
+        File.Copy(published, second, overwrite: true);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null);
+        await registry.StartAsync();
+        Assert.Equal(3, TufVerifier.RotateRoot(known, TufVerifier.ParseRoot(await registry.Client.GetStringAsync("v3/tuf/3.root.json"))).Version);
+        await registry.StopAsync();
+
+        // Clients compare the signed content, not the spaces. A damaged copy takes the content of the keys directory again.
+        await File.AppendAllTextAsync(first, "\n");
+        await File.WriteAllTextAsync(published, "{");
+        await registry.StartAsync();
+        Assert.Equal(await File.ReadAllBytesAsync(second), await File.ReadAllBytesAsync(published));
+        await registry.StopAsync();
+
+        // Without the root key there is only a new root, and clients trust it by hand.
+        Directory.Delete(trust, recursive: true);
+        RegistryTrustCommands.Initialize(trust, registry.Clock, TextWriter.Null);
+        await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
+        Directory.Delete(Path.Combine(registry.DataPath, "tuf"), recursive: true);
+        await registry.StartAsync();
     }
 
     [Fact]

@@ -29,22 +29,35 @@ internal sealed class RegistryTrust : IDisposable
 
     /// <summary>
     /// Loads and verifies the key material: each root is signed by the one before it, the latest one is not expired and
-    /// delegates targets to the online key. Clients would reject anything else, so the server refuses to start with it.
+    /// delegates targets to the online key, and none replaces another one of its version. Clients would reject anything else,
+    /// so the server refuses to start with it.
     /// </summary>
     /// <param name="keysPath">The directory with <c>targets.key.pem</c> and <c>N.root.json</c>.</param>
-    /// <param name="publishedPath">Where earlier public roots were kept, so removing one from the keys directory never breaks the chain.</param>
+    /// <param name="publishedPath">Where the public roots that clients already know were kept, so removing one from the keys directory never breaks the chain.</param>
     /// <param name="now">The current time.</param>
     public static RegistryTrust Load(string keysPath, string? publishedPath, DateTimeOffset now)
     {
         var keyPath = Path.Combine(keysPath, TargetsKeyFile);
-        var roots = new Dictionary<int, byte[]>();
-        ReadRoots(publishedPath, roots);
+        var published = new Dictionary<int, byte[]>();
+        ReadRoots(publishedPath, published);
+        var roots = new Dictionary<int, byte[]>(published);
         ReadRoots(keysPath, roots);
         if (!File.Exists(keyPath) || roots.Count == 0)
         {
             throw new InvalidOperationException(
                 $"'{keysPath}' needs {TargetsKeyFile} and at least one N{RootSuffix}. Run 'vela-registry init-trust --out DIR' on your own "
                 + "computer and copy the content of DIR/keys, never DIR/offline.");
+        }
+
+        foreach (var (version, content) in published)
+        {
+            if (!IsSameRoot(content, roots[version]))
+            {
+                throw new InvalidOperationException(
+                    $"The {version}{RootSuffix} of '{keysPath}' is not the one of '{publishedPath}', which clients already have, and they reject another one. "
+                    + "Replace it with that one, here and where the root key is stored, and run 'vela-registry renew-trust --dir DIR' there. "
+                    + $"If you lost the root key and created another root, delete '{publishedPath}': every client has to trust the new root by hand.");
+            }
         }
 
         var trusted = Verify(roots);
@@ -92,7 +105,7 @@ internal sealed class RegistryTrust : IDisposable
             TufTrustedRoot? trusted = null;
             foreach (var version in roots.Keys.Order())
             {
-                var candidate = TufVerifier.ParseRoot(Encoding.UTF8.GetString(roots[version]));
+                var candidate = Parse(roots[version]);
                 if (candidate.Version != version)
                 {
                     throw new TufVerificationException($"{version}{RootSuffix} holds version {candidate.Version}.");
@@ -108,6 +121,27 @@ internal sealed class RegistryTrust : IDisposable
             throw new InvalidOperationException("The root metadata chain is invalid: " + exception.Message, exception);
         }
     }
+
+    /// <summary>Compares the signed content, as a client does.</summary>
+    private static bool IsSameRoot(byte[] published, byte[] root)
+    {
+        if (published.AsSpan().SequenceEqual(root))
+        {
+            return true;
+        }
+
+        try
+        {
+            return Parse(published).CanonicalSigned.AsSpan().SequenceEqual(Parse(root).CanonicalSigned);
+        }
+        catch (TufVerificationException)
+        {
+            // A damaged copy takes the content of the keys directory again, and Verify reports a damaged document of that one.
+            return true;
+        }
+    }
+
+    private static TufRootCandidate Parse(byte[] content) => TufVerifier.ParseRoot(Encoding.UTF8.GetString(content));
 
     internal static void ReadRoots(string? directory, Dictionary<int, byte[]> roots)
     {

@@ -63,7 +63,9 @@ internal static class RegistryTrustCommands
 
         if (!newTargetsKey && !File.Exists(targetsPath))
         {
-            throw new InvalidOperationException($"'{targetsPath}' does not exist. Copy it from the server, or create another one with --new-targets-key.");
+            throw new InvalidOperationException(
+                $"'{targetsPath}' does not exist. Copy from the server the root documents that '{keys}' does not have, and then this key too, "
+                + "or create another one with --new-targets-key.");
         }
 
         using var targets = newTargetsKey ? TufSigningKey.Create() : TufSigningKey.Load(targetsPath);
