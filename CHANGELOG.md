@@ -7,26 +7,27 @@
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, packages:** a project that takes packages from two registries stops when two packages want the same name from each one. Declare that package in `vela.toml` with the `source` that you trust. A published package that uses a local path or names another registry is refused, and so is a registry address with a user name or a password, which Vela never sent.
 - **Changed, packages:** `vela check` and `vela vet` no longer create or change `vela.lock`. `vela package restore`, `vela build`, `vela run` and `vela test` do it, as before.
-- **Changed, packages:** `vela package restore` does not ask the registry about a package that the cache has with the SHA-256 of `vela.lock`. If the registry replaced that archive, `vela package update` and a computer without the package say so, as before.
+- **Changed, packages:** `vela package restore` does not ask the registry about a package that the cache has with the SHA-256 of `vela.lock`. If the registry replaced that archive, `vela package update` and a computer without the package say so, as before. The packages that 0.14 left in the cache are verified with the registry once more.
+- **Changed, packages:** the version range of a dependency has 256 characters at most, and every part of it has to be valid. Until 0.14 an error in a later part was only found with some versions.
 - **Changed, packages:** `vela package add NAME`, without a range, writes `^1.2.0` when the newest version is 1.2.0. Until 0.14 it wrote `*`, so `vela package update` could move the project to a version that breaks it. Change the `*` of your `vela.toml` files by hand.
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 - **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
-- **Changed, tools:** `vela doc` and `vela portable` stop when the path where they write goes through a symbolic link that is inside the working folder. If the link is yours, write the real folder in `--output`.
+- **Changed, tools:** `vela doc`, `vela portable` and `vela package pack` stop when the path where they write goes through a symbolic link that is inside the working folder. If the link is yours, write the real folder in `--output`.
 - **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
 
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-- `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 1.0 s instead of 3.3 s, and the next one 0.3 s instead of 0.7 s.
+- `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 0.6 s instead of 3.1 s, and the next one 0.03 s instead of 0.56 s.
 
 ### Added
 
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
-- **Packages:** when two packages accept different ranges of a third one, Vela chooses the newest version that is in both. Until 0.14 that was an error if the first one had selected another version, and the application had to declare it.
-- **Packages:** a download is tried again twice after a failed connection, HTTP 429 or HTTP 5xx.
-- **Packages:** `vela package restore` works without the network when the cache has what `vela.lock` records, and `--offline` makes sure that it does not use it.
+- **Packages:** when two packages accept different ranges of a third one, Vela chooses the newest version that both accept, and `restore`, `add` and `update` say which package decides it. Until 0.14 that was an error if the first one had selected another version, and the application had to declare it.
+- **Packages:** a request to a registry is sent again up to two times after a connection that fails or ends in the middle of the answer, HTTP 429 or HTTP 5xx.
+- **Packages:** `vela package restore` works without the network when the cache has what `vela.lock` records, and `--offline` makes sure that it does not use it. Those copies count only while you trust the same root of the registry.
 
 ### Fixed
 

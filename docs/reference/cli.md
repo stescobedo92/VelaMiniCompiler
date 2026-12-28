@@ -280,8 +280,10 @@ without an argument the command prints it. A command uses `--source`, then
 - **outdated** compares the locked version, the newest one in the range and the
   newest published one.
 
-A project uses one version of each package. The application chooses first, and
-an incompatible request from a dependency is an error that names both.
+A project uses one version of each package: the newest one that the application
+and all its dependencies accept. When one of them decides the version of another
+one, the command says so. When no version is good for all, the error names two
+packages that exclude each other.
 [Publish and consume packages](/guides/publish-packages) shows the commands in
 order.
 

@@ -166,7 +166,7 @@ vela fmt src --check
 - **update** pasa cada dependencia a la versión más reciente de su intervalo. Con un nombre y `--version` cambia una dependencia a otro intervalo. También rechaza otro archivo para la versión bloqueada.
 - **outdated** compara la versión bloqueada, la más reciente del intervalo y la última publicada.
 
-Un proyecto usa una sola versión de cada paquete. La aplicación elige primero y una petición incompatible de una dependencia es un error que nombra ambas. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
+Un proyecto usa una sola versión de cada paquete: la más reciente que aceptan la aplicación y todas sus dependencias. Cuando uno de ellos decide la versión de otro, el comando lo dice. Cuando ninguna sirve para todos, el error nombra dos paquetes que se excluyen. [Publicar y consumir paquetes](/es/guides/publish-packages) muestra los comandos en orden.
 
 ### Restauración y confianza {#restore-and-trust}
 Para confiar en un registro firmado, obtén la huella o el archivo de su raíz por un canal autenticado independiente.

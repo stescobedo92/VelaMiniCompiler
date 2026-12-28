@@ -121,7 +121,7 @@ vela build
 
 `restore` instala las versiones de `vela.lock`, aunque haya otras más recientes o se haya ocultado alguna. La compilación no descarga nada y usa las copias restauradas.
 
-`vela.lock` también contiene el SHA-256 de cada archivo. Una versión publicada no cambia nunca, por lo que `restore`, `update` y `build` se detienen cuando el registro o la caché tienen otro archivo para una versión bloqueada, aunque la firma sea válida. Pregunta qué ocurrió a quien mantiene el paquete o administra el registro. Para aceptar el archivo nuevo, borra la entrada de ese paquete en `vela.lock` y ejecuta `vela package restore`.
+`vela.lock` también contiene el SHA-256 de cada archivo, y solo se usa ese archivo. Una versión publicada no cambia nunca, por lo que `restore` se detiene cuando necesita una versión bloqueada y el registro tiene otro archivo para ella, aunque la firma sea válida. Un equipo que tiene el archivo correcto en su caché no pregunta al registro y sigue adelante. Pregunta qué ocurrió a quien mantiene el paquete o administra el registro. Para aceptar el archivo nuevo, borra la entrada de ese paquete en `vela.lock` y ejecuta `vela package restore`.
 
 Un archivo de bloqueo escrito por una versión anterior de Vela no tiene resúmenes. Sigue siendo válido y el siguiente `restore` o `build` los agrega. Guárdalo otra vez en el repositorio.
 
@@ -133,7 +133,13 @@ vela package update examples.receipt --version ^2.0.0
 
 `update` pasa a la versión más reciente que permite cada intervalo. Un intervalo como `^1.0.0` nunca elige una versión preliminar. Pídela de forma explícita, como en `examples.receipt@2.0.0-rc.1`, o usa un intervalo que contenga una, como `^2.0.0-rc.1`.
 
-Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes aceptan intervalos distintos, `restore` elige la versión más reciente que está en los dos. Por ejemplo, `^1.0.0` y `~1.2.0` dan la 1.2 más reciente. Si no hay ninguna, el error nombra ambos paquetes: usa versiones de ellos que acepten la misma. El orden de las dependencias en `vela.toml` y la velocidad de la red no cambian el resultado.
+Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes aceptan intervalos distintos, `restore` elige la versión más reciente que aceptan los dos. Por ejemplo, `^1.0.0` y `~1.2.0` dan la 1.2 más reciente, y el comando dice qué paquete lo decide:
+
+```text
+Note acme.core is at v1.2.4, because 'acme.beta' needs ~1.2.0
+```
+
+Una versión preliminar se elige solo cuando la aceptan todos los intervalos. Una versión que su autor ocultó se elige solo cuando uno de los paquetes nombra exactamente esa versión. Si no hay ninguna versión para todos, el error nombra dos paquetes que se excluyen: usa versiones de ellos que acepten la misma. El orden de las dependencias en `vela.toml` y la velocidad de la red no cambian el resultado.
 
 El nombre de un paquete puede existir en dos registros con código distinto. Las dependencias de un paquete publicado vienen de su mismo registro, y es un error que dos paquetes pidan el mismo nombre a dos registros. Solo decide la aplicación: declara ese paquete en su `vela.toml` con el `source` en el que confías. `update` muestra cada paquete que cambia de registro.
 
