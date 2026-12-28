@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds and runs programs with an installed compiler, as a user does.
+Builds, runs and debugs programs with an installed compiler, as a user does.
 
 .DESCRIPTION
 The compiler builds its runtime projects from source on the computer of the user, so an installer without one of their
@@ -47,6 +47,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "$($program.Name) failed with exit code $LASTEXITCODE.`n$output" }
         Write-Host ('{0}: ok in {1:n0} s' -f $program.Name, $watch.Elapsed.TotalSeconds)
     }
+
+    & (Join-Path $PSScriptRoot 'verify-debugger.ps1') -DebugAdapter (Join-Path $work ($IsWindows ? 'vela/vela-dap.exe' : 'vela/vela-dap'))
 }
 finally {
     $env:VELA_HOME = $previousHome
