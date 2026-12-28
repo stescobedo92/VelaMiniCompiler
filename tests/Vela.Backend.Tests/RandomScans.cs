@@ -23,6 +23,21 @@ internal sealed class RandomScans(int seed, bool hasConditions)
     private string Write()
     {
         _text.Append("""
+            include vela.core.text as text;
+
+            struct Tally {
+                var hits: Int;
+                var sum: Int;
+                fn add(value: Int) -> Void { self.hits += 1; self.sum = (self.sum ^ value) & 65535; }
+            }
+
+            struct Pair { var tally: Tally; var other: Int; }
+
+            class Source(first: Int) {
+                var asked: Int = first;
+                fn more() -> Bool { self.asked += 1; return self.asked % 211 != 0; }
+            }
+
             fn ints(count: Int, seed: Int, mask: Int) -> Array<Int> {
                 let result = Array<Int>(count);
                 for i in 0..count { result[i] = i * i * 7 + seed * 13 & mask; }
@@ -83,7 +98,7 @@ internal sealed class RandomScans(int seed, bool hasConditions)
     {
         // A loop inside a try has only one version.
         var isGuarded = _random.Next(8) == 0;
-        Line(0, $"fn f{index}(a: Array<Int>, b: Array<Int>, u: Array<Long>, p: Array<Bool>, q: Array<Bool>, d: Array<Double>, s: List<Int>, from: Int, to: Int, first: Int, last: Int, x: Int, depth: Int) -> Text {{");
+        Line(0, $"fn f{index}(a: Array<Int>, b: Array<Int>, u: Array<Long>, p: Array<Bool>, q: Array<Bool>, d: Array<Double>, s: List<Int>, g: Tally, source: Source, from: Int, to: Int, first: Int, last: Int, x: Int, depth: Int) -> Text {{");
         Line(1, "var i = from;");
         Line(1, "var j = to;");
         Line(1, "var total = 0;");
@@ -91,6 +106,9 @@ internal sealed class RandomScans(int seed, bool hasConditions)
         Line(1, "var seen = false;");
         Line(1, "var word = \"\";");
         Line(1, "var c = b;");
+        Line(1, "let own = Tally(0, 1);");
+        Line(1, "let pair = Pair(Tally(2, 3), 4);");
+        Line(1, "let view = text.trim(\" one more \");");
         if (isGuarded)
         {
             Line(1, "try {");
@@ -98,7 +116,9 @@ internal sealed class RandomScans(int seed, bool hasConditions)
 
         if (hasConditions)
         {
-            Line(1, $"for k in {Pick(["first", "first", "0"])}..{Pick(["last", "last", "a.length", "=last", "=3 * last step 3"])} {{");
+            var isCounted = _random.Next(4) > 0;
+            Line(1, isCounted ? $"for k in {Pick(["first", "first", "0"])}..{Pick(["last", "last", "a.length", "=last", "=3 * last step 3"])} {{"
+                : $"var k = first; while k < {Pick(["last", "a.length"])}{Pick(["", "", " && source.more()", " && total < 50"])} {{");
             WriteCondition(2, index);
             if (_random.Next(6) == 0)
             {
@@ -111,13 +131,13 @@ internal sealed class RandomScans(int seed, bool hasConditions)
             }
 
             WriteUse(2);
-            Line(1, "}");
+            Line(1, isCounted ? "}" : "k += 1; }");
         }
         else
         {
             // The second version is only for loops that look long when they start.
             var hasCounter = _random.Next(4) == 0;
-            Line(1, hasCounter ? $"for k in 0..{Pick(["3", "last", "300", "300"])} {{" : $"var k = 0; var stop = 300; while k < stop{Pick(["", " && i <= j", " && i < a.length"])} {{");
+            Line(1, hasCounter ? $"for k in 0..{Pick(["3", "last", "300", "300"])} {{" : $"var k = 0; var stop = 300; while k < stop{Pick(["", "", " && i <= j", " && i < a.length", " && source.more()"])} {{");
             WriteScan(2, "i", _random.Next(4) > 0);
             if (_random.Next(3) > 0)
             {
@@ -136,18 +156,18 @@ internal sealed class RandomScans(int seed, bool hasConditions)
         if (isGuarded)
         {
             Line(1, "} catch VelaRuntimeException error {");
-            Line(2, "return $\"{i} {j} {total} {sum} {seen} {word} {error.message}\";");
+            Line(2, "return $\"{i} {j} {total} {sum} {seen} {word} {own.hits} {own.sum} {error.message}\";");
             Line(1, "}");
         }
 
-        Line(1, "return $\"{i} {j} {total} {sum} {seen} {word} {c.length}\";");
+        Line(1, "return $\"{i} {j} {total} {sum} {seen} {word} {c.length} {own.hits} {own.sum} {pair.tally.sum} {pair.other} {g.hits} {g.sum} {source.asked}\";");
         Line(0, "}");
         Line(0, string.Empty);
     }
 
     /// <summary>Writes a call of the function to itself, whose loops change the forecast of the one that is running.</summary>
     private void WriteRepetition(int level, int index) =>
-        Line(level, $"if depth > 0 && (k == 2 || k == 5) {{ word = f{index}(a, b, u, p, q, d, s, from, to, first, last, x, depth - 1); }}");
+        Line(level, $"if depth > 0 && (k == 2 || k == 5) {{ word = f{index}(a, b, u, p, q, d, s, own, source, from, to, first, last, x, depth - 1); }}");
 
     private void WriteCall(int index, int call)
     {
@@ -162,7 +182,7 @@ internal sealed class RandomScans(int seed, bool hasConditions)
 
         Line(1, $"let b{name} = {(_random.Next(3) == 0 ? $"a{name}" : $"ints({Math.Max(0, count + _random.Next(-1, 2))}, {call + 1}, {Pick(["0", "1", "3"])})")};");
         Line(1, "try {");
-        Line(2, $"print($\"f{name} {{f{index}(a{name}, b{name}, longs(a{name}), flags(a{name}, 1), flags(b{name}, 2), reals(a{name}), items(a{name}), {Edge()}, {Edge()}, {_random.Next(-1, 2)}, {_random.Next(count + 2)}, {Pick(["0", "1", "3", "7", "-1", "2147483647", "-2147483647 - 1", size])}, {_random.Next(3)})}}\");");
+        Line(2, $"print($\"f{name} {{f{index}(a{name}, b{name}, longs(a{name}), flags(a{name}, 1), flags(b{name}, 2), reals(a{name}), items(a{name}), Tally({call}, 1), Source({_random.Next(211)}), {Edge()}, {Edge()}, {_random.Next(-1, 2)}, {_random.Next(count + 2)}, {Pick(["0", "1", "3", "7", "-1", "2147483647", "-2147483647 - 1", size])}, {_random.Next(3)})}}\");");
         Line(1, "} catch VelaRuntimeException error {");
         Line(2, "print(error.message);");
         Line(1, "}");
@@ -213,7 +233,12 @@ internal sealed class RandomScans(int seed, bool hasConditions)
                 "sum += Long(i) * 3L;",
                 "seen = !seen;",
                 "if total % 7 == 1 { word += \"w\"; }",
-                "if k == 2 { c = a; } total += c[k] & 3;"
+                "if k == 2 { c = a; } total += c[k] & 3;",
+                "own.add(k);",
+                "own.sum = total & 7;",
+                "pair.tally.add(total); pair.other += 1;",
+                "g.add(k); g.hits += 1;",
+                "if k < text.length(view) { total += text.code_at(view, k) & 7; }"
             ]).Replace("let n =", $"let n{++_identifier} =", StringComparison.Ordinal).Replace("n & 7", $"n{_identifier} & 7", StringComparison.Ordinal).Replace("if n >", $"if n{_identifier} >", StringComparison.Ordinal));
         }
     }
@@ -231,7 +256,7 @@ internal sealed class RandomScans(int seed, bool hasConditions)
         });
         Line(level, _random.Next(5) == 0
             ? $"let ok{++_identifier} = {string.Join($" {chain} ", tests)}; if ok{_identifier} {{ total += 1; }} else {{ total += 2; }}"
-            : $"if {string.Join($" {chain} ", tests)} {{ total += 1; {Pick(["", "", "a[k] = total & 3;", "i += 1;", "p[k] = !p[k];", "seen = !seen;", "c = a;"])} }}");
+            : $"if {string.Join($" {chain} ", tests)} {{ total += 1; {Pick(["", "", "a[k] = total & 3;", "i += 1;", "p[k] = !p[k];", "seen = !seen;", "c = a;", "own.add(k);", "g.sum += 1;"])} }}");
         if (_random.Next(8) == 0)
         {
             WriteRepetition(level, index);

@@ -151,6 +151,12 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
+        // When the second version ends the loop, the normal one tests the condition again.
+        if (loop.Syntax is WhileStatementSyntax { Condition: var condition } && !OperationTree.Walk(condition).All(HasNoEffects))
+        {
+            return;
+        }
+
         var nodes = OperationTree.Walk(loop.Syntax).Take(MaximumVersionNodes + 1).ToList();
         if (nodes.Count > MaximumVersionNodes || nodes.Any(static node => node is BreakStatementSyntax or ReturnStatementSyntax))
         {
@@ -291,6 +297,15 @@ internal sealed partial class CSharpEmitter
             : null;
     }
 
+    /// <summary>Whether a part of an expression can run twice, apart from its own parts, and nobody can tell.</summary>
+    private bool HasNoEffects(SyntaxNode node) => node switch
+    {
+        LiteralExpressionSyntax or NameExpressionSyntax or MemberAccessExpressionSyntax or IndexExpressionSyntax or UnaryExpressionSyntax
+            or BinaryExpressionSyntax or ParenthesizedExpressionSyntax or CallArgumentSyntax => true,
+        CallExpressionSyntax call => IsPlainCall(call),
+        _ => false
+    };
+
     private bool CallsItself(SyntaxNode node) =>
         node is CallExpressionSyntax call
         && (call.Callee switch
@@ -319,7 +334,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine($"{(changed.Length == 0 ? string.Empty : result + " = ")}{name}({string.Join(", ", parameters.Select(static parameter => parameter.Name).Prepend("ref " + forecast))});");
-        _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         _writer.WriteLine($"{type} {name}({string.Join(", ", parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}").Prepend("ref VelaForecast " + forecast))})");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -359,14 +374,23 @@ internal sealed partial class CSharpEmitter
                 parameters.Add((CSharpType(variable.Type.TypeArguments[0]) + "[]", items, variable.Mutable));
             }
 
+            // The code of a view creates a text, and the loop uses the name inside it.
+            if (variable.View is { } view && UsesName(loop, view))
+            {
+                return null;
+            }
+
             if (IsCSharpName(variable.CSharpCode) && UsesName(loop, variable.CSharpCode))
             {
-                if (variable.Value is not null || variable.IsSpan || variable.View is not null || variable.Shared is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type))
+                // A struct can change in its place, also in a 'let' or in a parameter. The other variables with one are copies.
+                var hasStruct = HasStruct(variable.Type);
+                if (variable.Value is not null || variable.IsSpan || variable.Shared is not null || variable.Place != ListPlace.Own || HasUnknown(variable.Type)
+                    || (hasStruct && variable.Kind is not (BindingKind.Local or BindingKind.Parameter)))
                 {
                     return null;
                 }
 
-                parameters.Add((CSharpType(variable.Type), variable.CSharpCode, variable.Mutable));
+                parameters.Add((CSharpType(variable.Type), variable.CSharpCode, variable.Mutable || hasStruct));
             }
         }
 
@@ -375,6 +399,8 @@ internal sealed partial class CSharpEmitter
         before.ExceptWith(parameters.Select(static parameter => parameter.Name));
         return GeneratedNames().Matches(loop).Any(name => before.Contains(name.Value)) ? null : parameters;
     }
+
+    private bool HasStruct(VelaType type) => IsStruct(type) || type.TypeArguments.Any(HasStruct);
 
     [GeneratedRegex("#line [^\\n]*|\"[^\"\\n]*:[0-9]+:[0-9]+\"")]
     private static partial Regex Locations();
@@ -392,9 +418,9 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        var type = $"System.ValueTuple<{string.Join(", ", Enumerable.Repeat("VelaForecast", _shape.Loops.Count))}>";
+        var type = $"global::System.ValueTuple<{string.Join(", ", Enumerable.Repeat("VelaForecast", _shape.Loops.Count))}>";
         var name = _functionStructPrefix + _functionStructs!.Count.ToString(CultureInfo.InvariantCulture);
-        _functionStructs.Add($"    [System.ThreadStatic] private static {type} {name};{Environment.NewLine}");
+        _functionStructs.Add($"    [global::System.ThreadStatic] private static {type} {name};{Environment.NewLine}");
         _writer.Insert(_functionStart, $"        ref {type} {BodyForecasts} = ref {name};{Environment.NewLine}");
     }
 }

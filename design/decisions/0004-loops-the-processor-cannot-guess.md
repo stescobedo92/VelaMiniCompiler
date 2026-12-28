@@ -102,6 +102,9 @@ the second one, because the processor has not learned the copy.
   because it looks at the forecast each time.
 - A function that has one of these loops and leaves before it takes up to one
   nanosecond more for each call.
+- A function that calls itself inside one of these loops has both versions in
+  it, so each call takes more of the stack: one test reached 50,000 calls and not
+  80,000 with a stack of 8 MB.
 - A flat condition gains nothing in the first 131,072 iterations, unless the
   loop has 65,536 or more.
 - Adding code to a function moves its loops, and a loop of a few instructions can
@@ -116,7 +119,9 @@ the second one, because the processor has not learned the copy.
   A loop with more than 200 nodes, a `break`, a `return` or another loop keeps
   one version, and a function has 7 at most.
 - Generic functions, `async` functions, functions with lambdas and the builds
-  for the debugger, the profiler and the coverage keep one version.
+  for the debugger, the profiler and the coverage keep one version. So does a
+  `while` whose condition calls a function, because the condition runs once more
+  when the second version ends the loop, and a loop that uses a view of a text.
 
 ## What would reverse it
 

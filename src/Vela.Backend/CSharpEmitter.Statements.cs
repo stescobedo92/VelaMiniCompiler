@@ -28,7 +28,7 @@ internal sealed partial class CSharpEmitter
         _bindingScope = script;
         InspectBody(script);
         FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
-        BeginFunctionStructs("script", script, isGeneric: false);
+        BeginFunctionStructs(name: null, script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         WriteForecasts();

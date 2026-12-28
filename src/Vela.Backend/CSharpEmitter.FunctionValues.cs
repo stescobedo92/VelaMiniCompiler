@@ -109,10 +109,11 @@ internal sealed partial class CSharpEmitter
     private static bool IsListOperation(CallExpressionSyntax call) => call.Arguments.Count == 1
         && call.Callee is MemberAccessExpressionSyntax { Member.Text: "map" or "filter" or "any" or "all" or "sort_by" or "sort_with" };
 
-    private void BeginFunctionStructs(string name, TextSpan span, bool isGeneric)
+    /// <param name="name">The name of the function, or null in the script, which can have a function with any name.</param>
+    private void BeginFunctionStructs(string? name, TextSpan span, bool isGeneric)
     {
         _functionStructs = _optimize && !_options.Profile && !_options.Coverage && !_options.DebugHooks && !isGeneric ? [] : null;
-        _functionStructPrefix = $"__velaFunction_{name.TrimStart('@')}_";
+        _functionStructPrefix = name is null ? "__velaScript_" : $"__velaFunction_{name.TrimStart('@')}_";
         _functionSpan = span;
     }
 

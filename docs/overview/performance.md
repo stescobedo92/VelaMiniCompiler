@@ -219,12 +219,14 @@ Every check that can fail is still there. If an element does not exist, the norm
 | One jump for several elements | Three or four elements of `Array` joined with `&&` or `||` inside a loop. Their indexes do not change, or move one element in each iteration |
 | An index that was already read | An `Int` variable |
 
-The loop with two versions cannot have `break`, `return`, a real number or another loop that does more than move an index. The function cannot be generic or `async`, or have lambdas. Without those conditions, the loop is the same as before.
+The loop with two versions cannot have `break`, `return`, a real number or another loop that does more than move an index, and the condition of a `while` cannot call functions. The function cannot be generic or `async`, or have lambdas. Without those conditions, the loop is the same as before.
 
 These cases take longer than before:
 
 - A loop of 5 to 10 iterations that starts very often takes about 5% more time, because it looks each time at which version to use.
 - A function that has one of these loops, but usually ends before it, takes up to one nanosecond more for each call.
+
+A function that calls itself inside one of these loops also takes more memory of the stack in each call: in a test, the stack was enough for 50,000 calls and not for 80,000.
 
 ## From 0.13 to 0.14 {#from-0-13}
 

@@ -219,12 +219,14 @@ Todas las comprobaciones que pueden fallar siguen ahí. Si un elemento no existe
 | Un salto para varios elementos | Tres o cuatro elementos de `Array` unidos con `&&` o `||` dentro de un bucle. Sus índices no cambian, o avanzan un elemento en cada vuelta |
 | Un índice que ya se leyó | Una variable `Int` |
 
-El bucle con dos versiones no puede tener `break`, `return`, un número real ni otro bucle que haga algo más que mover un índice. La función no puede ser genérica ni `async`, ni tener lambdas. Sin esas condiciones, el bucle queda como antes.
+El bucle con dos versiones no puede tener `break`, `return`, un número real ni otro bucle que haga algo más que mover un índice, y la condición de un `while` no puede llamar a funciones. La función no puede ser genérica ni `async`, ni tener lambdas. Sin esas condiciones, el bucle queda como antes.
 
 Estos casos tardan más que antes:
 
 - Un bucle de 5 a 10 vueltas que empieza muy a menudo tarda cerca de un 5 % más, porque cada vez mira qué versión toca.
 - Una función que tiene uno de estos bucles, pero que casi siempre termina antes de llegar a él, tarda hasta un nanosegundo más en cada llamada.
+
+Una función que se llama a sí misma dentro de uno de estos bucles también gasta más memoria de la pila en cada llamada: en una prueba, la pila alcanzó para 50.000 llamadas y no para 80.000.
 
 ## De la 0.13 a la 0.14 {#from-0-13}
 
