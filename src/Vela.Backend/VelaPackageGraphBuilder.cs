@@ -29,11 +29,17 @@ internal readonly record struct VelaLocatedPackage(string Directory, string? Arc
 /// dependencies ask for. A later request for the same package must accept the chosen version; otherwise the graph is an
 /// error, because two versions of one module cannot be linked together. It must also ask the same registry: whoever publishes
 /// in one cannot take the place of a package of another. Only the application chooses the registry of a package for all.
+/// <para>
+/// A package is located as soon as somebody asks for it, so several arrive at the same time. The choices do not depend on which
+/// one arrives first: they are made in the order above, and the same is true of the error when there is one.
+/// </para>
 /// </remarks>
 internal sealed class VelaPackageGraphBuilder(
     IReadOnlyDictionary<string, VelaPackageLockPackage> locked,
-    Func<VelaPackageRequest, ValueTask<VelaLocatedPackage>> locate)
+    Func<VelaPackageRequest, CancellationToken, ValueTask<VelaLocatedPackage>> locate)
 {
+    private readonly Dictionary<VelaPackageRequest, Task<VelaLocatedPackage>> _located = [];
+    private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Selection> _selected = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private Node? _application;
@@ -41,9 +47,25 @@ internal sealed class VelaPackageGraphBuilder(
     // Reading the user's settings is only worth it when a dependency has no registry of its own.
     private readonly Lazy<string?> _defaultSource = new(ReadDefaultSource);
 
-    public async ValueTask<VelaPackageGraph> BuildAsync(string rootManifestPath)
+    public async ValueTask<VelaPackageGraph> BuildAsync(string rootManifestPath, CancellationToken cancellationToken = default)
     {
-        var root = _application = Add(rootManifestPath, source: null, published: false);
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
+            return await SelectAsync(rootManifestPath, stopping.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            // After an error nobody needs the others, and none of them goes on when this returns.
+            await stopping.CancelAsync().ConfigureAwait(false);
+            Task pending = Task.WhenAll(_located.Values);
+            await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private async ValueTask<VelaPackageGraph> SelectAsync(string rootManifestPath, CancellationToken cancellationToken)
+    {
+        var root = _application = Add(rootManifestPath, source: null, published: false, cancellationToken);
         var pending = new Queue<Node>();
         pending.Enqueue(root);
         while (pending.TryDequeue(out var node))
@@ -52,10 +74,10 @@ internal sealed class VelaPackageGraphBuilder(
             {
                 var (path, source) = dependency.VersionRange is null
                     ? (SelectLocal(node, dependency), node.Source)
-                    : await SelectRegistryAsync(node, dependency).ConfigureAwait(false);
+                    : await SelectRegistryAsync(node, dependency, cancellationToken).ConfigureAwait(false);
                 if (!_nodes.TryGetValue(path, out var target))
                 {
-                    target = Add(path, source, published: dependency.VersionRange is not null);
+                    target = Add(path, source, published: dependency.VersionRange is not null, cancellationToken);
                     pending.Enqueue(target);
                 }
 
@@ -79,11 +101,36 @@ internal sealed class VelaPackageGraphBuilder(
         };
     }
 
-    private Node Add(string manifestPath, string? source, bool published)
+    private Node Add(string manifestPath, string? source, bool published, CancellationToken cancellationToken)
     {
         var node = new Node(VelaPackageResolver.LoadManifest(manifestPath), source, published);
         _nodes.Add(manifestPath, node);
+
+        // Nodes are added in the order in which they are visited, so the first one that asks for a package here is also the first
+        // one there, with the same request. What a published package may not ask for is left for the visit, which refuses it.
+        foreach (var dependency in node.Manifest.Dependencies)
+        {
+            if (_requested.Add(dependency.Name) && dependency.VersionRange is not null
+                && SourceOf(node, dependency) is { } registry && (!published || VelaRegistrySource.IsSame(source, registry)))
+            {
+                _ = LocateAsync(CreateRequest(node, dependency, registry), cancellationToken);
+            }
+        }
+
         return node;
+    }
+
+    private Task<VelaLocatedPackage> LocateAsync(VelaPackageRequest request, CancellationToken cancellationToken)
+    {
+        if (!_located.TryGetValue(request, out var located))
+        {
+            _located.Add(request, located = StartAsync());
+        }
+
+        return located;
+
+        // Whatever fails, also before the first wait, is reported when the package is visited.
+        async Task<VelaLocatedPackage> StartAsync() => await locate(request, cancellationToken).ConfigureAwait(false);
     }
 
     private string SelectLocal(Node node, VelaPackageDependency dependency)
@@ -110,7 +157,7 @@ internal sealed class VelaPackageGraphBuilder(
         return path;
     }
 
-    private async ValueTask<(string Path, string? Source)> SelectRegistryAsync(Node node, VelaPackageDependency dependency)
+    private async ValueTask<(string Path, string? Source)> SelectRegistryAsync(Node node, VelaPackageDependency dependency, CancellationToken cancellationToken)
     {
         var range = dependency.VersionRange!;
         if (_selected.TryGetValue(dependency.Name, out var selection))
@@ -138,15 +185,20 @@ internal sealed class VelaPackageGraphBuilder(
                 + $"A published package can only depend on packages of its registry. If you trust the other one, declare '{dependency.Name}' in the application.");
         }
 
-        // The lock is a file that anybody can edit, so its version counts only when the range accepts it.
-        var entry = locked.TryGetValue(dependency.Name, out var recorded) && string.Equals(recorded.Source, source, StringComparison.Ordinal) ? recorded : null;
-        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) && Accepts(range, entry!.Version) ? entry.Version : null;
-        var lockedArchive = entry?.ArchiveHash is { } hash ? new VelaLockedArchive(entry.Version, hash) : null;
-        var (directory, archive) = await locate(
-            new VelaPackageRequest(dependency.Name, range, source, lockedVersion, node.Manifest.ManifestPath, lockedArchive)).ConfigureAwait(false);
+        var (directory, archive) = await LocateAsync(CreateRequest(node, dependency, source), cancellationToken).ConfigureAwait(false);
         var path = VelaPackageResolver.ResolveManifestPath(directory);
         _selected.Add(dependency.Name, new Selection(path, Path.GetFileName(directory), range, source, archive, node.Manifest.Name, ReferenceEquals(node, _application)));
         return (path, source);
+    }
+
+    private VelaPackageRequest CreateRequest(Node node, VelaPackageDependency dependency, string? source)
+    {
+        // The lock is a file that anybody can edit, so its version counts only when the range accepts it.
+        var range = dependency.VersionRange!;
+        var entry = locked.TryGetValue(dependency.Name, out var recorded) && string.Equals(recorded.Source, source, StringComparison.Ordinal) ? recorded : null;
+        var lockedVersion = string.Equals(entry?.VersionRange, range, StringComparison.Ordinal) && Accepts(range, entry!.Version) ? entry.Version : null;
+        var lockedArchive = entry?.ArchiveHash is { } hash ? new VelaLockedArchive(entry.Version, hash) : null;
+        return new VelaPackageRequest(dependency.Name, range, source, lockedVersion, node.Manifest.ManifestPath, lockedArchive);
     }
 
     // A published package does not repeat its registry: its dependencies come from the one it came from.

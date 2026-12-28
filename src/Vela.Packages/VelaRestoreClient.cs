@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
@@ -77,8 +76,12 @@ public sealed class VelaRestoreClient : IDisposable
     private readonly VelaPackageCache _cache;
     private readonly VelaRestoreOptions _options;
     private readonly TufTrustStore _trustStore;
+    private readonly TransientRetryHandler _retry;
     private readonly HttpClient _http;
-    private readonly ConcurrentDictionary<string, VerifiedRegistry> _verified = new(StringComparer.Ordinal);
+
+    // The registries that are being opened or stay open, by source. It is also the lock of its own content.
+    private readonly Dictionary<string, Task<OpenRegistry>> _registries = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _closing = new();
     private TufTrustedRoot? _explicitRoot;
 
     /// <summary>Initializes a client with the default cache location and options from the environment.</summary>
@@ -102,9 +105,15 @@ public sealed class VelaRestoreClient : IDisposable
         _options = options;
         _trustStore = new TufTrustStore(options.TrustStoreDirectory);
         // Signed targets list every package of a registry, so they are worth compressing.
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All });
-        _http.Timeout = TimeSpan.FromSeconds(30);
-        _http.MaxResponseContentBufferSize = MaxMetadataBytes;
+        _retry = new TransientRetryHandler(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All });
+        _http = new HttpClient(_retry)
+        {
+            Timeout = TimeSpan.FromSeconds(30),
+            MaxResponseContentBufferSize = MaxMetadataBytes,
+
+            // With HTTPS, a server that has HTTP/2 answers all the packages in one connection. Any other one gets HTTP/1.1.
+            DefaultRequestVersion = HttpVersion.Version20
+        };
     }
 
     /// <summary>Initializes a client with an explicit cache, HTTP handler and trust options (v0.4 constructor order).</summary>
@@ -115,6 +124,13 @@ public sealed class VelaRestoreClient : IDisposable
 
     /// <summary>Gets the time in which a download must bring at least 64 KiB or end.</summary>
     internal TimeSpan ProgressLimit { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Gets the wait before a request is sent again.</summary>
+    internal TimeSpan RetryDelay
+    {
+        get => _retry.Delay;
+        init => _retry.Delay = value;
+    }
 
     /// <summary>Gets the package cache used by this client.</summary>
     public VelaPackageCache Cache => _cache;
@@ -130,6 +146,7 @@ public sealed class VelaRestoreClient : IDisposable
         CancellationToken cancellationToken = default) => RestoreAsync(packageName, versionRange, registryUrl, locked: null, cancellationToken);
 
     /// <summary>Restores a package and refuses another archive for the version that a lock file records.</summary>
+    /// <remarks>Several packages may be restored at the same time: they verify the metadata of their registry only once.</remarks>
     /// <param name="packageName">The package name.</param>
     /// <param name="versionRange">The accepted versions.</param>
     /// <param name="registryUrl">The registry source.</param>
@@ -159,11 +176,11 @@ public sealed class VelaRestoreClient : IDisposable
         var registryUri = VelaRegistrySource.ParseAddress(registryUrl);
         try
         {
-            await using var trustLock = await _trustStore.AcquireLockAsync(TufTrustStore.NormalizeSource(registryUri), cancellationToken).ConfigureAwait(false);
+            var registry = await OpenAsync(registryUri, cancellationToken).ConfigureAwait(false);
             var cache = _cache.ForRegistry(registryUri);
-            return registryUri.IsFile
-                ? await RestoreFromFileRegistryAsync(packageName, versionRange, registryUri, cache, locked, cancellationToken).ConfigureAwait(false)
-                : await RestoreFromHttpRegistryAsync(packageName, versionRange, registryUri, cache, locked, cancellationToken).ConfigureAwait(false);
+            return registry.Index is null
+                ? await RestoreFromFileRegistryAsync(packageName, versionRange, registry, registryUri.LocalPath, cache, locked, cancellationToken).ConfigureAwait(false)
+                : await RestoreFromHttpRegistryAsync(packageName, versionRange, registry, registry.Index.Packages, cache, locked, cancellationToken).ConfigureAwait(false);
         }
         catch (TufVerificationException ex)
         {
@@ -290,7 +307,85 @@ public sealed class VelaRestoreClient : IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _closing.Cancel();
+        _http.Dispose();
+    }
+
+    /// <summary>Opens a registry once for all the restores that need it at the same time, which share the result or the error.</summary>
+    private Task<OpenRegistry> OpenAsync(Uri registryUri, CancellationToken cancellationToken)
+    {
+        var source = TufTrustStore.NormalizeSource(registryUri);
+        Task<OpenRegistry>? registry;
+        lock (_registries)
+        {
+            if (!_registries.TryGetValue(source, out registry)
+                || (registry.IsCompleted && !(registry.IsCompletedSuccessfully && _options.ReuseVerifiedMetadata)))
+            {
+                // One restore that is cancelled does not stop the others, so only the end of the client stops this.
+                registry = Task.Run(() => LoadRegistryAsync(source, registryUri, _closing.Token), _closing.Token);
+                _registries[source] = registry;
+            }
+        }
+
+        return registry.WaitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads and verifies the metadata of a registry. Other commands wait only for this, and not for the downloads: what is
+    /// verified does not change afterwards.
+    /// </summary>
+    private async Task<OpenRegistry> LoadRegistryAsync(string source, Uri registryUri, CancellationToken cancellationToken)
+    {
+        await using var trustLock = await _trustStore.AcquireLockAsync(source, cancellationToken).ConfigureAwait(false);
+        if (registryUri.IsFile)
+        {
+            return await LoadFileRegistryAsync(registryUri, cancellationToken).ConfigureAwait(false);
+        }
+
+        var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !UnsignedAllowed(isHttp: true));
+        var index = await VelaServiceIndex.LoadAsync(_http, registryUri, cancellationToken).ConfigureAwait(false);
+        return new OpenRegistry(trust, index, await LoadHttpTargetsAsync(trust, registryUri, index.Tuf, cancellationToken).ConfigureAwait(false));
+    }
+
+    private async Task<OpenRegistry> LoadFileRegistryAsync(Uri registryUri, CancellationToken cancellationToken)
+    {
+        var root = registryUri.LocalPath;
+        if (!Directory.Exists(root))
+        {
+            throw new VelaRegistryRestoreException($"File registry root '{root}' does not exist.");
+        }
+
+        var tufDirectory = Path.Combine(root, TufDirectoryName);
+        var hasTufMetadata = Directory.Exists(tufDirectory)
+            && Directory.EnumerateFiles(tufDirectory).Any();
+        var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: hasTufMetadata);
+        if (!trust.Required)
+        {
+            return UnsignedAllowed(isHttp: false)
+                ? new OpenRegistry(trust, Index: null, Targets: null)
+                : throw new VelaRegistryRestoreException(
+                    $"File registry '{trust.Source}' does not provide TUF metadata. Publish signed TUF metadata or set "
+                    + $"{VelaRestoreOptions.AllowUnsignedVariable}=1 to allow unsigned registries explicitly.");
+        }
+
+        var rootPath = Path.Combine(tufDirectory, RootFileName);
+        var targetsPath = Path.Combine(tufDirectory, TargetsFileName);
+        // A pinned registry goes on with only a new root, because that root can already retire a key.
+        if (File.Exists(rootPath) != File.Exists(targetsPath) && (trust.Record is null || !File.Exists(rootPath)))
+        {
+            throw IncompleteMetadata(trust);
+        }
+
+        return new OpenRegistry(trust, Index: null, await VerifyMetadataAsync(
+            trust,
+            registryUri,
+            tuf: null,
+            ReadMetadataFile(trust, rootPath),
+            () => File.Exists(targetsPath) ? Task.FromResult(ReadMetadataFile(trust, targetsPath)) : throw IncompleteMetadata(trust),
+            cancellationToken).ConfigureAwait(false));
+    }
 
     private static VelaRegistryRestoreException NotTrusted(Uri registryUri, TufVerificationException cause) =>
         new($"Registry '{TufTrustStore.NormalizeSource(registryUri)}' cannot be trusted: {cause.Message}", cause);
@@ -320,51 +415,27 @@ public sealed class VelaRestoreClient : IDisposable
     private async Task<VelaRestoredPackage> RestoreFromFileRegistryAsync(
         string packageName,
         string versionRange,
-        Uri registryUri,
+        OpenRegistry registry,
+        string root,
         VelaPackageCache cache,
         VelaLockedArchive? locked,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var root = registryUri.LocalPath;
-        if (!Directory.Exists(root))
-        {
-            throw new VelaRegistryRestoreException($"File registry root '{root}' does not exist.");
-        }
-
+        var trust = registry.Trust;
         var packageRoot = Path.Combine(root, packageName);
         if (!Directory.Exists(packageRoot))
         {
             throw new VelaRegistryRestoreException($"Package '{packageName}' was not found in file registry '{root}'.");
         }
 
-        var tufDirectory = Path.Combine(root, TufDirectoryName);
-        var hasTufMetadata = Directory.Exists(tufDirectory)
-            && Directory.EnumerateFiles(tufDirectory).Any();
-        var trust = OpenTrust(registryUri, isHttp: false, sourceRequiresTuf: hasTufMetadata);
-
         // A verified registry chooses the version from its signed targets, exactly like an HTTP registry: removing the
         // newer version directories must not steer the restore to an older version that is still signed.
         string versionText;
         TufTargetFile? target = null;
-        if (trust.Required)
+        if (registry.Targets is not null)
         {
-            var rootPath = Path.Combine(tufDirectory, RootFileName);
-            var targetsPath = Path.Combine(tufDirectory, TargetsFileName);
-            // A pinned registry goes on with only a new root, because that root can already retire a key.
-            if (File.Exists(rootPath) != File.Exists(targetsPath) && (trust.Record is null || !File.Exists(rootPath)))
-            {
-                throw IncompleteMetadata(trust);
-            }
-
-            var targets = await VerifyMetadataAsync(
-                trust,
-                registryUri,
-                tuf: null,
-                ReadMetadataFile(trust, rootPath),
-                () => File.Exists(targetsPath) ? Task.FromResult(ReadMetadataFile(trust, targetsPath)) : throw IncompleteMetadata(trust),
-                cancellationToken).ConfigureAwait(false);
-            if (!TryResolveSignedVersion(targets, packageName, versionRange, out versionText, out var signedTarget))
+            if (!TryResolveSignedVersion(registry.Targets, packageName, versionRange, out versionText, out var signedTarget))
             {
                 var message = NoSignedVersionMessage(trust, packageName, versionRange);
                 throw new VelaRegistryRestoreException(HasVersionDirectory(packageRoot, versionRange)
@@ -374,12 +445,6 @@ public sealed class VelaRestoreClient : IDisposable
             }
 
             target = signedTarget;
-        }
-        else if (!UnsignedAllowed(isHttp: false))
-        {
-            throw new VelaRegistryRestoreException(
-                $"File registry '{trust.Source}' does not provide TUF metadata. Publish signed TUF metadata or set "
-                + $"{VelaRestoreOptions.AllowUnsignedVariable}=1 to allow unsigned registries explicitly.");
         }
         else
         {
@@ -441,30 +506,20 @@ public sealed class VelaRestoreClient : IDisposable
     private async Task<VelaRestoredPackage> RestoreFromHttpRegistryAsync(
         string packageName,
         string versionRange,
-        Uri registryUri,
+        OpenRegistry registry,
+        Uri packages,
         VelaPackageCache cache,
         VelaLockedArchive? locked,
         CancellationToken cancellationToken)
     {
-        var trust = OpenTrust(registryUri, isHttp: true, sourceRequiresTuf: !UnsignedAllowed(isHttp: true));
-
-        // Metadata first: the signed targets choose the version, so the unsigned index cannot steer the restore to an
-        // older version that is still signed, and the signed length bounds the archive download (TUF endless-data protection).
-        if (!_verified.TryGetValue(trust.Source, out var registry))
-        {
-            var index = await VelaServiceIndex.LoadAsync(_http, registryUri, cancellationToken).ConfigureAwait(false);
-            registry = new VerifiedRegistry(index, await LoadHttpTargetsAsync(trust, registryUri, index.Tuf, cancellationToken).ConfigureAwait(false));
-            if (_options.ReuseVerifiedMetadata)
-            {
-                _verified.TryAdd(trust.Source, registry);
-            }
-        }
-
+        // The signed targets choose the version, so the unsigned index cannot steer the restore to an older version that is
+        // still signed, and the signed length bounds the archive download (TUF endless-data protection).
+        var trust = registry.Trust;
         string versionText;
         TufTargetFile? target = null;
         if (registry.Targets is null)
         {
-            var version = await ResolveUnsignedHttpVersionAsync(packageName, versionRange, registry.Index.Packages, cancellationToken).ConfigureAwait(false);
+            var version = await ResolveUnsignedHttpVersionAsync(packageName, versionRange, packages, cancellationToken).ConfigureAwait(false);
             versionText = version.ToString();
         }
         else if (!TryResolveSignedVersion(registry.Targets, packageName, versionRange, out versionText, out target))
@@ -485,7 +540,7 @@ public sealed class VelaRestoreClient : IDisposable
             return cached;
         }
 
-        var archiveUrl = new Uri(registry.Index.Packages, $"packages/{packageName}/{versionText}/package{VelaDependencyArchive.Extension}");
+        var archiveUrl = new Uri(packages, $"packages/{packageName}/{versionText}/package{VelaDependencyArchive.Extension}");
         using var workspace = RestoreWorkspace.Create();
         await DownloadFileAsync(archiveUrl, workspace.ArchivePath, MaxArchiveBytes(target), cancellationToken).ConfigureAwait(false);
         return InstallArchive(cache, trust, packageName, versionText, workspace, target, locked);
@@ -1247,7 +1302,11 @@ public sealed class VelaRestoreClient : IDisposable
         }
     }
 
-    private sealed record VerifiedRegistry(VelaServiceIndex Index, TufVerifiedTargets? Targets);
+    /// <summary>A registry whose metadata was read and verified.</summary>
+    /// <param name="Trust">Why it is trusted.</param>
+    /// <param name="Index">Its addresses, or <see langword="null"/> for a directory.</param>
+    /// <param name="Targets">Its signed targets, or <see langword="null"/> for an unsigned registry that the user allows.</param>
+    private sealed record OpenRegistry(TrustContext Trust, VelaServiceIndex? Index, TufVerifiedTargets? Targets);
 
     private sealed record TrustContext(
         string Source,

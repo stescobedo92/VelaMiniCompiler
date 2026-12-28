@@ -5,6 +5,9 @@ namespace Vela.Backend;
 /// <summary>Downloads and verifies every registry package that a project needs, and records the versions in <c>vela.lock</c>.</summary>
 public static class VelaPackageRestorer
 {
+    // Enough to hide the wait for the network, and few enough for a small registry.
+    private const int MaxConcurrentPackages = 8;
+
     /// <summary>Restores the whole dependency graph of a project.</summary>
     /// <param name="packagePath">The package directory or its <c>vela.toml</c>.</param>
     /// <param name="client">The client that downloads and verifies packages.</param>
@@ -34,7 +37,8 @@ public static class VelaPackageRestorer
                 static entry => entry.Key, entry => update(entry.Key) ? entry.Value with { VersionRange = null } : entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        var graph = await new VelaPackageGraphBuilder(locked, request => LocateAsync(client, request, offline, cancellationToken)).BuildAsync(manifestPath).ConfigureAwait(false);
+        using var slots = new SemaphoreSlim(MaxConcurrentPackages);
+        var graph = await new VelaPackageGraphBuilder(locked, LocateInSlotAsync).BuildAsync(manifestPath, cancellationToken).ConfigureAwait(false);
         if (lockedOnly)
         {
             VelaPackageResolver.EnsureLockIsCurrent(graph, locked);
@@ -45,9 +49,23 @@ public static class VelaPackageRestorer
         }
 
         return graph;
+
+        async ValueTask<VelaLocatedPackage> LocateInSlotAsync(VelaPackageRequest request, CancellationToken stopping)
+        {
+            await slots.WaitAsync(stopping).ConfigureAwait(false);
+            try
+            {
+                // To check or extract the files of a package is work for the processor, so each one gets a thread.
+                return await Task.Run(() => LocateAsync(client, request, offline, stopping), stopping).ConfigureAwait(false);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }
     }
 
-    private static async ValueTask<VelaLocatedPackage> LocateAsync(
+    private static async Task<VelaLocatedPackage> LocateAsync(
         VelaRestoreClient client, VelaPackageRequest request, bool offline, CancellationToken cancellationToken)
     {
         if (request.Source is null)

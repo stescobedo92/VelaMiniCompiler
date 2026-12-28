@@ -166,7 +166,7 @@ public sealed class PackageGraphTests : IDisposable
     {
         var application = Path.Combine(_root, "demo");
         WritePackage(application, "demo", "0.1.0", "application", dependencies);
-        return await new VelaPackageGraphBuilder(locked.ToDictionary(static entry => entry.Name), request =>
+        return await new VelaPackageGraphBuilder(locked.ToDictionary(static entry => entry.Name), (request, _) =>
         {
             _requests.Add(request);
             return ValueTask.FromResult(new VelaLocatedPackage(_available[request.Name], ArchiveSha256: null));

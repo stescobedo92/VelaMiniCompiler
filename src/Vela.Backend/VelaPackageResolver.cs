@@ -73,7 +73,7 @@ public sealed partial class VelaPackageResolver
         var rootManifestPath = ResolveManifestPath(packagePath);
 
         // Looking into the cache never waits, so the builder has always finished when it returns.
-        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), static request => ValueTask.FromResult(FindInCache(request, RestoreRemedy)))
+        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), static (request, _) => ValueTask.FromResult(FindInCache(request, RestoreRemedy)))
             .BuildAsync(rootManifestPath).AsTask().GetAwaiter().GetResult();
         if (writeLockFile)
         {
