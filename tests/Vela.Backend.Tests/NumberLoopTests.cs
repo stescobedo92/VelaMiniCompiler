@@ -635,6 +635,40 @@ public sealed class NumberLoopTests
         Assert.Equal(hasVectors, GeneratedProgram.Generate(source, optimize: true).Contains("VelaLoops.Window(", StringComparison.Ordinal));
     }
 
+    // The distance says that a row cannot use vectors before the loop looks for its elements.
+    [Theory]
+    [InlineData("Array", "c[y * w + x] = c[y * w + x - k] * 0.5 + 1.0;")]
+    [InlineData("List", "let here = (y + z) * w + x; let far = here - k; c[here] -= c[far] * 0.5 + b[here];")]
+    [InlineData("Array", "c[(y + z) * w + x] = c[(y + z) * w + x - k] * 0.25 + c[(y + z - 1) * w + x] * 0.5;")]
+    public void ATableThatReadsItselfTestsTheDistanceFirst(string collection, string statements)
+    {
+        var source = $$"""
+            fn work(b: {{collection}}<Double>, c: {{collection}}<Double>, w: Int, h: Int, z: Int, k: Int) -> Void {
+                for y in 2..h { for x in 0..w { {{statements}} } }
+            }
+            fn numbers() -> {{collection}}<Double> {
+                let made = {{(collection == "List" ? "List<Double>()" : "Array<Double>(900)")}};
+                for i in 0..900 { {{(collection == "List" ? "made.append(Double(i % 70));" : "made[i] = Double(i % 70);")}} }
+                return made;
+            }
+            fn main() -> Void {
+                for (w, h, z) in [(33, 20, 1), (16, 40, 0), (3, 90, 2), (33, 28, 0)] {
+                    for k in -w - 2..=w + 2 {
+                        let c = numbers();
+                        if k == 5 { c[400] = 1.7e308; c[401] = 1.7e308; }
+                        try { work(numbers(), c, w, h, z, k); } catch VelaRuntimeException error { print(error.message); }
+                        var sum = 0.0;
+                        for i in 0..900 { sum = sum * 0.75 + c[i] / 4.0; }
+                        print(sum);
+                    }
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.InRange(generated.IndexOf("if (VelaLoops.AreIndependent(", StringComparison.Ordinal), 0, generated.IndexOf("VelaLoops.Window(", StringComparison.Ordinal));
+    }
+
     // An Int just below the largest one is valid in the middle of an index, although no array has an element there.
     [Theory]
     [InlineData("(j + u - 1 + 1) - first", 0, 0, "VelaElements.Read(")]

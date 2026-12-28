@@ -49,6 +49,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets or sets the element that the loop writes.</summary>
         public IndexExpressionSyntax? Written { get; set; }
 
+        /// <summary>Gets or sets the index that the first iteration writes.</summary>
+        public string? FirstWritten { get; set; }
+
         /// <summary>Gets the variables of type Int that each iteration declares.</summary>
         public List<LetStatementSyntax> Integers { get; } = [];
 
@@ -59,6 +62,9 @@ internal sealed partial class CSharpEmitter
         public Dictionary<string, VectorValue?> Values { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<string, string> Windows { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Gets the conditions about the distance between two indexes, which come before the setup.</summary>
+        public List<string> Distances { get; } = [];
 
         public List<string> Setup { get; } = [];
 
@@ -417,6 +423,11 @@ internal sealed partial class CSharpEmitter
         {
             vector.Target = window;
             vector.Written = index;
+            vector.FirstWritten = first;
+        }
+        else if (slope == 1 && !vector.IsJoined && KeptElements.IsSame(index.Receiver, vector.Written!.Receiver))
+        {
+            vector.Distances.Add($"VelaLoops.AreIndependent({vector.FirstWritten}, {first}, {vector.Count})");
         }
         else
         {
@@ -468,11 +479,6 @@ internal sealed partial class CSharpEmitter
         var size = $"{vectors.ToString(CultureInfo.InvariantCulture)} * System.Numerics.Vector<{type}>.Count";
         List<string> lines =
         [
-            $"long {vector.Count} = (long){end} - {start}{(isInclusive ? " + 1" : string.Empty)};",
-            $"if (VelaLoops.IsLong<{type}>({vector.Count}, {vectors.ToString(CultureInfo.InvariantCulture)}))",
-            "{",
-            $"    int {first} = (int){start};",
-            $"    int {last} = (int)({start} + {vector.Count} - 1);",
             .. vector.Setup.Select(static line => "    " + line),
             $"    if ({string.Join(" && ", vector.Conditions)})",
             "    {",
@@ -518,7 +524,20 @@ internal sealed partial class CSharpEmitter
 
         lines.Add($"        {start} += {(isLongCursor ? string.Empty : "(int)")}{vector.Position};");
         lines.Add("    }");
-        lines.Add("}");
-        return lines;
+        if (vector.Distances.Count > 0)
+        {
+            lines = [$"    if ({string.Join(" && ", vector.Distances)})", "    {", .. lines.Select(static line => line.Length == 0 ? line : "    " + line), "    }"];
+        }
+
+        return
+        [
+            $"long {vector.Count} = (long){end} - {start}{(isInclusive ? " + 1" : string.Empty)};",
+            $"if (VelaLoops.IsLong<{type}>({vector.Count}, {vectors.ToString(CultureInfo.InvariantCulture)}))",
+            "{",
+            $"    int {first} = (int){start};",
+            $"    int {last} = (int)({start} + {vector.Count} - 1);",
+            .. lines,
+            "}"
+        ];
     }
 }
