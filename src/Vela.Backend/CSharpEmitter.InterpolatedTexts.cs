@@ -43,6 +43,7 @@ internal sealed partial class CSharpEmitter
             if (type.IsNumeric)
             {
                 numbers.Add(parts.Count);
+                code = HoleCode(holes[index]);
             }
             else if (type.IsSameAs(VelaType.Bool))
             {
@@ -62,10 +63,14 @@ internal sealed partial class CSharpEmitter
             // A text can be without a value, which has no characters.
             ([], 1) => $"({all} ?? string.Empty)",
             ([], <= MaximumJoinedParts) => $"string.Concat({all})",
-            ([0], 1) when holes[0].Type.IsSameAs(VelaType.Decimal) => $"VelaNumberText.Of({all})",
+            ([0], 1) when holes[0].Type.Name is "Decimal" or "Double" => $"VelaNumberText.Of({holes[0].Code})",
             ([0], 1) => $"{all}.ToString({InvariantCulture})",
             ([_], <= MaximumJoinedParts) or ([0, 2], 3) or ([1, 3], 4) => $"VelaNumberText.Join({all})",
             _ => general
         };
     }
+
+    /// <summary>Returns the code of a value inside an interpolated string.</summary>
+    /// <remarks>The parentheses keep ':' and '?' in the value from being read as a format specifier.</remarks>
+    private string HoleCode(ExpressionResult hole) => _optimize && hole.Type.IsSameAs(VelaType.Double) ? $"new VelaReal({hole.Code})" : $"({hole.Code})";
 }

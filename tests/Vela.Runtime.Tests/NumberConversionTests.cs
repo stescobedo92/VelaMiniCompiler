@@ -30,6 +30,25 @@ public sealed class NumberConversionTests
     }
 
     [Fact]
+    public void DoublesInsideATextAreWrittenAsDotNetDoes()
+    {
+        Span<char> room = stackalloc char[24];
+        foreach (var value in Doubles())
+        {
+            var expected = value.ToString(CultureInfo.InvariantCulture);
+            Assert.Equal(expected, VelaNumberText.Of(value));
+            Assert.Equal("n" + expected, VelaNumberText.Join("n", new VelaReal(value)));
+            Assert.Equal($"{expected};{expected}.", string.Create(CultureInfo.InvariantCulture, $"{new VelaReal(value)};{new VelaReal(value)}."));
+            Assert.Equal(expected, new VelaReal(value).ToString());
+
+            Assert.True(new VelaReal(value).TryFormat(room[..expected.Length], out var written, default, null));
+            Assert.Equal(expected, room[..written]);
+            Assert.False(new VelaReal(value).TryFormat(room[..(expected.Length - 1)], out written, default, null));
+            Assert.Equal(0, written);
+        }
+    }
+
+    [Fact]
     public void FixedDecimalsAreTheOnesOfTheRoundedNumber()
     {
         var random = new Random(51);

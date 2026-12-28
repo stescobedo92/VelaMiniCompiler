@@ -10,6 +10,7 @@ public sealed class InterpolatedTextTests
     private const string Joined = "string.Concat(";
     private const string WithNumbers = "VelaNumberText.Join(";
     private const string OnlyNumber = ".ToString(global::System.Globalization.CultureInfo.InvariantCulture)";
+    private const string Real = "new VelaReal(real)";
 
     [Theory]
     [InlineData("{name}", " ?? string.Empty)")]
@@ -17,7 +18,7 @@ public sealed class InterpolatedTextTests
     [InlineData("{whole}", OnlyNumber)]
     [InlineData("{-long}", OnlyNumber)]
     [InlineData("{unsigned}", OnlyNumber)]
-    [InlineData("{real}", OnlyNumber)]
+    [InlineData("{real}", "VelaNumberText.Of(real)")]
     [InlineData("{single}", OnlyNumber)]
     [InlineData("{money}", "VelaNumberText.Of(")]
     [InlineData("{name}{name}", Joined)]
@@ -28,7 +29,7 @@ public sealed class InterpolatedTextTests
     [InlineData("{whole}n", WithNumbers)]
     [InlineData("{name}:{long}", WithNumbers)]
     [InlineData("({unsigned})", WithNumbers)]
-    [InlineData("{real} {name}", WithNumbers)]
+    [InlineData("{real} {name}", WithNumbers + Real)]
     [InlineData("{single} {name}.", WithNumbers)]
     [InlineData("{name} {money}.", WithNumbers)]
     [InlineData("{{{name}{whole}}}", WithNumbers)]
@@ -50,6 +51,8 @@ public sealed class InterpolatedTextTests
     [InlineData("{name}{maybe}", General)]
     [InlineData("{numbers.count} {color}", General)]
     [InlineData("{pair}", General)]
+    [InlineData("{real}{real}", General + "{" + Real + "}{" + Real + "}")]
+    [InlineData("{real}; {maybe} {if flag { real } else { 1.5 }}", General + "{" + Real + "}; ")]
     public void TheTextIsTheSameHoweverItIsCreated(string text, string expected)
     {
         var source = $$"""

@@ -23,9 +23,55 @@ internal static class VelaRealText
     ];
 
     /// <summary>Returns the shortest text that gives the same number.</summary>
+    [SkipLocalsInit]
     internal static string Shortest(double value)
     {
-        // .NET uses an exponent below 0.0001 and from 10^15.
+        Span<char> buffer = stackalloc char[MaximumLength];
+        var text = Shortest(value, buffer);
+        return text.IsEmpty ? value.ToString(CultureInfo.InvariantCulture) : new string(text);
+    }
+
+    /// <summary>Writes the shortest text that gives the same number, or returns false when it does not fit.</summary>
+    [SkipLocalsInit]
+    internal static bool TryShortest(double value, Span<char> destination, out int length)
+    {
+        Span<char> buffer = stackalloc char[MaximumLength];
+        var text = Shortest(value, buffer);
+        if (text.IsEmpty)
+        {
+            return value.TryFormat(destination, out length, default, CultureInfo.InvariantCulture);
+        }
+
+        var fits = text.TryCopyTo(destination);
+        length = fits ? text.Length : 0;
+        return fits;
+    }
+
+    /// <summary>
+    /// Returns the text of a number that <see cref="Math.Round(double, int, MidpointRounding)"/> rounds away from zero, or null
+    /// when it has too many digits.
+    /// </summary>
+    /// <param name="value">The number.</param>
+    /// <param name="decimals">The quantity of decimals, from 0 to 15.</param>
+    [SkipLocalsInit]
+    internal static string? TryFixed(double value, int decimals)
+    {
+        // Math.Round has the same result, whatever the instructions of the processor, and then divides it by the power.
+        var scaled = (Math.Abs(value) * PowersOfTen[decimals]) + 0.49999999999999994;
+        if (!(scaled < DigitsLimit))
+        {
+            return null;
+        }
+
+        var digits = double.ConvertToIntegerNative<long>(scaled);
+        Span<char> buffer = stackalloc char[MaximumLength];
+        return new string(Write(digits, decimals, keepZeros: true, value < 0d && digits != 0, buffer));
+    }
+
+    // Returns the end of the buffer with the text of a number with few digits, or nothing when .NET has to write it.
+    private static ReadOnlySpan<char> Shortest(double value, Span<char> buffer)
+    {
+        // .NET uses an exponent below 0.0001. The other numbers outside these limits only have few digits by chance.
         var size = Math.Abs(value);
         if (size is (>= 1e-4 and < 1e13) or 0d)
         {
@@ -36,36 +82,16 @@ internal static class VelaRealText
             // this one, no shorter text can give it, except the same digits without the last zeros.
             if (digits / scale == size)
             {
-                return Write(digits, decimals, keepZeros: false, double.IsNegative(value));
+                return Write(digits, decimals, keepZeros: false, double.IsNegative(value), buffer);
             }
         }
 
-        return value.ToString(CultureInfo.InvariantCulture);
+        return default;
     }
 
-    /// <summary>
-    /// Returns the text of a number that <see cref="Math.Round(double, int, MidpointRounding)"/> rounds away from zero, or null
-    /// when it has too many digits.
-    /// </summary>
-    /// <param name="value">The number.</param>
-    /// <param name="decimals">The quantity of decimals, from 0 to 15.</param>
-    internal static string? TryFixed(double value, int decimals)
+    // Writes from the end of the buffer, because the last digit is the first one that a division gives.
+    private static ReadOnlySpan<char> Write(long number, int decimals, bool keepZeros, bool negative, Span<char> buffer)
     {
-        // Math.Round does the same operations and then divides by the power.
-        var scaled = (Math.Abs(value) * PowersOfTen[decimals]) + 0.49999999999999994;
-        if (!(scaled < DigitsLimit))
-        {
-            return null;
-        }
-
-        var digits = double.ConvertToIntegerNative<long>(scaled);
-        return Write(digits, decimals, keepZeros: true, value < 0d && digits != 0);
-    }
-
-    [SkipLocalsInit]
-    private static string Write(long number, int decimals, bool keepZeros, bool negative)
-    {
-        Span<char> buffer = stackalloc char[MaximumLength];
         var start = buffer.Length;
         var end = buffer.Length;
         var digits = (ulong)number;
@@ -96,6 +122,6 @@ internal static class VelaRealText
             buffer[--start] = '-';
         }
 
-        return new string(buffer[start..end]);
+        return buffer[start..end];
     }
 }

@@ -2207,8 +2207,7 @@ internal sealed partial class CSharpEmitter
 
             holes[index] = hole;
 
-            // Parentheses keep ':' and '?' in the hole from being read as a format specifier.
-            builder.Append("{(").Append(hole.Code).Append(")}");
+            builder.Append('{').Append(HoleCode(hole)).Append('}');
         }
 
         // The handler that avoids boxing lives on the stack, and C# cannot keep it while it waits.
