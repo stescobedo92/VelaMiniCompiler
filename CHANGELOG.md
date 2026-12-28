@@ -12,6 +12,7 @@
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
 - **Changed, tools:** `vela doc` and `vela portable` stop when the path where they write goes through a symbolic link that is inside the working folder. If the link is yours, write the real folder in `--output`.
 - **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
+- **Changed, NuGet:** a build reads the NuGet settings of your user and of the computer, and the `NuGet.Config` files from your user folder up to the root of the drive. Until 0.14 it also read those of the folders above the compiler and above `VELA_BUILD_DIR`. If one of them has a private feed, add it to the `NuGet.Config` of your user. A build also no longer looks for new versions of the workloads of the SDK or repairs them: use `dotnet workload update` and `dotnet workload repair`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#supply-chain).
 
 ### Performance
 
