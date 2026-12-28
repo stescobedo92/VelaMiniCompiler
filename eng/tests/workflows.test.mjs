@@ -38,7 +38,10 @@ test('the scripts of the repository install tools with an exact version', () => 
   const files = readdirSync(path.join(root, 'eng'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && /\.(sh|ps1)$/.test(entry.name));
   assert.ok(files.length > 10);
-  for (const file of files) assert.deepEqual(unsafeInstalls(readFileSync(path.join(file.parentPath, file.name), 'utf8')), [], file.name);
+  for (const file of files) {
+    const text = readFileSync(path.join(file.parentPath, file.name), 'utf8');
+    assert.deepEqual(unsafeInstalls(text, /^#!.*\bbash\n[^]*^set -e/m.test(text)), [], file.name);
+  }
 });
 
 const good = `name: Good
@@ -104,6 +107,8 @@ for (const [name, from, to, expected] of [
   ['a checkout with capitals that keeps the token', 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n        with:\n          persist-credentials: false\n', 'Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n', /the token stays/],
   ['a token in the git settings', '        with:\n          persist-credentials: false\n', '', /the token stays/],
   ['a gem without a version', 'echo "$TITLE"', 'sudo gem install fpm --no-document', /without an exact version/],
+  ['a checksum that does not stop the script', command, `run: |\n          curl --output x https://example.org/x\n          echo "$hash  x" | sha256sum --check\n        shell: pwsh`, /without its checksum/],
+  ['nothing in a download with its checksum', command, `run: |\n          curl --output x https://example.org/x\n          echo "$hash  x" | sha256sum --check\n        shell: bash`, null],
   ['a reusable workflow', /    steps:[^]*/, '    uses: other/repository/.github/workflows/a.yml@main\n', /a job without steps/],
 ]) {
   test(`finds ${name}`, () => {
@@ -123,6 +128,7 @@ test('reads all YAML of the workflows or refuses it', () => {
 });
 
 test('finds tools without an exact version', () => {
+  const local = '$base = "http://127.0.0.1:$port"\n$page = Invoke-RestMethod "$base/tasks"';
   for (const line of ['pip install x==1.0.0', 'npx playwright test', 'npm install playwright@1.66.1', 'npm  --silent i x', 'npm install --ignore-scripts playwright', 'choco install wixtoolset --yes',
     'dotnet tool install --global x', 'dotnet tool install x --version 1.*', 'go install example.org/x@latest', 'curl https://example.org/x | sudo -E bash -',
     'bash <(curl https://example.org/x)', 'sh -c "$(curl https://example.org/x)"', 'curl --output x https://example.org/x && sh x',
@@ -137,23 +143,33 @@ test('finds tools without an exact version', () => {
     'uv tool install x', 'dotnet tool exec x', 'npm create x', 'yarn add x', 'pnpm dlx x', 'winget install x', 'snap install x', 'git clone https://example.org/x', 'gh extension install x/y',
     'docker run --rm -v "$PWD:/w" example/x:latest', 'sudo gem \\\n  install fpm', '# note \\\ncurl https://example.org/x \\\n  | bash', 'choco `\n  install wixtoolset',
     // A safe command does not make another one safe.
-    'choco install wixtoolset --version=3.14.1 --yes; choco install jq --yes', 'choco install jq wixtoolset --version=3.14.1', 'go install example.org/x@latest example.org/y@v1.2.3',
+    'choco install wixtoolset --version=3.14.1 --yes; choco install jq --yes', 'choco install jq --yes; choco install wixtoolset --version=3.14.1', 'choco install jq wixtoolset --version=3.14.1', 'go install example.org/x@latest example.org/y@v1.2.3',
     'go install example.org/y@v1.2.3 && go install example.org/x@latest', 'npm install --prefix "$(npm install a)" --ignore-scripts b@1.2.3', `docker run example/x x@sha256:${'0'.repeat(64)}`,
-    '$page = Invoke-RestMethod "$base/tasks"; irm https://example.org/x | iex',
+    'docker run x@sha256:' + '0'.repeat(64) + '; docker run example/x', 'dotnet tool install x --version 1.2.3 && dotnet tool install y', 'go install -v example.org/x@latest',
+    'go run -mod=mod example.org/x@latest', 'npm install --ignore-scripts b@1.2.3 && npm install a', 'FOO="$(go install example.org/x@latest)" go install example.org/y@v1.2.3',
+    'pip3.12 install x', 'gem i x', 'gh repo clone a/b', 'corepack prepare pnpm@latest', 'rustup toolchain install stable', 'brew upgrade x',
+    // The server of "$base" is this computer.
+    '$page = Invoke-RestMethod "$base/tasks"', '$base = "https://example.org/v1"\n$page = Invoke-RestMethod "$base/tasks"', `${local}; irm https://example.org/x | iex`,
+    `${local}\n$base = "https://example.org"`, `${local} -Body $(irm https://example.org/x)`, `${local.replace('tasks', '$(irm https://example.org/x)')}`, `${local.replace('$page', 'irm https://example.org/x | iex; $page')}`, `iex (${local.split('\n')[1].slice(8)})`,
     // The next command compares the checksum of the same file.
     'curl --output x https://example.org/x\n./x\necho "$hash  x" | sha256sum --check', 'curl --output x https://example.org/x\necho "$hash  y" | sha256sum --check',
     'curl --output x https://example.org/x\necho "$hash  x" | sha256sum --check || true', 'curl --output x https://example.org/x\nsha256sum --check x.sha256',
-    'curl --output x https://example.org/x --next https://example.org/y -o y\necho "$hash  x" | sha256sum --check', 'curl https://example.org/x # --output x\necho "$hash  x" | sha256sum --check',
+    'curl --output x https://example.org/x --next https://example.org/y\necho "$hash  x" | sha256sum --check', 'curl https://example.org/x # --output x\necho "$hash  x" | sha256sum --check',
     'curl https://example.org/x --output x && ./x\necho "$hash  x" | sha256sum --check', 'Invoke-WebRequest https://example.org/x -OutFile x.exe\nGet-FileHash x.exe\n./x.exe',
-    'wget --output-document x https://example.org/x\necho "$hash  x" | sha256sum --check']) {
-    assert.equal(unsafeInstalls(line).length, 1, line);
+    'wget --output-document x https://example.org/x\necho "$hash  x" | sha256sum --check', 'curl --output x --output y https://example.org/x https://example.org/y\necho "$hash  x" | sha256sum --check',
+    'curl --output-dir y --output x https://example.org/x\necho "$hash  x" | sha256sum --check', 'curl --remote-name-all --output x https://example.org/x https://example.org/y\necho "$hash  x" | sha256sum --check',
+    'curl --config y --output x https://example.org/x\necho "$hash  x" | sha256sum --check', 'curl --output x https://example.org/x -fsSLO https://example.org/y\necho "$hash  x" | sha256sum --check',
+    'sh y; curl --output x https://example.org/x\necho "$hash  x" | sha256sum --check', 'curl --output x https://example.org/x\ntrue || echo "$hash  x" | sha256sum --check']) {
+    assert.equal(unsafeInstalls(line, true).length, 1, line);
   }
-  assert.equal(unsafeInstalls('curl -o a https://example.org/a\ncurl -o b https://example.org/b\nsha256sum --check a.sha256').length, 2);
+  assert.equal(unsafeInstalls('curl -o a https://example.org/a\ncurl -o b https://example.org/b\nsha256sum --check a.sha256', true).length, 2);
+  // PowerShell goes on after a program that fails.
+  assert.equal(unsafeInstalls('curl --output x https://example.org/x\necho "$hash  x" | sha256sum --check', false).length, 1);
   for (const line of ['npm ci', 'npm install --ignore-scripts playwright@1.66.1', 'choco install wixtoolset --version=3.14.1 --yes', '# pip install x', 'dotnet tool restore',
     'curl --output x https://example.org/x\n\necho "$hash  x" | sha256sum --check --quiet',
     'curl --fail --output "$file" "$url"\necho "$sha256  $file" | sha256sum --check # the published hash', 'npm run docs:build',
-    'npm install --prefix "$out/tools" -g --ignore-scripts chart.js@4.4.0 @a/b.c@1.2.3', `docker run example/x@sha256:${'0'.repeat(64)}`, '$page = Invoke-RestMethod "$base/tasks"']) {
-    assert.deepEqual(unsafeInstalls(line), []);
+    'npm install --prefix "$out/tools" -g --ignore-scripts chart.js@4.4.0 @a/b.c@1.2.3', `docker run example/x@sha256:${'0'.repeat(64)}`, local]) {
+    assert.deepEqual(unsafeInstalls(line, true), []);
   }
 });
 

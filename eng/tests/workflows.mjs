@@ -145,11 +145,12 @@ function expressions(value) {
 
 const hasSecret = value => expressions(value).some(expression => /\bsecrets\b/i.test(expression));
 
-// Tools that are downloaded at run time need an exact version, and "null" is a tool that cannot have one here. The packages of
-// Ubuntu have the signature of the distribution. A safe command is the complete line, so that no other command can follow it.
+// Common tools that download other tools. These need an exact version, and "null" is a tool that has no safe form here: for a
+// .NET tool that is .config/dotnet-tools.json. A safe command is the complete line, so that no other command can follow it. The
+// packages of Ubuntu have the signature of the distribution.
 const tools = [
-  [/\b(?:gem|pip3?|pipx|uv|cargo|brew|winget|snap)\s.*\binstall\b/i, null],
-  [/\b(?:npx|bunx|dnx|uvx|pipx run|dotnet tool exec|dotnet new install|gh extension|gh release download|add-apt-repository)\b/i, null],
+  [/\b(?:gem|pip[\d.]*|pipx|uv|cargo|brew|winget|snap|rustup)\s.*\b(?:install|i|add|upgrade)\b/i, null],
+  [/\b(?:npx|bunx|dnx|uvx|pipx run|dotnet tool exec|dotnet new install|gh extension|gh release download|gh repo clone|corepack|add-apt-repository)\b/i, null],
   [/\bnpm .*\b(?:exec|x|create|init)\b/i, null],
   [/\bnpm .*\b(?:install|i|add)\b/i, /^(?=.* --ignore-scripts )npm install(?: --prefix "[^"(`]*"| -[\w-]+)*(?: (?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+)+$/],
   [/\b(?:pnpm|yarn|bun)\s.*\b(?:install|i|add|dlx|x|create)\b/i, null],
@@ -158,26 +159,34 @@ const tools = [
   [/\b(?:docker|podman)\s.*\b(?:run|pull|create)\b/i, /^docker run(?: --rm)? [\w./-]+@sha256:[0-9a-f]{64}$/],
   [/\bchoco .*\b(?:install|upgrade)\b/i, /^choco install [\w.-]+ --version=\d+(?:\.\d+)+(?: --[\w-]+)*$/],
   [/\bdotnet tool (?:install|update)\b/i, null],
-  [/\bgo (?:install|run) \S*[a-z]\.[a-z]+\//, /^(?:GOBIN="[^"(`]*" )?go install [\w./-]+@v\d+\.\d+\.\d+$/],
-  // "$base" is a server that a test starts on this computer.
-  [/\b(?:irm|Invoke-RestMethod|DownloadString|DownloadFile|Start-BitsTransfer)\b/i, /^(?:\$\w+ = )?Invoke-RestMethod "\$base\/[^"(]*"(?: -\w+ (?:\w+|'[^']*'))*$/],
+  [/\bgo (?:install|run)\s.*[a-z]\.[a-z]+\//, /^(?:GOBIN="[^"(`]*" )?go install [\w./-]+@v\d+\.\d+\.\d+$/],
 ];
 
-// Any other download is one file of curl, and the next command compares its checksum.
+// PowerShell asks only "$base", the server that the same script starts on this computer.
+const request = /\b(?:irm|Invoke-RestMethod|DownloadString|DownloadFile|Start-BitsTransfer)\b/i;
+const toBase = /^(?:\$\w+ = )?Invoke-RestMethod "\$base\/[^"(]*"(?: -\w+ (?:\w+|'[^']*'))*$/;
+const localBase = /^\$base = "http:\/\/127\.0\.0\.1:\$\w+"$/;
+
+// Any other download is one file of curl, and the next command compares its checksum. The script must stop at an error, which
+// PowerShell does not do for a program.
 const download = /\b(?:curl|wget|iwr|Invoke-WebRequest)\b/i;
 const toFile = /^curl(?: (?!#|--(?:o|remote|next|config)|-\w*[oOJK])[^\s|`(<>;&]+)* --output ("?)([\w$./-]+)\1(?: (?!#|--(?:o|remote|next|config)|-\w*[oOJK])[^\s|`(<>;&]+)*$/;
 const checksum = /^echo "(?:\$\w+|[0-9a-f]{64}) ([\w$./-]+)" \| sha256sum --check(?: --quiet)?(?: #.*)?$/;
 
-export function unsafeInstalls(text) {
+export function unsafeInstalls(text, stopsAtErrors) {
   const code = text.split(/\r?\n/).map(line => line.trim()).filter(line => !line.startsWith('#')).join('\n');
   // A command can continue on the next line, after "\" in Bash and after "`" in PowerShell.
   const lines = code.replace(/[\\`]\n/g, ' ').split('\n').map(line => line.replace(/\s+/g, ' ')).filter(line => line !== '');
+  const bases = lines.filter(line => /\$base\s*=/i.test(line));
+  const isLocal = bases.length > 0 && bases.every(line => localBase.test(line));
   const isChecked = (line, next = '') => {
     const file = toFile.exec(line)?.[2];
-    return file !== undefined && file === checksum.exec(next)?.[1];
+    return stopsAtErrors && file !== undefined && file === checksum.exec(next)?.[1];
   };
   return lines.filter((line, index) =>
-    (download.test(line) && !isChecked(line, lines[index + 1])) || tools.some(([tool, safe]) => tool.test(line) && !safe?.test(line)));
+    (download.test(line) && !isChecked(line, lines[index + 1])) ||
+    (request.test(line) && !(isLocal && toBase.test(line))) ||
+    tools.some(([tool, safe]) => tool.test(line) && !safe?.test(line)));
 }
 
 // Every published file has an attestation of its origin and one of its components, a job without secrets compares it with its
@@ -259,7 +268,9 @@ export function findProblems(file, text) {
       for (const expression of expressions([step.run, step.shell, step['working-directory'], step.with?.script])) {
         if (!/^matrix\.[\w-]+$/.test(expression)) problems.push(`${title}: the expression ${expression} becomes part of a script`);
       }
-      for (const line of unsafeInstalls(step.run ?? '')) problems.push(`${title}: a tool without an exact version, or a download without a checksum: ${line}`);
+      for (const line of unsafeInstalls(step.run ?? '', step.shell === 'bash')) {
+        problems.push(`${title}: a tool without an exact version, or a download without its checksum in the next line of a Bash script: ${line}`);
+      }
       if (uses(step, 'actions/checkout') && step.with?.['persist-credentials'] !== 'false') {
         problems.push(`${title}: the token stays in the git settings`);
       }
