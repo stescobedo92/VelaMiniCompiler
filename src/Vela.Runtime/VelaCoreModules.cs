@@ -449,7 +449,7 @@ public static class VelaEnvironment
     public static void Initialize(string[] arguments)
     {
         _arguments = arguments ?? [];
-        VelaConsole.UseUtf8WhenRedirected();
+        VelaConsole.PrepareOutput();
     }
 
     public static Option<string> Get(string name) => Environment.GetEnvironmentVariable(name) is { } value ? Option.Some(value) : Option.None<string>();

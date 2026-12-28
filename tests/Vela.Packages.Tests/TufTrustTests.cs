@@ -502,6 +502,32 @@ public sealed class TufTrustTests : IDisposable
     }
 
     [Fact]
+    public async Task TrustStore_IsReadWhileAnotherCommandSavesIt()
+    {
+        var store = new TufTrustStore(TrustDirectory);
+        using var root = JsonDocument.Parse("{\"signed\":{}}");
+        var record = new TufTrustRecord(RegistryUrl, "anchor", 1, 0, root.RootElement);
+        store.Save(record);
+
+        // Windows does not replace a file that is open.
+        var saving = Task.Run(() =>
+        {
+            for (var version = 1; version <= 50; version++)
+            {
+                store.Save(record with { TargetsVersion = version });
+            }
+        });
+        while (!saving.IsCompleted)
+        {
+            Assert.Equal("anchor", store.TryLoad(RegistryUrl)?.Anchor);
+            await Task.Delay(1);
+        }
+
+        await saving;
+        Assert.Equal(50, store.TryLoad(RegistryUrl)?.TargetsVersion);
+    }
+
+    [Fact]
     public void TrustStore_SaveIsReadBackAndOwnerOnlyOnUnix()
     {
         var store = new TufTrustStore(TrustDirectory);

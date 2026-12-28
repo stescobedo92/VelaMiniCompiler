@@ -64,6 +64,7 @@ public sealed class CallbackAndCapabilityTests
 
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => item.Message)));
         Assert.Contains("VelaText.FromString", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Matches(@"string Import_echo_echo\(string value0, string sourceLocation\)\s*\{\s*VelaConsole\.Flush\(\);", compilation.GeneratedSource!);
         Assert.Contains("out VelaAbiBuffer", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("VelaAbiStatus.Success", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("ToUtf8String()", compilation.GeneratedSource, StringComparison.Ordinal);
@@ -80,7 +81,7 @@ public sealed class CallbackAndCapabilityTests
             "0.1.0",
             "win-x64",
             "vela_echo.dll",
-            [new VelaFfiExport("echo", "vela_vela_echo_echo", ["Text"], "Text")],
+            [new VelaFfiExport("echo", "vela_vela_echo_echo", ["Text"], "Text"), new VelaFfiExport("beep", "vela_vela_echo_beep", [], "Unit")],
             abiVersion: 1);
         var compilation = VelaCompiler.Compile(
             new SourceText("""
@@ -95,6 +96,7 @@ public sealed class CallbackAndCapabilityTests
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => item.Message)));
         Assert.Contains("ToManagedString()", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.DoesNotContain("out VelaAbiBuffer", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("internal static void Import_echo_beep() { VelaConsole.Flush(); RawImport_echo_beep(); }", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]
