@@ -238,7 +238,7 @@ public static class VelaPackageArchiveInspector
     /// follows a Zip64 record when a field holds a marker. This check reads the same signature and accepts only a record that
     /// ends the file, has no markers and directly follows its directory, so there is no other record to choose.
     /// </remarks>
-    internal static void EnsureBoundedDirectory(FileStream stream, int maxEntries)
+    internal static void EnsureBoundedDirectory(Stream stream, int maxEntries)
     {
         const int EndRecordLength = 22;
         ReadOnlySpan<byte> endRecordSignature = "PK\u0005\u0006"u8;

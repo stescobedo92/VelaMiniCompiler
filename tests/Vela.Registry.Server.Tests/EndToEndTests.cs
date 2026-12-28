@@ -131,16 +131,26 @@ public sealed class EndToEndTests
 
         // The registry now has another archive for the same version, with a valid signature.
         var changed = await ReplaceArchiveAsync(registry, user, "acme.greeting", GreetingSource(1000));
-        foreach (var arguments in new[] { new[] { "package", "restore", app }, ["package", "restore", app, "--locked"], ["package", "update", app] })
+        var cleanCache = Path.Combine(user.Root, "clean-cache");
+        foreach (var (arguments, cache) in new[]
         {
+            (new[] { "package", "restore", app }, cleanCache),
+            (["package", "restore", app, "--locked"], cleanCache),
+            (["package", "update", app], user.CachePath)
+        })
+        {
+            user.Environment["VELA_CACHE_DIR"] = cache;
             var refusal = await user.FailAsync(arguments);
             Assert.Contains("another archive for 'acme.greeting' 1.0.0 than vela.lock records", refusal, StringComparison.Ordinal);
             Assert.Contains(changed, refusal, StringComparison.Ordinal);
             Assert.Contains("delete the entry of 'acme.greeting' from vela.lock", refusal, StringComparison.Ordinal);
         }
 
-        // The copy in the cache was not lost, and changing only the range does not avoid the check.
+        // The copy in the cache was not lost: a restore uses the archive of the lock, not the new one.
+        await user.SucceedAsync("package", "restore", app, "--locked");
         Assert.Contains("42", await user.SucceedAsync("run", app), StringComparison.Ordinal);
+
+        // Changing only the range asks the registry again, and does not avoid the check.
         var manifest = await File.ReadAllTextAsync(Path.Combine(app, "vela.toml"));
         await File.WriteAllTextAsync(Path.Combine(app, "vela.toml"), manifest.Replace("^1.0.0", ">=1.0.0", StringComparison.Ordinal));
         Assert.Contains("another archive", await user.FailAsync("package", "restore", app), StringComparison.Ordinal);
@@ -160,6 +170,48 @@ public sealed class EndToEndTests
         await user.SucceedAsync("package", "restore", app);
         Assert.Contains(changed, await File.ReadAllTextAsync(lockPath), StringComparison.Ordinal);
         Assert.Contains("1042", await user.SucceedAsync("run", app), StringComparison.Ordinal);
+    }
+
+    /// <summary>A clean checkout on a computer that has the packages, with no network or with the registry down.</summary>
+    [Fact]
+    public async Task ALockedProjectIsRestoredWithoutTheRegistry()
+    {
+        using var user = VelaCommand.Create();
+        string app;
+        await using (var registry = await RegistryFixture.CreateAsync())
+        {
+            using var ana = await registry.SignUpAsync("ana");
+            user.Environment["VELA_REGISTRY_SOURCE"] = registry.Address + "v3/index.json";
+            user.Environment["VELA_API_KEY"] = await ana.CreateKeyAsync();
+            await user.SucceedAsync("package", "trust", "--fingerprint", (await registry.GetJsonAsync("api/v1/site")).GetProperty("tufRootFingerprint").GetString()!);
+            await PublishAsync(user, "acme.numbers", "1.0.0", "fn numbers_two() -> Int { return 2; }");
+            await PublishAsync(user, "acme.greeting", "1.0.0", GreetingSource(0), "acme.numbers = \"^1.0.0\"");
+            app = user.CreateProject("demo", "application", App);
+            await user.SucceedAsync("package", "add", "acme.greeting@^1.0.0", app);
+        }
+
+        var locked = await File.ReadAllTextAsync(Path.Combine(app, "vela.lock"));
+        await user.SucceedAsync("package", "restore", app);
+        await user.SucceedAsync("package", "restore", app, "--locked", "--offline");
+
+        // Somebody edits the shared copy, for example while debugging. No program is built with it, and a restore repairs it.
+        var source = Path.Combine(CopyOf("acme.numbers"), "src", "lib.vela");
+        await File.WriteAllTextAsync(source, "fn numbers_two() -> Int { return 3; }");
+        var refusal = await user.FailAsync("run", app);
+        Assert.Contains("The copy of 'acme.numbers' 1.0.0 in the package cache is not the one that was restored", refusal, StringComparison.Ordinal);
+        Assert.Contains("vela package restore", refusal, StringComparison.Ordinal);
+        await user.SucceedAsync("package", "restore", app, "--offline");
+        Assert.Contains("42", await user.SucceedAsync("run", app), StringComparison.Ordinal);
+        Assert.Equal(locked, await File.ReadAllTextAsync(Path.Combine(app, "vela.lock")));
+
+        Directory.Delete(CopyOf("acme.numbers"), recursive: true);
+        var missing = await user.FailAsync("package", "restore", app, "--offline");
+        Assert.Contains("'acme.numbers' version '1.0.0'", missing, StringComparison.Ordinal);
+        Assert.Contains("without --offline", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain("--offline", await user.FailAsync("package", "restore", app), StringComparison.Ordinal);
+
+        string CopyOf(string package) => Path.GetDirectoryName(Assert.Single(
+            Directory.EnumerateFiles(user.CachePath, "vela.toml", SearchOption.AllDirectories), file => file.Contains(package, StringComparison.Ordinal)))!;
     }
 
     /// <summary>Follows docs/guides/publish-packages.md with the packages of examples/packages.</summary>

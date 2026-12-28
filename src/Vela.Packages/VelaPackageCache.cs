@@ -186,13 +186,12 @@ public sealed class VelaPackageCache
         return value is "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Stores a tree and records where it came from.</summary>
+    /// <summary>Stores a tree that has no archive and records where it came from.</summary>
     /// <param name="name">The package name.</param>
     /// <param name="version">The package version.</param>
     /// <param name="sourceDirectory">The tree to copy.</param>
     /// <param name="verifiedSource">The registry whose signed metadata verified it, if any.</param>
-    /// <param name="archiveSha256">The SHA-256 of the archive that it was extracted from, if any.</param>
-    internal string StoreExtracted(string name, string version, string sourceDirectory, string? verifiedSource, string? archiveSha256 = null)
+    internal string StoreExtracted(string name, string version, string sourceDirectory, string? verifiedSource)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         var destination = GetPackagePath(name, version);
@@ -201,22 +200,138 @@ public sealed class VelaPackageCache
         Directory.CreateDirectory(parent);
 
         var staging = Path.Combine(parent, $".staging-{Guid.NewGuid():N}");
-        string? retired = null;
         try
         {
             CopyDirectory(sourceDirectory, staging);
-            var marker = Path.Combine(staging, VerifiedMarkerFileName);
-            File.Delete(marker);
-            File.WriteAllText(Path.Combine(staging, ArchiveMarkerFileName), archiveSha256);
-            if (verifiedSource is not null)
+            Place(name, version, staging, verifiedSource, archiveSha256: null);
+        }
+        finally
+        {
+            DeleteInsideCache(staging);
+        }
+
+        return destination;
+    }
+
+    /// <summary>Extracts a verified archive as the copy of a version, and keeps the archive to check that copy later.</summary>
+    /// <param name="name">The package name.</param>
+    /// <param name="version">The package version.</param>
+    /// <param name="archivePath">The archive; it may be the one that the cache has already.</param>
+    /// <param name="source">What the copy is recorded to come from.</param>
+    /// <param name="sha256">The SHA-256 of the archive, in lower case.</param>
+    /// <returns>The directory of the copy.</returns>
+    /// <exception cref="VelaDependencyArchiveException">The archive cannot be extracted safely.</exception>
+    internal string Install(string name, string version, string archivePath, string source, string sha256)
+    {
+        var destination = GetPackagePath(name, version);
+        var parent = Path.GetDirectoryName(destination)!;
+        EnsureInsideCache(parent);
+        Directory.CreateDirectory(parent);
+        var staging = Path.Combine(parent, $".staging-{Guid.NewGuid():N}");
+        try
+        {
+            VelaDependencyArchive.Unpack(archivePath, staging);
+
+            // Cache the archive only after its structure has been accepted as well.
+            if (archivePath != GetArchivePath(name, version))
             {
-                File.WriteAllText(marker, verifiedSource);
+                StoreArchive(name, version, archivePath);
             }
 
-            if (Directory.Exists(destination))
+            Place(name, version, staging, source, sha256);
+        }
+        finally
+        {
+            DeleteInsideCache(staging);
+        }
+
+        return destination;
+    }
+
+    /// <summary>
+    /// Opens a copy of the archive with a known hash. When the files of the copy changed, they are extracted again from the
+    /// archive in the cache, so a change on this computer cannot survive behind a marker.
+    /// </summary>
+    /// <returns>Whether the copy is there; <see langword="false"/> when the cache does not have that archive.</returns>
+    internal bool TryOpen(string name, string version, string source, string sha256)
+    {
+        var intact = IsIntact(name, version, out var cached);
+        if (!string.Equals(cached, sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!intact || ReadVerifiedSource(name, version) != source)
+        {
+            Install(name, version, GetArchivePath(name, version), source, sha256);
+        }
+
+        return true;
+    }
+
+    /// <summary>Checks that a copy still has exactly the files of the archive that it was extracted from.</summary>
+    /// <param name="name">The package name.</param>
+    /// <param name="version">The package version.</param>
+    /// <param name="archiveSha256">
+    /// The SHA-256 of that archive as the cache has it now, or <see langword="null"/> when there is none.
+    /// </param>
+    /// <returns>
+    /// Whether nothing changed. A version that its registry serves as a directory has no archive to compare with, so it is
+    /// intact without a hash, and a lock file that records one does not accept it.
+    /// </returns>
+    public bool IsIntact(string name, string version, out string? archiveSha256)
+    {
+        archiveSha256 = null;
+        var recorded = ReadMarker(name, version, ArchiveMarkerFileName);
+        var archive = new FileInfo(GetArchivePath(name, version));
+
+        // Copies made by older versions of vela have the archive and no marker for it.
+        if (recorded is { Length: 0 } || !archive.Exists)
+        {
+            return string.IsNullOrEmpty(recorded);
+        }
+
+        // One handle for the hash and the files, so they are the same archive.
+        using var stream = new FileStream(archive.FullName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        archiveSha256 = Convert.ToHexStringLower(SHA256.HashData(stream));
+        if (recorded is not null && recorded != archiveSha256)
+        {
+            return false;
+        }
+
+        try
+        {
+            return HasExtracted(name, version)
+                && VelaDependencyArchive.HasSameFiles(stream, GetPackagePath(name, version), VerifiedMarkerFileName, ArchiveMarkerFileName);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or VelaDependencyArchiveException)
+        {
+            return false;
+        }
+    }
+
+    // Writes the markers inside the new tree, and then moves it to its place.
+    private void Place(string name, string version, string staging, string? source, string? archiveSha256)
+    {
+        var marker = Path.Combine(staging, VerifiedMarkerFileName);
+        File.Delete(marker);
+        File.WriteAllText(Path.Combine(staging, ArchiveMarkerFileName), archiveSha256);
+        if (source is not null)
+        {
+            File.WriteAllText(marker, source);
+        }
+
+        var destination = GetPackagePath(name, version);
+        var retired = Path.Combine(Path.GetDirectoryName(destination)!, $".retired-{Guid.NewGuid():N}");
+        try
+        {
+            try
             {
-                retired = Path.Combine(parent, $".retired-{Guid.NewGuid():N}");
                 Directory.Move(destination, retired);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // There was no copy, or a concurrent restore is replacing it too.
             }
 
             try
@@ -230,33 +345,12 @@ public sealed class VelaPackageCache
         }
         finally
         {
-            DeleteInsideCache(staging);
-            if (retired is not null)
-            {
-                DeleteInsideCache(retired);
-            }
+            DeleteInsideCache(retired);
         }
-
-        return destination;
     }
 
     /// <summary>Returns the registry source recorded when the cached copy was verified, or <see langword="null"/>.</summary>
     internal string? ReadVerifiedSource(string name, string version) => ReadMarker(name, version, VerifiedMarkerFileName);
-
-    /// <summary>
-    /// Returns the SHA-256 of the archive that the cached copy was extracted from, or <see langword="null"/> when it was
-    /// not extracted from one. Copies made by older versions of vela have only the archive itself.
-    /// </summary>
-    public string? FindArchiveSha256(string name, string version)
-    {
-        if (ReadMarker(name, version, ArchiveMarkerFileName) is { } recorded)
-        {
-            return recorded.Length == 0 ? null : recorded;
-        }
-
-        var archive = GetArchivePath(name, version);
-        return File.Exists(archive) ? Tuf.TufVerifier.ComputeSha256Hex(archive) : null;
-    }
 
     private string? ReadMarker(string name, string version, string fileName)
     {

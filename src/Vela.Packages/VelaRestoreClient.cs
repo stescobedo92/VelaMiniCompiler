@@ -179,6 +179,51 @@ public sealed class VelaRestoreClient : IDisposable
         }
     }
 
+    /// <summary>Finds the archive that a lock file records in the cache, without asking its registry.</summary>
+    /// <remarks>
+    /// The copy must come from the same registry, which was verified when it was downloaded. The hash says which archive it is,
+    /// so nothing that the registry answers now could make it another one. Files that changed are extracted again.
+    /// </remarks>
+    /// <param name="packageName">The package name.</param>
+    /// <param name="registryUrl">The registry source.</param>
+    /// <param name="locked">The recorded archive.</param>
+    /// <returns>The package, or <see langword="null"/> when the cache does not have that archive from that registry.</returns>
+    /// <exception cref="VelaRegistryRestoreException">The address of the registry is not valid.</exception>
+    public VelaRestoredPackage? FindLocked(string packageName, string registryUrl, VelaLockedArchive locked)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(registryUrl);
+        ArgumentNullException.ThrowIfNull(locked);
+        var registryUri = VelaRegistrySource.ParseAddress(registryUrl);
+        if (!VelaPackageName.IsValid(packageName) || !VelaPackageName.IsValidVersion(locked.Version))
+        {
+            return null;
+        }
+
+        var cache = _cache.ForRegistry(registryUri);
+        if (cache.ReadVerifiedSource(packageName, locked.Version) is not { } marker)
+        {
+            return null;
+        }
+
+        // A registry with a pinned root never goes back to unsigned copies.
+        var source = TufTrustStore.NormalizeSource(registryUri);
+        return IsFrom(marker, source, unsignedAllowed: MayBeUnsigned()) && cache.TryOpen(packageName, locked.Version, marker, locked.Sha256.ToLowerInvariant())
+            ? Describe(packageName, locked.Version, cache.GetPackagePath(packageName, locked.Version), locked.Sha256.ToLowerInvariant())
+            : null;
+
+        bool MayBeUnsigned()
+        {
+            try
+            {
+                return UnsignedAllowed(isHttp: !registryUri.IsFile) && GetExplicitRoot() is null && _trustStore.TryLoad(source) is null;
+            }
+            catch (TufVerificationException exception)
+            {
+                throw NotTrusted(registryUri, exception);
+            }
+        }
+    }
+
     /// <summary>Pins the root of a registry whose fingerprint the user obtained from a trusted place.</summary>
     /// <param name="registryUrl">The registry source.</param>
     /// <param name="fingerprint">
@@ -485,20 +530,17 @@ public sealed class VelaRestoreClient : IDisposable
 
         var sha256 = target?.Hashes?.Sha256?.ToLowerInvariant() ?? TufVerifier.ComputeSha256Hex(workspace.ArchivePath);
         EnsureLocked(locked, trust, packageName, versionText, sha256);
-        var extractedPath = VelaDependencyArchive.Unpack(workspace.ArchivePath, workspace.ExtractDirectory);
-
-        // Cache the archive only after its signed hash and archive structure have both been accepted.
-        cache.StoreArchive(packageName, versionText, workspace.ArchivePath);
 
         // Record where this copy came from: the verified source for signed restores, or explicit
         // unsigned provenance so graph resolution can tell it apart from an unverified planted copy.
         var sourceMarker = target is not null
             ? trust.Source
             : VelaPackageCache.UnsignedMarkerPrefix + trust.Source;
-        var cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, sourceMarker, sha256);
-        var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
-        return new VelaRestoredPackage(packageName, versionText, cachedPath, manifest) { ArchiveSha256 = sha256 };
+        return Describe(packageName, versionText, cache.Install(packageName, versionText, workspace.ArchivePath, sourceMarker, sha256), sha256);
     }
+
+    private static VelaRestoredPackage Describe(string packageName, string versionText, string path, string? archiveSha256) =>
+        new(packageName, versionText, path, VelaPackageManifest.FromToml(Path.Combine(path, "vela.toml"))) { ArchiveSha256 = archiveSha256 };
 
     private static bool TryGetCached(
         VelaPackageCache cache,
@@ -518,53 +560,34 @@ public sealed class VelaRestoreClient : IDisposable
         // The cache is shared by every source, so every restore is scoped to its own provenance: signed
         // restores require the exact verified source, and explicitly unsigned restores require the exact
         // unsigned marker for that same source. Markerless or foreign copies are fetched again.
-        var marker = cache.ReadVerifiedSource(packageName, versionText);
-        if (!string.Equals(marker, trust.Source, StringComparison.Ordinal)
-            && (trust.Required || !string.Equals(marker, VelaPackageCache.UnsignedMarkerPrefix + trust.Source, StringComparison.Ordinal)))
+        if (!IsFrom(cache.ReadVerifiedSource(packageName, versionText), trust.Source, unsignedAllowed: !trust.Required))
         {
             return false;
         }
 
-        var cachedPath = cache.GetPackagePath(packageName, versionText);
         string? sha256;
-        if (target is null)
-        {
-            sha256 = cache.FindArchiveSha256(packageName, versionText);
-            if (locked is not null && locked.Version == versionText && !string.Equals(locked.Sha256, sha256, StringComparison.OrdinalIgnoreCase))
-            {
-                // Another project may have restored it from a registry that changed. Look at what the registry has now.
-                return false;
-            }
-        }
-        else
+        if (target is not null)
         {
             sha256 = target.Hashes!.Sha256.ToLowerInvariant();
-            var cachedArchive = cache.GetArchivePath(packageName, versionText);
-            if (!File.Exists(cachedArchive))
+            if (!cache.TryOpen(packageName, versionText, trust.Source, sha256))
             {
                 return false;
             }
-
-            try
-            {
-                TufVerifier.VerifyArchive(cachedArchive, target);
-            }
-            catch (TufVerificationException)
-            {
-                return false;
-            }
-
-            // Rebuild the extracted tree from the authenticated archive so local tampering cannot survive
-            // behind a provenance marker.
-            using var workspace = RestoreWorkspace.Create();
-            var extractedPath = VelaDependencyArchive.Unpack(cachedArchive, workspace.ExtractDirectory);
-            cachedPath = cache.StoreExtracted(packageName, versionText, extractedPath, trust.Source, sha256);
+        }
+        else if (!cache.IsIntact(packageName, versionText, out sha256)
+            || (locked is not null && locked.Version == versionText && !string.Equals(locked.Sha256, sha256, StringComparison.OrdinalIgnoreCase)))
+        {
+            // Another project may have restored it from a registry that changed. Look at what the registry has now.
+            return false;
         }
 
-        var manifest = VelaPackageManifest.FromToml(Path.Combine(cachedPath, "vela.toml"));
-        restored = new VelaRestoredPackage(packageName, versionText, cachedPath, manifest) { ArchiveSha256 = sha256 };
+        restored = Describe(packageName, versionText, cache.GetPackagePath(packageName, versionText), sha256);
         return true;
     }
+
+    private static bool IsFrom(string? marker, string source, bool unsignedAllowed) =>
+        string.Equals(marker, source, StringComparison.Ordinal)
+        || (unsignedAllowed && string.Equals(marker, VelaPackageCache.UnsignedMarkerPrefix + source, StringComparison.Ordinal));
 
     private bool UnsignedAllowed(bool isHttp) =>
         _options.AllowUnsigned || (isHttp ? _options.AllowUnsignedHttp : _options.AllowUnsignedFile);

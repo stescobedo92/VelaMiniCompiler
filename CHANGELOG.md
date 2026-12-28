@@ -7,6 +7,7 @@
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, packages:** a project that takes packages from two registries stops when two packages want the same name from each one. Declare that package in `vela.toml` with the `source` that you trust. A published package that uses a local path or names another registry is refused, and so is a registry address with a user name or a password, which Vela never sent.
 - **Changed, packages:** `vela check` and `vela vet` no longer create or change `vela.lock`. `vela package restore`, `vela build`, `vela run` and `vela test` do it, as before.
+- **Changed, packages:** `vela package restore` does not ask the registry about a package that the cache has with the SHA-256 of `vela.lock`. If the registry replaced that archive, `vela package update` and a computer without the package say so, as before.
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 - **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
@@ -21,6 +22,8 @@
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
 
+- **Packages:** `vela package restore` works without the network when the cache has what `vela.lock` records, and `--offline` makes sure that it does not use it.
+
 ### Fixed
 
 - **Packages:** version 0.1.1 of `vela.std.cli`, `vela.std.config`, `vela.std.http`, `vela.std.log` and `vela.std.test` states its license, Apache-2.0.
@@ -33,6 +36,7 @@
 Compile your programs again to include the changes in collections, processes, JSON and GraphQL.
 
 - **Packages:** somebody who publishes in one registry cannot take the place of a package that comes from another one. `vela package update` shows every package whose registry changes, and `--locked` fails when `vela.lock` has a version that `vela.toml` does not accept.
+- **Packages:** every command checks that the files of a package in the cache are still the ones of its archive, and that the archive is the one in `vela.lock`. Until 0.14 a file that something changed in the cache became part of the program.
 - **Packages:** `vela.std.log` 0.1.1 writes a message with control characters, such as a line break, as a JSON text. It cannot add a false line to the log or change the terminal of whoever reads it.
 - **Packages:** `vela.std.http` 0.1.1 refuses a line break in the host, the path or the content type of a request, and a space in the path, before it connects.
 - **Packages:** `vela package pack` stops when a file or a folder of the package is a link, so a link in a pull request cannot publish a private file of the computer. No command writes `vela.lock` through a link.

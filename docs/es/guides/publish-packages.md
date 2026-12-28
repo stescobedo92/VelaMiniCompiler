@@ -148,4 +148,4 @@ vela build --locked
 
 `--locked` falla en lugar de modificar `vela.lock`. Ocurre cuando el archivo falta, cuando no corresponde a `vela.toml`, cuando tiene una versión que un intervalo no acepta y cuando un paquete no tiene resumen. Sin esa opción, `restore` corrige el archivo, y en CI nadie notaría que no se guardó en el repositorio.
 
-`VELA_HOME` cambia de lugar la caché, los registros de confianza, el registro predeterminado y las credenciales guardadas. Conserva su directorio `cache` entre ejecuciones para no descargar los paquetes otra vez.
+`VELA_HOME` cambia de lugar la caché, los registros de confianza, el registro predeterminado y las credenciales guardadas. Conserva su directorio `cache` entre ejecuciones para no descargar los paquetes otra vez: `restore` comprueba lo que hay con `vela.lock` y solo pide al registro lo que falta.

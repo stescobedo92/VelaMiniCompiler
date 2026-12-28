@@ -198,14 +198,14 @@ internal static partial class VelaCommandLine
             }
 
             renderer.Status("Restoring", project);
-            var graph = await VelaPackageRestorer.RestoreAsync(project, client, lockedOnly: options.Locked, cancellationToken: cancellationToken);
+            var graph = await VelaPackageRestorer.RestoreAsync(project, client, lockedOnly: options.Locked, offline: options.Offline, cancellationToken: cancellationToken);
             PrintRegistryPackages(graph.LockFilePath, renderer);
             return 0;
         }
 
-        if (options.Locked)
+        if (options.Locked || options.Offline)
         {
-            return Fail(renderer, "Option --locked restores a project as its vela.lock says; it does not apply to one named package.");
+            return Fail(renderer, $"Option {(options.Locked ? "--locked restores a project as its vela.lock says" : "--offline restores a project from the package cache")}; it does not apply to one named package.");
         }
 
         var version = options.VersionOverride ?? "*";

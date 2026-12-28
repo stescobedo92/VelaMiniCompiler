@@ -15,12 +15,14 @@ public static class VelaPackageRestorer
     /// <param name="lockedOnly">
     /// Whether the lock file must already record everything: the restore then fails instead of writing it.
     /// </param>
+    /// <param name="offline">Whether to use only the cache. Without it, the registry is asked for what the cache does not have.</param>
     /// <param name="cancellationToken">Cancels the restore.</param>
     /// <returns>The resolved graph.</returns>
     /// <exception cref="VelaPackageException">The graph is invalid.</exception>
     /// <exception cref="VelaRegistryRestoreException">A package cannot be found, downloaded or verified.</exception>
     public static async Task<VelaPackageGraph> RestoreAsync(
-        string packagePath, VelaRestoreClient client, Func<string, bool>? update = null, bool lockedOnly = false, CancellationToken cancellationToken = default)
+        string packagePath, VelaRestoreClient client, Func<string, bool>? update = null, bool lockedOnly = false, bool offline = false,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
         var manifestPath = VelaPackageResolver.ResolveManifestPath(packagePath);
@@ -32,7 +34,7 @@ public static class VelaPackageRestorer
                 static entry => entry.Key, entry => update(entry.Key) ? entry.Value with { VersionRange = null } : entry.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        var graph = await new VelaPackageGraphBuilder(locked, request => LocateAsync(client, request, cancellationToken)).BuildAsync(manifestPath).ConfigureAwait(false);
+        var graph = await new VelaPackageGraphBuilder(locked, request => LocateAsync(client, request, offline, cancellationToken)).BuildAsync(manifestPath).ConfigureAwait(false);
         if (lockedOnly)
         {
             VelaPackageResolver.EnsureLockIsCurrent(graph, locked);
@@ -45,7 +47,8 @@ public static class VelaPackageRestorer
         return graph;
     }
 
-    private static async ValueTask<VelaLocatedPackage> LocateAsync(VelaRestoreClient client, VelaPackageRequest request, CancellationToken cancellationToken)
+    private static async ValueTask<VelaLocatedPackage> LocateAsync(
+        VelaRestoreClient client, VelaPackageRequest request, bool offline, CancellationToken cancellationToken)
     {
         if (request.Source is null)
         {
@@ -53,6 +56,17 @@ public static class VelaPackageRestorer
                 $"Dependency '{request.Name}' in '{request.ManifestPath}' names no registry, and there is no default one. Write "
                 + $"'{request.Name} = {{ version = \"{request.VersionRange}\", source = \"https://HOST/v3/index.json\" }}', or set a default with "
                 + "'vela package source https://HOST/v3/index.json'.");
+        }
+
+        // What the lock file records needs no registry: its hash says which archive it is.
+        if (request.LockedArchive is { } archive && archive.Version == request.LockedVersion && client.FindLocked(request.Name, request.Source, archive) is { } cached)
+        {
+            return new VelaLocatedPackage(cached.Path, cached.ArchiveSha256);
+        }
+
+        if (offline)
+        {
+            return VelaPackageResolver.FindInCache(request, "Run 'vela package restore' without --offline");
         }
 
         try

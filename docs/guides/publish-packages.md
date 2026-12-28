@@ -210,4 +210,5 @@ when an archive has no hash. Without the option,
 
 `VELA_HOME` moves the cache, the trust records, the default registry and the
 stored credentials to another directory. Cache its `cache` directory to avoid
-downloading packages again.
+downloading packages again: `restore` checks what is there against `vela.lock`, and
+asks the registry only for what is missing.

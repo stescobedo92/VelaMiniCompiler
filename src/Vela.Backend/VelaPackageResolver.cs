@@ -62,6 +62,7 @@ public sealed class VelaPackageException(string message) : Exception(message)
 public sealed partial class VelaPackageResolver
 {
     private const string ManifestFileName = "vela.toml";
+    private const string RestoreRemedy = "Run 'vela package restore' in the project";
     private static readonly Regex PackageNamePattern = PackageNameRegex();
     private static readonly Regex RegistryDependencyPattern = RegistryDependencyRegex();
 
@@ -72,7 +73,7 @@ public sealed partial class VelaPackageResolver
         var rootManifestPath = ResolveManifestPath(packagePath);
 
         // Looking into the cache never waits, so the builder has always finished when it returns.
-        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), static request => ValueTask.FromResult(FindInCache(request)))
+        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), static request => ValueTask.FromResult(FindInCache(request, RestoreRemedy)))
             .BuildAsync(rootManifestPath).AsTask().GetAwaiter().GetResult();
         if (writeLockFile)
         {
@@ -245,8 +246,11 @@ public sealed partial class VelaPackageResolver
         !string.IsNullOrWhiteSpace(source) && !source.Contains('\0')
         && !(Uri.TryCreate(source, UriKind.Absolute, out var address) && address.IsFile && address.LocalPath.Contains('\0'));
 
-    /// <summary>Finds a restored copy that was verified against the dependency's registry.</summary>
-    private static VelaLocatedPackage FindInCache(VelaPackageRequest request)
+    /// <summary>Finds a restored copy that was verified against the dependency's registry and has not changed since.</summary>
+    /// <param name="request">The dependency.</param>
+    /// <param name="remedy">What the user can do when there is none, as a sentence without its period.</param>
+    /// <exception cref="VelaPackageException">There is no such copy.</exception>
+    internal static VelaLocatedPackage FindInCache(VelaPackageRequest request, string remedy)
     {
         var sourceUri = Uri.TryCreate(request.Source, UriKind.Absolute, out var parsed) ? parsed : null;
         var cache = new VelaPackageCache();
@@ -255,19 +259,26 @@ public sealed partial class VelaPackageResolver
         if (scopedCache.FindExtracted(request.Name, wanted, sourceUri) is { } cached)
         {
             var version = Path.GetFileName(cached);
-            var archive = scopedCache.FindArchiveSha256(request.Name, version);
-            return request.LockedArchive is not { } locked || locked.Version != version || string.Equals(locked.Sha256, archive, StringComparison.OrdinalIgnoreCase)
+            var intact = scopedCache.IsIntact(request.Name, version, out var archive);
+            if (request.LockedArchive is { } locked && locked.Version == version && !string.Equals(locked.Sha256, archive, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new VelaPackageException(
+                    $"The copy of '{request.Name}' {version} in the package cache does not come from the archive that vela.lock records: "
+                    + $"its SHA-256 is {archive ?? "unknown"}, and the lock has {locked.Sha256}. {remedy}, which checks what the registry has.");
+            }
+
+            return intact
                 ? new VelaLocatedPackage(cached, archive)
                 : throw new VelaPackageException(
-                    $"The copy of '{request.Name}' {version} in the package cache does not come from the archive that vela.lock records: "
-                    + $"its SHA-256 is {archive ?? "unknown"}, and the lock has {locked.Sha256}. Run 'vela package restore' in the project, which checks what the registry has.");
+                    $"The copy of '{request.Name}' {version} in the package cache is not the one that was restored: its files are not those of its archive. "
+                    + $"{remedy}, which replaces it.");
         }
 
         var origin = $"Dependency '{request.Name}' version '{wanted}' in '{request.ManifestPath}'";
         throw new VelaPackageException(scopedCache.FindExtracted(request.Name, wanted) is not null
-            ? $"{origin} is cached, but that copy was not verified against '{request.Source}'. Run 'vela package restore' in the project"
+            ? $"{origin} is cached, but that copy was not verified against '{request.Source}'. {remedy}"
               + $" (for an explicitly unsigned registry, set {VelaRestoreOptions.AllowUnsignedVariable}=1)."
-            : $"{origin} is not in the local package cache. Run 'vela package restore' in the project.");
+            : $"{origin} is not in the local package cache. {remedy}.");
     }
 
     internal static Dictionary<string, VelaPackageLockPackage> ReadLock(string manifestPath)

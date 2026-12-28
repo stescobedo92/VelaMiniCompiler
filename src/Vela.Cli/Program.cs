@@ -1410,7 +1410,7 @@ internal static partial class VelaCommandLine
         renderer.Detail(string.Empty, "vela package logout [--source url]");
         renderer.Detail(string.Empty, "vela package search [query] [--source url]");
         renderer.Detail(string.Empty, "vela package add <name>[@range] [package-directory] [--source url]");
-        renderer.Detail(string.Empty, "vela package restore [package-directory] [--locked]  (everything the project needs, as locked in vela.lock)");
+        renderer.Detail(string.Empty, "vela package restore [package-directory] [--locked] [--offline]  (everything the project needs, as locked in vela.lock)");
         renderer.Detail(string.Empty, "vela package restore <name> [--version range] [--source url]");
         renderer.Detail(string.Empty, "vela package remove <name> [package-directory]");
         renderer.Detail(string.Empty, "vela package update [package-directory] | <name> --version range [--source url]");
@@ -1456,6 +1456,9 @@ internal sealed record CommandOptions(
     /// <summary>Gets whether a command fails instead of creating or changing a lock file.</summary>
     public bool Locked { get; init; }
 
+    /// <summary>Gets whether a restore may use only the package cache.</summary>
+    public bool Offline { get; init; }
+
     /// <summary>Gets what a native build prefers.</summary>
     public NativeOptimization? Optimization { get; init; }
 
@@ -1493,6 +1496,7 @@ internal sealed record CommandOptions(
         string? fingerprint = null;
         var allowUnsigned = false;
         var locked = false;
+        var offline = false;
         var buildLibrary = false;
         var formatCheck = false;
         var formatWrite = false;
@@ -1616,6 +1620,12 @@ internal sealed record CommandOptions(
             if (argument == "--locked")
             {
                 locked = true;
+                continue;
+            }
+
+            if (argument == "--offline")
+            {
+                offline = true;
                 continue;
             }
 
@@ -1815,6 +1825,11 @@ internal sealed record CommandOptions(
             throw new ArgumentException("Option --locked is supported only by 'vela package restore' and by the commands that check, run, test or build a project.");
         }
 
+        if (offline && (command != "package" || subCommand != "restore"))
+        {
+            throw new ArgumentException("Option --offline is supported only by 'vela package restore'. The commands that check, run, test or build a project never use the network for its packages.");
+        }
+
         if (fingerprint is not null && (command != "package" || subCommand != "trust"))
         {
             throw new ArgumentException("Option --fingerprint is supported only by 'vela package trust'.");
@@ -1856,6 +1871,7 @@ internal sealed record CommandOptions(
             Compare = compare,
             Regression = regression,
             Locked = locked,
+            Offline = offline,
             Optimization = optimization,
             Processor = processor
         };
