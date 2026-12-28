@@ -251,7 +251,7 @@ internal sealed partial class CSharpEmitter
     {
         InspectBody(lambda.Body.Span);
         _hasClosures = _hasClosures
-            || (!_parallelFunctions.Contains(lambda) && scope.VisibleVariables().Any(variable => variable.Mutable && Mentions(_body, variable.Name)));
+            || (!_parallelFunctions.Contains(lambda) && scope.VisibleVariables().Any(variable => (variable.Mutable || IsStruct(variable.Type)) && Mentions(_body, variable.Name)));
     }
 
     /// <summary>Whether a text contains a word. It may be part of a text or a comment, which only loses an optimization.</summary>

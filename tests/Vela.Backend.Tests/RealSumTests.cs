@@ -599,6 +599,29 @@ public sealed class RealSumTests
     }
 
     [Theory]
+    [InlineData("let totals = Totals(0.0, 0.0);", "totals.net = item.cost(2.0) + 0.0; totals.tax = totals.net * totals.net;", "totals")]
+    [InlineData("let totals = Totals(0.0, 0.0);", "totals.net = price * 2.0; let tax = totals.net * totals.net; totals.tax = tax;", "totals")]
+    [InlineData("let pair = Pair(Totals(0.0, 0.0), 1.0);", "pair.first.net = item.cost(2.0) + 0.0; pair.first.tax = pair.first.net * pair.first.net;", "pair.first")]
+    [InlineData("", "given.net = item.cost(2.0) + 0.0; given.tax = given.net * given.net;", "given")]
+    public void AFailureInALambdaKeepsWhatWasAlreadyInAStruct(string declaration, string statements, string changed)
+    {
+        // The variable is not a var, but its fields can change, and the function around the lambda reads them after the failure.
+        GeneratedProgram.RunBothWays($$"""
+            struct Totals { var net: Double; var tax: Double; }
+            struct Pair { var first: Totals; var second: Double; }
+            class Item(price: Double) { fn cost(units: Double) -> Double { return price * units; } }
+            fn run(given: Totals, price: Double) -> Void {
+                let item = Item(price);
+                {{declaration}}
+                let change = fn() -> Void { {{statements}} };
+                try { change(); } catch VelaRuntimeException error { print(error.message); }
+                print($"{{{changed}}.net} {{{changed}}.tax}");
+            }
+            fn main() -> Void { for price in [10.0, 1.0e200, 20.0] { run(Totals(0.0, 0.0), price); } }
+            """);
+    }
+
+    [Theory]
     [InlineData("let x = 1.0 + item.cost(Double(votes.length) + Double(flags.length)); print(x);")]
     [InlineData("let x = scale * Double(votes.length) + scale * Double(flags.length) * scale; let y = x * scale; print(y);")]
     [InlineData("var mean = 0.0; for x in numbers { mean += x / Double(votes.length) + Double(flags.length); } print(mean);")]
