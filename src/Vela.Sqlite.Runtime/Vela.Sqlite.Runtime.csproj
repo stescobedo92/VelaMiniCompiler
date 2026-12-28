@@ -9,9 +9,10 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
-    <!-- Pin the native SQLite bundle past CVE-2025-6965 (SQLite < 3.50.2, GHSA-2m69-gcr7-jv3q);
-         Microsoft.Data.Sqlite 10.0.10 still resolves the vulnerable 2.1.11 transitively. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <!-- Keep the native SQLite past CVE-2025-6965 (SQLite < 3.50.2, GHSA-2m69-gcr7-jv3q).
+         Microsoft.Data.Sqlite 11 brings another native package that replaces this one without a warning,
+         so change this line together with that update. -->
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
   </ItemGroup>
   <ItemGroup>
