@@ -243,10 +243,17 @@ public sealed class EnumMatchTests
     [InlineData(false, "fn pick(shape: Shape) -> List<Int> { match shape { case Circle(r) { return [r]; } case Empty { return []; } } }")]
     [InlineData(true, "fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => \"circle\", case Empty => \"empty\" }; }")]
     [InlineData(true, "fn pick(shape: Shape) -> Text { return $\"shape {shape}\"; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => name(r), case Empty => \"empty\" }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> List<Int> { match shape { case Circle(r) { return repeat(r); } case Empty { return repeat(0); } } }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Result<Text, Text> { return match shape { case Circle(r) => ok<Text, Text>(name(r)), case Empty => err<Text, Text>(\"empty\") }; }")]
+    [InlineData(true, "fn pick(shape: Shape) -> Int { return match shape { case Circle(r) => double(r), case Empty => 0 }; }")]
     public void AFunctionWhoseMatchCreatesATextOrAListStaysACall(bool isShort, string function)
     {
         var source = $$"""
             enum Shape { Circle(radius: Int), Empty }
+            fn name(size: Int) -> Text { return $"circle {size}"; }
+            fn repeat(size: Int) -> List<Int> { return [size, size]; }
+            fn double(size: Int) -> Int { return size * 2; }
             {{function}}
             fn main() -> Void { let first = pick(Shape.Circle(2)); let second = pick(Shape.Empty); print($"{first} {second}"); }
             """;

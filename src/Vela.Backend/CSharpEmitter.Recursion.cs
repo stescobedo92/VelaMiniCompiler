@@ -112,15 +112,14 @@ internal sealed partial class CSharpEmitter
         var limit = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true ? 2 * MaximumShortNodes : MaximumShortNodes;
         var nodes = 0;
         var hasMatch = false;
-        var hasTextOrList = false;
+        var hasLargePart = false;
         foreach (var node in OperationTree.Walk(result))
         {
             // Both ways to write a match have the same size here.
             nodes += node is BlockSyntax or ReturnStatementSyntax ? 0 : 1;
             hasMatch |= node is MatchExpressionSyntax or MatchStatementSyntax;
-            hasTextOrList |= node is InterpolatedStringExpressionSyntax or ListExpressionSyntax
-                || (node is ValueMatchPatternSyntax pattern && OperationTree.Walk(pattern.Value).Any(IsText));
-            if (nodes > limit || (hasMatch && hasTextOrList) || node is LambdaExpressionSyntax
+            hasLargePart |= IsLargePart(node, function);
+            if (nodes > limit || (hasMatch && hasLargePart) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
@@ -134,6 +133,17 @@ internal sealed partial class CSharpEmitter
 
         return true;
     }
+
+    /// <summary>Whether a part of a function with a match creates a text or a list, itself or in a call, or compares texts.</summary>
+    private bool IsLargePart(SyntaxNode part, FunctionDeclarationSyntax function) => part switch
+    {
+        InterpolatedStringExpressionSyntax or ListExpressionSyntax => true,
+        CallExpressionSyntax call => IsTextOrList(function.ReturnType) || IsTextOrList(CalledFunction(call)?.ReturnType),
+        ValueMatchPatternSyntax pattern => OperationTree.Walk(pattern.Value).Any(IsText),
+        _ => false
+    };
+
+    private static bool IsTextOrList(TypeSyntax? type) => type is NamedTypeSyntax { Identifier.Text: "Text" or "List" };
 
     /// <summary>Whether an operand of the constant of a case is a text. The case then compares texts.</summary>
     private bool IsText(SyntaxNode operand) => operand switch
