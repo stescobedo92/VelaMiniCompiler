@@ -139,7 +139,8 @@ public sealed class QuotaTests
             old.Execute(
                 """
                 INSERT INTO users(id, handle, email, password_hash, created_at) VALUES(1, 'ana', 'a', '', 0), (2, 'bea', 'b', '', 0), (3, 'cleo', 'c', '', 0);
-                INSERT INTO packages(id, name, created_at, updated_at) VALUES(1, 'acme.a', 0, 0);
+                INSERT INTO packages(id, name, created_at, updated_at) VALUES(1, 'acme-a', 0, 0);
+                INSERT INTO prefixes VALUES('acme_b', 1);
                 INSERT INTO owners VALUES(1, 1);
                 INSERT INTO invitations VALUES(1, 3, 1, 0), (1, 2, 3, 0);
                 INSERT INTO versions(id, package_id, version, prerelease, kind, authors, tags, targets, has_icon, size, sha256, published_at, published_by)
@@ -154,6 +155,8 @@ public sealed class QuotaTests
         Assert.Equal(1507, database.Read(static session => session.Number("SELECT total_bytes FROM usage WHERE user_id = 1")));
         Assert.Equal(1507, database.Read(static session => session.Number("SELECT total_bytes FROM usage WHERE user_id = 0")));
         Assert.Equal(3, database.Read(static session => session.Number("SELECT user_id FROM invitations")));
+        Assert.Equal(("acme.a", "acme.b"), database.Read(static session => session.First(
+            "SELECT p.folded, x.folded FROM packages p, prefixes x", static row => (row.GetString(0), row.GetString(1)))));
 
         // The metadata version continues from the one that clients have seen.
         Assert.Equal(2, (await registry.VerifiedTargetsAsync()).Count);

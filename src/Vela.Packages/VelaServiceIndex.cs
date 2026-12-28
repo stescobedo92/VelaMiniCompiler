@@ -71,9 +71,9 @@ public sealed class VelaServiceIndex
             }
 
             await response.Content.LoadIntoBufferAsync(MaxIndexBytes, deadline.Token).ConfigureAwait(false);
-            return Parse(source, await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false));
+            return Parse(source, await UntrustedJson.ReadTextAsync(response.Content, deadline.Token).ConfigureAwait(false));
         }
-        catch (HttpRequestException exception)
+        catch (Exception exception) when (UntrustedJson.IsBadAnswer(exception))
         {
             throw new VelaRegistryRestoreException($"Unable to read the service index at {source}: {exception.Message}", exception);
         }
@@ -89,7 +89,7 @@ public sealed class VelaServiceIndex
         var resources = new Dictionary<string, Uri>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = UntrustedJson.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object
                 || !document.RootElement.TryGetProperty("resources", out var items)
                 || items.ValueKind != JsonValueKind.Array)

@@ -64,4 +64,6 @@ vela run examples/packages/vela-server-tool -- --json
 
 Compara la versión impresa con `dotnet --version` en el mismo directorio. El primer programa busca el ejecutable en `PATH`, pasa argumentos separados y limita la ejecución a cinco segundos y 65 536 bytes de salida. Devuelve `1` si falta el ejecutable, `2` al agotar el tiempo y `3` al truncar la salida. En los demás casos devuelve el código del proceso hijo.
 
+El límite de tiempo incluye la salida. Un programa puede terminar y dejar en segundo plano un proceso que mantiene la salida abierta. Entonces `system.exec` espera hasta el límite. El resultado tiene `timed_out` con el valor `true`, `exit_code` con el valor `-1` y lo que se escribió hasta ese momento. Ese proceso puede continuar. Para iniciar uno sin esperar, envía su salida y sus errores a un archivo. Si es el propio programa el que sigue en marcha al llegar al límite, terminarlo puede llevar un segundo más.
+
 El paquete añade [análisis de argumentos y registros estructurados](./project-tools). La ruta que aparece en el registro pertenece a un directorio temporal que se elimina al terminar. Usa un ejecutable de confianza en una ruta de búsqueda controlada.

@@ -16,13 +16,14 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 ## Herramientas del compilador {#tools}
 
 - **Programas.** `vela` inicia `dotnet`, Clang y el enlazador de un kernel con su ruta completa. Los busca en las carpetas absolutas de `PATH`, el enlazador también junto a Clang y, en Windows, Clang también donde lo instalan LLVM y Visual Studio. El adaptador de depuración busca `vela` en su propia carpeta y después en `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` y `velaPath` aceptan una ruta o un nombre que buscar.
+- **Runtime.** Una compilación usa los proyectos del runtime que están instalados con el compilador. La carpeta de tu programa no cambia cuáles son.
 
 ## Adaptadores de ejecución {#runtime-adapters}
 
 - **SQL.** Usa `execute_params` y `query_params` para vincular los valores en el controlador.
 - **Cliente HTTP.** Solo las cabeceras que no pueden ser secretas siguen una redirección a otro origen o de HTTPS a HTTP. `http.add_header` rechaza los saltos de línea. El búfer se limita a 32 MiB. Cada lectura por bloques tiene su propio tiempo máximo.
 - **Servidor HTTP.** Los [filtros](/es/guides/rest#filters) se ejecutan antes de cualquier respuesta, salvo las comprobaciones de salud. Los fallos de una ruta producen `internal_error` y el motivo va al registro. Si el cuerpo excede el límite se devuelve 413. TLS empieza en la versión 1.2, también en gRPC. Todas las respuestas llevan `X-Content-Type-Options: nosniff` y ninguna dice qué servidor las envía.
-- **Procesos.** `system.exec` inicia el programa que `system.which` encuentra en `PATH`, nunca uno de la carpeta actual, y no usa un intérprete de órdenes. Windows ejecuta los archivos `.cmd` y `.bat` con `cmd.exe`, por lo que sus argumentos no pueden contener comillas dobles, signos de porcentaje ni saltos de línea.
+- **Procesos.** `system.exec` inicia el programa que `system.which` encuentra en `PATH`, nunca uno de la carpeta actual, y no usa un intérprete de órdenes. Windows ejecuta los archivos `.cmd` y `.bat` con `cmd.exe`, por lo que sus argumentos no pueden contener comillas dobles, signos de porcentaje ni saltos de línea. El límite de tiempo incluye la salida, aunque un proceso en segundo plano la mantenga abierta.
 - **Depuración.** Las tramas DAP se limitan a 16 MiB. El canal local requiere un token de sesión y limita la duración de la negociación.
 
 ## Funciones para tu programa {#functions}

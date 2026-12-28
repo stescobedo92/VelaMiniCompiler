@@ -58,6 +58,8 @@ Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las 
 
 Cualquier cuenta puede publicar un nombre que nadie use y pasa a ser su propietaria. Solo quienes son propietarios pueden publicar más versiones, ocultarlas, marcarlas como obsoletas o invitar a otras personas. La administración puede reservar un prefijo, como `acme`, para una cuenta. Desde entonces solo esa cuenta puede crear nombres que empiecen por `acme.`, que aparecen como verificados.
 
+Un nombre nuevo no puede diferir de otro solo en los separadores. Con `acme.http-client` publicado, nadie puede crear `acme-http-client` ni `acme_http.client`. Por el mismo motivo, un prefijo reservado cubre también `acme-` y `acme_`. Quien tiene un prefijo puede usar cualquier nombre por debajo de él, aunque se parezca a otro más antiguo. Los paquetes que ya existen no cambian, e `import` acepta cualquier nombre. Un nombre sin los separadores, como `acmehttpclient`, es otro nombre.
+
 Una clave de API tiene un nombre, una fecha de caducidad de un año como máximo, un patrón de nombres de paquete y uno o varios permisos.
 
 | Permiso | Autoriza |
@@ -87,25 +89,82 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 | 401 | Falta la clave o la sesión, o es desconocida o ha caducado |
 | 403 | El paquete no es tuyo, el prefijo está reservado o la clave no tiene ese permiso. Con `storage_quota_exceeded`, a la cuenta no le queda espacio |
 | 408 | La carga tardó demasiado |
-| 409 | La versión existe o la quitó la administración |
+| 409 | La versión existe o la quitó la administración. Con `name_too_similar`, el nombre nuevo solo se distingue de otro por los separadores |
 | 413 | El archivo es demasiado grande |
 | 429 | Demasiadas solicitudes o todos los puestos de carga ocupados. Con `daily_quota_exceeded`, la cuenta ya publicó bastante hoy. `Retry-After` indica cuándo repetir |
 | 507 | `registry_full`. El registro no admite más paquetes |
 
 ## Cuentas y secretos {#accounts}
 
+- Una contraseña tiene de 10 a 256 caracteres, con al menos cinco distintos. El nombre de usuario, el correo, el nombre del registro y las palabras `vela`, `registry`, `package` y `packages` no cuentan para llegar a ellos. El servidor también rechaza unas 8900 de las [contraseñas más usadas](https://github.com/danielmiessler/SecLists).
 - Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas incorrectas en 15 minutos, el nombre escrito queda bloqueado para la red que las envió, y tras cien, para todas. Así, quien es dueño de la cuenta puede entrar desde otro lugar mientras alguien prueba contraseñas. El nombre de usuario y el correo se cuentan por separado, para que las respuestas no revelen que pertenecen a la misma cuenta.
 - Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
 - La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.
-- Las sesiones duran 14 días en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
+- Una sesión termina 14 días después de su último uso y, como máximo, 30 días después de iniciarse. Está en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
+- Una cuenta puede tener 50 sesiones, y un inicio de sesión más cierra la más antigua. Cada persona puede [ver sus sesiones y cerrar una](#sessions).
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
 - Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
+- Activar la verificación en dos pasos exige la contraseña en el mismo caso, y desactivarla exige siempre la contraseña y un código. Las dos acciones cierran las demás sesiones.
+- Tras cualquiera de estos cambios, el servidor rechaza los inicios de sesión y las solicitudes que empezaron antes con las credenciales anteriores. La sesión que hizo el cambio sigue con un token nuevo, así que una copia de su cookie deja de servir.
 - Una invitación para ser propietario se retira cuando deja de serlo quien la envió. Los propietarios pueden ver y retirar las pendientes.
+
+### Ver y cerrar sesiones {#sessions}
+
+Estas solicitudes usan la cookie de sesión, como las demás de la cuenta.
+
+| Solicitud | Resultado |
+| --- | --- |
+| `GET /api/v1/account/sessions` | Las sesiones abiertas, con `id`, `createdAt`, `expiresAt` y si es la actual (`current`) |
+| `POST /api/v1/account/sessions/ID/end` | Cierra una. El cuerpo es `{"password": "..."}`, o `{}` en los diez minutos posteriores al inicio de sesión |
+
+La lista no dice desde qué dirección o navegador se abrió cada sesión, porque el servidor no lo guarda. Para cerrar todas las demás, cambia la contraseña.
+
+### Lo que queda en tus manos {#account-risks}
 
 Hay dos puntos que requieren tu atención.
 
 - Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
 - El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
+
+## Cabeceras de las respuestas {#headers}
+
+Todas las respuestas a una solicitud HTTP válida llevan estas cabeceras, para que un navegador que abra una directamente no cargue, ejecute ni incruste nada.
+
+| Cabecera | Valor |
+| --- | --- |
+| `Content-Security-Policy` | `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Strict-Transport-Security` | `max-age=31536000`, solo con HTTPS |
+
+La última indica a los navegadores que usen solo HTTPS con esta dirección durante un año. El proxy debe indicar el protocolo en `X-Forwarded-Proto`, como explica [la guía](/es/guides/run-registry#server). Las páginas del sitio web de la galería no forman parte de este servidor y necesitan sus propias cabeceras.
+
+## Registro de seguridad {#security-log}
+
+El servidor escribe una línea en su registro de eventos, con la categoría `Vela.Registry.Server.SecurityLog`, por cada uno de estos sucesos.
+
+```text
+signed-in account=ana key=- client=203.0.113.7 subject=-
+version-published account=ana key=4f1c09d2a7b35e68 client=203.0.113.7 subject=acme.http 1.2.0
+refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=POST /api/v1/auth/login detail=The account or the password is not correct.
+```
+
+| Suceso | Cuándo se anota |
+| --- | --- |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | Se crea una cuenta, o se abre o se cierra una sesión |
+| `password-changed`, `two-factor-enabled`, `two-factor-disabled` | Cambian las credenciales |
+| `profile-changed` | Cambia el nombre público, el texto o el sitio web de una cuenta |
+| `api-key-created`, `api-key-deleted` | Cambia una clave de API. El `subject` es su `id`, el que ve la cuenta |
+| `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | Cambia una versión |
+| `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | Cambian los propietarios de un paquete. Retirar una invitación también es `owner-removed` |
+| `prefix-reserved`, `prefix-released` | Quien administra cambia un prefijo reservado |
+| `refused` | Una contraseña o un código incorrectos, una clave de API que no es válida, un cambio sin sesión, una acción sin permiso, o un límite de intentos o de publicación. `code` es el de la respuesta |
+
+`key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
+
+Las lecturas rechazadas y las solicitudes que superan los límites generales por minuto no se anotan, porque se pueden repetir muchas veces. Búscalas en el registro de tu proxy. Lo demás todavía puede crecer si llega desde muchas direcciones, así que limita el tamaño del registro, como hace [el ejemplo](/es/guides/run-registry#server). Con ese límite, muchas solicitudes rechazadas expulsan los sucesos más antiguos. Si quieres conservarlos como prueba, envía el registro a otro sistema.
+
+`reset-password`, `create-admin` y los comandos que quitan paquetes o cambian límites se ejecutan fuera del servidor. Están en el historial que muestra `audit`.
 
 ## Quitar un paquete malicioso {#removal}
 
@@ -117,7 +176,7 @@ Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la t
 | `remove-package NAME` | Todas las versiones, y bloquea el nombre |
 | `disable-account HANDLE` | Todas las versiones que publicó la cuenta, sus sesiones y sus claves de API. La cuenta no puede iniciar sesión |
 
-Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error.
+Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error. Un nombre quitado también bloquea los nuevos que solo cambian los separadores. Si una cuenta debe tener uno de ellos, resérvale un prefijo.
 
 El servidor no puede resolver tres cosas.
 

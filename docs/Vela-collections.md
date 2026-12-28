@@ -243,7 +243,8 @@ for (key, value) in scores {
 The repository includes an allocation-conscious workload runner at
 `benchmarks/Vela.Runtime.Benchmarks`. It exercises vector appends, hash-map
 insertion/lookup, and ring-buffer wraparound without relying on timing thresholds
-for correctness.
+for correctness. Each line has the median of 15 samples in microseconds, the least and
+the greatest of them, and the bytes that one run allocates.
 
 ```powershell
 dotnet run --project .\benchmarks\Vela.Runtime.Benchmarks -c Release
