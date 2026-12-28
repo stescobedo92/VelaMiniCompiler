@@ -360,6 +360,7 @@ internal sealed partial class CSharpEmitter
             var vector = ElementsOf(iteration, index.ToString(CultureInfo.InvariantCulture));
             vector.Element = element;
             vector.Target = written.Target;
+            vector.Written = written.Written;
             vector.IsJoined = true;
             if (!DeclareIterationValues(inner.Body, vector) || VectorOf(sum.Value, vector) is not { } value || vector.Tests.Count > 0 || vector.Operations > MaximumJoinedOperations)
             {

@@ -19,6 +19,16 @@ public static class VelaCompare
         ? string.CompareOrdinal((string?)(object?)left, (string?)(object?)right)
         : Comparer<T>.Default.Compare(left, right);
 
+    /// <summary>
+    /// Returns whether a value goes before another one in the order of <see cref="Compare{T}"/>. The native compiler does not
+    /// reduce the three results of a comparison to one instruction, so <c>Int</c> and <c>Long</c> compare directly.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsBefore<T>(T left, T right) =>
+        typeof(T) == typeof(int) ? (int)(object)left! < (int)(object)right!
+        : typeof(T) == typeof(long) ? (long)(object)left! < (long)(object)right!
+        : Compare(left, right) < 0;
+
     /// <summary>Returns whether two values are equal by value.</summary>
     /// <typeparam name="T">The compared type.</typeparam>
     /// <param name="left">The first value.</param>
