@@ -30,8 +30,11 @@ if [[ ! -f "$publish_directory/runtime/Vela.Runtime.csproj" || ! -f "$publish_di
 fi
 
 mkdir -p "$output_directory"
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+output_directory="$(cd "$output_directory" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+stage="$work/stage"
+install -d -m 0755 "$stage"
 install -d "$stage/usr/local/lib/vela" "$stage/usr/local/bin"
 install -m 0755 "$compiler_path" "$stage/usr/local/lib/vela/vela"
 install -m 0755 "$language_server_path" "$stage/usr/local/lib/vela/vela-lsp"
@@ -47,31 +50,60 @@ ln -s ../lib/vela/vela "$stage/usr/local/bin/vela"
 ln -s ../lib/vela/vela-lsp "$stage/usr/local/bin/vela-lsp"
 ln -s ../lib/vela/vela-dap "$stage/usr/local/bin/vela-dap"
 
-repository="$GITHUB_REPOSITORY"
-if [[ -z "$repository" ]]; then
-  repository="vela-lang/vela"
-fi
+homepage="https://github.com/${GITHUB_REPOSITORY:-vela-lang/vela}"
+summary="Vela compiler and command-line tools"
 
-fpm --force \
-  --input-type dir \
-  --output-type deb \
-  --name vela \
-  --version "$version" \
-  --architecture amd64 \
-  --description "Vela compiler and command-line tools" \
-  --url "https://github.com/$repository" \
-  --license "Apache-2.0" \
-  --package "$output_directory/vela_${version}_amd64.deb" \
-  -C "$stage" .
+# dpkg-deb and rpmbuild come from the signed repositories of the distribution. No packaging tool is downloaded from
+# another place in a job that can sign and attest a release.
+control="$work/control"
+install -d -m 0755 "$control"
+(cd "$stage" && find usr -type f -print0 | sort --zero-terminated | xargs --null md5sum) > "$control/md5sums"
+cat > "$control/control" <<EOF
+Package: vela
+Version: $version
+Architecture: amd64
+Maintainer: Vela ($homepage/issues)
+Installed-Size: $(du --summarize --block-size=1024 "$stage" | cut --fields=1)
+Section: devel
+Priority: optional
+Homepage: $homepage
+Description: $summary
+EOF
+# gzip, because dpkg before version 1.21.18 (Debian 11) cannot read the zstd that Ubuntu uses by default.
+cp -R "$stage" "$work/deb"
+mv "$control" "$work/deb/DEBIAN"
+dpkg-deb --root-owner-group -Zgzip --build "$work/deb" "$output_directory/vela_${version}_amd64.deb"
 
-fpm --force \
-  --input-type dir \
-  --output-type rpm \
-  --name vela \
-  --version "$version" \
-  --architecture x86_64 \
-  --description "Vela compiler and command-line tools" \
-  --url "https://github.com/$repository" \
-  --license "Apache-2.0" \
-  --package "$output_directory/vela-$version-1.x86_64.rpm" \
-  -C "$stage" .
+# The programs are already stripped, and a second pass would damage them: no build step of rpm may touch the files.
+cat > "$work/vela.spec" <<EOF
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global _build_id_links none
+%global _binary_payload w9.gzdio
+
+Name: vela
+Version: $version
+Release: 1
+Summary: $summary
+License: Apache-2.0
+URL: $homepage
+AutoReqProv: no
+
+%description
+$summary
+
+%install
+cp -R "$stage/." "%{buildroot}/"
+
+%files
+%defattr(-,root,root,-)
+/usr/local/lib/vela
+/usr/local/bin/vela
+/usr/local/bin/vela-lsp
+/usr/local/bin/vela-dap
+EOF
+rpmbuild -bb --quiet --target x86_64 \
+  --define "_topdir $work/rpm" \
+  --define "_rpmdir $output_directory" \
+  --define "_rpmfilename %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" \
+  "$work/vela.spec"

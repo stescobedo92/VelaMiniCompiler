@@ -9,5 +9,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Vela.DebugAdapter.Tests" />
+    <InternalsVisibleTo Include="Vela.Fuzz" />
   </ItemGroup>
 </Project>
