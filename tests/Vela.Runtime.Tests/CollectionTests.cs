@@ -81,23 +81,29 @@ public sealed class CollectionTests
     [InlineData(6)]
     public void Vector_ALoopNoticesEveryChange(int change)
     {
-        var vector = new VelaVector<int>([1, 2, 3]);
-        Assert.Throws<VelaConcurrencyException>(() =>
+        Check(static value => value);
+        Check(Large);
+
+        void Check<T>(Func<int, T> create)
         {
-            foreach (var value in vector)
+            var vector = new VelaVector<T>([create(1), create(2), create(3)]);
+            Assert.Throws<VelaConcurrencyException>(() =>
             {
-                switch (change)
+                foreach (var value in vector)
                 {
-                    case 0: vector.Append(value); break;
-                    case 1: vector[0] = 9; break;
-                    case 2: vector.Pop(); break;
-                    case 3: vector.Clear(); break;
-                    case 4: vector.Insert(0, 9, "test"); break;
-                    case 5: vector.RemoveAt(0, "test"); break;
-                    default: vector.RemoveAt(vector.Count - 1, "test"); break;
+                    switch (change)
+                    {
+                        case 0: vector.Append(value); break;
+                        case 1: vector[0] = create(9); break;
+                        case 2: vector.Pop(); break;
+                        case 3: vector.Clear(); break;
+                        case 4: vector.Insert(0, create(9), "test"); break;
+                        case 5: vector.RemoveAt(0, "test"); break;
+                        default: vector.RemoveAt(vector.Count - 1, "test"); break;
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     [Fact]
