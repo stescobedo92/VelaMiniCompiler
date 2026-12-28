@@ -307,6 +307,7 @@ public sealed class EnumMatchTests
     [InlineData(true, "for shape in shapes { total += twice(shape); }")]
     [InlineData(true, "for shape in shapes { total += other(shape); }")]
     [InlineData(true, "for shape in shapes { total += tool.twice(shape); }")]
+    [InlineData(true, "for shape in shapes { if total < 99 { total += match shape { case Circle(_) => pick(shape), case Empty => 0 }; } }")]
     [InlineData(false, "total += pick(shapes[0]);")]
     [InlineData(false, "total += twice(shapes[0]);")]
     [InlineData(false, "total += walk(shapes, 1);")]

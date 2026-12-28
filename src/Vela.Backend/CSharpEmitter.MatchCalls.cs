@@ -55,33 +55,56 @@ internal sealed partial class CSharpEmitter
         _ => null
     };
 
+    /// <summary>What a program says about a function that only returns an expression or a match.</summary>
+    private sealed class ShortFunction(string name)
+    {
+        public string Name => name;
+        public List<string> Callees { get; } = [];
+        public int Nodes { get; set; }
+        public bool HasMatch { get; set; }
+        public bool CreatesTextOrList { get; set; }
+    }
+
     /// <summary>Visits every node of a program once, and then every call between its short functions at most twice.</summary>
     private ProgramCalls FindCalls(CompilationUnitSyntax root)
     {
         var repeated = new HashSet<string>(StringComparer.Ordinal);
-        var large = new HashSet<string>(StringComparer.Ordinal);
-        var callees = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var callers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var pending = new Stack<(SyntaxNode Node, bool IsRepeated)>();
-        pending.Push((root, false));
+        var functions = new List<ShortFunction>();
+        var pending = new Stack<(SyntaxNode Node, bool IsRepeated, ShortFunction? Owner)>();
+        pending.Push((root, false, null));
         while (pending.TryPop(out var item))
         {
-            var (node, isRepeated) = item;
+            var (node, isRepeated, owner) = item;
+            if (owner is not null && CountsAsNode(node))
+            {
+                owner.Nodes++;
+                owner.HasMatch |= node is MatchExpressionSyntax or MatchStatementSyntax;
+                owner.CreatesTextOrList |= CreatesTextOrList(node);
+            }
+
             switch (node)
             {
                 case ForStatementSyntax or WhileStatementSyntax or LambdaExpressionSyntax:
                     isRepeated = true;
                     break;
-                case CallExpressionSyntax call when isRepeated && CalledName(call) is { } name:
-                    _ = repeated.Add(name);
+                case CallExpressionSyntax call when CalledName(call) is { } name:
+                    owner?.Callees.Add(name);
+                    if (isRepeated)
+                    {
+                        _ = repeated.Add(name);
+                    }
+
                     break;
 
                 // The function that receives another one can call it many times.
                 case CallArgumentSyntax { Expression: NameExpressionSyntax value }:
                     _ = repeated.Add(value.Identifier.Text);
                     break;
-                case FunctionDeclarationSyntax function when OnlyValue(function) is { } result:
-                    AddShortFunction(function.Identifier.Text, result);
+
+                // The result is all that the body has.
+                case FunctionDeclarationSyntax function when OnlyValue(function) is not null:
+                    owner = new ShortFunction(function.Identifier.Text);
+                    functions.Add(owner);
                     break;
             }
 
@@ -89,7 +112,28 @@ internal sealed partial class CSharpEmitter
             {
                 if (child is not null)
                 {
-                    pending.Push((child, isRepeated));
+                    pending.Push((child, isRepeated, node is FunctionDeclarationSyntax && child is not BlockSyntax ? null : owner));
+                }
+            }
+        }
+
+        var large = new HashSet<string>(StringComparer.Ordinal);
+        var callees = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var callers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var function in functions.Where(static function => function.Nodes <= MaximumShortNodes))
+        {
+            // A match that creates texts or lists stays a call, so the functions that call it do not grow.
+            if (function is { CreatesTextOrList: true, HasMatch: false })
+            {
+                _ = large.Add(function.Name);
+            }
+
+            foreach (var callee in function.Callees)
+            {
+                Add(callees, function.Name, callee);
+                if (!function.HasMatch)
+                {
+                    Add(callers, callee, function.Name);
                 }
             }
         }
@@ -102,31 +146,6 @@ internal sealed partial class CSharpEmitter
             .Select(static constant => constant.Syntax.Identifier.Text).ToHashSet(StringComparer.Ordinal);
         texts.ExceptWith(_enums.Values.SelectMany(static symbol => symbol.Syntax.Members).Select(static member => member.Identifier.Text));
         return new ProgramCalls(repeated, large, texts);
-
-        void AddShortFunction(string name, SyntaxNode result)
-        {
-            var nodes = OperationTree.Walk(result).Where(CountsAsNode).Take(MaximumShortNodes + 1).ToArray();
-            if (nodes.Length > MaximumShortNodes)
-            {
-                return;
-            }
-
-            // A match that creates texts or lists stays a call, so the functions that call it do not grow.
-            var hasMatch = nodes.Any(static node => node is MatchExpressionSyntax or MatchStatementSyntax);
-            if (!hasMatch && nodes.Any(CreatesTextOrList))
-            {
-                _ = large.Add(name);
-            }
-
-            foreach (var called in nodes.OfType<CallExpressionSyntax>().Select(CalledName).OfType<string>())
-            {
-                Add(callees, name, called);
-                if (!hasMatch)
-                {
-                    Add(callers, called, name);
-                }
-            }
-        }
 
         static void Add(Dictionary<string, List<string>> calls, string from, string to)
         {

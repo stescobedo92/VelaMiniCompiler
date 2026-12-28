@@ -134,8 +134,8 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Whether a node adds to the size of a function. Both ways to write a match have the same size.</summary>
-    private static bool CountsAsNode(SyntaxNode node) => node is not (BlockSyntax or ReturnStatementSyntax);
+    /// <summary>Whether a node adds to the size of a function. Every way to return a value or a match has the same size.</summary>
+    private static bool CountsAsNode(SyntaxNode node) => node is not (BlockSyntax or ReturnStatementSyntax or ExpressionStatementSyntax);
 
     /// <summary>Returns the expression or the match that is all the work of a function, or null for any other function.</summary>
     private static SyntaxNode? OnlyValue(FunctionDeclarationSyntax function) => OnlyResult(function) ?? (SyntaxNode?)OnlyMatch(function);
