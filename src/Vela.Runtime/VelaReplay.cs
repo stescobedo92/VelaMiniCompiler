@@ -15,6 +15,10 @@ public static class VelaElements
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Exact(long index) => (int)index == index ? index : 1L << 40;
 
+    /// <summary>Returns the product of two intermediate indexes, or what <see cref="Exact"/> returns if one of them does not fit in an Int.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Multiply(long left, long right) => (int)left == left && (int)right == right ? left * right : 1L << 40;
+
     /// <summary>Keeps the value of an operand, for the repetition that reports a failure.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Keep<T>(T value, out T kept) => kept = value;

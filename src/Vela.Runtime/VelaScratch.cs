@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Vela.Runtime;
 
@@ -61,12 +63,20 @@ public readonly ref struct VelaLocalInts(Span<int> items)
 }
 
 /// <summary>Single-owner boolean array. Adjacent flags share a word, so this representation must never escape.</summary>
-public sealed class VelaPackedFlags(int length)
+public sealed class VelaPackedFlags
 {
-    private readonly ulong[] _words = new ulong[((long)length + 63) / 64];
+    private readonly ulong[] _words;
+
+    /// <summary>Creates an array with exactly <paramref name="length"/> flags, all false.</summary>
+    public VelaPackedFlags(int length)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        _words = new ulong[((long)length + 63) / 64];
+        Length = length;
+    }
 
     /// <summary>Length in bits, excluding padding.</summary>
-    public int Length { get; } = length;
+    public int Length { get; }
 
     /// <summary>Reads one flag.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -81,8 +91,104 @@ public sealed class VelaPackedFlags(int length)
     public void Set(int index, bool value, string location)
     {
         Dimensions.Index(index, Length, location);
-        ref var word = ref _words[index >> 6];
-        var mask = 1UL << index;
-        word = value ? word | mask : word & ~mask;
+        Write(ref _words[index >> 6], 1UL << index, value);
     }
+
+    /// <summary>
+    /// Writes the same flag in positions at the same distance, going up or down, without a test for each one. Returns
+    /// false, and writes nothing, when a position could be outside. The loop of the program then does the work and reports
+    /// the failure in its place.
+    /// </summary>
+    /// <remarks>
+    /// The compiler computes the positions with 64 bits. One whose operations overflow an Int is 2^31 - 56 or more, or
+    /// negative, and the compiler does not pack arrays with so many elements.
+    /// </remarks>
+    /// <param name="first">The first position.</param>
+    /// <param name="second">The position after the first one.</param>
+    /// <param name="last">The last position.</param>
+    /// <param name="value">The flag to write.</param>
+    public bool TryFill(long first, long second, long last, bool value)
+    {
+        if ((ulong)first >= (ulong)Length || (ulong)last >= (ulong)Length)
+        {
+            return false;
+        }
+
+        // Any second position is safe: a distance that goes around the 64 bits is also larger than the array.
+        var (low, high, step) = first < last ? (first, last, second - first) : (last, first, first - second);
+        if (step <= 0 || step > high - low)
+        {
+            return false;
+        }
+
+        Fill((int)low, (int)high, (int)step, value);
+        return true;
+    }
+
+    /// <summary>Writes in the positions from <paramref name="start"/> to <paramref name="last"/>, which the array has.</summary>
+    private void Fill(int start, int last, int step, bool value)
+    {
+        // Few writes cost less than preparing the masks.
+        if (step >= 64 || last - start < 4 * step * step)
+        {
+            // The counter has 64 bits because it can pass the largest Int after the last write.
+            ref var origin = ref MemoryMarshal.GetArrayDataReference(_words);
+            for (long position = start; position <= last; position += step)
+            {
+                Write(ref Unsafe.Add(ref origin, (nint)(position >> 6)), 1UL << (int)position, value);
+            }
+
+            return;
+        }
+
+        var words = _words.AsSpan(start >> 6, (last >> 6) - (start >> 6) + 1);
+        var pattern = 1UL;
+        for (var distance = step; distance < 64; distance *= 2)
+        {
+            pattern |= pattern << distance;
+        }
+
+        // The positions inside a word repeat every "step" words, so there are at most 63 masks.
+        Span<ulong> masks = stackalloc ulong[Math.Min(words.Length, Math.Max(1, 32 / step) * step)];
+        var (offset, advance) = ((start & 63) % step, 64 % step);
+        foreach (ref var mask in masks)
+        {
+            mask = pattern << offset;
+            offset -= advance;
+            offset += offset < 0 ? step : 0;
+        }
+
+        // The masks also cover what comes before the start and after the end in the outer words, which keep it.
+        var (head, tail) = (words[0], words[^1]);
+        for (var rest = words; !rest.IsEmpty; rest = rest[Math.Min(masks.Length, rest.Length)..])
+        {
+            Write(rest, masks, value);
+        }
+
+        var before = ~(ulong.MaxValue << start);
+        words[0] = (head & before) | (words[0] & ~before);
+        var after = ~(ulong.MaxValue >> ~last);
+        words[^1] = (tail & after) | (words[^1] & ~after);
+    }
+
+    // Writes in as many words as both spans have.
+    private static void Write(Span<ulong> words, ReadOnlySpan<ulong> masks, bool value)
+    {
+        words = words[..Math.Min(words.Length, masks.Length)];
+        masks = masks[..words.Length];
+        var vectors = MemoryMarshal.Cast<ulong, Vector<ulong>>(words);
+        var vectorMasks = MemoryMarshal.Cast<ulong, Vector<ulong>>(masks);
+        for (var index = 0; index < vectors.Length && index < vectorMasks.Length; index++)
+        {
+            vectors[index] = value ? vectors[index] | vectorMasks[index] : Vector.AndNot(vectors[index], vectorMasks[index]);
+        }
+
+        for (var index = vectors.Length * Vector<ulong>.Count; index < words.Length && index < masks.Length; index++)
+        {
+            Write(ref words[index], masks[index], value);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Write(ref ulong word, ulong mask, bool value) => word = value ? word | mask : word & ~mask;
 }
