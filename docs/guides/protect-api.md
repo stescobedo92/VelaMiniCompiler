@@ -101,7 +101,7 @@ Call `http.issue_token` in an `@anonymous` route after you check the password of
 - Everyone who has the token can read its claims. Do not put secrets in them.
 - A token cannot be cancelled on its own. Use a short duration, and check in a policy what can change sooner, such as a blocked account.
 
-Tokens from another program also work. They need the algorithm HS256, the same issuer and audience, an expiry date, and the roles in the claim `role`. When that program signs with RS256 or ES256, [use its public keys](#public-keys).
+Tokens from another program also work. They need the algorithm HS256, the same issuer and audience, and an expiry date. If a route needs a role, they also need it in the claim `role`. When that program signs with RS256 or ES256, [use its public keys](#public-keys).
 
 ## Replace the keys {#keys}
 
@@ -170,9 +170,9 @@ openssl pkey -pubin -in public.pem -outform DER | openssl base64 -A
 | `ES256` | The curve P-256 |
 
 - Each key accepts only the algorithm on its line. A token whose header says another one receives 401, also with `none` or `HS256`. So does a token with the header `crit`, because the server knows no critical header.
-- A token needs the issuer and the audience of the server, an expiry date, and the roles in the claim `role`. A token without `kid` is checked with all the keys of its algorithm, which takes longer, so prefer tokens with it.
+- A token needs the issuer and the audience of the server, and an expiry date. If a route needs a role, the token also needs it in the claim `role`. A token without `kid` is checked with all the keys of its algorithm, which takes longer, so prefer tokens with it.
 - Use an audience that the other program writes only in the tokens for this API. The server does not look at the header `typ`, so another kind of token with the same audience also works.
-- The server reads the keys again [as it does with secrets](#keys). To change a key, add the new one before the other program signs with it, and remove the previous one when its tokens have expired.
+- The server reads the keys again [as it does with secrets](#keys). To change a key, add the new one and check that every server accepts a token signed with it, which can take a minute. Only then let the other program sign with it. Remove the previous one when its tokens have expired.
 - `http.issue_token` fails on this server, because it has no private key.
 - Only somebody you trust should be able to change the file. A public key is not a secret, but whoever adds one can sign tokens.
 
