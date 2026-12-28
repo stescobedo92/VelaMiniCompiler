@@ -269,7 +269,7 @@ export function findProblems(file, text) {
         if (!/^matrix\.[\w-]+$/.test(expression)) problems.push(`${title}: the expression ${expression} becomes part of a script`);
       }
       for (const line of unsafeInstalls(step.run ?? '', step.shell === 'bash')) {
-        problems.push(`${title}: a tool without an exact version, or a download without its checksum in the next line of a Bash script: ${line}`);
+        problems.push(`${title}: a tool without an exact version or in a form that the rules do not know, or a download without its checksum in the next line of a Bash script: ${line}`);
       }
       if (uses(step, 'actions/checkout') && step.with?.['persist-credentials'] !== 'false') {
         problems.push(`${title}: the token stays in the git settings`);
