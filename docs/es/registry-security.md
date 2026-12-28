@@ -58,7 +58,7 @@ Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las 
 
 Cualquier cuenta puede publicar un nombre que nadie use y pasa a ser su propietaria. Solo quienes son propietarios pueden publicar más versiones, ocultarlas, marcarlas como obsoletas o invitar a otras personas. La administración puede reservar un prefijo, como `acme`, para una cuenta. Desde entonces solo esa cuenta puede crear nombres que empiecen por `acme.`, que aparecen como verificados.
 
-Un nombre nuevo no puede diferir de otro solo en los separadores. Con `acme.http-client` publicado, nadie puede crear `acme-http-client` ni `acme_http.client`. Por el mismo motivo, un prefijo reservado cubre también `acme-` y `acme_`. Quien tiene un prefijo puede usar cualquier nombre por debajo de él, aunque se parezca a otro más antiguo. Los paquetes que ya existen no cambian, e `import` acepta cualquier nombre.
+Un nombre nuevo no puede diferir de otro solo en los separadores. Con `acme.http-client` publicado, nadie puede crear `acme-http-client` ni `acme_http.client`. Por el mismo motivo, un prefijo reservado cubre también `acme-` y `acme_`. Quien tiene un prefijo puede usar cualquier nombre por debajo de él, aunque se parezca a otro más antiguo. Los paquetes que ya existen no cambian, e `import` acepta cualquier nombre. Un nombre sin los separadores, como `acmehttpclient`, es otro nombre.
 
 Una clave de API tiene un nombre, una fecha de caducidad de un año como máximo, un patrón de nombres de paquete y uno o varios permisos.
 
@@ -128,7 +128,7 @@ Hay dos puntos que requieren tu atención.
 
 ## Cabeceras de las respuestas {#headers}
 
-Todas las respuestas llevan estas cabeceras, para que un navegador que abra una directamente no cargue, ejecute ni incruste nada.
+Todas las respuestas a una solicitud HTTP válida llevan estas cabeceras, para que un navegador que abra una directamente no cargue, ejecute ni incruste nada.
 
 | Cabecera | Valor |
 | --- | --- |
@@ -153,15 +153,16 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 | --- | --- |
 | `account-registered`, `signed-in`, `signed-out`, `session-ended` | Se crea una cuenta, o se abre o se cierra una sesión |
 | `password-changed`, `two-factor-enabled`, `two-factor-disabled` | Cambian las credenciales |
+| `profile-changed` | Cambia el nombre público, el texto o el sitio web de una cuenta |
 | `api-key-created`, `api-key-deleted` | Cambia una clave de API. El `subject` es su `id`, el que ve la cuenta |
 | `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | Cambia una versión |
 | `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | Cambian los propietarios de un paquete. Retirar una invitación también es `owner-removed` |
 | `prefix-reserved`, `prefix-released` | Quien administra cambia un prefijo reservado |
-| `refused` | Una contraseña o un código incorrectos, una clave de API que no es válida, una acción sin permiso, o un límite de intentos o de publicación. `code` es el de la respuesta |
+| `refused` | Una contraseña o un código incorrectos, una clave de API que no es válida, un cambio sin sesión, una acción sin permiso, o un límite de intentos o de publicación. `code` es el de la respuesta |
 
 `key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
 
-Las solicitudes que superan los límites generales por minuto no se anotan, para que nadie pueda llenar el disco con ellas. Busca el estado 429 en el registro de tu proxy.
+Las lecturas sin cuenta y las solicitudes que superan los límites generales por minuto no se anotan, porque cualquiera puede repetirlas muchas veces. Búscalas en el registro de tu proxy. Lo demás todavía puede crecer si llega desde muchas direcciones, así que limita el tamaño del registro, como hace [el ejemplo](/es/guides/run-registry#server).
 
 `reset-password`, `create-admin` y los comandos que quitan paquetes o cambian límites se ejecutan fuera del servidor. Están en el historial que muestra `audit`.
 
@@ -175,7 +176,7 @@ Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la t
 | `remove-package NAME` | Todas las versiones, y bloquea el nombre |
 | `disable-account HANDLE` | Todas las versiones que publicó la cuenta, sus sesiones y sus claves de API. La cuenta no puede iniciar sesión |
 
-Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error.
+Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error. Un nombre quitado también bloquea los nuevos que solo cambian los separadores. Si una cuenta debe tener uno de ellos, resérvale un prefijo.
 
 El servidor no puede resolver tres cosas.
 

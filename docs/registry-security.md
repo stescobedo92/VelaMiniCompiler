@@ -78,6 +78,7 @@ A new name cannot differ from another one only in its separators: with
 `acme_http.client`. For the same reason a reserved prefix also covers `acme-` and
 `acme_`. The owner of a prefix can use any name below it, also when an older one is
 similar. Packages that already exist do not change, and `import` accepts any name.
+A name without the separators, such as `acmehttpclient`, is a different name.
 
 An API key has a name, an expiry date of at most one year, a pattern of package
 names and one or more scopes:
@@ -180,7 +181,7 @@ Two points need your attention:
 
 ## Headers of the answers {#headers}
 
-Every answer has these headers, so a browser that opens one directly loads, runs and
+Every answer to a valid HTTP request has these headers, so a browser that opens one directly loads, runs and
 embeds nothing:
 
 | Header | Value |
@@ -210,11 +211,12 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 | --- | --- |
 | `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends |
 | `password-changed`, `two-factor-enabled`, `two-factor-disabled` | The credentials change |
+| `profile-changed` | The public name, text or web site of an account changes |
 | `api-key-created`, `api-key-deleted` | An API key changes. The `subject` is its `id`, the one that the account sees |
 | `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | A version changes |
 | `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | The owners of a package change. Withdrawing an invitation is also `owner-removed` |
 | `prefix-reserved`, `prefix-released` | An administrator changes a reserved prefix |
-| `refused` | A wrong password or code, an API key that is not valid, an action without permission, or a limit of attempts or of publication. `code` is the one of the answer |
+| `refused` | A wrong password or code, an API key that is not valid, a change without a session, an action without permission, or a limit of attempts or of publication. `code` is the one of the answer |
 
 `key` is the `id` of the API key that made the request, and `client` is the address
 that the server sees, so set `TrustedProxies` if you have a proxy. Passwords, codes,
@@ -222,8 +224,10 @@ tokens, keys and email addresses are never in the log. A refused sign-in of an a
 that does not exist has `account=-`, because some people type their password in the
 field of the name.
 
-Requests above the general limits per minute are not recorded, so that nobody can fill
-the disk with them: look for the status 429 in the log of your proxy.
+Reads without an account and requests above the general limits per minute are not
+recorded, because anybody can repeat them many times: look for them in the log of your
+proxy. What is left can still grow with many addresses, so limit the size of the log, as
+[the example](/guides/run-registry#server) does.
 
 `reset-password`, `create-admin` and the commands that remove packages or change limits
 run outside the server. They are in the history that `audit` shows.
@@ -244,7 +248,8 @@ Without `--yes` they only say what they would remove. `--reason TEXT` goes to th
 history that `audit` shows. The files and the entries of the signed list disappear
 together, and a removed version number is never accepted again. The exception is
 `import` with exactly the same archive, which brings the version back: use it to
-correct a mistake.
+correct a mistake. A removed name also blocks the new ones that only have other
+separators. If an account should have one of them, reserve a prefix for it.
 
 Three things remain outside the reach of the server:
 

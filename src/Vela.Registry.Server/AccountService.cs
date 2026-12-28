@@ -404,7 +404,7 @@ internal sealed class AccountService(
         {
             throw RegistryProblem.Invalid(
                 $"Use a password of {MinPasswordLength} to {MaxPasswordLength} characters, with at least {MinDistinctCharacters} different ones. "
-                + "Your handle, your email and the name of this registry do not count.",
+                + "Your handle, your email, the name of this registry and words such as 'vela' and 'package' do not count.",
                 field, "weak_password");
         }
 
