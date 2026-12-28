@@ -12,7 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Platforms/Runtime/*" LogicalName="Vela.Platforms.%(Filename)%(Extension)" />
-    <PackageReference Include="Spectre.Console" Version="0.57.0" />
+    <PackageReference Include="Spectre.Console" Version="0.57.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- Every installer copies them from the published compiler. -->
