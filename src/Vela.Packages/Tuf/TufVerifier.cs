@@ -117,7 +117,6 @@ public static class TufVerifier
     /// <summary>Parses root metadata and computes its canonical signed bytes; no signature is checked yet.</summary>
     internal static TufRootCandidate ParseRoot(string rootJson)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootJson);
         using var document = ParseEnvelope(rootJson);
         var signedElement = GetSignedElement(document);
         var header = ReadHeader(signedElement, RootRole);
@@ -197,7 +196,6 @@ public static class TufVerifier
     internal static TufVerifiedTargets VerifyTargets(TufTrustedRoot root, string targetsJson, int minimumVersion)
     {
         ArgumentNullException.ThrowIfNull(root);
-        ArgumentException.ThrowIfNullOrWhiteSpace(targetsJson);
         using var document = ParseEnvelope(targetsJson);
         var signedElement = GetSignedElement(document);
         var header = ReadHeader(signedElement, TargetsRole);
@@ -244,7 +242,7 @@ public static class TufVerifier
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(json, EnvelopeOptions);
+            document = UntrustedJson.Parse(json, EnvelopeOptions);
         }
         catch (JsonException ex)
         {

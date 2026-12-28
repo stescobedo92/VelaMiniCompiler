@@ -71,8 +71,13 @@ public static class VelaRegistrySource
     /// <exception cref="VelaRegistryRestoreException">The value is neither.</exception>
     public static string Normalize(string source)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        ArgumentNullException.ThrowIfNull(source);
         source = source.Trim();
+        if (source.Length == 0)
+        {
+            throw new VelaRegistryRestoreException("The registry source is empty. It must be an absolute URL or an existing directory.");
+        }
+
         if (Uri.TryCreate(source, UriKind.Absolute, out var uri))
         {
             // On Windows "C:\registry" is already an absolute file URI, but only its escaped form survives a round trip.
@@ -85,6 +90,26 @@ public static class VelaRegistrySource
             ? new Uri(Path.GetFullPath(source)).AbsoluteUri
             : throw new VelaRegistryRestoreException(
                 $"Registry source '{source}' is neither an absolute URL, such as https://HOST/v3/index.json, nor an existing directory.");
+    }
+
+    /// <summary>Reads the address of a registry that a manifest, a setting or an option names.</summary>
+    /// <exception cref="VelaRegistryRestoreException">It is not an absolute file, http or https URL.</exception>
+    internal static Uri ParseAddress(string source)
+    {
+        if (!Uri.TryCreate(source, UriKind.Absolute, out var address))
+        {
+            throw new VelaRegistryRestoreException($"Registry URL '{source}' is not a valid absolute URI.");
+        }
+
+        if (address.Scheme is not ("file" or "http" or "https"))
+        {
+            throw new VelaRegistryRestoreException($"Registry scheme '{address.Scheme}' is not supported.");
+        }
+
+        // "%00" in a file URL is a null character, which no path can have.
+        return address.IsFile && address.LocalPath.Contains('\0')
+            ? throw new VelaRegistryRestoreException($"Registry URL '{source}' has a null character.")
+            : address;
     }
 
     private static JsonObject? ReadSettings()
