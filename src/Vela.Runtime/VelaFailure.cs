@@ -10,6 +10,8 @@ public static class VelaFailure
     /// <summary>The environment variable that adds the .NET stack trace when its value is <c>1</c>.</summary>
     public const string BacktraceVariable = "VELA_BACKTRACE";
 
+    private static Exception? _reported;
+
     /// <summary>
     /// Tells whether <see cref="Report(Exception)"/> can show a failure here. A debugger must stop where the failure
     /// happens, and Windows records the failure of a program without standard error.
@@ -19,15 +21,12 @@ public static class VelaFailure
         !Debugger.IsAttached && !(isApp && (OperatingSystem.IsAndroid() || OperatingSystem.IsBrowser()))
         && !ReferenceEquals(Console.OpenStandardError(), Stream.Null);
 
-    /// <summary>The last failure that the program wrote to standard error, without its wrappers.</summary>
-    internal static Exception? Reported { get; private set; }
-
     /// <summary>Writes <paramref name="failure"/> to standard error.</summary>
     /// <returns>The exit code of the program, which is 1.</returns>
     public static int Report(Exception failure)
     {
         ArgumentNullException.ThrowIfNull(failure);
-        Reported = Unwrap(failure);
+        _reported = failure;
         try
         {
             return Report(failure, Console.Error, Environment.GetEnvironmentVariable(BacktraceVariable) == "1");
@@ -37,6 +36,20 @@ public static class VelaFailure
             // The reader of standard error left. The exit code still tells that the program failed.
             return 1;
         }
+    }
+
+    /// <summary>Returns whether the last failure that <see cref="Report(Exception)"/> wrote is or contains <paramref name="failure"/>.</summary>
+    internal static bool IsReported(Exception failure)
+    {
+        for (var error = _reported; error is not null; error = error.InnerException)
+        {
+            if (error == failure)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Writes <paramref name="failure"/> to <paramref name="output"/>, with its stack trace on request.</summary>

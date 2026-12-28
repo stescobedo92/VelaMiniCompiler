@@ -62,7 +62,7 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
                 await concurrent.task_group_join_async(group, cancellation);
                 return 0;
             }
-            if mode == "resumed" { await concurrent.sleep_async(1, concurrent.create()); }
+            if texts.starts_with(mode, "resumed") { await concurrent.sleep_async(1, concurrent.create()); }
             for i in 0..20000 {
                 print($"línea {i}");
                 if mode == "errors" && i % 7 == 0 { console.write_error_line($"error {i}"); }
@@ -83,7 +83,7 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
                 await concurrent.task_group_join_async(group, cancellation);
             }
             if mode == "sleep" { await concurrent.sleep_async(120000, concurrent.create()); }
-            if mode == "ask" { print("answer " + console.read_line("question?").value); }
+            if texts.ends_with(mode, "ask") { print("answer " + console.read_line("question?").value); }
             if mode == "child" { print(system.exec("sh", ["-c", "cat < \"$COPY\" | wc -l"], 60000, 100).stdout); }
             if mode == "fail" { assert false, "boom"; }
             return 0;
@@ -93,6 +93,8 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
     private static readonly string[] AwaitedLines = [.. Enumerable.Range(0, 70).Select(static i => $"{i} {new string('x', 1000)}")];
 
     private static readonly string[] Lines = [.. Enumerable.Range(0, 20000).Select(static i => $"línea {i}")];
+
+    private static readonly int SizeOfLines = Lines.Sum(static line => Encoding.UTF8.GetByteCount(line) + 1);
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("vela output ");
 
@@ -200,17 +202,16 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
             return;
         }
 
-        // The last line does not fit in the longest file that this process can write. Its size comes in blocks of 512 bytes,
-        // and .NET protects its own code with a longer one.
-        var size = Lines.Sum(static line => Encoding.UTF8.GetByteCount(line) + 1);
-        var (exitCode, error) = await RunInShellAsync("late", $"> \"{File}\"", before: $"trap '' XFSZ; ulimit -f {(size - 1) / 512}; DOTNET_EnableWriteXorExecute=0 ");
+        var (exitCode, error) = await RunInShellAsync("late", $"> \"{File}\"", before: LimitFile(SizeOfLines - 1));
 
         Assert.Equal(1, exitCode);
         Assert.StartsWith("error: IOException: File too large", error, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task AFailureThatEndsTheProgramIsToldOnce()
+    [Theory]
+    [InlineData("resumed", 2)]
+    [InlineData("resumed ask", 1)]
+    public async Task AFailureThatEndsTheProgramIsToldOnce(string mode, int part)
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -218,10 +219,11 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
         }
 
         // After the wait the program prints in a thread of the pool, where the end tells the failure of a line that waited.
-        var (exitCode, error) = await RunInShellAsync("resumed", $"> \"{File}\"", before: "trap '' XFSZ; ulimit -f 200; DOTNET_EnableWriteXorExecute=0 ");
+        // The question hears of the last lines, and its failure has another type.
+        var (exitCode, error) = await RunInShellAsync(mode, $"> \"{File}\"", before: LimitFile((SizeOfLines - 1) / part));
 
         Assert.Equal(1, exitCode);
-        Assert.StartsWith("error: IOException: File too large", error, StringComparison.Ordinal);
+        Assert.Contains("File too large", error, StringComparison.Ordinal);
         Assert.Equal(error.IndexOf("error:", StringComparison.Ordinal), error.LastIndexOf("error:", StringComparison.Ordinal));
     }
 
@@ -463,6 +465,13 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
         start.RedirectStandardOutput = true;
         start.StandardOutputEncoding = Encoding.UTF8;
         return Process.Start(start)!;
+    }
+
+    /// <summary>Gives the commands that limit a file as a disk without space does. Only the shell of Linux has them.</summary>
+    private static string LimitFile(int bytes)
+    {
+        // The limit comes in blocks of 512 bytes, and .NET protects its own code with a longer file.
+        return $"trap '' XFSZ; ulimit -f {bytes / 512}; DOTNET_EnableWriteXorExecute=0 ";
     }
 
     /// <summary>Runs the program with the redirection of the shell, which gives the same file to both outputs.</summary>

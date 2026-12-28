@@ -356,13 +356,14 @@ internal sealed class VelaOutputWriter : TextWriter
     {
         if (_failure is { } failure && (_untold & CurrentWriter) != 0)
         {
+            // First of all, because the end of the program looks at both without the lock.
+            KeepFailureInPool(failure);
             _untold &= ~CurrentWriter;
             if (_untold == 0)
             {
-                _failure = null;
+                Volatile.Write(ref _failure, null);
             }
 
-            KeepFailureInPool(failure);
             ExceptionDispatchInfo.Throw(failure);
         }
     }
@@ -375,7 +376,7 @@ internal sealed class VelaOutputWriter : TextWriter
     {
         if (Thread.CurrentThread.IsThreadPoolThread)
         {
-            _failureInPool = error;
+            Volatile.Write(ref _failureInPool, error);
         }
     }
 
