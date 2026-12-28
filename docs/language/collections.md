@@ -23,7 +23,7 @@ Vela collections are concrete runtime types. Their iteration order and failure b
 | FIFO / LIFO | `Queue<T>`, `Stack<T>` | Service order | Ends O(1) amortized |
 | Fixed overwrite buffer | `RingBuffer<T>` | Oldest to newest | Ends O(1) |
 | Both ends | `Deque<T>`, `LinkedList<T>` | Front to back | Ends O(1) |
-| Smallest first | `PriorityQueue<T>` | Heap order while iterating | Push/pop O(log n) |
+| Smallest first | `PriorityQueue<T>` | Ascending, from a copy | Push/pop O(log n) |
 | Connected components | `UnionFind<T>` | Element insertion order | Almost O(1) amortized `find`/`union` |
 | Producer/consumer handoff | `Channel<T>` | Delivery order | Bounded or unbounded sends |
 | Dense integer membership | `BitSet` | Ascending set indexes | O(1) word operations |

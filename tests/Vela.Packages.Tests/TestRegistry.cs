@@ -88,12 +88,15 @@ internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> re
 
     public IReadOnlyList<string> RequestedUris => _requestedUris;
 
+    /// <summary>Gets the answer for a document that the registry does not have.</summary>
+    public HttpStatusCode MissingStatus { get; init; } = HttpStatusCode.NotFound;
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var uri = request.RequestUri!.AbsoluteUri;
         _requestedUris.Add(uri);
         return Task.FromResult(responses.TryGetValue(uri, out var body)
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = toContent?.Invoke(body) ?? new ByteArrayContent(body) }
-            : new HttpResponseMessage(HttpStatusCode.NotFound));
+            : new HttpResponseMessage(MissingStatus));
     }
 }

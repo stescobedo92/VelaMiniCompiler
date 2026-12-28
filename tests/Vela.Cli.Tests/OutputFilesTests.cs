@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Xunit;
 
 namespace Vela.Cli.Tests;
@@ -88,6 +89,44 @@ public sealed class OutputFilesTests : IDisposable
         Assert.True(outside == 0 && File.Exists(Path.Combine(Other, "api", "shapes.md")), message);
     }
 
+    [Fact]
+    public async Task ACommandThatTheUserStopsDoesNotFinishItsFiles()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // It has no pipes in folders and no signals.
+            return;
+        }
+
+        // The module does not fit in a pipe, so the command waits in the middle of the first file until the test reads it.
+        // This test needs the default action of SIGINT. A shell without job control ignores it in "dotnet test &".
+        var folder = Directory.CreateDirectory(Path.Combine(Project, "target", "portable", "llvm")).FullName;
+        var pipe = Path.Combine(folder, "large.ll");
+        await File.WriteAllLinesAsync(Path.Combine(Project, "large.vela"),
+            Enumerable.Range(0, 2000).Select(static i => $"public fn number{i}(value: Int) -> Int {{ return value + {i}; }}"));
+        await RunToolAsync("mkfifo", pipe);
+
+        using var process = Start("portable", "large.vela", "--target", "llvm");
+        using (var reader = await Task.Run(() => File.OpenRead(pipe)).WaitAsync(TimeSpan.FromMinutes(1)))
+        {
+            Assert.NotEqual(-1, reader.ReadByte());
+            await RunToolAsync("kill", "-INT", process.Id.ToString(CultureInfo.InvariantCulture));
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            await reader.CopyToAsync(Stream.Null);
+        }
+
+        await process.WaitForExitAsync();
+        Assert.Equal(130, process.ExitCode);
+        Assert.False(File.Exists(Path.Combine(folder, "large.h")));
+    }
+
+    private static async Task RunToolAsync(string name, params string[] arguments)
+    {
+        using var tool = Process.Start(name, arguments);
+        await tool.WaitForExitAsync();
+        Assert.Equal(0, tool.ExitCode);
+    }
+
     private async Task RefusesAsync(string link, string target, string[] arguments)
     {
         var path = Path.Combine(Project, link);
@@ -122,6 +161,15 @@ public sealed class OutputFilesTests : IDisposable
 
     private async Task<(int Code, string Output)> RunAsync(params string[] arguments)
     {
+        using var process = Start(arguments);
+        var error = process.StandardError.ReadToEndAsync();
+        var output = await process.StandardOutput.ReadToEndAsync() + await error;
+        await process.WaitForExitAsync();
+        return (process.ExitCode, output);
+    }
+
+    private Process Start(params string[] arguments)
+    {
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "vela.exe" : "vela"), arguments)
         {
             WorkingDirectory = Project,
@@ -130,11 +178,7 @@ public sealed class OutputFilesTests : IDisposable
         };
         start.Environment["VELA_HOME"] = Path.Combine(_root, "home");
         start.Environment["VELA_CACHE_DIR"] = Path.Combine(_root, "cache");
-        using var process = Process.Start(start)!;
-        var error = process.StandardError.ReadToEndAsync();
-        var output = await process.StandardOutput.ReadToEndAsync() + await error;
-        await process.WaitForExitAsync();
-        return (process.ExitCode, output);
+        return Process.Start(start)!;
     }
 
     public void Dispose() => Directory.Delete(_root, recursive: true);

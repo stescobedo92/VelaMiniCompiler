@@ -107,66 +107,163 @@ internal readonly record struct PureStep(string Name, string Type, string Code, 
 /// </summary>
 /// <param name="Range">The values of the index when no operation has overflowed, and of the last operation if it does.</param>
 /// <param name="Slack">
-/// How far below 2^31 an index that has overflowed can be, <see cref="AnySide"/> if it can also be negative, or null when
-/// no operation can overflow.
+/// How far below 2^31 an index that has overflowed can be, or null when no operation can overflow. When only the last
+/// operation has overflowed, the index can also be less than -2^31, as <paramref name="Range"/> tells.
 /// </param>
-/// <param name="IsFar">Whether an operand that overflowed was replaced by a number that no addition brings back.</param>
-internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, bool IsFar = false)
+/// <param name="Far">
+/// The largest factor of the number that replaces an operand that has overflowed, or 0 when no operand is replaced. Later
+/// operations do not bring that number back.
+/// </param>
+internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, long Far = 0)
 {
     // No array of .NET has an element at this distance of 2^31 or nearer.
     private const int UnusedIndexes = 56;
 
-    private const int AnySide = int.MaxValue;
-
     // The number that replaces an overflow is 2^40, so its product with this factor still fits in 64 bits.
-    private const int MaximumFactor = 1 << 22;
+    private const long MaximumFactor = 1L << 22;
+
+    // What the other operands can add to or take from the number that replaces an overflow.
+    private static readonly ValueRange _reach = new(-(1L << 38), 1L << 38);
+
+    /// <summary>
+    /// Gets the same index with a test of each number that can hide an overflow, which costs more. An index with a slack does
+    /// not tell an overflow from a valid number just below 2^31. This one never has a slack above 0.
+    /// </summary>
+    private WideIndex? Tested { get; init; }
+
+    /// <summary>
+    /// Gets whether the index tests the factors of a product one by one. That is good for the first and the last index of a
+    /// loop, but the index of each element costs less with the single test of <see cref="ExpressionResult.Code"/>.
+    /// </summary>
+    internal bool HasTestedFactors { get; private init; }
+
+    private bool IsFar => Far > 0;
 
     /// <summary>Returns the code of the Int that an index with a name has, which uses the name any number of times.</summary>
     /// <param name="checkedCode">The code that computes the Int with a check in each operation, for an index outside any collection.</param>
     internal static string Exact(string name, string checkedCode) =>
         $"((ulong){name} < {(1L << 31) - UnusedIndexes}UL ? (int){name} : {checkedCode})";
 
+    /// <summary>Returns the index after it is stored in a variable. Its operands may change later, so it no longer reads them.</summary>
+    internal WideIndex Named(string name) => new(name, Range, Slack, Far);
+
     /// <summary>Combines two indexes, or returns null when an overflow could end in a valid index.</summary>
     internal static WideIndex? Combine(Vela.Core.Lexing.TokenKind operation, string symbol, WideIndex left, WideIndex right)
     {
-        left = StaysOutside(operation, left, right, isLeft: true) ? left : left.Replaced();
-        right = StaysOutside(operation, right, left, isLeft: false) ? right : right.Replaced();
-        if ((left.IsFar && right.IsFar)
-            || (operation == Vela.Core.Lexing.TokenKind.Star && ((left.IsFar && !right.IsSmallFactor) || (right.IsFar && !left.IsSmallFactor)))
-            || ValueRange.Apply(operation, left.Range, right.Range) is not { } range)
+        if (Prepare(operation, left, right, isLeft: true) is not { } first || Prepare(operation, right, first, isLeft: false) is not { } second
+            || ValueRange.Apply(operation, first.Range, second.Range) is not { } range)
         {
             return null;
         }
 
-        int? slack = left.Slack is null && right.Slack is null ? null : (left.Slack ?? 0) + (right.Slack ?? 0);
-        if (slack is not null && operation == Vela.Core.Lexing.TokenKind.Minus)
+        var far = Math.Max(first.Far, second.Far);
+        if (operation == Vela.Core.Lexing.TokenKind.Star)
         {
-            slack += (int)right.Range.Max;
+            if ((first.IsFar && !first.CanMultiplyBy(second)) || (second.IsFar && !second.CanMultiplyBy(first)))
+            {
+                return Multiply(left, right);
+            }
+
+            far *= first.IsFar ? second.Range.Max : first.Range.Max;
+        }
+        else if (first.CanReach(second) || second.CanReach(first))
+        {
+            return null;
         }
 
-        if (range.Max > int.MaxValue)
+        var firstLoss = Loss(operation, second);
+        var secondLoss = Loss(operation, first);
+        var firstSlack = first.Slack is { } ofFirst ? ofFirst + (int)firstLoss : (int?)null;
+        var secondSlack = second.Slack is { } ofSecond ? ofSecond + (int)secondLoss : (int?)null;
+        var slack = firstSlack > secondSlack ? firstSlack : secondSlack ?? firstSlack;
+        if (!range.IsInside(ValueRange.Int))
         {
             slack ??= 0;
         }
 
-        return new WideIndex($"({left.Code} {symbol} {right.Code})", range, range.Min < int.MinValue || slack > UnusedIndexes ? AnySide : slack, left.IsFar || right.IsFar);
+        return new WideIndex($"({first.Code} {symbol} {second.Code})", range, slack, far)
+        {
+            HasTestedFactors = first.HasTestedFactors || second.HasTestedFactors,
+            Tested = slack > 0 && first.WithoutSlack(firstLoss) is { } testedFirst && second.WithoutSlack(secondLoss) is { } testedSecond
+                ? Combine(operation, symbol, testedFirst, testedSecond)
+                : null
+        };
     }
 
-    private bool IsSmallFactor => Slack is null && Range.Min >= 1 && Range.Max <= MaximumFactor;
+    /// <summary>Multiplies two indexes and tests both, because an unknown factor could hide an overflow: it can be zero or very large.</summary>
+    private static WideIndex? Multiply(WideIndex left, WideIndex right)
+    {
+        var first = left.Slack > 0 ? left.Tested : left;
+        var second = right.Slack > 0 ? right.Tested : right;
+        if (first is null || second is null
+            || ValueRange.Apply(Vela.Core.Lexing.TokenKind.Star, first.Range.Intersect(ValueRange.Int), second.Range.Intersect(ValueRange.Int)) is not { } range)
+        {
+            return null;
+        }
+
+        return new WideIndex($"VelaElements.Multiply({first.Code}, {second.Code})", range, range.IsInside(ValueRange.Int) ? null : 0, Far: 1)
+        {
+            HasTestedFactors = true
+        };
+    }
+
+    /// <summary>Tells whether a product with another operand leaves the number that replaces an overflow in 64 bits, and not smaller.</summary>
+    private bool CanMultiplyBy(WideIndex factor) =>
+        !factor.IsFar && factor.Slack is null && factor.Range.Min >= 1 && factor.Range.Max <= MaximumFactor / Far;
+
+    /// <summary>Tells whether this operand could bring back another one that was replaced.</summary>
+    private bool CanReach(WideIndex other) => other.IsFar && (IsFar || !Range.IsInside(_reach));
+
+    /// <summary>Returns the operand as the operation can use it, or null when nothing would reveal its overflow.</summary>
+    private static WideIndex? Prepare(Vela.Core.Lexing.TokenKind operation, WideIndex operand, WideIndex other, bool isLeft)
+    {
+        if (StaysOutside(operation, operand, other, isLeft))
+        {
+            return operand;
+        }
+
+        // Twice a number just below 2^31 is larger than any Int, so that product needs no more tests.
+        var isRevealed = operation == Vela.Core.Lexing.TokenKind.Star && other is { Slack: null, IsFar: false, Range.Min: >= 2 };
+        if (operand.Slack > 0 && !isRevealed)
+        {
+            return operand.Tested is { } tested ? Prepare(operation, tested, other, isLeft) : null;
+        }
+
+        return operand.Replaced();
+    }
 
     /// <summary>Tells whether an operand that has overflowed gives a result that is still larger than any index.</summary>
-    private static bool StaysOutside(Vela.Core.Lexing.TokenKind operation, WideIndex operand, WideIndex other, bool isLeft) => operand.Slack switch
+    private static bool StaysOutside(Vela.Core.Lexing.TokenKind operation, WideIndex operand, WideIndex other, bool isLeft)
     {
-        null => true,
-        AnySide => false,
-        _ => operation switch
+        // A long sum could bring back the number that replaces an overflow, and a product could take it out of the 64 bits.
+        if (operand.IsFar && (!operand.Range.IsInside(_reach) || (operation == Vela.Core.Lexing.TokenKind.Star && !operand.CanMultiplyBy(other))))
         {
-            Vela.Core.Lexing.TokenKind.Plus => other.Range.Min >= 0,
-            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && other.Range.Max <= UnusedIndexes,
+            return false;
+        }
+
+        return operand.Slack is not { } slack || (operand.Range.Min >= int.MinValue && operation switch
+        {
+            Vela.Core.Lexing.TokenKind.Plus => Loss(operation, other) <= UnusedIndexes - slack,
+            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && Loss(operation, other) <= UnusedIndexes - slack,
             Vela.Core.Lexing.TokenKind.Star => operand.Range.Min >= 0 && other.Range.Min >= 1,
             _ => false
-        }
+        });
+    }
+
+    /// <summary>Returns how much an operation with another operand can take from an index.</summary>
+    private static Int128 Loss(Vela.Core.Lexing.TokenKind operation, WideIndex other) => operation switch
+    {
+        Vela.Core.Lexing.TokenKind.Plus => Int128.Max(0, -(Int128)other.Range.Min),
+        Vela.Core.Lexing.TokenKind.Minus => Int128.Max(0, other.Range.Max),
+        _ => 0
     };
 
-    private WideIndex Replaced() => new($"VelaElements.Exact({Code})", Range.Intersect(ValueRange.Int), null, IsFar: true);
+    /// <summary>Returns the index that tells an overflow from any valid number, also after an operation that takes <paramref name="loss"/> from it.</summary>
+    private WideIndex? WithoutSlack(Int128 loss)
+    {
+        var tested = Slack > 0 ? Tested : this;
+        return loss > 0 && tested is { Slack: 0 } ? tested.Replaced() : tested;
+    }
+
+    private WideIndex Replaced() => new($"VelaElements.Exact({Code})", Range.Intersect(ValueRange.Int), null, Far: 1) { HasTestedFactors = HasTestedFactors };
 }
