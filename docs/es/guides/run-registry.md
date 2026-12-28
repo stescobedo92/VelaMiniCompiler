@@ -68,6 +68,7 @@ sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
 docker network create --subnet 172.30.0.0/24 registry
 docker run -d --name registry --network registry --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --log-opt max-size=50m --log-opt max-file=5 \
   -v registry-data:/data -v "$PWD/keys:/keys:ro" \
   -e Registry__PublicUrl=https://packages.example \
   -e Registry__TrustedProxies=172.30.0.0/24 \
@@ -145,7 +146,7 @@ Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes
 
 ### Vigilar el registro de eventos {#log}
 
-`docker logs registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, quién inició sesión, publicó o cambió una cuenta, desde qué dirección, y qué se rechazó. Muchas líneas `refused` de una misma cuenta indican que alguien intenta adivinar su contraseña. `Logging__Console__FormatterName=json` escribe cada suceso en una línea JSON para el programa que recoge tus registros. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.
+`docker logs --timestamps registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, quién inició sesión, publicó o cambió una cuenta, desde qué dirección, y qué se rechazó. Muchas líneas `refused` de una misma cuenta indican que alguien intenta adivinar su contraseña. Para un programa que recoja tus registros, `Logging__Console__FormatterName=json` y `Logging__Console__FormatterOptions__TimestampFormat=O` escriben cada suceso en una línea JSON con su hora. El ejemplo conserva los últimos 250 MB. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.
 
 Si alguien ha entrado en una cuenta, `reset-password` cierra sus sesiones, borra sus claves de API y rechaza sus solicitudes en curso. `disable-account` cierra la cuenta y además quita lo que publicó.
 

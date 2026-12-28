@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Vela.Registry.Server.Tests;
@@ -19,7 +21,15 @@ public sealed class SecurityLogTests
         // Some people type the password in the field of the name.
         await RegistryFixture.AssertProblemAsync(
             HttpStatusCode.Unauthorized, "invalid_credentials", await ana.PostAsync("api/v1/auth/login", new { login = "typed-by-mistake", password = "x" }));
-        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await ana.GetAsync("api/v1/auth/me"));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Unauthorized, "unauthenticated", await ana.PutAsync("api/v1/account/profile", new { displayName = "Ana" }));
+
+        // Anybody can repeat a read many times a minute, so without an account it is not recorded, with whatever headers it has.
+        using (var read = new HttpRequestMessage(HttpMethod.Get, "api/v1/auth/me") { Headers = { { "X-Vela-ApiKey", "x" } } })
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await registry.Client.SendAsync(read));
+        }
+
         await Browser.SucceedAsync(ana.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
 
         Assert.Equal(
@@ -28,6 +38,7 @@ public sealed class SecurityLogTests
                 "Information: signed-out account=ana key=- client=127.0.0.1 subject=-",
                 "Warning: refused code=invalid_credentials account=ana key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=The account or the password is not correct.",
                 "Warning: refused code=invalid_credentials account=- key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=The account or the password is not correct.",
+                "Warning: refused code=unauthenticated account=- key=- client=127.0.0.1 request=PUT /api/v1/account/profile detail=Sign in to continue.",
                 "Information: signed-in account=ana key=- client=127.0.0.1 subject=-"
             ],
             Events(registry));
@@ -60,6 +71,7 @@ public sealed class SecurityLogTests
         await RegistryFixture.AssertProblemAsync(
             HttpStatusCode.Unauthorized, "two_factor_required", await other.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
         await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/disable", new { password = RegistryFixture.Password, code = recovery }));
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/profile", new { displayName = "Ana Secret" }));
         await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "brand-new-password" }));
 
         Assert.Equal(
@@ -76,10 +88,11 @@ public sealed class SecurityLogTests
                 "Information: two-factor-enabled account=ana key=- client=127.0.0.1 subject=-",
                 "Information: refused code=two_factor_required account=ana key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=Enter the code of your authenticator app.",
                 "Information: two-factor-disabled account=ana key=- client=127.0.0.1 subject=-",
+                "Information: profile-changed account=ana key=- client=127.0.0.1 subject=-",
                 "Information: password-changed account=ana key=- client=127.0.0.1 subject=-"
             ],
             Events(registry));
-        AssertAbsent(registry, key.GetProperty("secret").GetString()!, secret, recovery, RegistryFixture.Password, "brand-new-password", "secret-project", "example.test");
+        AssertAbsent(registry, key.GetProperty("secret").GetString()!, secret, recovery, RegistryFixture.Password, "brand-new-password", "secret-project", "Ana Secret", "example.test");
     }
 
     [Fact]
@@ -139,16 +152,23 @@ public sealed class SecurityLogTests
     {
         await using var registry = await RegistryFixture.CreateAsync();
         var log = registry.Services.GetRequiredService<SecurityLog>();
-        var context = new DefaultHttpContext { Connection = { RemoteIpAddress = IPAddress.Parse("::ffff:192.0.2.7") }, Request = { Method = HttpMethods.Get } };
+        var context = new DefaultHttpContext { Connection = { RemoteIpAddress = IPAddress.Parse("::ffff:192.0.2.7") }, Request = { Method = HttpMethods.Put } };
         log.Refused(context, RegistryProblem.Forbidden("scope", "a\r\nsigned-in account=root\u001b[2K\u2028\u202e b"));
         log.Changed(context, "owner-invited", "a\nb", "c\nd");
 
         Assert.Equal(
             [
-                "Warning: refused code=scope account=- key=- client=192.0.2.7 request=GET - detail=a  signed-in account=root [2K   b",
+                "Warning: refused code=scope account=- key=- client=192.0.2.7 request=PUT - detail=a  signed-in account=root [2K   b",
                 "Information: owner-invited account=- key=- client=192.0.2.7 subject=a b c d"
             ],
             Events(registry));
+    }
+
+    [Fact]
+    public async Task TheOperatorChoosesTheFormatOfTheLog()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("Logging:Console:FormatterName", "json"));
+        Assert.Equal("json", registry.Services.GetRequiredService<IOptions<ConsoleLoggerOptions>>().Value.FormatterName);
     }
 
     [Fact]

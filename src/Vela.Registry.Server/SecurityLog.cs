@@ -30,10 +30,9 @@ internal sealed partial class SecurityLog(ILogger<SecurityLog> logger)
     /// <summary>Records a refusal that says something about the security of an account or a package.</summary>
     public void Refused(HttpContext context, RegistryProblem problem)
     {
-        // Somebody who has not signed in, or whose session ended before the request, is nothing to record.
+        // A read without an account changes nothing, and anybody can repeat it many more times a minute than a write.
         var caller = context.Features.Get<Caller>();
-        var anonymous = problem.Code == "unauthenticated" && caller is null && !context.Request.Headers.ContainsKey(RequestGuard.ApiKeyHeader);
-        if (anonymous
+        if ((caller is null && (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)))
             || !(problem.Status is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden or StatusCodes.Status429TooManyRequests
                 || problem.Code is "invalid_credentials" or "invalid_code"))
         {

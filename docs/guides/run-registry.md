@@ -80,6 +80,7 @@ sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
 docker network create --subnet 172.30.0.0/24 registry
 docker run -d --name registry --network registry --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --log-opt max-size=50m --log-opt max-file=5 \
   -v registry-data:/data -v "$PWD/keys:/keys:ro" \
   -e Registry__PublicUrl=https://packages.example \
   -e Registry__TrustedProxies=172.30.0.0/24 \
@@ -185,11 +186,12 @@ replaces the targets key: use it when the server may have been compromised.
 
 ### Watch the log {#log}
 
-`docker logs registry` shows the [security log](/registry-security#security-log): who
+`docker logs --timestamps registry` shows the [security log](/registry-security#security-log): who
 signed in, published or changed an account, from which address, and what was refused.
 Many `refused` lines for one account mean that somebody is guessing its password.
-`Logging__Console__FormatterName=json` writes each event as one line of JSON for the
-program that collects your logs. The lines contain names and addresses of people, so
+For a program that collects your logs, `Logging__Console__FormatterName=json` and
+`Logging__Console__FormatterOptions__TimestampFormat=O` write each event as one line of
+JSON with its time. The example keeps the last 250 MB. The lines contain names and addresses of people, so
 decide who can read them and for how long you keep them.
 
 If somebody has entered an account, `reset-password` ends their sessions, API keys and

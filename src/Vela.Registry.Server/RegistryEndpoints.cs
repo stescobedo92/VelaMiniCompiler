@@ -142,10 +142,11 @@ internal static class RegistryEndpoints
             accounts.Me((await guard.RequireSessionAsync(context)).UserId));
 
         var account = group.MapGroup("/account");
-        account.MapPut("/profile", static async (HttpContext context, RequestGuard guard, AccountService accounts, ProfileRequest request) =>
+        account.MapPut("/profile", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, ProfileRequest request) =>
         {
             var caller = await guard.RequireSessionAsync(context);
             await accounts.UpdateProfileAsync(caller, request, context.RequestAborted);
+            log.Changed(context, "profile-changed");
             return accounts.Me(caller.UserId);
         });
         account.MapPut("/password", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, PasswordRequest request) =>

@@ -78,7 +78,7 @@ internal sealed class RegistryFixture : IAsyncDisposable
         };
         foreach (var (key, value) in settings)
         {
-            values["Registry:" + key] = value;
+            values[key.Contains(':', StringComparison.Ordinal) ? key : "Registry:" + key] = value;
         }
 
         var fixture = new RegistryFixture(root, address, values, clock);
