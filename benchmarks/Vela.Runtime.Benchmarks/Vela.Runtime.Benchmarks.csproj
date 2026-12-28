@@ -5,6 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The methods of Vela.Runtime are optimized the first time, as in a native program. Otherwise, a sample can measure
+         code that is not optimized yet. The libraries of .NET keep the code with which they were published. -->
+    <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Vela.Runtime/Vela.Runtime.csproj" />

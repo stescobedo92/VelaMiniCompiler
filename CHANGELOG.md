@@ -28,6 +28,7 @@
 
 ### Documentation
 
+- [Performance](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#general) compares fourteen more programs with C++, Rust, Go and C#. They were written after the optimizer, and in them Vela is behind C++, Rust and Go, and level with C#. `node benchmarks/languages/run.mjs --suite general` repeats the comparison.
 - The [stability policy](https://stescobedo92.github.io/VelaMiniCompiler/reference/stability.html) says what 1.x will keep compatible, how a function is retired, how long each version gets fixes and what 1.0 still needs.
 
 ## 0.14.0 — 2026-12-28
