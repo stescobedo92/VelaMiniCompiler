@@ -227,9 +227,10 @@ internal sealed class RandomWholeLoops(int seed)
         var suffix = type == "Long" ? "L" : string.Empty;
         if (depth == 0 || _random.Next(5) == 0)
         {
+            // The least Int is not a Long, also when it is written with an L.
             return _random.Next(5) switch
             {
-                0 => $"{Pick(["1", "2", "7", "10", "255", "1000003", "-2147483648"])}{suffix}",
+                0 => Pick([$"1{suffix}", $"2{suffix}", $"7{suffix}", $"10{suffix}", $"255{suffix}", $"1000003{suffix}", type == "Long" ? "Long(-2147483648)" : "-2147483648"]),
                 1 => type == "Long" ? "w" : "m",
                 _ => read
             };
