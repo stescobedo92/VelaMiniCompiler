@@ -458,8 +458,8 @@ internal sealed class VelaOutputWriter : TextWriter
     }
 
     /// <summary>
-    /// Waits until <see cref="WriteInTime"/> writes what waits, because a signal arrived. The signal then does what it does
-    /// without this.
+    /// Waits until what waits is written, because a signal arrived. The next text or <see cref="WriteInTime"/> writes it.
+    /// The signal then does what it does without this.
     /// </summary>
     internal void Stop()
     {

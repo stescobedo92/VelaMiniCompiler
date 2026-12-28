@@ -550,8 +550,8 @@ public sealed class OutputWriterTests
 
         output.Stop();
 
-        // The write of what waited, and those that a busy machine adds. Without a limit there would be hundreds.
-        Assert.InRange(stream.All.Length - before, 0, 20);
+        // The write of what waited, and those that a busy machine adds. Waiting for an empty writer takes many more.
+        Assert.InRange(stream.All.Length - before, 0, 10);
         Volatile.Write(ref ends, true);
         printer.Join();
     }
