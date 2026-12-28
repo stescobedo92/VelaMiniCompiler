@@ -33,7 +33,7 @@ internal static partial class VelaCommandLine
             renderer.Detail(name, project ?? "missing");
         }
 
-        var start = new ProcessStartInfo("dotnet", "--version")
+        var start = new ProcessStartInfo(VelaTools.Dotnet(), "--version")
         {
             WorkingDirectory = Path.GetDirectoryName(runtime)!,
             UseShellExecute = false,
