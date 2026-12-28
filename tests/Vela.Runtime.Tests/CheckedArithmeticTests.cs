@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics.X86;
 using Vela.Runtime;
 
 namespace Vela.Runtime.Tests;
@@ -162,15 +163,13 @@ public sealed class CheckedArithmeticTests
     }
 
     [Fact]
-    public void OperationsOfALoop_KeepTheirNumberOnlyWhenTheyFail()
+    public void ProductsOfALoop_LeaveTheirNumberAndMatchCheckedSemantics()
     {
         foreach (var left in IntEdges)
         {
             foreach (var right in IntEdges)
             {
-                AssertNumbered(() => checked(left + right), (ref int operation) => VelaChecked.Add(left, right, ref operation, 5), () => VelaChecked.Add(left, right, 5));
-                AssertNumbered(() => checked(left - right), (ref int operation) => VelaChecked.Subtract(left, right, ref operation, 5), () => VelaChecked.Subtract(left, right, 5));
-                AssertNumbered(() => checked(left * right), (ref int operation) => VelaChecked.Multiply(left, right, ref operation, 5), () => VelaChecked.Multiply(left, right, 5));
+                AssertProductOfALoop(() => checked(left * right), (ref int current) => VelaNumeric.Multiply(5, ref current, left, right, Location));
             }
         }
 
@@ -178,18 +177,23 @@ public sealed class CheckedArithmeticTests
         {
             foreach (var right in LongEdges)
             {
-                AssertNumbered(() => checked(left + right), (ref int operation) => VelaChecked.Add(left, right, ref operation, 5), () => VelaChecked.Add(left, right, 5));
-                AssertNumbered(() => checked(left - right), (ref int operation) => VelaChecked.Subtract(left, right, ref operation, 5), () => VelaChecked.Subtract(left, right, 5));
-                AssertNumbered(() => checked(left * right), (ref int operation) => VelaChecked.Multiply(left, right, ref operation, 5), () => VelaChecked.Multiply(left, right, 5));
+                AssertProductOfALoop(() => checked(left * right), (ref int current) => VelaNumeric.Multiply(5, ref current, left, right, Location));
             }
         }
     }
 
-    private delegate T NumberedOperation<T>(ref int operation);
+    private delegate T ProductOfALoop<T>(ref int current);
 
-    private static void AssertNumbered<T>(Func<T> expected, NumberedOperation<T> numbered, Func<T> plain)
+    /// <summary>Only x64 leaves the failure to the handler of the loop.</summary>
+    private static void AssertProductOfALoop<T>(Func<T> expected, ProductOfALoop<T> product)
     {
-        var operation = 0;
+        if (!X86Base.X64.IsSupported)
+        {
+            AssertSame(expected, () => Compute());
+            return;
+        }
+
+        var current = 0;
         T value;
         try
         {
@@ -197,15 +201,19 @@ public sealed class CheckedArithmeticTests
         }
         catch (OverflowException)
         {
-            Assert.Throws<OverflowException>(() => numbered(ref operation));
-            Assert.Equal(5, operation);
-            Assert.Throws<OverflowException>(() => plain());
+            Assert.Throws<OverflowException>(() => product(ref current));
+            Assert.Equal(5, current);
             return;
         }
 
-        Assert.Equal(value, numbered(ref operation));
-        Assert.Equal(0, operation);
-        Assert.Equal(value, plain());
+        Assert.Equal(value, product(ref current));
+        Assert.Equal(5, current);
+
+        T Compute()
+        {
+            var unused = 0;
+            return product(ref unused);
+        }
     }
 
     [Fact]

@@ -284,6 +284,39 @@ public static class VelaNumeric
         return result;
     }
 
+    /// <summary>
+    /// Multiplies in a loop with a handler for <see cref="OverflowException"/>, and leaves the number of the product in the
+    /// variable where the handler finds which one failed. Other processors than x64 do not have a faster test than the usual one.
+    /// </summary>
+    /// <remarks>
+    /// The write is volatile because .NET only keeps the order of the exceptions and the volatile operations of a thread (ECMA-335,
+    /// I.12.6.4). It computes a product before a loop when its operands do not change there, even if the loop writes a variable first.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Multiply(int number, ref int current, long left, long right, string location)
+    {
+        if (!X86Base.X64.IsSupported)
+        {
+            return Multiply(left, right, location);
+        }
+
+        Volatile.Write(ref current, number);
+        return checked(left * right);
+    }
+
+    /// <summary>Multiplies in a loop with a handler, as the method for <see cref="long"/> does.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Multiply(int number, ref int current, int left, int right, string location)
+    {
+        if (!X86Base.X64.IsSupported)
+        {
+            return Multiply(left, right, location);
+        }
+
+        Volatile.Write(ref current, number);
+        return checked(left * right);
+    }
+
     /// <summary>Multiplies by a constant other than 0, 1 and -1, for which .NET computes the largest and the smallest operand.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long MultiplyBy(long value, long constant, string location)

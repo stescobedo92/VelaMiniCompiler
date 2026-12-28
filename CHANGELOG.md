@@ -13,7 +13,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-- A loop checks its sums, subtractions and products of `Int` and `Long` with the overflow flag of the processor, and a product by a constant only compares the other number. Loops that spend their time in products take between 25% and 60% less time. A failure has the same text and place, and the loop keeps what it wrote before it.
+- A loop that calls no function checks its products of `Int` and `Long` with the overflow flag of the processor, in x64. Loops that spend their time in products take between 15% and 50% less time. A product by a constant only compares the other number, in a loop or outside of one. A failure has the same text and place, and it happens at the same moment.
 
 ### Added
 

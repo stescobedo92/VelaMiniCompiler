@@ -1,38 +1,46 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
-using Vela.Core.Lexing;
-using Vela.Core.Syntax;
 
 namespace Vela.Backend;
 
 /// <summary>
-/// Checks the whole numbers of a loop with the overflow flag of the processor. C# reports such an overflow without saying
-/// which operation failed, so each operation leaves its number in a variable, and one handler around the outermost loop
-/// turns the failure into the one of Vela, with the same text and place.
+/// Checks the products of a loop with the overflow flag of the processor. C# reports such an overflow without saying which
+/// product failed, so each one leaves its number in a variable, and a handler around the loop turns the failure into the one of
+/// Vela, with the same text and place.
 /// </summary>
 /// <remarks>
-/// A handler costs nothing until it runs, but .NET does not expand a function that has one, so only loops have it. Code that
-/// handles exceptions inside the loop, or that runs in another function, does not use the variable: its loops have their own.
+/// Only products use it: the flag costs less than any other test of a product, but a sum has a test that costs less than
+/// writing a number. A handler goes around the largest loop whose code cannot throw the exception of C# in another way, such as
+/// in a call. .NET does not expand a function that has a handler, so a product outside of a loop keeps its own test.
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
-    // What comes before the number of an operation until its loop ends. No generated code contains it, because a literal escapes it.
-    private const char OperationMark = '\u0001';
-
-    /// <summary>The operations of the outermost loop that is being emitted, or null outside of one.</summary>
-    private CheckedOperations? _checkedOperations;
+    /// <summary>The products of the outermost loop that is being emitted, or null outside of one.</summary>
+    private CheckedProducts? _checkedProducts;
     private int _checkedLoopIdentifier;
 
-    /// <summary>The operations of a loop that can overflow.</summary>
-    /// <param name="Variable">The C# variable with the number of the last operation.</param>
-    private sealed record CheckedOperations(string Variable)
+    /// <summary>
+    /// The products of an outermost loop. Until it ends, each one has a mark with its number, and so do the ends of the loops
+    /// inside it that can have a handler.
+    /// </summary>
+    /// <param name="nextVariable">Returns the name of another variable.</param>
+    private sealed class CheckedProducts(Func<string> nextVariable)
     {
+        // No generated code contains these characters, because a literal escapes them.
+        private const char NumberMark = '\u0001';
+        private const char LoopStart = '\u0002';
+        private const char LoopEnd = '\u0003';
+
+        // .NET takes much longer to compile a function with thousands of them.
+        private const int MaximumProducts = 200;
+
         private readonly List<string> _failures = [];
         private readonly Dictionary<string, int> _numbers = new(StringComparer.Ordinal);
 
-        /// <summary>Returns the last argument of an operation. The copies of a loop that the optimizer creates share its number.</summary>
-        /// <param name="failure">The C# expression that creates the failure of the operation.</param>
-        public string ArgumentOf(string failure)
+        /// <summary>Returns the mark of a product, before its first operand. The copies of a loop that the optimizer creates share it.</summary>
+        /// <param name="failure">The C# expression that creates the failure of the product.</param>
+        public string MarkOf(string failure)
         {
             if (!_numbers.TryGetValue(failure, out var number))
             {
@@ -40,115 +48,122 @@ internal sealed partial class CSharpEmitter
                 _numbers.Add(failure, number = _failures.Count);
             }
 
-            return OperationMark + number.ToString(CultureInfo.InvariantCulture);
+            return $"{NumberMark}{number.ToString(CultureInfo.InvariantCulture)}{NumberMark}";
         }
 
-        /// <summary>Writes a loop with a handler for the operations in its text. The optimizer may have left some out.</summary>
-        public void Write(CodeWriter writer, string loop)
+        /// <summary>Returns the code of a loop that has just been emitted.</summary>
+        /// <param name="loop">The loop, with the marks of its products and of the loops inside it.</param>
+        /// <param name="isOutermost">Whether no other loop will decide about its marks.</param>
+        public string Finish(string loop, bool isOutermost)
         {
-            var used = new SortedSet<int>();
-            for (var index = loop.IndexOf(OperationMark); index >= 0; index = loop.IndexOf(OperationMark, index))
+            if (!loop.Contains(NumberMark, StringComparison.Ordinal))
             {
-                var number = 0;
-                while (char.IsAsciiDigit(loop[++index]))
-                {
-                    number = number * 10 + loop[index] - '0';
-                }
-
-                _ = used.Add(number);
+                return loop;
             }
 
+            if (!OtherCode().IsMatch(loop) && ProductMark().Count(loop) <= MaximumProducts)
+            {
+                loop = LoopEnds().Replace(loop, string.Empty);
+                return isOutermost ? WithHandler(loop) : LoopStart + loop + LoopEnd;
+            }
+
+            var code = new StringBuilder(loop.Length);
+            var position = 0;
+            for (var start = loop.IndexOf(LoopStart); start >= 0; start = loop.IndexOf(LoopStart, position))
+            {
+                var end = loop.IndexOf(LoopEnd, start);
+                _ = code.Append(ProductMark().Replace(loop[position..start], string.Empty)).Append(WithHandler(loop[(start + 1)..end]));
+                position = end + 1;
+            }
+
+            return code.Append(ProductMark().Replace(loop[position..], string.Empty)).ToString();
+        }
+
+        private string WithHandler(string loop)
+        {
+            var variable = nextVariable();
+            var used = new SortedSet<int>();
+            loop = ProductMark().Replace(loop, mark =>
+            {
+                _ = used.Add(int.Parse(mark.Groups[1].ValueSpan, CultureInfo.InvariantCulture));
+                return $"{mark.Groups[1].ValueSpan}, ref {variable}, ";
+            });
             if (used.Count == 0)
             {
-                writer.AppendGenerated(loop);
-                return;
+                return loop;
             }
 
-            // Other code can throw the same exception of C#, so the variable says when no operation is running. Without other
-            // code it only says which one failed, and a single operation does not need it.
-            var hasOtherCode = OtherCode().IsMatch(loop);
-            var needsVariable = hasOtherCode || used.Count > 1;
-            if (needsVariable)
-            {
-                writer.WriteLine($"int {Variable} = 0;");
-            }
-
+            var failures = used.Select(number => (Pattern: number == used.Max ? "_" : number.ToString(CultureInfo.InvariantCulture), Failure: _failures[number - 1]));
+            var writer = new CodeWriter();
+            writer.WriteLine($"int {variable} = 0;");
             writer.WriteLine("try");
             writer.WriteLine("{");
-            writer.AppendGenerated(loop.Replace(OperationMark.ToString(), hasOtherCode ? $"ref {Variable}, " : needsVariable ? $"{Variable} = " : string.Empty, StringComparison.Ordinal));
+            writer.AppendGenerated(loop);
             writer.WriteLine("}");
-            writer.WriteLine($"catch (OverflowException){(hasOtherCode ? $" when ({Variable} != 0)" : string.Empty)}");
+            writer.WriteLine("catch (global::System.OverflowException)");
             writer.WriteLine("{");
-            writer.WriteLine(used.Count == 1
-                ? $"    throw {_failures[used.Min - 1]};"
-                : $"    throw {Variable} switch {{ {string.Join(", ", used.Select(number => $"{(number == used.Max ? "_" : number.ToString(CultureInfo.InvariantCulture))} => {_failures[number - 1]}"))} }};");
+            writer.WriteLine($"    throw {variable} switch {{ {string.Join(", ", failures.Select(static item => $"{item.Pattern} => {item.Failure}"))} }};");
             writer.WriteLine("}");
+            return writer.ToString();
         }
     }
 
+    [GeneratedRegex("\u0001([0-9]+)\u0001")]
+    private static partial Regex ProductMark();
+
+    [GeneratedRegex("[\u0002\u0003]")]
+    private static partial Regex LoopEnds();
+
     /// <summary>
-    /// Finds code that could throw <see cref="OverflowException"/> in a loop. It accepts the functions of the runtime that never
-    /// do, conversions between numbers of the processor and loops over arrays. Anything that it does not know counts, even in a
-    /// text: the loop is only slower.
+    /// Finds code in a loop that could throw <see cref="OverflowException"/>, or run between a failure and the handler. It accepts
+    /// the functions of the runtime that never do, conversions between numbers of the processor and loops over arrays. Anything
+    /// that it does not know counts, even in a text: the loop is only slower.
     /// </summary>
     [GeneratedRegex("""
         (?<![\w.@])
         (?!
             (?:if|for|foreach|in|while|switch|return|when|throw|is|and|or|not)\ \(
-            | Vela(?:Checked|Numeric|Elements|Replay|Loops)\.\w+(?:<[^()]*>)?\(
+            | Vela(?:Numeric|Elements|Replay|Loops)\.\w+\(
             | __velaReplay\d+\(
             | System\.Runtime\.CompilerServices\.MethodImpl\(
         )
-        [\w.@]+(?:<[^()]*>)?\s*\(
-        | \)[^();]*>\(
+        [\w.@]+\s?\(
+        | [>\]]\(
         | (?<!\((?:int|long|uint|ulong|float|double))\)\(
-        | \b(?:new|decimal|default)\b
+        | \b(?:new|decimal|default|catch|finally|await)\b
         | \bforeach\b(?!\ \(var\ [\w@]+\ in\ (?:__velaItems\d+|\([\w.@]+\)\.Storage)\))
         | =>
         """, RegexOptions.IgnorePatternWhitespace | RegexOptions.CultureInvariant)]
-    private static partial Regex OtherCode();
+    internal static partial Regex OtherCode();
 
-    /// <summary>
-    /// Emits a loop, with a handler for its operations if it is not inside another one that has it. The loops of a function that
-    /// can wait do not have it, because C# keeps their variables in an object.
-    /// </summary>
+    /// <summary>Emits a loop, with handlers for its products.</summary>
     private void EmitCheckedLoop(Action emit)
     {
-        if (!_optimize || _semantic is not null || _checkedOperations is not null || _isEmittingAsyncFunction)
+        if (!_optimize || _semantic is not null)
         {
             emit();
             return;
         }
 
-        var operations = new CheckedOperations("__velaOperation" + _checkedLoopIdentifier++.ToString(CultureInfo.InvariantCulture));
+        var outer = _checkedProducts;
+        var products = outer ?? new CheckedProducts(() => "__velaProduct" + _checkedLoopIdentifier++.ToString(CultureInfo.InvariantCulture));
         var start = _writer.Length;
-        _checkedOperations = operations;
+        _checkedProducts = products;
         try
         {
             emit();
         }
         finally
         {
-            _checkedOperations = null;
+            _checkedProducts = outer;
         }
 
         var loop = _writer.Since(start);
         _writer.Truncate(start);
-        operations.Write(_writer, loop);
+        _writer.AppendGenerated(products.Finish(loop, isOutermost: outer is null));
     }
 
-    /// <summary>Returns an operation that uses the flag of the processor, or null outside of a loop with a handler.</summary>
-    private string? CheckedOperation(TokenKind operation, string method, VelaType type, ExpressionResult left, ExpressionResult right, string location)
-    {
-        var name = operation switch
-        {
-            TokenKind.Plus => "addition",
-            TokenKind.Minus => "subtraction",
-            TokenKind.Star => "multiplication",
-            _ => null
-        };
-        return name is null || _checkedOperations is not { } operations
-            ? null
-            : $"VelaChecked.{method}({left.Code}, {right.Code}, {operations.ArgumentOf($"new VelaOverflowException({QuoteString($"{type.Name} {name}")}, {location})")})";
-    }
+    /// <summary>Returns what goes before the first operand of a product, which depends on the loop that it is in.</summary>
+    private string? MarkOfProduct(VelaType type, string location) =>
+        _checkedProducts?.MarkOf($"new global::Vela.Runtime.VelaOverflowException({QuoteString(type.Name + " multiplication")}, {location})");
 }

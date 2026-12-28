@@ -191,15 +191,7 @@ internal sealed partial class CSharpEmitter
             }
 
             _writer.WriteLine();
-            if (_checkedOperations is { } operations)
-            {
-                operations.Write(_writer, normalLoop);
-            }
-            else
-            {
-                _writer.AppendGenerated(normalLoop);
-            }
-
+            _writer.AppendGenerated(normalLoop);
             _writer.WriteLine($"        return {joined.End};");
             _writer.WriteLine("    }");
             _writer.WriteLine("}");

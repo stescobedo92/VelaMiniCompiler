@@ -3,10 +3,10 @@ using Xunit;
 
 namespace Vela.Backend.Tests;
 
-/// <summary>Loops that check their whole numbers with the overflow flag of the processor and one handler.</summary>
+/// <summary>Loops that check their products with the overflow flag of the processor and one handler.</summary>
 public sealed class CheckedLoopTests
 {
-    private const string Handler = "catch (OverflowException)";
+    private const string Handler = "catch (global::System.OverflowException)";
 
     [Theory]
     [InlineData("Int", "+", "2147483640", "Int addition")]
@@ -36,7 +36,6 @@ public sealed class CheckedLoopTests
                 print(seen.count);
             }
             """;
-        Assert.Contains("VelaChecked.", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
         var lines = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n").Split('\n');
         Assert.Equal($"Arithmetic overflow during '{name}'. (program.vela:5:23)", lines[0]);
         Assert.Equal(["9", "1", "4"], lines[4..7]);
@@ -87,7 +86,7 @@ public sealed class CheckedLoopTests
                 var x = 1;
                 for i in 0..n {
                     var j = 0;
-                    while j < n { x = x - j * m; j += 1; }
+                    while j < n { x = x - x * m; j += 1; }
                     for k in 0..n { if x * k > 90000 { return x; } if k == m { break; } }
                 }
                 return x;
@@ -99,72 +98,109 @@ public sealed class CheckedLoopTests
             }
             """;
         Assert.Equal(1, CountHandlers(Source));
-        Assert.Contains("'Int subtraction'. (program.vela:5:29)", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+        Assert.Contains("'Int multiplication'. (program.vela:5:33)", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData("for i in 0..n { print(i); }")]
-    [InlineData("for i in 0..n { total += Double(i); } print(total);")]
-    [InlineData("for i in 0..100 { print(i * i + 3); }")]
-    [InlineData("var i = 0; while i < n { i += 1; } print(i);")]
-    public void ALoopWithoutThoseOperationsHasNoHandler(string statements)
+    [InlineData("for i in 0..n { x = x + m; }")]
+    [InlineData("for i in 0..n { x = x * 3 - m; }")]
+    [InlineData("for i in 0..n { x = i * 5; }")]
+    [InlineData("var i = 0; while i < n { x = once(x) - m; i += 1; }")]
+    [InlineData("x = x * m;")]
+    public void ALoopWithoutProductsHasNoHandler(string statements)
     {
         var source = $$"""
-            fn work(n: Int) -> Void {
-                var total = 0.0;
+            fn once(x: Int) -> Int { if x == 4 { return 5; } return x; }
+            fn work(start: Int, m: Int, n: Int) -> Int {
+                var x = start;
                 {{statements}}
+                return x;
             }
-            fn main() -> Void { work(5); }
+            fn main() -> Void { for m in [1, 900000000] { try { print(work(4, m, 5)); } catch VelaRuntimeException error { print(error.message); } } }
             """;
         Assert.Equal(0, CountHandlers(source));
         _ = GeneratedProgram.RunBothWays(source);
     }
 
     [Theory]
-    [InlineData("for i in 0..n { x = x * m; }", false, false)]
-    [InlineData("for i in 0..n { x = x * m - m; }", true, false)]
-    [InlineData("for value in items { x = x * value; items[0] = 3; }", false, false)]
-    [InlineData("for value in items { x = x * value; }", false, false)]
-    [InlineData("for i in 0..n { let (a, b) = same((x, m)); x = a * b; }", true, true)]
-    [InlineData("for i in 0..n { if x > Int(Long(m) % 7L) { x = x * m; } else { x = x - m; } }", true, false)]
-    [InlineData("for i in 0..n { x = x * m; print(x); }", true, true)]
-    [InlineData("for i in 0..n { x = x * once(m); }", true, true)]
-    [InlineData("for i in 0..n { x = x * work(m); }", true, true)]
-    [InlineData("for i in 0..n { let f = fn(y: Int) -> Int { return y; }; x = x * f(m); }", true, true)]
-    [InlineData("for i in 0..n { let more = [x, m]; x = x * more[1]; }", true, true)]
-    [InlineData("for i in 0..n { x = x * m; price = price + Decimal(x); }", false, false)]
-    [InlineData("for i in 0..n { x = x * m; name = $\"{x}\"; }", true, true)]
-    [InlineData("for i in 0..n { x = x * map[m]; }", true, true)]
-    public void TheHandlerOnlyTakesTheFailuresOfItsLoop(string statement, bool hasVariable, bool hasFilter)
+    [InlineData("for i in 0..n { x = x * m; }")]
+    [InlineData("for i in 0..n { x = x * m - m; }")]
+    [InlineData("for value in items { x = x * value; items[0] = 3; }")]
+    [InlineData("for value in items { x = x * value; }")]
+    [InlineData("for i in 0..n { if x > (Int(Long(m) % 7L) + 1) { x = x * m; } else { x = x - m; } }")]
+    [InlineData("for i in 0..n { x = x * m; price = price + Decimal(x); }")]
+    [InlineData("for i in 0..n { print(x); for j in 0..n { x = x * m; } }")]
+    [InlineData("for i in 0..n { print(x * m); for j in 0..n { for k in 0..j { x = x * m; } } }")]
+    [InlineData("for i in 0..n { try { while x < 90000 { x = x * m; } x = x * m; } catch VelaOverflowException error { print(error.message); x = 5; } }")]
+    public void TheLargestLoopWithoutOtherCodeHasTheHandler(string statement)
+    {
+        var source = LoopWith(statement);
+        Assert.Equal(1, CountHandlers(source));
+        Assert.Contains("(program.vela:7:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("for i in 0..n { let (a, b) = same((x, m)); x = a * b; }")]
+    [InlineData("for i in 0..n { x = x * m; print(x); }")]
+    [InlineData("for i in 0..n { x = x * once(m); }")]
+    [InlineData("for i in 0..n { x = x * work(m); }")]
+    [InlineData("for i in 0..n { let f = fn(y: Int) -> Int { return y * m; }; x = x * f(m); }")]
+    [InlineData("for i in 0..n { let more = [x, m]; x = x * more[1]; }")]
+    [InlineData("for i in 0..n { x = x * m; name = $\"{x}\"; }")]
+    [InlineData("for i in 0..n { x = x * map[m]; }")]
+    [InlineData("for i in 0..n { try { x = x * m; } finally { items[0] = (items[0] ^ i) * m; } }")]
+    public void ALoopWithOtherCodeHasNoHandler(string statement)
+    {
+        var source = LoopWith(statement);
+        Assert.Equal(0, CountHandlers(source));
+        Assert.Contains("(program.vela:7:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(200, 1)]
+    [InlineData(201, 0)]
+    public void ALoopWithTooManyProductsHasNoHandler(int products, int handlers)
+    {
+        var source = LoopWith($"for i in 0..n {{ {string.Concat(Enumerable.Repeat("x = x * m; ", products))}}}");
+        Assert.Equal(handlers, CountHandlers(source));
+        Assert.Contains("(program.vela:7:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// .NET computes a product before the loop when its operands do not change there, but the failure must not happen before what
+    /// the program does first.
+    /// </summary>
+    [Theory]
+    [InlineData("steps = j + 1; y = y ^ (b * c);", "0 1")]
+    [InlineData("steps = j + 1; y = y ^ (a * a); y = y ^ (b * c);", "0 1")]
+    [InlineData("y = y ^ (b * c); y = y ^ (a * a); steps = j + 1;", "0 0")]
+    [InlineData("steps = j + 5; y = y ^ (a * a) ^ (b * c); steps = j + 1;", "0 5")]
+    [InlineData("items[0] = 7L; steps = j + 1; y = y ^ (b * c);", "7 1")]
+    [InlineData("if j == 2 { steps = 8; y = y ^ (b * c); } steps = j + 1;", "0 8")]
+    public void AFailureDoesNotHappenBeforeItsTime(string statements, string state)
     {
         var source = $$"""
-            fn once(x: Int) -> Int { if x == 4 { return 5; } return x; } fn same<T>(value: T) -> T { return value; }
-            fn run(items: Array<Int>, map: HashMap<Int, Int>, work: Fn<(Int), Int>, start: Int, m: Int, n: Int) -> Void {
-                var x = start;
-                var name = "";
-                var price = Decimal(1);
-                {{statement}}
-                print(x);
-                print(name);
-                print(price);
+            fn work(items: Array<Long>, a: Long, b: Long, c: Long, n: Int) -> Void {
+                var y = b;
+                var steps = 0;
+                try {
+                    for i in 0..n {
+                        for j in 0..n {
+                            {{statements}}
+                        }
+                    }
+                } catch VelaRuntimeException error { print(error.message); }
+                print($"{items[0]} {steps} {y != b}");
             }
             fn main() -> Void {
-                let map = HashMap<Int, Int>();
-                for m in [2, 3, 70000] {
-                    let items = Array<Int>(3);
-                    for i in 0..3 { items[i] = m; }
-                    map[m] = m;
-                    try { run(items, map, once, 5, m, 3); } catch VelaRuntimeException error { print(error.message); }
-                }
+                work(Array<Long>(30), 5L, 3L, 7L, 3);
+                work(Array<Long>(30), 5L, 9223372036854775000L, 7L, 3);
             }
             """;
-        var code = GeneratedProgram.Generate(source, optimize: true);
-        code = code[code.IndexOf(" run(", StringComparison.Ordinal)..];
-        code = code[..code.IndexOf(" main()", StringComparison.Ordinal)];
-        Assert.Contains("VelaChecked.Multiply(", code, StringComparison.Ordinal);
-        Assert.Equal(hasVariable, code.Contains("int __velaOperation0 = 0;", StringComparison.Ordinal));
-        Assert.Equal(hasFilter, code.Contains(Handler + " when (__velaOperation0 != 0)", StringComparison.Ordinal));
-        Assert.Contains("(program.vela:6:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+        Assert.Equal(1, CountHandlers(source));
+        var lines = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n").Split('\n');
+        Assert.StartsWith("Arithmetic overflow during 'Long multiplication'. (program.vela:7:", lines[1], StringComparison.Ordinal);
+        Assert.StartsWith(state, lines[2], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -209,7 +245,7 @@ public sealed class CheckedLoopTests
                     total = total * factor;
                     try {
                         total = total * value;
-                        for other in values { total = total + other * value; }
+                        for i in 0..2 { total = (total ^ value) * factor; }
                     } catch VelaRuntimeException error {
                         print(error.message);
                         total = value - 5L;
@@ -225,11 +261,11 @@ public sealed class CheckedLoopTests
                 }
             }
             """;
-        Assert.Equal(2, CountHandlers(Source));
+        Assert.Equal(1, CountHandlers(Source));
         var output = GeneratedProgram.RunBothWays(Source);
         Assert.Contains("(program.vela:4:23)", output, StringComparison.Ordinal);
         Assert.Contains("(program.vela:6:27)", output, StringComparison.Ordinal);
-        Assert.Contains("(program.vela:7:57)", output, StringComparison.Ordinal);
+        Assert.Contains("(program.vela:7:53)", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -247,6 +283,24 @@ public sealed class CheckedLoopTests
             }
             """;
         Assert.Contains("'Int multiplication'. (program.vela:4:45)", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("OverflowException")]
+    [InlineData("VelaOverflowException")]
+    public void ATypeParameterDoesNotHideTheTypesOfTheHandler(string name)
+    {
+        var source = $$"""
+            fn work<{{name}}>(value: {{name}}, x: Int, n: Int) -> Int {
+                var total = x;
+                for i in 0..n { total = total * x; }
+                return total;
+            }
+            fn main() -> Void {
+                for x in [3, 70000] { try { print(work("a", x, 2)); } catch VelaRuntimeException error { print(error.message); } }
+            }
+            """;
+        Assert.Contains("'Int multiplication'. (program.vela:3:35)", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -281,7 +335,7 @@ public sealed class CheckedLoopTests
     }
 
     [Fact]
-    public void ALoopThatTheOptimizerMovesHasItsOwnHandler()
+    public void ALoopThatTheOptimizerMovesFailsInTheSamePlace()
     {
         const string Source = """
             fn product(a: Array<Double>, b: Array<Double>, c: Array<Double>, n: Int, step: Int) -> Void {
@@ -307,7 +361,6 @@ public sealed class CheckedLoopTests
             }
             """;
         Assert.Contains("VelaLoops.HasRows<", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
-        Assert.Equal(2, CountHandlers(Source));
         Assert.Contains("'Int multiplication'. (program.vela:5:26)", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
     }
 
@@ -359,49 +412,111 @@ public sealed class CheckedLoopTests
 
     [Theory]
     [InlineData("31L", true)]
-    [InlineData("33L", true)]
     [InlineData("-10L", true)]
+    [InlineData("1000003L", true)]
     [InlineData("4611686018427387904L", true)]
-    [InlineData("11L", false)]
-    [InlineData("1000003L", false)]
     [InlineData("-1L", false)]
-    public void AProductByAConstantOnlyComparesInALoopWhenAdditionsAndShiftsCanDoIt(string constant, bool compares)
+    public void AProductByAConstantOnlyComparesTheOtherNumber(string constant, bool compares)
     {
         var code = GeneratedProgram.Generate($$"""
             fn once(x: Long) -> Long { return x * {{constant}}; }
             fn many(x: Long, n: Int) -> Long {
                 var last = x;
-                for i in 0..n { last = last * {{constant}}; }
+                for i in 0..n { last = {{constant}} * last; }
                 return last;
             }
             fn main() -> Void { print(once(2L) + many(1L, 1)); }
             """, optimize: true);
-        Assert.Contains($"last = {(compares ? "VelaNumeric.MultiplyBy" : "VelaChecked.Multiply")}(last, ", code, StringComparison.Ordinal);
-        Assert.Contains($"{(constant == "-1L" ? "VelaNumeric.Multiply" : "VelaNumeric.MultiplyBy")}(x, ", code, StringComparison.Ordinal);
+        Assert.Equal(compares, code.Contains($"VelaNumeric.MultiplyBy(x, ", StringComparison.Ordinal));
+        Assert.Equal(compares, code.Contains($"last = VelaNumeric.MultiplyBy(last, ", StringComparison.Ordinal));
+        Assert.Equal(!compares, code.Contains(Handler, StringComparison.Ordinal));
     }
 
     [Fact]
-    public void ALoopThatWaitsChecksEachOperationByItself()
+    public void AFunctionThatWaitsHasHandlersInTheLoopsThatDoNot()
     {
         const string Source = """
             async fn next(x: Int) -> Int { return x * 2; }
             async fn grow(start: Int, m: Int) -> Int {
                 var total = start;
-                for i in 0..40 {
+                for i in 0..4 {
                     total = total * m;
                     total = total + await next(m);
+                    for j in 0..3 { total = total * m; }
                 }
                 return total;
             }
             async fn main() -> Void {
-                for m in [1, 3] {
-                    try { print(await grow(5, m)); } catch VelaRuntimeException error { print(error.message); }
+                for start in [5, 715827880, 1000000000] {
+                    try { print(await grow(start, 3)); } catch VelaRuntimeException error { print(error.message); }
                 }
             }
             """;
-        Assert.Equal(0, CountHandlers(Source));
-        Assert.Equal("85\nArithmetic overflow during 'Int multiplication'. (program.vela:5:23)\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
+        Assert.Equal(1, CountHandlers(Source));
+        Assert.Equal(
+            """
+            302403213
+            Arithmetic overflow during 'Int multiplication'. (program.vela:7:39)
+            Arithmetic overflow during 'Int multiplication'. (program.vela:5:23)
+
+            """.ReplaceLineEndings("\n"),
+            GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
     }
+
+    [Fact]
+    public void AFunctionInsideALoopHasItsOwnHandlers()
+    {
+        const string Source = """
+            fn work(items: List<Int>, m: Int, n: Int) -> Int {
+                var x = 1;
+                for i in 0..n {
+                    x = x + items.map(fn(v: Int) -> Int { var t = v; for k in 0..3 { t = t * m; } return t * m; }).sum();
+                    x = x * m;
+                }
+                return x;
+            }
+            fn main() -> Void {
+                for m in [3, 2000, 1000] {
+                    try { print(work([1, 2, 3], m, 2)); } catch VelaRuntimeException error { print(error.message); }
+                }
+            }
+            """;
+        Assert.Equal(1, CountHandlers(Source));
+        Assert.Equal(
+            """
+            5841
+            Arithmetic overflow during 'Int multiplication'. (program.vela:4:80)
+            Arithmetic overflow during 'Int multiplication'. (program.vela:4:96)
+
+            """.ReplaceLineEndings("\n"),
+            GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
+    }
+
+    [Theory]
+    [InlineData("x = (x + 1); if (x > (y + 1)) { return (x); }")]
+    [InlineData("while (x < 3 && !(y == 2)) { VelaElements.Set(items, (int)(x), VelaNumeric.Add(x, y, \"a:1:2\"), \"a:1:2\"); }")]
+    [InlineData("foreach (var x in __velaItems12)\n{ total = VelaNumeric.Add(total, x, \"a:1:2\"); }")]
+    [InlineData("foreach (var x in (this.items).Storage)\n{ total = __velaReplay3(total, x); }")]
+    public void CodeThatCannotThrowTheExceptionOfTheHandlerIsKnown(string code) => Assert.DoesNotMatch(CSharpEmitter.OtherCode(), code);
+
+    [Theory]
+    [InlineData("x = work(y);")]
+    [InlineData("x = work (y);")]
+    [InlineData("x = box.Get(y);")]
+    [InlineData("x = box.VelaNumeric.Add(y);")]
+    [InlineData("x = work<(int, int)>(y);")]
+    [InlineData("x = works[0](y);")]
+    [InlineData("x = (work)(y);")]
+    [InlineData("x = new int[y];")]
+    [InlineData("decimal x = y;")]
+    [InlineData("x = default;")]
+    [InlineData("try { x = y; } finally { y = x; }")]
+    [InlineData("try { x = y; } catch { y = x; }")]
+    [InlineData("foreach (var x in y) { }")]
+    [InlineData("foreach (var x in __velaItems1.Rest) { }")]
+    [InlineData("work = x => y;")]
+    [InlineData("x = await y;")]
+    public void OtherCodeCounts(string code) => Assert.Matches(CSharpEmitter.OtherCode(), code);
 
     [Theory]
     [InlineData(1)]
@@ -409,6 +524,29 @@ public sealed class CheckedLoopTests
     [InlineData(3)]
     [InlineData(4)]
     public void RandomProgramsGiveTheSameResults(int seed) => _ = GeneratedProgram.RunBothWays(RandomCheckedLoops.Create(seed));
+
+    private static string LoopWith(string statement) => $$"""
+        fn once(x: Int) -> Int { if x == 4 { return 5; } return x; }
+        fn same<T>(value: T) -> T { return value; }
+        fn run(items: Array<Int>, map: HashMap<Int, Int>, work: Fn<(Int), Int>, start: Int, m: Int, n: Int) -> Void {
+            var x = start;
+            var name = "";
+            var price = Decimal(1);
+            {{statement}}
+            print(x);
+            print(name);
+            print(price);
+        }
+        fn main() -> Void {
+            let map = HashMap<Int, Int>();
+            for m in [2, 3, 70000] {
+                let items = Array<Int>(3);
+                for i in 0..3 { items[i] = m; }
+                map[m] = m;
+                try { run(items, map, once, 5, m, 3); } catch VelaRuntimeException error { print(error.message); }
+            }
+        }
+        """;
 
     private static int CountHandlers(string source) => Regex.Count(GeneratedProgram.Generate(source, optimize: true), Regex.Escape(Handler));
 }
