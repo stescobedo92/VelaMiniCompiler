@@ -218,7 +218,7 @@ Cada cambio necesita que el programa cumpla unas condiciones. Si no las cumple, 
 | Cambio | Qué necesita |
 | --- | --- |
 | Pasos de una tabla | `x = (x >> 8) ^ table[(x ^ item) & 255]` en un bucle de al menos 16 elementos. Los pasos se juntan a partir de 8192 |
-| Resultados de dos en dos | Una suma de `Int` o `Long` con al menos 64 elementos que no sean negativos, y una función con `+`, `-`, `*`, operaciones con bits, y `/` o `%` entre un número fijo |
+| Resultados de dos en dos | Una suma de `Int` o `Long` con al menos 16 elementos que no sean negativos, y una función con `+`, `-`, `*`, operaciones con bits, y `/` o `%` entre un número fijo |
 | Listas dentro de otra lista | Una variable que no sale de su función y que solo usa las listas con `append`, `pop`, `clear`, `copy`, `count` y `for`. Leer `lists[i][j]` o pasar una de las listas a otra función las hace objetos |
 | Colecciones que se usan otra vez | Arreglos y listas de números o `Bool` que no salen de su vuelta. Ocupan memoria hasta que la función termina |
 

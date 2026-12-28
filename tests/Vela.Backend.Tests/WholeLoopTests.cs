@@ -159,7 +159,7 @@ public sealed class WholeLoopTests
             try { print(work(values, start, m, from, to)); } catch VelaRuntimeException error { print(error.message); }
         }
         fn main() -> Void {
-            for count in [0, 1, 63, 64, 65, 127, 128, 200] { attempt(count, 1000L, 999, 0L, {{type}}(5), {{type}}(12), 0, count); }
+            for count in [0, 1, 15, 16, 17, 19, 20, 63, 64, 65, 67, 68, 127, 128, 200] { attempt(count, 1000L, 999, 0L, {{type}}(5), {{type}}(12), 0, count); }
             for special in [-1L, 255L, 256L, 65536L, 1000003L, 2147483647L, -2147483648L] {
                 for place in [0, 63, 64, 130, 199] { attempt(200, 100L, place, special, {{type}}(0), {{type}}(3), 0, 200); }
             }
@@ -219,6 +219,43 @@ public sealed class WholeLoopTests
                 }
             }
         }
+    }
+
+    [Theory]
+    [InlineData("Int", "value", "0", "Int addition")]
+    [InlineData("Int", "value * 3", "0", "Int multiplication")]
+    [InlineData("Int", "value % 7 + 1", "2147483600", "Int addition")]
+    [InlineData("Long", "value", "9223372036854775800L", "Long addition")]
+    [InlineData("Long", "value * value", "0L", "Long multiplication")]
+    public void AShortRowFailsInTheSameElementAsBefore(string type, string added, string start, string operation)
+    {
+        // Each row has a special number in one of its places.
+        var most = type == "Int" ? "2147483647" : "9223372036854775807L";
+        var source = $$"""
+            fn work(row: List<{{type}}>, start: {{type}}) -> {{type}} { var total = start; for value in row { total += {{added}}; } return total; }
+            fn indexed(rows: List<List<{{type}}>>, start: {{type}}) -> {{type}} {
+                var total = start;
+                for r in 0..rows.count { for i in 0..rows[r].count { total += {{added.Replace("value", "rows[r][i]", StringComparison.Ordinal)}}; } }
+                return total;
+            }
+            fn main() -> Void {
+                for count in [12, 15, 16, 18, 24, 35, 63, 70, 100] {
+                    for place in 0..count + 1 {
+                        for special in [{{most}}, {{type}}(-1), {{type}}(500000)] {
+                            let list = List<{{type}}>();
+                            for i in 0..count { list.append(if i == place { special } else { {{type}}(i % 9) }); }
+                            let rows = List<List<{{type}}>>();
+                            rows.append(list);
+                            rows.append(list);
+                            try { print(work(list, {{start}})); } catch VelaRuntimeException error { print(error.message); }
+                            try { print(indexed(rows, {{start}})); } catch VelaRuntimeException error { print(error.message); }
+                        }
+                    }
+                }
+            }
+            """;
+        Assert.Equal(3, GeneratedProgram.Generate(source, optimize: true).Split("VelaWholes.Add(").Length);
+        Assert.Contains(operation, GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 
     [Theory]

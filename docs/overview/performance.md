@@ -218,7 +218,7 @@ Each change needs the program to meet some conditions. If it does not, the progr
 | Change | What it needs |
 | --- | --- |
 | Steps of a table | `x = (x >> 8) ^ table[(x ^ item) & 255]` in a loop of at least 16 elements. The steps are joined from 8,192 |
-| Results two at a time | A sum of `Int` or `Long` with at least 64 elements that are not negative, and a function with `+`, `-`, `*`, operations with bits, and `/` or `%` by a fixed number |
+| Results two at a time | A sum of `Int` or `Long` with at least 16 elements that are not negative, and a function with `+`, `-`, `*`, operations with bits, and `/` or `%` by a fixed number |
 | Lists inside another list | A variable that does not leave its function and uses the lists only with `append`, `pop`, `clear`, `copy`, `count` and `for`. Reading `lists[i][j]` or passing one of the lists to another function makes them objects |
 | Collections that are used again | Arrays and lists of numbers or `Bool` that do not leave their iteration. They use memory until the function ends |
 

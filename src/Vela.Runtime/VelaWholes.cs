@@ -34,6 +34,9 @@ public static class VelaWholes
     // How many elements are added between two tests of their size.
     private const int BatchSize = 64;
 
+    // With fewer elements, the call and the tests take almost as long as the normal loop.
+    private const int LeastElements = 16;
+
     // A sum inside this limit and another batch cannot leave a Long, not even halfway: each result is below 2^55.
     private const long MaximumLong = 1L << 62;
 
@@ -47,7 +50,7 @@ public static class VelaWholes
     /// <summary>Tells whether a loop has enough elements.</summary>
     /// <param name="count">The number of elements.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool IsLong(long count) => IsSupported && count >= BatchSize;
+    public static bool IsLong(long count) => IsSupported && count >= LeastElements;
 
     /// <summary>Tells whether a variable of a function is as small as the ones that the compiler has thought of.</summary>
     /// <param name="value">The value.</param>
@@ -104,7 +107,7 @@ public static class VelaWholes
         where TItem : unmanaged, IBinaryInteger<TItem>
         where TFunction : struct, IVelaWholes
     {
-        if (TFunction.Limit <= 0 || !IsSupported || (isInt && !TFunction.IsNotNegative) || items.Length < BatchSize || !function.CanPair)
+        if (TFunction.Limit <= 0 || !IsSupported || (isInt && !TFunction.IsNotNegative) || items.Length < LeastElements || !function.CanPair)
         {
             return 0;
         }
@@ -116,32 +119,78 @@ public static class VelaWholes
             return 0;
         }
 
+        // Numbers that are often outside the limits, such as the negative ones, would make a batch a waste of time.
         ref var start = ref MemoryMarshal.GetReference(items);
-        nint done = 0;
-        for (; done <= items.Length - BatchSize; done += BatchSize)
+        if (!StartsInside<TItem, TFunction>(ref start))
         {
-            var arguments = Vector128<long>.Zero;
-            var (even, odd) = (Vector128<long>.Zero, Vector128<long>.Zero);
-            for (var position = done; position < done + BatchSize; position += 4)
+            return 0;
+        }
+
+        nint done = 0;
+        while (done <= items.Length - BatchSize)
+        {
+            if (!TryAdd(ref start, done, done + BatchSize, function, least, most, ref sum))
             {
-                var first = Load(ref start, position);
-                var second = Load(ref start, position + 2);
-                arguments |= first | second;
-                even += function.InvokeBoth(first);
-                odd += function.InvokeBoth(second);
+                total = sum;
+                return (int)done;
             }
 
-            var next = sum + Vector128.Sum(even + odd);
-            if (((arguments[0] | arguments[1]) & ~TFunction.Limit) != 0 || next < least || next > most)
-            {
-                break;
-            }
+            done += BatchSize;
+        }
 
-            sum = next;
+        // The last batch has the groups of four that are left, so its results also stay far from the limits of a Long.
+        var end = items.Length & -4;
+        if (done < end && TryAdd(ref start, done, end, function, least, most, ref sum))
+        {
+            done = end;
         }
 
         total = sum;
         return (int)done;
+    }
+
+    /// <summary>Tells whether the first elements, as many as a vector has, are inside the limits of a function.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool StartsInside<TItem, TFunction>(ref TItem start)
+        where TItem : unmanaged, IBinaryInteger<TItem>
+        where TFunction : struct, IVelaWholes =>
+        (Vector128.LoadUnsafe(ref start) & Vector128.Create(TItem.CreateTruncating(~TFunction.Limit))) == Vector128<TItem>.Zero;
+
+    /// <summary>
+    /// Adds the results for some elements, or returns false and leaves the sum as it was when an argument or the new sum is outside
+    /// the limits.
+    /// </summary>
+    /// <param name="start">The first element of the loop.</param>
+    /// <param name="position">The first element to add.</param>
+    /// <param name="end">The element after the last one, which is a multiple of four away.</param>
+    /// <param name="function">The function.</param>
+    /// <param name="least">The least sum.</param>
+    /// <param name="most">The greatest sum.</param>
+    /// <param name="sum">The sum.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryAdd<TItem, TFunction>(ref TItem start, nint position, nint end, TFunction function, long least, long most, ref long sum)
+        where TItem : unmanaged
+        where TFunction : struct, IVelaWholes
+    {
+        var arguments = Vector128<long>.Zero;
+        var (even, odd) = (Vector128<long>.Zero, Vector128<long>.Zero);
+        for (; position < end; position += 4)
+        {
+            var first = Load(ref start, position);
+            var second = Load(ref start, position + 2);
+            arguments |= first | second;
+            even += function.InvokeBoth(first);
+            odd += function.InvokeBoth(second);
+        }
+
+        var next = sum + Vector128.Sum(even + odd);
+        if (((arguments[0] | arguments[1]) & ~TFunction.Limit) != 0 || next < least || next > most)
+        {
+            return false;
+        }
+
+        sum = next;
+        return true;
     }
 
     /// <summary>Returns the elements that are left.</summary>

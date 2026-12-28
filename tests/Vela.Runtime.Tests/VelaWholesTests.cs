@@ -75,17 +75,25 @@ public sealed class VelaWholesTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(63)]
-    [InlineData(64)]
-    [InlineData(65)]
-    [InlineData(300)]
-    public void OnlyWholeBatchesAreAdded(int count)
+    [InlineData(0, 0)]
+    [InlineData(4, 0)]
+    [InlineData(15, 0)]
+    [InlineData(16, 16)]
+    [InlineData(19, 16)]
+    [InlineData(20, 20)]
+    [InlineData(63, 60)]
+    [InlineData(64, 64)]
+    [InlineData(67, 64)]
+    [InlineData(68, 68)]
+    [InlineData(127, 124)]
+    [InlineData(300, 300)]
+    public void OnlyTheLastElementsAreLeft(int count, int expected)
     {
         var values = Enumerable.Range(0, count).ToArray();
         var total = 5L;
         var done = VelaWholes.Add(ref total, values.AsSpan(), default(Same), isInt: true);
-        Assert.Equal(count / 64 * 64, done);
+        Assert.Equal(expected, done);
+        Assert.Equal(expected > 0, VelaWholes.IsLong(count));
         Assert.Equal(5 + values.Take(done).Sum(), total);
         total = 5;
         Assert.Equal(0, VelaWholes.Add(ref total, values.AsSpan(), default(Other), isInt: false));
@@ -95,17 +103,29 @@ public sealed class VelaWholesTests
     [Fact]
     public void ABatchWithAnotherArgumentIsLeft()
     {
-        foreach (var special in new long[] { -1, 1024, long.MinValue, long.MaxValue, 1L << 32 })
+        foreach (var length in new[] { 16, 39, 64, 215 })
         {
-            for (var place = 0; place < 192; place++)
+            foreach (var special in new long[] { -1, 1024, long.MinValue, long.MaxValue, 1L << 32 })
             {
-                var values = new long[192];
-                values.AsSpan().Fill(2);
-                values[place] = special;
-                var total = 0L;
-                var done = VelaWholes.Add(ref total, values.AsSpan(), default(Same), isInt: false);
-                Assert.Equal(place / 64 * 64, done);
-                Assert.Equal(done * 2, total);
+                for (var place = 0; place < length; place++)
+                {
+                    var values = new long[length];
+                    values.AsSpan().Fill(2);
+                    values[place] = special;
+
+                    // The normal loop does the batch with the element, or it only has the elements that no batch has.
+                    var expected = place < length / 4 * 4 ? place / 64 * 64 : length / 4 * 4;
+                    var total = 0L;
+                    var done = VelaWholes.Add(ref total, values.AsSpan(), default(Same), isInt: false);
+                    Assert.Equal(expected, done);
+                    Assert.Equal(done * 2, total);
+                    if ((int)special == special)
+                    {
+                        total = 0;
+                        Assert.Equal(expected, VelaWholes.Add(ref total, Array.ConvertAll(values, static value => (int)value).AsSpan(), default(Same), isInt: true));
+                        Assert.Equal(done * 2, total);
+                    }
+                }
             }
         }
     }
@@ -122,6 +142,17 @@ public sealed class VelaWholesTests
         Assert.Equal(64, VelaWholes.Add(ref total, values.AsSpan(), default(Same), isInt: true));
         Assert.Equal(int.MaxValue, total);
 
+        // The last batch has 36 elements.
+        total = int.MaxValue - 100L;
+        Assert.Equal(100, VelaWholes.Add(ref total, values.AsSpan(0, 103), default(Same), isInt: true));
+        Assert.Equal(int.MaxValue, total);
+        total = int.MaxValue - 99L;
+        Assert.Equal(64, VelaWholes.Add(ref total, values.AsSpan(0, 103), default(Same), isInt: true));
+        Assert.Equal(int.MaxValue - 35L, total);
+        total = int.MaxValue - 35L;
+        Assert.Equal(0, VelaWholes.Add(ref total, values.AsSpan(0, 36), default(Same), isInt: true));
+        Assert.Equal(int.MaxValue - 35L, total);
+
         // With results of both signs, an Int could leave its limits and come back.
         total = 0;
         Assert.Equal(0, VelaWholes.Add(ref total, values.AsSpan(), default(Large), isInt: true));
@@ -136,6 +167,9 @@ public sealed class VelaWholesTests
         total = 0;
         var done = VelaWholes.Add(ref total, new int[640].AsSpan(), default(Large), isInt: false);
         Assert.Equal(128, done);
+        Assert.Equal(-(1L << 62), total);
+        done = VelaWholes.Add(ref total, new int[16].AsSpan(), default(Large), isInt: false);
+        Assert.Equal(0, done);
         Assert.Equal(-(1L << 62), total);
     }
 }
