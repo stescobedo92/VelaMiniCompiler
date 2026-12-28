@@ -133,7 +133,7 @@ vela package update examples.receipt --version ^2.0.0
 
 `update` pasa a la versión más reciente que permite cada intervalo. Un intervalo como `^1.0.0` nunca elige una versión preliminar. Pídela de forma explícita, como en `examples.receipt@2.0.0-rc.1`, o usa un intervalo que contenga una, como `^2.0.0-rc.1`.
 
-Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes necesitan versiones incompatibles, el error nombra ambos. Agrega la dependencia a la aplicación con una versión que ambos acepten.
+Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes aceptan intervalos distintos, `restore` elige la versión más reciente que está en los dos. Por ejemplo, `^1.0.0` y `~1.2.0` dan la 1.2 más reciente. Si no hay ninguna, el error nombra ambos paquetes: usa versiones de ellos que acepten la misma. El orden de las dependencias en `vela.toml` y la velocidad de la red no cambian el resultado.
 
 El nombre de un paquete puede existir en dos registros con código distinto. Las dependencias de un paquete publicado vienen de su mismo registro, y es un error que dos paquetes pidan el mismo nombre a dos registros. Solo decide la aplicación: declara ese paquete en su `vela.toml` con el `source` en el que confías. `update` muestra cada paquete que cambia de registro.
 

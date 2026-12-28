@@ -184,9 +184,12 @@ range such as `^1.0.0` never selects a prerelease. Name one explicitly, as in
 `examples.receipt@2.0.0-rc.1`, or use a range that contains one, such as
 `^2.0.0-rc.1`.
 
-An application uses one version of each package. When two packages need versions
-that are not compatible, the error names both. Add the dependency to the
-application with a version that both accept.
+An application uses one version of each package. When two packages accept
+different ranges, `restore` chooses the newest version that is in both. For
+example, `^1.0.0` and `~1.2.0` give the newest 1.2. When there is none, the error
+names both packages: use versions of them that accept the same one. The order of
+the dependencies in `vela.toml` and the speed of the network do not change the
+result.
 
 The name of a package can exist in two registries with other code. A dependency
 of a published package comes from the registry of that package, and two packages

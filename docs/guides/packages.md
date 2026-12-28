@@ -81,7 +81,8 @@ read that cache. They use the locked versions and refuse copies that were not
 verified against the declared registry, whose archive is not the one that
 `vela.lock` records, or whose files are not the ones of that archive. `restore`
 repairs those copies. When the cache has everything in `vela.lock`, it needs no
-network. `vela check` and `vela vet` never write the lock, and no
+network. Otherwise it downloads up to eight packages at the same time, and asks
+twice more after a failed connection, HTTP 429 or HTTP 5xx. `vela check` and `vela vet` never write the lock, and no
 command writes it through a link. The results of `search` never decide what is trusted: the
 signed list does.
 

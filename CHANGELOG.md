@@ -17,12 +17,14 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 1.0 s instead of 3.3 s, and the next one 0.3 s instead of 0.7 s.
 
 ### Added
 
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
-
+- **Packages:** when two packages accept different ranges of a third one, Vela chooses the newest version that is in both. Until 0.14 that was an error if the first one had selected another version, and the application had to declare it.
+- **Packages:** a download is tried again twice after a failed connection, HTTP 429 or HTTP 5xx.
 - **Packages:** `vela package restore` works without the network when the cache has what `vela.lock` records, and `--offline` makes sure that it does not use it.
 
 ### Fixed
