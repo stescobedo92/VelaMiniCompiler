@@ -115,8 +115,9 @@ internal sealed partial class CSharpEmitter
         foreach (var node in OperationTree.Walk(result))
         {
             nodes += CountsAsNode(node) ? 1 : 0;
-            hasMatch |= node is MatchExpressionSyntax or MatchStatementSyntax;
-            if (nodes > limit || (hasMatch && !IsCalledOften(function)) || node is LambdaExpressionSyntax
+            var isMatch = node is MatchExpressionSyntax or MatchStatementSyntax;
+            hasMatch |= isMatch;
+            if (nodes > limit || (isMatch && !IsCalledOften(function)) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
