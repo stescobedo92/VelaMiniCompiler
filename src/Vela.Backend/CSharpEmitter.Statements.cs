@@ -635,7 +635,7 @@ internal sealed partial class CSharpEmitter
 
         var name = "__velaCompound" + _compoundIdentifier++.ToString(CultureInfo.InvariantCulture);
         var symbol = new VariableSymbol(value.Type, false, name) { Name = name, Kind = BindingKind.Synthetic };
-        if (_optimize && isRealIndex && value.Pure is null && value.Wide is { } wide)
+        if (_optimize && isRealIndex && value.Pure is null && value.Wide is { HasTestedFactors: false } wide)
         {
             // Computed with 64 bits, the index needs no test of its own: a wrong one finds no element.
             _writer.WriteLine($"long {name} = {wide.Code};");
