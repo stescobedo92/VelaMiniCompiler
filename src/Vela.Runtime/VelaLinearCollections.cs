@@ -19,6 +19,25 @@ internal static class VelaCircular
         var beforeWrap = length - head;
         return offset < beforeWrap ? head + offset : offset - beforeWrap;
     }
+
+    /// <summary>
+    /// Returns the same as <see cref="Slot"/> without a jump, for a value that goes in after <paramref name="count"/> others. The
+    /// values of a small queue go around its buffer so often that the processor would guess the jump wrong.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int FreeSlot(int head, int count, int length)
+    {
+        var fromEnd = count - (length - head);
+        return fromEnd + ((fromEnd >> 31) & length);
+    }
+
+    /// <summary>Returns the position after <paramref name="position"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Next(int position, int length)
+    {
+        var next = position + 1;
+        return next == length ? 0 : next;
+    }
 }
 
 /// <summary>Provides a first-in, first-out queue for generated Vela programs.</summary>
@@ -165,13 +184,15 @@ public sealed class RingBuffer<T> : IEnumerable<T>
     /// <returns><see langword="false"/> when the buffer is full; otherwise, <see langword="true"/>.</returns>
     public bool TryEnqueue(T value)
     {
-        if (_count == _items.Length)
+        var items = _items;
+        var count = _count;
+        if (count == items.Length)
         {
             return false;
         }
 
-        _items[VelaCircular.Slot(_head, _count, _items.Length)] = value;
-        _count++;
+        items[VelaCircular.FreeSlot(_head, count, items.Length)] = value;
+        _count = count + 1;
         return true;
     }
 
@@ -179,15 +200,18 @@ public sealed class RingBuffer<T> : IEnumerable<T>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> Dequeue()
     {
-        if (_count == 0)
+        var count = _count;
+        if (count == 0)
         {
             return Option.None<T>();
         }
 
-        var value = _items[_head];
-        _items[_head] = default!;
-        _head = VelaCircular.Slot(_head, 1, _items.Length);
-        _count--;
+        var items = _items;
+        var head = _head;
+        var value = items[head];
+        items[head] = default!;
+        _head = VelaCircular.Next(head, items.Length);
+        _count = count - 1;
         return Option.Some(value);
     }
 

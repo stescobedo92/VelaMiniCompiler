@@ -115,17 +115,27 @@ public sealed class QueueDifferentialTests
         }
     }
 
-    // A buffer of this size does not fit in a test, and the sum of a head and an offset does not fit in an Int.
-    [Fact]
-    public void PositionsStayInsideTheLargestBuffer()
+    // A buffer of the largest size does not fit in a test, and the sum of a head and an offset does not fit in an Int.
+    [Theory]
+    [InlineData(4)]
+    [InlineData(100)]
+    [InlineData((1 << 30) + 1)]
+    [InlineData(int.MaxValue)]
+    public void PositionsStayInsideTheLargestBuffer(int length)
     {
-        var length = Array.MaxLength;
+        int[] places = [0, 1, length / 2, length - 2, length - 1, length];
+        foreach (var head in places.Where(place => place < length))
+        {
+            foreach (var offset in places)
+            {
+                var expected = (int)(((long)head + offset) % length);
+                Assert.Equal(expected, VelaCircular.Slot(head, offset, length));
+                Assert.Equal(expected, VelaCircular.FreeSlot(head, offset, length));
+            }
 
-        Assert.Equal(length - 1, VelaCircular.Slot(length - 1, 0, length));
-        Assert.Equal(0, VelaCircular.Slot(length - 1, 1, length));
-        Assert.Equal(length - 2, VelaCircular.Slot(length - 1, length - 1, length));
-        Assert.Equal(length - 1, VelaCircular.Slot(length - 1, length, length));
-        Assert.Equal(length - 1, VelaCircular.Slot(0, length - 1, length));
+            Assert.Equal((int)((head + 1L) % length), VelaCircular.Next(head, length));
+        }
+
         Assert.Equal(0, VelaCircular.Slot(0, 0, 0));
     }
 

@@ -292,34 +292,51 @@ public sealed class VelaDeque<T> : IEnumerable<T>
     /// <param name="value">The value to add.</param>
     public void PushFront(T value)
     {
-        EnsureRoom();
-        _head = (_head == 0 ? _items.Length : _head) - 1;
-        _items[_head] = value;
-        _count++;
+        var items = _items;
+        var count = _count;
+        if (count == items.Length)
+        {
+            items = Grow();
+        }
+
+        var head = _head;
+        head = (head == 0 ? items.Length : head) - 1;
+        items[head] = value;
+        _head = head;
+        _count = count + 1;
     }
 
     /// <summary>Adds <paramref name="value"/> to the back of the deque.</summary>
     /// <param name="value">The value to add.</param>
     public void PushBack(T value)
     {
-        EnsureRoom();
-        _items[VelaCircular.Slot(_head, _count, _items.Length)] = value;
-        _count++;
+        var items = _items;
+        var count = _count;
+        if (count == items.Length)
+        {
+            items = Grow();
+        }
+
+        items[VelaCircular.FreeSlot(_head, count, items.Length)] = value;
+        _count = count + 1;
     }
 
     /// <summary>Removes and returns the front value when the deque is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> PopFront()
     {
-        if (_count == 0)
+        var count = _count;
+        if (count == 0)
         {
             return Option.None<T>();
         }
 
-        var value = _items[_head];
-        _items[_head] = default!;
-        _head = VelaCircular.Slot(_head, 1, _items.Length);
-        _count--;
+        var items = _items;
+        var head = _head;
+        var value = items[head];
+        items[head] = default!;
+        _head = VelaCircular.Next(head, items.Length);
+        _count = count - 1;
         return Option.Some(value);
     }
 
@@ -327,15 +344,17 @@ public sealed class VelaDeque<T> : IEnumerable<T>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> PopBack()
     {
-        if (_count == 0)
+        var count = _count;
+        if (count == 0)
         {
             return Option.None<T>();
         }
 
-        var tail = VelaCircular.Slot(_head, _count - 1, _items.Length);
-        var value = _items[tail];
-        _items[tail] = default!;
-        _count--;
+        var items = _items;
+        var tail = VelaCircular.Slot(_head, --count, items.Length);
+        var value = items[tail];
+        items[tail] = default!;
+        _count = count;
         return Option.Some(value);
     }
 
@@ -425,17 +444,13 @@ public sealed class VelaDeque<T> : IEnumerable<T>
         }
     }
 
-    private void EnsureRoom()
-    {
-        if (_count == _items.Length)
-        {
-            Grow();
-        }
-    }
-
     // It stays out of the pushes, so that they are small enough to become part of the loop that calls them.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void Grow() => Resize(VelaCapacity.Next(_items.Length, MinimumCapacity, checked(_count + 1)));
+    private T[] Grow()
+    {
+        Resize(VelaCapacity.Next(_items.Length, MinimumCapacity, checked(_count + 1)));
+        return _items;
+    }
 
     private void Resize(int capacity)
     {
