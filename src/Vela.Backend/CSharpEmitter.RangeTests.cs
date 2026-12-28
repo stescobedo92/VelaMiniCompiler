@@ -1,5 +1,6 @@
 using System.Globalization;
 using Vela.Backend.Optimization;
+using Vela.Backend.Semantics;
 using Vela.Core.Lexing;
 using Vela.Core.Syntax;
 
@@ -85,7 +86,10 @@ internal sealed partial class CSharpEmitter
             : (second.Second, secondOperation, first, firstOperation);
         if (startOperation is not (TokenKind.Greater or TokenKind.GreaterOrEqual) || endOperation is not (TokenKind.Less or TokenKind.LessOrEqual)
             || first.First.IsConstant || first.First.IntConstant is not null
-            || !IsAlwaysReady((startsFirst ? first : second).Right, start) || !IsAlwaysReady(end.Right, end.Second))
+            || !IsAlwaysReady((startsFirst ? first : second).Right, start) || !IsAlwaysReady(end.Right, end.Second)
+
+            // What is known about the second limit supposes the first comparison, which says something about the number.
+            || OperationTree.Walk(end.Right).Any(node => node is ExpressionSyntax part && KeptElements.IsSame(part, first.Left)))
         {
             return null;
         }

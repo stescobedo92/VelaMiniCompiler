@@ -82,6 +82,10 @@ public sealed partial class RangeComparisonTests
     [InlineData("x >= 5 && x < 5")]
     [InlineData("x >= 5 && x <= 2")]
 
+    // The second comparison only says something about the number when the first one is true.
+    [InlineData("x >= 5 && x <= x")]
+    [InlineData("x < 5 || x > x")]
+
     // The end can fail or do something else.
     [InlineData("x >= 0 && x < a[x]")]
     [InlineData("x >= 0 && x < next(a)")]
