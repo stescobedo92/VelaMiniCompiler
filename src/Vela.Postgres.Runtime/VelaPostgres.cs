@@ -13,7 +13,10 @@ public sealed class VelaPostgresDatabase : IDisposable, IVelaSqlDatabase
 
     private VelaPostgresDatabase(NpgsqlConnection connection) => _connection = connection;
 
-    /// <summary>Opens a PostgreSQL database using <paramref name="connectionString"/>.</summary>
+    /// <summary>
+    /// Opens a PostgreSQL database using <paramref name="connectionString"/>. Without <c>SSL Mode</c>, a server on another
+    /// computer needs TLS and a valid certificate.
+    /// </summary>
     public static VelaPostgresDatabase Open(string connectionString, string? sourceLocation = null)
     {
         try
@@ -29,15 +32,20 @@ public sealed class VelaPostgresDatabase : IDisposable, IVelaSqlDatabase
 
     internal static NpgsqlConnection OpenConnection(string connectionString)
     {
-        var connection = new NpgsqlConnection(connectionString);
+        var connection = new NpgsqlConnection(VelaPostgresTls.Apply(connectionString, out var isDefault));
         try
         {
             connection.Open();
             return connection;
         }
-        catch
+        catch (Exception error)
         {
             connection.Dispose();
+            if (isDefault && VelaPostgresTls.Explain(error) is { } failure)
+            {
+                throw failure;
+            }
+
             throw;
         }
     }

@@ -86,13 +86,22 @@ fn main() -> Void {
 
 ### Encrypt the connection {#postgres-tls}
 
-When the connection string says nothing, the connection is encrypted only if the server offers it, and it does not check who answers. Outside your own computer or a private network, ask for both:
+A connection to another computer is encrypted, and Vela checks the certificate and the name of the server before it sends the user and the password. Your connection string needs nothing else:
 
 ```text
-Host=db.example.com;Database=store;Username=app;Password=…;SSL Mode=VerifyFull
+Host=db.example.com;Database=store;Username=app;Password=…
 ```
 
-`VerifyFull` checks the certificate and the name of the server. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. See the [encryption modes of Npgsql](https://www.npgsql.org/doc/security.html).
+If the server does not offer TLS or its certificate is not valid, `db.open` fails with the `kind` `unavailable`. Choose by server:
+
+| Server | What to write in the connection string |
+| --- | --- |
+| Your own authority, or the one of your cloud provider, signed its certificate | `Root Certificate=/path/ca.pem` |
+| You connect by IP address, and the certificate has only the name | The name in `Host` |
+| It does not offer TLS and is in a private network, such as a Docker container | `SSL Mode=Disable` |
+| `localhost`, `127.0.0.1`, `::1` or a Unix socket | Nothing. No certificate is required. |
+
+If you write `SSL Mode`, Vela uses that mode. `Prefer` and `Require` do not check the certificate. Kerberos encryption does not check a certificate, so with another computer Vela uses it only if you write `GSS Encryption Mode` or `SSL Mode`. Until 0.14, a connection string without `SSL Mode` used `Prefer`. See the [encryption modes of Npgsql](https://www.npgsql.org/doc/security.html).
 
 Both adapters return query results as JSON text for a simple AOT-friendly surface.
 
