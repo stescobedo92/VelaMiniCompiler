@@ -506,6 +506,36 @@ public sealed class GraphqlTypedTests
     }
 
     [Fact]
+    public void AResponseHasALimitOfSize()
+    {
+        const int Limit = 16_384 * 1_024;
+        const string Rejection = "The response has more than 16777216 bytes. Request fewer fields or items.";
+        var schema = CreateSchema();
+        var text = new string('t', Limit - """{"data":{"secret":null,"text":""}""".Length);
+        schema.AddQuery(Root("text", GraphqlScalars.Text, () => text));
+        schema.AddQuery(new GraphqlResolver<GraphqlRoot, int, GraphqlNoArguments, Option<string>>("secret", OptionalText, null, 0, static (_, _, _, _) => Fail<Option<string>>("Not yours.")));
+        schema.AddQuery(Root("customers", new GraphqlList<Customer>(CustomerType), static () => new VelaVector<Customer>(Enumerable.Repeat(new Customer(1, "n"), 10_000))));
+        schema.Limit(depth: 5, fields: 100, items: 16_384);
+
+        // Every item repeats the names that the client chooses.
+        static string Customers(int names) => $"{{ customers {{ {string.Join(' ', Enumerable.Range(0, names).Select(static index => $"{new string('n', 255)}{index}: id"))} }} }}";
+        Assert.InRange(schema.Execute(Customers(4)).Length, 10_000 * 4 * 256, Limit);
+        var rejected = schema.Execute(Customers(8));
+        Assert.Equal([Rejection], Errors(rejected));
+        Assert.InRange(rejected.Length, 0, 200);
+
+        // The errors do not count, because they have their own limit.
+        var complete = schema.Execute("{ secret text }");
+        Assert.Equal(["Not yours."], Errors(complete));
+        Assert.InRange(complete.Length, Limit + 1, Limit + 200);
+        Assert.Equal(["Not yours.", Rejection], Errors(schema.Execute("{ secret texts: text }")));
+
+        // The limit grows with the one of the items.
+        schema.Limit(depth: 5, fields: 100, items: 40_000);
+        Assert.InRange(schema.Execute(Customers(8)).Length, Limit, 40_000 * 1_024);
+    }
+
+    [Fact]
     public async Task FiltersRunBeforeGraphql()
     {
         var bodies = new List<string>();

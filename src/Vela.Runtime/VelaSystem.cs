@@ -70,7 +70,7 @@ public static class VelaSystem
         VelaConsole.Flush();
         try
         {
-            return ExecAsync(CreateStartInfo(file, [.. arguments], sourceLocation), timeoutMilliseconds, maximumOutputBytes).GetAwaiter().GetResult();
+            return Run(CreateStartInfo(file, [.. arguments], sourceLocation), timeoutMilliseconds, maximumOutputBytes);
         }
         catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException or UnauthorizedAccessException or ArgumentException or NotSupportedException or AggregateException)
         {
@@ -187,7 +187,7 @@ public static class VelaSystem
     /// <returns>The host temporary-directory path.</returns>
     public static string TemporaryDirectory() => Path.GetTempPath();
 
-    private static async Task<VelaProcessResult> ExecAsync(ProcessStartInfo startInfo, int timeoutMilliseconds, int maximumOutputBytes)
+    private static VelaProcessResult Run(ProcessStartInfo startInfo, int timeoutMilliseconds, int maximumOutputBytes)
     {
         using var process = new Process { StartInfo = startInfo };
         if (!process.Start())
@@ -204,39 +204,51 @@ public static class VelaSystem
             process.WaitForExitAsync(stop.Token),
             output.ReadAsync(process.StandardOutput, stop.Token),
             error.ReadAsync(process.StandardError, stop.Token));
-        var timedOut = false;
+        bool timedOut;
         try
         {
-            await end.WaitAsync(TimeSpan.FromMilliseconds(timeoutMilliseconds)).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            timedOut = true;
-            var isRunning = !process.HasExited;
-            try
+            // This thread measures the time, because a timer needs a free thread of the pool and a busy server can have none.
+            timedOut = !Wait(end, timeoutMilliseconds);
+            if (timedOut)
             {
-                process.Kill(entireProcessTree: true);
+                End(process, end);
             }
-            catch (InvalidOperationException)
+            else
             {
-                // The process exited between the timeout and termination request.
-            }
-
-            if (isRunning)
-            {
-                // What the process wrote before the limit can still be on its way.
-                await Task.WhenAny(end, Task.Delay(TerminationMilliseconds)).ConfigureAwait(false);
+                end.GetAwaiter().GetResult();
             }
         }
         finally
         {
-            await stop.CancelAsync().ConfigureAwait(false);
+            stop.Cancel();
         }
 
         var (outputText, isOutputTruncated) = output.Result;
         var (errorText, isErrorTruncated) = error.Result;
         return new VelaProcessResult(timedOut ? -1 : process.ExitCode, outputText, errorText, timedOut, isOutputTruncated || isErrorTruncated);
     }
+
+    private static void End(Process process, Task end)
+    {
+        var isRunning = !process.HasExited;
+        try
+        {
+            process.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // The process exited between the timeout and termination request.
+        }
+
+        if (isRunning)
+        {
+            // What the process wrote before the limit can still be on its way.
+            _ = Wait(end, TerminationMilliseconds);
+        }
+    }
+
+    /// <summary>Returns whether the task ended before the limit, also with an error, which it does not throw.</summary>
+    private static bool Wait(Task task, int milliseconds) => Task.WaitAny([task], milliseconds) >= 0;
 
     private static int FindFittingCharacterCount(ReadOnlySpan<char> value, int maximumBytes)
     {
