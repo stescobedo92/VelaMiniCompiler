@@ -1497,6 +1497,12 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope, VelaType? expected)
     {
         var subject = EmitExpression(match.Subject, scope);
+        if (match.Subject is BinaryExpressionSyntax && subject.Type.IsSameAs(VelaType.Bool))
+        {
+            // In C# 'switch' goes before a comparison.
+            subject = subject with { Code = $"({subject.Code})" };
+        }
+
         var isOption = subject.Type.IsOptional;
         var isResult = subject.Type.Name == "Result" && subject.Type.TypeArguments.Count == 2;
         var isEnum = _enums.TryGetValue(subject.Type.Name, out var enumSymbol);
