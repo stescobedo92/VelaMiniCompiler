@@ -5,9 +5,9 @@ using Vela.Core.Syntax;
 namespace Vela.Backend;
 
 /// <summary>
-/// Decides which functions with a match .NET should expand in the functions that call them. The hint applies to every call,
-/// and the code of a match has a part for each case. A loop gains much more than that costs. A recursion, or a hot function
-/// that rarely makes the call, only gets more code and a larger frame, so a function that no loop calls does not get the hint.
+/// Decides which functions with a match .NET should expand in the functions that call them. The code of a match has a part
+/// for each case, so it is only worth it when a loop makes the call. The hint belongs to the function and not to the call:
+/// a recursion that calls the same function gets its code as well, with a larger frame and fewer levels before the stack ends.
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
@@ -23,14 +23,15 @@ internal sealed partial class CSharpEmitter
     private Lazy<ProgramCalls> _calls = null!;
 
     /// <summary>
-    /// Whether some call of a function repeats, and its match does not create texts or lists nor compare texts. That work
-    /// costs much more than the call.
+    /// Whether a loop, a closure or a program that this compilation does not know calls a function. Tools do not run the
+    /// program, so they do not need the hint.
     /// </summary>
-    private bool IsMatchWorthExpanding(FunctionDeclarationSyntax function, SyntaxNode result, bool isHot) =>
-        // Tools do not run the program, and nothing is known about the calls to a library.
-        _semantic is null
-        && (isHot || _libraryMode || _calls.Value.Repeated.Contains(function.Identifier.Text))
-        && !OperationTree.Walk(result).Any(node => node switch
+    private bool IsCalledOften(FunctionDeclarationSyntax function) =>
+        _semantic is null && (_libraryMode || IsHot(function) || _calls.Value.Repeated.Contains(function.Identifier.Text));
+
+    /// <summary>Whether a match creates texts or lists, itself or in a short function, or compares texts. That costs much more than a call.</summary>
+    private bool CreatesOrComparesTexts(SyntaxNode result) =>
+        OperationTree.Walk(result).Any(node => node switch
         {
             CallExpressionSyntax call => CalledName(call) is { } name && _calls.Value.Large.Contains(name),
             ValueMatchPatternSyntax pattern => OperationTree.Walk(pattern.Value).Any(IsText),
@@ -56,9 +57,10 @@ internal sealed partial class CSharpEmitter
     };
 
     /// <summary>What a program says about a function that only returns an expression or a match.</summary>
-    private sealed class ShortFunction(string name)
+    private sealed class ShortFunction(string name, int maximumNodes)
     {
         public string Name => name;
+        public int MaximumNodes => maximumNodes;
         public List<string> Callees { get; } = [];
         public int Nodes { get; set; }
         public bool HasMatch { get; set; }
@@ -103,7 +105,7 @@ internal sealed partial class CSharpEmitter
 
                 // The result is all that the body has.
                 case FunctionDeclarationSyntax function when OnlyValue(function) is not null:
-                    owner = new ShortFunction(function.Identifier.Text);
+                    owner = new ShortFunction(function.Identifier.Text, ShortNodes(function));
                     functions.Add(owner);
                     break;
             }
@@ -120,7 +122,7 @@ internal sealed partial class CSharpEmitter
         var large = new HashSet<string>(StringComparer.Ordinal);
         var callees = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var callers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var function in functions.Where(static function => function.Nodes <= MaximumShortNodes))
+        foreach (var function in functions.Where(static function => function.Nodes <= function.MaximumNodes))
         {
             // A match that creates texts or lists stays a call, so the functions that call it do not grow.
             if (function is { CreatesTextOrList: true, HasMatch: false })

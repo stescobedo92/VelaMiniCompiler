@@ -358,7 +358,10 @@ public sealed class EnumMatchTests
         Assert.Equal(3, compilation.Intermediate!.Describe(mir: true).Split('\n').Count(static line => line.Contains("= Member ", StringComparison.Ordinal) && line.TrimEnd().EndsWith(": Light", StringComparison.Ordinal)));
     }
 
-    /// <summary>Only a loop gains more than the code of every case costs. A recursion would also need more stack for each level.</summary>
+    /// <summary>
+    /// A match has code for each case, so only a loop gains from it. The hint belongs to the function: with a call in a loop,
+    /// the other places that call it get its code too.
+    /// </summary>
     [Theory]
     [InlineData(true, "for shape in shapes { total += pick(shape); }")]
     [InlineData(true, "while total < 9 { total += pick(shapes[0]); }")]
@@ -481,6 +484,32 @@ public sealed class EnumMatchTests
             """;
         var compilation = VelaCompiler.Compile(new SourceText(source, "profile.vela"), new VelaCompileOptions { HotFunctions = isHot ? new HashSet<string>(["pick"]) : null });
         Assert.Equal(isHot, HasHint(compilation.GeneratedSource!, " pick("));
+    }
+
+    /// <summary>A library does not know the loops of the programs that use it.</summary>
+    [Fact]
+    public void AFunctionOfALibraryWithAMatchEntersItsCallers()
+    {
+        const string source = "public enum Shape { Circle(radius: Int), Empty } public fn pick(shape: Shape) -> Int { return match shape { case Circle(r) => r, case Empty => 0 }; }";
+        var library = VelaCompiler.CompileLibrary(new SourceText(source, "library.vela"), "shapes").Compilation;
+        Assert.False(library.HasErrors);
+        Assert.True(HasHint(library.GeneratedSource!, " pick("));
+    }
+
+    /// <summary>A profile also makes .NET expand a longer function, so the texts that it creates count like the ones of a short one.</summary>
+    [Fact]
+    public void AMatchThatCallsAHotFunctionWhichCreatesTextsStaysACall()
+    {
+        const string source = """
+            enum Shape { Circle(radius: Int), Empty }
+            fn name(n: Int) -> Text { return $"circle {n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n}"; }
+            fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => name(r), case Empty => "empty" }; }
+            fn main() -> Void { for r in 0..3 { print(pick(Shape.Circle(r))); } }
+            """;
+        var options = new VelaCompileOptions { HotFunctions = new HashSet<string>(["name", "pick"]) };
+        var generated = VelaCompiler.Compile(new SourceText(source, "profile.vela"), options).GeneratedSource!;
+        Assert.True(HasHint(generated, " name("));
+        Assert.False(HasHint(generated, " pick("));
     }
 
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));

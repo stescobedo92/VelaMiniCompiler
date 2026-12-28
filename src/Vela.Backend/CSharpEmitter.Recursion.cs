@@ -109,22 +109,21 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
-        var isHot = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true;
-        var limit = isHot ? 2 * MaximumShortNodes : MaximumShortNodes;
+        var limit = ShortNodes(function);
         var nodes = 0;
         var hasMatch = false;
         foreach (var node in OperationTree.Walk(result))
         {
             nodes += CountsAsNode(node) ? 1 : 0;
             hasMatch |= node is MatchExpressionSyntax or MatchStatementSyntax;
-            if (nodes > limit || node is LambdaExpressionSyntax
+            if (nodes > limit || (hasMatch && !IsCalledOften(function)) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
             }
         }
 
-        if (hasMatch && !IsMatchWorthExpanding(function, result, isHot))
+        if (hasMatch && CreatesOrComparesTexts(result))
         {
             return false;
         }
@@ -136,6 +135,12 @@ internal sealed partial class CSharpEmitter
 
         return true;
     }
+
+    /// <summary>Returns the most nodes that a short function can have.</summary>
+    private int ShortNodes(FunctionDeclarationSyntax function) => IsHot(function) ? 2 * MaximumShortNodes : MaximumShortNodes;
+
+    /// <summary>Whether a profile says that a function is called many times.</summary>
+    private bool IsHot(FunctionDeclarationSyntax function) => _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true;
 
     /// <summary>Whether a node adds to the size of a function. Every way to return a value or a match has the same size.</summary>
     private static bool CountsAsNode(SyntaxNode node) => node is not (BlockSyntax or ReturnStatementSyntax or ExpressionStatementSyntax);

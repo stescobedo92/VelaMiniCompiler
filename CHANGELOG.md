@@ -16,7 +16,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-- A `match` that names every case of an enum, an optional value or a `Result` does not test the last one, because no other value exists. A short function that only returns a `match` enters the loops that call it, so they do not copy the whole enum in each call. It stays a call when it creates lists or texts with values inside, or when no loop calls it.
+- A `match` that names every case of an enum, an optional value or a `Result` does not test the last one, because no other value exists. A short function that only returns a `match` enters the loops that call it, so they do not copy the whole enum in each call. It stays a call when it creates lists or texts with values inside, or when no loop calls it. A recursion that calls the same function as a loop also gets its code, so it can use more stack in each level.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 
