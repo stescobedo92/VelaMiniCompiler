@@ -92,7 +92,7 @@ internal static class LspTestHost
     public static async Task<LspSession> RunAsync(
         IEnumerable<byte[]> frames,
         int maxContentLength,
-        TimeSpan diagnosticsDelay,
+        TimeSpan? diagnosticsDelay,
         Func<byte[], Stream>? createInput = null)
     {
         var bytes = frames.SelectMany(static frame => frame).ToArray();
