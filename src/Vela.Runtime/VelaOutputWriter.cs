@@ -30,6 +30,7 @@ internal sealed class VelaOutputWriter : TextWriter
     private int _count;
     private ulong _writers;
     private Exception? _failure;
+    private ulong _untold;
     private long _periodStart;
     private int _periodWrites;
     private volatile bool _immediate;
@@ -189,6 +190,7 @@ internal sealed class VelaOutputWriter : TextWriter
             SettleLocked();
             var failure = _failure;
             _failure = null;
+            _untold = 0;
             return failure;
         }
     }
@@ -247,6 +249,11 @@ internal sealed class VelaOutputWriter : TextWriter
                 Copy(CoreNewLine);
             }
 
+            if (_count == 0)
+            {
+                return;
+            }
+
             _writers |= CurrentWriter;
 
             // A recursion without end stops the process at once, so the lines that it prints near its end do not wait.
@@ -283,6 +290,12 @@ internal sealed class VelaOutputWriter : TextWriter
         {
             WriteBytes();
         }
+        catch (Exception error)
+        {
+            // This thread hears of it now, and the others that printed something of it later.
+            KeepFailure(error, _writers & ~CurrentWriter);
+            throw;
+        }
         finally
         {
             EndWrite();
@@ -312,7 +325,7 @@ internal sealed class VelaOutputWriter : TextWriter
         }
         catch (Exception error)
         {
-            Volatile.Write(ref _failure, error);
+            KeepFailure(error, _writers);
         }
         finally
         {
@@ -321,11 +334,26 @@ internal sealed class VelaOutputWriter : TextWriter
         }
     }
 
+    /// <summary>Keeps a failure for the threads whose text was lost. The end of the program tells it for those that print no more.</summary>
+    private void KeepFailure(Exception error, ulong threads)
+    {
+        if (threads != 0)
+        {
+            _untold |= threads;
+            Volatile.Write(ref _failure, error);
+        }
+    }
+
     private void ThrowFailure()
     {
-        if (_failure is { } failure)
+        if (_failure is { } failure && (_untold & CurrentWriter) != 0)
         {
-            _failure = null;
+            _untold &= ~CurrentWriter;
+            if (_untold == 0)
+            {
+                _failure = null;
+            }
+
             ExceptionDispatchInfo.Throw(failure);
         }
     }

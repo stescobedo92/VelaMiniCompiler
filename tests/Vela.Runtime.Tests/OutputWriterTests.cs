@@ -158,6 +158,26 @@ public sealed class OutputWriterTests
         Assert.EndsWith("back" + Environment.NewLine, stream.Text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AFailureReachesEachThreadWhoseTextIsLost()
+    {
+        var full = new IOException("full");
+        var stream = new Writes();
+        var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Never };
+        WriteUntilALineWaits(output, stream);
+        stream.Failure = full;
+        Exception? failure = null;
+        var other = CreateApart(Thread.CurrentThread, () => failure = Record.Exception(output.Flush));
+        other.Start();
+        other.Join();
+        Assert.Same(full, failure);
+
+        // The other thread took the failure of its write, but the line was of this one.
+        stream.Failure = null;
+        Assert.Same(full, Assert.Throws<IOException>(() => output.WriteLine("next")));
+        Assert.Null(output.Finish());
+    }
+
     public static TheoryData<Action<TextWriter>, string> Lines => new()
     {
         { static output => output.WriteLine(), "" },
@@ -238,8 +258,9 @@ public sealed class OutputWriterTests
         });
         var other = CreateApart(printer, () =>
         {
-            // What it printed before is already out.
+            // What it printed before is already out, and an empty text is nothing.
             output.WriteLine("first");
+            output.Write("");
             stalled.Set();
             Assert.True(SpinWait.SpinUntil(() => stream.IsBlocked, 30_000));
 
@@ -308,7 +329,7 @@ public sealed class OutputWriterTests
         // One text of many writes keeps the lock for longer than the limit, and each write ends before it.
         var printer = new Thread(() => output.Write(new string('x', Count * VelaOutputWriter.Capacity))) { IsBackground = true };
         printer.Start();
-        Assert.True(SpinWait.SpinUntil(() => stream.All.Length > 0, 30_000));
+        Assert.True(SpinWait.SpinUntil(() => stream.IsBlocked, 30_000));
 
         output.Flush();
 
@@ -549,7 +570,12 @@ public sealed class OutputWriterTests
                 reads.Wait();
             }
 
-            Thread.Sleep(Pause);
+            if (Pause > 0)
+            {
+                IsBlocked = true;
+                Thread.Sleep(Pause);
+            }
+
             lock (_writes)
             {
                 _writes.Add(buffer.ToArray());

@@ -175,18 +175,20 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
             return;
         }
 
-        // The program looks at its own file after each error, and "script" gives it a terminal for them.
-        var start = CreateStart("terminal", "script");
-        start.ArgumentList.Add("-qec");
-        start.ArgumentList.Add($"dotnet exec \"{printer.Path}\" > \"{File}\"");
-        start.ArgumentList.Add("/dev/null");
-        start.RedirectStandardInput = true;
-        using var process = StartAndRead(start);
-        var terminal = await process.StandardOutput.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        // The program looks at its own file after each error.
+        Assert.Equal(Enumerable.Repeat("next", 50), await RunInTerminalAsync("terminal"));
+    }
 
-        Assert.Equal(string.Concat(Enumerable.Repeat("next\r\n", 50)), terminal);
-        Assert.Equal(0, process.ExitCode);
+    [Fact]
+    public async Task ATerminalDoesNotStopTasksThatPrintToBothOutputs()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        Assert.Equal(Enumerable.Range(0, 2000).Select(static i => $"error {i} of the lines."), await RunInTerminalAsync("tasks"));
+        Assert.Equal(40_000, (await ReadLinesAsync()).Length);
     }
 
     [Fact]
@@ -366,9 +368,32 @@ public sealed class OutputTests(OutputTests.Printer printer) : IClassFixture<Out
     private static int[] ReadWrites(string error) =>
         [.. error.Split('\n').Where(static line => line.StartsWith("syscw: ", StringComparison.Ordinal)).Select(static line => int.Parse(line[7..], System.Globalization.CultureInfo.InvariantCulture))];
 
+    /// <summary>Runs the program with its lines in the file and its errors in a terminal, which "script" gives it.</summary>
+    /// <returns>What the terminal shows.</returns>
+    private async Task<List<string>> RunInTerminalAsync(string mode)
+    {
+        var start = CreateStart(mode, "script");
+        start.ArgumentList.Add("-qec");
+        start.ArgumentList.Add($"dotnet exec \"{printer.Path}\" > \"{File}\"");
+        start.ArgumentList.Add("/dev/null");
+        start.RedirectStandardInput = true;
+        using var process = StartAndRead(start);
+        try
+        {
+            var lines = await ReadAsync(process, int.MaxValue);
+            await process.WaitForExitAsync();
+            Assert.Equal(0, process.ExitCode);
+            return lines;
+        }
+        finally
+        {
+            process.Kill(entireProcessTree: true);
+        }
+    }
+
     private static async Task<List<string>> ReadAsync(Process process, int count)
     {
-        var lines = new List<string>(count);
+        var lines = new List<string>();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         while (lines.Count < count && await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
         {

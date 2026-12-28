@@ -16,7 +16,7 @@
 
 ### Performance
 
-- Printing many lines to a file or to another program takes about 80% less time. On Linux, 500,000 lines take 58 ms instead of 295 to a file, and 62 instead of 391 to another program.
+- Printing many lines to a file or to another program takes about 80% less time. On Linux, 500,000 lines take 65 ms instead of 300 to a file, and 65 instead of 400 to another program.
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
 
 ### Added
