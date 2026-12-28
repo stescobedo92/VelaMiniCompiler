@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -119,22 +120,34 @@ public sealed class VelaGraphqlSchema
     {
         ArgumentNullException.ThrowIfNull(document);
         using var response = new GraphqlResponse(document);
-        JsonDocument? json = null;
-        try
+        if (TryParse(variables, out var json))
         {
-            json = string.IsNullOrWhiteSpace(variables) ? null : JsonDocument.Parse(variables);
-            ExecuteAsync(new GraphqlRequest(document, null, json?.RootElement), response, null, default).AsTask().GetAwaiter().GetResult();
+            using (json)
+            {
+                ExecuteAsync(new GraphqlRequest(document, null, json?.RootElement), response, null, default).AsTask().GetAwaiter().GetResult();
+            }
         }
-        catch (JsonException)
+        else
         {
             WriteFailure(response, "The variables are not valid JSON.", null);
         }
-        finally
-        {
-            json?.Dispose();
-        }
 
         return Encoding.UTF8.GetString(response.Content.Span);
+    }
+
+    private static bool TryParse(string variables, out JsonDocument? json)
+    {
+        json = null;
+        try
+        {
+            json = string.IsNullOrWhiteSpace(variables) ? null : JsonDocument.Parse(variables);
+            return true;
+        }
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
+        {
+            // .NET reports a text with an incomplete Unicode character as a wrong argument.
+            return false;
+        }
     }
 
     internal GraphqlModel Model
@@ -197,7 +210,7 @@ public sealed class VelaGraphqlSchema
 
                 var variables = ReadVariables(model, operation, request.Variables, problems);
                 context = new GraphqlContext(this, model, variables, http, cancellation);
-                plan = problems.Count == 0 ? operation.Plan ?? GraphqlPlanner.Plan(model, document, operation, context, new GraphqlBudget(model.Limits)) : null!;
+                plan = problems.Count == 0 ? Plan(model, document, operation, context, SizeOf(request.Variables)) : null!;
             }
             else
             {
@@ -296,7 +309,27 @@ public sealed class VelaGraphqlSchema
             ?? throw new GraphqlRequestException($"The document has no operation '{GraphqlInputChecker.Shorten(name)}'.");
     }
 
-    private static Dictionary<string, GraphqlValue>? ReadVariables(
+    private static int SizeOf(JsonElement? json) => json is { } element ? JsonMarshal.GetRawUtf8Value(element).Length : 0;
+
+    /// <summary>Returns the fields to resolve, once it is sure that reading their arguments does not cost too much.</summary>
+    private static GraphqlOperationPlan Plan(
+        GraphqlModel model, GraphqlDocument document, GraphqlOperation operation, GraphqlContext context, long variablesSize)
+    {
+        var budget = new GraphqlBudget(model.Limits, document.Text.Length + variablesSize);
+        if (operation.Plan is { } plan)
+        {
+            budget.UseArguments(plan.ArgumentsSize, operation.Location);
+        }
+        else
+        {
+            plan = GraphqlPlanner.Plan(model, document, operation, context, budget);
+        }
+
+        budget.UseVariables(plan, context, operation.Location);
+        return plan;
+    }
+
+    private static Dictionary<string, GraphqlVariableValue>? ReadVariables(
         GraphqlModel model, GraphqlOperation operation, JsonElement? json, List<GraphqlRequestException> problems)
     {
         if (json is { ValueKind: not (JsonValueKind.Object or JsonValueKind.Null) })
@@ -309,18 +342,25 @@ public sealed class VelaGraphqlSchema
             return null;
         }
 
-        var values = new Dictionary<string, GraphqlValue>(StringComparer.Ordinal);
+        var values = new Dictionary<string, GraphqlVariableValue>(StringComparer.Ordinal);
         var given = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         if (json is { ValueKind: JsonValueKind.Object } members)
         {
             // Reads the object once, because each search in a JsonElement starts from the beginning.
             var names = operation.Variables.Select(static variable => variable.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (var member in members.EnumerateObject())
+            try
             {
-                if (names.Contains(member.Name))
+                foreach (var member in members.EnumerateObject())
                 {
-                    given[member.Name] = member.Value;
+                    if (names.Contains(member.Name))
+                    {
+                        given[member.Name] = member.Value;
+                    }
                 }
+            }
+            catch (InvalidOperationException)
+            {
+                throw new GraphqlRequestException("The name of a variable has an incomplete Unicode character.");
             }
         }
 
@@ -349,9 +389,9 @@ public sealed class VelaGraphqlSchema
                     problems.Add(new GraphqlRequestException($"The variable '${variable.Name}' is not valid. {message}", variable.Location));
                     return problems.Count < GraphqlValidator.MaximumProblems;
                 });
-                values[variable.Name] = value;
+                values[variable.Name] = new GraphqlVariableValue(value, SizeOf(element));
             }
-            else if (variable.Default is not null)
+            else if (variable.Default.Value is not null)
             {
                 values[variable.Name] = variable.Default;
             }
