@@ -281,11 +281,24 @@ public sealed class KeyHashTests
     [InlineData("record Item { id: Int; fn Equals(other: Item) -> Bool { return true; } }", true)]
     [InlineData("record Item<T> { id: T; fn Equals(other: Item<T>) -> Bool { return true; } }", true)]
     [InlineData("record Item { id: Int; fn Equals(other: Int) -> Bool { return self.id == other; } }", false)]
+    [InlineData("record Item { id: Int; fn Equals<T>(other: T) -> Bool { return true; } }", false)]
+    [InlineData("record Item { id: Int; fn Equals(other: Item, exact: Bool) -> Bool { return exact; } }", false)]
+    [InlineData("record Item { id: Int; fn Equals(other: Any) -> Bool { return true; } }", true)]
+    [InlineData("struct Item { id: Int; fn Equals(other: Any) -> Bool { return true; } }", true)]
     [InlineData("struct Item { id: Int; fn Equals(other: Item) -> Bool { return true; } }", false)]
-    public void ARecordCannotReplaceTheComparisonOfItsFields(string declaration, bool isRefused)
+    [InlineData("class Item() { fn Equals(other: Any) -> Bool { return true; } }", true)]
+    [InlineData("class Item() { fn Equals(other: Item) -> Bool { return true; } }", false)]
+    public void AMethodCannotReplaceTheEqualityOfItsType(string declaration, bool isRefused)
     {
-        var diagnostics = VelaCompiler.Compile(new SourceText(declaration + " fn main() -> Void { print(1); }")).Diagnostics;
+        var program = declaration + " fn main() -> Int { print(1); return 0; }";
 
-        Assert.Equal(isRefused ? ["VEL3000"] : Array.Empty<string>(), diagnostics.Select(static diagnostic => diagnostic.Code));
+        if (isRefused)
+        {
+            Assert.Equal("VEL3000", Assert.Single(VelaCompiler.Compile(new SourceText(program)).Diagnostics).Code);
+        }
+        else
+        {
+            Assert.Equal("1", GeneratedProgram.RunBothWays(program).Trim());
+        }
     }
 }

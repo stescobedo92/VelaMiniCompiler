@@ -241,12 +241,6 @@ internal sealed partial class CSharpEmitter
         {
             foreach (var method in methods)
             {
-                if (method.Function is { Identifier: { Text: "Equals" } name, Parameters: [var other] } && ResolveType(other.Type, genericNames, other.Type.Span).IsSameAs(type))
-                {
-                    // It would replace the comparison of the fields but not their hash, so a set could keep two equal records.
-                    Report("VEL3000", name.Span, $"'Equals' cannot be a method of '{record.Identifier.Text}' that receives another '{record.Identifier.Text}'.", "Two records are equal when their fields are. Choose another name.");
-                }
-
                 EmitObjectMethod(method.Function, record.Identifier.Text, symbol, genericNames, instance);
             }
         }
@@ -579,6 +573,12 @@ internal sealed partial class CSharpEmitter
             _ = defaults?.TryAdd(parameter.Identifier.Text, symbol);
             AddVariable(scope, parameter.Identifier.Text, symbol, parameter.Identifier.Span, BindingKind.Parameter);
             parameters.Add($"{CSharpType(parameterType)} {ParameterName(parameter)}");
+            if (function is { Identifier.Text: "Equals", Parameters.Count: 1, GenericParameters.Count: 0 }
+                && (parameterType.IsSameAs(VelaType.Any) || (container is RecordSymbol && parameterType.IsSameAs(container.ToType([.. objectGenericNames.Select(static name => new VelaType(name))])))))
+            {
+                // It would replace how the fields are compared but not their hash, so a set could keep two equal values.
+                Report("VEL3000", function.Identifier.Span, $"'Equals' cannot be a method of '{container.DisplayName}' that receives a value of type '{parameterType}'.", "It would replace the way in which the values of the type are compared. Choose another name.");
+            }
         }
 
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)
