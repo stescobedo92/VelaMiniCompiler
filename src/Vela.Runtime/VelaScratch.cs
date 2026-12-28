@@ -109,19 +109,12 @@ public sealed class VelaPackedFlags
     /// <param name="value">The flag to write.</param>
     public bool TryFill(long first, long second, long last, bool value)
     {
-        if ((ulong)first >= (ulong)Length || (ulong)last >= (ulong)Length)
+        if (!VelaFlags.TryPlaces(first, second, last, Length, out var start, out var end, out var step))
         {
             return false;
         }
 
-        // Any second position is safe: a distance that goes around the 64 bits is also larger than the array.
-        var (low, high, step) = first < last ? (first, last, second - first) : (last, first, first - second);
-        if (step <= 0 || step > high - low)
-        {
-            return false;
-        }
-
-        Fill((int)low, (int)high, (int)step, value);
+        Fill(start, end, step, value);
         return true;
     }
 
@@ -191,4 +184,60 @@ public sealed class VelaPackedFlags
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Write(ref ulong word, ulong mask, bool value) => word = value ? word | mask : word & ~mask;
+}
+
+/// <summary>Writes many flags of an array at once.</summary>
+public static class VelaFlags
+{
+    /// <summary>Does the same as <see cref="VelaPackedFlags.TryFill"/> in an array with a byte for each flag.</summary>
+    /// <param name="flags">The array to write in.</param>
+    /// <param name="first">The first position.</param>
+    /// <param name="second">The position after the first one.</param>
+    /// <param name="last">The last position.</param>
+    /// <param name="value">The flag to write.</param>
+    public static bool TryFill(this VelaArray<bool> flags, long first, long second, long last, bool value)
+    {
+        var items = flags.Storage;
+        if (!TryPlaces(first, second, last, items.Length, out var start, out var end, out var step))
+        {
+            return false;
+        }
+
+        if (step == 1)
+        {
+            items.AsSpan(start, end - start + 1).Fill(value);
+            return true;
+        }
+
+        // The counter has 64 bits because it can pass the largest Int after the last write.
+        for (long position = start; position <= end; position += step)
+        {
+            items[position] = value;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Finds the lowest and the highest position of a loop that goes up or down, and the distance between two of them.
+    /// Returns false when one could be outside the array, or when there is no distance.
+    /// </summary>
+    internal static bool TryPlaces(long first, long second, long last, int length, out int start, out int end, out int step)
+    {
+        (start, end, step) = (0, 0, 0);
+        if ((ulong)first >= (ulong)length || (ulong)last >= (ulong)length)
+        {
+            return false;
+        }
+
+        // Any second position is safe: a distance that goes around the 64 bits is also larger than the array.
+        var (low, high, distance) = first < last ? (first, last, second - first) : (last, first, first - second);
+        if (distance <= 0 || distance > high - low)
+        {
+            return false;
+        }
+
+        (start, end, step) = ((int)low, (int)high, (int)distance);
+        return true;
+    }
 }

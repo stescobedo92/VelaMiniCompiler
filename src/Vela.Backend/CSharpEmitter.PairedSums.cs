@@ -147,7 +147,7 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns what an assignment adds to its variable or subtracts from it, or null when it does something else.</summary>
-    private static (string Operation, ExpressionSyntax Value)? AddedValue(AssignmentExpressionSyntax assignment)
+    internal static (string Operation, ExpressionSyntax Value)? AddedValue(AssignmentExpressionSyntax assignment)
     {
         var sum = assignment.IsCompound ? null : SumOf(assignment);
         var value = sum?.Right ?? assignment.Value;

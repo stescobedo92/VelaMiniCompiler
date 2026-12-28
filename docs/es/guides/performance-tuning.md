@@ -72,7 +72,17 @@ En un `HashMap<Int, Int>`, un bucle que actualiza una clave a partir de su valor
 
 Un `Array<Bool>` guardado en un `let` que solo usas por índice o con `length` puede ocupar un bit por elemento en lugar de un byte. La función debe crearlo fuera de sus bucles, y no puede devolverlo, pasarlo a otra función ni contener una lambda. Si la longitud es constante, debe ser de 1024 o más.
 
-En ese arreglo, el compilador sustituye los bucles que solo escriben un valor a distancias regulares, como estos tres:
+Los bits no siempre son más rápidos. El compilador mantiene un byte por elemento cuando un bucle usa elementos cercanos entre sí, como las vecinas de una casilla en una cuadrícula o los elementos de una fila:
+
+```vela
+if !wall[at - width] && !seen[at + 1] { … }
+for side in 0..4 { if !seen[(y + dy[side]) * width + x + dx[side]] { … } }
+if can[i - weight] { can[i] = true; }
+```
+
+Con bytes, estos bucles tardan entre un 10 % y un 30 % menos en la mayoría de nuestras pruebas, pero el arreglo ocupa ocho veces más memoria: 1 MB por cada millón de elementos, como los arreglos de `Bool` que una función devuelve o pasa a otra. El arreglo se queda en bits en los demás casos. Por ejemplo, si lo usas en posiciones sin relación entre sí, o si un bucle dentro de otro marca elementos a una distancia que no es constante, como en una criba. Busca en la salida de `--optimization-report` `Packed`, que significa bits, y `Kept a Bool array in bytes`.
+
+En los dos tipos de arreglo, el compilador sustituye los bucles que solo escriben un valor a distancias regulares, como estos tres:
 
 ```vela
 for j in (i * i)..=n step i { composite[j] = true; }
@@ -80,7 +90,7 @@ for y in 0..height { cells[y * width + x] = alive; }
 while j <= n { composite[j] = true; j += i; }
 ```
 
-El bucle también puede ir hacia atrás, con un paso negativo, un índice como `n - 1 - i` o `j -= i`. El programa comprueba los límites una sola vez y cambia muchos elementos a la vez si la distancia es menor de 64 y el bucle es largo. Los bucles de 16 vueltas o menos se ejecutan como antes. También los que se saldrían del arreglo, que fallan en la misma vuelta. El valor puede ser `true`, `false` o una variable. Otra instrucción en el cuerpo, un valor calculado o un índice como `j * j` impiden esta optimización. Busca `Packed` y `Filled` en la salida de `--optimization-report`.
+El bucle también puede ir hacia atrás, con un paso negativo, un índice como `n - 1 - i` o `j -= i`. El programa comprueba los límites una sola vez. Cambia muchos elementos a la vez si el bucle es largo y la distancia es menor de 64, o es 1 en un arreglo con bytes. Los bucles de 16 vueltas o menos se ejecutan como antes. También los que se saldrían del arreglo, que fallan en la misma vuelta. El valor puede ser `true`, `false` o una variable. Otra instrucción en el cuerpo, un valor calculado o un índice como `j * j` impiden esta optimización. Busca `Filled` en la salida de `--optimization-report`.
 
 ## Medir cada lote por separado {#example}
 

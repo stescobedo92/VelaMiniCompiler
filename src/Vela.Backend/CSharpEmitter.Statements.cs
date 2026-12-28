@@ -969,12 +969,9 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (_localStorage && !_diagnostics.HasErrors)
-        {
-            FillBeforeRange(loop, range, loopScope, identifier, loopStart, loopVariable.Range ?? FullRange(elementType), stride);
-        }
-
-        if (!_optimize || vectorStart is null || _hasShortRows || _localStorage || _diagnostics.HasErrors)
+        if (!_optimize || _diagnostics.HasErrors
+            || TryFillBeforeRange(loop, range, loopScope, identifier, loopStart, loopVariable.Range ?? FullRange(elementType), stride)
+            || vectorStart is null || _hasShortRows || _localStorage)
         {
             LeaveLoop(outerSums, scope);
             return;
@@ -1084,7 +1081,7 @@ internal sealed partial class CSharpEmitter
         LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
-        if (_localStorage && !_diagnostics.HasErrors)
+        if (_hasFlags && !_diagnostics.HasErrors)
         {
             FillBeforeWhile(loop, scope, bodyScope, loopStart);
         }

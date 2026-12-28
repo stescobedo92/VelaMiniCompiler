@@ -72,7 +72,17 @@ For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and
 
 An `Array<Bool>` kept in a `let` that you only use by index or through `length` can take one bit per element instead of one byte. The function must create it outside its loops, and must not return it, pass it to another function or contain a lambda. A constant length must be at least 1,024.
 
-In that array, the compiler replaces the loops that only write one value at regular distances, such as these three:
+Bits are not always faster. The compiler keeps one byte per element when a loop uses elements that are near each other, such as the neighbours of a cell in a grid or the elements of a row:
+
+```vela
+if !wall[at - width] && !seen[at + 1] { … }
+for side in 0..4 { if !seen[(y + dy[side]) * width + x + dx[side]] { … } }
+if can[i - weight] { can[i] = true; }
+```
+
+These loops take from 10% to 30% less time with bytes in most of our tests, but the array takes eight times more memory: 1 MB for each million elements, as in the arrays of `Bool` that a function returns or passes to another one. The array stays in bits in the other cases, such as an array that you use at positions with no relation between them, or one with a loop inside another loop that marks elements at a distance that is not a constant, as in a sieve. Check `--optimization-report` for `Packed`, which means bits, and `Kept a Bool array in bytes`.
+
+In both kinds of array, the compiler replaces the loops that only write one value at regular distances, such as these three:
 
 ```vela
 for j in (i * i)..=n step i { composite[j] = true; }
@@ -80,7 +90,7 @@ for y in 0..height { cells[y * width + x] = alive; }
 while j <= n { composite[j] = true; j += i; }
 ```
 
-The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once, and changes many elements at a time when the distance is less than 64 and the loop is long. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Packed` and `Filled`.
+The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once. It changes many elements at a time when the loop is long and the distance is less than 64, or 1 in an array with bytes. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Filled`.
 
 ## Time one batch at a time {#example}
 

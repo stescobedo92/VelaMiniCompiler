@@ -21,22 +21,26 @@ public sealed class PackedFlagsTests
                     {
                         var expected = new bool[length];
                         var flags = new VelaPackedFlags(length);
+                        var bytes = new VelaArray<bool>(length);
                         for (var index = 0; index < length; index++)
                         {
                             expected[index] = random.Next(2) == 0;
                             flags.Set(index, expected[index], "test");
+                            bytes.Set(index, expected[index], "test");
                         }
 
                         // With only one position there is no distance, so nothing changes.
                         var last = start + ((Math.Max(end, start) - start) / step * step);
                         var hasTwo = last > start;
                         Assert.Equal(hasTwo, isRising ? flags.TryFill(start, start + step, last, value) : flags.TryFill(last, last - step, start, value));
+                        Assert.Equal(hasTwo, isRising ? bytes.TryFill(start, start + step, last, value) : bytes.TryFill(last, last - step, start, value));
                         for (var index = start; hasTwo && index <= last; index += step)
                         {
                             expected[index] = value;
                         }
 
                         AssertSame(expected, flags);
+                        Assert.True(expected.AsSpan().SequenceEqual(bytes.Items));
                     }
                 }
             }
@@ -70,6 +74,9 @@ public sealed class PackedFlagsTests
         var flags = new VelaPackedFlags(length);
         Assert.False(flags.TryFill(first, second, last, value: true));
         AssertSame(new bool[length], flags);
+        var bytes = new VelaArray<bool>(length);
+        Assert.False(bytes.TryFill(first, second, last, value: true));
+        Assert.DoesNotContain(true, bytes);
     }
 
     [Fact]

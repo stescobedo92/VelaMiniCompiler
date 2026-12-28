@@ -110,6 +110,7 @@ internal sealed partial class CSharpEmitter
     {
         _arenaLength = 0;
         _localStorage = false;
+        _hasFlags = false;
         _canUseStack = false;
         _reused.Clear();
         _functionStart = _writer.Length;
