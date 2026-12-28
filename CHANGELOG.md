@@ -20,6 +20,10 @@
 
 [What is new](https://stescobedo92.github.io/VelaMiniCompiler/release/changelog.html#v0-14-0) · [Novedades en español](https://stescobedo92.github.io/VelaMiniCompiler/es/release/changelog.html#v0-14-0) · [Comparison with other languages](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html)
 
+### Upgrading
+
+- **Changed, HTTP:** the client raises `VelaNetworkException` when a redirect would send the body of a request to another scheme, host or port. Until 0.13 it sent the body there. This happens with a 307 or 308 answer, and with a 301 or 302 answer to a method other than `POST`. To accept the new address, call `http.request_send` with `max_redirects` 0, check `Location` against the origins you trust and make a new request. A redirect from `http` to `https` on the same host also drops the headers that are not public, such as `Authorization`. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/rest.html#client-safety-defaults).
+
 ### Performance
 
 - A loop that follows a table with the low byte of a number, as a CRC does, does eight steps at a time when the entries of the table can be mixed. The `crc` test takes 72% less time.

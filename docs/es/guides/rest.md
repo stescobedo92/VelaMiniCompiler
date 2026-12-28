@@ -250,7 +250,7 @@ El cliente no guarda cookies. Un programa que necesita la sesión de otro servic
 
 Si una redirección exige reenviar un cuerpo no vacío a otro esquema, host o puerto, el cliente lanza `VelaNetworkException` antes de contactar con el nuevo origen. Esto también se aplica a `client_post`. Una redirección 301, 302 o 303 de un POST se convierte en un GET sin cuerpo. Pasa un único tipo de contenido válido, como `application/json`, a `request_post` y `request_post_async`.
 
-Cuando una redirección cambia el esquema, el host o el puerto, solo la siguen estas cabeceras: `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `If-Modified-Since`, `If-None-Match`, `Range` y `User-Agent`. Antes de enviar credenciales al destino de una redirección, desactiva las redirecciones, comprueba que `Location` apunte a un origen de confianza y envía otra petición.
+Cuando una redirección cambia el esquema, el host o el puerto, solo la siguen estas cabeceras: `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Type`, `Content-Encoding`, `Content-Language`, `If-Modified-Since`, `If-None-Match`, `Range` y `User-Agent`. Antes de enviar credenciales o un cuerpo al destino de una redirección, desactiva las redirecciones, comprueba que `Location` apunte a un origen de confianza y envía otra petición.
 
 Las cabeceras de una petición son líneas de texto. Créalas con `http.add_header`, que lanza `VelaNetworkException` si un nombre o un valor contiene un salto de línea:
 
