@@ -68,6 +68,7 @@ sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
 docker network create --subnet 172.30.0.0/24 registry
 docker run -d --name registry --network registry --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --log-opt max-size=50m --log-opt max-file=5 \
   -v registry-data:/data -v "$PWD/keys:/keys:ro" \
   -e Registry__PublicUrl=https://packages.example \
   -e Registry__TrustedProxies=172.30.0.0/24 \
@@ -81,6 +82,8 @@ packages.example {
     reverse_proxy registry:8080
 }
 ```
+
+El servidor envía sus propias [cabeceras de seguridad](/es/registry-security#headers), así que no las repitas en el proxy.
 
 Una carga puede durar diez minutos. Si limitas en el proxy el tiempo para recibir el contenido, como con `read_body` en las opciones `servers` de Caddy, usa un valor mayor. Limita también la memoria del contenedor. Bastan 640 MB con los ajustes predeterminados.
 
@@ -141,6 +144,12 @@ vela-registry renew-trust --dir trust
 
 Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido.
 
+### Vigilar el registro de eventos {#log}
+
+`docker logs --timestamps registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, quién inició sesión, publicó o cambió una cuenta, desde qué dirección, y qué se rechazó. Muchas líneas `refused` de una misma cuenta indican que alguien intenta adivinar su contraseña. Para un programa que recoja tus registros, `Logging__Console__FormatterName=json` y `Logging__Console__FormatterOptions__TimestampFormat=O` escriben cada suceso en una línea JSON con su hora. El ejemplo conserva los últimos 250 MB. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.
+
+Si alguien ha entrado en una cuenta, `reset-password` cierra sus sesiones, borra sus claves de API y rechaza sus solicitudes en curso. `disable-account` cierra la cuenta y además quita lo que publicó.
+
 ### Otros comandos {#commands}
 
 | Comando | Uso |
@@ -151,7 +160,7 @@ Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes
 | `remove-version NAME VERSION [--reason TEXT] [--yes]` | [Quita](/es/registry-security#removal) una versión. Sin `--yes` solo dice lo que haría |
 | `remove-package NAME [--reason TEXT] [--yes]` | Quita un paquete y bloquea su nombre |
 | `disable-account HANDLE [--reason TEXT] [--yes]` | Cierra una cuenta y quita lo que publicó |
-| `audit` | Muestra lo que se quitó y los cambios de límites, con sus motivos |
+| `audit` | Muestra lo que cambiaron estos comandos y `create-admin`, con sus motivos. No incluye `import` |
 | `healthcheck` | Termina con 0 cuando el servidor responde. La imagen lo utiliza |
 
 ### Tamaño y velocidad {#capacity}

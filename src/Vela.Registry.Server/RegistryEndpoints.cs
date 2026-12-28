@@ -101,7 +101,7 @@ internal static class RegistryEndpoints
             }
 
             // The publisher chose these bytes: nothing in them may run, even when the address is opened directly.
-            context.Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+            context.Response.Headers.ContentSecurityPolicy = RegistryApplication.ContentPolicy + "; sandbox";
             context.Response.Headers.CacheControl = Immutable;
             return Results.File(
                 Path.Combine(PackagePublisher.VersionDirectory(settings, file.Name, file.Version), PackagePublisher.IconFile),
@@ -113,73 +113,100 @@ internal static class RegistryEndpoints
     private static void MapAccount(RouteGroupBuilder group)
     {
         var auth = group.MapGroup("/auth");
-        auth.MapPost("/register", static async (HttpContext context, RequestGuard guard, AccountService accounts, RegisterRequest request) =>
+        auth.MapPost("/register", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, RegisterRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
-            var user = await accounts.RegisterAsync(request, context.RequestAborted);
-            await guard.SignInAsync(context, user);
-            return Results.Json(accounts.Me(user), RegistryJsonContext.Default.MeResponse, statusCode: StatusCodes.Status201Created);
+            var account = await accounts.RegisterAsync(request, context.RequestAborted);
+            log.Changed(context, "account-registered", account: account.Handle);
+            await guard.SignInAsync(context, account);
+            return Results.Json(accounts.Me(account.Id), RegistryJsonContext.Default.MeResponse, statusCode: StatusCodes.Status201Created);
         }).RequireRateLimiting(AuthPolicy);
-        auth.MapPost("/login", static async (HttpContext context, RequestGuard guard, AccountService accounts, LoginRequest request) =>
+        auth.MapPost("/login", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, LoginRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
-            var user = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
-            await guard.SignInAsync(context, user);
-            return accounts.Me(user);
+            var account = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
+            await guard.SignInAsync(context, account);
+            log.Changed(context, "signed-in", account: account.Handle);
+            return accounts.Me(account.Id);
         }).RequireRateLimiting(AuthPolicy);
-        auth.MapPost("/logout", static async (HttpContext context, RequestGuard guard) =>
+        auth.MapPost("/logout", static async (HttpContext context, RequestGuard guard, SecurityLog log) =>
         {
-            await guard.SignOutAsync(context);
+            if (await guard.SignOutAsync(context) is { } account)
+            {
+                log.Changed(context, "signed-out", account: account);
+            }
+
             return Results.NoContent();
         });
         auth.MapGet("/me", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
             accounts.Me((await guard.RequireSessionAsync(context)).UserId));
 
         var account = group.MapGroup("/account");
-        account.MapPut("/profile", static async (HttpContext context, RequestGuard guard, AccountService accounts, ProfileRequest request) =>
+        account.MapPut("/profile", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, ProfileRequest request) =>
         {
             var caller = await guard.RequireSessionAsync(context);
-            await accounts.UpdateProfileAsync(caller.UserId, request, context.RequestAborted);
+            await accounts.UpdateProfileAsync(caller, request, context.RequestAborted);
+            log.Changed(context, "profile-changed");
             return accounts.Me(caller.UserId);
         });
-        account.MapPut("/password", static async (HttpContext context, RequestGuard guard, AccountService accounts, PasswordRequest request) =>
+        account.MapPut("/password", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, PasswordRequest request) =>
         {
-            await accounts.ChangePasswordAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, await accounts.ChangePasswordAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted));
+            log.Changed(context, "password-changed");
             return Results.NoContent();
         }).RequireRateLimiting(AuthPolicy);
         account.MapPost("/two-factor/setup", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
             await accounts.SetupTwoFactorAsync(await guard.RequireSessionAsync(context), context.RequestAborted));
-        account.MapPost("/two-factor/enable", static async (HttpContext context, RequestGuard guard, AccountService accounts, CodeRequest request) =>
-            await accounts.EnableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted)).RequireRateLimiting(AuthPolicy);
-        account.MapPost("/two-factor/disable", static async (HttpContext context, RequestGuard guard, AccountService accounts, DisableTwoFactorRequest request) =>
+        account.MapPost("/two-factor/enable", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, EnableTwoFactorRequest request) =>
         {
-            await accounts.DisableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            var (codes, token) = await accounts.EnableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, token);
+            log.Changed(context, "two-factor-enabled");
+            return codes;
+        }).RequireRateLimiting(AuthPolicy);
+        account.MapPost("/two-factor/disable", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, DisableTwoFactorRequest request) =>
+        {
+            guard.WriteCookie(context, await accounts.DisableTwoFactorAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted));
+            log.Changed(context, "two-factor-disabled");
             return Results.NoContent();
         }).RequireRateLimiting(AuthPolicy);
         account.MapGet("/packages", static async (HttpContext context, RequestGuard guard, PackageCatalog catalog) =>
             catalog.OwnedBy((await guard.RequireSessionAsync(context)).UserId));
         account.MapGet("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
             accounts.ApiKeys((await guard.RequireSessionAsync(context)).UserId));
-        account.MapPost("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts, ApiKeyRequest request) =>
+        account.MapPost("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, ApiKeyRequest request) =>
         {
             var key = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            log.Changed(context, "api-key-created", key.Id);
             return Results.Json(key, RegistryJsonContext.Default.CreatedApiKey, statusCode: StatusCodes.Status201Created);
         });
-        account.MapDelete("/api-keys/{id}", static async (HttpContext context, RequestGuard guard, AccountService accounts, string id) =>
+        account.MapDelete("/api-keys/{id}", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, string id) =>
         {
-            await accounts.DeleteApiKeyAsync((await guard.RequireSessionAsync(context)).UserId, id, context.RequestAborted);
+            await accounts.DeleteApiKeyAsync(await guard.RequireSessionAsync(context), id, context.RequestAborted);
+            log.Changed(context, "api-key-deleted", id);
+            return Results.NoContent();
+        });
+        account.MapGet("/sessions", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
+            accounts.Sessions(await guard.RequireSessionAsync(context)));
+        account.MapPost("/sessions/{id}/end", static async (
+            HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, string id, ConfirmationRequest request) =>
+        {
+            await accounts.EndSessionAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
+            log.Changed(context, "session-ended", id);
             return Results.NoContent();
         });
         account.MapGet("/invitations", static async (HttpContext context, RequestGuard guard, PackageManager packages) =>
             packages.Invitations((await guard.RequireSessionAsync(context)).UserId));
-        account.MapPost("/invitations/{id}/accept", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id) =>
+        account.MapPost("/invitations/{id}/accept", static async (HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id) =>
         {
             await packages.AnswerInvitationAsync(await guard.RequireSessionAsync(context), id, accept: true, context.RequestAborted);
+            log.Changed(context, "invitation-accepted", id);
             return Results.NoContent();
         });
-        account.MapPost("/invitations/{id}/decline", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id) =>
+        account.MapPost("/invitations/{id}/decline", static async (HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id) =>
         {
             await packages.AnswerInvitationAsync(await guard.RequireSessionAsync(context), id, accept: false, context.RequestAborted);
+            log.Changed(context, "invitation-declined", id);
             return Results.NoContent();
         });
     }
@@ -187,27 +214,33 @@ internal static class RegistryEndpoints
     private static void MapManagement(RouteGroupBuilder group)
     {
         group.MapPut("/packages/{id}/{version}/listing", static async (
-            HttpContext context, RequestGuard guard, PackageManager packages, string id, string version, ListingRequest request) =>
+            HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id, string version, ListingRequest request) =>
         {
             await packages.SetListedAsync(await guard.RequireKeyOrSessionAsync(context), id, version, request, context.RequestAborted);
+            log.Changed(context, request.Listed == true ? "version-listed" : "version-unlisted", id, version);
             return Results.NoContent();
         });
         group.MapPut("/packages/{id}/{version}/deprecation", static async (
-            HttpContext context, RequestGuard guard, PackageManager packages, string id, string version, DeprecationRequest? request) =>
+            HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id, string version, DeprecationRequest? request) =>
         {
             await packages.SetDeprecationAsync(await guard.RequireSessionAsync(context), id, version, request, context.RequestAborted);
+            log.Changed(context, request is null ? "deprecation-removed" : "version-deprecated", id, version);
             return Results.NoContent();
         });
-        group.MapPost("/packages/{id}/owners", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id, HandleRequest request) =>
+        group.MapPost("/packages/{id}/owners", static async (
+            HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id, HandleRequest request) =>
         {
             await packages.InviteAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
+            log.Changed(context, "owner-invited", id, request.Handle?.Trim().ToLowerInvariant());
             return Results.NoContent();
         });
         group.MapGet("/packages/{id}/invitations", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id) =>
             packages.PendingInvitations(await guard.RequireSessionAsync(context), id));
-        group.MapDelete("/packages/{id}/owners/{handle}", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id, string handle) =>
+        group.MapDelete("/packages/{id}/owners/{handle}", static async (
+            HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id, string handle) =>
         {
             await packages.RemoveOwnerAsync(await guard.RequireSessionAsync(context), id, handle, context.RequestAborted);
+            log.Changed(context, "owner-removed", id, handle.Trim().ToLowerInvariant());
             return Results.NoContent();
         });
         group.MapPost("/packages/{id}/report", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id, ReportRequest request) =>
@@ -222,16 +255,16 @@ internal static class RegistryEndpoints
             await guard.RequireAdminAsync(context);
             return packages.Prefixes();
         });
-        admin.MapPost("/prefixes", static async (HttpContext context, RequestGuard guard, PackageManager packages, PrefixEntry request) =>
+        admin.MapPost("/prefixes", static async (HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, PrefixEntry request) =>
         {
-            await guard.RequireAdminAsync(context);
-            return Results.Json(
-                await packages.ReservePrefixAsync(request, context.RequestAborted), RegistryJsonContext.Default.PrefixEntry, statusCode: StatusCodes.Status201Created);
+            var reserved = await packages.ReservePrefixAsync(await guard.RequireAdminAsync(context), request, context.RequestAborted);
+            log.Changed(context, "prefix-reserved", reserved.Prefix, reserved.Owner);
+            return Results.Json(reserved, RegistryJsonContext.Default.PrefixEntry, statusCode: StatusCodes.Status201Created);
         });
-        admin.MapDelete("/prefixes/{prefix}", static async (HttpContext context, RequestGuard guard, PackageManager packages, string prefix) =>
+        admin.MapDelete("/prefixes/{prefix}", static async (HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string prefix) =>
         {
-            await guard.RequireAdminAsync(context);
-            await packages.ReleasePrefixAsync(prefix, context.RequestAborted);
+            await packages.ReleasePrefixAsync(await guard.RequireAdminAsync(context), prefix, context.RequestAborted);
+            log.Changed(context, "prefix-released", prefix);
             return Results.NoContent();
         });
         admin.MapGet("/reports", static async (HttpContext context, RequestGuard guard, PackageManager packages, int? skip, int? take) =>
@@ -243,7 +276,7 @@ internal static class RegistryEndpoints
 
     /// <summary>Accepts one multipart upload. The caller is authenticated before the first body byte is read.</summary>
     private static async Task<IResult> PublishAsync(
-        HttpContext context, RequestGuard guard, UploadSlots slots, PackagePublisher publisher, RegistrySettings settings)
+        HttpContext context, RequestGuard guard, UploadSlots slots, PackagePublisher publisher, SecurityLog log, RegistrySettings settings)
     {
         var caller = await guard.RequireKeyOrSessionAsync(context);
         using var slot = slots.Take(caller.UserId, ClientNetwork.Of(context));
@@ -282,6 +315,7 @@ internal static class RegistryEndpoints
 
                 using var package = await publisher.StageAsync(section.Body, legacyArchive: false, limit.Token);
                 await publisher.PublishAsync(caller, package, limit.Token);
+                log.Changed(context, "version-published", package.Name, package.Version);
                 var url = $"{settings.PublicUrl}/packages/{package.Name}/{package.Version}";
                 context.Response.Headers.Location = url;
                 return Results.Json(
