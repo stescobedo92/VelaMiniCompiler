@@ -192,7 +192,7 @@ internal sealed partial class CSharpEmitter
         var slope = Slope(let.Initializer, scope.Names);
         var first = EmitExpression(let.Initializer, scope.Names.First);
         var last = EmitExpression(let.Initializer, scope.Names.Last);
-        var isIndex = slope is not null && ElementIndex(first) is not null && ElementIndex(last) is not null;
+        var isIndex = slope is not null && IsShortIndex(first) && IsShortIndex(last);
         foreach (var each in new[] { scope.Low, scope.High })
         {
             var value = EmitExpression(let.Initializer, each);

@@ -47,12 +47,13 @@ internal static class GeneratedProgram
 
     static GeneratedProgram() => ThreadOutput.Install();
 
-    public static string Generate(string source, bool optimize)
+    public static string Generate(string source, bool optimize, string path = "program.vela")
     {
-        var compilation = VelaCompiler.Compile(new SourceText(source, "program.vela"), new VelaCompileOptions { Optimize = optimize });
+        var text = new SourceText(source, path);
+        var compilation = VelaCompiler.Compile(text, new VelaCompileOptions { Optimize = optimize });
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics
             .Where(static diagnostic => !diagnostic.Code.StartsWith("VELW", StringComparison.Ordinal))
-            .Select(diagnostic => $"{diagnostic.Code} {new SourceText(source, "program.vela").GetLocation(diagnostic.Span)}: {diagnostic.Message}")));
+            .Select(diagnostic => $"{diagnostic.Code} {text.GetLocation(diagnostic.Span)}: {diagnostic.Message}")));
         return compilation.GeneratedSource!;
     }
 

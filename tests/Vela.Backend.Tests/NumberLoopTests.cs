@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Vela.Backend.Optimization;
 using Vela.Core.Lexing;
 using Vela.Core.Source;
@@ -669,24 +670,43 @@ public sealed class NumberLoopTests
         Assert.InRange(generated.IndexOf("if (VelaLoops.AreIndependent(", StringComparison.Ordinal), 0, generated.IndexOf("VelaLoops.Window(", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void AChainOfVariablesDoesNotDoubleTheCode()
+    [Theory]
+    [InlineData("v{0} - v{0} + {1}", "for i in 0..300 {{ let v0 = i; {0} a[v60] = b[v60] * 0.25; }}")]
+    [InlineData("(v{0} & v{0}) + 0", "for i in 0..300 {{ let v0 = i; {0} a[v60] = b[v60] * 0.25; }}")]
+    [InlineData("(v{0} & v{0}) + 0", "for i in 0..300 {{ let v0 = i; {0} total += b[v60]; }}")]
+    [InlineData("(v{0} & v{0}) + 0", "for i in 0..12 {{ let v0 = i; {0} let x = b[v60]; for j in 0..20 {{ a[j] += x * b[j]; }} }}")]
+    public void AChainOfVariablesDoesNotDoubleTheCode(string next, string loop)
     {
         // The code of an index has the ones of its variables, and each one uses the one before twice.
-        var chain = string.Concat(Enumerable.Range(1, 60).Select(static i => $"let v{i} = v{i - 1} - v{i - 1} + i; "));
+        var chain = string.Concat(Enumerable.Range(1, 60).Select(i => $"let v{i} = {string.Format(CultureInfo.InvariantCulture, next, i - 1, i)}; "));
         var source = $$"""
             fn main() -> Void {
                 let a = Array<Double>(300);
                 let b = Array<Double>(300);
+                var total = 0.0;
                 for i in 0..300 { b[i] = Double(i) * 0.5; }
-                for i in 0..300 { let v0 = i; {{chain}} a[v60] = b[v60] * 0.25; }
-                var sum = 0.0;
-                for i in 0..300 { sum = sum * 0.998 + a[i]; }
-                print(sum);
+                {{string.Format(CultureInfo.InvariantCulture, loop, chain)}}
+                for i in 0..300 { total = total * 0.998 + a[i]; }
+                print(total);
             }
             """;
         Assert.InRange(GeneratedProgram.Generate(source, optimize: true).Length, 1, 100_000);
         _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData("for i in 0..300 { let v0 = i; let v1 = v0 + step - 1; let v2 = v1 + step - 1; let v3 = v2 + step - 1; a[v3] = b[v3] * 0.25; }", "VelaLoops.")]
+    [InlineData("for i in 0..12 { let v0 = i; let v1 = v0 + step - 1; let v2 = v1 + step - 1; let x = b[v2]; for j in 0..20 { a[j] += x * b[j]; } }", "__velaJoined")]
+    public void TheFolderOfAProgramDoesNotChangeItsLoops(string loop, string expected)
+    {
+        var source = $$"""
+            fn work(a: Array<Double>, b: Array<Double>, step: Int) -> Void { {{loop}} }
+            fn main() -> Void { let a = Array<Double>(300); let b = Array<Double>(300); b[7] = 2.0; work(a, b, 1); print(a[7]); }
+            """;
+        var folder = string.Concat(Enumerable.Repeat("a-folder-with-a-long-name/", 100));
+        var near = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains(expected, near, StringComparison.Ordinal);
+        Assert.Equal(near, GeneratedProgram.Generate(source, optimize: true, folder + "program.vela").Replace(folder, string.Empty, StringComparison.Ordinal));
     }
 
     // An Int just below the largest one is valid in the middle of an index, although no array has an element there.

@@ -18,8 +18,8 @@ internal sealed partial class CSharpEmitter
     // The smallest block has two vectors, and the smallest vector has two elements.
     private const int LeastIterationsOfBlock = 4;
 
-    // The code of an Int has the code of the variables that it uses, so a chain of them could double it at every step.
-    private const int MaximumValueLength = 2000;
+    // The code of an index has the code of the variables that it uses, so a chain of them could double it at every step.
+    private const int MaximumIndexLength = 2000;
 
     /// <summary>The value of an expression in one vector of a block.</summary>
     /// <param name="Code">Creates the code for a vector of the block.</param>
@@ -173,7 +173,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var isReal = IsReal(first.Type);
-            if (!isReal && (slope is null || first.Code.Length > MaximumValueLength || ElementIndex(first) is null || ElementIndex(last) is null))
+            if (!isReal && (slope is null || !IsShortIndex(first) || !IsShortIndex(last)))
             {
                 return false;
             }
@@ -201,6 +201,9 @@ internal sealed partial class CSharpEmitter
 
         return true;
     }
+
+    /// <summary>Whether an Int can be part of an index. Its code does not have the places in the source, whose length depends on the folder.</summary>
+    private static bool IsShortIndex(ExpressionResult value) => ElementIndex(value) is { Length: <= MaximumIndexLength };
 
     /// <summary>
     /// Adds the condition that the operations of an Int are exact. The value may not be the index of any element, so no
