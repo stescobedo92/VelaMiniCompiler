@@ -641,7 +641,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"long {name} = {wide.Code};");
             _ = statementScope.TryAdd(name, symbol with
             {
-                Value = value with { Code = WideIndex.Exact(name, value.CheckedCode), Wide = wide with { Code = name }, IsReadBefore = true }
+                Value = value with { Code = WideIndex.Exact(name, value.CheckedCode), Wide = wide.Named(name), IsReadBefore = true }
             });
             return new NameExpressionSyntax(new SyntaxToken(TokenKind.Identifier, operand.Span, name));
         }

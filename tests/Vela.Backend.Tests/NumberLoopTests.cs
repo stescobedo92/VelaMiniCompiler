@@ -450,6 +450,8 @@ public sealed class NumberLoopTests
     [InlineData("first..=last", "(j + 1 - 1) - first")]
     [InlineData("first..=last", "(j + 50 - 50) - first")]
     [InlineData("first..=last", "(j + 50 - 10 - 40) - first")]
+    [InlineData("first..=last", "(j + u - 1) * k + 5")]
+    [InlineData("first..=last", "5 + k * (j + u - 1)")]
     public void AnIndexWithAnOverflowIsNeverTheOneOfAnElement(string range, string index)
     {
         var source = $$"""
@@ -481,9 +483,125 @@ public sealed class NumberLoopTests
                 all(2147483580, 2147483647, 1, 1, 1);
                 all(2147483580, 2147483646, 1, 1, 1);
                 all(2147483500, 2147483597, 1, 1, 1);
+                all(2147483580, 2147483646, 2, 1, 0);
             }
             """;
         Assert.Contains("Arithmetic overflow", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALongSumDoesNotBringBackAnOverflow()
+    {
+        // The number that replaces the overflow is 2^40, or 512 times the largest Int and 512 more. The small functions
+        // become part of the index, because an expression cannot have more than 500 levels.
+        static string Add(int times) => string.Concat(Enumerable.Repeat(" + m", times));
+        var index = "third(x, j, u, m)" + Add(467);
+        var source = $$"""
+            fn first(x: Int, j: Int, u: Int, m: Int) -> Int { return x - (j + u){{Add(15)}}; }
+            fn second(x: Int, j: Int, u: Int, m: Int) -> Int { return first(x, j, u, m){{Add(15)}}; }
+            fn third(x: Int, j: Int, u: Int, m: Int) -> Int { return second(x, j, u, m){{Add(15)}}; }
+            fn mark(x: Int, j: Int, u: Int, m: Int) -> Void {
+                let a = Array<Bool>(3000);
+                if x >= 0 && j >= 0 && u >= 0 && m >= 0 {
+                    try { for i in 0..20 { a[{{index}}] = true; } } catch VelaRuntimeException error { print(error.message); }
+                }
+                for i in 0..a.length { if a[i] { print(i); } }
+            }
+            fn total(values: Array<Double>, x: Int, j: Int, u: Int, m: Int) -> Double {
+                var sum = 0.0;
+                if x >= 0 && j >= 0 && u >= 0 && m >= 0 { for i in 0..20 { sum += values[{{index}}]; } }
+                return sum;
+            }
+            fn main() -> Void {
+                let values = Array<Double>(3000);
+                mark(1000, 2147483647, 1, 2147483647);
+                try { print(total(values, 1000, 2147483647, 1, 2147483647)); } catch VelaRuntimeException error { print(error.message); }
+            }
+            """;
+        var lines = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
+        Assert.Equal(2, lines.Length);
+        Assert.All(lines, static line => Assert.StartsWith("Arithmetic overflow during 'Int addition'", line, StringComparison.Ordinal));
+    }
+
+    // An Int just below the largest one is valid in the middle of an index, although no array has an element there.
+    [Theory]
+    [InlineData("(j + u - 1 + 1) - first")]
+    [InlineData("(j + u - r) - first")]
+    [InlineData("(j + u - r - r + r) - first")]
+    [InlineData("(r * u - 50 + j) - first")]
+    [InlineData("j * (u + 1) - first")]
+    [InlineData("(j + u - r) * (u + 1) - first")]
+    public void AnIndexKeepsTheValuesNearTheLargestInt(string index)
+    {
+        var source = $$"""
+            fn mark(first: Int, last: Int, u: Int, r: Int) -> Void {
+                let a = Array<Bool>(3000);
+                if first >= 0 && u >= 0 && r >= 0 && r <= 50 { for j in first..=last { a[{{index}}] = true; } }
+                for j in 0..a.length { if a[j] { print(j); } }
+            }
+            fn work(b: Array<Double>, c: Array<Double>, first: Int, last: Int, u: Int, r: Int) -> Void {
+                var sum = 0.0;
+                if first >= 0 && u >= 0 && r >= 0 && r <= 50 {
+                    for j in first..=last { sum += b[{{index}}]; }
+                    print(sum);
+                    for j in first..=last { c[{{index}}] = b[{{index}}] * 2.0; }
+                    for j in first..=last { c[{{index}}] += 2.0; }
+                    for j in first..=last { let x = b[{{index}}]; sum += x * x; }
+                }
+                for x in c { sum += x; }
+                print(sum);
+            }
+            fn main() -> Void {
+                let b = Array<Double>(3000);
+                for j in 0..3000 { b[j] = Double(j); }
+                mark(2147483500, 2147483647, 0, 0);
+                work(b, Array<Double>(3000), 2147483500, 2147483647, 0, 0);
+            }
+            """;
+        if (index.StartsWith("(r * u - 50", StringComparison.Ordinal))
+        {
+            source = source.Replace(", 0, 0);", ", 1, 50);", StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("overflow", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("VelaElements.Read(", generated, StringComparison.Ordinal);
+        Assert.Contains(".TryFill(", generated, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("y * w + (x - k)")]
+    [InlineData("y * w + w - 1 - x")]
+    [InlineData("(y + z - 1) * w + x - 1")]
+    [InlineData("(y + z - 1) * w + x + k - 1")]
+    [InlineData("((y - k) * w + x - k) * 3 + z")]
+    [InlineData("(w - 1 - x) * w + y")]
+    public void AnIndexOfATableKeepsTheFastLoop(string index)
+    {
+        var source = $$"""
+            fn mark(w: Int, h: Int, z: Int, k: Int) -> Void {
+                let a = Array<Bool>(3000);
+                for y in 1..h { for x in 1..w { a[{{index}}] = true; } }
+                for i in 0..a.length { if a[i] { print(i); } }
+            }
+            fn total(b: Array<Double>, w: Int, h: Int, z: Int, k: Int) -> Double {
+                var sum = 0.0;
+                for y in 1..h { for x in 1..w { sum += b[{{index}}]; } }
+                return sum;
+            }
+            fn main() -> Void {
+                let b = Array<Double>(3000);
+                for i in 0..3000 { b[i] = Double(i); }
+                mark(20, 10, 1, 1);
+                for (w, h, z, k) in [(20, 10, 1, 1), (20, 10, 2, 0), (20, 200, 1, 1), (65536, 32769, 1, 1), (2, 2147483647, 1, 1)] {
+                    try { print(total(b, w, h, z, k)); } catch VelaRuntimeException error { print(error.message); }
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("VelaElements.Read(", generated, StringComparison.Ordinal);
+        Assert.Contains(".TryFill(", generated, StringComparison.Ordinal);
     }
 
     [Theory]

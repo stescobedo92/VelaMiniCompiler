@@ -15,12 +15,9 @@ public static class VelaElements
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Exact(long index) => (int)index == index ? index : 1L << 40;
 
-    /// <summary>
-    /// Does the same when an operation before the last one can also have overflowed. The index is then at most
-    /// <paramref name="slack"/> below 2^31, so the numbers there are refused too. The checked operations compute them.
-    /// </summary>
+    /// <summary>Returns the product of two intermediate indexes, or what <see cref="Exact"/> returns if one of them does not fit in an Int.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static long Exact(long index, int slack) => index >= int.MinValue && index < (1L << 31) - slack ? index : 1L << 40;
+    public static long Multiply(long left, long right) => (int)left == left && (int)right == right ? left * right : 1L << 40;
 
     /// <summary>Keeps the value of an operand, for the repetition that reports a failure.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
