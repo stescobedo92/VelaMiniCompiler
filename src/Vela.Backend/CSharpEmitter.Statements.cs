@@ -565,12 +565,8 @@ internal sealed partial class CSharpEmitter
             return true;
         }
 
-        while (expression is ParenthesizedExpressionSyntax parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
-
-        if (expression is not (CallExpressionSyntax or AwaitExpressionSyntax or AssignmentExpressionSyntax))
+        // The mistake of a compound assignment in parentheses has been reported.
+        if (expression is not (CallExpressionSyntax or AwaitExpressionSyntax or ParenthesizedExpressionSyntax))
         {
             Report("VEL3053", expression.Span, $"The value of '{DescribeSource(expression)}' is not used.", "Assign it, pass it to a call, or remove the statement.");
         }
@@ -580,7 +576,7 @@ internal sealed partial class CSharpEmitter
         }
 
         // C# accepts only some expressions as a statement, and the code of a call can be any other one, such as a cast.
-        var discards = expression is not AssignmentExpressionSyntax && !result.Type.IsSameAs(VelaType.Unit);
+        var discards = !result.Type.IsSameAs(VelaType.Unit);
         _writer.WriteLine($"{(discards ? "_ = " : string.Empty)}{result.Code};");
         return false;
     }

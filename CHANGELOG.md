@@ -31,7 +31,8 @@
 
 ### Fixed
 
-- **An assignment inside another expression stores its own value.** With the optimizer, which is on by default, `(x = n) % 2` stored the remainder in `x`, and `n > 0 && (x = n) > 0` did not compile. `match x = n { … }` stored the result of the `match`, with the optimizer and without it. An assignment to an element, as in `(list[0] = n) > 0`, and one in parentheses that is a whole statement, as in `(map["a"] = n);`, did not compile either. If a program has an assignment inside another expression, build it again.
+- **An assignment inside another expression stores its own value.** With the optimizer, which is on by default, `(x = n) % 2` stored the remainder in `x`, `a[k] = (b[k = 1] + 0.5) * 2.0` changed the element of the new `k`, and `n > 0 && (x = n) > 0` did not compile. `match x = n { … }` stored the result of the `match`, with the optimizer and without it. An assignment to an element, as in `(list[0] = n) > 0`, one in parentheses that is a whole statement, as in `(map["a"] = n);`, and a condition such as `if ready = true` did not compile either. If a program has an assignment inside another expression, build it again.
+- A call in parentheses that is a whole statement and returns nothing, as in `(print(1));`, compiles.
 - The compiler no longer crashes on a `while` loop inside a `for` that calls a function with more than one statement, or one that calls itself.
 - **Packages:** version 0.1.1 of `vela.std.cli`, `vela.std.config`, `vela.std.http`, `vela.std.log` and `vela.std.test` states its license, Apache-2.0.
 - **Packages:** a download that is too slow, a connection that ends in the middle of an archive, a registry that does not answer and a restore that waits for another one end with an error that says so. They kept the command waiting without a limit, or ended it with an internal error. `vela package push` shows the reason of the registry when it refuses a name, and not the advice for a repeated version.

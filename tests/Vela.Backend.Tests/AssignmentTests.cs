@@ -13,6 +13,7 @@ public sealed class AssignmentTests
         struct Pair { var id: Int; var size: Double; }
         enum Color { Red, Blue }
         interface Named { fn name() -> Text; }
+        class Gauge(start: Double) { public var level: Double = start; }
         class Dog(label: Text) implements Named { public fn name() -> Text { return label; } }
         class Counter(start: Int) {
             public var value: Int = start;
@@ -20,6 +21,7 @@ public sealed class AssignmentTests
         }
         fn join(a: Int, b: Int) -> Int { return a * 10 + b; }
         fn half(a: Double) -> Double { return a / 2.0; }
+        fn same(a: Int) -> Int { return a; }
 
         """;
 
@@ -35,6 +37,7 @@ public sealed class AssignmentTests
     [InlineData("var b = false; print(true ^ (b = n > 0)); print(b);", "False True")]
     [InlineData("while x < 10 && (x = x + 1) < n { print(x); } print(x);", "1 2 3")]
     [InlineData("while (x = x + 1) < n { print(x); } print(x);", "1 2 3")]
+    [InlineData("var ready = false; if ready = true { print(ready); } while (ready = false) { } print(if ready = true { 1 } else { 2 });", "True 1")]
     [InlineData("print((x = n) % 2); print(x);", "1 3")]
     [InlineData("print((x = n) | 4); print(x);", "7 3")]
     [InlineData("print((x = n) << 2); print(x);", "12 3")]
@@ -83,6 +86,17 @@ public sealed class AssignmentTests
     [InlineData("var l = [1, 2, 3]; print(1 + (l[n] = 4));", "error: Index 3 is outside the valid range [0, 2] for length 3.")]
     public void AnAssignmentToAnElementHasItsValue(string statements, string expected) => Check(statements, expected);
 
+    /// <summary>The place is chosen before the value, which can change the variables that choose it.</summary>
+    [Theory]
+    [InlineData("let a = [0.0, 0.0, 0.0, 5.0]; x = 2; a[x] = (a[(x = n)] + 0.5) * 0.5; print(a[2]); print(a[3]);", "2.75 5")]
+    [InlineData("let a = [0.0, 0.0, 0.0, 5.0]; for i in 0..n { x = i; a[x] = a[x = n] * 0.5 + 1.0; } print(a[0] + a[1] + a[2]); print(a[3]);", "10.5 5")]
+    [InlineData("let a = Array<Double>(3); x = 2; a[x] = ((match n { case 3 => (x = 1), default => 0 }) + 0.5) * 0.5; print(a[1]); print(a[2]);", "0 0.75")]
+    [InlineData("var a = [1.0, 2.0]; let b = a; let c = [5.0, 6.0]; a[0] = ((a = c)[1] + 0.5) * 0.5; print(b[0]); print(a[0]);", "3.25 5")]
+    [InlineData("var g = Gauge(1.0); let h = g; g.level = ((g = Gauge(4.0)).level + 0.5) * 0.5; print(h.level); print(g.level);", "2.25 4")]
+    [InlineData("let a = [0.0]; x = n; let r = (Double(x) + a[x = 0]) * 1.0e308; print(r);", "error: Arithmetic overflow during 'Double multiplication'.")]
+    [InlineData("let a = [0.0]; x = n; var r = 0.0; r = (Double(x) + a[x = 0]) * 1.0e308; print(r);", "error: Arithmetic overflow during 'Double multiplication'.")]
+    public void AnAssignmentInsideTheValueDoesNotChangeThePlace(string statements, string expected) => Check(statements, expected);
+
     [Theory]
     [InlineData("(x = n); ((x = x + 1)); print(x);", "4")]
     [InlineData("var l = [1, 2, 3]; (l[0] = n); print(l[0]);", "3")]
@@ -90,7 +104,9 @@ public sealed class AssignmentTests
     [InlineData("""let m = HashMap<Text, Int>(); (m["a"] = n); print(m["a"]);""", "3")]
     [InlineData("var a = 1.5; var b = 0.0; for i in 0..5 { (a = a * 1.5); let c = a + 1.0; (b = b + c); } print(a); print(b);", "11.390625 34.671875")]
     [InlineData("var a = 1.0e200; (a = a * a); print(a);", "error: Arithmetic overflow during 'Double multiplication'.")]
-    public void AnAssignmentInParenthesesIsAStatement(string statements, string expected) => Check(statements, expected);
+    [InlineData("(print(n)); ((print(4)));", "3 4")]
+    [InlineData("let c = Counter(1); (c.add(n)); print(c.value);", "4")]
+    public void ParenthesesDoNotChangeAStatement(string statements, string expected) => Check(statements, expected);
 
     [Theory]
     [InlineData("fn result(l: List<Int>, n: Int) -> Int { var x = 0; (x = n); }", "3")]
@@ -100,11 +116,32 @@ public sealed class AssignmentTests
     public void AFunctionCanReturnAnAssignment(string function, string expected) =>
         Assert.Equal(expected, GeneratedProgram.RunBothWays(function + " fn main() -> Void { print(result([1, 2], 3)); }").Trim());
 
-    [Fact]
-    public void ACompoundAssignmentInParenthesesIsAnError()
+    [Theory]
+    [InlineData("(x += 1);", "VEL3031")]
+    [InlineData("((x += 1));", "VEL3031")]
+    [InlineData("(x + 1);", "VEL3053")]
+    public void AStatementInParenthesesHasOneError(string statement, string expected)
     {
-        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { var x = 1; (x += 1); print(x); }", "value.vela"));
-        Assert.Contains("VEL3031", compilation.Diagnostics.Where(static item => item.Severity == DiagnosticSeverity.Error).Select(static item => item.Code));
+        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { var x = 1; " + statement + " print(x); }", "value.vela"));
+        Assert.Equal(expected, Assert.Single(compilation.Diagnostics, static item => item.Severity == DiagnosticSeverity.Error).Code);
+    }
+
+    /// <summary>
+    /// The C# parser can take twice as long with each assignment inside another one, so that 30 of them would take hours.
+    /// </summary>
+    [Theory]
+    [InlineData("var y = 0; ", "x = y = ", "n", "", "; print(x + y);", "6")]
+    [InlineData("var y = 0; ", "x = (y = ", "n", ")", "; print(x + y);", "6")]
+    [InlineData("print(", "same(x = ", "n", ")", "); print(x);", "3 3")]
+    [InlineData("let c = Counter(1); ", "c.value = ", "n", "", "; print(c.value);", "3")]
+    [InlineData("""var s = ""; var t = ""; """, "s = t = ", "\"a\"", "", "; print(s + t);", "aa")]
+    [InlineData("let m = HashMap<Text, Int>(); ", "m[\"a\"] = ", "n", "", "; print(m[\"a\"]);", "3")]
+    [InlineData("var l = [1, 2, 3]; ", "l[0] = l[1] = ", "n", "", "; print(l[0] + l[1]);", "6")]
+    public async Task ManyAssignmentsInsideOthersCompileSoon(string before, string open, string middle, string close, string after, string expected)
+    {
+        const int Levels = 100;
+        var statements = before + string.Concat(Enumerable.Repeat(open, Levels)) + middle + string.Concat(Enumerable.Repeat(close, Levels)) + after;
+        await Task.Run(() => Check(statements, expected)).WaitAsync(TimeSpan.FromMinutes(1));
     }
 
     [Theory]

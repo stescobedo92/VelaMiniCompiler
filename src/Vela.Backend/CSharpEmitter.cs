@@ -654,7 +654,7 @@ internal sealed partial class CSharpEmitter
             MirOpcode.Unary => EmitUnary((UnaryExpressionSyntax)op.Source, scope),
             MirOpcode.Await => EmitAwait((AwaitExpressionSyntax)op.Source, scope),
             MirOpcode.Binary or MirOpcode.AndThen or MirOpcode.OrElse => EmitBinary(op, scope),
-            MirOpcode.Store => AssignedValue(EmitAssignment((AssignmentExpressionSyntax)op.Source, scope)),
+            MirOpcode.Store => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
             MirOpcode.Group => EmitParenthesized((ParenthesizedExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Tuple => EmitTuple((TupleExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Call => EmitCall((CallExpressionSyntax)op.Source, scope),
@@ -1608,14 +1608,14 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>
-    /// Returns an assignment that is a part of another expression. In C# every operator goes before an assignment, so its code
-    /// needs parentheses, also where the program does not write them.
+    /// Returns the assignment of a value to a variable, a field, or an entry of a map. In C# every operator goes before an
+    /// assignment, so its code has parentheses where its value is a part of another expression. The place has them too:
+    /// after '(name =' the C# parser looks for a lambda first, and in a chain its time grows twofold with each assignment.
     /// </summary>
-    private static ExpressionResult AssignedValue(ExpressionResult assignment) => assignment.Write is not null ? assignment : assignment with
+    private static ExpressionResult Assigned(VelaType type, string place, Func<string> value) => new(type, null!)
     {
-        Code = null!,
-        Build = () => $"({assignment.Code})",
-        Write = () => assignment.Code
+        Build = () => $"(({place}) = {value()})",
+        Write = () => $"{place} = {value()}"
     };
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
@@ -1676,14 +1676,14 @@ internal sealed partial class CSharpEmitter
         var stored = Coerce(variable.Type, value, assignment.Value);
         if (variable.View is { } view)
         {
-            return new ExpressionResult(variable.Type, $"{view} = {stored.View ?? stored.Code}");
+            return Assigned(variable.Type, view, () => stored.View ?? stored.Code);
         }
 
-        return new ExpressionResult(variable.Type, null!)
+        var assigned = variable.Items is { } items
+            ? new ExpressionResult(variable.Type, null!) { Build = () => $"VelaElements.Assign(out {variable.CSharpCode}, out {items}, {stored.Code})" }
+            : Assigned(variable.Type, variable.CSharpCode, () => stored.Code);
+        return assigned with
         {
-            Build = () => variable.Items is { } items
-                ? $"VelaElements.Assign(out {variable.CSharpCode}, out {items}, {stored.Code})"
-                : $"{variable.CSharpCode} = {stored.Code}",
             Store = new PendingStore(stored)
             {
                 Local = variable,
@@ -1734,9 +1734,8 @@ internal sealed partial class CSharpEmitter
         }
 
         var place = $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}";
-        return new ExpressionResult(expected, null!)
+        return Assigned(expected, place, () => stored.Code) with
         {
-            Build = () => $"{place} = {stored.Code}",
             Store = receiver.Pure is not { } target ? null : new PendingStore(stored)
             {
                 Memory = objectSymbol.Key + "." + member.Member.Text,
@@ -1791,27 +1790,34 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                return AssignedEntry();
             case "OrderedMap" or "LruCache" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                return AssignedEntry();
             case "SortedMap" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureOrdered(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                return AssignedEntry();
             default:
                 Report("VEL3009", index.Span, $"Type '{receiver.Type}' does not support indexed assignment.", "Use Vector or HashMap indexing, or call a supported collection method.");
                 return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        ExpressionResult AssignedEntry()
+        {
+            var type = receiver.Type.TypeArguments[1];
+            var stored = CoerceCode(type, value, valueSyntax);
+            return Assigned(type, $"{receiver.Code}[{indexValue.Code}]", () => stored);
         }
     }
 
     private ExpressionResult EmitParenthesized(ParenthesizedExpressionSyntax expression, Scope scope, VelaType? expected)
     {
         var inner = EmitExpression(expression.Expression, scope, expected);
-        if (inner.IntConstant is not null || inner.View is not null || (_optimize && inner.Build is not null))
+        if (inner.IntConstant is not null || inner.View is not null || inner.Write is not null || (_optimize && inner.Build is not null))
         {
             return inner;
         }
