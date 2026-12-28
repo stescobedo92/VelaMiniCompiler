@@ -231,14 +231,14 @@ public static class VelaPackageArchiveInspector
 
     /// <summary>
     /// Rejects an oversized central directory before <see cref="ZipArchive"/> allocates one object per entry: a small
-    /// upload can otherwise declare hundreds of thousands of empty entries.
+    /// archive can otherwise declare hundreds of thousands of empty entries.
     /// </summary>
     /// <remarks>
     /// <see cref="ZipArchive"/> takes the last end record signature in the file, without looking at its comment length, and
     /// follows a Zip64 record when a field holds a marker. This check reads the same signature and accepts only a record that
     /// ends the file, has no markers and directly follows its directory, so there is no other record to choose.
     /// </remarks>
-    private static void EnsureBoundedDirectory(FileStream stream, int maxEntries)
+    internal static void EnsureBoundedDirectory(FileStream stream, int maxEntries)
     {
         const int EndRecordLength = 22;
         ReadOnlySpan<byte> endRecordSignature = "PK\u0005\u0006"u8;

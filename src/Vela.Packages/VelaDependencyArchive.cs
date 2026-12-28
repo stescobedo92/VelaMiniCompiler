@@ -84,7 +84,9 @@ public static class VelaDependencyArchive
 
         var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
         EnsureNoLinks(destination, destination);
-        using var archive = ZipFile.OpenRead(archivePath);
+        using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        VelaPackageArchiveInspector.EnsureBoundedDirectory(stream, maxEntries);
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true, Encoding.UTF8);
         var destinationPrefix = Path.EndsInDirectorySeparator(destination) ? destination : destination + Path.DirectorySeparatorChar;
         var entries = new List<(ZipArchiveEntry Entry, string Target, bool IsDirectory)>(archive.Entries.Count);
         foreach (var (entry, relative, isDirectory) in ValidateEntries(archive, maxUncompressedBytes, maxEntries))

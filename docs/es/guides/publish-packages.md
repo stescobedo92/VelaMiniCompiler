@@ -60,15 +60,17 @@ vela package push examples/packages/receipt-text/artifacts/examples.receipt.1.0.
 
 `pack` comprueba el archivo con las reglas del registro, por lo que un icono ausente o una licencia incorrecta se detectan antes de subirlo. `login` pide la clave sin mostrarla o la lee de la entrada estándar. En CI, define `VELA_API_KEY` en lugar de ejecutar `login`. No escribas una clave en un comando, porque otros usuarios del equipo pueden leer los argumentos de un programa y la consola los guarda en su historial.
 
-Quien publica un nombre por primera vez es su propietario y puede invitar a otras personas desde la página del paquete. Ahí también ve las invitaciones sin responder y puede retirarlas. Una versión publicada no cambia nunca. Para corregir un error, publica otra versión y oculta o marca como obsoleta la incorrecta.
+Quien publica un nombre por primera vez es su propietario y puede invitar a otras personas desde la página del paquete. Ahí también ve las invitaciones sin responder y puede retirarlas. Un registro puede rechazar un nombre nuevo que se parece al de otra persona o que empieza con un [prefijo reservado](/es/registry-security), y el error dice el motivo. Una versión publicada no cambia nunca. Para corregir un error, publica otra versión y oculta o marca como obsoleta la incorrecta.
 
 Un registro limita cuánto publica una cuenta al día y cuánto conserva en total. El error dice qué límite alcanzaste y cuándo se reinicia. Quien administra el registro puede dar otros [límites](/es/registry-security#quotas) a tu cuenta.
 
 Si alguien conoce tu contraseña, cámbiala en la página de tu cuenta. Eso también borra tus claves de API, salvo que desmarques la casilla.
 
 ::: tip Dependencias de una biblioteca
-Un paquete publicado solo puede depender de paquetes del mismo registro. Antes de empaquetar, cambia las dependencias `path` por versiones publicadas. `pack` indica las que faltan.
+Un paquete publicado solo puede depender de paquetes del mismo registro. Antes de empaquetar, cambia las dependencias `path` por versiones publicadas. `pack` indica las que faltan. Al restaurar se rechaza un paquete publicado que usa una ruta local o que nombra otro registro.
 :::
+
+`pack` no sigue enlaces. Se detiene cuando la licencia, el README, el icono, un archivo fuente o la carpeta `artifacts` es un enlace, porque podría publicar un archivo privado de tu equipo.
 
 ## 4. Confiar en el registro {#trust}
 
@@ -133,6 +135,8 @@ vela package update examples.receipt --version ^2.0.0
 
 Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes necesitan versiones incompatibles, el error nombra ambos. Agrega la dependencia a la aplicación con una versión que ambos acepten.
 
+El nombre de un paquete puede existir en dos registros con código distinto. Las dependencias de un paquete publicado vienen de su mismo registro, y es un error que dos paquetes pidan el mismo nombre a dos registros. Solo decide la aplicación: declara ese paquete en su `vela.toml` con el `source` en el que confías. `update` muestra cada paquete que cambia de registro.
+
 ## En CI {#ci}
 
 ```sh
@@ -142,6 +146,6 @@ vela package restore --locked
 vela build --locked
 ```
 
-`--locked` falla en lugar de modificar `vela.lock`. Ocurre cuando el archivo falta, cuando no corresponde a `vela.toml` y cuando un paquete no tiene resumen. Sin esa opción, `restore` corrige el archivo, y en CI nadie notaría que no se guardó en el repositorio.
+`--locked` falla en lugar de modificar `vela.lock`. Ocurre cuando el archivo falta, cuando no corresponde a `vela.toml`, cuando tiene una versión que un intervalo no acepta y cuando un paquete no tiene resumen. Sin esa opción, `restore` corrige el archivo, y en CI nadie notaría que no se guardó en el repositorio.
 
 `VELA_HOME` cambia de lugar la caché, los registros de confianza, el registro predeterminado y las credenciales guardadas. Conserva su directorio `cache` entre ejecuciones para no descargar los paquetes otra vez.
