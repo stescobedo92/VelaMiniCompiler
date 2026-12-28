@@ -10,12 +10,17 @@ public sealed class ProductByConstantTests
     [Theory]
     [InlineData("n * 48271L", "VelaNumeric.MultiplyBy(n, 48271L, -191074807583326, 191074807583326, \"program.vela:5:14\")")]
     [InlineData("48271L * n", "VelaNumeric.MultiplyBy(n, 48271L, -191074807583326, 191074807583326, \"program.vela:5:19\")")]
+    [InlineData("n * STEP", "VelaNumeric.MultiplyBy(n, 60L, -153722867280912930, 153722867280912930, \"program.vela:5:14\")")]
+    [InlineData("n * WIDE", "VelaNumeric.MultiplyBy(n, 48271L, -191074807583326, 191074807583326, \"program.vela:5:14\")")]
+    [InlineData("n * local", "VelaNumeric.MultiplyBy(n, 48271L, -191074807583326, 191074807583326, \"program.vela:5:14\")")]
     [InlineData("n * -5L", "VelaNumeric.MultiplyBy(n, (-5L), -1844674407370955161, 1844674407370955161, \"program.vela:5:14\")")]
     [InlineData("n * known", "VelaNumeric.MultiplyBy(n, known, -838488366986797800, 838488366986797800, \"program.vela:5:14\")")]
     [InlineData("n * m", "VelaNumeric.Multiply(n, m, \"program.vela:5:14\")")]
     [InlineData("n * -1L", "VelaNumeric.Multiply(n, (-1L), \"program.vela:5:14\")")]
     [InlineData("n * 1L", "(n * 1L)")]
     [InlineData("n * 0L", "(n * 0L)")]
+    [InlineData("n % WIDE * STEP", "((n % 48271L) * 60L)")]
+    [InlineData("n % local * STEP", "((n % 48271L) * 60L)")]
     public void AProductUsesWhatIsKnownOfItsOperands(string product, string expected)
     {
         var source = $$"""

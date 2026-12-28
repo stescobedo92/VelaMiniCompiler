@@ -16,7 +16,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-- A product of `Int` or `Long` by a number that the compiler knows, such as `h * 31`, compares the other operand with two limits. Loops that spend their time in such products usually take between 10% and 30% less time, and up to half with `--cpu x86-64-v3`.
+- A product of `Int` or `Long` by a number that the compiler knows, such as `h * 31`, compares the other operand with two limits. Loops that spend their time in such products usually take between 10% and 30% less time, and up to half with `--cpu x86-64-v3`. The compiler also uses the value of a `Long` constant, as it did with `Int`.
 
 ### Added
 
