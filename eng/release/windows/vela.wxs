@@ -30,6 +30,9 @@
           <Component Id="VelaLanguageServerComponent" Guid="*" Win64="yes">
             <File Id="VelaLanguageServer" Source="$(var.SourceDir)\vela-lsp.exe" KeyPath="yes" />
           </Component>
+          <Component Id="VelaDebugAdapterComponent" Guid="*" Win64="yes">
+            <File Id="VelaDebugAdapter" Source="$(var.SourceDir)\vela-dap.exe" KeyPath="yes" />
+          </Component>
           <Directory Id="RUNTIMEFOLDER" Name="runtime" />
           <Directory Id="ENGINEERING" Name="eng">
             <Directory Id="CAPABILITIES" Name="capabilities">
@@ -57,6 +60,7 @@
     <Feature Id="VelaCompiler" Title="Vela Compiler" Level="1">
       <ComponentRef Id="VelaCompilerComponent" />
       <ComponentRef Id="VelaLanguageServerComponent" />
+      <ComponentRef Id="VelaDebugAdapterComponent" />
       <ComponentRef Id="VelaSdkPinComponent" />
       <ComponentRef Id="VelaLicenseComponent" />
       <ComponentRef Id="VelaNoticeComponent" />

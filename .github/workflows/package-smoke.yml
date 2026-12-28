@@ -48,6 +48,8 @@ jobs:
           if (Test-Path .release\publish\Vela.Cli.exe) { Move-Item .release\publish\Vela.Cli.exe .release\publish\vela.exe -Force }
           dotnet publish .\src\Vela.LanguageServer\Vela.LanguageServer.csproj --configuration Release --runtime win-x64 --self-contained true '-p:PublishAot=true' '-p:StripSymbols=true' --output .release\publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish .\src\Vela.DebugAdapter\Vela.DebugAdapter.csproj --configuration Release --runtime win-x64 --self-contained true '-p:PublishAot=true' '-p:StripSymbols=true' --output .release\publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\eng\release\stage-runtime.ps1 -PublishDirectory .release\publish
 
       - name: Build MSI, wizard, and portable archive
@@ -73,6 +75,15 @@ jobs:
           & $compiler.FullName targets --color never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\eng\release\verify-install.ps1 -InstallDirectory $compiler.DirectoryName
+
+      - name: Install the MSI and debug a program from the PATH
+        shell: pwsh
+        run: |
+          $process = Start-Process msiexec.exe -ArgumentList @('/i', ".release\dist\vela-$env:VERSION-win-x64.msi", '/qn', '/norestart') -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "The MSI installation failed with exit code $($process.ExitCode)." }
+          # A running process does not see the PATH that the installer changed.
+          $env:Path = "$([Environment]::GetEnvironmentVariable('Path', 'Machine'));$env:Path"
+          .\eng\release\verify-debugger.ps1 -DebugAdapter (Get-Command vela-dap -CommandType Application).Source
 
       - name: Upload unsigned smoke artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -110,6 +121,7 @@ jobs:
           set -euo pipefail
           dotnet publish src/Vela.Cli/Vela.Cli.csproj --configuration Release --runtime '${{ matrix.runtime }}' --self-contained true -p:PublishAot=true -p:StripSymbols=true --output .release/publish
           dotnet publish src/Vela.LanguageServer/Vela.LanguageServer.csproj --configuration Release --runtime '${{ matrix.runtime }}' --self-contained true -p:PublishAot=true -p:StripSymbols=true --output .release/publish
+          dotnet publish src/Vela.DebugAdapter/Vela.DebugAdapter.csproj --configuration Release --runtime '${{ matrix.runtime }}' --self-contained true -p:PublishAot=true -p:StripSymbols=true --output .release/publish
           if [ -f .release/publish/Vela.Cli ]; then mv .release/publish/Vela.Cli .release/publish/vela; fi
           pwsh ./eng/release/stage-runtime.ps1 -PublishDirectory .release/publish
 
@@ -132,6 +144,13 @@ jobs:
           "$compiler" doctor --color never
           "$compiler" targets --color never
           pwsh ./eng/release/verify-install.ps1 -InstallDirectory "$(dirname "$compiler")"
+
+      - name: Install the PKG and debug a program from the PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo installer -pkg ".release/dist/vela-$VERSION-macos-${{ matrix.architecture }}.pkg" -target /
+          pwsh ./eng/release/verify-debugger.ps1 -DebugAdapter "$(command -v vela-dap)"
 
       - name: Upload unsigned smoke artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -166,6 +185,7 @@ jobs:
           set -euo pipefail
           dotnet publish src/Vela.Cli/Vela.Cli.csproj --configuration Release --runtime linux-x64 --self-contained true -p:PublishAot=true -p:StripSymbols=true --output .release/publish
           dotnet publish src/Vela.LanguageServer/Vela.LanguageServer.csproj --configuration Release --runtime linux-x64 --self-contained true -p:PublishAot=true -p:StripSymbols=true --output .release/publish
+          dotnet publish src/Vela.DebugAdapter/Vela.DebugAdapter.csproj --configuration Release --runtime linux-x64 --self-contained true -p:PublishAot=true -p:StripSymbols=true --output .release/publish
           if [ -f .release/publish/Vela.Cli ]; then mv .release/publish/Vela.Cli .release/publish/vela; fi
           pwsh ./eng/release/stage-runtime.ps1 -PublishDirectory .release/publish
 
@@ -186,6 +206,14 @@ jobs:
           .release/installed/usr/local/lib/vela/vela doctor --color never
           .release/installed/usr/local/lib/vela/vela targets --color never
           pwsh ./eng/release/verify-install.ps1 -InstallDirectory .release/installed/usr/local/lib/vela
+
+      - name: Install the DEB and debug a program from the PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          rpm -qpl ".release/dist/vela-$VERSION-1.x86_64.rpm" | grep -Fx /usr/local/bin/vela-dap
+          sudo dpkg --install ".release/dist/vela_${VERSION}_amd64.deb"
+          pwsh ./eng/release/verify-debugger.ps1 -DebugAdapter "$(command -v vela-dap)"
 
       - name: Upload unsigned smoke artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

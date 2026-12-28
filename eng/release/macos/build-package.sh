@@ -18,7 +18,8 @@ fi
 
 compiler_path="$publish_directory/vela"
 language_server_path="$publish_directory/vela-lsp"
-for executable in "$compiler_path" "$language_server_path"; do
+debug_adapter_path="$publish_directory/vela-dap"
+for executable in "$compiler_path" "$language_server_path" "$debug_adapter_path"; do
   if [[ ! -x "$executable" ]]; then
     echo "Expected executable '$executable' was not found." >&2
     exit 1
@@ -36,6 +37,7 @@ trap 'rm -rf "$root" "$scripts"' EXIT
 install -d "$root/usr/local/lib/vela" "$root/usr/local/bin"
 install -m 0755 "$compiler_path" "$root/usr/local/lib/vela/vela"
 install -m 0755 "$language_server_path" "$root/usr/local/lib/vela/vela-lsp"
+install -m 0755 "$debug_adapter_path" "$root/usr/local/lib/vela/vela-dap"
 for component in runtime ui-runtime http-runtime grpc-runtime sqlite-runtime postgres-runtime duckdb-runtime yaml-runtime app-runtime; do
   cp -R "$publish_directory/$component" "$root/usr/local/lib/vela/$component"
 done
@@ -49,6 +51,7 @@ cat > "$scripts/postinstall" <<'SCRIPT'
 set -eu
 ln -sfn ../lib/vela/vela /usr/local/bin/vela
 ln -sfn ../lib/vela/vela-lsp /usr/local/bin/vela-lsp
+ln -sfn ../lib/vela/vela-dap /usr/local/bin/vela-dap
 SCRIPT
 chmod 0755 "$scripts/postinstall"
 
