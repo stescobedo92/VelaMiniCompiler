@@ -17,6 +17,8 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 
 - **Programas.** `vela` inicia `dotnet`, Clang y el enlazador de un kernel con su ruta completa. Los busca en las carpetas absolutas de `PATH`, el enlazador también junto a Clang y, en Windows, Clang también donde lo instalan LLVM y Visual Studio. El adaptador de depuración busca `vela` en su propia carpeta y después en `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` y `velaPath` aceptan una ruta o un nombre que buscar.
 - **Runtime.** Una compilación usa los proyectos del runtime que están instalados con el compilador. La carpeta de tu programa no cambia cuáles son.
+- **Enlaces.** `vela doc` y `vela portable` no escriben a través de un enlace simbólico que esté dentro de la carpeta de trabajo, porque un proyecto puede incluir uno. Se detienen y dicen cuál es. Siguen los enlaces de otras carpetas.
+- **Mensajes.** Los caracteres de control y las marcas de dirección de un archivo fuente, un manifiesto o la respuesta de un registro son caracteres visibles en los mensajes de `vela`, como `␛`. La salida de tu programa no cambia.
 
 ## Adaptadores de ejecución {#runtime-adapters}
 
@@ -24,7 +26,7 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 - **Cliente HTTP.** Solo las cabeceras que no pueden ser secretas siguen una redirección a otro origen o de HTTPS a HTTP. `http.add_header` rechaza los saltos de línea. El búfer se limita a 32 MiB. Cada lectura por bloques tiene su propio tiempo máximo.
 - **Servidor HTTP.** Los [filtros](/es/guides/rest#filters) se ejecutan antes de cualquier respuesta, salvo las comprobaciones de salud. Los fallos de una ruta producen `internal_error` y el motivo va al registro. Si el cuerpo excede el límite se devuelve 413. TLS empieza en la versión 1.2, también en gRPC. Todas las respuestas llevan `X-Content-Type-Options: nosniff` y ninguna dice qué servidor las envía.
 - **Procesos.** `system.exec` inicia el programa que `system.which` encuentra en `PATH`, nunca uno de la carpeta actual, y no usa un intérprete de órdenes. Windows ejecuta los archivos `.cmd` y `.bat` con `cmd.exe`, por lo que sus argumentos no pueden contener comillas dobles, signos de porcentaje ni saltos de línea. El límite de tiempo incluye la salida, aunque un proceso en segundo plano la mantenga abierta.
-- **Depuración.** Las tramas DAP se limitan a 16 MiB. El canal local requiere un token de sesión y limita la duración de la negociación.
+- **Depuración.** Las tramas DAP se limitan a 16 MiB. El canal local requiere un token de sesión y limita la duración de la negociación. El adaptador cierra el puerto cuando se conecta el programa.
 
 ## Funciones para tu programa {#functions}
 
@@ -38,3 +40,5 @@ Consulta los límites de cada una en [Secretos y cifrado](/es/guides/secrets-and
 
 ## Cadena de suministro {#supply-chain}
 La restauración y compilación convierten las advertencias NU190x en errores con `NuGetAuditMode=all`. La integración continua ejecuta pruebas en varias plataformas, revisa paquetes vulnerables y utiliza CodeQL. Dependabot revisa NuGet y GitHub Actions. `global.json` fija el SDK y permite `latestFeature` dentro de la versión seleccionada.
+
+Una compilación no ejecuta los archivos de MSBuild, los analizadores ni los generadores de código de los paquetes de la sección `[nuget]` de tu programa, ni los de sus dependencias. El código de un paquete se ejecuta cuando tu programa lo llama. Aun así, compila solo programas en los que confíes.
