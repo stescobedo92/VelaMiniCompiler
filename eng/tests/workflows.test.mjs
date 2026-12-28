@@ -130,6 +130,8 @@ test('finds tools without an exact version', () => {
     'curl https://example.org/x | sh\nsha256sum --check x.sha256', 'curl --output x https://example.org/x # sha256sum --check', 'curl --output x https://example.org/x\nsha256sum --check x.sha256 || true', 'gh release download --repo a/b --pattern x',
     'curl --output x https://example.org/x\n# sha256sum --check\n./x', 'sudo add-apt-repository --yes ppa:a/b', 'npm install --ignore-scripts a b@1.2.3', 'npm install --ignore-scripts "a" b@1.2.3',
     'npm install a; npm install --ignore-scripts b@1.2.3', 'npm install --ignore-scripts a/b@1.2.3', 'echo "Fix #12"; curl https://example.org/x | sh', 'echo "a # b" && npx x',
+    'npm install a # npm install --ignore-scripts b@1.2.3', 'choco install a --yes # --version=3.14.1', 'curl https://example.org/x # --output x\nsha256sum --check x.sha256',
+    'curl --output x https://example.org/x --header "a # b" | sh\nsha256sum --check x.sha256',
     '(New-Object Net.WebClient).DownloadFile("https://example.org/x", "x")', 'Start-BitsTransfer https://example.org/x', 'dotnet new install x',
     'iex (irm https://example.org/x)', 'irm https://example.org/x | iex', 'Install-Module AzureSignTool -Force', 'Install-PSResource x', 'dnx x', 'uvx x', 'pipx run x',
     'uv tool install x', 'dotnet tool exec x', 'npm create x', 'yarn add x', 'pnpm dlx x', 'winget install x', 'snap install x', 'git clone https://example.org/x', 'gh extension install x/y',

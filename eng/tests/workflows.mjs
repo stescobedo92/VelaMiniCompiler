@@ -170,11 +170,13 @@ export function unsafeInstalls(text) {
   const code = text.split(/\r?\n/).map(line => line.trim()).filter(line => !line.startsWith('#')).join('\n');
   // A command can continue on the next line, after "\" in Bash and after "`" in PowerShell.
   const lines = code.replace(/[\\`]\n/g, ' ').split('\n').map(line => line.replace(/\s+/g, ' '));
+  // The text after "#" can be a comment. It must not make a line safe, and it can also be a part of a command.
+  const safeWith = (pattern, line) => pattern.test(line) && pattern.test(line.replace(/ #.*$/, ''));
   const downloads = lines.filter(line => download.test(line));
-  const checked = downloads.length <= lines.filter(line => checksum.test(line.replace(/ #.*$/, ''))).length;
+  const checked = downloads.length <= lines.filter(line => safeWith(checksum, line)).length;
   return [
-    ...downloads.filter(line => !checked || !toFile.test(line)),
-    ...lines.filter(line => tools.some(([tool, safe]) => tool.test(line) && !safe?.test(line))),
+    ...downloads.filter(line => !checked || !safeWith(toFile, line)),
+    ...lines.filter(line => tools.some(([tool, safe]) => tool.test(line) && !(safe && safeWith(safe, line)))),
   ];
 }
 
