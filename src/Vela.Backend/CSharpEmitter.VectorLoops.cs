@@ -15,6 +15,9 @@ internal sealed partial class CSharpEmitter
     // With more operations than this in each element, a block of four vectors does not fit in the registers.
     private const int MaximumOperationsOfWideBlock = 5;
 
+    // The smallest block has two vectors, and the smallest vector has two elements.
+    private const int LeastIterationsOfBlock = 4;
+
     /// <summary>The value of an expression in one vector of a block.</summary>
     /// <param name="Code">Creates the code for a vector of the block.</param>
     /// <param name="IsComputed">Whether an operation produced the value, so it may not be finite.</param>
@@ -42,6 +45,9 @@ internal sealed partial class CSharpEmitter
         public VelaType Element { get; set; } = VelaType.Double;
 
         public string? Target { get; set; }
+
+        /// <summary>Gets or sets the element that the loop writes, or null when several loops write together.</summary>
+        public IndexExpressionSyntax? Written { get; set; }
 
         /// <summary>Gets how much each Int of an iteration grows in the next one.</summary>
         public Dictionary<string, int> Slopes { get; } = new(StringComparer.Ordinal) { [variable] = 1 };
@@ -373,13 +379,21 @@ internal sealed partial class CSharpEmitter
         : $"VelaLoops.Load(ref {window}, {vector.Position}, {lane})";
 
     /// <summary>
+    /// Tells whether the loop reads what an iteration so near writes that they are always in the same block. The conditions
+    /// of such a loop would never be true.
+    /// </summary>
+    private static bool IsOfNearIteration(IndexExpressionSyntax index, VectorLoop vector) =>
+        vector.Written is { } written && KeptElements.IsSame(index.Receiver, written.Receiver)
+        && DistanceOf(index.Index, written.Index) is not (null or 0 or <= -LeastIterationsOfBlock or >= LeastIterationsOfBlock);
+
+    /// <summary>
     /// Returns the name of a reference to the elements that the loop reads or writes, or the name of a vector if all
     /// iterations use the same element.
     /// </summary>
     private string? VectorWindow(IndexExpressionSyntax index, VectorLoop vector)
     {
         var slope = Slope(index.Index, vector);
-        if (slope is not (0 or 1) || vector.Varies(index.Receiver) || (slope == 0 && vector.Target is null)
+        if (slope is not (0 or 1) || vector.Varies(index.Receiver) || (slope == 0 && vector.Target is null) || IsOfNearIteration(index, vector)
             || VectorCollection(index.Receiver, vector) is not { } collection
             || ElementIndex(EmitExpression(index.Index, vector.First)) is not { } first || ElementIndex(EmitExpression(index.Index, vector.Last)) is not { } last)
         {
@@ -398,6 +412,7 @@ internal sealed partial class CSharpEmitter
         if (vector.Target is null)
         {
             vector.Target = window;
+            vector.Written = index;
         }
         else
         {

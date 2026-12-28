@@ -580,6 +580,35 @@ public sealed class NumberLoopTests
         Assert.All(lines, static line => Assert.StartsWith("Arithmetic overflow during 'Int addition'", line, StringComparison.Ordinal));
     }
 
+    // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row.
+    [Theory]
+    [InlineData("y * w + x", "y * w + x - 1", false)]
+    [InlineData("y * (w + 1) + x", "y * (w + 1) + x - 1", false)]
+    [InlineData("(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", false)]
+    [InlineData("(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x", true)]
+    [InlineData("(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 4", true)]
+    [InlineData("(y + z) * (w + 1) + x", "(y + z - 1) * (w + 1) + x", true)]
+    public void ATableThatReadsWhatItWritesHasNoVectors(string target, string index, bool hasVectors)
+    {
+        var source = $$"""
+            fn work(c: Array<Double>, w: Int, h: Int, z: Int) -> Void {
+                for y in 1..h { for x in 1..w { c[{{target}}] = c[{{index}}] * 0.5 + 1.0; } }
+            }
+            fn main() -> Void {
+                for (w, h, z) in [(40, 20, 1), (3, 20, 1), (5, 200, 2), (40, 200, 1)] {
+                    let c = Array<Double>(3000);
+                    for i in 0..3000 { c[i] = Double(i); }
+                    try { work(c, w, h, z); } catch VelaRuntimeException error { print(error.message); }
+                    var sum = 0.0;
+                    for i in 0..3000 { sum = sum * 0.75 + c[i]; }
+                    print(sum);
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(hasVectors, GeneratedProgram.Generate(source, optimize: true).Contains("VelaLoops.Window(", StringComparison.Ordinal));
+    }
+
     // An Int just below the largest one is valid in the middle of an index, although no array has an element there.
     [Theory]
     [InlineData("(j + u - 1 + 1) - first", 0, 0, "VelaElements.Read(")]
