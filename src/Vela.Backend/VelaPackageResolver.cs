@@ -51,11 +51,23 @@ public sealed record VelaPackageGraph(VelaPackageManifest Root, IReadOnlyList<Ve
     /// <summary>Gets the packages that came from a registry, by manifest path.</summary>
     internal IReadOnlyDictionary<string, VelaPackageGraphBuilder.Selection> Registry { get; init; } =
         new Dictionary<string, VelaPackageGraphBuilder.Selection>();
+
+    /// <summary>Gets the packages that are not at the version that would be chosen without what other packages ask for.</summary>
+    public IReadOnlyList<VelaAdjustedPackage> Adjusted { get; init; } = [];
 }
+
+/// <summary>A package whose version was chosen again because another package did not accept the first one.</summary>
+/// <param name="Name">The package.</param>
+/// <param name="Version">The version that all of them accept.</param>
+/// <param name="RequestedBy">The package that did not accept the first one. When there are several, the last one that changed the choice.</param>
+/// <param name="VersionRange">The versions that it accepts.</param>
+public sealed record VelaAdjustedPackage(string Name, string Version, string RequestedBy, string VersionRange);
 
 /// <summary>Thrown when a Vela project manifest or dependency graph is invalid.</summary>
 public sealed class VelaPackageException(string message) : Exception(message)
 {
+    /// <summary>Gets whether the cache has no version that satisfies the ranges.</summary>
+    internal bool HasNoVersion { get; init; }
 }
 
 /// <summary>Loads Vela manifests, validates local and cached registry dependencies, and writes deterministic lockfiles.</summary>
@@ -256,7 +268,7 @@ public sealed partial class VelaPackageResolver
     {
         var sourceUri = Uri.TryCreate(request.Source, UriKind.Absolute, out var parsed) ? parsed : null;
         var scopedCache = sourceUri is null ? cache : cache.ForRegistry(sourceUri);
-        var wanted = request.LockedVersion ?? request.VersionRange;
+        var wanted = request.Wanted;
         if (scopedCache.FindExtracted(request.Name, wanted, sourceUri) is { } cached)
         {
             var version = Path.GetFileName(cached);
@@ -275,11 +287,14 @@ public sealed partial class VelaPackageResolver
                     + $"{remedy}, which replaces it.");
         }
 
-        var origin = $"Dependency '{request.Name}' version '{wanted}' in '{request.ManifestPath}'";
-        throw new VelaPackageException(scopedCache.FindExtracted(request.Name, wanted) is not null
+        var origin = $"Dependency '{request.Name}' version {wanted} in '{request.ManifestPath}'";
+        throw new VelaPackageException(scopedCache.FindExtracted(request.Name, wanted, requiredVerifiedSource: null) is not null
             ? $"{origin} is cached, but that copy was not verified against '{request.Source}'. {remedy}"
               + $" (for an explicitly unsigned registry, set {VelaRestoreOptions.AllowUnsignedVariable}=1)."
-            : $"{origin} is not in the local package cache. {remedy}.");
+            : $"{origin} is not in the local package cache. {remedy}.")
+        {
+            HasNoVersion = true
+        };
     }
 
     internal static Dictionary<string, VelaPackageLockPackage> ReadLock(string manifestPath)

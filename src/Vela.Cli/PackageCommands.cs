@@ -204,7 +204,7 @@ internal static partial class VelaCommandLine
 
             renderer.Status("Restoring", project);
             var graph = await VelaPackageRestorer.RestoreAsync(project, client, lockedOnly: options.Locked, offline: options.Offline, cancellationToken: cancellationToken);
-            PrintRegistryPackages(graph.LockFilePath, renderer);
+            PrintRegistryPackages(graph, renderer);
             return 0;
         }
 
@@ -256,16 +256,20 @@ internal static partial class VelaCommandLine
         // Any version would also accept a later one that breaks the program. This range accepts only the compatible ones.
         range ??= $"^{restored.Version}";
         var changed = false;
-        await EditAndRestoreAsync(
+        var graph = await EditAndRestoreAsync(
             project,
             () => changed = VelaPackageManifestEditor.AddOrUpdateRegistryDependency(project, restored.Name, range, source),
             client,
             updated => string.Equals(updated, restored.Name, StringComparison.OrdinalIgnoreCase),
             cancellationToken);
+
+        // Another package may need an older one than the newest that the range accepts.
+        var added = graph.Packages.First(package => package.Name == restored.Name);
+        PrintAdjusted(graph, renderer);
         renderer.Success("Finished", changed
-            ? $"added {restored.Name} v{restored.Version} ({range})"
-            : $"{restored.Name} v{restored.Version} already declared ({range})");
-        renderer.Detail("Path", restored.Path);
+            ? $"added {added.Name} v{added.Version} ({range})"
+            : $"{added.Name} v{added.Version} already declared ({range})");
+        renderer.Detail("Path", added.RootDirectory);
         return 0;
     }
 
@@ -320,7 +324,7 @@ internal static partial class VelaCommandLine
         var before = VelaPackageResolver.ReadLock(manifest.ManifestPath);
         renderer.Status("Updating", specificName ?? $"{dependencies.Length} registry dependenc{(dependencies.Length == 1 ? "y" : "ies")}");
         using var client = CreateRestoreClient(options, renderer);
-        await EditAndRestoreAsync(
+        var graph = await EditAndRestoreAsync(
             project,
             () =>
             {
@@ -348,6 +352,7 @@ internal static partial class VelaCommandLine
             }
         }
 
+        PrintAdjusted(graph, renderer);
         renderer.Success("Finished", $"updated {dependencies.Length} registry dependenc{(dependencies.Length == 1 ? "y" : "ies")}");
         return 0;
     }
@@ -403,7 +408,7 @@ internal static partial class VelaCommandLine
         Environment.GetEnvironmentVariable("VELA_API_KEY") is { } key && !string.IsNullOrWhiteSpace(key) ? key : null;
 
     /// <summary>Edits a manifest and restores the project, or leaves the manifest and the lock file as they were.</summary>
-    private static async Task EditAndRestoreAsync(
+    private static async Task<VelaPackageGraph> EditAndRestoreAsync(
         string project, Action edit, VelaRestoreClient client, Func<string, bool> update, CancellationToken cancellationToken)
     {
         var manifestPath = VelaPackageResolver.LoadManifest(project).ManifestPath;
@@ -411,7 +416,7 @@ internal static partial class VelaCommandLine
         try
         {
             edit();
-            _ = await VelaPackageRestorer.RestoreAsync(project, client, update, cancellationToken: cancellationToken);
+            return await VelaPackageRestorer.RestoreAsync(project, client, update, cancellationToken: cancellationToken);
         }
         catch
         {
@@ -453,15 +458,24 @@ internal static partial class VelaCommandLine
     private static bool IsProject(string path) =>
         File.Exists(Path.Combine(path, "vela.toml")) || (File.Exists(path) && Path.GetFileName(path) == "vela.toml");
 
-    private static void PrintRegistryPackages(string lockFilePath, VelaConsoleRenderer renderer)
+    private static void PrintAdjusted(VelaPackageGraph graph, VelaConsoleRenderer renderer)
     {
-        var versions = VelaPackageResolver.ReadLockedVersions(Path.GetDirectoryName(lockFilePath)!);
+        foreach (var package in graph.Adjusted)
+        {
+            renderer.Detail("Note", $"{package.Name} is at v{package.Version}, because '{package.RequestedBy}' needs {package.VersionRange}");
+        }
+    }
+
+    private static void PrintRegistryPackages(VelaPackageGraph graph, VelaConsoleRenderer renderer)
+    {
+        var versions = VelaPackageResolver.ReadLockedVersions(graph.Root.RootDirectory);
         foreach (var (name, version) in versions)
         {
             renderer.Detail(name, $"v{version}");
         }
 
+        PrintAdjusted(graph, renderer);
         renderer.Success("Finished", versions.Count == 0 ? "the project has no registry dependencies" : $"{versions.Count} registry package(s) ready");
-        renderer.Detail("Lock file", lockFilePath);
+        renderer.Detail("Lock file", graph.LockFilePath);
     }
 }

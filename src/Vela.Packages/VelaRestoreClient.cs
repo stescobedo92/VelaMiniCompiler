@@ -32,6 +32,9 @@ public class VelaRegistryRestoreException : Exception
     {
     }
 
+    /// <summary>Gets whether the registry answered and has no version that satisfies the ranges.</summary>
+    public bool HasNoVersion { get; init; }
+
     /// <summary>Gets how long to wait before the same request may work, or <see langword="null"/> when it would fail again.</summary>
     internal TimeSpan? RetryAfter { get; init; }
 }
@@ -129,18 +132,24 @@ public sealed class VelaRestoreClient : IDisposable
 
     /// <summary>Restores <paramref name="packageName"/> matching <paramref name="versionRange"/> from <paramref name="registryUrl"/>.</summary>
     /// <exception cref="VelaRegistryRestoreException">
-    /// The name is invalid, no version matches, verification fails or the archive is malformed.
+    /// The name or the range is invalid, no version matches, verification fails or the archive is malformed.
     /// </exception>
-    public Task<VelaRestoredPackage> RestoreAsync(
+    public async Task<VelaRestoredPackage> RestoreAsync(
         string packageName,
         string versionRange,
         string registryUrl,
-        CancellationToken cancellationToken = default) => RestoreAsync(packageName, versionRange, registryUrl, locked: null, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
+        return VelaPackageDependencySpec.IsRange(versionRange)
+            ? await RestoreAsync(packageName, new VelaVersionRanges(versionRange), registryUrl, locked: null, cancellationToken).ConfigureAwait(false)
+            : throw new VelaRegistryRestoreException($"'{versionRange}' is not a range of versions. Write one such as '^1.2.0', '>=1.0.0 <2.0.0' or '1.2.3'.");
+    }
 
     /// <summary>Restores a package and refuses another archive for the version that a lock file records.</summary>
     /// <remarks>Several packages may be restored at the same time: they verify the metadata of their registry only once.</remarks>
     /// <param name="packageName">The package name.</param>
-    /// <param name="versionRange">The accepted versions.</param>
+    /// <param name="versions">The accepted versions. The newest one is chosen.</param>
     /// <param name="registryUrl">The registry source.</param>
     /// <param name="locked">The recorded archive; it is compared only when the restore chooses the same version.</param>
     /// <param name="cancellationToken">Cancels the requests.</param>
@@ -150,13 +159,13 @@ public sealed class VelaRestoreClient : IDisposable
     /// </exception>
     public async Task<VelaRestoredPackage> RestoreAsync(
         string packageName,
-        string versionRange,
+        VelaVersionRanges versions,
         string registryUrl,
         VelaLockedArchive? locked,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(packageName);
-        ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
+        ArgumentNullException.ThrowIfNull(versions);
         ArgumentException.ThrowIfNullOrWhiteSpace(registryUrl);
 
         // The name becomes a directory name and a URL segment, so it is checked before either is built.
@@ -171,8 +180,8 @@ public sealed class VelaRestoreClient : IDisposable
             var registry = await OpenAsync(registryUri, cancellationToken).ConfigureAwait(false);
             var cache = _cache.ForRegistry(registryUri);
             return registry.Index is null
-                ? await RestoreFromFileRegistryAsync(packageName, versionRange, registry, registryUri.LocalPath, cache, locked, cancellationToken).ConfigureAwait(false)
-                : await RestoreFromHttpRegistryAsync(packageName, versionRange, registry, registry.Index.Packages, cache, locked, cancellationToken).ConfigureAwait(false);
+                ? await RestoreFromFileRegistryAsync(packageName, versions, registry, registryUri.LocalPath, cache, locked, cancellationToken).ConfigureAwait(false)
+                : await RestoreFromHttpRegistryAsync(packageName, versions, registry, registry.Index.Packages, cache, locked, cancellationToken).ConfigureAwait(false);
         }
         catch (TufVerificationException ex)
         {
@@ -435,7 +444,7 @@ public sealed class VelaRestoreClient : IDisposable
 
     private async Task<VelaRestoredPackage> RestoreFromFileRegistryAsync(
         string packageName,
-        string versionRange,
+        VelaVersionRanges versions,
         OpenRegistry registry,
         string root,
         VelaPackageCache cache,
@@ -456,20 +465,23 @@ public sealed class VelaRestoreClient : IDisposable
         TufTargetFile? target = null;
         if (registry.Signed is { } signed)
         {
-            if (!TryResolveSignedVersion(signed.Targets, packageName, versionRange, out versionText, out var signedTarget))
+            if (!TryResolveSignedVersion(signed.Targets, packageName, versions, out versionText, out var signedTarget))
             {
-                var message = NoSignedVersionMessage(trust, packageName, versionRange);
-                throw new VelaRegistryRestoreException(HasVersionDirectory(packageRoot, versionRange)
+                var message = NoSignedVersionMessage(trust, packageName, versions);
+                throw new VelaRegistryRestoreException(HasVersionDirectory(packageRoot, versions)
                     ? $"{message} Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), so version "
                       + "directories that its signed targets do not list are ignored; publish the version through the signed registry."
-                    : message);
+                    : message)
+                {
+                    HasNoVersion = true
+                };
             }
 
             target = signedTarget;
         }
         else
         {
-            versionText = ResolveFileRegistryVersion(packageRoot, versionRange).ToString();
+            versionText = ResolveFileRegistryVersion(packageRoot, versions).ToString();
         }
 
         var versionDirectory = Path.Combine(packageRoot, versionText);
@@ -527,7 +539,7 @@ public sealed class VelaRestoreClient : IDisposable
 
     private async Task<VelaRestoredPackage> RestoreFromHttpRegistryAsync(
         string packageName,
-        string versionRange,
+        VelaVersionRanges versions,
         OpenRegistry registry,
         Uri packages,
         VelaPackageCache cache,
@@ -541,16 +553,16 @@ public sealed class VelaRestoreClient : IDisposable
         TufTargetFile? target = null;
         if (registry.Signed is not { } signed)
         {
-            var version = await ResolveUnsignedHttpVersionAsync(packageName, versionRange, packages, cancellationToken).ConfigureAwait(false);
+            var version = await ResolveUnsignedHttpVersionAsync(packageName, versions, packages, cancellationToken).ConfigureAwait(false);
             versionText = version.ToString();
         }
-        else if (!TryResolveSignedVersion(signed.Targets, packageName, versionRange, out versionText, out target))
+        else if (!TryResolveSignedVersion(signed.Targets, packageName, versions, out versionText, out target))
         {
             // Galleries compare names ignoring case and publish them in lower case, so "Acme.Math" finds "acme.math".
             var published = packageName.ToLowerInvariant();
-            if (published == packageName || !TryResolveSignedVersion(signed.Targets, published, versionRange, out versionText, out target))
+            if (published == packageName || !TryResolveSignedVersion(signed.Targets, published, versions, out versionText, out target))
             {
-                throw new VelaRegistryRestoreException(NoSignedVersionMessage(trust, packageName, versionRange));
+                throw new VelaRegistryRestoreException(NoSignedVersionMessage(trust, packageName, versions)) { HasNoVersion = true };
             }
 
             packageName = published;
@@ -1030,14 +1042,14 @@ public sealed class VelaRestoreClient : IDisposable
         return File.Exists(path) ? ReadMetadataFile(trust, path) : null;
     }
 
-    private static string NoSignedVersionMessage(TrustContext trust, string packageName, string versionRange) =>
-        $"No version of '{packageName}' in the signed TUF targets metadata of '{trust.Source}' satisfies '{versionRange}'.";
+    private static string NoSignedVersionMessage(TrustContext trust, string packageName, VelaVersionRanges versions) =>
+        $"No version of '{packageName}' in the signed TUF targets metadata of '{trust.Source}' satisfies {versions}.";
 
     /// <summary>Picks the highest version of <paramref name="packageName"/> that the signed targets list and the ranges accept.</summary>
     private static bool TryResolveSignedVersion(
         TufVerifiedTargets targets,
         string packageName,
-        string versionRange,
+        VelaVersionRanges versions,
         out string versionText,
         [NotNullWhen(true)] out TufTargetFile? target)
     {
@@ -1049,8 +1061,7 @@ public sealed class VelaRestoreClient : IDisposable
             if (TufVerifier.TryGetArchiveTargetVersion(path, packageName, out var candidateText)
                 && SemVer.TryParseCanonical(candidateText, out var candidate)
                 && (bestTarget is null || candidate.CompareTo(best) > 0)
-                && SemVer.Satisfies(candidate, versionRange)
-                && (!candidateTarget.IsUnlisted || SemVer.NamesExactly(candidate, versionRange)))
+                && versions.Accept(candidate, candidateTarget.IsUnlisted))
             {
                 best = candidate;
                 bestTarget = candidateTarget;
@@ -1062,12 +1073,12 @@ public sealed class VelaRestoreClient : IDisposable
         return bestTarget is not null;
     }
 
-    /// <summary>Only for error messages: whether an on-disk version directory satisfies the range.</summary>
-    private static bool HasVersionDirectory(string packageRoot, string versionRange)
+    /// <summary>Only for error messages: whether an on-disk version directory satisfies the ranges.</summary>
+    private static bool HasVersionDirectory(string packageRoot, VelaVersionRanges versions)
     {
         foreach (var directory in Directory.EnumerateDirectories(packageRoot))
         {
-            if (SemVer.TryParse(Path.GetFileName(directory), out var version) && SemVer.Satisfies(version, versionRange))
+            if (SemVer.TryParse(Path.GetFileName(directory), out var version) && versions.Accept(version))
             {
                 return true;
             }
@@ -1119,53 +1130,30 @@ public sealed class VelaRestoreClient : IDisposable
     private static long MaxArchiveBytes(TufTargetFile? target) =>
         target is null ? VelaDependencyArchive.MaxUncompressedBytes : Math.Min(target.Length, VelaDependencyArchive.MaxUncompressedBytes);
 
-    private static SemVer ResolveFileRegistryVersion(string packageRoot, string versionRange)
+    private static SemVer ResolveFileRegistryVersion(string packageRoot, VelaVersionRanges versions)
     {
-        var versions = Directory.EnumerateDirectories(packageRoot)
+        var newest = Directory.EnumerateDirectories(packageRoot)
             .Select(Path.GetFileName)
             .Where(static name => !string.IsNullOrWhiteSpace(name))
             .Select(name => SemVer.TryParse(name!, out var parsed) ? parsed : null)
             .Where(static version => version is not null)
             .Cast<SemVer>()
-            .Where(version => SemVer.Satisfies(version, versionRange))
-            .OrderDescending()
-            .ToList();
-
-        if (versions.Count == 0)
-        {
-            throw new VelaRegistryRestoreException($"No version of package in '{packageRoot}' satisfies '{versionRange}'.");
-        }
-
-        return versions[0];
+            .Where(versions.Accept)
+            .Max();
+        return newest ?? throw new VelaRegistryRestoreException($"No version of package in '{packageRoot}' satisfies {versions}.") { HasNoVersion = true };
     }
 
     // Only for registries allowed to be unsigned: neither the manifest probe nor index.json is signed.
     private async Task<SemVer> ResolveUnsignedHttpVersionAsync(
         string packageName,
-        string versionRange,
+        VelaVersionRanges versions,
         Uri registryUri,
         CancellationToken cancellationToken)
     {
-        var trimmedRange = versionRange.Trim();
-        var isSingleExactRange = trimmedRange.Length > 0
-            && !trimmedRange.Contains("||", StringComparison.Ordinal)
-            && !trimmedRange.Any(char.IsWhiteSpace)
-            && trimmedRange[0] is not ('^' or '~' or '>' or '<' or '*');
-        if (isSingleExactRange && SemVer.TryParse(trimmedRange, out var exact))
+        if (versions.FindExact() is { } exact && versions.Accept(exact))
         {
-            var manifestUrl = new Uri(registryUri, $"packages/{packageName}/{exact!.ToString()}/manifest.json");
-            try
-            {
-                _ = await DownloadStringAsync(manifestUrl, cancellationToken).ConfigureAwait(false);
-                return exact;
-            }
-            catch (VelaRegistryRestoreException)
-            {
-                if (versionRange is not "*" and not "latest" && !versionRange.StartsWith('^') && !versionRange.StartsWith('~') && !versionRange.StartsWith(">=", StringComparison.Ordinal))
-                {
-                    throw;
-                }
-            }
+            _ = await DownloadStringAsync(new Uri(registryUri, $"packages/{packageName}/{exact}/manifest.json"), cancellationToken).ConfigureAwait(false);
+            return exact;
         }
 
         var indexUrl = new Uri(registryUri, $"packages/{packageName}/index.json");
@@ -1193,22 +1181,15 @@ public sealed class VelaRestoreClient : IDisposable
             throw new VelaRegistryRestoreException($"Registry index at '{indexUrl}' contains a non-string version entry.");
         }
 
-        var versions = versionsElement.EnumerateArray()
+        var newest = versionsElement.EnumerateArray()
             .Select(element => element.GetString())
             .Where(static text => !string.IsNullOrWhiteSpace(text))
             .Select(text => SemVer.TryParse(text!, out var parsed) ? parsed : null)
             .Where(static version => version is not null)
             .Cast<SemVer>()
-            .Where(version => SemVer.Satisfies(version, versionRange))
-            .OrderDescending()
-            .ToList();
-
-        if (versions.Count == 0)
-        {
-            throw new VelaRegistryRestoreException($"No published version of '{packageName}' satisfies '{versionRange}'.");
-        }
-
-        return versions[0];
+            .Where(versions.Accept)
+            .Max();
+        return newest ?? throw new VelaRegistryRestoreException($"No published version of '{packageName}' satisfies {versions}.") { HasNoVersion = true };
     }
 
     private async Task<string> DownloadStringAsync(Uri url, CancellationToken cancellationToken) =>

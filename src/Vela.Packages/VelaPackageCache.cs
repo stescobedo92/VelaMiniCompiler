@@ -158,9 +158,14 @@ public sealed class VelaPackageCache
     /// provenance for that same source. Markerless legacy copies never satisfy a source requirement.
     /// </summary>
     /// <returns>The extracted package directory, or <see langword="null"/> when no acceptable cached version satisfies the range.</returns>
-    public string? FindExtracted(string name, string versionRange, Uri? requiredVerifiedSource)
+    public string? FindExtracted(string name, string versionRange, Uri? requiredVerifiedSource) =>
+        FindExtracted(name, new VelaVersionRanges(versionRange), requiredVerifiedSource);
+
+    /// <summary>Finds the newest extracted version that satisfies several ranges, as the other overload does for one.</summary>
+    /// <returns>The extracted package directory, or <see langword="null"/> when no acceptable cached version satisfies them.</returns>
+    public string? FindExtracted(string name, VelaVersionRanges versions, Uri? requiredVerifiedSource)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(versionRange);
+        ArgumentNullException.ThrowIfNull(versions);
         var requiredMarker = requiredVerifiedSource is not null
             ? Tuf.TufTrustStore.NormalizeSource(requiredVerifiedSource)
             : null;
@@ -171,7 +176,7 @@ public sealed class VelaPackageCache
                 continue;
             }
 
-            if (SemVer.TryParse(version, out var parsed) && SemVer.Satisfies(parsed!, versionRange))
+            if (SemVer.TryParse(version, out var parsed) && versions.Accept(parsed))
             {
                 return GetPackagePath(name, version);
             }

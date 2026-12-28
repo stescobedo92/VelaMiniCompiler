@@ -108,6 +108,27 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
         }
     }
 
+    /// <summary>Returns whether every part of <paramref name="range"/> has the syntax of <see cref="Satisfies(SemVer, string)"/>.</summary>
+    /// <remarks><see cref="Satisfies(SemVer, string)"/> stops at the first part that decides, so it does not see an error after it.</remarks>
+    internal static bool IsRange(string range)
+    {
+        foreach (var alternative in range.Split("||", StringSplitOptions.TrimEntries))
+        {
+            var hyphen = alternative.IndexOf(" - ", StringComparison.Ordinal);
+            string[] versions = hyphen >= 0 ? [alternative[..hyphen].Trim(), alternative[(hyphen + 3)..].Trim()] : alternative.Split(' ');
+            foreach (var version in versions)
+            {
+                var clause = version.AsSpan().Trim();
+                if (!(hyphen < 0 && clause is "" or "*" or "latest") && !TryParseCore(hyphen < 0 ? clause[OperatorLength(clause)..] : clause, out _))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Returns whether one alternative of <paramref name="range"/> is exactly <paramref name="candidate"/>.</summary>
     /// <remarks>Unlisted versions resolve only this way, never through an operator or a wildcard.</remarks>
     internal static bool NamesExactly(VersionCore candidate, ReadOnlySpan<char> range)
@@ -217,12 +238,7 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             return true;
         }
 
-        var length = clause[0] switch
-        {
-            '^' or '~' => 1,
-            '>' or '<' => clause.Length > 1 && clause[1] == '=' ? 2 : 1,
-            _ => 0
-        };
+        var length = OperatorLength(clause);
         var baseline = ParseCore(clause[length..]);
         allowed |= version.IsPrereleaseOf(baseline);
         return clause[..length] switch
@@ -236,6 +252,13 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
             _ => version.CompareTo(baseline) == 0
         };
     }
+
+    private static int OperatorLength(ReadOnlySpan<char> clause) => clause[0] switch
+    {
+        '^' or '~' => 1,
+        '>' or '<' => clause.Length > 1 && clause[1] == '=' ? 2 : 1,
+        _ => 0
+    };
 
     // The left-most non-zero component is fixed: ^1.2.3 := >=1.2.3 <2.0.0, ^0.2.3 := >=0.2.3 <0.3.0 and
     // ^0.0.3 := >=0.0.3 <0.0.4. Comparing components instead of computing the exclusive bound avoids overflow.

@@ -12,6 +12,7 @@ public sealed class PackageGraphTests : IDisposable
     private const string Other = "https://other.example/v3/index.json";
     private readonly string _root = Directory.CreateTempSubdirectory("vela-graph-").FullName;
     private readonly Dictionary<string, List<string>> _available = [];
+    private readonly HashSet<string> _withdrawn = [];
     private readonly List<VelaPackageRequest> _requests = [];
 
     [Fact]
@@ -120,26 +121,175 @@ public sealed class PackageGraphTests : IDisposable
 
         var failure = await Assert.ThrowsAsync<VelaPackageException>(() => BuildAsync("acme.a = { version = \"^1.0.0\", source = \"S\" }"));
 
-        Assert.Contains("needs 'acme.", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("were chosen 100 times", failure.Message, StringComparison.Ordinal);
         Assert.InRange(_requests.Count, 1, 300);
     }
 
     [Theory]
-    [InlineData("^1.0.0", "^1.0.0", "^1.0.0")]
-    [InlineData("^1.0.0", "~1.2.0", "^1.0.0 ~1.2.0")]
-    [InlineData("*", "~1.2.0", "~1.2.0")]
-    [InlineData("^1.0.0", "1.2.0", "1.2.0")]
-    [InlineData("1.2.0", "^2.0.0", null)]
-    [InlineData("1.2.0 || ^2.0.0", "^1.0.0 || ^2.1.0", "1.2.0 || ^2.0.0 ^1.0.0 || ^2.0.0 ^2.1.0")]
-    [InlineData("1.0.0 - 1.4.0", ">=1.2.0", ">=1.0.0 <=1.4.0 >=1.2.0")]
-    public void RangesAreCombined(string first, string second, string? expected) => Assert.Equal(expected, VelaVersionRanges.Intersect([first, second]));
+    [InlineData("acme.alpha", "acme.beta")]
+    [InlineData("acme.beta", "acme.alpha")]
+    public async Task APrereleaseNeedsTheConsentOfEveryPackage(string stable, string preview)
+    {
+        Publish("acme.core", "1.4.0");
+        Publish("acme.core", "1.5.0-rc.2");
+        Publish(stable, "1.0.0", "acme.core = \"^1.0.0\"");
+        Publish(preview, "1.0.0", "acme.core = \">=1.5.0-rc.1\"");
+        const string Dependencies = "acme.alpha = { version = \"^1.0.0\", source = \"S\" }\nacme.beta = { version = \"^1.0.0\", source = \"S\" }";
+
+        var failure = await Assert.ThrowsAsync<VelaPackageException>(() => BuildAsync(Dependencies));
+
+        Assert.Contains("needs 'acme.core'", failure.Message, StringComparison.Ordinal);
+        Publish("acme.core", "1.5.0");
+        Assert.Equal("1.5.0", Version(await BuildAsync(Dependencies), "acme.core"));
+    }
+
+    [Theory]
+    [InlineData("^1.0.0", true)]
+    [InlineData("^1.0.0", false)]
+    [InlineData("^1.5.0", true)]
+    [InlineData("^1.5.0", false)]
+    public async Task APackageThatIsNoLongerInTheGraphHoldsNothingBack(string range, bool coreFirst)
+    {
+        // The newest acme.a needs an old acme.core, but acme.b does not accept that acme.a.
+        Publish("acme.core", "1.2.0");
+        Publish("acme.core", "1.5.0");
+        Publish("acme.a", "1.0.0", $"acme.core = \"{range}\"");
+        Publish("acme.a", "1.1.0", "acme.core = \"~1.2.0\"");
+        Publish("acme.b", "1.0.0", "acme.a = \"1.0.0\"");
+        const string Core = "acme.core = { version = \"^1.0.0\", source = \"S\" }";
+        const string Others = "acme.a = { version = \"^1.0.0\", source = \"S\" }\nacme.b = { version = \"^1.0.0\", source = \"S\" }";
+
+        var graph = await BuildAsync(coreFirst ? $"{Core}\n{Others}" : $"{Others}\n{Core}");
+
+        Assert.Equal(("1.5.0", "1.0.0"), (Version(graph, "acme.core"), Version(graph, "acme.a")));
+        Assert.Equal([new VelaAdjustedPackage("acme.a", "1.0.0", "acme.b", "1.0.0")], graph.Adjusted);
+    }
+
+    [Theory]
+    [InlineData("acme.b", "acme.core = \"^2.0.0\"")]
+    [InlineData("aaa.b", "acme.core = \"^2.0.0\"")]
+    [InlineData("acme.b", "acme.lost = \"^1.0.0\"")]
+    [InlineData("aaa.b", "acme.lost = \"^1.0.0\"")]
+    [InlineData("acme.b", "acme.core = { path = \"core\" }")]
+    [InlineData("acme.b", "acme.core = { version = \"^1.0.0\", source = \"https://other.example/v3/index.json\" }")]
+    [InlineData("acme.b", "acme.local = \"^2.0.0\"")]
+    public async Task AVersionThatAnotherPackageExcludesCausesNoError(string excluding, string impossible)
+    {
+        // The newest acme.a cannot be in this graph. Whether that is known before or after the visit of what it needs changes nothing.
+        Publish("acme.core", "1.5.0");
+        Publish("acme.core", "2.0.0");
+        _available["acme.lost"] = [];
+        Publish("acme.a", "1.0.0", "acme.core = \"^1.0.0\"");
+        Publish("acme.a", "1.1.0", impossible);
+        Publish(excluding, "1.0.0", "acme.a = \"1.0.0\"");
+        WritePackage(Path.Combine(_root, "local"), "acme.local", "1.0.0", "source-library");
+
+        var graph = await BuildAsync(
+            $"acme.local = {{ path = \"../local\" }}\nacme.core = {{ version = \"^1.0.0\", source = \"{Source}\" }}\n"
+            + $"acme.a = {{ version = \"^1.0.0\", source = \"{Source}\" }}\n{excluding} = {{ version = \"^1.0.0\", source = \"{Source}\" }}");
+
+        Assert.Equal(("1.5.0", "1.0.0"), (Version(graph, "acme.core"), Version(graph, "acme.a")));
+        Assert.Equal([new VelaAdjustedPackage("acme.a", "1.0.0", excluding, "1.0.0")], graph.Adjusted);
+        Assert.DoesNotContain(_requests, static request => request.Source == Other);
+    }
 
     [Fact]
-    public void RangesWithTooManyAlternativesAreNotCombined()
+    public async Task APackageThatEndsAsALocalPathHasNoChosenVersion()
     {
-        var many = string.Join("||", Enumerable.Range(0, 5000).Select(static number => $"^{number}.0.0"));
+        // acme.beta refuses acme.core 1.5.0 while acme.a 1.1.0 is there. Without it, acme.core is the one of the library.
+        Array.ForEach(["1.2.0", "1.5.0"], version => Publish("acme.core", version));
+        Publish("acme.a", "1.0.0");
+        Publish("acme.a", "1.1.0", "acme.core = \"^1.0.0\"");
+        Publish("acme.beta", "1.0.0", "acme.core = \"~1.2.0\"");
+        Publish("acme.zeta", "1.0.0", "acme.a = \"1.0.0\"");
+        WritePackage(Path.Combine(_root, "core"), "acme.core", "1.2.9", "source-library");
+        WritePackage(Path.Combine(_root, "lib"), "acme.alib", "1.0.0", "source-library", "acme.core = { path = \"../core\" }");
 
-        Assert.Null(VelaVersionRanges.Intersect([many, many + "||*", "*"]));
+        var graph = await BuildAsync(
+            "acme.a = { version = \"^1.0.0\", source = \"S\" }\nacme.alib = { path = \"../lib\" }\n"
+            + "acme.beta = { version = \"^1.0.0\", source = \"S\" }\nacme.zeta = { version = \"^1.0.0\", source = \"S\" }");
+
+        Assert.Equal(("1.2.9", "1.0.0"), (Version(graph, "acme.core"), Version(graph, "acme.a")));
+        Assert.Equal([new VelaAdjustedPackage("acme.a", "1.0.0", "acme.zeta", "1.0.0")], graph.Adjusted);
+    }
+
+    [Fact]
+    public async Task ThePackageThatNamesAWithdrawnVersionIsNamed()
+    {
+        Publish("acme.core", "1.2.0");
+        Publish("acme.core", "1.3.0");
+        Publish("acme.beta", "1.0.0", "acme.core = \"1.3.0\"");
+        _withdrawn.Add("acme.core 1.3.0");
+
+        var graph = await BuildAsync("acme.core = { version = \"^1.0.0\", source = \"S\" }\nacme.beta = { version = \"^1.0.0\", source = \"S\" }");
+
+        Assert.Equal([new VelaAdjustedPackage("acme.core", "1.3.0", "acme.beta", "1.3.0")], graph.Adjusted);
+    }
+
+    [Fact]
+    public async Task AWithdrawnVersionDoesNotStayWhenNobodyNamesIt()
+    {
+        // acme.a 1.1.0 names acme.core 1.1.0, but acme.b excludes that acme.a. Nothing else is accepted by acme.c.
+        Publish("acme.core", "1.1.0");
+        Publish("acme.core", "1.2.0");
+        Publish("acme.a", "1.0.0");
+        Publish("acme.a", "1.1.0", "acme.core = \"1.1.0\"");
+        Publish("acme.b", "1.0.0", "acme.a = \"1.0.0\"");
+        Publish("acme.c", "1.0.0", "acme.core = \"<1.2.0\"");
+        _withdrawn.Add("acme.core 1.1.0");
+
+        var failure = await Assert.ThrowsAsync<VelaPackageException>(() => BuildAsync(
+            "acme.core = { version = \"^1.0.0\", source = \"S\" }\nacme.a = { version = \"^1.0.0\", source = \"S\" }\n"
+            + "acme.b = { version = \"^1.0.0\", source = \"S\" }\nacme.c = { version = \"^1.0.0\", source = \"S\" }"));
+
+        Assert.StartsWith("'acme.c' needs 'acme.core' <1.2.0, but 'demo' selected version 1.2.0. ", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ThePackageThatHoldsTheLastNewerVersionBackIsNamed()
+    {
+        Array.ForEach(["1.2.0", "1.4.0", "1.5.0"], version => Publish("acme.core", version));
+        Publish("acme.alpha", "1.0.0", "acme.core = \"<1.5.0\"");
+        Publish("acme.beta", "1.0.0", "acme.core = \"~1.2.0\"");
+
+        var graph = await BuildAsync(
+            "acme.core = { version = \"^1.0.0\", source = \"S\" }\nacme.alpha = { version = \"^1.0.0\", source = \"S\" }\nacme.beta = { version = \"^1.0.0\", source = \"S\" }");
+
+        Assert.Equal([new VelaAdjustedPackage("acme.core", "1.2.0", "acme.beta", "~1.2.0")], graph.Adjusted);
+    }
+
+    [Fact]
+    public async Task ACompleteGraphStaysWhenALaterAttemptHasNoVersion()
+    {
+        // Without the range of acme.a 1.1.0, acme.core is 1.5.0 again, which needs a package that nobody published.
+        Publish("acme.core", "1.2.0");
+        Publish("acme.core", "1.5.0", "acme.lost = \"^1.0.0\"");
+        _available["acme.lost"] = [];
+        Publish("acme.a", "1.0.0");
+        Publish("acme.a", "1.1.0", "acme.core = \"~1.2.0\"");
+        Publish("acme.b", "1.0.0", "acme.a = \"1.0.0\"");
+
+        var graph = await BuildAsync(
+            "acme.core = { version = \"^1.0.0\", source = \"S\" }\nacme.a = { version = \"^1.0.0\", source = \"S\" }\nacme.b = { version = \"^1.0.0\", source = \"S\" }");
+
+        Assert.Equal(("1.2.0", "1.0.0"), (Version(graph, "acme.core"), Version(graph, "acme.a")));
+    }
+
+    [Fact]
+    public async Task ARegistryThatFailsIsNotAConflict()
+    {
+        Publish("acme.core", "1.2.0");
+        Publish("acme.core", "1.5.0");
+        Publish("acme.beta", "1.0.0", "acme.core = \"~1.2.0\"");
+        var application = WriteApplication("acme.core = { version = \"^1.0.0\", source = \"S\" }\nacme.beta = { version = \"^1.0.0\", source = \"S\" }");
+
+        var failure = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => new VelaPackageGraphBuilder(
+            new Dictionary<string, VelaPackageLockPackage>(),
+            (request, _) => Locate(request) is var located && located.Directory.EndsWith("1.2.0", StringComparison.Ordinal)
+                ? throw new VelaRegistryRestoreException("The registry failed with HTTP 503.")
+                : ValueTask.FromResult(located)).BuildAsync(application).AsTask());
+
+        Assert.Equal("The registry failed with HTTP 503.", failure.Message);
     }
 
     [Fact]
@@ -194,6 +344,8 @@ public sealed class PackageGraphTests : IDisposable
                         }
                         finally
                         {
+                            // Something that takes a moment to end, such as a file that is being written.
+                            await Task.Delay(100, CancellationToken.None);
                             stopped = true;
                         }
 
@@ -341,10 +493,15 @@ public sealed class PackageGraphTests : IDisposable
     // The newest version of the range, as a registry chooses it.
     private VelaLocatedPackage Locate(VelaPackageRequest request)
     {
-        var wanted = request.LockedVersion ?? request.VersionRange;
-        var found = _available[request.Name].Where(path => SemVer.Satisfies(SemVer.Parse(Path.GetFileName(path)), wanted)).MaxBy(static path => SemVer.Parse(Path.GetFileName(path)));
-        return new VelaLocatedPackage(found ?? throw new VelaRegistryRestoreException($"No version of '{request.Name}' satisfies '{wanted}'."), ArchiveSha256: null);
+        var found = _available[request.Name].Where(IsAccepted).MaxBy(static path => SemVer.Parse(Path.GetFileName(path)));
+        return new VelaLocatedPackage(
+            found ?? throw new VelaRegistryRestoreException($"No version of '{request.Name}' satisfies {request.Wanted}.") { HasNoVersion = true }, ArchiveSha256: null);
+
+        bool IsAccepted(string path) => Path.GetFileName(path) is var version && request.Wanted.Accept(SemVer.Parse(version))
+            && (!_withdrawn.Contains($"{request.Name} {version}") || request.Wanted.ToString().Contains($"'{version}'", StringComparison.Ordinal));
     }
+
+    private static string Version(VelaPackageGraph graph, string name) => graph.Packages.Single(package => package.Name == name).Version;
 
     private void Publish(string name, string version, string dependencies = "")
     {

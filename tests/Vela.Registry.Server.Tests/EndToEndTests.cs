@@ -223,6 +223,31 @@ public sealed class EndToEndTests
             Directory.EnumerateFiles(user.CachePath, "vela.toml", SearchOption.AllDirectories), file => file.Contains(package, StringComparison.Ordinal)))!;
     }
 
+    [Fact]
+    public async Task TheUserSeesWhyAPackageIsNotAtItsNewestVersion()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var user = VelaCommand.Create();
+        user.Environment["VELA_REGISTRY_SOURCE"] = registry.Address + "v3/index.json";
+        user.Environment["VELA_API_KEY"] = await ana.CreateKeyAsync();
+        await user.SucceedAsync("package", "trust", "--fingerprint", (await registry.GetJsonAsync("api/v1/site")).GetProperty("tufRootFingerprint").GetString()!);
+        await PublishAsync(user, "acme.numbers", "1.2.0", "fn numbers_two() -> Int { return 2; }");
+        await PublishAsync(user, "acme.numbers", "1.5.0", "fn numbers_two() -> Int { return 2; }");
+        await PublishAsync(user, "acme.greeting", "1.0.0", GreetingSource(0), "acme.numbers = \"~1.2.0\"");
+        var app = user.CreateProject("demo", "application", App);
+        const string Reason = "acme.numbers is at v1.2.0, because 'acme.greeting' needs ~1.2.0";
+
+        Assert.Contains("added acme.numbers v1.5.0 (^1.0.0)", await user.SucceedAsync("package", "add", "acme.numbers@^1.0.0", app), StringComparison.Ordinal);
+        Assert.Contains(Reason, await user.SucceedAsync("package", "add", "acme.greeting", app), StringComparison.Ordinal);
+        Assert.Contains(Reason, await user.SucceedAsync("package", "update", app), StringComparison.Ordinal);
+        Assert.Contains("acme.numbers v1.2.0 already declared (^1.0.0)", await user.SucceedAsync("package", "add", "acme.numbers@^1.0.0", app), StringComparison.Ordinal);
+
+        // Nothing changes when the lock file has the version already.
+        Assert.DoesNotContain("because", await user.SucceedAsync("package", "restore", app), StringComparison.Ordinal);
+        Assert.Contains("42", await user.SucceedAsync("run", app), StringComparison.Ordinal);
+    }
+
     /// <summary>Follows docs/guides/publish-packages.md with the packages of examples/packages.</summary>
     [Fact]
     public async Task TheDocumentedExamplePackagesArePublishedAndConsumed()
