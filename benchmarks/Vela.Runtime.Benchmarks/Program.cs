@@ -1,8 +1,12 @@
 using System.Diagnostics;
+using System.Globalization;
 using Vela.Runtime;
 
 const int Iterations = 1_000_000;
 const string Location = "bench.vela:1:1";
+const int Samples = 15;
+const double WarmUpMilliseconds = 400;
+const double SampleMilliseconds = 20;
 
 if (args.Contains("check") || args.Contains("--check"))
 {
@@ -24,16 +28,42 @@ foreach (var suite in BenchmarkSuites.All(Location))
     Measure(suite.Name, suite.Workload);
 }
 
+// One run of most workloads takes less than a millisecond, so each sample repeats the workload until it is long enough for
+// the clock. The warm-up fills the caches and says how many repetitions a sample needs.
 static void Measure(string name, Func<long> workload)
 {
-    _ = workload();
-    var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-    var timer = Stopwatch.StartNew();
-    var checksum = workload();
-    timer.Stop();
-    var allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-    GC.KeepAlive(checksum);
-    Console.WriteLine($"{name}: {timer.ElapsedMilliseconds} ms, {allocated:N0} bytes allocated (checksum {checksum})");
+    var warmUp = Stopwatch.StartNew();
+    var runs = 0;
+    long checksum;
+    do
+    {
+        checksum = workload();
+        runs++;
+    }
+    while (warmUp.Elapsed.TotalMilliseconds < WarmUpMilliseconds);
+
+    var repetitions = Math.Max(1, (int)(runs * SampleMilliseconds / warmUp.Elapsed.TotalMilliseconds));
+    var microseconds = new double[Samples];
+    var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
+    for (var sample = 0; sample < Samples; sample++)
+    {
+        var start = Stopwatch.GetTimestamp();
+        for (var repetition = 0; repetition < repetitions; repetition++)
+        {
+            if (workload() != checksum)
+            {
+                throw new InvalidOperationException($"{name}: two runs gave different results.");
+            }
+        }
+
+        microseconds[sample] = Stopwatch.GetElapsedTime(start).TotalMicroseconds / repetitions;
+    }
+
+    var allocated = (GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore) / ((long)Samples * repetitions);
+    Array.Sort(microseconds);
+    Console.WriteLine(string.Create(
+        CultureInfo.InvariantCulture,
+        $"{name}: {microseconds[Samples / 2]:N1} us [{microseconds[0]:N1}, {microseconds[^1]:N1}], {allocated:N0} bytes allocated (checksum {checksum})"));
 }
 
 static long BenchmarkVectorAppend()

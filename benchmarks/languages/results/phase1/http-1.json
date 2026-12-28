@@ -1,0 +1,150 @@
+{
+  "processor": "12th Gen Intel(R) Core(TM) i9-12900K",
+  "system": "win32 x64",
+  "connections": 64,
+  "seconds": 10,
+  "serverCores": "f",
+  "clientCores": "ffff00",
+  "languages": [
+    {
+      "name": "vela",
+      "title": "Vela",
+      "version": "vela 0.14.0",
+      "results": {
+        "text": {
+          "requestsPerSecond": 173876,
+          "successfulRequests": 1738628,
+          "medianMs": 0.512,
+          "p95Ms": 1.003,
+          "slowest1PercentMs": 1.503
+        },
+        "list as JSON": {
+          "requestsPerSecond": 151609,
+          "successfulRequests": 1516174,
+          "medianMs": 0.521,
+          "p95Ms": 1.004,
+          "slowest1PercentMs": 1.873
+        },
+        "part of the path": {
+          "requestsPerSecond": 176556,
+          "successfulRequests": 1765580,
+          "medianMs": 0.522,
+          "p95Ms": 0.999,
+          "slowest1PercentMs": 1.286
+        },
+        "JSON in and out": {
+          "requestsPerSecond": 163908,
+          "successfulRequests": 1639131,
+          "medianMs": 0.523,
+          "p95Ms": 0.999,
+          "slowest1PercentMs": 1.504
+        }
+      }
+    },
+    {
+      "name": "go",
+      "title": "Go, net/http",
+      "version": "go version go1.27.5 windows/amd64",
+      "results": {
+        "text": {
+          "requestsPerSecond": 155314,
+          "successfulRequests": 1553211,
+          "medianMs": 0.514,
+          "p95Ms": 1.05,
+          "slowest1PercentMs": 2.041
+        },
+        "list as JSON": {
+          "requestsPerSecond": 102112,
+          "successfulRequests": 1021163,
+          "medianMs": 0.517,
+          "p95Ms": 2.115,
+          "slowest1PercentMs": 3.123
+        },
+        "part of the path": {
+          "requestsPerSecond": 156973,
+          "successfulRequests": 1569724,
+          "medianMs": 0.513,
+          "p95Ms": 1.051,
+          "slowest1PercentMs": 2.06
+        },
+        "JSON in and out": {
+          "requestsPerSecond": 120901,
+          "successfulRequests": 1209008,
+          "medianMs": 0.515,
+          "p95Ms": 1.576,
+          "slowest1PercentMs": 2.604
+        }
+      }
+    },
+    {
+      "name": "rust",
+      "title": "Rust, axum",
+      "version": "cargo 1.101.0 (6b5fa4792 2026-12-16)",
+      "results": {
+        "text": {
+          "requestsPerSecond": 130634,
+          "successfulRequests": 1306315,
+          "medianMs": 0.513,
+          "p95Ms": 1.556,
+          "slowest1PercentMs": 3.658
+        },
+        "list as JSON": {
+          "requestsPerSecond": 109705,
+          "successfulRequests": 1097060,
+          "medianMs": 0.515,
+          "p95Ms": 2.059,
+          "slowest1PercentMs": 4.635
+        },
+        "part of the path": {
+          "requestsPerSecond": 128266,
+          "successfulRequests": 1282744,
+          "medianMs": 0.514,
+          "p95Ms": 1.563,
+          "slowest1PercentMs": 3.676
+        },
+        "JSON in and out": {
+          "requestsPerSecond": 112394,
+          "successfulRequests": 1123983,
+          "medianMs": 0.52,
+          "p95Ms": 1.997,
+          "slowest1PercentMs": 4.3
+        }
+      }
+    },
+    {
+      "name": "csharp",
+      "title": "C#, ASP.NET Core",
+      "version": "10.0.405",
+      "results": {
+        "text": {
+          "requestsPerSecond": 181133,
+          "successfulRequests": 1811042,
+          "medianMs": 0,
+          "p95Ms": 1.033,
+          "slowest1PercentMs": 1.666
+        },
+        "list as JSON": {
+          "requestsPerSecond": 143006,
+          "successfulRequests": 1430002,
+          "medianMs": 0.519,
+          "p95Ms": 1,
+          "slowest1PercentMs": 1.502
+        },
+        "part of the path": {
+          "requestsPerSecond": 180567,
+          "successfulRequests": 1805647,
+          "medianMs": 0.513,
+          "p95Ms": 1.001,
+          "slowest1PercentMs": 1.502
+        },
+        "JSON in and out": {
+          "requestsPerSecond": 150928,
+          "successfulRequests": 1509265,
+          "medianMs": 0.522,
+          "p95Ms": 0.633,
+          "slowest1PercentMs": 1.062
+        }
+      }
+    }
+  ]
+}

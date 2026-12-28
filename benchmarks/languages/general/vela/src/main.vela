@@ -1,0 +1,773 @@
+include vela.core.env as env;
+include vela.core.math as math;
+include vela.core.text as text;
+include vela.core.time as time;
+
+fn next_random(k: Int) -> Int {
+    return Int(Long(k) * 48271L % 2147483647L);
+}
+
+class Parser(input: Text) {
+    source: Text = input;
+    var position: Int = 0;
+    var total: Double = 0.0;
+    var items: Int = 0;
+
+    fn read_value() -> Void {
+        let c = text.code_at(self.source, self.position);
+        if c == 123 {
+            self.position += 1;
+            while true {
+                self.read_text();
+                self.position += 1;
+                self.read_value();
+                let d = text.code_at(self.source, self.position);
+                self.position += 1;
+                if d == 125 {
+                    return;
+                }
+            }
+        } else if c == 91 {
+            self.position += 1;
+            while true {
+                self.read_value();
+                let d = text.code_at(self.source, self.position);
+                self.position += 1;
+                if d == 93 {
+                    return;
+                }
+            }
+        } else if c == 34 {
+            self.read_text();
+        } else if c == 116 {
+            self.position += 4;
+            self.items += 1;
+        } else {
+            self.read_number();
+        }
+    }
+
+    fn read_text() -> Void {
+        self.position += 1;
+        while text.code_at(self.source, self.position) != 34 {
+            self.position += 1;
+            self.items += 1;
+        }
+        self.position += 1;
+    }
+
+    fn read_number() -> Void {
+        var number = 0.0;
+        var c = text.code_at(self.source, self.position);
+        while c >= 48 && c <= 57 {
+            number = number * 10.0 + Double(c - 48);
+            self.position += 1;
+            c = text.code_at(self.source, self.position);
+        }
+        if c == 46 {
+            self.position += 1;
+            var scale = 0.1;
+            c = text.code_at(self.source, self.position);
+            while c >= 48 && c <= 57 {
+                number += Double(c - 48) * scale;
+                scale *= 0.1;
+                self.position += 1;
+                c = text.code_at(self.source, self.position);
+            }
+        }
+        self.total += number;
+    }
+}
+
+fn t_json() -> Long {
+    let output = text.builder();
+    output.append("[");
+    var k = 1;
+    for i in 0..80000 {
+        k = next_random(k);
+        if i > 0 {
+            output.append(",");
+        }
+        output.append("{\"id\":");
+        output.append_int(i);
+        output.append(",\"name\":\"item ");
+        output.append_int(k % 1000);
+        output.append("\",\"price\":");
+        output.append_int(k % 500);
+        output.append(".25,\"tags\":[\"a\",\"bc\"],\"active\":true}");
+    }
+    output.append("]");
+    let parser = Parser(output.to_text());
+    parser.read_value();
+    return Long(parser.total) + Long(parser.items);
+}
+
+fn heap_push(heap: List<Long>, value: Long) -> Void {
+    heap.append(value);
+    var i = heap.count - 1;
+    while i > 0 {
+        let parent = (i - 1) / 2;
+        if heap[parent] <= value {
+            break;
+        }
+        heap[i] = heap[parent];
+        i = parent;
+    }
+    heap[i] = value;
+}
+
+fn heap_pop(heap: List<Long>) -> Long {
+    let top = heap[0];
+    let last = heap.remove_at(heap.count - 1);
+    let count = heap.count;
+    if count == 0 {
+        return top;
+    }
+    var i = 0;
+    while true {
+        var child = 2 * i + 1;
+        if child >= count {
+            break;
+        }
+        if child + 1 < count && heap[child + 1] < heap[child] {
+            child += 1;
+        }
+        if heap[child] >= last {
+            break;
+        }
+        heap[i] = heap[child];
+        i = child;
+    }
+    heap[i] = last;
+    return top;
+}
+
+fn t_dijkstra() -> Long {
+    let n = 500;
+    let cost = Array<Int>(n * n);
+    var k = 1;
+    for i in 0..n * n {
+        k = next_random(k);
+        cost[i] = k % 9 + 1;
+    }
+    let distance = Array<Int>(n * n);
+    distance.fill(2147483647);
+    let heap = List<Long>();
+    distance[0] = 0;
+    heap_push(heap, 0L);
+    while heap.count > 0 {
+        let entry = heap_pop(heap);
+        let node = Int(entry % 1048576L);
+        let d = Int(entry / 1048576L);
+        if d > distance[node] {
+            continue;
+        }
+        let row = node / n;
+        let column = node % n;
+        for side in 0..4 {
+            var r = row;
+            var c = column;
+            if side == 0 {
+                r -= 1;
+            } else if side == 1 {
+                r += 1;
+            } else if side == 2 {
+                c -= 1;
+            } else {
+                c += 1;
+            }
+            if r >= 0 && r < n && c >= 0 && c < n {
+                let next = r * n + c;
+                let reached = d + cost[next];
+                if reached < distance[next] {
+                    distance[next] = reached;
+                    heap_push(heap, Long(reached) * 1048576L + Long(next));
+                }
+            }
+        }
+    }
+    var total = 0L;
+    for d in distance {
+        total += Long(d);
+    }
+    return total;
+}
+
+fn t_life() -> Long {
+    let n = 256;
+    var cells = Array<Int>(n * n);
+    var next = Array<Int>(n * n);
+    var k = 1;
+    for i in 0..n * n {
+        k = next_random(k);
+        cells[i] = if k % 3 == 0 { 1 } else { 0 };
+    }
+    for _round in 0..200 {
+        for r in 0..n {
+            let up = (r + n - 1) % n * n;
+            let down = (r + 1) % n * n;
+            let row = r * n;
+            for c in 0..n {
+                let left = if c == 0 { n - 1 } else { c - 1 };
+                let right = if c == n - 1 { 0 } else { c + 1 };
+                let near = cells[up + left] + cells[up + c] + cells[up + right] + cells[row + left] + cells[row + right] + cells[down + left] + cells[down + c] + cells[down + right];
+                next[row + c] = if near == 3 || near == 2 && cells[row + c] == 1 { 1 } else { 0 };
+            }
+        }
+        let t = cells;
+        cells = next;
+        next = t;
+    }
+    var alive = 0L;
+    for i in 0..n * n {
+        alive += Long(cells[i]) * Long(i % 7 + 1);
+    }
+    return alive;
+}
+
+fn t_lz() -> Long {
+    let n = 1000000;
+    let data = Array<Int>(n);
+    var k = 1;
+    for i in 0..n {
+        k = next_random(k);
+        data[i] = if i < 64 || k % 16 == 0 { k % 26 } else { data[i - 31 - k % 2] };
+    }
+    let head = Array<Int>(65536);
+    head.fill(-1);
+    let tokens = List<Int>();
+    var i = 0;
+    while i < n {
+        var length = 0;
+        var back = 0;
+        if i + 3 < n {
+            let hash = (data[i] * 1489 + data[i + 1] * 331 + data[i + 2] * 31) % 65536;
+            let candidate = head[hash];
+            head[hash] = i;
+            if candidate >= 0 {
+                while length < 255 && i + length < n && data[candidate + length] == data[i + length] {
+                    length += 1;
+                }
+                back = i - candidate;
+            }
+        }
+        if length >= 4 {
+            tokens.append(back);
+            tokens.append(length);
+            i += length;
+        } else {
+            tokens.append(0);
+            tokens.append(data[i]);
+            i += 1;
+        }
+    }
+    let copy = Array<Int>(n);
+    var at = 0;
+    var t = 0;
+    while t < tokens.count {
+        let back = tokens[t];
+        let length = tokens[t + 1];
+        t += 2;
+        if back == 0 {
+            copy[at] = length;
+            at += 1;
+        } else {
+            for _j in 0..length {
+                copy[at] = copy[at - back];
+                at += 1;
+            }
+        }
+    }
+    var check = 0L;
+    for value in copy {
+        check = (check * 31L + Long(value)) % 1000000007L;
+    }
+    return check + Long(tokens.count);
+}
+
+fn t_vm() -> Long {
+    let code = [
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        2,
+        1,
+        1,
+        1,
+        0,
+        1500000,
+        6,
+        0,
+        7,
+        36,
+        1,
+        0,
+        1,
+        1,
+        0,
+        3,
+        4,
+        0,
+        3,
+        0,
+        0,
+        1000003,
+        5,
+        0,
+        2,
+        0,
+        8,
+        38,
+        9,
+        0,
+        9,
+        0,
+        1,
+        1,
+        0,
+        1,
+        3,
+        0,
+        2,
+        1,
+        8,
+        8
+    ];
+    let stack = Array<Int>(16);
+    let slots = Array<Int>(4);
+    var top = 0;
+    var at = 0;
+    while true {
+        let operation = code[at];
+        let argument = code[at + 1];
+        at += 2;
+        switch operation {
+            case 0 {
+                stack[top] = argument;
+                top += 1;
+            }
+            case 1 {
+                stack[top] = slots[argument];
+                top += 1;
+            }
+            case 2 {
+                top -= 1;
+                slots[argument] = stack[top];
+            }
+            case 3 {
+                top -= 1;
+                stack[top - 1] = stack[top - 1] + stack[top];
+            }
+            case 4 {
+                top -= 1;
+                stack[top - 1] = stack[top - 1] * stack[top];
+            }
+            case 5 {
+                top -= 1;
+                stack[top - 1] = stack[top - 1] % stack[top];
+            }
+            case 6 {
+                top -= 1;
+                stack[top - 1] = if stack[top - 1] < stack[top] { 1 } else { 0 };
+            }
+            case 7 {
+                top -= 1;
+                if stack[top] == 0 {
+                    at = argument;
+                }
+            }
+            case 8 {
+                at = argument;
+            }
+            default {
+                return Long(slots[0]);
+            }
+        }
+    }
+    return 0L;
+}
+
+fn t_bigint() -> Long {
+    let limbs = List<Long>();
+    limbs.append(1L);
+    for factor in 2..=5000 {
+        var carry = 0L;
+        for i in 0..limbs.count {
+            let value = limbs[i] * Long(factor) + carry;
+            limbs[i] = value % 1000000000L;
+            carry = value / 1000000000L;
+        }
+        while carry > 0L {
+            limbs.append(carry % 1000000000L);
+            carry = carry / 1000000000L;
+        }
+    }
+    var digits = 0L;
+    for limb in limbs {
+        var rest = limb;
+        while rest > 0L {
+            digits += rest % 10L;
+            rest = rest / 10L;
+        }
+    }
+    return digits;
+}
+
+fn rotate(x: Long, n: Int) -> Long {
+    return (x >> n) | ((x << (32 - n)) & 4294967295L);
+}
+
+fn t_hash32() -> Long {
+    let mask = 4294967295L;
+    let constants = Array<Long>(64);
+    var seed = 1;
+    for i in 0..64 {
+        seed = next_random(seed);
+        constants[i] = Long(seed);
+    }
+    let state = Array<Long>(8);
+    for i in 0..8 {
+        seed = next_random(seed);
+        state[i] = Long(seed);
+    }
+    let w = Array<Long>(64);
+    for block in 0..60000 {
+        for i in 0..16 {
+            w[i] = (Long(block) * 2654435L + Long(i) * 40503L) & mask;
+        }
+        for i in 16..64 {
+            let s0 = rotate(w[i - 15], 7) ^ rotate(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            let s1 = rotate(w[i - 2], 17) ^ rotate(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & mask;
+        }
+        var a = state[0];
+        var b = state[1];
+        var c = state[2];
+        var d = state[3];
+        var e = state[4];
+        var f = state[5];
+        var g = state[6];
+        var h = state[7];
+        for i in 0..64 {
+            let s1 = rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25);
+            let choice = (e & f) ^ ((e ^ mask) & g);
+            let t1 = (h + s1 + choice + constants[i] + w[i]) & mask;
+            let s0 = rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            h = g;
+            g = f;
+            f = e;
+            e = (d + t1) & mask;
+            d = c;
+            c = b;
+            b = a;
+            a = (t1 + s0 + majority) & mask;
+        }
+        state[0] = (state[0] + a) & mask;
+        state[1] = (state[1] + b) & mask;
+        state[2] = (state[2] + c) & mask;
+        state[3] = (state[3] + d) & mask;
+        state[4] = (state[4] + e) & mask;
+        state[5] = (state[5] + f) & mask;
+        state[6] = (state[6] + g) & mask;
+        state[7] = (state[7] + h) & mask;
+    }
+    var result = 0L;
+    for value in state {
+        result = result ^ value;
+    }
+    return result;
+}
+
+record Edge {
+    from: Int;
+    to: Int;
+    weight: Int;
+}
+
+fn root_of(parents: Array<Int>, start: Int) -> Int {
+    var x = start;
+    while parents[x] != x {
+        parents[x] = parents[parents[x]];
+        x = parents[x];
+    }
+    return x;
+}
+
+fn weight_of(edge: Edge) -> Int {
+    return edge.weight;
+}
+
+fn t_kruskal() -> Long {
+    let n = 100000;
+    let edges = List<Edge>();
+    var k = 1;
+    for _i in 0..400000 {
+        k = next_random(k);
+        let a = k % n;
+        k = next_random(k);
+        let b = k % n;
+        k = next_random(k);
+        edges.append(Edge(a, b, k % 1000000));
+    }
+    edges.sort_by(weight_of);
+    let parents = Array<Int>(n);
+    for i in 0..n {
+        parents[i] = i;
+    }
+    var total = 0L;
+    for edge in edges {
+        let a = root_of(parents, edge.from);
+        let b = root_of(parents, edge.to);
+        if a != b {
+            parents[a] = b;
+            total += Long(edge.weight);
+        }
+    }
+    return total;
+}
+
+class Tree(value: Int) {
+    key: Int = value;
+    var left: Tree? = none<Tree>();
+    var right: Tree? = none<Tree>();
+}
+
+fn t_bst() -> Long {
+    var k = next_random(1);
+    let root = Tree(k);
+    var depth = 0L;
+    for _i in 0..200000 {
+        k = next_random(k);
+        var node = root;
+        while k != node.key {
+            depth += 1L;
+            if k < node.key {
+                if !node.left.has_value {
+                    node.left = some<Tree>(Tree(k));
+                    break;
+                }
+                node = node.left.value;
+            } else {
+                if !node.right.has_value {
+                    node.right = some<Tree>(Tree(k));
+                    break;
+                }
+                node = node.right.value;
+            }
+        }
+    }
+    return depth;
+}
+
+fn t_knapsack() -> Long {
+    let capacity = 100000;
+    let best = Array<Int>(capacity + 1);
+    var k = 1;
+    for _item in 0..200 {
+        k = next_random(k);
+        let weight = k % 5000 + 1;
+        k = next_random(k);
+        let value = k % 1000 + 1;
+        var c = capacity;
+        while c >= weight {
+            let taken = best[c - weight] + value;
+            if taken > best[c] {
+                best[c] = taken;
+            }
+            c -= 1;
+        }
+    }
+    return Long(best[capacity]);
+}
+
+fn t_lu() -> Long {
+    let n = 450;
+    let a = Array<Double>(n * n);
+    var k = 1;
+    for i in 0..n * n {
+        k = next_random(k);
+        a[i] = Double(k % 1000) / 10.0 + 1.0;
+    }
+    var sum = 0.0;
+    for c in 0..n {
+        var pivot = c;
+        for r in c + 1..n {
+            if math.abs(a[r * n + c]) > math.abs(a[pivot * n + c]) {
+                pivot = r;
+            }
+        }
+        if pivot != c {
+            for j in 0..n {
+                let t = a[c * n + j];
+                a[c * n + j] = a[pivot * n + j];
+                a[pivot * n + j] = t;
+            }
+        }
+        let diagonal = a[c * n + c];
+        sum += math.abs(diagonal);
+        for r in c + 1..n {
+            let factor = a[r * n + c] / diagonal;
+            for j in c..n {
+                a[r * n + j] -= factor * a[c * n + j];
+            }
+        }
+    }
+    return Long(sum * 10.0);
+}
+
+class Usage(user: Text, position: Int) {
+    name: Text = user;
+    order: Int = position;
+    var requests: Int = 0;
+    var bytes: Long = 0L;
+}
+
+fn t_logs() -> Long {
+    let output = text.builder();
+    var k = 1;
+    for i in 0..100000 {
+        k = next_random(k);
+        output.append("2026-01-02 user");
+        output.append_int(k % 2000);
+        output.append(" GET /page/");
+        output.append_int(i % 50);
+        output.append(" 200 ");
+        output.append_int(k % 10000);
+        output.append("\n");
+    }
+    let usages = HashMap<Text, Usage>();
+    for line in text.lines(output.to_text()) {
+        let fields = text.split(line, " ");
+        let found = usages.try_get(fields[1]);
+        let usage: Usage = if found.has_value { found.value } else { Usage(fields[1], usages.count) };
+        if !found.has_value {
+            usages.set(fields[1], usage);
+        }
+        usage.requests += 1;
+        usage.bytes += Long(text.try_parse_int(fields[5]).value_or(0));
+    }
+    let sorted = usages.values();
+    sorted.sort_with(fn(a: Usage, b: Usage) -> Int {
+        if a.bytes != b.bytes {
+            return if a.bytes > b.bytes { -1 } else { 1 };
+        }
+        return a.order - b.order;
+    });
+    var result = 0L;
+    for i in 0..sorted.count {
+        result = (result * 31L + sorted[i].bytes + Long(sorted[i].requests) + Long(text.length(sorted[i].name))) % 1000000007L;
+    }
+    return result;
+}
+
+fn t_collatz() -> Long {
+    var longest = 0;
+    var best = 0;
+    for start in 1..300000 {
+        var n = Long(start);
+        var steps = 0;
+        while n != 1L {
+            if n % 2L == 0L {
+                n = n / 2L;
+            } else {
+                n = 3L * n + 1L;
+            }
+            steps += 1;
+        }
+        if steps > longest {
+            longest = steps;
+            best = start;
+        }
+    }
+    return Long(best) * 1000L + Long(longest);
+}
+
+enum Token {
+    Number(value: Double),
+    Add,
+    Subtract,
+    Average,
+}
+
+fn t_rpn() -> Long {
+    let tokens = List<Token>();
+    tokens.append(Token.Number(1.0));
+    var k = 1;
+    for _i in 0..200000 {
+        k = next_random(k);
+        tokens.append(Token.Number(Double(k % 100)));
+        if k % 4 == 0 {
+            tokens.append(Token.Add);
+        } else if k % 4 == 1 {
+            tokens.append(Token.Subtract);
+        } else {
+            tokens.append(Token.Average);
+        }
+    }
+    let stack = Array<Double>(8);
+    var total = 0.0;
+    for _round in 0..20 {
+        var top = 0;
+        for token in tokens {
+            match token {
+                case Number(value) {
+                    stack[top] = value;
+                    top += 1;
+                }
+                case Add {
+                    top -= 1;
+                    stack[top - 1] = stack[top - 1] + stack[top];
+                }
+                case Subtract {
+                    top -= 1;
+                    stack[top - 1] = stack[top - 1] - stack[top];
+                }
+                case Average {
+                    top -= 1;
+                    stack[top - 1] = (stack[top - 1] + stack[top]) * 0.5;
+                }
+            }
+        }
+        total += stack[0];
+    }
+    return Long(total * 10.0);
+}
+
+fn measure(name: Text, work: Fn<(), Long>) -> Void {
+    let chosen = env.argument(0);
+    if chosen.has_value && chosen.value != name {
+        return;
+    }
+    var best = 9223372036854775807L;
+    var result = 0L;
+    for _i in 0..5 {
+        let start = time.monotonic_ticks();
+        result = work();
+        let elapsed = time.elapsed_microseconds(start, time.monotonic_ticks());
+        if elapsed < best {
+            best = elapsed;
+        }
+    }
+    print($"{name} {Double(best) / 1000.0} {result}");
+}
+
+fn main() -> Void {
+    measure("json", t_json);
+    measure("dijkstra", t_dijkstra);
+    measure("life", t_life);
+    measure("lz", t_lz);
+    measure("vm", t_vm);
+    measure("bigint", t_bigint);
+    measure("hash32", t_hash32);
+    measure("kruskal", t_kruskal);
+    measure("bst", t_bst);
+    measure("knapsack", t_knapsack);
+    measure("lu", t_lu);
+    measure("logs", t_logs);
+    measure("collatz", t_collatz);
+    measure("rpn", t_rpn);
+}

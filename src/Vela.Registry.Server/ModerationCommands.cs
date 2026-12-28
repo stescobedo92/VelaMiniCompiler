@@ -15,7 +15,7 @@ internal static class ModerationCommands
                                                            remove every version of a package and block its name
         vela-registry disable-account HANDLE [--reason TEXT] [--yes]
                                                            close an account for good and remove every version that it published
-        vela-registry audit                                list what the commands above changed
+        vela-registry audit                                list what the operator commands changed
         """;
 
     private static readonly (string Option, string Column)[] LimitOptions =

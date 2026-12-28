@@ -990,20 +990,33 @@ internal sealed class DapServer : IDisposable
 
         private static string ResolveVelaPath(string? configured)
         {
-            if (!string.IsNullOrWhiteSpace(configured))
+            var chosen = string.IsNullOrWhiteSpace(configured) ? Environment.GetEnvironmentVariable("VELA_PATH") : configured;
+            if (string.IsNullOrEmpty(chosen))
             {
-                return configured;
+                chosen = "vela";
             }
 
-            if (Environment.GetEnvironmentVariable("VELA_PATH") is { Length: > 0 } fromEnvironment)
-            {
-                return fromEnvironment;
-            }
-
-            var executable = OperatingSystem.IsWindows() ? "vela.exe" : "vela";
-            var adjacent = Path.Combine(AppContext.BaseDirectory, executable);
-            return File.Exists(adjacent) ? adjacent : executable;
+            return Path.GetFileName(chosen) != chosen ? chosen : FindProgram(chosen)
+                ?? throw new InvalidOperationException($"'{chosen}' is not beside the debug adapter or in the folders of PATH. Set 'velaPath' to the path of the compiler.");
         }
+
+        /// <summary>
+        /// Returns the absolute path of a program that is beside this one or in one of the absolute folders of <c>PATH</c>, or null.
+        /// </summary>
+        private static string? FindProgram(string name)
+        {
+            // Windows completes a name without an extension with .exe when it starts a program.
+            var file = OperatingSystem.IsWindows() && !Path.HasExtension(name) ? name + ".exe" : name;
+            return (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(Path.IsPathFullyQualified)
+                .Prepend(AppContext.BaseDirectory)
+                .Select(folder => Path.Combine(folder, file))
+                .FirstOrDefault(IsExecutable);
+        }
+
+        private static bool IsExecutable(string path) => File.Exists(path)
+            && (OperatingSystem.IsWindows() || (File.GetUnixFileMode(path) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0);
 
         private async Task AcceptAndServeAsync()
         {

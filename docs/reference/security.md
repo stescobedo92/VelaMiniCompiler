@@ -33,6 +33,17 @@ findings SEC-01 through SEC-12.
   index cannot move the publish endpoint to cleartext or to another origin.
   There is no built-in registry that could receive a key by mistake.
 
+## Tools of the compiler {#tools}
+
+- **Programs.** `vela` starts `dotnet`, Clang and the linker of a kernel by
+  their full path. It looks for them in the absolute folders of `PATH`, for the
+  linker also beside Clang and, on Windows, for Clang also where LLVM and Visual
+  Studio install it. The debug adapter looks for `vela` beside itself and then in
+  `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` and `velaPath` accept a path, or a
+  name to look for.
+- **Runtime.** A build compiles the runtime projects that are installed with the
+  compiler. The folder of your program does not change which ones.
+
 ## Runtime adapters
 
 - **SQL:** prefer `execute_params`/`query_params`; values bind through the

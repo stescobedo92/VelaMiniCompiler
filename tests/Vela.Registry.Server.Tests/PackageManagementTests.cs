@@ -125,6 +125,89 @@ public sealed class PackageManagementTests
         Assert.Equal(JsonValueKind.Null, (await registry.GetJsonAsync("api/v1/packages/acme.demo/1.0.0")).GetProperty("deprecation").ValueKind);
     }
 
+    [Theory]
+    [InlineData("acme", "acme")]
+    [InlineData("acme-http_client", "acme.http.client")]
+    [InlineData("acme.-_http--client", "acme.http.client")]
+    [InlineData("acme.http-_", "acme.http")]
+    public void NamesFoldToTheirCommonForm(string name, string expected) => Assert.Equal(expected, SimilarNames.Fold(name));
+
+    [Fact]
+    public async Task ANewIdCannotDifferFromAnotherOnlyInItsSeparators()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var (anaKey, beaKey) = (await ana.CreateKeyAsync(), await bea.CreateKeyAsync());
+        await registry.PublishAsync(anaKey, "acme.http-client");
+        foreach (var name in new[] { "acme-http-client", "acme_http.client", "acme.http--client", "acme.http.client_" })
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "name_too_similar", await registry.PushAsync(TestArchive.Create(name), beaKey));
+        }
+
+        // The rule is about new ids that match, whoever publishes them.
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "name_too_similar", await registry.PushAsync(TestArchive.Create("acme-http-client"), anaKey));
+        await registry.PublishAsync(anaKey, "acme.http-client", "1.1.0");
+        await registry.PublishAsync(beaKey, "acme.httpclient");
+
+        // The name of a removed package stays blocked, and so do the similar ones.
+        await registry.CommandAsync("remove-package", "acme.http-client", "--yes");
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "name_too_similar", await registry.PushAsync(TestArchive.Create("acme-http-client"), beaKey));
+    }
+
+    [Fact]
+    public async Task OfTwoSimilarIdsPublishedTogetherOnlyOneIsAccepted()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var keys = new[] { await ana.CreateKeyAsync(), await bea.CreateKeyAsync() };
+        for (var round = 0; round < 5; round++)
+        {
+            var name = $"acme{round}";
+            var responses = await Task.WhenAll(
+                registry.PushAsync(TestArchive.Create(name + ".demo"), keys[0]), registry.PushAsync(TestArchive.Create(name + "-demo"), keys[1]));
+            Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], responses.Select(static response => response.StatusCode).Order());
+            Array.ForEach(responses, static response => response.Dispose());
+        }
+    }
+
+    [Fact]
+    public async Task AnImportCanAddSimilarIds()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        var directory = Directory.CreateDirectory(Path.Combine(registry.Root, "archives")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(directory, "a.vpkg"), TestArchive.Create("acme-demo"));
+        await RegistryCommands.ImportAsync(registry.Services, directory, "ana", TextWriter.Null);
+        await registry.GetJsonAsync("api/v1/packages/acme-demo");
+    }
+
+    [Fact]
+    public async Task ReservedPrefixesAlsoCoverOtherSeparators()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var admin = await registry.SignInAdminAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var (anaKey, beaKey) = (await ana.CreateKeyAsync(), await bea.CreateKeyAsync());
+        await registry.PublishAsync(beaKey, "acme-before");
+        await Browser.SucceedAsync(admin.PostAsync("api/v1/admin/prefixes", new { prefix = "acme", owner = "ana" }));
+        await Browser.SucceedAsync(admin.PostAsync("api/v1/admin/prefixes", new { prefix = "acme-labs", owner = "bea" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await admin.PostAsync("api/v1/admin/prefixes", new { prefix = "acme.labs", owner = "ana" }));
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "prefix_reserved", await registry.PushAsync(TestArchive.Create("acme-new"), beaKey));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "prefix_reserved", await registry.PushAsync(TestArchive.Create("acme_new.x"), beaKey));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "prefix_reserved", await registry.PushAsync(TestArchive.Create("acme_labs"), anaKey));
+        await registry.PublishAsync(anaKey, "acme-new");
+        await registry.PublishAsync(beaKey, "acme-labs.x");
+        await registry.PublishAsync(beaKey, "acme-before", "1.1.0");
+
+        // An older package with a similar id does not take names from the owner of the prefix.
+        await registry.PublishAsync(anaKey, "acme.before");
+    }
+
     [Fact]
     public async Task ReservedPrefixesProtectNewIdsAndMarkVerifiedPackages()
     {

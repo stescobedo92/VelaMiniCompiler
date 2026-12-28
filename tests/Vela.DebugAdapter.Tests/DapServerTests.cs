@@ -89,6 +89,52 @@ public sealed class DapServerTests
     }
 
     [Fact]
+    public async Task ACompilerWithoutAFolderComesFromThePath()
+    {
+        const string name = "vela-test-compiler";
+        var original = Directory.GetCurrentDirectory();
+        var working = Directory.CreateTempSubdirectory("vela-dap-").FullName;
+        var file = Path.Combine(working, OperatingSystem.IsWindows() ? name + ".exe" : name);
+        if (OperatingSystem.IsWindows())
+        {
+            File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), file);
+        }
+        else
+        {
+            await File.WriteAllTextAsync(file, "#!/bin/sh\n");
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        try
+        {
+            // The tests of this class run one after another, and the project has no other class.
+            Directory.SetCurrentDirectory(working);
+            var requests = Frame(new JsonObject
+            {
+                ["seq"] = 1,
+                ["type"] = "request",
+                ["command"] = "launch",
+                ["arguments"] = new JsonObject { ["program"] = file, ["velaPath"] = name }
+            }) + Frame(new JsonObject { ["seq"] = 2, ["type"] = "request", ["command"] = "configurationDone" })
+                + Frame(new JsonObject { ["seq"] = 3, ["type"] = "request", ["command"] = "disconnect" });
+            using var input = new MemoryStream(Encoding.UTF8.GetBytes(requests));
+            using var output = new MemoryStream();
+            using var server = new DapServer(input, output);
+
+            Assert.Equal(0, await server.RunAsync());
+
+            var started = Assert.Single(ParseResponses(output), static item => (string?)item["command"] == "configurationDone");
+            Assert.False((bool)started["success"]!);
+            Assert.Contains("PATH", (string?)started["message"], StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(original);
+            Directory.Delete(working, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task InitializeAndSetBreakpointsRoundTrip()
     {
         var programPath = Path.Combine(Path.GetTempPath(), $"vela-dap-test-{Guid.NewGuid():N}.vela");

@@ -171,6 +171,17 @@ public sealed partial class VelaPackageResolver
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: duplicate dependency '{dependencyName}'.");
                 }
 
+                // They would fail later, in the file system, without the name of the manifest.
+                if (spec.Path?.Contains('\0') is true)
+                {
+                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a null character in its path.");
+                }
+
+                if (spec.Source is { } source && !IsUsableSource(source))
+                {
+                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a source that is empty or has a null character.");
+                }
+
                 if (spec.Path is null)
                 {
                     dependencies.Add(new VelaPackageDependency(dependencyName, string.Empty, spec.VersionRange, spec.Source));
@@ -222,6 +233,11 @@ public sealed partial class VelaPackageResolver
             NuGet = managed.OrderBy(item => item.Id, StringComparer.Ordinal).ToArray()
         };
     }
+
+    // "%00" in a file URL is a null character too.
+    private static bool IsUsableSource(string source) =>
+        !string.IsNullOrWhiteSpace(source) && !source.Contains('\0')
+        && !(Uri.TryCreate(source, UriKind.Absolute, out var address) && address.IsFile && address.LocalPath.Contains('\0'));
 
     /// <summary>Finds a restored copy that was verified against the dependency's registry.</summary>
     private static VelaLocatedPackage FindInCache(VelaPackageRequest request)

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Console;
 using MinDataRate = Microsoft.AspNetCore.Server.Kestrel.Core.MinDataRate;
 
 namespace Vela.Registry.Server;
@@ -12,6 +13,9 @@ namespace Vela.Registry.Server;
 /// <summary>Builds the registry host.</summary>
 public static class RegistryApplication
 {
+    /// <summary>For answers that are data: a browser that opens one directly loads, runs and embeds nothing.</summary>
+    internal const string ContentPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
     // Everything but a package upload is small JSON.
     private const int MaxJsonBodyBytes = 64 * 1024;
 
@@ -23,6 +27,8 @@ public static class RegistryApplication
     {
         var builder = WebApplication.CreateSlimBuilder(args);
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        // The slim builder chooses the text format after it reads the configuration, so the format of the operator is read again.
+        builder.Services.Configure<ConsoleLoggerOptions>(builder.Configuration.GetSection("Logging:Console"));
         configure?.Invoke(builder);
         var settings = RegistrySettings.FromConfiguration(builder.Configuration);
         builder.WebHost.ConfigureKestrel(options =>
@@ -49,7 +55,7 @@ public static class RegistryApplication
         PackagePublisher.EmptyUploads(settings, app.Services.GetRequiredService<TimeProvider>().GetUtcNow());
         app.Services.GetRequiredService<RegistryTrust>().PublishRoots(settings.RootsPath);
         app.Services.GetRequiredService<TargetsPublisher>().RenewAsync(CancellationToken.None).GetAwaiter().GetResult();
-        app.Use(AddDefaultHeaders);
+        AddDefaultHeaders(app, settings);
         app.UseExceptionHandler();
         app.UseStatusCodePages();
         if (settings.TrustedProxies.Count != 0)
@@ -96,6 +102,7 @@ public static class RegistryApplication
         services.AddSingleton<FailureThrottle>();
         services.AddSingleton<AccountService>();
         services.AddSingleton<RequestGuard>();
+        services.AddSingleton<SecurityLog>();
         services.AddSingleton<DownloadCounter>();
     }
 
@@ -121,20 +128,37 @@ public static class RegistryApplication
         key, _ => new FixedWindowRateLimiterOptions { PermitLimit = permits, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 });
 
     // The exception handler clears the headers of a failed response, so the defaults are added when it starts.
-    private static Task AddDefaultHeaders(HttpContext context, RequestDelegate next)
+    private static void AddDefaultHeaders(WebApplication app, RegistrySettings settings)
     {
-        context.Response.OnStarting(static state =>
+        Func<object, Task> add = state =>
         {
-            var headers = ((HttpContext)state).Response.Headers;
+            var context = (HttpContext)state;
+            var headers = context.Response.Headers;
             headers.XContentTypeOptions = "nosniff";
+            headers["Referrer-Policy"] = "no-referrer";
+            if (headers.ContentSecurityPolicy.Count == 0)
+            {
+                headers.ContentSecurityPolicy = ContentPolicy;
+            }
+
             if (headers.CacheControl.Count == 0)
             {
                 headers.CacheControl = "no-store";
             }
 
+            if (settings.RequireHttps && context.Request.IsHttps)
+            {
+                // Other sites below this domain are not the registry's to decide on, so it does not include them.
+                headers.StrictTransportSecurity = "max-age=31536000";
+            }
+
             return Task.CompletedTask;
-        }, context);
-        return next(context);
+        };
+        app.Use((context, next) =>
+        {
+            context.Response.OnStarting(add, context);
+            return next(context);
+        });
     }
 
     private static async Task WriteProblems(HttpContext context, RequestDelegate next)
@@ -145,7 +169,9 @@ public static class RegistryApplication
         }
         catch (RegistryProblem problem) when (!context.Response.HasStarted)
         {
+            context.RequestServices.GetRequiredService<SecurityLog>().Refused(context, problem);
             context.Response.Headers.CacheControl = "no-store";
+            RemoveCookie(context);
             if (problem.RetryAfter is { } wait)
             {
                 context.Response.Headers.RetryAfter = Math.Max(1, (long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
@@ -155,6 +181,7 @@ public static class RegistryApplication
         }
         catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
         {
+            RemoveCookie(context);
             // The exception text may quote the request, so it is not repeated.
             await (exception.StatusCode switch
             {
@@ -168,6 +195,13 @@ public static class RegistryApplication
             // The client is gone; there is nobody to answer.
         }
     }
+
+    /// <summary>
+    /// Keeps a refusal from replacing the cookie of the browser: the request can have renewed a session whose token another
+    /// one replaced since then.
+    /// When the token is still good, the browser keeps the older expiry until the next renewal, a day later at most.
+    /// </summary>
+    private static void RemoveCookie(HttpContext context) => context.Response.Headers.SetCookie = default;
 
     private readonly record struct ClientKey(bool Write, ulong Network);
 }

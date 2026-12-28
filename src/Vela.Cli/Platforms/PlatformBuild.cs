@@ -103,11 +103,14 @@ internal static partial class VelaCommandLine
 internal sealed partial class PlatformBuild(CancellationToken cancellation) : IDisposable
 {
     private readonly DirectoryInfo _work = Directory.CreateTempSubdirectory("vela-platform-");
+
+    /// <summary>Returns the absolute path of Clang.</summary>
+    /// <exception cref="VelaPackageException">This computer has no Clang, or <c>VELA_CLANG</c> names a file that does not exist.</exception>
     internal static string ResolveClang()
     {
-        if (Environment.GetEnvironmentVariable("VELA_CLANG") is { Length: > 0 } compiler)
+        if (ChosenTool("VELA_CLANG") is { } compiler)
         {
-            return string.IsNullOrEmpty(Path.GetDirectoryName(compiler)) ? compiler : Path.GetFullPath(compiler);
+            return compiler;
         }
 
         if (OperatingSystem.IsWindows())
@@ -133,8 +136,13 @@ internal sealed partial class PlatformBuild(CancellationToken cancellation) : ID
             }
         }
 
-        return "clang";
+        return VelaTools.Find("clang") ?? throw new VelaPackageException("Install Clang and the target linker, or set VELA_CLANG to the compiler executable.");
     }
+
+    /// <summary>Returns the absolute path of the program that an environment variable names, or null when it is not set.</summary>
+    private static string? ChosenTool(string variable) => Environment.GetEnvironmentVariable(variable)?.Trim('"') is { Length: > 0 } program
+        ? VelaTools.Find(program) ?? throw new VelaPackageException($"{variable} names '{program}', which is not a file or a program in PATH.")
+        : null;
 
     private const int PeriodCounts = 11932;
     internal string PathTo(string name) => Path.Combine(_work.FullName, name);
@@ -238,8 +246,8 @@ internal sealed partial class PlatformBuild(CancellationToken cancellation) : ID
         await RunAsync(clang, [.. flags, .. defines, "drivers.c", "-o", "drivers.o"]);
         await RunAsync(clang, ["--target=i386-unknown-none-elf", "-c", "boot.S", "-o", "boot.o"]);
         var lld = OperatingSystem.IsWindows() ? "ld.lld.exe" : "ld.lld";
-        var bundled = Path.Combine(Path.GetDirectoryName(clang) ?? "", lld);
-        var linker = Environment.GetEnvironmentVariable("VELA_LLD") ?? (Path.IsPathFullyQualified(bundled) && File.Exists(bundled) ? bundled : lld);
+        var linker = ChosenTool("VELA_LLD") ?? VelaTools.Find(Path.Combine(Path.GetDirectoryName(clang)!, lld)) ?? VelaTools.Find(lld)
+            ?? throw new VelaPackageException("Install ld.lld, or set VELA_LLD to its executable.");
         await RunAsync(linker, ["-m", "elf_i386", "-T", "boot.ld", "--no-undefined", "boot.o", "drivers.o", "module.o", "-o", "boot.elf"]);
         if (analysis is not null)
         {

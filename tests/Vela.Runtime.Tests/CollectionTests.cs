@@ -142,6 +142,136 @@ public sealed class CollectionTests
     }
 
     [Fact]
+    public void Collections_AreFastWithKeysThatShareTheirHash()
+    {
+        // .NET gives each of these lists of keys only one hash.
+        const int Count = 60_000;
+        var longs = Keys(static index => ((long)index << 32) | (uint)index);
+        var doubles = Keys(static index => BitConverter.Int64BitsToDouble(((long)(index + 1) << 32) | (uint)(index + 1)));
+        var decimals = Keys(static index => new decimal(index, index, 0, false, 0));
+        var identifiers = Keys(static index => new Guid(index, 0, 0, BitConverter.GetBytes((long)index)));
+        var instants = Keys(static index => VelaInstant.FromMicroseconds(((long)index << 32) | (uint)index).Value);
+
+        Fill(longs);
+        Fill(doubles);
+        Fill(decimals);
+        Fill(identifiers);
+        Fill(instants);
+
+        static TKey[] Keys<TKey>(Func<int, TKey> key) where TKey : notnull
+        {
+            var keys = Enumerable.Range(0, Count).Select(key).ToArray();
+            Assert.Single(keys.Select(static item => item.GetHashCode()).Distinct());
+            return keys;
+        }
+
+        static void Fill<TKey>(TKey[] keys) where TKey : notnull
+        {
+            var map = new VelaHashMap<TKey, int>();
+            Run("HashMap", key => map.Set(key, 1), () => map.Count);
+            var set = new VelaHashSet<TKey>();
+            Run("HashSet", key => set.Add(key), () => set.Count);
+            var union = new VelaHashSet<TKey>().Union(new VelaHashSet<TKey>());
+            Run("Union", key => union.Add(key), () => union.Count);
+            var ordered = new VelaOrderedMap<TKey, int>();
+            Run("OrderedMap", key => ordered.Set(key, 1), () => ordered.Count);
+            var sorted = new VelaSortedMap<TKey, int>();
+            Run("SortedMap", key => sorted.Set(key, 1), () => sorted.Count);
+            var multiple = new VelaMultiMap<TKey, int>();
+            Run("MultiMap", key => multiple.Add(key, 1), () => multiple.Count);
+            var cache = new VelaLruCache<TKey, int>(Count);
+            Run("LruCache", key => cache.Set(key, 1), () => cache.Count);
+            var groups = new VelaUnionFind<TKey>();
+            Run("UnionFind", key => groups.MakeSet(key), () => groups.Count);
+
+            void Run(string name, Action<TKey> add, Func<int> count)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                foreach (var key in keys)
+                {
+                    add(key);
+                }
+
+                Assert.Equal(Count, count());
+                Assert.True(watch.ElapsedMilliseconds < 1500, $"{name} of {typeof(TKey).Name} took {watch.ElapsedMilliseconds} ms.");
+            }
+        }
+    }
+
+    [Fact]
+    public void Numbers_AreFastWhenTheyAreMultiplesOfTheSizeOfTheTable()
+    {
+        // .NET takes the place of a number from the rest of its division by the size of the table.
+        const int Size = 75431;
+        Fill(static index => unchecked(index * Size));
+        Fill(static index => unchecked((uint)index * Size));
+        Fill(static index => (long)index * Size);
+        Fill(static index => BitConverter.UInt32BitsToSingle((uint)index * Size));
+
+        static void Fill<TKey>(Func<int, TKey> key) where TKey : notnull
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var set = new VelaHashSet<TKey>();
+            var map = new VelaHashMap<TKey, string>();
+            for (var index = 0; index < 56_000; index++)
+            {
+                set.Add(key(index));
+                map.Set(key(index), "");
+            }
+
+            // Some of these Float are the same key, because they are not a number.
+            Assert.InRange(map.Count, 55_000, 56_000);
+            Assert.Equal(map.Count, set.Count);
+            Assert.True(watch.ElapsedMilliseconds < 1500, $"{typeof(TKey).Name} took {watch.ElapsedMilliseconds} ms.");
+        }
+    }
+
+    [Fact]
+    public void Dates_DoNotShareTheirPlace()
+    {
+        // The calendar has 1,892 days with the same place in a table of this size.
+        const int Size = 1931;
+        var places = Enumerable.Range(0, 1892).Select(static index => DateOnly.FromDayNumber(index * Size))
+            .GroupBy(static date => (uint)VelaKeyComparer<DateOnly>.Instance!.GetHashCode(date) % Size);
+        Assert.InRange(places.Max(static place => place.Count()), 1, 400);
+    }
+
+    [Fact]
+    public void EachComparer_HasItsOwnSecret()
+    {
+        Assert.Contains(Enumerable.Range(64, 100),
+            static number => VelaKeyComparer<int>.Instance!.GetHashCode(number) != VelaKeyComparer<uint>.Instance!.GetHashCode((uint)number));
+        Assert.Null(VelaKeyComparer<string>.Instance);
+    }
+
+    [Fact]
+    public void EqualNumbers_AreTheSameKey()
+    {
+        var decimals = new VelaHashSet<decimal> { 1.5m, 0m, decimal.MaxValue, 792281625142643375935439503m, -10m };
+        foreach (var other in new[] { 1.50m, 1.5000000000000000000000000000m, 0.000m, -0.0m, 792281625142643375935439503.0m, -10.00m })
+        {
+            Assert.False(decimals.Add(other), other.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // These need more than 64 bits.
+        Assert.True(decimals.Add(1234567890123456789012.5m));
+        Assert.False(decimals.Add(1234567890123456789012.500000m));
+        Assert.True(decimals.Add(-1234567890123456789012.5m));
+        Assert.True(decimals.Add(1.05m));
+        Assert.True(decimals.Add(15m));
+
+        var doubles = new VelaHashSet<double> { 0.0, double.NaN };
+        Assert.False(doubles.Add(-0.0));
+        Assert.False(doubles.Add(BitConverter.Int64BitsToDouble(0x7FF8000000001234)));
+        Assert.True(doubles.Add(double.Epsilon));
+
+        var floats = new VelaHashSet<float> { 0f, float.NaN };
+        Assert.False(floats.Add(-0f));
+        Assert.False(floats.Add(BitConverter.Int32BitsToSingle(0x7FC01234)));
+        Assert.True(floats.Add(float.Epsilon));
+    }
+
+    [Fact]
     public void InputMap_IsFastWithKeysThatShareTheirHash()
     {
         // In .NET all of these keys have the hash 0, and each insertion would compare the previous ones: 5 seconds in total.
