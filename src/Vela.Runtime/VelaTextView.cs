@@ -69,24 +69,15 @@ public static class VelaTextView
         Position(search.IsEmpty ? value.Length : value.LastIndexOf(search));
 
     /// <summary>Reads an Int.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Option<int> TryParseInt(ReadOnlySpan<char> value)
-    {
-        if (!TryReadWhole(value, out var number))
-        {
-            return TryParseOtherInt(value);
-        }
-
-        return number == (int)number ? Option.Some((int)number) : Option.None<int>();
-    }
+    public static Option<int> TryParseInt(ReadOnlySpan<char> value) =>
+        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<int>();
 
     /// <summary>Reads a Long.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Option<long> TryParseLong(ReadOnlySpan<char> value) => TryReadWhole(value, out var number) ? Option.Some(number) : TryParseOtherLong(value);
+    public static Option<long> TryParseLong(ReadOnlySpan<char> value) =>
+        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<long>();
 
     /// <summary>Reads a Double that is not infinite or NaN.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Option<double> TryParseDouble(ReadOnlySpan<char> value) => TryReadReal(value, out var number) ? Option.Some(number) : TryParseOtherDouble(value);
+    public static Option<double> TryParseDouble(ReadOnlySpan<char> value) => VelaRealReader.Read(value);
 
     /// <summary>Reads a Bool.</summary>
     public static Option<bool> TryParseBool(ReadOnlySpan<char> value) =>
@@ -95,105 +86,6 @@ public static class VelaTextView
     /// <summary>Reads a Decimal.</summary>
     public static Option<decimal> TryParseDecimal(ReadOnlySpan<char> value) =>
         decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<decimal>();
-
-    // Reads a number that only has digits, with or without a minus sign, and that fits in a Long for sure. .NET reads the other
-    // texts: those with spaces, a plus sign or more digits, and those that are not a number.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryReadWhole(ReadOnlySpan<char> value, out long number)
-    {
-        const int MaximumDigits = 18;
-
-        number = 0;
-        var negative = value is ['-', ..];
-        var digits = negative ? value[1..] : value;
-        if ((uint)(digits.Length - 1) >= MaximumDigits)
-        {
-            return false;
-        }
-
-        foreach (var character in digits)
-        {
-            var digit = (uint)character - '0';
-            if (digit > 9)
-            {
-                return false;
-            }
-
-            number = (number * 10) + digit;
-        }
-
-        number = negative ? -number : number;
-        return true;
-    }
-
-    // Reads a number with few digits, such as -12.5 or 1.5e-7, as a whole number and a power of ten. When a Double stores both
-    // without an error, their product or their quotient rounds only once, so it is the closest Double, as in .NET.
-    private static bool TryReadReal(ReadOnlySpan<char> value, out double number)
-    {
-        const int MaximumLength = 32;
-        const int MaximumDigits = 19;
-        const ulong MaximumWhole = 1UL << 53;
-
-        number = 0d;
-        if (value.Length > MaximumLength)
-        {
-            return false;
-        }
-
-        var negative = value is ['-', ..];
-        var text = negative ? value[1..] : value;
-        var whole = 0UL;
-        var exponent = 0L;
-        var point = -1;
-        var end = 0;
-        for (; end < text.Length; end++)
-        {
-            var digit = (uint)text[end] - '0';
-            if (digit <= 9)
-            {
-                whole = (whole * 10) + digit;
-            }
-            else if (text[end] == '.' && point < 0)
-            {
-                point = end;
-            }
-            else if (text[end] is 'e' or 'E' && TryReadExponent(text[(end + 1)..], out exponent))
-            {
-                break;
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        var digits = point < 0 ? end : end - 1;
-        var power = point < 0 ? exponent : exponent - (end - point - 1);
-        var powers = VelaRealText.PowersOfTen;
-        if (digits is 0 or > MaximumDigits || whole > MaximumWhole || Math.Abs(power) >= powers.Length)
-        {
-            return false;
-        }
-
-        number = power < 0 ? (long)whole / powers[(int)-power] : (long)whole * powers[(int)power];
-        number = negative ? -number : number;
-        return true;
-    }
-
-    private static bool TryReadExponent(ReadOnlySpan<char> text, out long exponent) =>
-        TryReadWhole(text is ['+', not '-', ..] ? text[1..] : text, out exponent);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Option<int> TryParseOtherInt(ReadOnlySpan<char> value) =>
-        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<int>();
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Option<long> TryParseOtherLong(ReadOnlySpan<char> value) =>
-        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<long>();
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Option<double> TryParseOtherDouble(ReadOnlySpan<char> value) =>
-        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) && double.IsFinite(result) ? Option.Some(result) : Option.None<double>();
 
     private static Option<int> Position(int index) => index < 0 ? Option.None<int>() : Option.Some(index);
 

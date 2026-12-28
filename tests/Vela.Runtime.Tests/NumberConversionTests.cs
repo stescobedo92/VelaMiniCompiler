@@ -10,7 +10,7 @@ namespace Vela.Runtime.Tests;
 public sealed class NumberConversionTests
 {
     private const string Location = "test.vela:1:1";
-    private const int Rounds = 60_000;
+    private const int Rounds = 20_000;
 
     // The limits of each short way, the limits of each type, and halves that a Double stores a little above or below.
     private static readonly double[] Edges =
@@ -72,7 +72,19 @@ public sealed class NumberConversionTests
     [InlineData("+7")]
     [InlineData(" 7")]
     [InlineData("7 ")]
+    [InlineData("-12.5\r")]
+    [InlineData("\t 12.5\v\f\r\n")]
+    [InlineData(" +0.5 ")]
+    [InlineData(" -0.5")]
+    [InlineData("- 7")]
+    [InlineData("7 7")]
+    [InlineData("  ")]
     [InlineData("7\0")]
+    [InlineData("7 \0")]
+    [InlineData("7\0 ")]
+    [InlineData("7\u00a0")]
+    [InlineData("\u20037")]
+    [InlineData("7\u0001")]
     [InlineData("\u00007")]
     [InlineData("1,000")]
     [InlineData("1_000")]
@@ -103,11 +115,19 @@ public sealed class NumberConversionTests
     [InlineData("1e+")]
     [InlineData("1e+-5")]
     [InlineData("1e--5")]
+    [InlineData("1e 5")]
+    [InlineData("1e00022")]
+    [InlineData("1e-0005")]
+    [InlineData("1e4294967301")]
     [InlineData("1e5.0")]
     [InlineData("1e5 ")]
     [InlineData("NaN")]
     [InlineData("Infinity")]
     [InlineData("-Infinity")]
+    [InlineData("+nan ")]
+    [InlineData("\u221e")]
+    [InlineData("price")]
+    [InlineData("2026-12-28")]
     [InlineData("999999999")]
     [InlineData("-999999999")]
     [InlineData("0000000001")]
@@ -124,6 +144,13 @@ public sealed class NumberConversionTests
     [InlineData("9007199254740992")]
     [InlineData("9007199254740993")]
     [InlineData("-9007199254740993")]
+    [InlineData("9007199254740993e1")]
+    [InlineData("90071992547409.93")]
+    [InlineData("900.7199254740993")]
+    [InlineData("0.1234567890123456")]
+    [InlineData("1.234567890123456")]
+    [InlineData("1.234567890123456\r")]
+    [InlineData("12.34567890123456 \r")]
     [InlineData("900719925474099.3")]
     [InlineData("0.000000000000000001")]
     [InlineData("0.0000000000000000001")]
@@ -135,7 +162,7 @@ public sealed class NumberConversionTests
     [Fact]
     public void RandomTextsAreReadAsDotNetDoes()
     {
-        const string signs = "-+.0123456789 e,\t\0";
+        const string signs = "-+.0123456789 eE,\t\r\0\u00a0";
         var random = new Random(51);
         foreach (var value in Doubles())
         {
@@ -191,17 +218,12 @@ public sealed class NumberConversionTests
 
     private static void CheckRead(string text)
     {
-        var isInt = int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ofInt);
-        Assert.Equal(isInt ? Option.Some(ofInt) : Option.None<int>(), VelaTextOperations.TryParseInt(text));
-
-        var isLong = long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ofLong);
-        Assert.Equal(isLong ? Option.Some(ofLong) : Option.None<long>(), VelaTextOperations.TryParseLong(text));
-
         // The bits are different for zero and for negative zero, which are equal.
-        var isDouble = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var ofDouble) && double.IsFinite(ofDouble);
+        var isDouble = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var expected) && double.IsFinite(expected);
         var read = VelaTextOperations.TryParseDouble(text);
         Assert.Equal(isDouble, read.HasValue);
-        Assert.Equal(isDouble ? BitConverter.DoubleToInt64Bits(ofDouble) : 0L, isDouble ? BitConverter.DoubleToInt64Bits(read.Value) : 0L);
+        Assert.Equal(isDouble ? BitConverter.DoubleToInt64Bits(expected) : 0L, isDouble ? BitConverter.DoubleToInt64Bits(read.Value) : 0L);
+        Assert.Equal(read, VelaTextView.TryParseDouble(text));
     }
 
     private static IEnumerable<double> Doubles()

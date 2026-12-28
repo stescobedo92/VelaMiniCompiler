@@ -62,9 +62,9 @@ public static partial class VelaTextOperations
     public static string FromLong(long value) => value.ToString(CultureInfo.InvariantCulture);
     public static string FromDouble(double value) => VelaRealText.Shortest(value);
     public static string FromBool(bool value) => value ? "true" : "false";
-    public static Option<int> TryParseInt(string value) => VelaTextView.TryParseInt(value);
-    public static Option<long> TryParseLong(string value) => VelaTextView.TryParseLong(value);
-    public static Option<double> TryParseDouble(string value) => VelaTextView.TryParseDouble(value);
+    public static Option<int> TryParseInt(string value) => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<int>();
+    public static Option<long> TryParseLong(string value) => long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<long>();
+    public static Option<double> TryParseDouble(string value) => VelaRealReader.Read(value);
     public static Option<bool> TryParseBool(string value) => bool.TryParse(value, out var result) ? Option.Some(result) : Option.None<bool>();
 
     public static string FromCodePoint(int value, string sourceLocation)
