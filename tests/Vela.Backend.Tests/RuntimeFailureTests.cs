@@ -322,7 +322,7 @@ public sealed class RuntimeFailureTests
         Assert.Contains(compilation.Diagnostics, static item => item.Code == "VEL3009" && item.Message.Contains("'kind'", StringComparison.Ordinal));
     }
 
-    private static VelaCompilation Compile(string code)
+    internal static VelaCompilation Compile(string code)
     {
         var compilation = VelaCompiler.Compile(new SourceText(code, "failure.vela"));
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
@@ -371,7 +371,7 @@ public sealed class RuntimeFailureTests
         return (process.ExitCode, await output, await error);
     }
 
-    private static string RuntimeProject(string name)
+    internal static string RuntimeProject(string name)
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
