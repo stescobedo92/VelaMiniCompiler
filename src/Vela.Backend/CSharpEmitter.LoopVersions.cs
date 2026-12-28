@@ -21,6 +21,9 @@ internal sealed partial class CSharpEmitter
     private const int MaximumVersionNodes = 200;
     private const int MaximumBodyVersions = 7;
 
+    // A loop with fewer iterations than this is not worth a look at the forecast.
+    private const int LeastIterations = 4;
+
     // The loop around the statement that is being written, and the function of both.
     private LoopShape? _loop;
     private BodyShape _shape = new(null);
@@ -164,16 +167,13 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        var starts = string.Empty;
-        if (places.Max(static place => place.Least) is > 0 and var least)
+        if (LengthOf(loop.Syntax, bounds, scope) is not { } length)
         {
-            if (LengthOf(loop.Syntax, bounds, scope) is not { } length)
-            {
-                return;
-            }
-
-            starts = $"{length} >= {least.ToString(CultureInfo.InvariantCulture)} && ";
+            return;
         }
+
+        var least = places.Max(static place => place.Least);
+        var races = least == 0;
 
         var number = _shape.Loops.FindIndex(other => ReferenceEquals(other, loop.Syntax));
         if (number < 0)
@@ -196,7 +196,7 @@ internal sealed partial class CSharpEmitter
             other = other.Replace(places[place].Normal, places[place].Write(forecast, place), StringComparison.Ordinal);
         }
 
-        starts += forecast + ".Starts()";
+        var starts = $"{length} >= {Math.Max(least, LeastIterations).ToString(CultureInfo.InvariantCulture)} && {forecast}.Starts({(races ? length : string.Empty)})";
         _writer.Truncate(start);
         _writer.WriteLine($"ref VelaForecast {forecast} = ref {BodyForecasts}.Item{(number + 1).ToString(CultureInfo.InvariantCulture)};");
         if (isSeparate)
@@ -228,7 +228,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine("{");
             }
 
-            _writer.WriteLine(forecast + ".Begin();");
+            _writer.WriteLine($"{forecast}.Begin({(races ? length : string.Empty)});");
             _writer.WriteLine("do");
             _writer.WriteLine("{");
             _writer.WriteLine(Header($"{forecast}.GoesOn() && {test}"));
@@ -243,6 +243,10 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine();
             _writer.WriteLine(Header(test));
             _writer.AppendGenerated(body);
+            if (condition is null && races)
+            {
+                _writer.WriteLine(forecast + ".End();");
+            }
         }
 
         string Header(string condition) => counter is null ? $"while ({condition})" : $"for (; {condition}; {advance})";

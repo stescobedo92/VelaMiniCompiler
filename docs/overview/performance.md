@@ -204,7 +204,12 @@ A processor starts the code after a condition before it knows the result. When i
 - **One jump for several elements.** `!used[c] && !left[row + c] && !right[row - c + n]` had a jump for each element. When the program has seen that all of them exist, it reads them and jumps once.
 - **An index that was already read.** After `a[i]`, the program knows that `i` is not negative and that `i + 1` fits in an `Int`, so `i += 1` has no check.
 
-The first two do more work to have fewer jumps, so they are only faster when the processor guesses wrong. That depends on the data, so the compiler writes two versions of the loop and the program chooses while it runs. It looks at 128 iterations of the new version. If the processor would guess them well, the loop goes back to the normal one, which is the same as before, and tries again later. Each thread chooses for itself.
+The first two do more work to have fewer jumps, so they are only faster when the processor guesses wrong. That depends on the data, so the compiler writes two versions of the loop, the new one and the same as before, and the program chooses while it runs:
+
+- With several elements in one comparison, it looks at 128 iterations of the new version. If the processor would guess them well, the loop goes back to the version of before, and tries again later.
+- With one jump for several elements, the loop starts with the version of before. After 131,072 iterations, the program measures some thousands of iterations of each version with the clock and goes on with the faster one. It measures again later, because the data can change. A loop of 65,536 iterations or more does not wait: the program looks at 128 iterations.
+
+Each thread chooses for itself. The choice changes the time and never the result.
 
 Every check that can fail is still there. If an element does not exist, the normal code reports it, with the same message, the same line and the same value of the index as before.
 
@@ -218,7 +223,7 @@ The loop with two versions cannot have `break`, `return`, a real number or anoth
 
 These cases take longer than before:
 
-- A loop that goes over about ten elements again and again, when one of them changes each time, takes about twice the time: 3 nanoseconds for each element and not 1.5. The processor had learned the others.
+- A loop of 5 to 10 iterations that starts very often takes about 5% more time, because it looks each time at which version to use.
 - A function that has one of these loops, but usually ends before it, takes up to one nanosecond more for each call.
 
 ## From 0.13 to 0.14 {#from-0-13}

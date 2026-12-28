@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Vela.Runtime;
 
 namespace Vela.Runtime.Tests;
@@ -6,7 +7,8 @@ namespace Vela.Runtime.Tests;
 public sealed class VelaForecastTests
 {
     private const int Judged = 128;
-    private const int Stretch = 2048;
+    private const int Stretch = 8192;
+    private const int LongLoop = 65_536;
     private const int Enough = 16;
 
     // Ends that repeat one of the last four are easy to guess.
@@ -96,12 +98,12 @@ public sealed class VelaForecastTests
 
     // The processor learns a loop that does the same each time, even without an order in it.
     [Theory]
-    [InlineData(10, 0, false)]
-    [InlineData(100, 0, false)]
-    [InlineData(100, 1, false)]
+    [InlineData(300, 0, false)]
+    [InlineData(300, 1, false)]
     [InlineData(1000, 0, false)]
-    [InlineData(20_000, 0, true)]
-    [InlineData(100, 100, true)]
+    [InlineData(5000, 0, false)]
+    [InlineData(50_000, 0, true)]
+    [InlineData(300, 300, true)]
     [InlineData(1000, 1000, true)]
     public void ALoopThatDoesTheSameEachTimeIsEasyUntilItIsTooLong(int length, int changes, bool isHard)
     {
@@ -132,30 +134,98 @@ public sealed class VelaForecastTests
             var starts = 0;
             for (var loop = 0; loop < 2000; loop++)
             {
-                if (!forecast.Starts())
-                {
-                    continue;
-                }
-
-                starts++;
-                forecast.Begin();
-                var iterations = 0;
-                do
-                {
-                    while (forecast.GoesOn() && iterations < length)
-                    {
-                        if (!forecast.IsSettled)
-                        {
-                            forecast.Remember(0, random.Next(4) == 0 ? 1 : 0);
-                        }
-
-                        iterations++;
-                    }
-                }
-                while (forecast.Stays(Enough));
+                starts += Run(ref forecast, length, _ => random.Next(4) == 0 ? 1 : 0) > 0 ? 1 : 0;
             }
 
             Assert.Equal(isWorthIt, starts > 1000);
+        }
+    }
+
+    // The normal version learns 131072 iterations, and then the versions take turns.
+    [Theory]
+    [InlineData(100)]
+    [InlineData(3000)]
+    [InlineData(10_000)]
+    [InlineData(60_000)]
+    public void TheFasterVersionWinsTheRace(int length)
+    {
+        // The loop before each turn of the normal version is part of it, but the clock starts after that loop.
+        var learning = 1 + (131_072 / length);
+        var turn = 1 + (4096 / length);
+        var race = 1 + (4 * (1 + turn + turn));
+
+        var forecast = default(VelaForecast);
+        var others = Race(ref forecast, length, learning + race + (400_000 / length), normalTime: 200, otherTime: 0);
+        Assert.InRange(others.IndexOf(true), learning + 1, learning + race);
+        Assert.DoesNotContain(false, others.Skip(learning + race));
+
+        forecast = default;
+        others = Race(ref forecast, length, learning + race + (3_000_000 / length), normalTime: 0, otherTime: 200);
+        Assert.InRange(others.IndexOf(true), learning + 1, learning + race);
+        Assert.InRange(others.Count(static isOther => isOther), 1, turn);
+    }
+
+    // The clock of the normal version does not count the loop that runs just after the other one.
+    [Fact]
+    public void ASmallDifferenceDecidesTheRaceToo()
+    {
+        foreach (var (normalTime, otherTime) in new[] { (20, 30), (30, 20) })
+        {
+            var forecast = default(VelaForecast);
+            var others = Race(ref forecast, 5000, 200, normalTime, otherTime);
+            Assert.InRange(others.Count(static isOther => isOther), otherTime < normalTime ? 100 : 1, otherTime < normalTime ? 200 : 4);
+        }
+    }
+
+    [Fact]
+    public void TheVersionsRaceAgainBecauseTheDataCanChange()
+    {
+        var forecast = default(VelaForecast);
+        Assert.True(Race(ref forecast, 10_000, 60, normalTime: 200, otherTime: 0)[^1]);
+        var others = Race(ref forecast, 10_000, 400, normalTime: 0, otherTime: 20);
+        Assert.InRange(others.LastIndexOf(true), 1, 100);
+    }
+
+    // The clock says less than the tests about a loop that starts once.
+    [Fact]
+    public void AVeryLongLoopDoesNotRace()
+    {
+        var random = new Random(20261228);
+        var forecast = default(VelaForecast);
+        Assert.Equal(LongLoop, Run(ref forecast, LongLoop, _ => random.Next(4), races: true));
+        forecast = default;
+        Assert.Equal(Judged, Run(ref forecast, LongLoop, static _ => 0, races: true));
+        forecast = default;
+        Assert.Equal(0, Run(ref forecast, LongLoop - 1, _ => random.Next(4), races: true));
+    }
+
+    // The length is a guess, and a while can have many more iterations.
+    [Fact]
+    public void ALoopThatIsLongerThanItSeemsLeavesTheRace()
+    {
+        var forecast = default(VelaForecast);
+        while (!forecast.Starts(1000) || !IsOther(ref forecast))
+        {
+        }
+
+        var iterations = 0;
+        do
+        {
+            while (forecast.GoesOn() && iterations < 10_000_000)
+            {
+                forecast.Remember(0, 0);
+                iterations++;
+            }
+        }
+        while (forecast.Stays(Enough));
+        Assert.InRange(iterations, 1000, 2 * LongLoop);
+
+        static bool IsOther(ref VelaForecast forecast)
+        {
+            forecast.Begin(1000);
+            var isOther = forecast.GoesOn();
+            forecast.End();
+            return isOther;
         }
     }
 
@@ -177,8 +247,10 @@ public sealed class VelaForecastTests
         Assert.Equal(other, one);
     }
 
-    [Fact]
-    public void ALoopInsideItselfAlwaysEnds()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALoopInsideItselfAlwaysEnds(bool races)
     {
         var random = new Random(20261228);
         var forecast = default(VelaForecast);
@@ -194,9 +266,10 @@ public sealed class VelaForecastTests
             }
 
             var index = 0;
-            if (forecast.Starts())
+            var length = races ? 8 : 0;
+            if (races ? forecast.Starts(length) : forecast.Starts())
             {
-                forecast.Begin();
+                forecast.Begin(length);
                 do
                 {
                     for (; forecast.GoesOn() && index < 8; index++)
@@ -214,18 +287,20 @@ public sealed class VelaForecastTests
                 iterations++;
                 Nest(ref forecast, depth - 1);
             }
+
+            forecast.End();
         }
     }
 
     /// <summary>Returns how many iterations of a loop use the version without jumps.</summary>
-    private static int Run(ref VelaForecast forecast, int length, Func<int, int> end)
+    private static int Run(ref VelaForecast forecast, int length, Func<int, int> end, bool races = false)
     {
-        if (!forecast.Starts())
+        if (!(races ? forecast.Starts(length) : forecast.Starts()))
         {
             return 0;
         }
 
-        forecast.Begin();
+        forecast.Begin(races ? length : 0);
         var iterations = 0;
         do
         {
@@ -241,5 +316,29 @@ public sealed class VelaForecastTests
         }
         while (forecast.Stays(Enough));
         return iterations;
+    }
+
+    /// <summary>Runs a loop many times. Returns whether each time used the version without jumps.</summary>
+    /// <param name="normalTime">The least nanoseconds of an iteration of the normal version.</param>
+    /// <param name="otherTime">The least nanoseconds of an iteration of the other one.</param>
+    private static List<bool> Race(ref VelaForecast forecast, int length, int loops, int normalTime, int otherTime)
+    {
+        var random = new Random(20261228);
+        var others = new List<bool>();
+        for (var loop = 0; loop < loops; loop++)
+        {
+            var end = Stopwatch.GetTimestamp();
+            var isOther = Run(ref forecast, length, _ => random.Next(4), races: true) == length;
+            end += (isOther ? otherTime : normalTime) * (long)length * Stopwatch.Frequency / 1_000_000_000;
+            while (Stopwatch.GetTimestamp() < end)
+            {
+                Thread.SpinWait(1);
+            }
+
+            forecast.End();
+            others.Add(isOther);
+        }
+
+        return others;
     }
 }

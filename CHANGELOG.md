@@ -14,7 +14,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-- Loops whose path depends on the data have two versions, and the program chooses while it runs. In the new one, a `while` that only moves an index, such as `while a[i] < pivot { i += 1; }`, compares four or more elements at once on x64 processors, and an `&&` or `||` of three or four elements of arrays has one jump instead of one for each element. While the processor can guess how they end, the loop uses the normal version. See [what they need and which cases take longer](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#after-0-14).
+- Loops whose path depends on the data have two versions, and the program chooses while it runs. In the new one, a `while` that only moves an index, such as `while a[i] < pivot { i += 1; }`, compares four or more elements at once on x64 processors, and an `&&` or `||` of three or four elements of arrays has one jump instead of one for each element. When the processor can guess how they end, the loop uses the normal version. See [what they need and which cases take longer](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#after-0-14).
 - `i += 1` and `i -= 1` have no check after the program has read or changed `a[i]`, because that index is not negative and the next one fits in an `Int`.
 
 ### Added

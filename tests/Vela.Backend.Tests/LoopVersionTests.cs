@@ -137,12 +137,12 @@ public sealed class LoopVersionTests
             }
 
             fn main() -> Void {
-                for n in 1..8 { print(place(0, n, Array<Bool>(n), Array<Bool>(2 * n), Array<Bool>(2 * n + 1))); }
+                for n in [1, 2, 3, 4, 5, 6, 7, 10] { print(place(0, n, Array<Bool>(n), Array<Bool>(2 * n), Array<Bool>(2 * n + 1))); }
             }
             """;
-        Assert.Equal(string.Join(Environment.NewLine, [1, 0, 0, 2, 10, 4, 40, string.Empty]), GeneratedProgram.RunBothWays(source));
+        Assert.Equal(string.Join(Environment.NewLine, [1, 0, 0, 2, 10, 4, 40, 724, string.Empty]), GeneratedProgram.RunBothWays(source));
         var generated = GeneratedProgram.Generate(source, optimize: true);
-        Assert.Contains("__velaForecast0.Starts()", generated, StringComparison.Ordinal);
+        Assert.Contains("if ((long)__velaRangeEnd0 - __velaRangeStart0 >= 4 && __velaForecast0.Starts((long)__velaRangeEnd0 - __velaRangeStart0))", generated, StringComparison.Ordinal);
         Assert.DoesNotContain("__velaLoop0", generated, StringComparison.Ordinal);
     }
 
@@ -180,7 +180,7 @@ public sealed class LoopVersionTests
             }
             """;
         _ = GeneratedProgram.RunBothWays(source);
-        Assert.Equal(hasVersions, GeneratedProgram.Generate(source, optimize: true).Contains(".Starts()", StringComparison.Ordinal));
+        Assert.Equal(hasVersions, GeneratedProgram.Generate(source, optimize: true).Contains(".Starts(", StringComparison.Ordinal));
     }
 
     [Fact]

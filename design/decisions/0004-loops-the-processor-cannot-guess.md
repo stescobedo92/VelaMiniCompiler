@@ -25,10 +25,8 @@ the data.
    or two of the shapes above gets a second version. The normal version is the
    code of today, and the second one is in a function of its own, so the normal
    one keeps its registers.
-3. **A forecast** (`VelaForecast`). The second version remembers how its tests
-   end in windows of 16 iterations and counts the ones that a processor would
-   guess wrong. After 128 iterations it goes on, or the loop goes back to the
-   normal version and tries again after 1, 3, 7 and finally 1023 starts.
+3. **A forecast** (`VelaForecast`) that chooses while the program runs, in one of
+   two ways. See [How the forecast chooses](#how-the-forecast-chooses).
 4. **Scans** (`CSharpEmitter.Scans.cs`, `VelaScan`). In the second version, the
    program compares a group of elements with `Vector128` and skips the ones that
    pass. The normal `while` stays after it, so it decides where to stop and
@@ -51,12 +49,37 @@ loops 1.3 to 1.4 times slower, because the call takes registers from the code
 around it. The field is part of the text of the function because
 `VelaSyntaxCache` can reuse that text in another program.
 
-### Data that repeats
+### How the forecast chooses
 
-The processor also learns a loop that does the same each time, up to a few
-thousand iterations. So the forecast compares the start of a loop with the
-previous time, and scans need 256 elements in front of the loop. Without these
-two rules, sorting the same few numbers again and again was twice as slow.
+The first design only counted the tests that look hard: the ones that do not end
+like one of the last four. That is not enough, because the processor also learns
+data that comes again. It learns a board of 100 × 100 cells that is walked again
+and again, and there the second version was up to 4 times slower. No count of
+the tests found every case. So there are two answers:
+
+- **Flat conditions race.** The loop starts with the normal version, for 131,072
+  iterations, so that the processor learns what it can. Then the versions take
+  turns of 4,096 iterations or more with the clock of the system, and the faster
+  one goes on. The next race comes after one to four million iterations if the
+  second version won, and after 4 to 67 million if it lost. While the second
+  version runs, the count of hard tests can take the loop back to the normal one
+  before that.
+- **Scans count.** A scan starts with the second version and looks at 128
+  iterations. If few tests are hard, or they end like the first ones of the
+  previous time that the loop started, it goes back to the normal version, and
+  looks again after 1, 3, 7 and finally 1,023 starts. If not, it looks again after
+  8,192 iterations. Scans do not race because the number of iterations is not
+  known before the loop, and the parts of a `quicksort` are too different to
+  compare their times. They need 256 elements in front of the loop.
+- **Loops of 65,536 iterations or more count too**, because a processor does not
+  learn them and many programs run them once.
+
+The clock changes which version runs, never what the program does.
+
+The decision is outside the normal version. The function only compares the length
+with 4 and reads one number, and the rest is in the function of the second
+version. A turn of the normal version runs that code and not the copy that ends
+the second one, because the processor has not learned the copy.
 
 ## What was tried and rejected
 
@@ -68,15 +91,24 @@ two rules, sorting the same few numbers again and again was twice as slow.
 | Flat conditions on `List` | 2 times slower on average with spans, and 1.2 times with direct reads, because the list can change its array |
 | Flat indexes with `VelaElements.Exact` | The conditional move put 8 ms back into `queens` |
 | A table of forecasts chosen by the address of the stack | It could read outside the table |
+| Only the count of hard tests, for flat conditions | Up to 4 times slower with data that comes again, such as a small board |
+| A race that starts with the second version | The processor had not learned the normal one when its turn came, so the wrong one won |
+| A race for the scans too | The parts of a `quicksort` have different sizes, so their times say little: it gained 5% and not 20% |
 | Real numbers in the loop | 0.6 times the time with hard data, but up to 1.29 with easy data |
 
 ## Consequences
 
-- An array of about ten elements that is walked again and again, with one
-  element changed each time, takes about twice the time. The processor learns
-  most of it, and the forecast sees it as new data.
+- A loop of 5 to 10 iterations that starts very often takes about 5% more time,
+  because it looks at the forecast each time.
 - A function that has one of these loops and leaves before it takes up to one
   nanosecond more for each call.
+- A flat condition gains nothing in the first 131,072 iterations, unless the
+  loop has 65,536 or more.
+- Adding code to a function moves its loops, and a loop of a few instructions can
+  take 20% more or less time only for that. The normal version is the same code,
+  so its times have to be compared with several positions of it.
+- Two runs of a program can choose different versions when both take almost the
+  same time.
 - Scans need SSE2. On ARM64, `VelaScan` returns the same index and the normal
   `while` does all the work.
 - The code of a loop with two versions is written three times: the second

@@ -204,7 +204,12 @@ Un procesador empieza el código que sigue a una condición antes de saber el re
 - **Un salto para varios elementos.** `!used[c] && !left[row + c] && !right[row - c + n]` tenía un salto por elemento. Cuando el programa ha visto que todos existen, los lee y salta una sola vez.
 - **Un índice que ya se leyó.** Después de `a[i]`, el programa sabe que `i` no es negativo y que `i + 1` cabe en un `Int`, así que `i += 1` no lleva comprobación.
 
-Los dos primeros hacen más trabajo para tener menos saltos, así que solo son más rápidos cuando el procesador se equivoca. Eso depende de los datos, así que el compilador escribe dos versiones del bucle y el programa elige mientras se ejecuta. Mira 128 vueltas de la versión nueva. Si el procesador las habría acertado, el bucle vuelve a la normal, que es la misma de antes, y lo intenta otra vez más tarde. Cada hilo elige por su cuenta.
+Los dos primeros hacen más trabajo para tener menos saltos, así que solo son más rápidos cuando el procesador se equivoca. Eso depende de los datos, así que el compilador escribe dos versiones del bucle, la nueva y la misma de antes, y el programa elige mientras se ejecuta:
+
+- Con varios elementos en una comparación, mira 128 vueltas de la versión nueva. Si el procesador las habría acertado, el bucle vuelve a la de antes, y lo intenta otra vez más tarde.
+- Con un salto para varios elementos, el bucle empieza con la versión de antes. Después de 131.072 vueltas, el programa cronometra unos miles de vueltas de cada versión y sigue con la más rápida. Más tarde vuelve a medir, porque los datos pueden cambiar. Un bucle de 65.536 vueltas o más no espera: el programa mira 128 vueltas.
+
+Cada hilo elige por su cuenta. La elección cambia el tiempo y nunca el resultado.
 
 Todas las comprobaciones que pueden fallar siguen ahí. Si un elemento no existe, lo avisa el código normal, con el mismo mensaje, la misma línea y el mismo valor del índice que antes.
 
@@ -218,7 +223,7 @@ El bucle con dos versiones no puede tener `break`, `return`, un número real ni 
 
 Estos casos tardan más que antes:
 
-- Un bucle que recorre una y otra vez unos diez elementos, si uno de ellos cambia cada vez, tarda cerca del doble: 3 nanosegundos por elemento en vez de 1,5. El procesador se había aprendido los demás.
+- Un bucle de 5 a 10 vueltas que empieza muy a menudo tarda cerca de un 5 % más, porque cada vez mira qué versión toca.
 - Una función que tiene uno de estos bucles, pero que casi siempre termina antes de llegar a él, tarda hasta un nanosegundo más en cada llamada.
 
 ## De la 0.13 a la 0.14 {#from-0-13}
