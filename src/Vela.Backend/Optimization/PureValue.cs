@@ -162,12 +162,11 @@ internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, long
             return null;
         }
 
-        var slack = first.Slack is null || second.Slack is null ? first.Slack ?? second.Slack : Math.Max(first.Slack.Value, second.Slack.Value);
-        if (slack is not null && operation == Vela.Core.Lexing.TokenKind.Minus)
-        {
-            slack += (int)second.Range.Max;
-        }
-
+        var firstLoss = Loss(operation, second);
+        var secondLoss = Loss(operation, first);
+        var firstSlack = first.Slack is { } ofFirst ? ofFirst + (int)firstLoss : (int?)null;
+        var secondSlack = second.Slack is { } ofSecond ? ofSecond + (int)secondLoss : (int?)null;
+        var slack = firstSlack > secondSlack ? firstSlack : secondSlack ?? firstSlack;
         if (!range.IsInside(ValueRange.Int))
         {
             slack ??= 0;
@@ -176,7 +175,7 @@ internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, long
         return new WideIndex($"({first.Code} {symbol} {second.Code})", range, slack, far)
         {
             HasTestedFactors = first.HasTestedFactors || second.HasTestedFactors,
-            Tested = slack > 0 && first.WithoutSlack(operation) is { } testedFirst && second.WithoutSlack(operation) is { } testedSecond
+            Tested = slack > 0 && first.WithoutSlack(firstLoss) is { } testedFirst && second.WithoutSlack(secondLoss) is { } testedSecond
                 ? Combine(operation, symbol, testedFirst, testedSecond)
                 : null
         };
@@ -235,18 +234,26 @@ internal sealed record WideIndex(string Code, ValueRange Range, int? Slack, long
 
         return operand.Slack is not { } slack || (operand.Range.Min >= int.MinValue && operation switch
         {
-            Vela.Core.Lexing.TokenKind.Plus => other.Range.Min >= 0,
-            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && other.Range.Max <= UnusedIndexes - slack,
+            Vela.Core.Lexing.TokenKind.Plus => Loss(operation, other) <= UnusedIndexes - slack,
+            Vela.Core.Lexing.TokenKind.Minus => isLeft && other.Slack is null && !other.IsFar && other.Range.Min >= 0 && Loss(operation, other) <= UnusedIndexes - slack,
             Vela.Core.Lexing.TokenKind.Star => operand.Range.Min >= 0 && other.Range.Min >= 1,
             _ => false
         });
     }
 
-    /// <summary>Returns the index that tells an overflow from any valid number, and still does after a subtraction.</summary>
-    private WideIndex? WithoutSlack(Vela.Core.Lexing.TokenKind operation)
+    /// <summary>Returns how much an operation with another operand can take from an index.</summary>
+    private static Int128 Loss(Vela.Core.Lexing.TokenKind operation, WideIndex other) => operation switch
+    {
+        Vela.Core.Lexing.TokenKind.Plus => Int128.Max(0, -(Int128)other.Range.Min),
+        Vela.Core.Lexing.TokenKind.Minus => Int128.Max(0, other.Range.Max),
+        _ => 0
+    };
+
+    /// <summary>Returns the index that tells an overflow from any valid number, also after an operation that takes <paramref name="loss"/> from it.</summary>
+    private WideIndex? WithoutSlack(Int128 loss)
     {
         var tested = Slack > 0 ? Tested : this;
-        return operation == Vela.Core.Lexing.TokenKind.Minus && tested is { Slack: 0 } ? tested.Replaced() : tested;
+        return loss > 0 && tested is { Slack: 0 } ? tested.Replaced() : tested;
     }
 
     private WideIndex Replaced() => new($"VelaElements.Exact({Code})", Range.Intersect(ValueRange.Int), null, Far: 1) { HasTestedFactors = HasTestedFactors };

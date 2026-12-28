@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using Vela.Backend.Optimization;
+using Vela.Core.Lexing;
 using Vela.Core.Source;
+using Vela.Runtime;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -546,38 +549,53 @@ public sealed class NumberLoopTests
         Assert.Contains("VelaElements.Multiply(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
     }
 
+    // The number that replaces an overflow is 2^40, or 512 times the largest Int and 512 more. The rule is tested without a
+    // program because the C# compiler has no space for such a long sum in every system.
     [Fact]
     public void ALongSumDoesNotBringBackAnOverflow()
     {
-        // The number that replaces the overflow is 2^40, or 512 times the largest Int and 512 more. The small functions
-        // become part of the index, because an expression cannot have more than 500 levels.
-        static string Add(int times) => string.Concat(Enumerable.Repeat(" + m", times));
-        var index = "third(x, j, u, m)" + Add(467);
-        var source = $$"""
-            fn first(x: Int, j: Int, u: Int, m: Int) -> Int { return x - (j + u){{Add(15)}}; }
-            fn second(x: Int, j: Int, u: Int, m: Int) -> Int { return first(x, j, u, m){{Add(15)}}; }
-            fn third(x: Int, j: Int, u: Int, m: Int) -> Int { return second(x, j, u, m){{Add(15)}}; }
-            fn mark(x: Int, j: Int, u: Int, m: Int) -> Void {
+        var term = new WideIndex("m", ValueRange.Count, null);
+        var overflow = WideIndex.Combine(TokenKind.Plus, "+", new WideIndex("j", ValueRange.Count, null), term)!;
+        var index = WideIndex.Combine(TokenKind.Minus, "-", new WideIndex("x", ValueRange.Count, null), overflow)!;
+        Assert.Equal("(x - VelaElements.Exact((j + m)))", index.Code);
+        var value = 1000 - VelaElements.Exact((long)int.MaxValue + int.MaxValue);
+        for (var additions = 1; additions <= 1500; additions++)
+        {
+            index = WideIndex.Combine(TokenKind.Plus, "+", index, term)!;
+            value = (index.Code.StartsWith("(VelaElements.Exact(", StringComparison.Ordinal) ? VelaElements.Exact(value) : value) + int.MaxValue;
+            Assert.False(value >= 0 && value < Array.MaxLength, $"The sum is the index of an element after {additions} additions.");
+        }
+    }
+
+    [Fact]
+    public void AnIndexWithASmallNegativeTermKeepsTheFastRead()
+    {
+        const string Source = """
+            fn mark(w: Int, h: Int, z: Int, k: Int) -> Void {
                 let a = Array<Bool>(3000);
-                if x >= 0 && j >= 0 && u >= 0 && m >= 0 {
-                    try { for i in 0..20 { a[{{index}}] = true; } } catch VelaRuntimeException error { print(error.message); }
+                if w >= 1 && z >= 1 && k >= 0 {
+                    try { for y in 1..=h { for x in 0..w { a[(y + z - 1) * w + (x + k - 1)] = true; } } } catch VelaRuntimeException error { print(error.message); }
                 }
                 for i in 0..a.length { if a[i] { print(i); } }
             }
-            fn total(values: Array<Double>, x: Int, j: Int, u: Int, m: Int) -> Double {
+            fn total(b: Array<Double>, w: Int, h: Int, z: Int, k: Int) -> Double {
                 var sum = 0.0;
-                if x >= 0 && j >= 0 && u >= 0 && m >= 0 { for i in 0..20 { sum += values[{{index}}]; } }
+                if w >= 1 && z >= 1 && k >= 0 { for y in 1..=h { for x in 0..w { sum += b[(y + z - 1) * w + (x + k - 1)]; } } }
                 return sum;
             }
             fn main() -> Void {
-                let values = Array<Double>(3000);
-                mark(1000, 2147483647, 1, 2147483647);
-                try { print(total(values, 1000, 2147483647, 1, 2147483647)); } catch VelaRuntimeException error { print(error.message); }
+                let b = Array<Double>(3000);
+                for i in 0..3000 { b[i] = Double(i); }
+                for (w, h, z, k) in [(20, 10, 1, 1), (20, 10, 2, 0), (1, 2, 1, 0), (1, 3, 2147483646, 0), (1, 2, 2147483647, 1), (20, 2, 1, 2147483647)] {
+                    mark(w, h, z, k);
+                    try { print(total(b, w, h, z, k)); } catch VelaRuntimeException error { print(error.message); }
+                }
             }
             """;
-        var lines = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n").TrimEnd('\n').Split('\n');
-        Assert.Equal(2, lines.Length);
-        Assert.All(lines, static line => Assert.StartsWith("Arithmetic overflow during 'Int addition'", line, StringComparison.Ordinal));
+        Assert.Contains("Arithmetic overflow during 'Int addition'", GeneratedProgram.RunBothWays(Source), StringComparison.Ordinal);
+        var generated = GeneratedProgram.Generate(Source, optimize: true);
+        Assert.Contains("VelaElements.Read(", generated, StringComparison.Ordinal);
+        Assert.Contains(".TryFill(", generated, StringComparison.Ordinal);
     }
 
     // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row.
