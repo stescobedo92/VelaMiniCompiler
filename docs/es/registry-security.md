@@ -124,8 +124,9 @@ La lista no dice desde qué dirección o navegador se abrió cada sesión, porqu
 
 ### Lo que queda en tus manos {#account-risks}
 
-Hay dos puntos que requieren tu atención.
+Hay tres puntos que requieren tu atención.
 
+- Sirve solo el registro y su sitio con el nombre de `Registry__PublicUrl`. Una página de otra aplicación con ese nombre podría usar la sesión de quien la visita.
 - Las claves que cifran los secretos de la verificación en dos pasos están en el directorio `protection` de los datos, sin un cifrado propio. Protege el directorio de datos y sus copias como protegerías una base de contraseñas.
 - El formulario de alta no puede enviar un correo de confirmación. Cuando una dirección ya está en uso, la respuesta es neutra, pero no es la de una cuenta nueva. Mantén cerradas las altas si eso te preocupa.
 

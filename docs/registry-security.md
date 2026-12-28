@@ -178,8 +178,10 @@ server does not store it. To end all the others, change the password.
 
 ### Your part {#account-risks}
 
-Two points need your attention:
+Three points need your attention:
 
+- Serve only the registry and its site under the name of `Registry__PublicUrl`. A page of
+  another application on that name could use the session of whoever visits it.
 - The keys that encrypt two-factor secrets are in the `protection` directory of
   the data, without encryption of their own. Protect the data directory and its
   backups as you would protect a password database.
