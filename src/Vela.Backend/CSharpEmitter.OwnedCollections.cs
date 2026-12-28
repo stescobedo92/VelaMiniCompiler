@@ -13,6 +13,8 @@ internal sealed partial class CSharpEmitter
 {
     private readonly Dictionary<int, (string Type, string Name)> _reused = [];
     private OwnedCollections _owned = OwnedCollections.None;
+
+    // Where the body of the function starts, or zero in a lambda.
     private int _functionStart;
 
     /// <summary>How a variable has its list.</summary>
