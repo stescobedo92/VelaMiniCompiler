@@ -52,7 +52,9 @@ Los tamaños se indican en bytes. Incluye solo tu propio proxy en `TrustedProxie
 
 Los límites se comprueban en la transacción que publica, por lo que varias cargas simultáneas no pueden superarlos. Los días empiezan a las 00:00 UTC. `vela-registry set-limits` muestra los límites de una cuenta y permite darle otros.
 
-Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` protegen el disco y a los clientes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
+Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las altas abiertas, solo `MaxTotalBytes` y `MaxSignedListBytes` protegen el disco y a los clientes de los paquetes. Cada entrada de la lista firmada ocupa entre 140 y 310 bytes según la longitud del nombre, así que en 16 MiB caben al menos 50 000 versiones. Cuando se alcanza uno de los dos, nadie puede publicar hasta que lo aumentes o quites algo. Las importaciones no tienen en cuenta los límites de la cuenta, pero sí estos dos.
+
+Una cuenta puede avisar a la administración una vez de cada paquete, y un aviso nuevo sustituye al anterior. El registro guarda 50 avisos de cada cuenta y 5000 en total, durante 180 días. Ocupan 60 MB como máximo, que `MaxTotalBytes` no cuenta.
 
 ## Configurar la publicación {#configure-publication}
 
@@ -209,7 +211,7 @@ Ocultar una versión evita que la elijan los proyectos nuevos, pero los que la t
 | --- | --- |
 | `remove-version NAME VERSION` | Una versión |
 | `remove-package NAME` | Todas las versiones, y bloquea el nombre |
-| `disable-account HANDLE` | Todas las versiones que publicó la cuenta, sus sesiones y sus claves de API. La cuenta no puede iniciar sesión |
+| `disable-account HANDLE` | Todas las versiones que publicó la cuenta, sus sesiones, sus claves de API y sus avisos. La cuenta no puede iniciar sesión |
 
 Sin `--yes` solo dicen lo que quitarían. `--reason TEXT` se guarda en el historial que muestra `audit`. Los archivos y las entradas de la lista firmada desaparecen a la vez, y un número de versión quitado no se vuelve a aceptar. La excepción es `import` con exactamente el mismo archivo, que recupera la versión y sirve para corregir un error. Un nombre quitado también bloquea los nuevos que solo cambian los separadores. Si una cuenta debe tener uno de ellos, resérvale un prefijo.
 

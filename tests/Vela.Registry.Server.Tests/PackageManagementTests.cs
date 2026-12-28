@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Vela.Registry.Server.Tests;
@@ -260,6 +261,56 @@ public sealed class PackageManagementTests
         await Browser.SucceedAsync(admin.PutAsync("api/v1/packages/acme.demo/1.0.0/listing", new { listed = false }));
         Assert.True((await registry.VerifiedTargetsAsync())[TestArchive.Target("acme.demo", "1.0.0")].IsUnlisted);
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await registry.PushAsync(TestArchive.Create(version: "1.1.0"), await admin.CreateKeyAsync()));
+    }
+
+    [Fact]
+    public async Task ReportsHaveALimitAndAnAge()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var admin = await registry.SignInAdminAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        using var cleo = await registry.SignUpAsync("cleo");
+        var key = await ana.CreateKeyAsync();
+        await registry.PublishAsync(key, "acme.demo");
+        await registry.PublishAsync(key, "acme.other");
+        var database = registry.Services.GetRequiredService<RegistryDatabase>();
+
+        // Another report of the same account about the same package takes the place of the first.
+        await Browser.SucceedAsync(ReportAsync(bea, "acme.demo", "The first."));
+        await Browser.SucceedAsync(ReportAsync(bea, "acme.demo", "The second."));
+        await Browser.SucceedAsync(ReportAsync(ana, "acme.demo", "Mine."));
+        Assert.Equal(["Mine.", "The second."], await MessagesAsync());
+
+        await FillAsync("bea", PackageManager.MaxReportsPerAccount - 1);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await ReportAsync(bea, "acme.other", "One more."));
+        await Browser.SucceedAsync(ReportAsync(bea, "acme.demo", "The third."));
+        await Browser.SucceedAsync(ReportAsync(ana, "acme.other", "Also mine."));
+
+        await FillAsync("operator", PackageManager.MaxReports - Count());
+        await RegistryFixture.AssertProblemAsync((HttpStatusCode)507, "registry_full", await ReportAsync(cleo, "acme.other", "One more."));
+        Assert.Equal(PackageManager.MaxReports, Count());
+
+        registry.Clock.Advance(TimeSpan.FromDays(181));
+        await Browser.SucceedAsync(admin.PostAsync("api/v1/auth/login", new { login = "operator", password = RegistryFixture.Password }));
+        await Browser.SucceedAsync(ReportAsync(admin, "acme.other", "The only one."));
+        Assert.Equal(["The only one."], await MessagesAsync());
+
+        static Task<HttpResponseMessage> ReportAsync(Browser browser, string package, string message) =>
+            browser.PostAsync($"api/v1/packages/{package}/report", new { reason = "malware", message });
+
+        async Task<IEnumerable<string?>> MessagesAsync() => (await admin.GetJsonAsync("api/v1/admin/reports")).GetProperty("items").EnumerateArray()
+            .Select(static report => report.GetProperty("message").GetString()).Order();
+
+        long Count() => database.Read(static session => session.Number("SELECT count(*) FROM reports"));
+
+        Task FillAsync(string handle, long count) => database.WriteAsync(session => session.Execute(
+            """
+            WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < $count)
+            INSERT INTO reports(package_id, user_id, reason, message, created_at)
+            SELECT (SELECT id FROM packages WHERE name = 'acme.demo'), (SELECT id FROM users WHERE handle = $handle), 'other', 'filler', $now FROM counter
+            """,
+            ("$count", count), ("$handle", handle), ("$now", registry.Clock.GetUtcNow())));
     }
 
     private static Task<HttpResponseMessage> SetListedAsync(RegistryFixture registry, string key)

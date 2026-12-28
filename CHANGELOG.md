@@ -64,6 +64,7 @@ Compile your programs again to include the changes in collections, processes, JS
 - **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest. A sign-in also ends the session that the browser already had.
 - **Registry server:** new recovery codes have 28 characters instead of 10, because the database has only a fast hash of them. The current ones keep working. To replace them, stop two-factor authentication and start it again.
 - **Registry server:** when a request needs the password again, the session gets a new token, so a copy of its cookie stops working.
+- **Registry server:** a report about a package replaces the previous one of the same account. The registry keeps 50 reports of an account and 5,000 in total, for 180 days, and `disable-account` also removes the ones of the account.
 - **Registry server:** a sign-in with a code encrypts the secret of two-factor authentication again when its key is not the newest one.
 - **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.
 - **Registry server:** after a change of password or of two-factor authentication, or after `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that makes the change gets a new token.

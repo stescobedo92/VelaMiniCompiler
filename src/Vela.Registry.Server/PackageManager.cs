@@ -5,6 +5,13 @@ namespace Vela.Registry.Server;
 /// <summary>Changes that owners and administrators make to published packages. Every check runs inside the write transaction.</summary>
 internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher targets, TimeProvider clock)
 {
+    /// <summary>How many reports an account can have, and how many the registry keeps: at most 60 MB of text.</summary>
+    internal const int MaxReportsPerAccount = 50;
+    internal const int MaxReports = 5_000;
+
+    /// <summary>How long a report waits for an administrator.</summary>
+    private static readonly TimeSpan ReportLifetime = TimeSpan.FromDays(180);
+
     private static readonly string[] DeprecationReasons = ["legacy", "critical-bugs", "other"];
     private static readonly string[] ReportReasons = ["malware", "vulnerability", "copyright", "impersonation", "other"];
 
@@ -208,6 +215,10 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
         }
     }, cancellationToken);
 
+    /// <summary>
+    /// Keeps what somebody says about a package, for the administrators. Any account can write here, so there is a limit for
+    /// each one and for all of them, and an old report does not take a place for ever.
+    /// </summary>
     public Task ReportAsync(Caller caller, string id, ReportRequest request, CancellationToken cancellationToken)
     {
         if (!ReportReasons.Contains(request.Reason, StringComparer.Ordinal))
@@ -220,10 +231,24 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             session =>
             {
                 caller.EnsureStillValid(session);
+                var package = PackageCatalog.FindPackage(session, id);
+                var now = clock.GetUtcNow();
+                session.Execute("DELETE FROM reports WHERE created_at < $old", ("$old", now - ReportLifetime));
+                session.Execute("DELETE FROM reports WHERE user_id = $user AND package_id = $package", ("$user", caller.UserId), ("$package", package));
+                if (session.Number("SELECT count(*) FROM reports WHERE user_id = $user", ("$user", caller.UserId)) >= MaxReportsPerAccount)
+                {
+                    throw RegistryProblem.Conflict("conflict", $"The registry keeps {MaxReportsPerAccount} reports of an account. Write to its administrators.");
+                }
+
+                if (session.Number("SELECT count(*) FROM reports") >= MaxReports)
+                {
+                    throw new RegistryProblem(
+                        StatusCodes.Status507InsufficientStorage, "registry_full", $"The registry keeps {MaxReports} reports and accepts no more now. Write to its administrators.");
+                }
+
                 session.Execute(
                     "INSERT INTO reports(package_id, user_id, reason, message, created_at) VALUES($package, $user, $reason, $message, $now)",
-                    ("$package", PackageCatalog.FindPackage(session, id)), ("$user", caller.UserId), ("$reason", request.Reason), ("$message", message),
-                    ("$now", clock.GetUtcNow()));
+                    ("$package", package), ("$user", caller.UserId), ("$reason", request.Reason), ("$message", message), ("$now", now));
             },
             cancellationToken);
     }

@@ -60,10 +60,14 @@ limits of one account and gives it others.
 
 The limits of an account do not stop someone who can create many accounts. When
 registration is open, only `MaxTotalBytes` and `MaxSignedListBytes` protect the
-disk and the clients. An entry of the signed list takes 140 to 310 bytes, depending
+disk and the clients from packages. An entry of the signed list takes 140 to 310 bytes, depending
 on the length of the name, so 16 MiB hold at least 50,000 versions. When one of
 these two is reached, nobody can publish until you raise it or remove something.
 Imports ignore the limits of the account, but not these two.
+
+An account can report each package to the administrators once, and a new report takes
+the place of its previous one. The registry keeps 50 reports of each account and 5,000 in
+total, for 180 days. They take at most 60 MB, which `MaxTotalBytes` does not count.
 
 ## Configure publication {#configure-publication}
 
@@ -287,7 +291,7 @@ works:
 | --- | --- |
 | `remove-version NAME VERSION` | One version |
 | `remove-package NAME` | Every version, and blocks the name |
-| `disable-account HANDLE` | Every version that the account published, its sessions and its API keys. The account cannot sign in |
+| `disable-account HANDLE` | Every version that the account published, its sessions, its API keys and its reports. The account cannot sign in |
 
 Without `--yes` they only say what they would remove. `--reason TEXT` goes to the
 history that `audit` shows. The files and the entries of the signed list disappear
