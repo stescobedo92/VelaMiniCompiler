@@ -254,7 +254,7 @@ internal sealed partial class CSharpEmitter
 
         if (operation.Text == "pi")
         {
-            return EmitCoreFunction(call, operation, arguments, VelaType.Double, [], _ => "global::System.Math.PI") with { IsConstant = true };
+            return EmitCoreFunction(call, operation, arguments, VelaType.Double, [], _ => "global::System.Math.PI") with { IsConstant = true, Known = Math.PI };
         }
 
         if (operation.Text is "sqrt" or "pow" or "sin" or "cos" or "tan" or "asin" or "acos" or "atan" or "atan2" or "exp" or "log" or "log2" or "log10")

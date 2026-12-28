@@ -739,7 +739,8 @@ public static class VelaNumeric
     public static long ToLong(float value, string location) => ToLong((double)value, location);
 
     // Discards the fraction with one instruction of x64, which gives the smallest Long when the result does not fit. The
-    // conversion of C# has several more, because its result is the same on every processor.
+    // conversion of C# has several more, because its result is the same on every processor. .NET does not do this one when it
+    // compiles, so the compiler of Vela converts the numbers that it knows.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static long Truncate(double value) => Sse2.X64.ConvertToInt64WithTruncation(Vector128.CreateScalarUnsafe(value));
 

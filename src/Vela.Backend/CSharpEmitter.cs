@@ -891,10 +891,10 @@ internal sealed partial class CSharpEmitter
         var text = token.Text.Contains('_', StringComparison.Ordinal) ? token.Text.Replace("_", string.Empty, StringComparison.Ordinal) : token.Text;
         return text[^1] switch
         {
-            'f' or 'F' => new ExpressionResult(VelaType.Float, text, IsConstant: true) { IsNotNegative = true },
+            'f' or 'F' => new ExpressionResult(VelaType.Float, text, IsConstant: true) { IsNotNegative = true, Known = token.Value is float single ? single : null },
             'm' or 'M' => new ExpressionResult(VelaType.Decimal, text, IsConstant: true),
-            'd' or 'D' => new ExpressionResult(VelaType.Double, text, IsConstant: true) { IsNotNegative = true },
-            _ => new ExpressionResult(VelaType.Double, text + "d", IsConstant: true) { IsNotNegative = true }
+            'd' or 'D' => new ExpressionResult(VelaType.Double, text, IsConstant: true) { IsNotNegative = true, Known = token.Value as double? },
+            _ => new ExpressionResult(VelaType.Double, text + "d", IsConstant: true) { IsNotNegative = true, Known = token.Value as double? }
         };
     }
 
@@ -996,6 +996,7 @@ internal sealed partial class CSharpEmitter
             {
                 Range = HasRange(variable.Type) ? RangeOf(variable, scope) : null,
                 Pure = VariableRead(variable),
+                Known = variable.Known,
                 FixedLength = variable.FixedLength,
                 IsSpan = variable.IsSpan,
                 Items = variable.Items
@@ -1332,6 +1333,7 @@ internal sealed partial class CSharpEmitter
             // A literal is at most the type's maximum, so its negation is always representable and finite.
             return new ExpressionResult(operand.Type, $"(-{operand.Code})", IsConstant: true)
             {
+                Known = -operand.Known,
                 Range = operand.Range is { } positive ? ValueRange.Of(-positive.Min) : null
             };
         }
@@ -1807,7 +1809,8 @@ internal sealed partial class CSharpEmitter
             Pure = inner.Pure,
             Wide = inner.Wide,
             Whole = inner.Whole,
-            IsNotNegative = inner.IsNotNegative
+            IsNotNegative = inner.IsNotNegative,
+            Known = inner.Known
         };
     }
 
@@ -2285,13 +2288,16 @@ internal sealed partial class CSharpEmitter
             Report("VEL3034", constant.Initializer.Span, $"Constant '{constant.Identifier.Text}' must be initialized with a compile-time constant.", "Use literals, other constants, Int arithmetic, string concatenation, or logical operators.");
         }
 
-        return new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true);
+        return new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true)
+        {
+            Known = !IsReal(type) ? null : type.IsSameAs(value.Type) ? value.Known : value.IntConstant
+        };
     }
 
     private void EmitLocalConstant(ConstStatementSyntax constant, Scope scope)
     {
         var value = EvaluateConstantInitializer(constant, scope);
-        AddVariable(scope, constant.Identifier.Text, new VariableSymbol(value.Type, false, value.Code, value.IntConstant, IsConstant: true), constant.Identifier.Span, BindingKind.Constant);
+        AddVariable(scope, constant.Identifier.Text, new VariableSymbol(value.Type, false, value.Code, value.IntConstant, IsConstant: true) { Known = value.Known }, constant.Identifier.Span, BindingKind.Constant);
     }
 
     private ExpressionResult ReportRangeOutsideFor(RangeExpressionSyntax range)
@@ -3395,6 +3401,12 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets whether a real number is zero, positive, infinity or NaN.</summary>
         public bool IsNotNegative { get; init; }
 
+        /// <summary>
+        /// Gets the value of a Double or a Float when the compiler knows it, because it only depends on literals. The rules for
+        /// constants do not see it.
+        /// </summary>
+        public double? Known { get; init; }
+
         /// <summary>Gets whether an earlier part of the same statement has read the element with this index.</summary>
         public bool IsReadBefore { get; init; }
 
@@ -3452,6 +3464,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>The values of an immutable Int or Long.</summary>
         public ValueRange? Range { get; set; }
+
+        /// <summary>The value of an immutable Double or Float, when the compiler knows it.</summary>
+        public double? Known { get; set; }
 
         /// <summary>The C# variable that has the elements of an array.</summary>
         public string? Items { get; set; }
