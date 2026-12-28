@@ -4,8 +4,8 @@ Builds, runs and debugs programs with an installed compiler, as a user does.
 
 .DESCRIPTION
 The compiler builds its runtime projects from source on the computer of the user, so an installer without one of their
-files is broken although `vela doctor` works. This copies the installation and the programs out of the repository first:
-inside it, the compiler finds the projects in src/ and hides what is missing.
+files is broken although `vela doctor` works. This copies the installation and the programs out of the repository first, so
+that nothing of the repository can hide what is missing.
 
 .EXAMPLE
 pwsh eng/release/verify-install.ps1 -InstallDirectory .release/publish
