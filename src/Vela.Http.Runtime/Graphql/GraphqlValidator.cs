@@ -205,16 +205,7 @@ internal sealed class GraphqlValidator
 
         if (field.AcceptsAnyArgument)
         {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var argument in node.Arguments)
-            {
-                if (!names.Add(argument.Name))
-                {
-                    Report($"'{Shorten(argument.Name)}' appears more than once.", argument.Location);
-                }
-
-                VisitAny(argument.Value, uses);
-            }
+            VisitAny(node.Arguments, uses);
         }
         else
         {
@@ -241,6 +232,20 @@ internal sealed class GraphqlValidator
         }
     }
 
+    private void VisitAny(List<GraphqlArgument> values, Uses uses)
+    {
+        var names = values.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        foreach (var value in values)
+        {
+            if (names?.Add(value.Name) == false)
+            {
+                Report($"'{Shorten(value.Name)}' appears more than once.", value.Location);
+            }
+
+            VisitAny(value.Value, uses);
+        }
+    }
+
     private void VisitAny(GraphqlValue value, Uses uses)
     {
         switch (value.Kind)
@@ -254,7 +259,7 @@ internal sealed class GraphqlValidator
         }
 
         value.Items.ForEach(item => VisitAny(item, uses));
-        value.Fields.ForEach(field => VisitAny(field.Value, uses));
+        VisitAny(value.Fields, uses);
     }
 
     private void CheckOverlap(GraphqlType fragment, GraphqlType type, GraphqlLocation location)

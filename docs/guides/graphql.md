@@ -162,7 +162,7 @@ The server closes the channel when the client disconnects, when you close it you
 | Request body | The limit of the server | `http.set_max_body(server, bytes)` |
 
 - Check permissions inside the handler, or for the whole endpoint with `http.middleware`. An alias can request the same field several times.
-- An argument counts each time that a field reads it, also through a variable or a fragment. A request over this limit is refused before any field runs.
+- An argument counts each time that a field reads it, also through a variable or a fragment. A request over this limit is refused before any field runs. The arguments written in the document must also meet it without counting the variables, with all its operations and the fields that `@skip` removes. In a subscription, each event reads the arguments of the nested fields again.
 - Call `gql.introspection(schema, false)` to hide the schema from clients.
 - Limit the size of each page in the handler, as `find` does in the example.
 - Add TLS, authentication and [rate limits](../overview/development#web) as for any other route.

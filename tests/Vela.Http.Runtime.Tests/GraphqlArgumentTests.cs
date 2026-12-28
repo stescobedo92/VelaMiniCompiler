@@ -93,6 +93,18 @@ public sealed class GraphqlArgumentTests
         Assert.Equal(areSame ? 1 : 0, _calls);
     }
 
+    [Theory]
+    [InlineData("raw(a: 1, a: 1)")]
+    [InlineData("raw(x: { a: 1, a: 1 })")]
+    [InlineData("raw(x: [{ b: { a: 1, a: 2 } }])")]
+    public void ANameAppearsOnceInTheArgumentsOfAnUntypedField(string field)
+    {
+        using var response = JsonDocument.Parse(CreateSchema().Execute($$"""{ {{field}} }"""));
+
+        Assert.Equal("'a' appears more than once.", Assert.Single(response.RootElement.GetProperty("errors").EnumerateArray()).GetProperty("message").GetString());
+        Assert.Equal(0, _calls);
+    }
+
     [Fact]
     public void TheNameOfAVariableWithHalfOfACharacterIsAnError()
     {

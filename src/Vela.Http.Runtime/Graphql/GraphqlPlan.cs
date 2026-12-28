@@ -272,6 +272,7 @@ internal sealed class GraphqlPlanner
         }
 
         // Clients usually write the arguments in the same order. A search for each one would take too long with many of them.
+        // The validator has already refused a repeated name.
         Dictionary<string, GraphqlValue>? values = null;
         for (var index = 0; index < first.Count; index++)
         {
@@ -279,8 +280,7 @@ internal sealed class GraphqlPlanner
             var other = second[index].Value;
             if (second[index].Name != name)
             {
-                values ??= second.DistinctBy(static argument => argument.Name, StringComparer.Ordinal)
-                    .ToDictionary(static argument => argument.Name, static argument => argument.Value, StringComparer.Ordinal);
+                values ??= second.ToDictionary(static argument => argument.Name, static argument => argument.Value, StringComparer.Ordinal);
                 if (!values.TryGetValue(name, out other))
                 {
                     return false;
