@@ -29,6 +29,7 @@
 - A loop that reads what the iteration before wrote, such as a running sum in the rows of a table, no longer looks for vectors in each row. It takes from 10% to 25% less time with rows of 16 to 40 elements. One that reads other rows of the table that it writes, such as the elimination of a matrix, takes up to 25% less with rows of 12 to 48.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
+- A `for` over a list no longer makes a second copy in memory of a struct or a record of more than 16 bytes. Most loops that give a record of four `Double` to a function take about 15% less time, and those that read up to four fields of a struct with six take from 25% to 35% less. A few loops take more, such as one that reads two fields of a record of 24 bytes: 13% on average.
 - `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 0.6 s instead of 3.1 s, and the next one 0.03 s instead of 0.56 s.
 
 ### Added
