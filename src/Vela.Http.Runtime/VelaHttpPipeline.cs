@@ -77,13 +77,24 @@ public sealed partial class HttpServer
     /// <param name="issuer">Who gives the tokens.</param>
     /// <param name="audience">Who they are for.</param>
     /// <param name="read">Returns one <c>id:secret</c> on each line. The server calls it now, and then at most every ten seconds.</param>
-    public void UseJwtKeys(string issuer, string audience, Func<string> read)
+    public void UseJwtKeys(string issuer, string audience, Func<string> read) => UseKeys(issuer, audience, read, arePublic: false);
+
+    /// <summary>
+    /// Requires a token that another program signed with RS256 or ES256. This server only has the public keys, so it checks
+    /// tokens and cannot give them.
+    /// </summary>
+    /// <param name="issuer">Who gives the tokens.</param>
+    /// <param name="audience">Who they are for.</param>
+    /// <param name="read">Returns one <c>id:algorithm:key</c> on each line. The server calls it as the one of <see cref="UseJwtKeys"/>.</param>
+    public void UseJwtPublicKeys(string issuer, string audience, Func<string> read) => UseKeys(issuer, audience, read, arePublic: true);
+
+    private void UseKeys(string issuer, string audience, Func<string> read, bool arePublic)
     {
         BeforeStart();
         RequireText(issuer, "issuer of the tokens");
         RequireText(audience, "audience of the tokens");
         ArgumentNullException.ThrowIfNull(read);
-        _bearer = new(issuer, audience, ReadKeys(() => new JwtKeys(read, ReportProblem, Clock)));
+        _bearer = new(issuer, audience, ReadKeys(() => new JwtKeys(read, ReportProblem, Clock, arePublic)));
     }
 
     private JwtKeys ReadKeys(Func<JwtKeys> create)
@@ -119,6 +130,11 @@ public sealed partial class HttpServer
 
         var (issuer, audience, keys) = _bearer
             ?? throw new VelaNetworkException("Configure the JWT keys of the server before it gives tokens.", sourceLocation);
+        if (keys.ArePublic)
+        {
+            throw new VelaNetworkException("The server only has public keys, which check tokens and cannot sign them. The program with the private key gives the tokens.", sourceLocation);
+        }
+
         var signing = keys.Signing ?? throw new VelaNetworkException("The server has no JWT keys, so it cannot give tokens.", sourceLocation);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var buffer = new ArrayBufferWriter<byte>(256);
@@ -360,7 +376,7 @@ public sealed partial class HttpServer
                 {
                     RequireSignedTokens = true, ValidateIssuerSigningKey = true,
                     IssuerSigningKeyResolver = (_, _, id, _) => jwt.Keys.Find(id),
-                    ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
+                    AlgorithmValidator = static (algorithm, key, token, _) => JwtKeys.Accepts(algorithm, key, token),
                     ValidateIssuer = true, ValidIssuer = jwt.Issuer,
                     ValidateAudience = true, ValidAudience = jwt.Audience, IgnoreTrailingSlashWhenValidatingAudience = false,
                     RequireExpirationTime = true, ValidateLifetime = true, ClockSkew = TimeSpan.FromSeconds(15),
