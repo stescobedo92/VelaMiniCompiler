@@ -10,7 +10,7 @@ gallery is another repository. A requirement about pages or forms is `Not applic
 **How it was done:** by reading the code, running the tests and sending requests to a server on this computer. It is a
 review of the project itself. Nobody outside the project has audited it.
 
-**The lines** are those of commit `a52794e`. To see one, open `https://github.com/stescobedo92/VelaMiniCompiler/blob/a52794e/`
+**The lines** are those of commit `ea29a4b`. To see one, open `https://github.com/stescobedo92/VelaMiniCompiler/blob/ea29a4b/`
 and the path of the file. The files without a path are in `src/Vela.Registry.Server` or `src/Vela.Packages`, the tests in
 `tests/Vela.Registry.Server.Tests` and the pages in `docs` and `docs/guides`.
 
@@ -25,7 +25,7 @@ and the path of the file. The files without a path are in `src/Vela.Registry.Ser
 
 | Requirement | Topic | State | Evidence |
 | --- | --- | --- | --- |
-| v5.0.0-1.1.1 | Input decoded once into canonical form | Pass | ASP.NET Core routing/JSON decode once; names/versions re-validated not re-decoded, PackagePublisher.cs:137-145. no test |
+| v5.0.0-1.1.1 | Input decoded once into canonical form | Pass | ASP.NET Core routing/JSON decode once; names/versions re-validated not re-decoded, PackagePublisher.cs:136-144. no test |
 | v5.0.0-1.1.2 | Output encoding at the interpreter | Pass | SQLite bound parameters RegistryDatabase.cs:213-223; JSON via source-gen serializer Contracts.cs:219. CatalogTests.HostileQueriesAreOnlyText |
 | v5.0.0-1.2.1 | HTML/header output encoding | Not applicable | API emits only JSON and octet-stream; the names of files in headers are 5.4.1 and 5.4.2. |
 | v5.0.0-1.2.2 | URL building encodes untrusted data | Pass | Download/project URLs built from validated names+PublicUrl, Contracts PackageVersion DownloadUrl PackageCatalog.cs:278; names validated VelaPackageName.cs:22. no test |
@@ -41,7 +41,7 @@ and the path of the file. The files without a path are in `src/Vela.Registry.Ser
 | v5.0.0-1.3.3 | Sanitize data for dangerous contexts | Pass | Lengths/char-sets enforced AccountService.cs:389-400, VelaPackageMetadata.cs:88-124. PublicationTests.InvalidManifestsAreRejected |
 | v5.0.0-1.3.4 | Validate/sanitize user SVG | Not applicable | No SVG is accepted or served; icons are PNG-validated VelaPackageArchiveInspector.cs:280-329; the website owns any SVG. |
 | v5.0.0-1.3.5 | Sanitize markdown/CSS templates | Not applicable | README returned as text, not rendered; markdown/CSS rendering is the out-of-scope website. |
-| v5.0.0-1.3.6 | SSRF protection | Pass | Server makes no outbound request from user input; dependency sources must equal this registry PackagePublisher.cs:154-159. no test |
+| v5.0.0-1.3.6 | SSRF protection | Pass | Server makes no outbound request from user input; dependency sources must equal this registry PackagePublisher.cs:154-156. no test |
 | v5.0.0-1.3.7 | Template injection | Not applicable | No server-side templating engine; Registry has no such surface (ASP.NET Core minimal API, cookie+opaque-key auth, SQLite, TUF). |
 | v5.0.0-1.3.8 | JNDI injection | Not applicable | No Java/JNDI; Registry has no such surface (ASP.NET Core minimal API, cookie+opaque-key auth, SQLite, TUF). |
 | v5.0.0-1.3.9 | memcache injection | Not applicable | No memcache; Registry has no such surface (ASP.NET Core minimal API, cookie+opaque-key auth, SQLite, TUF). |
@@ -66,7 +66,7 @@ and the path of the file. The files without a path are in `src/Vela.Registry.Ser
 | v5.0.0-2.3.1 | Sequential multi-step flow order | Pass | Two-factor enable requires setup first AccountService.cs:238-241; invitation before ownership. AccountTests.TwoFactorSignInAcceptsEachCodeOnce, PackageManagementTests.OwnershipNeedsAnAcceptedInvitation |
 | v5.0.0-2.3.2 | Business-logic limits enforced | Pass | Daily/total quotas enforced in the publish transaction PublishQuota.cs:25-58. QuotaTests.AnAccountHasDailyLimitsThatResetAtMidnight |
 | v5.0.0-2.3.3 | Business operations are transactional | Pass | Publish/remove/sign in one SQLite transaction RegistryDatabase.cs:62-86, TargetsPublisher.cs:68-82. SignedMetadataTests.ConcurrentPushesOfDifferentPackagesKeepTheMetadataValid |
-| v5.0.0-2.3.4 | Locking for limited resources | Pass | Quota+owner checks inside BEGIN IMMEDIATE; name first-come decided in-transaction PackagePublisher.cs:296-311. QuotaTests.ParallelUploadsCannotPassALimitTogether |
+| v5.0.0-2.3.4 | Locking for limited resources | Pass | Quota+owner checks inside BEGIN IMMEDIATE; name first-come decided in-transaction PackagePublisher.cs:293-308. QuotaTests.ParallelUploadsCannotPassALimitTogether |
 | v5.0.0-2.4.1 | Anti-automation on costly functions | Pass | Per-client rate limits + upload slots + failure throttle RegistryApplication.cs:126-146, UploadSlots.cs:15, FailureThrottle.cs:8-40. AccountTests.RateLimitsAnswer429WithRetryAfterAndSeparateClients, PublicationTests.ConcurrentUploadsAreLimited |
 
 ## V3 Web Frontend Security
@@ -117,7 +117,7 @@ and the path of the file. The files without a path are in `src/Vela.Registry.Ser
 | v5.0.0-5.2.2 | File content matches extension | Exception | The archive must be a real ZIP, its two manifests must be valid and its icon must be a PNG. The type of the other files is not checked, see E6. PublicationTests.IconIsServedAsAnInertImage |
 | v5.0.0-5.2.3 | Compressed-file size/count limits | Pass | Expanded bytes and entry count checked while reading VelaDependencyArchive.cs:156-208; inspector VelaPackageArchiveInspector.cs:241-276. PublicationTests.ArchiveLimitsAreEnforcedWithoutExtracting |
 | v5.0.0-5.3.1 | Uploaded files not executed | Pass | Stored under the data dir, served only as octet-stream/png, never executed RegistryEndpoints.cs:95-109,353-367. PublicationTests.IconIsServedAsAnInertImage |
-| v5.0.0-5.3.2 | Safe file paths from trusted data | Pass | Paths built from the validated name/version PackagePublisher.cs:57; zip entries path-checked VelaDependencyArchive.cs:85-130,252. PublicationTests.UnsafeArchivePathsAreRejected |
+| v5.0.0-5.3.2 | Safe file paths from trusted data | Pass | Paths built from the validated name/version PackagePublisher.cs:56; zip entries path-checked VelaDependencyArchive.cs:85-130,252. PublicationTests.UnsafeArchivePathsAreRejected |
 | v5.0.0-5.4.1 | Validated filename and Content-Disposition | Pass | Download filename built from the validated name/version, sent as an octet-stream attachment RegistryEndpoints.cs:353-367. PublicationTests.PublishedArchiveIsReadableEverywhereAndImmutable |
 | v5.0.0-5.4.2 | Served file names encoded (RFC6266) | Pass | Results.File emits filename*=UTF-8; names are ASCII-validated. tried on the running server, no test |
 | v5.0.0-5.4.3 | Antivirus scan of untrusted files | Exception | The registry does not scan packages, see E2. It says that trusting it means trusting its accounts, registry-security.md#trust-model |
@@ -260,7 +260,7 @@ and the path of the file. The files without a path are in `src/Vela.Registry.Ser
 | v5.0.0-11.4.3 | Collision-resistant signature hash | Pass | SHA-256 for ECDSA signatures over canonical JSON TufDocuments.cs:68. SignedMetadataTests.RenewedRootIsServedAsAChainAndANewTargetsKeySignsAgain |
 | v5.0.0-11.4.4 | KDF stretching for password-derived keys | Pass | PBKDF2 210k AccountService.cs:42-43; no other password-derived keys. no test |
 | v5.0.0-11.5.1 | CSPRNG >=128-bit for non-guessable values | Pass | RandomNumberGenerator: 256 bits for a token Secrets.cs:16, 160 for the secret of the second factor and 140 for a recovery code Secrets.cs:101. AccountTests.TwoFactorSignInAcceptsEachCodeOnce |
-| v5.0.0-11.6.1 | Approved key generation | Pass | ECDSA P-256 key pairs generated by the platform TufDocuments.cs:30 at init/renew (RegistryTrustCommands.cs:23-26). SignedMetadataTests.RenewedRootIsServedAsAChainAndANewTargetsKeySignsAgain |
+| v5.0.0-11.6.1 | Approved key generation | Pass | ECDSA P-256 key pairs generated by the platform TufDocuments.cs:30 at init/renew (RegistryTrustCommands.cs:22-25). SignedMetadataTests.RenewedRootIsServedAsAChainAndANewTargetsKeySignsAgain |
 
 ## V12 Secure Communication
 
@@ -284,8 +284,8 @@ and the path of the file. The files without a path are in `src/Vela.Registry.Ser
 | v5.0.0-13.2.1 | Authenticated backend components | Not applicable | Single process + one SQLite file; the admin CLI shares the local data dir. No inter-service calls to authenticate. |
 | v5.0.0-13.2.2 | Least-privilege backend accounts | Pass | The image runs as user 1654 and needs to write only to `/data` Dockerfile:29-34. The command of the guide adds a read-only root file system and no capabilities run-registry.md#server. no test |
 | v5.0.0-13.2.3 | No default credentials | Pass | No default accounts/credentials RegistryCommands.cs:49. AdministrationTests |
-| v5.0.0-13.2.4 | Outbound allow-list | Pass | Registry makes no outbound requests; dependencies must be same-source PackagePublisher.cs:154-159. no test |
-| v5.0.0-13.2.5 | Server resource allow-list (egress) | Not applicable | The registry makes no server-side outbound request from user input PackagePublisher.cs:154-159; egress restriction is an operator network policy. |
+| v5.0.0-13.2.4 | Outbound allow-list | Pass | Registry makes no outbound requests; dependencies must be same-source PackagePublisher.cs:154-156. no test |
+| v5.0.0-13.2.5 | Server resource allow-list (egress) | Not applicable | The registry makes no server-side outbound request from user input PackagePublisher.cs:154-156; egress restriction is an operator network policy. |
 | v5.0.0-13.3.1 | Secrets management solution | Operator | Targets key on disk (600), root key offline, data-protection key in data dir; operator protects these (registry-security.md, run-registry.md). SignedMetadataTests.ServerRefusesToStartWithoutUsableKeys |
 | v5.0.0-13.3.2 | Least privilege to secrets | Pass | Keys dir read-only to the service, 600 perms; root key never on server Dockerfile, run-registry.md#keys. tried on the running server, no test |
 | v5.0.0-13.4.1 | No source-control metadata deployed | Pass | Chiseled runtime image copies only /app build output Dockerfile:21-26. no test |
@@ -404,8 +404,8 @@ The owner of the project accepted these six exceptions on 2026-12-28.
 | API3 Broken Object Property Level Authorization | Pass | Typed DTOs; isAdmin/userId not bindable; curated response fields Contracts.cs:134-193. AccountTests.ARequestCannotChooseWhatOnlyTheServerDecides |
 | API4 Unrestricted Resource Consumption | Pass | Body limits before read, upload slots, quotas, rate limits, limits of reports RegistryEndpoints.cs:26-27,296-306, UploadSlots.cs, PublishQuota.cs. PublicationTests.OversizedUploadsAnswer413, QuotaTests.* |
 | API5 Broken Function Level Authorization | Pass | Admin/owner/key-scope gates per route RequestGuard.cs:127-130, RegistryEndpoints.cs:264-286. AdministrationTests |
-| API6 Unrestricted Access to Sensitive Business Flows | Pass | Publication guarded by keys+scopes+quotas+slots; registration is closed unless the operator opens it, and an account has 50 reports PackagePublisher.cs:165-311. QuotaTests, PublicationTests.ConcurrentUploadsAreLimited |
-| API7 Server Side Request Forgery | Pass | Server issues no outbound request from user input; dependency source must equal this registry PackagePublisher.cs:154-159. |
+| API6 Unrestricted Access to Sensitive Business Flows | Pass | Publication guarded by keys+scopes+quotas+slots; registration is closed unless the operator opens it, and an account has 50 reports PackagePublisher.cs:162-308. QuotaTests, PublicationTests.ConcurrentUploadsAreLimited |
+| API7 Server Side Request Forgery | Pass | Server issues no outbound request from user input; dependency source must equal this registry PackagePublisher.cs:154-156. |
 | API8 Security Misconfiguration | Pass | Security headers on every answer, no version of the server, no caching of dynamic answers, settings that stop the server when they are wrong, log of events RegistryApplication.cs:149-178, SecurityLog.cs. PublicationTests.EveryAnswerHasTheHeadersThatProtectBrowsers, AdministrationTests.InvalidSettingsStopTheServer |
 | API9 Improper Inventory Management | Operator | Single versioned API; /v3/index.json advertises resources; no OpenAPI/inventory doc. registry-security.md |
 | API10 Unsafe Consumption of APIs | Pass | Only consumes its own uploaded archives, fully validated (size/paths/hashes/manifest) VelaPackageArchiveInspector.cs; same-source dependencies. PublicationTests.* |
