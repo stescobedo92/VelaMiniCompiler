@@ -171,11 +171,21 @@ public static class VelaJson
     private static bool TryRead<T, TFormat>(string json, ref VelaJsonInput input, out T value)
         where TFormat : struct, IVelaJson<T>
     {
-        var bytes = ArrayPool<byte>.Shared.Rent(StrictUtf8.GetMaxByteCount(json.Length));
-        // A failed conversion can leave a partial prefix without returning a byte count.
-        var length = bytes.Length;
+        byte[] bytes = [];
+        var length = 0;
         try
         {
+            var size = FindSize(json);
+            if (size > Array.MaxLength)
+            {
+                value = default!;
+                return input.Fail("the text is too long");
+            }
+
+            bytes = ArrayPool<byte>.Shared.Rent(size);
+
+            // A failed conversion can leave a partial prefix without returning a byte count.
+            length = bytes.Length;
             length = StrictUtf8.GetBytes(json, bytes);
             return TryRead<T, TFormat>(bytes.AsSpan(0, length), ref input, out value);
         }
@@ -189,6 +199,26 @@ public static class VelaJson
             // The next user of the array must not see a password.
             bytes.AsSpan(0, length).Clear();
             ArrayPool<byte>.Shared.Return(bytes);
+        }
+    }
+
+    /// <summary>Returns a number of bytes that is enough for a text.</summary>
+    private static int FindSize(string json)
+    {
+        // Three bytes for each character are quick to compute, but an array does not have room for them when the text is enormous.
+        if (json.Length < Array.MaxLength / 3)
+        {
+            return StrictUtf8.GetMaxByteCount(json.Length);
+        }
+
+        try
+        {
+            return StrictUtf8.GetByteCount(json);
+        }
+        catch (ArgumentException error) when (error is not EncoderFallbackException)
+        {
+            // .NET does not count more than 2 GB.
+            return int.MaxValue;
         }
     }
 
@@ -232,18 +262,11 @@ public static class VelaJson
         }
     }
 
-    /// <summary>Returns whether the input is a complete JSON value.</summary>
+    /// <summary>Returns whether the input is a complete JSON value whose texts are valid Unicode.</summary>
     public static bool IsValid(string value)
     {
-        try
-        {
-            using var document = JsonDocument.Parse(value);
-            return true;
-        }
-        catch (Exception error) when (IsWrongInput(error))
-        {
-            return false;
-        }
+        var input = new VelaJsonInput(ignoresUnknownFields: false);
+        return TryRead<bool, AnyValue>(value, ref input, out _);
     }
 
     /// <summary>Returns canonical compact JSON or raises a source-aware format error.</summary>
@@ -253,62 +276,73 @@ public static class VelaJson
     public static string Pretty(string value, string sourceLocation) => Write(value, indented: true, sourceLocation);
 
     /// <summary>Returns a string property from a JSON object when present and string-valued.</summary>
-    public static Option<string> TryGetText(string value, string property, string sourceLocation)
-    {
-        using var document = Parse(value, sourceLocation);
-        return document.RootElement.ValueKind == JsonValueKind.Object
-            && document.RootElement.TryGetProperty(property, out var element)
-            && element.ValueKind == JsonValueKind.String
-            ? Option.Some(element.GetString() ?? string.Empty)
-            : Option.None<string>();
-    }
+    public static Option<string> TryGetText(string value, string property, string sourceLocation) =>
+        TryGet(value, property, sourceLocation, static element => element.ValueKind == JsonValueKind.String
+            ? Option.Some(element.GetString()!)
+            : Option.None<string>());
 
     /// <summary>Returns an Int property from a JSON object when present and representable.</summary>
-    public static Option<int> TryGetInt(string value, string property, string sourceLocation)
-    {
-        using var document = Parse(value, sourceLocation);
-        return document.RootElement.ValueKind == JsonValueKind.Object
-            && document.RootElement.TryGetProperty(property, out var element)
-            && element.ValueKind == JsonValueKind.Number
-            && element.TryGetInt32(out var number)
+    public static Option<int> TryGetInt(string value, string property, string sourceLocation) =>
+        TryGet(value, property, sourceLocation, static element => element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var number)
             ? Option.Some(number)
-            : Option.None<int>();
-    }
+            : Option.None<int>());
 
     /// <summary>Returns a Boolean property from a JSON object when present and Boolean-valued.</summary>
-    public static Option<bool> TryGetBool(string value, string property, string sourceLocation)
-    {
-        using var document = Parse(value, sourceLocation);
-        return document.RootElement.ValueKind == JsonValueKind.Object
-            && document.RootElement.TryGetProperty(property, out var element)
-            && element.ValueKind is JsonValueKind.True or JsonValueKind.False
+    public static Option<bool> TryGetBool(string value, string property, string sourceLocation) =>
+        TryGet(value, property, sourceLocation, static element => element.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? Option.Some(element.GetBoolean())
-            : Option.None<bool>();
-    }
+            : Option.None<bool>());
 
     /// <summary>.NET reports a text with half of a character, and a number that JSON does not have, as a wrong argument.</summary>
     private static bool IsWrongInput(Exception error) => error is JsonException or ArgumentException;
 
-    private static JsonDocument Parse(string value, string sourceLocation)
+    private static Option<T> TryGet<T>(string value, string property, string sourceLocation, Func<JsonElement, Option<T>> read) =>
+        Use(value, sourceLocation, (property, read), static (root, state) =>
+            root.ValueKind == JsonValueKind.Object && root.TryGetProperty(state.property, out var element) ? state.read(element) : Option.None<T>());
+
+    private static string Write(string value, bool indented, string sourceLocation) => Use(value, sourceLocation, indented, static (root, indented) =>
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = Letters, Indented = indented });
+        root.WriteTo(writer);
+        writer.Flush();
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    });
+
+    private static T Use<TState, T>(string value, string sourceLocation, TState state, Func<JsonElement, TState, T> use)
     {
         try
         {
-            return JsonDocument.Parse(value);
+            using var document = JsonDocument.Parse(value);
+            return use(document.RootElement, state);
         }
-        catch (Exception exception) when (IsWrongInput(exception))
+        catch (Exception error) when (error is InvalidOperationException || IsWrongInput(error))
         {
-            throw new VelaFormatException("Invalid JSON input.", sourceLocation, exception);
+            // .NET finds an escape with half of a character when it uses the text, and reports it as an operation that is not valid.
+            throw new VelaFormatException("Invalid JSON input.", sourceLocation, error);
         }
     }
 
-    private static string Write(string value, bool indented, string sourceLocation)
+    /// <summary>A value of any type, which is only read to find what is wrong in it.</summary>
+    private readonly struct AnyValue : IVelaJson<bool>
     {
-        using var document = Parse(value, sourceLocation);
-        var buffer = new ArrayBufferWriter<byte>();
-        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = Letters, Indented = indented });
-        document.RootElement.WriteTo(writer);
-        writer.Flush();
-        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+        public static void Write(Utf8JsonWriter writer, bool value) => throw new NotSupportedException();
+
+        public static bool Read(ref Utf8JsonReader reader, ref VelaJsonInput input, out bool value)
+        {
+            value = true;
+            do
+            {
+                // Half of a character is an escape from \ud800 to \udfff.
+                if (reader.ValueIsEscaped && (reader.ValueSpan.IndexOf("\\ud"u8) >= 0 || reader.ValueSpan.IndexOf("\\uD"u8) >= 0))
+                {
+                    _ = reader.GetString();
+                }
+            }
+            while (reader.Read());
+
+            return true;
+        }
     }
 
     /// <summary>The writer that a thread uses again, so that a text does not need a new buffer.</summary>

@@ -28,6 +28,9 @@ internal sealed record Caller(long UserId, string Handle, bool IsAdmin, ApiKeyGr
     /// <summary>Gets the stored hash of the API key used.</summary>
     public byte[]? KeyHash { get; init; }
 
+    /// <summary>Gets the public identifier of the API key used.</summary>
+    public string? KeyId { get; init; }
+
     /// <summary>Gets when the current session last proved that it knows the password.</summary>
     public DateTimeOffset ConfirmedAt { get; init; }
 
@@ -59,7 +62,14 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
     public const string ApiKeyHeader = "X-Vela-ApiKey";
     public const string BrowserHeader = "X-Vela-Request";
 
+    /// <summary>How many sessions an account can have. One more sign-in ends the oldest.</summary>
+    public const int MaxSessions = 50;
+
+    /// <summary>How long a session lasts after its last use.</summary>
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(14);
+
+    /// <summary>How long a session lasts after the sign-in, however much it is used.</summary>
+    private static readonly TimeSpan MaxSessionAge = TimeSpan.FromDays(30);
 
     /// <summary>Gets the cookie name. The <c>__Host-</c> prefix makes browsers require Secure, Path=/ and no Domain.</summary>
     private string CookieName { get; } = settings.RequireHttps ? "__Host-vela-session" : "vela-session";
@@ -82,26 +92,35 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         var hash = Secrets.Hash(token);
         var found = database.Read(session => session.First(
             """
-            SELECT u.id, u.handle, u.is_admin, s.expires_at, s.confirmed_at FROM sessions s JOIN users u ON u.id = s.user_id
+            SELECT u.id, u.handle, u.is_admin, s.expires_at, s.confirmed_at, s.created_at FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.hash = $hash AND s.expires_at > $now AND u.disabled_at IS NULL
             """,
-            static row => (Id: row.GetInt64(0), Handle: row.GetString(1), Admin: row.GetBoolean(2), Expires: row.Time(3), Confirmed: row.Time(4)),
+            static row => (Id: row.GetInt64(0), Handle: row.GetString(1), Admin: row.GetBoolean(2), Expires: row.Time(3), Confirmed: row.Time(4),
+                Created: row.Time(5)),
             ("$hash", hash), ("$now", now)));
         if (found.Handle is null)
         {
             throw RegistryProblem.Unauthenticated();
         }
 
-        // The session slides forward, with at most one write a day.
-        if (found.Expires - now < SessionLifetime - TimeSpan.FromDays(1))
+        // The session slides forward with at most one write a day, and one more when it reaches its maximum age.
+        var (expires, last) = (now + SessionLifetime, found.Created + MaxSessionAge);
+        expires = expires < last ? expires : last;
+        if (expires - found.Expires > TimeSpan.FromDays(1) || (expires == last && found.Expires < last))
         {
-            await database.WriteAsync(
-                session => session.Execute("UPDATE sessions SET expires_at = $expires WHERE hash = $hash", ("$expires", now + SessionLifetime), ("$hash", hash)),
+            var renewed = await database.WriteAsync(
+                session => session.Execute("UPDATE sessions SET expires_at = $expires WHERE hash = $hash", ("$expires", expires), ("$hash", hash)),
                 context.RequestAborted).ConfigureAwait(false);
+            if (renewed == 0)
+            {
+                // It ended after the read above.
+                throw RegistryProblem.Unauthenticated();
+            }
+
             WriteCookie(context, token);
         }
 
-        return new Caller(found.Id, found.Handle, found.Admin, null) { Session = hash, ConfirmedAt = found.Confirmed };
+        return Identify(context, new Caller(found.Id, found.Handle, found.Admin, null) { Session = hash, ConfirmedAt = found.Confirmed });
     }
 
     public async Task<Caller> RequireAdminAsync(HttpContext context)
@@ -132,10 +151,10 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         var hash = Secrets.Hash(key);
         var found = database.Read(session => session.First(
             """
-            SELECT u.id, u.handle, u.is_admin, k.scopes, k.pattern, k.last_used_at FROM api_keys k JOIN users u ON u.id = k.user_id
+            SELECT u.id, u.handle, u.is_admin, k.scopes, k.pattern, k.last_used_at, k.id FROM api_keys k JOIN users u ON u.id = k.user_id
             WHERE k.hash = $hash AND k.expires_at > $now AND u.disabled_at IS NULL
             """,
-            static row => (Caller: new Caller(row.GetInt64(0), row.GetString(1), row.GetBoolean(2), new ApiKeyGrant(row.Items(3), row.GetString(4))),
+            static row => (Caller: new Caller(row.GetInt64(0), row.GetString(1), row.GetBoolean(2), new ApiKeyGrant(row.Items(3), row.GetString(4))) { KeyId = row.GetString(6) },
                 LastUsed: row.OptionalTime(5)),
             ("$hash", hash), ("$now", now)));
         if (found.Caller is null)
@@ -150,7 +169,7 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
                 context.RequestAborted).ConfigureAwait(false);
         }
 
-        return found.Caller with { KeyHash = hash };
+        return Identify(context, found.Caller with { KeyHash = hash });
     }
 
     /// <summary>Requires the site's own origin and the header that only its code sends (sign-in has no session to check yet).</summary>
@@ -166,30 +185,71 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         EnsureSecure(context);
     }
 
-    /// <summary>Creates a session row and its cookie.</summary>
-    public async Task SignInAsync(HttpContext context, long userId)
+    /// <summary>Creates a session row and its cookie, unless the credentials changed after <paramref name="account"/> proved them.</summary>
+    public async Task SignInAsync(HttpContext context, ProvenAccount account)
     {
         var token = Secrets.CreateToken();
         var now = clock.GetUtcNow();
-        await database.WriteAsync(
-            session => session.Execute(
-                "INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at) VALUES($hash, $user, $now, $now, $expires)",
-                ("$hash", Secrets.Hash(token)), ("$user", userId), ("$now", now), ("$expires", now + SessionLifetime)),
-            context.RequestAborted).ConfigureAwait(false);
+        await database.WriteAsync(session =>
+        {
+            session.Execute(
+                "DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id = $user ORDER BY created_at DESC LIMIT -1 OFFSET $kept)",
+                ("$user", account.Id), ("$kept", MaxSessions - 1));
+            if (session.Execute(
+                """
+                INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at)
+                SELECT $hash, id, $now, $now, $expires FROM users WHERE id = $user AND credentials_version = $version AND disabled_at IS NULL
+                """,
+                ("$hash", Secrets.Hash(token)), ("$user", account.Id), ("$version", account.CredentialsVersion), ("$now", now),
+                ("$expires", now + SessionLifetime)) == 0)
+            {
+                var problem = RegistryProblem.WrongSignIn();
+                problem.Account = account.Handle;
+                throw problem;
+            }
+        }, context.RequestAborted).ConfigureAwait(false);
         WriteCookie(context, token);
     }
 
-    public async Task SignOutAsync(HttpContext context)
+    /// <summary>Ends the session of the request, if it has one.</summary>
+    /// <returns>The account that signed out, or <see langword="null"/>.</returns>
+    public async Task<string?> SignOutAsync(HttpContext context)
     {
         EnsureBrowserWrite(context);
+        string? account = null;
         if (context.Request.Cookies.TryGetValue(CookieName, out var token) && Secrets.IsToken(token))
         {
-            await database.WriteAsync(
-                session => session.Execute("DELETE FROM sessions WHERE hash = $hash", ("$hash", Secrets.Hash(token))),
+            var hash = Secrets.Hash(token);
+            account = await database.WriteAsync(
+                session =>
+                {
+                    var handle = session.First(
+                        "SELECT u.handle FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = $hash", static row => row.GetString(0), ("$hash", hash));
+                    session.Execute("DELETE FROM sessions WHERE hash = $hash", ("$hash", hash));
+                    return handle;
+                },
                 context.RequestAborted).ConfigureAwait(false);
         }
 
         context.Response.Cookies.Delete(CookieName, CookieOptions());
+        return account;
+    }
+
+    /// <summary>Sends the token of a session that was just created or got a new one.</summary>
+    public void WriteCookie(HttpContext context, string token)
+    {
+        var options = CookieOptions();
+        options.MaxAge = SessionLifetime;
+        // The same request can renew the session and then replace its token. Only the last one counts.
+        context.Response.Headers.SetCookie = default;
+        context.Response.Cookies.Append(CookieName, token, options);
+    }
+
+    /// <summary>Lets the security log name the caller of the request.</summary>
+    private static Caller Identify(HttpContext context, Caller caller)
+    {
+        context.Features.Set(caller);
+        return caller;
     }
 
     private void EnsureSecure(HttpContext context)
@@ -199,13 +259,6 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
             throw RegistryProblem.Forbidden(
                 "https_required", "Credentials are accepted only over HTTPS. Behind a proxy, check Registry__TrustedProxies and X-Forwarded-Proto.");
         }
-    }
-
-    private void WriteCookie(HttpContext context, string token)
-    {
-        var options = CookieOptions();
-        options.MaxAge = SessionLifetime;
-        context.Response.Cookies.Append(CookieName, token, options);
     }
 
     private CookieOptions CookieOptions() =>

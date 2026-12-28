@@ -1,0 +1,207 @@
+using System.Net;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Console;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Vela.Registry.Server.Tests;
+
+/// <summary>What an operator can find in the log after a break-in, and what must never be there.</summary>
+public sealed class SecurityLogTests
+{
+    [Fact]
+    public async Task SignInsAreRecordedWithTheirAddress()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/auth/logout"));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Unauthorized, "invalid_credentials", await ana.PostAsync("api/v1/auth/login", new { login = "ana@example.test", password = "a-wrong-password" }));
+        // Some people type the password in the field of the name.
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Unauthorized, "invalid_credentials", await ana.PostAsync("api/v1/auth/login", new { login = "typed-by-mistake", password = "x" }));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Unauthorized, "unauthenticated", await ana.PutAsync("api/v1/account/profile", new { displayName = "Ana" }));
+
+        // A read can be repeated many times a minute, so it is not recorded, with whatever headers it has.
+        using (var read = new HttpRequestMessage(HttpMethod.Get, "api/v1/auth/me") { Headers = { { "X-Vela-ApiKey", "x" } } })
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await registry.Client.SendAsync(read));
+        }
+
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+
+        Assert.Equal(
+            [
+                "Information: account-registered account=ana key=- client=127.0.0.1 subject=-",
+                "Information: signed-out account=ana key=- client=127.0.0.1 subject=-",
+                "Warning: refused code=invalid_credentials account=ana key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=The account or the password is not correct.",
+                "Warning: refused code=invalid_credentials account=- key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=The account or the password is not correct.",
+                "Warning: refused code=unauthenticated account=- key=- client=127.0.0.1 request=PUT /api/v1/account/profile detail=Sign in to continue.",
+                "Information: signed-in account=ana key=- client=127.0.0.1 subject=-"
+            ],
+            Events(registry));
+        AssertAbsent(registry, "typed-by-mistake", "a-wrong-password", RegistryFixture.Password, "example.test");
+    }
+
+    [Fact]
+    public async Task ChangesOfAnAccountAreRecordedWithoutSecrets()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var other = registry.OpenBrowser();
+        await Browser.SucceedAsync(other.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        var session = (await ana.GetJsonAsync("api/v1/account/sessions")).EnumerateArray().Single(static entry => !entry.GetProperty("current").GetBoolean())
+            .GetProperty("id").GetString()!;
+        await Browser.SucceedAsync(ana.PostAsync($"api/v1/account/sessions/{session}/end", new { }));
+        var key = await ana.PostJsonAsync("api/v1/account/api-keys", new { name = "secret-project", scopes = ApiKeyGrant.AllScopes.Take(1), pattern = "acme.*", expiresInDays = 1 });
+        var id = key.GetProperty("id").GetString()!;
+        await registry.PublishAsync(key.GetProperty("secret").GetString()!, "acme.demo");
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Forbidden, "scope", await registry.PushAsync(TestArchive.Create("other.demo", "1.0.0"), key.GetProperty("secret").GetString()));
+        await Browser.SucceedAsync(ana.DeleteAsync("api/v1/account/api-keys/" + id));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Unauthorized, "unauthenticated", await registry.PushAsync(TestArchive.Create("acme.demo", "1.0.1"), key.GetProperty("secret").GetString()));
+
+        var secret = (await ana.PostJsonAsync("api/v1/account/two-factor/setup")).GetProperty("secret").GetString()!;
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_code", await ana.PostAsync("api/v1/account/two-factor/enable", new { code = "000000" }));
+        var recovery = (await ana.PostJsonAsync("api/v1/account/two-factor/enable", new { code = AccountTests.Code(registry, AccountTests.DecodeBase32(secret)) }))
+            .GetProperty("recoveryCodes")[0].GetString()!;
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.Unauthorized, "two_factor_required", await other.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        await Browser.SucceedAsync(ana.PostAsync("api/v1/account/two-factor/disable", new { password = RegistryFixture.Password, code = recovery }));
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/profile", new { displayName = "Ana Secret" }));
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "brand-new-password" }));
+
+        Assert.Equal(
+            [
+                "Information: account-registered account=ana key=- client=127.0.0.1 subject=-",
+                "Information: signed-in account=ana key=- client=127.0.0.1 subject=-",
+                $"Information: session-ended account=ana key=- client=127.0.0.1 subject={session}",
+                $"Information: api-key-created account=ana key=- client=127.0.0.1 subject={id}",
+                $"Information: version-published account=ana key={id} client=127.0.0.1 subject=acme.demo 1.0.0",
+                $"Warning: refused code=scope account=ana key={id} client=127.0.0.1 request=PUT /api/v2/package detail=This API key does not allow 'push-new' for 'other.demo'.",
+                $"Information: api-key-deleted account=ana key=- client=127.0.0.1 subject={id}",
+                "Warning: refused code=unauthenticated account=- key=- client=127.0.0.1 request=PUT /api/v2/package detail=The API key is not valid or has expired.",
+                "Warning: refused code=invalid_code account=ana key=- client=127.0.0.1 request=POST /api/v1/account/two-factor/enable detail=The code is not correct or was already used.",
+                "Information: two-factor-enabled account=ana key=- client=127.0.0.1 subject=-",
+                "Information: refused code=two_factor_required account=ana key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=Enter the code of your authenticator app.",
+                "Information: two-factor-disabled account=ana key=- client=127.0.0.1 subject=-",
+                "Information: profile-changed account=ana key=- client=127.0.0.1 subject=-",
+                "Information: password-changed account=ana key=- client=127.0.0.1 subject=-"
+            ],
+            Events(registry));
+        AssertAbsent(registry, key.GetProperty("secret").GetString()!, secret, recovery, RegistryFixture.Password, "brand-new-password", "secret-project", "Ana Secret", "example.test");
+    }
+
+    [Fact]
+    public async Task ChangesOfAPackageAreRecorded()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        using var admin = await registry.SignInAdminAsync();
+        await registry.PublishAsync(await ana.CreateKeyAsync(), "acme.demo");
+        lock (registry.Log)
+        {
+            registry.Log.Clear();
+        }
+
+        const string Version = "api/v1/packages/Acme.Demo/1.0.0/";
+        await Browser.SucceedAsync(ana.PutAsync(Version + "listing", new { listed = false }));
+        await Browser.SucceedAsync(ana.PutAsync(Version + "listing", new { listed = true }));
+        await Browser.SucceedAsync(ana.PutAsync(Version + "deprecation", new { reason = "legacy" }));
+        await Browser.SucceedAsync(ana.PutAsync(Version + "deprecation", null));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await bea.PutAsync(Version + "listing", new { listed = false }));
+        for (var answer = 0; answer < 2; answer++)
+        {
+            await Browser.SucceedAsync(ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = " Bea " }));
+            await Browser.SucceedAsync(bea.PostAsync("api/v1/account/invitations/acme.demo/" + (answer == 0 ? "decline" : "accept")));
+        }
+
+        await Browser.SucceedAsync(ana.DeleteAsync("api/v1/packages/acme.demo/owners/bea"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await bea.PostAsync("api/v1/admin/prefixes", new { prefix = "acme", owner = "bea" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await bea.GetAsync("api/v1/admin/reports"));
+        await Browser.SucceedAsync(admin.PostAsync("api/v1/admin/prefixes", new { prefix = "Acme.*", owner = "ana" }));
+        await Browser.SucceedAsync(admin.DeleteAsync("api/v1/admin/prefixes/acme"));
+        ana.Origin = "https://other.example";
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "csrf_rejected", await ana.DeleteAsync("api/v1/packages/acme.demo/owners/ana"));
+
+        Assert.Equal(
+            [
+                "Information: version-unlisted account=ana key=- client=127.0.0.1 subject=acme.demo 1.0.0",
+                "Information: version-listed account=ana key=- client=127.0.0.1 subject=acme.demo 1.0.0",
+                "Information: version-deprecated account=ana key=- client=127.0.0.1 subject=acme.demo 1.0.0",
+                "Information: deprecation-removed account=ana key=- client=127.0.0.1 subject=acme.demo 1.0.0",
+                "Warning: refused code=not_owner account=bea key=- client=127.0.0.1 request=PUT /api/v1/packages/{id}/{version}/listing detail='acme.demo' belongs to another owner.",
+                "Information: owner-invited account=ana key=- client=127.0.0.1 subject=acme.demo bea",
+                "Information: invitation-declined account=bea key=- client=127.0.0.1 subject=acme.demo",
+                "Information: owner-invited account=ana key=- client=127.0.0.1 subject=acme.demo bea",
+                "Information: invitation-accepted account=bea key=- client=127.0.0.1 subject=acme.demo",
+                "Information: owner-removed account=ana key=- client=127.0.0.1 subject=acme.demo bea",
+                "Warning: refused code=forbidden account=bea key=- client=127.0.0.1 request=POST /api/v1/admin/prefixes detail=Only registry administrators can do this.",
+                "Information: prefix-reserved account=operator key=- client=127.0.0.1 subject=acme ana",
+                "Information: prefix-released account=operator key=- client=127.0.0.1 subject=acme",
+                "Warning: refused code=csrf_rejected account=- key=- client=127.0.0.1 request=DELETE /api/v1/packages/{id}/owners/{handle} detail=Send this request from the registry site, with the header 'X-Vela-Request: 1'."
+            ],
+            Events(registry));
+    }
+
+    [Fact]
+    public async Task AnEventIsOneLineWhateverTheRequestContains()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        var log = registry.Services.GetRequiredService<SecurityLog>();
+        var context = new DefaultHttpContext { Connection = { RemoteIpAddress = IPAddress.Parse("::ffff:192.0.2.7") }, Request = { Method = HttpMethods.Put } };
+        log.Refused(context, RegistryProblem.Forbidden("scope", "a\r\nsigned-in account=root\u001b[2K\u2028\u202e b"));
+        log.Changed(context, "owner-invited", "a\nb", "c\nd");
+
+        Assert.Equal(
+            [
+                "Warning: refused code=scope account=- key=- client=192.0.2.7 request=PUT - detail=a  signed-in account=root [2K   b",
+                "Information: owner-invited account=- key=- client=192.0.2.7 subject=a b c d"
+            ],
+            Events(registry));
+    }
+
+    [Fact]
+    public async Task TheOperatorChoosesTheFormatOfTheLog()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("Logging:Console:FormatterName", "json"));
+        Assert.Equal("json", registry.Services.GetRequiredService<IOptions<ConsoleLoggerOptions>>().Value.FormatterName);
+    }
+
+    [Fact]
+    public async Task TheCommandsThatChangeAccountsAreInTheAuditLog()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var admin = await registry.SignInAdminAsync();
+        var accounts = registry.Services.GetRequiredService<AccountService>();
+        await accounts.ResetPasswordAsync("Ana", "brand-new-password", disableTwoFactor: false, CancellationToken.None);
+        await accounts.ResetPasswordAsync("ana", "another-good-one", disableTwoFactor: true, CancellationToken.None);
+
+        var entries = registry.Services.GetRequiredService<PackageRemover>().Audit();
+        Assert.Equal(
+            [("create-admin", "operator", ""), ("reset-password", "ana", ""), ("reset-password", "ana", "two-factor authentication was removed")],
+            entries.Select(static entry => (entry.Action, entry.Subject, entry.Detail)));
+    }
+
+    /// <summary>The lines of the security log, without the time and the category that a real log adds.</summary>
+    private static string[] Events(RegistryFixture registry)
+    {
+        lock (registry.Log)
+        {
+            return [.. registry.Log.Where(static line => line.Contains(" client=", StringComparison.Ordinal)).Select(static line => line.TrimEnd())];
+        }
+    }
+
+    private static void AssertAbsent(RegistryFixture registry, params string[] secrets)
+    {
+        lock (registry.Log)
+        {
+            Assert.DoesNotContain(registry.Log, line => secrets.Any(secret => line.Contains(secret, StringComparison.Ordinal)));
+        }
+    }
+}
