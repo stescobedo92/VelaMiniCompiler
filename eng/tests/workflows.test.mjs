@@ -93,6 +93,7 @@ for (const [name, from, to, expected] of [
   ['a push to master that ends the previous run', 'github.run_id', 'github.ref', /another run ends/],
   ['a group of another workflow', 'group: docs-', 'group: ci-', /another run ends/],
   ['a deployment that ends another one', 'on:\n  pull_request:', 'on: [push]', /another run ends/],
+  ['one group for all the runs', /on:[^]*cancel-in-progress: true/, 'on: [push]\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: ci\n  cancel-in-progress: false', /another run ends/],
   ['write permissions of a job', settings, `${settings}    permissions:\n      id-token: write\n`, /permissions that are not allowed/],
   ['a permission shorthand of a job', settings, `${settings}    permissions: write-all\n`, /permissions that are not allowed/],
   ['a secret for the complete workflow', 'jobs:\n', 'env:\n  KEY: ${{ secrets.KEY }}\n\njobs:\n', /a secret in the variables of the workflow/],

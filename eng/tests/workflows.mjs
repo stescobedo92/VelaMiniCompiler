@@ -242,9 +242,11 @@ export function findProblems(file, text) {
   const on = typeof workflow.on === 'string' ? [workflow.on] : Array.isArray(workflow.on) ? workflow.on : Object.keys(workflow.on);
   for (const name of on) if (!triggers.has(name)) problems.push(`trigger that is not allowed: ${name}`);
   // Every push to a pull request starts all the checks, so it ends the run of the previous one. Outside of a pull request the
-  // group of a run is its own, and the name of the file keeps the groups of two workflows apart.
+  // group of a run is its own, and the name of the file keeps the groups of two workflows apart. Only the site has one group for all
+  // its runs, where a run that waits ends when another one comes.
   const perPullRequest = { group: `${file.replace(/\.yml$/, '')}-\${{ github.event.pull_request.number || github.run_id }}`, 'cancel-in-progress': 'true' };
-  if (on.includes('pull_request') ? !same(workflow.concurrency ?? {}, perPullRequest) : (workflow.concurrency?.['cancel-in-progress'] ?? 'false') !== 'false') {
+  const expected = on.includes('pull_request') ? perPullRequest : file === 'docs.yml' ? { group: 'pages', 'cancel-in-progress': 'false' } : {};
+  if (!same(workflow.concurrency ?? {}, expected)) {
     problems.push('a new push does not end the run of the previous one in its pull request, or another run ends');
   }
   if (!same(workflow.permissions ?? {}, { contents: 'read' })) problems.push('the permissions of the workflow are not exactly "contents: read"');
