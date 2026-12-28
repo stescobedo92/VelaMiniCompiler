@@ -1,11 +1,11 @@
 ---
 title: Performance
-description: Vela compared with C++, Rust, Go and C# in nineteen programs and an HTTP server, with the code and the command to repeat it.
+description: Vela compared with C++, Rust, Go and C# in thirty-three programs and an HTTP server, with the code and the command to repeat it.
 ---
 
 # Performance
 
-On average in these tests, Vela 0.14.0 is faster than C++, Rust, Go and C#. It checks every whole number, index and real result while it runs, and it uses more memory than C++, Rust and Go. This page has all the results, also those in which Vela loses.
+On average in the nineteen tests that we use to improve the compiler, Vela 0.14.0 is faster than C++, Rust, Go and C#. In [fourteen other programs](#general), it takes 34% more time than C++, 34% more than Rust and 13% more than Go, and about the same as C#. It checks every whole number, index and real result while it runs, and it uses more memory than C++, Rust and Go. This page has all the results, also those in which Vela loses.
 
 To measure your own application, see [Measure and improve performance](../guides/performance-tuning). The guide shows how to read a profile, reserve space for lists and maps, and compare latency and memory before and after a change.
 
@@ -117,6 +117,69 @@ The collector decides when it works, so `map`, `sieve` and `matrix` can use a th
 | `closures` | Calls a function that it receives | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/vela/src/main.vela#L526) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/cpp/main.cpp#L541) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/rust/main.rs#L486) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/go/main.go#L477) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/csharp/Program.cs#L472) |
 | `sort` | Sorts 500,000 records by two fields | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/vela/src/main.vela#L544) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/cpp/main.cpp#L484) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/rust/main.rs#L512) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/go/main.go#L506) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/csharp/Program.cs#L429) |
 | `text` | Creates and reads a text of 200,000 lines | [Vela](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/vela/src/main.vela#L564) · [C++](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/cpp/main.cpp#L510) · [Rust](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/rust/main.rs#L522) · [Go](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/go/main.go#L526) · [C#](https://github.com/stescobedo92/VelaMiniCompiler/blob/v0.14.0/benchmarks/languages/csharp/Program.cs#L445) |
+
+## Fourteen other programs {#general}
+
+The optimizer was written with the nineteen tests above in view, so they are a good case for Vela. These fourteen were written later, to know what happens with other programs. We look for causes in them too, but each improvement is written with another example, and these only say whether it works.
+
+| Time of Vela compared with | The 14 programs |
+| --- | ---: |
+| C++ | 34% more |
+| Rust | 34% more |
+| Go | 13% more |
+| C# | 2% more |
+
+Milliseconds, the least of 75 runs:
+
+| Test | Vela | C++ | Rust | Go | C# |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `json` | 12.6 | **7.7** | 8.1 | 9.2 | 10.6 |
+| `dijkstra` | 16.8 | 12.4 | **7.3** | 12.5 | 16.3 |
+| `life` | 52.6 | **29.3** | 47.7 | 43.1 | 42.3 |
+| `lz` | 16.5 | 15.4 | 13.7 | **13.5** | 14.2 |
+| `vm` | 32.3 | **21.0** | 27.6 | 27.5 | 25.6 |
+| `bigint` | 10.9 | 6.6 | 6.3 | **5.1** | 6.5 |
+| `hash32` | 19.7 | 8.9 | **8.8** | 10.0 | 11.4 |
+| `kruskal` | **14.0** | 31.8 | 15.1 | 43.7 | 39.6 |
+| `bst` | 27.9 | 33.1 | 35.3 | **26.1** | 27.1 |
+| `knapsack` | 10.4 | **4.3** | 7.6 | 12.1 | 7.5 |
+| `lu` | 7.0 | **5.7** | **5.7** | 11.0 | 15.9 |
+| `logs` | 16.3 | 22.6 | 19.2 | **13.0** | 24.8 |
+| `collatz` | 69.9 | **29.1** | 29.6 | 48.4 | 47.6 |
+| `rpn` | 24.7 | 19.9 | 22.8 | **19.5** | 27.6 |
+
+| Test | What it does |
+| --- | --- |
+| `json` | Creates a JSON text of 80,000 objects and reads it with its own parser |
+| `dijkstra` | Finds the cheapest paths of a grid with its own heap |
+| `life` | Runs 200 steps of the game of life |
+| `lz` | Compresses a million numbers and restores them |
+| `vm` | Interprets a small program, one instruction at a time |
+| `bigint` | Computes the factorial of 5000 with a list of `Long` |
+| `hash32` | Mixes blocks with the operations of SHA-256 |
+| `kruskal` | Finds the cheapest tree of a graph with 400,000 edges |
+| `bst` | Adds 200,000 keys to a binary search tree |
+| `knapsack` | Fills a knapsack with the most valuable objects |
+| `lu` | Factors a matrix of 450 × 450 |
+| `logs` | Reads 100,000 lines and adds them up by user |
+| `collatz` | Follows the Collatz sequence of 300,000 numbers |
+| `rpn` | Evaluates an expression made of enum cases |
+
+There are three main reasons:
+
+- **The checks of whole numbers.** In `bigint` they are most of the difference, and in `collatz` and `life` a part of it.
+- **Additions that lose the high bits.** `hash32` uses them, with 32 bits, in the other languages. Vela does not have them, so its program uses `Long`, shifts and a mask.
+- **Loops that other compilers recognize.** In `knapsack`, C++ computes several numbers at once. In `dijkstra`, Rust avoids a jump that the processor cannot predict.
+
+The table has the times of the compiler of 0.14.0. The programs were added later, so they are in the `master` branch:
+
+```console
+git clone https://github.com/stescobedo92/VelaMiniCompiler.git
+cd VelaMiniCompiler
+node benchmarks/languages/run.mjs --suite general --rounds 15 --warmup 1 --memory yes
+```
+
+The command uses the `vela` that you have installed. With `--vela` you can write another one. If the processor has fast and slow cores, add `--cores` with a mask of the fast ones, such as `5555` in ours. The computer is the one of the [other tests](#repeat). The compilers were clang 22.1.3, rustc 1.101.0, Go 1.27.5 and the .NET SDK 10.0.405. The [complete results](https://github.com/stescobedo92/VelaMiniCompiler/blob/master/benchmarks/languages/results/phase1/README.md) compare the medians instead of the least times, so their averages are a little different. They also have the nineteen tests again: `map` takes 71 ms and 137 MB there, because the table above is from before the last changes of 0.14.0 in maps. Most of the other times are similar.
 
 ## An HTTP server {#http}
 

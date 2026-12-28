@@ -1,105 +1,146 @@
-# Phase 1 baseline (measurement)
+# Phase 1 results (measurement)
 
-Taken 2026-12-26 on the owner's machine: Intel Core i9-12900K, Windows 11 Pro 10.0.26300,
-Balanced power plan, 31.75 GB RAM. Product code `b91247e` (Vela 0.14.0) plus the Phase 1
-benchmark-tooling commits on the same branch (`932d584` for the standard runs). Compilers:
-Vela 0.14.0 on the repo SDK 10.0.405, clang 22.1.3, rustc 1.101.0, Go 1.27.5, C# on SDK 10.0.405.
-Affinity `--cores 5555`, 15 recorded rounds after 1 warm-up round, language order shuffled per
-round from `--seed 1`, bootstrap 2,000 iterations. Commands:
+Taken on 2026-12-28 on an Intel Core i9-12900K with Windows 11, with the compiler of `97870f5`, which generates the same code
+as 0.14.0 for these programs. Rivals: clang 22.1.3, rustc 1.101.0, Go 1.27.5 and the .NET SDK 10.0.405. The comparisons of
+programs use the fast cores, 15 recorded rounds after one of warm-up, a shuffled order of the languages and 2,000 bootstrap
+iterations. The results of 2026-12-26 are in the history of this folder.
 
 ```sh
-node benchmarks/languages/run.mjs --rounds 15 --warmup 1 --memory yes --cores 5555 \
-  --vela "dotnet <repo>/src/Vela.Cli/bin/Release/net10.0/vela.dll" --json baseline-standard-N.json
-node benchmarks/languages/run.mjs --rounds 7 --warmup 1 --cores 5555 --profile tuned \
-  --vela "dotnet <repo>/src/Vela.Cli/bin/Release/net10.0/vela.dll" --json baseline-tuned-1.json
-node benchmarks/languages/dimensions.mjs --rounds 5 \
-  --vela "dotnet <repo>/src/Vela.Cli/bin/Release/net10.0/vela.dll" --json dimensions.json
+node benchmarks/languages/run.mjs --rounds 15 --warmup 1 --memory yes --cores 5555 --seed 1 --json standard-1.json
+node benchmarks/languages/run.mjs --rounds 15 --warmup 1 --memory yes --cores 5555 --seed 2 --json standard-2.json
+node benchmarks/languages/run.mjs --rounds 15 --warmup 1 --memory yes --cores 5555 --profile tuned --json tuned-1.json
+node benchmarks/languages/run.mjs --suite general --rounds 15 --warmup 1 --memory yes --cores 5555 --json general-standard-1.json
+node benchmarks/languages/run.mjs --suite general --rounds 15 --warmup 1 --memory yes --cores 5555 --profile tuned --json general-tuned-1.json
+node benchmarks/languages/dimensions.mjs --rounds 15 --json dimensions.json
+node benchmarks/languages/http.mjs --seconds 10 --server-cores f --client-cores ffff00 --json http-1.json
 ```
 
-Local runs used the isolated environment of design decision 0002 (repo SDK first on PATH;
-temp and NuGet caches under `artifacts/`). The tuned profile is flags-only (`"pgo": false`,
-decision 0003). HTTP (`http.mjs`) was not measured: `bombardier` is not installed on this
-machine and installing it needs the owner's yes.
+The commands use the `vela` of the PATH. For another compiler, such as the one of `97870f5`, add
+`--vela "dotnet <repo>/src/Vela.Cli/bin/Release/net10.0/vela.dll"`. The HTTP command ran three times, with bombardier 1.2.6.
 
-## Repeatability and the noise floor
+The three files of the standard programs were recorded before `run.mjs` wrote the name of the suite.
 
-Three standard runs were taken. Run 1 is kept as evidence but is not used for verdicts: rival
-samples show sustained spikes (`sieve` in C++ between 62.9 and 221.4 ms), while Vela samples are
-stable, so run 1 medians for rivals are inflated. Runs 2 and 3 agree on 71 of 76 verdict cells;
-every disagreement is a boundary case listed in the analysis notes (sieve against C++ and C#,
-matrix against Rust, trees against Go, queens against C#). The geometric-mean verdict is the
-same in all three runs:
+## The goal and where it stands
 
-| Geometric mean of median ratios (Vela / rival) | Run 1 | Run 2 | Run 3 | Tuned |
+The goal is that Vela takes, on average, the same time as C++, Rust and Go or less, for any kind of program. One program
+can be somewhat behind. Geometric mean of the ratios of the medians, Vela / rival, so less than 1 is better:
+
+| | C++ | Rust | Go | C# |
 | --- | ---: | ---: | ---: | ---: |
-| C++ | 0.615 | 0.612 | 0.620 | 0.615 |
-| Rust | 0.676 | 0.690 | 0.684 | 0.727 |
-| Go | 0.619 | 0.616 | 0.623 | 0.602 |
-| C# | 0.577 | 0.600 | 0.587 | 0.572 |
+| 19 standard programs, run 1 | 0.616 | 0.698 | 0.628 | 0.616 |
+| 19 standard programs, run 2 | 0.619 | 0.699 | 0.628 | 0.611 |
+| 19 standard programs, tuned | 0.603 | 0.715 | 0.600 | 0.579 |
+| 14 general programs | **1.335** | **1.342** | **1.091** | **1.012** |
+| 14 general programs, tuned | **1.463** | **1.281** | **1.033** | 0.960 |
 
-So the section 6.6 programme goal on the geometric mean (beat each language in the standard
-table) already holds at 0.14.0. What remains is the per-program goal (nothing more than 5%
-behind the best rival) and memory.
+The optimizer was written with the nineteen standard programs in view, and they say little about other ones. The general
+programs were written afterwards. **The goal is met in the first group and not in the second.** We look for causes in the
+general programs too, with profiles and prototypes. But each change is written and adjusted with another example of the same
+problem, and the general programs only say whether it reached them.
 
-A/A noise for Vela (runs 2–3) splits the suite in two: most compute-bound programs sit between
-0.012 (`quicksort`) and 0.05, with `matrix` and `closures` around 0.13–0.15, while the
-allocation-bound programs spread from 0.12 (`text` in run 3) to 0.50 (`map` in run 3; `graph`,
-`sort` and `trees` between 0.21 and 0.38). Verdict cells for the second group, and cells whose ratio sits inside the tie
-band, are expected to flip between runs; later phases should gate those programs on median
-ratios and allocated bytes, not on verdict labels alone.
+## Repeatability
 
-## Losses to work on (standard profile, runs 2–3)
+The two standard runs give the same verdict in 72 of 76 cells. The others are at the limit of the tie: `sieve` against C++, `queens` against C++, `fannkuch` against Rust, `nbody` against C#.
 
-| Program | Best rival, ratio | Profile evidence | Cause to confirm in the owning phase |
+Noise of Vela against itself, the larger value of the two standard runs: 0.20 in `map`, 0.13 in `graph`, 0.09 in `closures`, 0.08 in `trees`, 0.07 in `matrix`, 0.07 in `sort` and up to 0.06 in the other standard
+programs; 0.18 in `json`, 0.17 in `lu`, 0.14 in `bst`, 0.11 in `logs`, 0.10 in `kruskal`, 0.08 in `rpn`, 0.07 in `lz` and up to 0.04 in the other general ones,
+where it is the larger value of the standard and the tuned run.
+
+A change is kept when it improves its program by more than the noise, no other program takes over 3% more time, the
+geometric mean is not over 1% worse and the memory is not over 5% more. If a noisy program is over a limit, it is measured
+again with more rounds. Gains under 10% need a second build with another order of the code, because the place of a function
+changes a result by up to 10%.
+
+## Losses of the standard programs
+
+The ratio is the larger of the two runs, and only for the rivals that are faster than the noise. The percentages come from
+prototypes that change the generated C#, on the same computer.
+
+| Program | Standard | Tuned | Cause |
 | --- | --- | --- | --- |
-| `quicksort` | Go/C++ ≈ 1.11, C# ≈ 1.06 | All time inside the recursive `quicksort` (4.45M calls over 5 profile runs), ~0 bytes allocated there | Bounds-checked `Array<Int>` accesses in the two partition scans (source-inferred). Phase 4: range proofs for `low`/`high` against `first..last`. |
-| `queens` | Go ≈ 1.12 | `place` recursion 4.28M calls, negligible allocation | Three checked `Array<Bool>` accesses per candidate with computed indexes `row + c`, `row - c + n` (source-inferred). Phase 4. |
-| `shapes` | C# ≈ 1.10 | ~100M `area` interface calls over 5 runs, ~0 bytes there | Interface dispatch plus checked `Double` arithmetic; C# is the same runtime, so the gap is code shape, not the platform. Phase 4: sealed/generated dispatch. |
-| `nbody` | Rust ≈ 1.05 standard, 1.37 tuned | All time in `t_nbody`, ~0 bytes | Checked `Double` field arithmetic in the pair loop. Tuned Rust gains from vectorisation (63→48 ms) while Vela tuned does not move (65 ms), which is the single largest tuned-table warning. Phase 4. |
-| `trees` | Go 1.06–1.27 (unstable) | 839 MB allocated over 5 runs in `make`, GC pause 331 ms | Binary-tree node allocation rate; the variance is GC, not instruction mix. Phase 4 allocation work. |
-| `sort` | Rust ≈ 1.05–1.08 (tie band) | 29 MB over 5 runs; library sort, not the `quicksort` program | Key-packing passes for two keys at 500k records. Phase 3 measures the candidates. |
-| `sieve` | Rust 1.05 in run 2, 0.82 in run 3 (tie, unstable samples) | `Array<Bool>` of 20M, 20 MB allocated per run | Variable-step inner loop with checked stores. Phase 4. |
+| `sieve` | C++ 1.05, Rust 1.10, Go 1.13 | — | Each flag uses one bit, so marking it reads, changes and writes a word of 64 bits. With one byte for each flag, 10% less. Marking all the bits of a word at once when the step is less than 64, with one check for the whole loop, 36% less |
+| `nbody` | Rust 1.06 | Rust 1.35 | Not known. With fewer copies of the objects to undo a group of iterations and a simpler counter, 4% less. With the tuned options, Rust takes 20% less time and Vela the same |
+| `spectral` | — | C++ 1.09 | Not known |
+| `queens` | Go 1.10 | Rust 1.07, Go 1.08 | Not known. It is not the checks: without all of them, the time is the same |
+| `quicksort` | C++ 1.14, Go 1.15, C# 1.07 | C++ 1.12, Rust 1.07 | Not known. It is not the checks: without all of them, 3% less |
+| `shapes` | C# 1.12 | — | Each `Double` result is checked twice, in the method and in the sum. Without the checks, 16% less |
 
-Updated targets against master prompt 6.6: `graph`, `crc` and `closures` are wins, as reported
-for 0.14; `map` is now also a clear win (medians 65.2 ms against 133.9 ms for C# in run 2 and
-104.7 against 193.7 in run 3, ratios 0.487 and 0.541, after the `VelaIntMap` commits). Still open: `quicksort` (was "tie"), `queens`, `shapes`, `nbody`, `sort`
-(was "win"), `trees`.
+## Losses of the general programs
+
+The percentages come from prototypes too.
+
+| Program | C++ | Rust | Go | C# | Cause |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `knapsack` | 2.52 | 1.39 | 0.86 | 1.39 | A loop that keeps the greater of two numbers, one at a time. With vectors, 54% less |
+| `collatz` | 2.39 | 2.39 | 1.43 | 1.48 | Part of it is the check of the product of two `Long`. With a cheaper one, 26% less |
+| `dijkstra` | 1.36 | 2.25 | 1.28 | 1.02 | A jump that depends on the data, which rustc avoids. Without it, 30% less time |
+| `hash32` | 2.20 | 2.24 | 1.91 | 1.76 | Operations of 32 bits done with `Long`, masks and checks. With numbers of 32 bits, 46% less |
+| `bigint` | 1.64 | 1.74 | 1.92 | 1.69 | The check of the product of two `Long`. With a cheaper one, 37% less |
+| `life` | 1.76 | 1.09 | 1.20 | 1.25 | Checks of sums that cannot overflow. Without them, 23% less |
+| `json` | 1.71 | 1.65 | 1.16 | 1.13 | Not known. In a profile of Linux, 45% of the time is new memory that the system prepares |
+| `vm` | 1.51 | 1.16 | 1.15 | 1.22 | Checks of numbers, such as `index + 1` before the check of the array. Without all of them, 25% less |
+| `rpn` | 1.24 | 1.09 | 1.23 | 0.88 | Not known |
+| `logs` | 0.75 | 0.87 | 1.24 | 0.63 | Not known |
+| `lz` | 1.05 | 1.20 | 1.12 | 1.17 | Part of it is the check of the product of two `Long` |
+| `lu` | 1.19 | 1.19 | 0.66 | 0.48 | Part of it is the check for infinity in the vector loop. With a cheaper one, 7% less |
+| `bst` | 0.82 | 0.79 | 1.00 | 1.00 | No loss |
+| `kruskal` | 0.45 | 0.94 | 0.32 | 0.36 | No loss |
+
+With the tuned options, clang computes `life` with vectors and takes 4.0 ms against 55.6 ms of Vela.
 
 ## Memory
 
-Peak working set (run 2/3, MB). Section 6.6 asks to remove at least half of the excess over the
-best rival for `map`, `graph`, `sort`, `text` and `words`, measured from the 0.13.0 numbers:
+The most that each program had, in MB, with the standard options, for those at 30 or more. It is one sample, and it depends on
+when the collector runs: `rpn` had 36 MB in this run and 65 in the tuned one, and `logs` had 66 and 58. So the limit of 5%
+needs several samples. A Vela program starts at about 8 MB because it includes a garbage collector.
 
-| Program | 0.13.0 Vela / best | Now Vela / best | Excess removed |
-| --- | --- | --- | --- |
-| `map` | 395 / 62 | 137 / 62 | 77% — met |
-| `graph` | 71 / 18 | 91 / 18 | none — 200k inner `List<Int>` objects; profile shows 46 MB fragmented at the last heap |
-| `sort` | 58 / 13 | 41 / 13 | 38% |
-| `text` | 52 / 14 | 53 / 14 | none — builder output plus per-field texts (103 MB allocated over 5 runs) |
-| `words` | 30 / 4 | 30 / 4 | none — one interpolated text per token (203 MB over 5 runs) sells the whole budget before the map sees it |
+| Program | Vela | Least of the rivals |
+| --- | ---: | ---: |
+| `map` | 137 | 62 |
+| `graph` | 91 | 18 |
+| `logs` | 66 | 14 |
+| `json` | 62 | 14 |
+| `lz` | 56 | 16 |
+| `text` | 53 | 14 |
+| `kruskal` | 46 | 12 |
+| `sort` | 41 | 12 |
+| `matrix` | 40 | 10 |
+| `trees` | 37 | 12 |
+| `rpn` | 36 | 14 |
+| `bst` | 33 | 10 |
+| `words` | 30 | 4 |
 
-Every Vela program also carries an ≈8 MB floor (the runtime and GC) against 4 MB for C++, which
-dominates the small programs and is not part of the 6.6 target list.
+`map` was at 395 MB in 0.13. The goal of removing half of the excess of 0.13 is still open for `graph`, `text`, `words` and
+`sort`.
 
-## Other dimensions (`dimensions.json`)
+Two settings of the collector were tried and are not used. `System.GC.ConserveMemory` at 5 removes between a quarter and a half
+of the memory of `map`, `graph`, `matrix`, `lz` and `rpn`, but `lz` takes 4% more time. A limit of 8 MB for new objects makes
+`trees` take 78% more.
 
-- Hello world: cold build 14.8 s (no output folder, warm caches), unchanged build 0.42 s (the
-  stamp hits and the SDK is skipped), one-line edit 7.4 s, `vela check` median 293 ms,
-  executable 1,187,328 bytes, start-to-exit median 47 ms for the native binary.
-- Templates: console output 1,187,328 bytes; api output 1,863,778 bytes; gui output 29,061,989
-  bytes (framework-dependent bundles — the `.exe` alone, 162,304 bytes, is not the size).
-- Restore of the dependency-free fixture: 288 ms cold cache, 263 ms warm. This measures
-  overhead only; the 50-package gates are Phase 5.
-- Editor on the generated 50-file project: hover p95 11.3 ms, completion p95 10.7 ms (medians
-  under 1 ms; the p95 is the first, cold request of five), diagnostics 724 ms after open and
-  177 ms after a change. Section 9.4 targets (p95 < 100 ms completion/hover, < 500 ms
-  diagnostics) hold here, with open-time diagnostics the number to watch in Phase 6.
+## Other measurements
 
-## Runtime suites
+| | |
+| --- | ---: |
+| Hello world: first build, build without changes, build after changing a line | 6.4 s, 0.23 s, 3.8 s |
+| `vela check`, median | 160 ms |
+| Size and start of the executable | 1.19 MB, 18.5 ms |
+| Restore without dependencies, cold and warm | 140 ms, 139 ms |
+| Editor with 50 files: hover and completion, p95 | 7.6 ms, 5.8 ms |
+| Editor with 50 files: diagnostics after opening and after a change | 497 ms, 138 ms |
 
-`benchmarks/Vela.Runtime.Benchmarks -- check` verifies sortedness, stability, serial/parallel
-equality, map counts and text counts. Inputs are generated before timing, but each workload is
-still a single sample after one warm-up call, so Phase 3 must add repetitions before using it for
-keep/reject calls. Two numbers from the post-review run already frame Phase 3: comparator sort of
-100k `Int` takes ~51 ms against ~1 ms for the digit path, and the views line split allocates
-262,168 bytes for the positions of 20k lines against 1,598,456 bytes for materialised texts.
+HTTP, median of three runs. Requests per second, and the time in which 99% of them had an answer:
+
+| Request | Vela | Go | Rust | C# |
+| --- | ---: | ---: | ---: | ---: |
+| Short text | 173,876 · 1.50 ms | 155,314 · 2.04 ms | 129,136 · 3.66 ms | 181,133 · 1.53 ms |
+| List as JSON | 151,609 · 1.87 ms | 101,718 · 3.15 ms | 109,705 · 4.63 ms | 143,006 · 1.50 ms |
+| Part of the path | 176,556 · 1.50 ms | 156,384 · 2.05 ms | 128,266 · 3.68 ms | 184,966 · 1.52 ms |
+| JSON in and out | 163,908 · 1.50 ms | 120,901 · 2.64 ms | 112,394 · 4.30 ms | 157,413 · 1.53 ms |
+
+`benchmarks/Vela.Runtime.Benchmarks` repeats each workload until a sample is long enough for the clock and prints the median
+of 15 samples. Two runs in a row differed by 10% in the median workload and by 23% at most, so a change in one of them needs
+several runs. `-- --check` verifies the results.
+
+## What was not measured
+
+Linux and macOS, other processors, and builds that use a profile (`"pgo": false` in every file).
