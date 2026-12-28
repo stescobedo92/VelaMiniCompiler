@@ -38,6 +38,20 @@ public sealed class OutputFilesTests : IDisposable
     public Task PortableModulesStayInTheProject(string link, string target) =>
         RefusesAsync(link, target, ["portable", "shapes.vela", "--target", "llvm"]);
 
+    [Theory]
+    [InlineData("out", "out")]
+    [InlineData("out", "out/release")]
+    public async Task PackagesStayInTheProject(string link, string output)
+    {
+        await File.WriteAllTextAsync(Path.Combine(Project, "vela.toml"), "[package]\nname = \"acme.shapes\"\nversion = \"1.0.0\"\nkind = \"source-library\"\n");
+        Directory.CreateDirectory(Path.Combine(Project, "src"));
+        File.Move(Path.Combine(Project, "shapes.vela"), Path.Combine(Project, "src", "lib.vela"));
+
+        await RefusesAsync(link, "", ["package", "pack", ".", "--output", output]);
+        var (code, message) = await RunAsync("package", "pack", ".", "--output", Path.Combine(_root, "packages"));
+        Assert.True(code == 0 && Directory.EnumerateFiles(Path.Combine(_root, "packages")).Count() == 1, message);
+    }
+
     [Fact]
     public async Task AnotherPathToTheWorkingFolderDoesNotChangeTheRule()
     {

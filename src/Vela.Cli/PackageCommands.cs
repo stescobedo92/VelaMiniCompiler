@@ -30,6 +30,11 @@ internal static partial class VelaCommandLine
     private static int PackagePack(CommandOptions options, VelaConsoleRenderer renderer)
     {
         var packagePath = options.InputPath ?? Directory.GetCurrentDirectory();
+        if (options.OutputDirectory is not null)
+        {
+            OutputFiles.RequireNoLinks(options.OutputDirectory);
+        }
+
         renderer.Status("Packing", Path.GetFullPath(packagePath));
         var archivePath = VelaPackageArchive.Pack(packagePath, options.VersionOverride, options.OutputDirectory);
         var manifest = VelaPackageArchive.ReadManifest(archivePath);
