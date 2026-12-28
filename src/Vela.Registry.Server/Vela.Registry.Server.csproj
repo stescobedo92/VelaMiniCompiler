@@ -8,7 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <!-- Pin the native SQLite bundle past CVE-2025-6965, as Vela.Sqlite.Runtime does. -->
-    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="CommonPasswords.txt.gz" LogicalName="CommonPasswords.txt.gz" />

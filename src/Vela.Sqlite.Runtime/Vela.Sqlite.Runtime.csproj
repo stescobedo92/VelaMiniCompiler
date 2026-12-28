@@ -13,7 +13,7 @@
     <!-- Keep the native SQLite past CVE-2025-6965 (SQLite < 3.50.2, GHSA-2m69-gcr7-jv3q).
          Microsoft.Data.Sqlite 11 brings another native package that replaces this one without a warning,
          so change this line together with that update. -->
-    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.14" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vela.Runtime\Vela.Runtime.csproj" />
