@@ -23,7 +23,7 @@ Las colecciones de Vela son tipos concretos del runtime. El orden de recorrido y
 | FIFO o LIFO | `Queue<T>` y `Stack<T>` | Orden de servicio | Extremos O(1) amortizado |
 | Búfer circular | `RingBuffer<T>` | Del más antiguo al nuevo | Extremos O(1) |
 | Ambos extremos | `Deque<T>` y `LinkedList<T>` | Del frente al final | Extremos O(1) |
-| Menor prioridad numérica primero | `PriorityQueue<T>` | Por prioridad | Inserción y extracción O(log n) |
+| El menor primero | `PriorityQueue<T>` | Ascendente, desde una copia | Inserción y extracción O(log n) |
 | Componentes conexas | `UnionFind<T>` | Inserción | `find` y `union` casi O(1) amortizado |
 | Productores y consumidores | `Channel<T>` | Entrega | Envíos con capacidad acotada o ilimitada |
 | Pertenencia para índices enteros | `BitSet` | Índices activos ascendentes | Operaciones de palabra O(1) |

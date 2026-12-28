@@ -1,9 +1,11 @@
 [package]
 name = "vela.std.test"
-version = "0.1.0"
+version = "0.1.1"
 kind = "source-library"
 summary = "Comparisons and generated values for tests."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "testing, property-based"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
 readme = "README.md"
+release_notes = "States the license."

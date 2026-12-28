@@ -38,7 +38,7 @@ public sealed class EndToEndTests
         await PublishAsync(author, "acme.numbers", "1.0.0", "fn numbers_two() -> Int { return 2; }");
         await PublishAsync(author, "Acme.Greeting", "1.0.0", GreetingSource(0), "acme.numbers = \"^1.0.0\"");
         var again = await author.FailAsync("package", "push", Archive(author, "Acme.Greeting", "acme.greeting", "1.0.0"));
-        Assert.Contains("already exists", again, StringComparison.Ordinal);
+        Assert.Contains("already published, and versions are immutable. Increase the version", again, StringComparison.Ordinal);
 
         using var user = VelaCommand.Create();
         Assert.Contains("--source", await user.FailAsync("package", "search", "greeting"), StringComparison.Ordinal);
@@ -80,6 +80,20 @@ public sealed class EndToEndTests
         Assert.Contains("v1.1.0", await user.SucceedAsync("package", "restore", "acme.greeting", "--version", "1.1.0"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ADefaultRegistryWithAPasswordIsExplainedWithoutRepeatingIt()
+    {
+        using var user = VelaCommand.Create();
+        user.Environment["VELA_REGISTRY_SOURCE"] = "https://someone:hidden-word@registry.example/v3/index.json";
+
+        var refusal = await user.FailAsync("package", "search", "greeting");
+        var warning = await user.SucceedAsync("package", "source", "https://registry.example/v3/index.json");
+
+        Assert.Contains("comes from VELA_REGISTRY_SOURCE", refusal, StringComparison.Ordinal);
+        Assert.Contains("VELA_REGISTRY_SOURCE is set to an address with a user name or a password", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("hidden-word", refusal + warning, StringComparison.Ordinal);
+    }
+
     /// <summary>Somebody who controls the registry has its signing key, so only the lock file notices another archive.</summary>
     [Fact]
     public async Task ALockedArchiveIsNotReplacedByAnotherThatTheRegistrySigned()
@@ -107,10 +121,12 @@ public sealed class EndToEndTests
         Assert.Contains($"\"ArchiveHash\": \"{original}\"", locked, StringComparison.Ordinal);
         await user.SucceedAsync("package", "restore", app, "--locked");
 
-        // A lock from before the hash existed stays valid. --locked refuses it, and any other command completes it.
+        // A lock from before the hash existed stays valid. --locked refuses it, a check leaves it, and a restore completes it.
         await File.WriteAllLinesAsync(lockPath, WithoutHashes(locked));
         Assert.Contains("no archive hash for 'acme.numbers'", await user.FailAsync("package", "restore", app, "--locked"), StringComparison.Ordinal);
         await user.SucceedAsync("check", app);
+        Assert.DoesNotContain("ArchiveHash", await File.ReadAllTextAsync(lockPath), StringComparison.Ordinal);
+        await user.SucceedAsync("package", "restore", app);
         Assert.Equal(locked, await File.ReadAllTextAsync(lockPath));
 
         // The registry now has another archive for the same version, with a valid signature.

@@ -266,6 +266,80 @@ public sealed class TufTrustTests : IDisposable
         WriteMetadata(TufTestSigner.SignRoot(2, [_keyA], [_keyB], [_keyA]), targetsVersion: 1, _keyB);
         var restored = await RestoreAsync("1.1.0");
         Assert.Equal("1.1.0", restored.Version);
+
+        // With key A again, version 1 is a new document of other keys, and not a replacement of the last one.
+        Publish("1.2.0");
+        WriteMetadata(TufTestSigner.SignRoot(3, [_keyA], [_keyA], [_keyA]), targetsVersion: 1, _keyA);
+        Assert.Equal("1.2.0", (await RestoreAsync("1.2.0")).Version);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewerRootCountsEvenWhenItsTargetsFail(bool targetsArrive)
+    {
+        Publish("1.0.0");
+        var rootV1 = RootSignedBy(1, _keyA);
+        WriteMetadata(rootV1, targetsVersion: 1, _keyA);
+        await RestoreAsync("1.0.0");
+
+        // Root 2 retires key A, and the targets that come with it are not signed yet by key B, or do not arrive.
+        WriteMetadata(TufTestSigner.SignRoot(2, [_keyB], [_keyB], [_keyA, _keyB]), targetsVersion: 2, _keyA);
+        if (!targetsArrive)
+        {
+            File.Delete(Path.Combine(RegistryRoot, "tuf", "targets.json"));
+        }
+
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.0.0"));
+
+        // Whoever has the retired key cannot go back to the root that trusted it.
+        Publish("1.1.0");
+        WriteMetadata(rootV1, targetsVersion: 3, _keyA);
+        var rollback = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => RestoreAsync("1.1.0"));
+        Assert.Contains("older than the trusted version 2", rollback.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ANewerRootOverHttpCountsEvenWhenItsTargetsAreMissing()
+    {
+        var archive = TestRegistry.PackPackage(_root, PackageName, "1.0.0");
+        _targets[TufVerifier.BuildArchiveTargetPath(PackageName, "1.0.0")] = TestRegistry.TargetFor(archive);
+        var rootV1 = RootSignedBy(1, _keyA);
+        var responses = HttpPackageResponses("1.0.0", archive);
+        ServeMetadata(rootV1, targetsVersion: 1, _keyA);
+        await RestoreOverHttpAsync();
+
+        ServeMetadata(TufTestSigner.SignRoot(2, [_keyB], [_keyB], [_keyA, _keyB]), targetsVersion: 2, _keyB);
+        responses.Remove($"{HttpBase}tuf/targets.json");
+        await Assert.ThrowsAsync<VelaRegistryRestoreException>(RestoreOverHttpAsync);
+
+        ServeMetadata(rootV1, targetsVersion: 3, _keyA);
+        var rollback = await Assert.ThrowsAsync<VelaRegistryRestoreException>(RestoreOverHttpAsync);
+        Assert.Contains("older than the trusted version 2", rollback.Message, StringComparison.Ordinal);
+
+        async Task RestoreOverHttpAsync()
+        {
+            using var client = new VelaRestoreClient(
+                new VelaPackageCache(Path.Combine(_root, "cache")), TestRegistry.Options(_root), new FakeRegistryHandler(responses));
+            await client.RestoreAsync(PackageName, "1.0.0", HttpBase);
+        }
+
+        void ServeMetadata(string root, int targetsVersion, TufTestKey signer)
+        {
+            responses[$"{HttpBase}tuf/root.json"] = Encoding.UTF8.GetBytes(root);
+            responses[$"{HttpBase}tuf/targets.json"] = Encoding.UTF8.GetBytes(TufTestSigner.SignTargetsMetadata(targetsVersion, _targets, [signer]));
+        }
+    }
+
+    [Fact]
+    public async Task ABusyTrustRecordIsExplained()
+    {
+        var store = new TufTrustStore(TrustDirectory) { LockTimeout = TimeSpan.FromMilliseconds(100) };
+        await using var held = await store.AcquireLockAsync(HttpBase, CancellationToken.None);
+
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => store.AcquireLockAsync(HttpBase, CancellationToken.None));
+
+        Assert.Contains($"The trust of registry '{HttpBase}' is still in use", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -351,6 +425,22 @@ public sealed class TufTrustTests : IDisposable
         using var later = new VelaRestoreClient(new VelaPackageCache(Path.Combine(_root, "cache")), options, new FakeRegistryHandler(unsigned));
         var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => later.RestoreAsync(PackageName, "1.1.0", HttpBase));
         Assert.Contains("its root is pinned", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnErrorOfTheMetadataIsNotAnUnsignedRegistry()
+    {
+        var responses = HttpPackageResponses("1.0.0", TestRegistry.PackPackage(_root, PackageName, "1.0.0"));
+        using var client = new VelaRestoreClient(
+            new VelaPackageCache(Path.Combine(_root, "cache")),
+            TestRegistry.Options(_root, allowUnsignedHttp: true),
+            new FakeRegistryHandler(responses) { MissingStatus = System.Net.HttpStatusCode.BadGateway });
+
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync(PackageName, "1.0.0", HttpBase));
+
+        // The user already allows unsigned registries, so the message does not ask for it.
+        Assert.Contains("it is not known whether it is signed", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(VelaRestoreOptions.AllowUnsignedVariable, error.Message, StringComparison.Ordinal);
     }
 
     [Fact]
