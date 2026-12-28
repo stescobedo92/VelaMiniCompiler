@@ -1262,28 +1262,8 @@ internal static partial class VelaCommandLine
         return $"{length:N0} bytes ({length / 1024d / 1024d:F2} MiB; {status})";
     }
 
-    private static string FindRuntimeProject()
-    {
-        var installedRuntime = Path.Combine(AppContext.BaseDirectory, "runtime", "Vela.Runtime.csproj");
-        if (File.Exists(installedRuntime))
-        {
-            return installedRuntime;
-        }
-
-        foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
-        {
-            for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
-            {
-                var candidate = Path.Combine(directory.FullName, "src", "Vela.Runtime", "Vela.Runtime.csproj");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        throw new FileNotFoundException("Unable to locate the Vela runtime support project. Reinstall Vela or run the development CLI from the repository.");
-    }
+    private static string FindRuntimeProject() => FindAdapterRuntimeProject("runtime", "Vela.Runtime")
+        ?? throw new VelaPackageException($"The folder 'runtime' is not beside the compiler, in '{AppContext.BaseDirectory}'. Reinstall Vela with an installer or a portable archive.");
 
     private static VelaBuildService CreateBuildService() =>
         new(
@@ -1312,23 +1292,41 @@ internal static partial class VelaCommandLine
     private static string? FindPostgresRuntimeProject() =>
         FindAdapterRuntimeProject("postgres-runtime", "Vela.Postgres.Runtime");
 
+    /// <summary>
+    /// Returns a runtime project of this compiler, or null when it is missing. Its place depends only on where the compiler is.
+    /// </summary>
     private static string? FindAdapterRuntimeProject(string installedFolder, string projectFolderName)
     {
-        var installed = Path.Combine(AppContext.BaseDirectory, installedFolder, $"{projectFolderName}.csproj");
+        var file = $"{projectFolderName}.csproj";
+        var installed = Path.Combine(AppContext.BaseDirectory, installedFolder, file);
         if (File.Exists(installed))
         {
             return installed;
         }
 
-        foreach (var start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        return FindRepositorySources(AppContext.BaseDirectory) is { } sources && Path.Combine(sources, projectFolderName, file) is var project && File.Exists(project)
+            ? project
+            : null;
+    }
+
+    /// <summary>
+    /// Returns the folder <c>src</c> of the repository when the compiler is a development build, or null for any other place. .NET
+    /// writes it below <c>src/Vela.Cli/bin</c>, below <c>tests/Vela.Cli.Tests/bin</c> for its tests, or below
+    /// <c>artifacts/bin/Vela.Cli</c> with <c>--artifacts-path</c>.
+    /// </summary>
+    internal static string? FindRepositorySources(string compilerDirectory)
+    {
+        for (var directory = new DirectoryInfo(compilerDirectory); directory is not null; directory = directory.Parent)
         {
-            for (var directory = new DirectoryInfo(start); directory is not null; directory = directory.Parent)
+            var repository = directory switch
             {
-                var candidate = Path.Combine(directory.FullName, "src", projectFolderName, $"{projectFolderName}.csproj");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
+                { Name: "bin", Parent: { Name: "Vela.Cli" or "Vela.Cli.Tests", Parent: { Name: "src" or "tests", Parent: var root } } } => root,
+                { Name: "Vela.Cli" or "Vela.Cli.Tests", Parent: { Name: "bin", Parent.Parent: var root } } => root,
+                _ => null
+            };
+            if (repository is not null)
+            {
+                return Path.Combine(repository.FullName, "src");
             }
         }
 

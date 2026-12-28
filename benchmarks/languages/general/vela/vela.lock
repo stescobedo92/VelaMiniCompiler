@@ -1,0 +1,12 @@
+{
+  "LockVersion": 1,
+  "Packages": [
+    {
+      "Name": "benchmarks.general",
+      "Version": "1.0.0",
+      "Kind": "application",
+      "Path": ".",
+      "ManifestHash": "ac0cb5ea5a455db923b0db55ac976617b4a64072c5aae09032e2615595456681"
+    }
+  ]
+}
