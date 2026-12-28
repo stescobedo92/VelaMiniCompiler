@@ -207,6 +207,37 @@ public sealed class ServiceIndexTests : IDisposable
         Assert.Equal(3, handler.RequestsOf(Base + "packages/acme.math/1.0.0/package.vlpkg"));
     }
 
+    [Fact]
+    public async Task ARestoreKeepsTheCopyThatAnotherOneMadeMeanwhile()
+    {
+        const string Archive = Base + "packages/acme.math/1.0.0/package.vlpkg";
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var (held, answer) = (new TaskCompletionSource(), new TaskCompletionSource<HttpResponseMessage?>());
+        using var slow = CreateSharingClient(new InterceptingHandler(new FakeRegistryHandler(_responses), (uri, _, _) =>
+        {
+            if (uri != Archive)
+            {
+                return Task.FromResult<HttpResponseMessage?>(null);
+            }
+
+            held.SetResult();
+            return answer.Task;
+        }));
+        using var fast = CreateSharingClient(new FakeRegistryHandler(_responses));
+
+        var second = slow.RestoreAsync("acme.math", "*", Index);
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var first = await fast.RestoreAsync("acme.math", "*", Index);
+        var manifest = new FileInfo(Path.Combine(first.Path, "vela.toml")) { LastWriteTimeUtc = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) };
+        answer.SetResult(null);
+
+        Assert.Equal(first.Path, (await second).Path);
+        manifest.Refresh();
+        Assert.Equal(2020, manifest.LastWriteTimeUtc.Year);
+    }
+
     [Theory]
     [InlineData(Index, false)]
     [InlineData(Base + "tuf/targets.json", false)]

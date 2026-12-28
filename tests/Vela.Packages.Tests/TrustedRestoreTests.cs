@@ -107,6 +107,61 @@ public sealed class TrustedRestoreTests
         Assert.Equal("original", await File.ReadAllTextAsync(Path.Combine(repaired.Path, "src", "lib.vela")));
     }
 
+    [Theory]
+    [InlineData("nothing", true, null)]
+    [InlineData("the record is gone and the same root is configured", true, null)]
+    [InlineData("the record is gone", false, null)]
+    [InlineData("the record is gone and another root is configured", false, null)]
+    [InlineData("the copy does not say which root", false, null)]
+    [InlineData("another root is configured", false, "does not match the persisted trust")]
+    [InlineData("the configured root does not exist", false, "could not be read")]
+    public async Task ACopyCountsOnlyWithTheRootThatTheUserTrustsNow(string change, bool expected, string? error)
+    {
+        using var fixture = new RegistryFixture();
+        VelaRestoredPackage restored;
+        using (var first = fixture.Client())
+        {
+            restored = await fixture.Restore(first);
+        }
+
+        var locked = new VelaLockedArchive(restored.Version, restored.ArchiveSha256!);
+        if (change.StartsWith("the record is gone", StringComparison.Ordinal))
+        {
+            Directory.Delete(Path.Combine(fixture.Root, "trust"), recursive: true);
+        }
+
+        switch (change)
+        {
+            case "another root is configured" or "the record is gone and another root is configured":
+                using (var other = ECDsa.Create(ECCurve.NamedCurves.nistP256))
+                {
+                    await File.WriteAllTextAsync(fixture.Anchor, TufTestSigner.SignTargets(other, Convert.ToBase64String(other.ExportSubjectPublicKeyInfo()), new Dictionary<string, TufTargetFile>()).Item1);
+                }
+
+                break;
+            case "the configured root does not exist": File.Delete(fixture.Anchor); break;
+            case "the copy does not say which root": await File.WriteAllTextAsync(Path.Combine(restored.Path, VelaPackageCache.ArchiveMarkerFileName), locked.Sha256); break;
+        }
+
+        using var client = fixture.Client(pin: change != "the record is gone");
+        var source = fixture.Uri(false).AbsoluteUri;
+        if (error is not null)
+        {
+            Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.FindLocked("acme.demo", source, locked)).Message, StringComparison.Ordinal);
+            Assert.Contains(error, Assert.Throws<VelaRegistryRestoreException>(() => client.IsTrustedCopy("acme.demo", "1.0.0", source)).Message, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Equal(expected, client.FindLocked("acme.demo", source, locked) is not null);
+        Assert.Equal(expected, client.IsTrustedCopy("acme.demo", "1.0.0", source));
+        if (change == "the copy does not say which root")
+        {
+            // The registry is asked once, and then the copy says it.
+            await fixture.Restore(client);
+            Assert.True(client.IsTrustedCopy("acme.demo", "1.0.0", source));
+        }
+    }
+
     [Fact]
     public async Task OversizedCachedArchiveIsReplacedFromAuthenticatedSource()
     {

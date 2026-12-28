@@ -204,6 +204,15 @@ public sealed class EndToEndTests
         Assert.Contains("42", await user.SucceedAsync("run", app), StringComparison.Ordinal);
         Assert.Equal(locked, await File.ReadAllTextAsync(Path.Combine(app, "vela.lock")));
 
+        // Whoever no longer trusts a registry does not go on with what it signed.
+        var (trust, aside) = (Path.Combine(user.Home, "trust"), Path.Combine(user.Home, "trust-before"));
+        Directory.Move(trust, aside);
+        Assert.Contains(
+            "was not verified with the root that you trust now", await user.FailAsync("package", "restore", app, "--locked", "--offline"), StringComparison.Ordinal);
+        Directory.Move(aside, trust);
+        Assert.Contains(
+            "could not be read", await user.FailAsync("package", "restore", app, "--offline", "--trusted-root", Path.Combine(user.Root, "missing.json")), StringComparison.Ordinal);
+
         Directory.Delete(CopyOf("acme.numbers"), recursive: true);
         var missing = await user.FailAsync("package", "restore", app, "--offline");
         Assert.Contains("'acme.numbers' version '1.0.0'", missing, StringComparison.Ordinal);

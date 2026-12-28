@@ -73,7 +73,8 @@ public sealed partial class VelaPackageResolver
         var rootManifestPath = ResolveManifestPath(packagePath);
 
         // Looking into the cache never waits, so the builder has always finished when it returns.
-        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), static (request, _) => ValueTask.FromResult(FindInCache(request, RestoreRemedy)))
+        var cache = new VelaPackageCache();
+        var graph = new VelaPackageGraphBuilder(ReadLock(rootManifestPath), (request, _) => ValueTask.FromResult(FindInCache(request, cache, RestoreRemedy)))
             .BuildAsync(rootManifestPath).AsTask().GetAwaiter().GetResult();
         if (writeLockFile)
         {
@@ -248,12 +249,12 @@ public sealed partial class VelaPackageResolver
 
     /// <summary>Finds a restored copy that was verified against the dependency's registry and has not changed since.</summary>
     /// <param name="request">The dependency.</param>
+    /// <param name="cache">The cache.</param>
     /// <param name="remedy">What the user can do when there is none, as a sentence without its period.</param>
     /// <exception cref="VelaPackageException">There is no such copy.</exception>
-    internal static VelaLocatedPackage FindInCache(VelaPackageRequest request, string remedy)
+    internal static VelaLocatedPackage FindInCache(VelaPackageRequest request, VelaPackageCache cache, string remedy)
     {
         var sourceUri = Uri.TryCreate(request.Source, UriKind.Absolute, out var parsed) ? parsed : null;
-        var cache = new VelaPackageCache();
         var scopedCache = sourceUri is null ? cache : cache.ForRegistry(sourceUri);
         var wanted = request.LockedVersion ?? request.VersionRange;
         if (scopedCache.FindExtracted(request.Name, wanted, sourceUri) is { } cached)

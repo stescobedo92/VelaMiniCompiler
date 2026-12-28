@@ -77,14 +77,19 @@ public static class VelaPackageRestorer
         }
 
         // What the lock file records needs no registry: its hash says which archive it is.
-        if (request.LockedArchive is { } archive && archive.Version == request.LockedVersion && client.FindLocked(request.Name, request.Source, archive) is { } cached)
+        if (request.LockedArchive is { } archive && archive.Version == request.LockedVersion && client.FindLocked(request.Name, request.Source, archive, cancellationToken) is { } cached)
         {
             return new VelaLocatedPackage(cached.Path, cached.ArchiveSha256);
         }
 
         if (offline)
         {
-            return VelaPackageResolver.FindInCache(request, "Run 'vela package restore' without --offline");
+            const string Remedy = "Run 'vela package restore' without --offline";
+            var copy = VelaPackageResolver.FindInCache(request, client.Cache, Remedy);
+            return client.IsTrustedCopy(request.Name, Path.GetFileName(copy.Directory), request.Source, cancellationToken)
+                ? copy
+                : throw new VelaPackageException(
+                    $"The copy of '{request.Name}' {Path.GetFileName(copy.Directory)} in the package cache was not verified with the root that you trust now for '{request.Source}'. {Remedy}.");
         }
 
         try

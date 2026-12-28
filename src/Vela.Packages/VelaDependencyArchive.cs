@@ -83,9 +83,15 @@ public static class VelaDependencyArchive
             throw new VelaDependencyArchiveException($"Archive '{archivePath}' was not found.");
         }
 
+        using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Unpack(stream, destinationDirectory, maxUncompressedBytes, maxEntries);
+    }
+
+    /// <summary>Extracts an open archive, from its first byte, with the rules of <see cref="Unpack(string, string)"/>. It stays open.</summary>
+    internal static string Unpack(Stream stream, string destinationDirectory, long maxUncompressedBytes = MaximumUncompressedBytes, int maxEntries = MaximumEntryCount)
+    {
         var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
         EnsureNoLinks(destination, destination);
-        using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         VelaPackageArchiveInspector.EnsureBoundedDirectory(stream, maxEntries);
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true, Encoding.UTF8);
         var destinationPrefix = Path.EndsInDirectorySeparator(destination) ? destination : destination + Path.DirectorySeparatorChar;
@@ -173,9 +179,16 @@ public static class VelaDependencyArchive
             }
         }
 
+        var root = new DirectoryInfo(directory);
+        if ((root.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            // What a link shows is somewhere else, where it can change at any moment.
+            return false;
+        }
+
         // Skipping nothing shows hidden files too, and a link is an entry of its own before anything behind it.
         var everything = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
-        foreach (var item in new DirectoryInfo(directory).EnumerateFileSystemInfos("*", everything))
+        foreach (var item in root.EnumerateFileSystemInfos("*", everything))
         {
             if ((item.Attributes & FileAttributes.ReparsePoint) != 0)
             {
