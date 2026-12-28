@@ -129,6 +129,32 @@ For **A**, remove only `counts.reserve(500);`. For **B**, keep it. Build each in
 - [`copy()` and `slice(start, count)`](../language/collections#list) copy elements. For a read-only pass, walk the original list or the required indexes. `filter` and `map` also return lists. For a single total, try one loop that filters and adds.
 - `clear()` empties a list and keeps its capacity. Reuse it between batches only when nobody still needs its previous contents. A single large batch can leave a large buffer in use for the life of that list.
 
+## Keep a table in one array {#tables}
+
+A table with `width` columns fits in one `Array`, with each cell at `row * width + column`:
+
+```vela
+fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
+    for row in 1..rows - 1 {
+        for column in 1..width - 1 {
+            let cell = row * width + column;
+            let around = table[cell - width] + table[cell - 1] + table[cell + 1] + table[cell + width];
+            result[cell] = (table[cell] * 4 + around) / 8;
+        }
+    }
+}
+```
+
+Every index is checked. In a loop like the inner one, where each iteration changes the indexes by the same amount, the program checks the first and the last one before it starts and then uses the cells directly. If one of them does not exist, it checks each cell as always, and fails in the same one with the same message.
+
+- It works in a loop that has no other loop inside: a `for` over a range of `Int`, or a `while` whose condition limits a variable that only grows or only shrinks, as in `while j >= 0 && values[j] > x`. The amount has to be a number in the source, such as `j -= 1`.
+- The array has numbers or `Bool`, and the loop does not assign another array to its variable. A `List` checks each index.
+- The index is made with `+`, `-` and `*`, and only the variable of the loop changes in it. In `values[order[i]]`, only `order[i]` is checked before the loop.
+- A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
+- Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
+
+`vela build --optimization-report` shows these loops with the text `Checked the indexes once before the loop`. A loop with only one iteration takes a little longer than before, because it does the check and gains nothing.
+
 ## Compare two builds {#compare}
 
 1. Record the two revisions, commands, Vela and SDK versions, publish mode, OS, CPU, available cores, memory limit and cache state. Use the same input, seed, background load and concurrency. Check outputs, failures and exit codes first.

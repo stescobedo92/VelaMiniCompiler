@@ -29,6 +29,22 @@ public static class VelaLoops
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsIndex(long value) => (ulong)value < (ulong)Array.MaxLength;
 
+    /// <summary>Tells whether a number computed with 64 bits fits in an Int.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsInt(long value) => (int)value == value;
+
+    /// <summary>Gets the lowest number that is not the excluded one, when no lower one than <paramref name="first"/> is possible.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long FirstAfter(long first, long excluded) => first == excluded ? first + 1 : first;
+
+    /// <summary>Gets the highest number that is not the excluded one, when no higher one than <paramref name="last"/> is possible.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long LastBefore(long last, long excluded) => last == excluded ? last - 1 : last;
+
+    /// <summary>Gets a reference to an element that exists, or to the place of the first one when the index is zero.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref T Element<T>(T[] items, long index) where T : struct => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(items), (nint)index);
+
     /// <summary>Gets the elements that a loop uses, or nothing if one of its indexes is wrong.</summary>
     /// <param name="array">The array, or null when it was not found.</param>
     /// <param name="first">The index of the first iteration.</param>

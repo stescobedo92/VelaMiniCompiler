@@ -240,7 +240,7 @@ internal sealed partial class CSharpEmitter
     {
         var (name, span, initializer, mutable, declaredTypeSyntax) = (local.Name.Text, local.Name.Span, local.Initializer, local.Mutable, local.Annotation);
         var annotation = declaredTypeSyntax is null ? null : ResolveWrittenType(declaredTypeSyntax, declaredTypeSyntax.Span);
-        var initializerResult = EmitExpression(initializer, scope, annotation);
+        var initializerResult = LinearValue(initializer, EmitExpression(initializer, scope, annotation));
         if (_optimize && initializer is CallExpressionSyntax { Arguments.Count: 0 }
             && initializerResult.Type.Name is "List" or "HashMap" or "HashSet")
         {
@@ -596,6 +596,7 @@ internal sealed partial class CSharpEmitter
         var target = assignment.Target switch
         {
             MemberAccessExpressionSyntax member => member with { Receiver = StabilizePlace(member.Receiver, scope, statementScope) },
+            IndexExpressionSyntax index when LinearElement(index) is not null => index,
             IndexExpressionSyntax index => index with
             {
                 Receiver = StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
@@ -996,8 +997,12 @@ internal sealed partial class CSharpEmitter
 
             _writer.WriteLine();
             _writer.AppendGenerated(normalLoop);
+            LeaveLoop(outerSums, scope);
+            return;
         }
-        else if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding) is { } keptLoop)
+
+        var linear = LinearForOf(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, stride, step is null ? 1 : step.IntConstant);
+        if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear) is { } keptLoop)
         {
             Decision(loop.Syntax, true, "Reused elements across iterations");
             var normalLoop = _writer.Since(loopStart);
@@ -1007,11 +1012,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine(line);
             }
 
-            _writer.AppendGenerated(keptLoop);
-            _writer.WriteLine("else");
-            _writer.WriteLine("{");
-            _writer.AppendGenerated(normalLoop);
-            _writer.WriteLine("}");
+            WriteLoops(keptLoop, normalLoop);
         }
         else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
         {
@@ -1020,6 +1021,13 @@ internal sealed partial class CSharpEmitter
             _writer.Truncate(loopStart);
             _writer.AppendGenerated(twinLoop);
             _writer.AppendGenerated(normalLoop);
+        }
+        else if (linear is not null && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
+        {
+            Decision(loop.Syntax, true, "Checked the indexes once before the loop");
+            var normalLoop = _writer.Since(loopStart);
+            _writer.Truncate(loopStart);
+            WriteLoops(linearLoop, normalLoop);
         }
         else
         {
@@ -1054,6 +1062,36 @@ internal sealed partial class CSharpEmitter
     }
 
     private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
+    {
+        if (!MayHaveLinearIndexes(loop))
+        {
+            WriteWhile(loop, scope, returnType);
+            return;
+        }
+
+        var known = RangesOfAssigned(loop.Syntax, scope);
+        var start = _writer.Length;
+        WriteWhile(loop, scope, returnType);
+        if (LinearWhileText(loop, scope, returnType, known) is { } linearLoop)
+        {
+            Decision(loop.Syntax, true, "Checked the indexes once before the loop");
+            var normalLoop = _writer.Since(start);
+            _writer.Truncate(start);
+            WriteLoops(linearLoop, normalLoop);
+        }
+    }
+
+    /// <summary>Writes a loop with a condition before it, and the normal loop for when the condition is false.</summary>
+    private void WriteLoops(string loop, string normalLoop)
+    {
+        _writer.AppendGenerated(loop);
+        _writer.WriteLine("else");
+        _writer.WriteLine("{");
+        _writer.AppendGenerated(normalLoop);
+        _writer.WriteLine("}");
+    }
+
+    private void WriteWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);

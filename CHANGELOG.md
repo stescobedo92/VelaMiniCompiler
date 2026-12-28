@@ -12,6 +12,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- A loop over the rows or the columns of a table in one `Array`, such as `table[row * width + column]`, checks the first and the last index before it starts, and no other. So does one that uses the elements before and after the current one, such as `a[i - 1]`, and a `while` with a counter, such as the one of an insertion sort. They take between 10% and 70% less time in our tests, and still fail in the same place with the same message. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/performance-tuning.html#tables).
 
 ### Added
 
