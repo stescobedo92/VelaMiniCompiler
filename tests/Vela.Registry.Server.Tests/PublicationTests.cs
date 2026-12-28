@@ -60,10 +60,10 @@ public sealed class PublicationTests
     }
 
     [Theory]
-    [InlineData("https://packages.example.test", "https", true)]
-    [InlineData("https://packages.example.test", "http", false)]
-    [InlineData(null, "https", false)]
-    public async Task EveryAnswerHasTheHeadersThatProtectBrowsers(string? publicUrl, string scheme, bool onlyHttps)
+    [InlineData("https://packages.example.test", "https", HttpStatusCode.Unauthorized, true)]
+    [InlineData("https://packages.example.test", "http", HttpStatusCode.Forbidden, false)]
+    [InlineData(null, "https", HttpStatusCode.Unauthorized, false)]
+    public async Task EveryAnswerHasTheHeadersThatProtectBrowsers(string? publicUrl, string scheme, HttpStatusCode withoutSession, bool onlyHttps)
     {
         await using var registry = await RegistryFixture.CreateAsync(("TrustedProxies", "127.0.0.1"));
         if (publicUrl is not null)
@@ -74,13 +74,13 @@ public sealed class PublicationTests
         foreach (var (path, status) in new[]
         {
             ("health", HttpStatusCode.OK), ("v3/index.json", HttpStatusCode.OK), ("v3/tuf/root.json", HttpStatusCode.OK),
-            ("api/v1/auth/me", HttpStatusCode.Unauthorized), ("api/v1/packages/nothing", HttpStatusCode.NotFound), ("nothing", HttpStatusCode.NotFound)
+            ("api/v1/auth/me", withoutSession), ("api/v1/packages/nothing", HttpStatusCode.NotFound), ("nothing", HttpStatusCode.NotFound)
         })
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             request.Headers.Add("X-Forwarded-Proto", scheme);
             using var response = await registry.Client.SendAsync(request);
-            Assert.True(status == response.StatusCode || (publicUrl is not null && scheme == "http" && response.StatusCode == HttpStatusCode.Forbidden), path);
+            Assert.Equal((path, status), (path, response.StatusCode));
             Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
             Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
             Assert.Equal(
