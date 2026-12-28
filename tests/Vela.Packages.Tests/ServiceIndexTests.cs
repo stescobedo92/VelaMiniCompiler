@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Vela.Packages.Tuf;
@@ -191,6 +192,84 @@ public sealed class ServiceIndexTests : IDisposable
         using var client = CreateClient(new FakeRegistryHandler(_responses));
         var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
         Assert.Contains("is not valid JSON", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("root.json", """{"signed":{"_type":"root\ud800"},"signatures":[]}""")]
+    [InlineData("root.json", "")]
+    [InlineData("targets.json", """{"signed":{"_type":"targets"},"signatures":[{"keyid":"\ud800"}]}""")]
+    [InlineData("targets.json", " ")]
+    public async Task MetadataThatNobodyCanReadNamesTheRegistry(string file, string content)
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        _responses[Base + "tuf/" + file] = Encoding.UTF8.GetBytes(content);
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.StartsWith($"Registry '{Base}' cannot be trusted: TUF metadata is not valid JSON", error.Message, StringComparison.Ordinal);
+        if (file == "root.json")
+        {
+            error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(Index, null));
+            Assert.StartsWith($"Registry '{Base}' cannot be trusted", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("bogus")]
+    [InlineData("\"\"")]
+    public async Task TheCharacterSetThatARegistryDeclaresDoesNotMatter(string charset)
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex(("SearchDocument/1.0.0", Base + "search.json"));
+        Sign();
+        _responses[Base + "search.json"] = """{"results":[{"name":"acme.math","version":"1.0.0","kind":"SourceLibrary"}]}"""u8.ToArray();
+        HttpContent Declare(byte[] body)
+        {
+            var content = new ByteArrayContent(body);
+            content.Headers.TryAddWithoutValidation("Content-Type", $"application/json; charset={charset}");
+            return content;
+        }
+
+        using var client = CreateClient(new FakeRegistryHandler(_responses, Declare));
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses, Declare));
+        Assert.Single((await search.SearchAsync(Index, "math")).Results);
+    }
+
+    [Theory]
+    [InlineData(Index)]
+    [InlineData(Base)]
+    public async Task ABodyThatCannotBeDecompressedNamesItsAddress(string source)
+    {
+        _responses[Index] = _responses[Base + "tuf/root.json"] = _responses[Base + "search?q=math&skip=0&take=20"] = "not gzip"u8.ToArray();
+        static HttpContent Decompress(byte[] body) => new StreamContent(new GZipStream(new MemoryStream(body), CompressionMode.Decompress));
+        using var client = CreateClient(new FakeRegistryHandler(_responses, Decompress));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(source, null));
+        Assert.Contains(source, error.Message, StringComparison.Ordinal);
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses, Decompress));
+        error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => search.SearchAsync(source, "math"));
+        Assert.Contains(source, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("file:///tmp/a%00b", "has a null character")]
+    [InlineData("ftp://pages.example/", "is not supported")]
+    [InlineData("feed", "is not a valid absolute URI")]
+    public async Task AnAddressThatCannotBeARegistryIsExplained(string source, string reason)
+    {
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses));
+        foreach (var use in new Func<Task>[]
+        {
+            () => client.RestoreAsync("acme.math", "*", source),
+            () => client.TrustAsync(source, null),
+            () => search.SearchAsync(source, "math")
+        })
+        {
+            var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(use);
+            Assert.Contains(reason, error.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

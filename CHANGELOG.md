@@ -18,7 +18,7 @@
 
 ### Fixed
 
-- **Packages:** a null character in a dependency of `vela.toml`, and half of a character in the JSON of a registry (`\ud800`), are reported as an error of that file or that registry. They ended the command with an internal error. Nothing without a valid signature was accepted.
+- **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty or badly compressed body, an unknown character set, or a null character in a path or a source. They ended the command with an internal error. Nothing without a valid signature was accepted.
 
 ### Documentation
 

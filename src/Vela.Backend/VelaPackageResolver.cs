@@ -171,10 +171,15 @@ public sealed partial class VelaPackageResolver
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: duplicate dependency '{dependencyName}'.");
                 }
 
-                // The file system refuses these later, with an error that does not name the manifest.
-                if ((spec.Path ?? spec.Source)?.Contains('\0') is true)
+                // They would fail later, in the file system, without the name of the manifest.
+                if (spec.Path?.Contains('\0') is true)
                 {
-                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a null character in its {(spec.Path is null ? "source" : "path")}.");
+                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a null character in its path.");
+                }
+
+                if (spec.Source is { } source && (string.IsNullOrWhiteSpace(source) || Uri.UnescapeDataString(source).Contains('\0')))
+                {
+                    throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a source that is empty or has a null character.");
                 }
 
                 if (spec.Path is null)

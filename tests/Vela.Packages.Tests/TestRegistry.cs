@@ -82,7 +82,7 @@ internal static class TestRegistry
 }
 
 /// <summary>Serves fixed responses by absolute URI and records every request.</summary>
-internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> responses) : HttpMessageHandler
+internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> responses, Func<byte[], HttpContent>? toContent = null) : HttpMessageHandler
 {
     private readonly List<string> _requestedUris = [];
 
@@ -93,7 +93,7 @@ internal sealed class FakeRegistryHandler(IReadOnlyDictionary<string, byte[]> re
         var uri = request.RequestUri!.AbsoluteUri;
         _requestedUris.Add(uri);
         return Task.FromResult(responses.TryGetValue(uri, out var body)
-            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) }
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = toContent?.Invoke(body) ?? new ByteArrayContent(body) }
             : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 }

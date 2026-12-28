@@ -82,6 +82,14 @@ public sealed class TufVerifierTests
     }
 
     [Fact]
+    public void TextThatIsNotJsonHasOneKindOfError()
+    {
+        Assert.ThrowsAny<JsonException>(() => UntrustedJson.Parse(string.Empty));
+        Assert.ThrowsAny<JsonException>(() => UntrustedJson.Parse("[\"\\ud800\"]"));
+        Assert.ThrowsAny<JsonException>(() => UntrustedJson.Parse("[\"\ud800\"]"));
+    }
+
+    [Fact]
     public void AWholeCharacterCanBeWrittenWithEscapes()
     {
         using var document = UntrustedJson.Parse("""{"\ud83d\ude00":["\ud83d\ude00"]}""");

@@ -6,18 +6,30 @@ namespace Vela.Packages;
 internal static class UntrustedJson
 {
     /// <summary>
+    /// Reads the body of an answer as UTF-8, which is what JSON uses (RFC 8259). The character set that the registry declares
+    /// is not used: .NET throws <see cref="InvalidOperationException"/> when it does not know its name.
+    /// </summary>
+    internal static Task<string> ReadTextAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        content.Headers.ContentType = null;
+        return content.ReadAsStringAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// Parses <paramref name="json"/> and decodes all its text. <see cref="JsonDocument"/> leaves that for later, and an escape
     /// such as <c>\ud800</c>, which is half of a character, would then fail far from here with another exception.
     /// </summary>
-    /// <exception cref="JsonException">The text is not JSON, or an escape is half of a character.</exception>
+    /// <exception cref="JsonException">The text is not JSON, or it has half of a character.</exception>
     internal static JsonDocument Parse(string json, JsonDocumentOptions options = default)
     {
+        ArgumentNullException.ThrowIfNull(json);
         JsonDocument? document = null;
         try
         {
             document = JsonDocument.Parse(json, options);
 
-            // Only an escape can write half of a character. Metadata has none, so its strings are not decoded twice.
+            // The parser reads the text itself, so only an escape can hide half of a character. Metadata has no escapes, and
+            // its strings are not decoded twice.
             if (json.Contains(@"\u", StringComparison.Ordinal))
             {
                 DecodeText(document.RootElement);
@@ -25,10 +37,11 @@ internal static class UntrustedJson
 
             return document;
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
+            // The first one is for an escape, and the second one for the text itself.
             document?.Dispose();
-            throw new JsonException("The JSON has an escape that is half of a character.", exception);
+            throw new JsonException("The JSON has half of a character.", exception);
         }
     }
 

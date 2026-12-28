@@ -181,10 +181,12 @@ public sealed class DevelopmentTests
     }
 
     [Theory]
-    [InlineData("demo = { path = \"../de\0mo\" }", "path")]
-    [InlineData("demo = { path = \"../de\\u0000mo\" }", "path")]
-    [InlineData("demo = { version = \"1.0.0\", source = \"../fe\\u0000ed\" }", "source")]
-    public void ADependencyWithANullCharacterNamesTheLine(string dependency, string part)
+    [InlineData("demo = { path = \"../de\0mo\" }", "a null character in its path")]
+    [InlineData("demo = { path = \"../de\\u0000mo\" }", "a null character in its path")]
+    [InlineData("demo = { version = \"1.0.0\", source = \"../fe\\u0000ed\" }", "a source that is empty or has a null character")]
+    [InlineData("demo = { version = \"1.0.0\", source = \"file:///tmp/a%00b\" }", "a source that is empty or has a null character")]
+    [InlineData("demo = { version = \"1.0.0\", source = \" \" }", "a source that is empty or has a null character")]
+    public void ADependencyWithANullCharacterNamesTheLine(string dependency, string problem)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -194,7 +196,7 @@ public sealed class DevelopmentTests
             File.WriteAllText(Path.Combine(directory.FullName, "vela.toml"),
                 "[package]\nname = \"app\"\nversion = \"1.0.0\"\nkind = \"application\"\n[dependencies]\n" + dependency);
             var error = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.LoadManifest(directory.FullName));
-            Assert.Contains($"vela.toml:6: dependency 'demo' has a null character in its {part}.", error.Message, StringComparison.Ordinal);
+            Assert.Contains($"vela.toml:6: dependency 'demo' has {problem}.", error.Message, StringComparison.Ordinal);
         }
         finally
         {

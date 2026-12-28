@@ -87,6 +87,26 @@ public static class VelaRegistrySource
                 $"Registry source '{source}' is neither an absolute URL, such as https://HOST/v3/index.json, nor an existing directory.");
     }
 
+    /// <summary>Reads the address of a registry that a manifest, a setting or an option names.</summary>
+    /// <exception cref="VelaRegistryRestoreException">It is not an absolute file, http or https URL.</exception>
+    internal static Uri ParseAddress(string source)
+    {
+        if (!Uri.TryCreate(source, UriKind.Absolute, out var address))
+        {
+            throw new VelaRegistryRestoreException($"Registry URL '{source}' is not a valid absolute URI.");
+        }
+
+        if (address.Scheme is not ("file" or "http" or "https"))
+        {
+            throw new VelaRegistryRestoreException($"Registry scheme '{address.Scheme}' is not supported.");
+        }
+
+        // "%00" in a file URL is a null character, which no path can have.
+        return address.IsFile && address.LocalPath.Contains('\0')
+            ? throw new VelaRegistryRestoreException($"Registry URL '{source}' has a null character.")
+            : address;
+    }
+
     private static JsonObject? ReadSettings()
     {
         var file = new FileInfo(SettingsPath);

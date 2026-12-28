@@ -71,9 +71,9 @@ public sealed class VelaServiceIndex
             }
 
             await response.Content.LoadIntoBufferAsync(MaxIndexBytes, deadline.Token).ConfigureAwait(false);
-            return Parse(source, await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false));
+            return Parse(source, await UntrustedJson.ReadTextAsync(response.Content, deadline.Token).ConfigureAwait(false));
         }
-        catch (HttpRequestException exception)
+        catch (Exception exception) when (exception is HttpRequestException or InvalidDataException)
         {
             throw new VelaRegistryRestoreException($"Unable to read the service index at {source}: {exception.Message}", exception);
         }

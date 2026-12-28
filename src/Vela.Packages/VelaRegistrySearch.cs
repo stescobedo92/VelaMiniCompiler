@@ -46,17 +46,10 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
         ArgumentException.ThrowIfNullOrWhiteSpace(registryUrl);
         ArgumentNullException.ThrowIfNull(query);
         ValidatePaging(skip, take);
-        if (!Uri.TryCreate(registryUrl, UriKind.Absolute, out var registryUri))
-        {
-            throw new VelaRegistryRestoreException($"Registry URL '{registryUrl}' is not a valid absolute URI.");
-        }
-
-        return registryUri.Scheme switch
-        {
-            "file" => SearchDirectory(registryUri.LocalPath, query, skip, take),
-            "http" or "https" => await SearchHttpAsync(registryUri, query, skip, take, cancellationToken).ConfigureAwait(false),
-            _ => throw new VelaRegistryRestoreException($"Registry scheme '{registryUri.Scheme}' is not supported.")
-        };
+        var registryUri = VelaRegistrySource.ParseAddress(registryUrl);
+        return registryUri.IsFile
+            ? SearchDirectory(registryUri.LocalPath, query, skip, take)
+            : await SearchHttpAsync(registryUri, query, skip, take, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -148,7 +141,7 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
         {
             response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         }
-        catch (HttpRequestException exception)
+        catch (Exception exception) when (exception is HttpRequestException or InvalidDataException)
         {
             throw new VelaRegistryRestoreException($"Registry search at '{url}' failed: {exception.Message}", exception);
         }
@@ -165,7 +158,7 @@ public sealed class VelaRegistrySearchClient(HttpMessageHandler? handler = null)
                 throw new VelaRegistryRestoreException($"Registry search at '{url}' failed with HTTP {(int)response.StatusCode}.");
             }
 
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            var json = await UntrustedJson.ReadTextAsync(response.Content, cancellationToken).ConfigureAwait(false);
             return ParsePage(json, url);
         }
     }
