@@ -840,6 +840,11 @@ internal sealed partial class CSharpEmitter
             }
         }
 
+        if (TryEmitShortLoop(loop, range, start, end, scope, returnType))
+        {
+            return;
+        }
+
         var elementType = start.Type.IsSameAs(VelaType.Long) || end.Type.IsSameAs(VelaType.Long) || step?.Type.IsSameAs(VelaType.Long) == true
             ? VelaType.Long
             : VelaType.Int;
