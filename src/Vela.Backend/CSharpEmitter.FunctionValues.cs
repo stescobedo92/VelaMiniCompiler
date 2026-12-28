@@ -21,9 +21,8 @@ internal sealed partial class CSharpEmitter
 
     private readonly Dictionary<FunctionDeclarationSyntax, int[]> _specializedParameters = new(ReferenceEqualityComparer.Instance);
 
-    // The structs and functions of the declaration that is being written, or null where none can be declared.
+    // The structs of the declaration that is being written, or null where none can be declared.
     private List<string>? _functionStructs;
-    private readonly Dictionary<string, string> _productFunctions = new(StringComparer.Ordinal);
     private string _functionStructPrefix = string.Empty;
     private TextSpan _functionSpan;
 
@@ -114,7 +113,6 @@ internal sealed partial class CSharpEmitter
     {
         _functionStructs = _optimize && !_options.Profile && !_options.Coverage && !_options.DebugHooks && !isGeneric ? [] : null;
         _functionStructPrefix = $"__velaFunction_{name.TrimStart('@')}_";
-        _productFunctions.Clear();
         _functionSpan = span;
     }
 
@@ -127,32 +125,6 @@ internal sealed partial class CSharpEmitter
         }
 
         _functionStructs = null;
-    }
-
-    /// <summary>Returns the function that multiplies by a number, or null where none can be declared.</summary>
-    /// <remarks>
-    /// A call without the limits takes less code than one that has them. .NET only includes a function in the ones that call it
-    /// when its code is short.
-    /// </remarks>
-    /// <param name="numbers">The number and the limits of the other operand.</param>
-    private string? ProductFunction(VelaType type, string numbers)
-    {
-        if (_functionStructs is null)
-        {
-            return null;
-        }
-
-        if (!_productFunctions.TryGetValue(numbers, out var name))
-        {
-            name = _functionStructPrefix + _functionStructs.Count.ToString(CultureInfo.InvariantCulture);
-            _productFunctions.Add(numbers, name);
-            var writer = new CodeWriter();
-            writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
-            writer.WriteLine($"private static {CSharpType(type)} {name}({CSharpType(type)} value, string location) => VelaNumeric.MultiplyBy(value, {numbers}, location);");
-            _functionStructs.Add(writer.ToString());
-        }
-
-        return name;
     }
 
     /// <summary>Returns how to create a struct that does the work of a lambda, or null when only a delegate can do it.</summary>

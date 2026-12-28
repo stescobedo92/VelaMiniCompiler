@@ -322,7 +322,8 @@ internal sealed partial class CSharpEmitter
         new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
         CheckParallelLoops(root);
         _semantic?.Freeze();
-        return _writer.ToString();
+        var code = _writer.ToString();
+        return code + ProductsOf(code);
     }
 
 

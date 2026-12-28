@@ -8,18 +8,18 @@ namespace Vela.Backend.Tests;
 public sealed class ProductByConstantTests
 {
     [Theory]
-    [InlineData("n * 48271L", 14, "48271L, -191074807583326L, 191074807583326L")]
-    [InlineData("48271L * n", 19, "48271L, -191074807583326L, 191074807583326L")]
-    [InlineData("n * STEP", 14, "60L, -153722867280912930L, 153722867280912930L")]
-    [InlineData("n * WIDE", 14, "48271L, -191074807583326L, 191074807583326L")]
-    [InlineData("n * local", 14, "48271L, -191074807583326L, 191074807583326L")]
-    [InlineData("n * -5L", 14, "-5L, -1844674407370955161L, 1844674407370955161L")]
-    [InlineData("n * known", 14, "11L, -838488366986797800L, 838488366986797800L")]
-    public void AProductComparesTheOtherOperandWithTwoLimits(string product, int column, string numbers)
+    [InlineData("n * 48271L", 14, "LongBy48271", "48271L, -191074807583326L, 191074807583326L")]
+    [InlineData("48271L * n", 19, "LongBy48271", "48271L, -191074807583326L, 191074807583326L")]
+    [InlineData("n * STEP", 14, "LongBy60", "60L, -153722867280912930L, 153722867280912930L")]
+    [InlineData("n * WIDE", 14, "LongBy48271", "48271L, -191074807583326L, 191074807583326L")]
+    [InlineData("n * local", 14, "LongBy48271", "48271L, -191074807583326L, 191074807583326L")]
+    [InlineData("n * -5L", 14, "LongByMinus5", "-5L, -1844674407370955161L, 1844674407370955161L")]
+    [InlineData("n * known", 14, "LongBy11", "11L, -838488366986797800L, 838488366986797800L")]
+    public void AProductComparesTheOtherOperandWithTwoLimits(string product, int column, string name, string numbers)
     {
         var generated = Generate(product);
-        Assert.Contains($"return (__velaFunction_work_0(n, \"program.vela:5:{column}\") ^ others);", generated, StringComparison.Ordinal);
-        Assert.Contains($"private static long __velaFunction_work_0(long value, string location) => VelaNumeric.MultiplyBy(value, {numbers}, location);", generated, StringComparison.Ordinal);
+        Assert.Contains($"return (__VelaProducts.{name}(n, \"program.vela:5:{column}\") ^ others);", generated, StringComparison.Ordinal);
+        Assert.Contains($"internal static long {name}(long value, string location) => VelaNumeric.MultiplyBy(value, {numbers}, location);", generated, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -37,27 +37,51 @@ public sealed class ProductByConstantTests
     }
 
     [Fact]
-    public void TheProductsOfAFunctionByTheSameNumberShareTheirLimits()
+    public void AllTheProductsByTheSameNumberShareTheirLimits()
     {
-        var generated = Generate("n * 7L + m * 7L + 9L * n");
+        const string Source = """
+            fn typed<T>(value: T, n: Int) -> Int { print(value); return n * 31; }
+            class Scale(factor: Int) { start: Int = factor * 31; fn apply(n: Int) -> Int { return n * 31 + self.start; } }
+            class Holder<T>(item: T) { fn apply(n: Int) -> Int { return n * 31; } }
+            record Point { x: Int; fn scaled(n: Int) -> Int { let more = n * 31; return more; } }
+            async fn later(n: Int) -> Int { return n * 31; }
+            fn work(n: Int) -> Int { let more = n * 31; return more; }
+            fn wide(n: Long) -> Long { return n * 31L; }
+            async fn main() -> Void {
+                print(typed("a", 4)); print(Scale(2).apply(3)); print(Holder<Text>("b").apply(6)); print(Point(1).scaled(4)); print(await later(7)); print(work(5)); print(wide(155L));
+            }
+            """;
+        Assert.Equal("a\n124\n155\n186\n124\n217\n155\n4805\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
+        var generated = GeneratedProgram.Generate(Source, optimize: true);
+        Assert.Equal(7, generated.Split("__VelaProducts.IntBy31(").Length - 1);
         Assert.Equal(2, generated.Split("VelaNumeric.MultiplyBy(").Length - 1);
-        Assert.Contains("__velaFunction_work_0(n, \"program.vela:5:14\")", generated, StringComparison.Ordinal);
-        Assert.Contains("__velaFunction_work_0(m, \"program.vela:5:23\")", generated, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void EachDeclarationHasItsOwnLimits()
+    public void AScriptAndAFunctionCanHaveProducts()
     {
         const string Source = """
-            class Scale(factor: Int) { fn apply(n: Int) -> Int { return n * 31 + factor * 31; } }
-            record Point { x: Int; fn scaled(n: Int) -> Int { let more = n * 31; return more; } }
-            fn work(n: Int) -> Int { let more = n * 31; return more; }
-            fn main() -> Void { print(Scale(2).apply(3)); print(Point(1).scaled(4)); print(work(5)); }
+            fn script(n: Int) -> Int { return n * 60; }
+            var total = 0;
+            for i in 0..1000 { total = script(i) - total; }
+            print(total * 60);
             """;
-        Assert.Equal("155\n124\n155\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
-        var generated = GeneratedProgram.Generate(Source, optimize: true);
-        Assert.Contains("int more = __velaFunction_scaled_0(n, ", generated, StringComparison.Ordinal);
-        Assert.Contains("int more = __velaFunction_work_0(n, ", generated, StringComparison.Ordinal);
+        Assert.Equal("1800000\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
+    }
+
+    [Theory]
+    [InlineData("__VelaProducts.IntBy0(")]
+    [InlineData("__VelaProducts.IntBy60(")]
+    [InlineData("__VelaProducts.LongByMinus1(")]
+    [InlineData("__VelaProducts.IntBy2147483648(")]
+    [InlineData("__VelaProducts.LongBy9999999999999999999(")]
+    public void ATextOfTheProgramCanLookLikeAProduct(string text)
+    {
+        var source = $$"""
+            fn scaled(n: Int) -> Int { return n * 60; }
+            fn main() -> Void { print("{{text}}"); print(scaled(2)); }
+            """;
+        Assert.Equal($"{text}\n120\n", GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n"));
     }
 
     [Fact]
@@ -77,7 +101,7 @@ public sealed class ProductByConstantTests
             fn main() -> Void { let c = Array<Double>(64); print(work(Array<Double>(64), Array<Double>(192), c, 8, 8)); print(c[63]); }
             """;
         var generated = GeneratedProgram.Generate(Source, optimize: true);
-        Assert.Contains("__velaFunction_work_0(k, ", generated, StringComparison.Ordinal);
+        Assert.Contains("__VelaProducts.IntBy3(k, ", generated, StringComparison.Ordinal);
         Assert.Contains("VelaLoops.HasRows<", generated, StringComparison.Ordinal);
         Assert.Equal("24\n0\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
     }
@@ -91,17 +115,6 @@ public sealed class ProductByConstantTests
             """;
         Assert.Contains("work(5L, (5L * 3L))", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
         Assert.Equal("20\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
-    }
-
-    [Fact]
-    public void AGenericFunctionHasItsLimitsInTheProduct()
-    {
-        const string Source = """
-            fn work<T>(value: T, n: Int) -> Int { print(value); return n * 31; }
-            fn main() -> Void { print(work("a", 4)); }
-            """;
-        Assert.Contains("VelaNumeric.MultiplyBy(n, 31, -69273666, 69273666, \"program.vela:1:62\")", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
-        Assert.Equal("a\n124\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
     }
 
     [Fact]

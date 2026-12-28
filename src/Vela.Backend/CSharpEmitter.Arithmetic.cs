@@ -263,31 +263,6 @@ internal sealed partial class CSharpEmitter
         };
     }
 
-    /// <summary>
-    /// Returns a product that only compares <paramref name="value"/> with the limits from which it does not fit, or null when
-    /// the value of <paramref name="factor"/> is not known. The products by -1, 0 and 1 have no use for the limits.
-    /// </summary>
-    private string? ProductByConstant(VelaType type, ExpressionResult value, ExpressionResult factor, string location)
-    {
-        var full = FullRange(type);
-        var (constant, last) = RangeOf(factor);
-
-        // A number outside its type is the result of an operation that always fails, so the program never uses it.
-        if (constant != last || constant is >= -1 and <= 1 || !full.Contains(constant) || PureOf(factor) is not { Checks: 0, Steps.Count: 0, Kept.Count: 0 })
-        {
-            return null;
-        }
-
-        var (smallest, largest) = constant > 0 ? (full.Min / constant, full.Max / constant) : (full.Max / constant, full.Min / constant);
-
-        // The number itself, and not the variable that has it, because the other operand can change the variable.
-        var suffix = type.IsSameAs(VelaType.Long) ? "L" : string.Empty;
-        var numbers = string.Create(CultureInfo.InvariantCulture, $"{constant}{suffix}, {smallest}{suffix}, {largest}{suffix}");
-        return ProductFunction(type, numbers) is { } function
-            ? $"{function}({value.Code}, {location})"
-            : $"VelaNumeric.MultiplyBy({value.Code}, {numbers}, {location})";
-    }
-
     private static WideIndex? CombineWide(TokenKind operation, string symbol, VelaType type, ExpressionResult left, ExpressionResult right) =>
         type.IsSameAs(VelaType.Int) && operation is TokenKind.Plus or TokenKind.Minus or TokenKind.Star && WideOf(left) is { } leftIndex && WideOf(right) is { } rightIndex
             ? WideIndex.Combine(operation, symbol, leftIndex, rightIndex)
