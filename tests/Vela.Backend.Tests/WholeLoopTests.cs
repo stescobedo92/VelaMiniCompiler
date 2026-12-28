@@ -190,7 +190,7 @@ public sealed class WholeLoopTests
     [InlineData("total += (values[i] / 3 ^ 5) & 1023", true)]
     [InlineData("total += values[i] * values[i]", true)]
     [InlineData("total += values[i] - 50", true)]
-    [InlineData("total += -values[i] | 1", false)]
+    [InlineData("total += -values[i] / 3", false)]
     [InlineData("total += 1000 / values[i]", false)]
     [InlineData("total += values[i] % m", false)]
     [InlineData("total += ((values[i] + m) & m) % 7", false)]
@@ -260,6 +260,36 @@ public sealed class WholeLoopTests
             """;
         Assert.Equal(3, GeneratedProgram.Generate(source, optimize: true).Split("VelaWholes.Add(").Length);
         Assert.Contains(operation, GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Int", "Long", "Long(value)", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Long", "Long(value) * Long(value)", -(1L << 27), (1L << 27) - 1, 16)]
+    [InlineData("Int", "Long", "Long(value ^ 5)", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "value", -(1L << 21), int.MaxValue - (1L << 21), 16)]
+    [InlineData("Int", "Int", "-value", -(1L << 21), int.MaxValue - (1L << 21), 16)]
+    [InlineData("Int", "Int", "value * 3", -(1L << 19), (1L << 29) - 1 - (1L << 19), 16)]
+    [InlineData("Int", "Int", "value * value", -(1L << 15), (1L << 15) - 1, 16)]
+    [InlineData("Int", "Int", "value * value * value", 0, 1023, 32)]
+    [InlineData("Int", "Int", "value & 255", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "value ^ 5", 0, int.MaxValue, 32)]
+    [InlineData("Int", "Int", "value % 7 + 1", 0, int.MaxValue, 32)]
+    [InlineData("Int", "Int", "value % 7 - value", 0, int.MaxValue, 32)]
+    [InlineData("Long", "Long", "value", -(1L << 55), (1L << 55) - 1, 16)]
+    [InlineData("Long", "Long", "value * value", -(1L << 27), (1L << 27) - 1, 16)]
+    [InlineData("Long", "Long", "value / 3L", 0, int.MaxValue, 32)]
+    [InlineData("Long", "Long", "-value | 1L", -(1L << 30), (1L << 30) - 1, 16)]
+    [InlineData("Int", "Int", "value * 2 - 1000000000", -(1L << 28), (1L << 28) - 1, 16)]
+    public void AFunctionAllowsAsManyNumbersAsItCan(string element, string total, string added, long least, long greatest, int count)
+    {
+        var source = $$"""
+            fn work(values: Array<{{element}}>) -> {{total}} { var total = {{(total == "Long" ? "0L" : "0")}}; for value in values { total += {{added}}; } return total; }
+            fn main() -> Void { print(work(Array<{{element}}>(20))); }
+            """;
+        var code = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains($"LeastArgument => {least}L;", code, StringComparison.Ordinal);
+        Assert.Contains($"GreatestArgument => {greatest}L;", code, StringComparison.Ordinal);
+        Assert.Contains($"LeastCount => {count};", code, StringComparison.Ordinal);
     }
 
     [Theory]

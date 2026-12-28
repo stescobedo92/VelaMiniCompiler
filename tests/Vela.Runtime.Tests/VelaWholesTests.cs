@@ -7,7 +7,7 @@ public sealed class VelaWholesTests
 {
     private readonly struct Same : IVelaWholes
     {
-        public static long Limit => 1023;
+        public static long GreatestArgument => 1023;
 
         public static long LeastResult => 0;
 
@@ -18,13 +18,41 @@ public sealed class VelaWholesTests
 
     private readonly struct Signed : IVelaWholes
     {
-        public static long Limit => 1023;
+        public static long LeastArgument => -1024;
 
-        public static bool IsSigned => true;
+        public static long GreatestArgument => 1023;
 
         public static long LeastResult => -1024;
 
         public static long GreatestResult => 1023;
+
+        public static int LeastCount => 19;
+
+        public bool CanPair => true;
+
+        public Vector128<long> InvokeBoth(Vector128<long> argument) => argument;
+    }
+
+    private readonly struct Wide : IVelaWholes
+    {
+        public static long LeastArgument => -(1L << 40);
+
+        public static long GreatestArgument => (1L << 40) - 1;
+
+        public bool CanPair => true;
+
+        public Vector128<long> InvokeBoth(Vector128<long> argument) => argument;
+    }
+
+    private readonly struct MostlyPositive : IVelaWholes
+    {
+        public static long LeastArgument => -1024;
+
+        public static long GreatestArgument => int.MaxValue - 1024;
+
+        public static long LeastResult => -1024;
+
+        public static long GreatestResult => int.MaxValue - 1024;
 
         public bool CanPair => true;
 
@@ -33,9 +61,9 @@ public sealed class VelaWholesTests
 
     private readonly struct EachInt : IVelaWholes
     {
-        public static long Limit => int.MaxValue;
+        public static long LeastArgument => int.MinValue;
 
-        public static bool IsSigned => true;
+        public static long GreatestArgument => int.MaxValue;
 
         public bool CanPair => true;
 
@@ -44,7 +72,7 @@ public sealed class VelaWholesTests
 
     private readonly struct Large : IVelaWholes
     {
-        public static long Limit => 1023;
+        public static long GreatestArgument => 1023;
 
         public bool CanPair => true;
 
@@ -58,7 +86,7 @@ public sealed class VelaWholesTests
         [ThreadStatic]
         public static int Calls;
 
-        public static long Limit => 1023;
+        public static long GreatestArgument => 1023;
 
         public bool CanPair => true;
 
@@ -118,8 +146,9 @@ public sealed class VelaWholesTests
 
     [Theory]
     [InlineData(0, 0)]
-    [InlineData(4, 0)]
-    [InlineData(15, 0)]
+    [InlineData(3, 0)]
+    [InlineData(4, 4)]
+    [InlineData(15, 12)]
     [InlineData(16, 16)]
     [InlineData(19, 16)]
     [InlineData(20, 20)]
@@ -135,7 +164,9 @@ public sealed class VelaWholesTests
         var total = 5L;
         var done = VelaWholes.Add(ref total, values.AsSpan(), default(Same), isInt: true);
         Assert.Equal(expected, done);
-        Assert.Equal(expected > 0, VelaWholes.IsLong(count));
+        Assert.Equal(count >= 64, VelaWholes.IsLong<Same>(count));
+        Assert.Equal(count >= 19, VelaWholes.IsLong<Signed>(count));
+        Assert.False(VelaWholes.IsLong<Other>(count));
         Assert.Equal(5 + values.Take(done).Sum(), total);
         total = 5;
         Assert.Equal(0, VelaWholes.Add(ref total, values.AsSpan(), default(Other), isInt: false));
@@ -147,6 +178,7 @@ public sealed class VelaWholesTests
     {
         CheckAnotherArgument<Same>(-1, 1024, long.MinValue, long.MaxValue, int.MinValue, int.MaxValue, 1L << 32);
         CheckAnotherArgument<Signed>(-1025, 1024, long.MinValue, long.MaxValue, int.MinValue, int.MaxValue, 1L << 32, -1L << 32);
+        CheckAnotherArgument<Wide>((-1L << 40) - 1, 1L << 40, long.MinValue, long.MaxValue, 1L << 62, -1L << 41);
     }
 
     private static void CheckAnotherArgument<TFunction>(params long[] others)
@@ -219,6 +251,42 @@ public sealed class VelaWholesTests
     }
 
     [Fact]
+    public void OnlyTheResultsOfOneSignNeedALimit()
+    {
+        var random = new Random(68);
+        var batches = 0;
+        foreach (var length in new[] { 16, 63, 64, 200 })
+        {
+            foreach (var start in new long[] { int.MinValue, int.MinValue + (64 * 1024), -5, 0, 1L << 30, int.MaxValue - 100_000 })
+            {
+                for (var round = 0; round < 200; round++)
+                {
+                    // A few large numbers, of which the normal loop could add some before the sum leaves an Int.
+                    var most = random.Next(3) switch { 0 => 1024, 1 => 1 << 24, _ => int.MaxValue - 1024 };
+                    var values = new int[length];
+                    for (var index = 0; index < length; index++)
+                    {
+                        values[index] = random.Next(8) == 0 ? random.Next(most) : random.Next(-1024, 100);
+                    }
+
+                    var total = start;
+                    var done = VelaWholes.Add(ref total, values.AsSpan(), default(MostlyPositive), isInt: true);
+                    var sum = start;
+                    foreach (var value in values.AsSpan(0, done))
+                    {
+                        sum = checked((int)(sum + value));
+                    }
+
+                    Assert.Equal(sum, total);
+                    batches += done > 0 ? 1 : 0;
+                }
+            }
+        }
+
+        Assert.InRange(batches, 1000, 4000);
+    }
+
+    [Fact]
     public void AnyIntIsAnArgument()
     {
         int[] values = [int.MinValue, int.MaxValue, -1, 0, .. Enumerable.Repeat(int.MinValue, 64), .. Enumerable.Repeat(int.MaxValue, 16)];
@@ -230,6 +298,9 @@ public sealed class VelaWholesTests
         total = 1;
         Assert.Equal(0, VelaWholes.Add(ref total, values.AsSpan(), default(EachInt), isInt: true));
         Assert.Equal(1, total);
+
+        // These arguments are more than the ones that an Int can be.
+        Assert.Equal(0, VelaWholes.Add(ref total, values.AsSpan(), default(Wide), isInt: false));
 
         // A Long can be outside these limits.
         total = 1;
@@ -243,10 +314,9 @@ public sealed class VelaWholesTests
     [InlineData(16, 0, 0)]
     [InlineData(60, 0, 0)]
     [InlineData(60, 58, 28)]
-    [InlineData(64, 0, 0)]
-    [InlineData(64, 3, 0)]
-    [InlineData(1000, 2, 0)]
-    [InlineData(64, 4, 32)]
+    [InlineData(64, 0, 32)]
+    [InlineData(1000, 63, 32)]
+    [InlineData(1000, 64, 64)]
     public void AnotherArgumentWastesNoMoreThanABatch(int length, int place, int calls)
     {
         var values = new int[length];
