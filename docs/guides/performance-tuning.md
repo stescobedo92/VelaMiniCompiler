@@ -46,7 +46,14 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible single-expression functions. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
 
-A loop also expands the calls to short functions and methods of several statements, such as one that adds to two fields. The function must have no loop, `try`, `defer`, `await` or lambda, and call at most one other function. A function that can call itself expands nothing, to keep its stack frame small. `--optimize size` turns this off.
+A loop also expands the calls to short functions and methods of several statements, such as one that adds to two fields. The function can have declarations, assignments, `if`, `return` and calls, up to 60 syntax nodes, which are about 12 sums. It must have no `await`, lambda, `match`, list or text with values, and call at most one other function.
+
+These calls are not expanded:
+
+- In a function that can call itself, to keep its stack frame small.
+- When the function that has the loop would grow past 1,500 nodes. The deepest loops and the shortest functions go first.
+- When another loop of the same function, as deep or deeper, reads elements and calls no function of this kind. That loop would keep checks that the native compiler removes otherwise. Move it to its own function to expand the calls.
+- With `--optimize size`.
 
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 

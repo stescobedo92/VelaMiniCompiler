@@ -46,7 +46,14 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--profile-generate` guarda el recuento de llamadas. A partir de 1000 llamadas, `--profile-use` amplía el límite de tamaño para sugerir la expansión de funciones aptas de una sola expresión. El runtime toma la decisión final. Vuelve a generar el perfil si cambian los nombres o la carga. Los perfiles de llamadas y los archivos de referencia de `vela bench` admiten hasta 4 MiB.
 
-Un bucle también expande las llamadas a funciones y métodos cortos de varias sentencias, como uno que suma a dos campos. La función no puede tener bucles, `try`, `defer`, `await` ni lambdas, y solo puede llamar a otra función. Una función que puede llamarse a sí misma no expande nada, para que su marco de pila siga siendo pequeño. `--optimize size` lo desactiva.
+Un bucle también expande las llamadas a funciones y métodos cortos de varias sentencias, como uno que suma a dos campos. La función puede tener declaraciones, asignaciones, `if`, `return` y llamadas, hasta 60 nodos de sintaxis, que son unas 12 sumas. No puede tener `await`, lambdas, `match`, listas ni textos con valores, y solo puede llamar a otra función.
+
+Estas llamadas no se expanden:
+
+- En una función que puede llamarse a sí misma, para que su marco de pila siga siendo pequeño.
+- Cuando la función que tiene el bucle pasaría de 1500 nodos. Los bucles más profundos y las funciones más cortas van primero.
+- Cuando otro bucle de la misma función, igual de profundo o más, lee elementos y no llama a ninguna función de este tipo. Ese bucle conservaría comprobaciones que el compilador nativo quita en otro caso. Pásalo a su propia función para que las llamadas se expandan.
+- Con `--optimize size`.
 
 `--optimization-report` indica los cambios aplicados y su ubicación. Añade `--explain` para ver los descartes o ejecuta `analyze --performance` para consultar ambos sin publicar. `--memory-budget` avisa de reservas individuales de listas y arreglos numéricos o booleanos cuyo tamaño puede calcular el compilador. Multiplica las plazas por el tamaño del elemento antes de compactar y excluye las cabeceras. No limita la memoria del proceso ni suma todas las reservas.
 

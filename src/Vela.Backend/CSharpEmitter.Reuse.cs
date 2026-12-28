@@ -26,7 +26,7 @@ internal sealed partial class CSharpEmitter
             _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked").Append(UsesValueRecords ? "values" : "references"),
             IsExpandable,
             SpecializedParameters,
-            BodySize);
+            function => (int)KindOf(function));
     }
 
     /// <summary>
@@ -76,18 +76,19 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
-        _written!.Read(summary);
+        _written!.Summary = summary;
         FinishBody();
         return true;
     }
 
     /// <summary>Ends the code of a function, a method or the script, and stores it if nothing outside its own text changed.</summary>
-    private void EndBody(in BodyMark mark, params IEnumerable<SyntaxNode> statements)
+    /// <param name="code">The syntax of the body.</param>
+    private void EndBody(in BodyMark mark, params IEnumerable<SyntaxNode> code)
     {
-        ChooseExpansions(statements);
+        SummarizeBody(code);
         if (mark.IsReusable && mark.Diagnostics == _diagnostics.Items.Count && mark.SharedUses == _sharedUses)
         {
-            _options.SyntaxCache!.Save(mark.Key, _written!.Summary(), _writer.Since(mark.Start));
+            _options.SyntaxCache!.Save(mark.Key, _written!.Summary, _writer.Since(mark.Start));
         }
 
         FinishBody();

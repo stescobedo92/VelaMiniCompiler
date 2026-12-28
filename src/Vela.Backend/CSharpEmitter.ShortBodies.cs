@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Vela.Backend.Semantics;
 using Vela.Core.Syntax;
 
@@ -9,32 +10,32 @@ namespace Vela.Backend;
 /// them. Their checks make them look large to .NET, so the loop would call them although the call takes longer than the work.
 /// </summary>
 /// <remarks>
-/// .NET expands a function in all of its calls or in none. The loops call a copy that asks for it, and the other calls use the
-/// function itself: expanding a call that runs once only makes the program larger, and uses up the variables that .NET follows
-/// in one method, so that a later loop would call its own operations.
+/// .NET expands a function in all of its calls or in none, so the chosen calls use a copy that asks for it. An expansion also
+/// has a cost for the rest of its method, because .NET follows a limited number of variables and of facts in each one. The
+/// loops that expand nothing would then keep checks that they lose otherwise, or even call their own operations.
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
-    // The end of the name of a copy. Until the whole program is written, a character that no other code has takes its place.
+    // The end of the name of a copy. Until the whole program is written, the calls have a number between two characters that
+    // no other code has.
     private const string ExpandedSuffix = "__velaExpanded";
-    private const string ExpandedMark = "\u0001";
-
-    // The size of a function that .NET expands in every call, because it only returns a short expression.
-    private const int ExpandedEverywhere = -1;
+    private const char SiteMark = '\u0001';
 
     // A longer body takes much more time than the call that it saves.
     private const int MaximumBodyNodes = 60;
 
     // A function without loops saves little when many others call it: with bodies of 35 to 60 nodes, the program was up to
-    // 25% slower because of its longer code, and with shorter ones it always was 12 to 28% faster.
+    // 25% slower because of its longer code. With shorter ones it was never slower.
     private const int MaximumStraightSize = 30;
 
     // In a method with 512 variables, .NET stops expanding calls, also the ones that check the operations of its loops. The
-    // programs that were measured reached that number with 1,700 nodes or more, counting six for each use of an option.
+    // programs that were measured reached that number with 1,700 nodes or more.
     private const int MaximumMethodSize = 1500;
-    private const int OptionSize = 6;
 
-    private readonly Dictionary<FunctionDeclarationSyntax, int> _bodySizes = new(ReferenceEqualityComparer.Instance);
+    // .NET does not expand calls inside more than 20 others.
+    private const int MaximumExpansionDepth = 20;
+
+    private readonly Dictionary<FunctionDeclarationSyntax, BodyKind> _bodyKinds = new(ReferenceEqualityComparer.Instance);
     private readonly List<WrittenBody> _writtenBodies = [];
     private readonly CallGraph _callGraph = new();
     private WrittenBody? _written;
@@ -43,29 +44,40 @@ internal sealed partial class CSharpEmitter
     // One while the condition of a loop or a lambda is written: both usually run many times.
     private int _hiddenLoops;
 
-    /// <summary>Returns the size of the body of a function that a loop can expand, <see cref="ExpandedEverywhere"/>, or zero to call it.</summary>
-    /// <remarks>A text with values and a list fill the frame of the caller. A body with several calls spends its time in them.</remarks>
-    private int BodySize(FunctionDeclarationSyntax function)
+    /// <summary>How the callers of a function treat its body.</summary>
+    private enum BodyKind
     {
-        if (_bodySizes.TryGetValue(function, out var known))
+        /// <summary>Everybody calls it.</summary>
+        Called,
+
+        /// <summary>A loop can call the copy that .NET expands.</summary>
+        Expandable,
+
+        /// <summary>It only returns a short expression, so .NET expands it in every call.</summary>
+        AlwaysExpanded
+    }
+
+    /// <remarks>A text with values and a list fill the frame of the caller. A body with several calls spends its time in them.</remarks>
+    private BodyKind KindOf(FunctionDeclarationSyntax function)
+    {
+        if (_bodyKinds.TryGetValue(function, out var known))
         {
             return known;
         }
 
         if (IsShort(function))
         {
-            return _bodySizes[function] = ExpandedEverywhere;
+            return _bodyKinds[function] = BodyKind.AlwaysExpanded;
         }
 
-        _bodySizes[function] = 0;
+        _bodyKinds[function] = BodyKind.Called;
         if (!_optimize || _options.Profile || _options.PrefersSize || function.AsyncKeyword is not null || function.FfiKeyword is not null
             || SpecializedParameters(function).Length > 0)
         {
-            return 0;
+            return BodyKind.Called;
         }
 
         var nodes = 0;
-        var size = 0;
         var calls = 0;
         foreach (var node in OperationTree.Walk(function.Body))
         {
@@ -76,27 +88,23 @@ internal sealed partial class CSharpEmitter
                     break;
                 case StatementSyntax or LambdaExpressionSyntax or AwaitExpressionSyntax or MatchExpressionSyntax or InterpolatedStringExpressionSyntax or ListExpressionSyntax:
                 case CallExpressionSyntax call when (!IsOperation(call) && ++calls > 1) || IsSelfCall(call, function):
-                    return 0;
+                    return BodyKind.Called;
             }
 
             if (++nodes > MaximumBodyNodes)
             {
-                return 0;
+                return BodyKind.Called;
             }
-
-            size += SizeOf(node);
         }
 
-        return _bodySizes[function] = size;
+        return _bodyKinds[function] = BodyKind.Expandable;
     }
 
-    /// <summary>Returns how many variables .NET needs for a node, compared to others.</summary>
-    private static int SizeOf(SyntaxNode node) => node is MemberAccessExpressionSyntax { Member.Text: "value" or "has_value" } ? OptionSize : 1;
-
-    /// <summary>Whether a call is written as one, but .NET only sees an operation or a new value.</summary>
+    /// <summary>Whether a call is written as one, but .NET only sees an operation or a new record.</summary>
     private bool IsOperation(CallExpressionSyntax call) => call.Callee switch
     {
-        NameExpressionSyntax { Identifier.Text: var name } => name is "some" or "none" || TryGetNumericType(name, out _),
+        NameExpressionSyntax { Identifier: var name } => name.Text is "some" or "none" || TryGetNumericType(name.Text, out _)
+            || (_records.ContainsKey(_modules.TypeKey(name)) && !_functions.ContainsKey(_modules.FunctionKey(name))),
         MemberAccessExpressionSyntax { Member.Text: "length" or "code_at" } => true,
         _ => IsMathFunction(call)
     };
@@ -121,12 +129,37 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>Notes that the code being written uses a function as a value, which any caller of a value can then run.</summary>
-    private void RecordValue(string target)
+    /// <summary>Notes that the code being written uses a function as a value, which any caller of a value of its type can then run.</summary>
+    private void RecordValue(string target, VelaType type)
     {
         RecordCall(target);
-        RecordCall(CallGraph.AnyValue, target, isInLoop: true);
+        RecordCall(AllValues(type), target, isInLoop: true);
+        RecordCall(HasTypeParameter(type) ? GenericValues(type) : ValuesOf(type), target, isInLoop: true);
     }
+
+    /// <summary>Notes that the code being written can call a function that is a value.</summary>
+    private void RecordValueCall(VelaType type)
+    {
+        if (HasTypeParameter(type))
+        {
+            RecordCall(AllValues(type));
+        }
+        else
+        {
+            RecordCall(ValuesOf(type));
+            RecordCall(GenericValues(type));
+        }
+    }
+
+    // A function value never changes its type, except that a type parameter can stand for any other type. The number of parameters
+    // is always the same. These names stand for the functions that a value can have.
+    private static string ValuesOf(VelaType type) => $"({type})";
+
+    private static string GenericValues(VelaType type) => string.Create(CultureInfo.InvariantCulture, $"({type.TypeArguments.Count} generic)");
+
+    private static string AllValues(VelaType type) => string.Create(CultureInfo.InvariantCulture, $"({type.TypeArguments.Count})");
+
+    private bool HasTypeParameter(VelaType type) => IsGenericParameter(type) || type.TypeArguments.Any(HasTypeParameter);
 
     private void RecordCall(string caller, string target, bool isInLoop)
     {
@@ -140,30 +173,33 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>Returns the end of the name that a call uses: the one of the copy that is expanded, or nothing.</summary>
+    /// <summary>Notes a call to a function and returns the end of its name: a number that <see cref="WriteChoices"/> replaces, or nothing.</summary>
     /// <param name="body">The name of the function in the call graph.</param>
     private string ExpansionOf(CallExpressionSyntax call, FunctionDeclarationSyntax function, string body)
     {
         RecordCall(body);
-
-        // A body that loops can expand calls the others, so that a chain of them cannot multiply the code.
-        if (_written is not { Declaration: null } || BodySize(function) is not (> 0 and var size))
+        if (_written is null)
         {
             return string.Empty;
         }
 
-        var depth = _loopDepth + _hiddenLoops;
-        if (!_written.Expansions.TryGetValue((body, depth), out var expansion))
+        switch (KindOf(function))
         {
-            _written.Expansions[(body, depth)] = expansion = new WrittenBody.Expansion(_written.Expansions.Count, size);
+            case BodyKind.AlwaysExpanded:
+                _written.AlwaysExpanded[call] = body;
+                return string.Empty;
+            case BodyKind.Expandable when _written.Function is not { } writer || KindOf(writer) != BodyKind.Expandable:
+                if (!_written.Sites.TryGetValue(call, out var site))
+                {
+                    _written.Sites[call] = site = (_written.Sites.Count, body);
+                }
+
+                return string.Create(CultureInfo.InvariantCulture, $"{SiteMark}{site.Index}{SiteMark}");
+            default:
+                // A body that loops can expand calls the others, so that a chain of them cannot multiply the code.
+                return string.Empty;
         }
-
-        _ = expansion.Sites.Add(call);
-        return Placeholder(expansion);
     }
-
-    // The loops of a body are all known when it ends, so the names of the calls are decided then.
-    private static string Placeholder(WrittenBody.Expansion expansion) => string.Create(CultureInfo.InvariantCulture, $"\u0002{expansion.Index}\u0002");
 
     private void BeginBody(string name)
     {
@@ -172,13 +208,13 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Starts the code of a lambda, which can run without the function that has it. Returns what to restore later.</summary>
-    private (string? Caller, int HiddenLoops) BeginLambda(LambdaExpressionSyntax lambda)
+    private (string? Caller, int HiddenLoops) BeginLambda(LambdaExpressionSyntax lambda, VelaType type)
     {
         var outer = (_caller, _hiddenLoops);
         if (_caller is not null)
         {
-            var name = string.Create(CultureInfo.InvariantCulture, $"{_caller}#{lambda.Span.Start}");
-            RecordValue(name);
+            var name = BodySurvey.NameOf(_caller, lambda);
+            RecordValue(name, type);
             _caller = name;
         }
 
@@ -186,16 +222,13 @@ internal sealed partial class CSharpEmitter
         return outer;
     }
 
-    /// <summary>Notes where the declaration of a function is, to write its copy later.</summary>
+    /// <summary>Notes where the declaration of a function is, to change it or to write its copy later.</summary>
     /// <param name="header">The code of the declaration up to its name.</param>
     private void MarkDeclaration(FunctionDeclarationSyntax function, string header)
     {
-        if (BodySize(function) > 0)
-        {
-            var start = _writer.Length + _writer.Indentation - _written!.Start;
-            _written.Declaration = (start, start + header.Length, 0);
-            _written.Function = function;
-        }
+        var start = _writer.Length + _writer.Indentation - _written!.Start;
+        _written.Declaration = (start, start + header.Length, 0);
+        _written.Function = function;
     }
 
     private void MarkDeclarationEnd()
@@ -206,48 +239,61 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>
-    /// Keeps the expansions that fit in one method: first the ones in the deepest loops, and there first the shortest bodies,
-    /// which save more calls. The other calls of the body use the function itself.
-    /// </summary>
-    /// <param name="statements">The code of the body.</param>
-    private void ChooseExpansions(IEnumerable<SyntaxNode> statements)
+    /// <summary>Summarises the body that was written for the choice of its expansions, which needs the whole program.</summary>
+    /// <param name="code">The syntax of the body.</param>
+    private void SummarizeBody(IEnumerable<SyntaxNode> code)
     {
         var body = _written!;
-        if (body.Expansions.Count == 0)
+        var isExpandable = body.Function is { } function && KindOf(function) != BodyKind.Called;
+        var counts = body.Sites.Count == 0 ? [] : CountSites(_writer.Since(body.Start), body.Sites.Count);
+        body.Summary = new BodySummary(
+            body.Declaration,
+            [.. body.Calls],
+            body.Sites.Count > 0 || isExpandable ? BodySurvey.Of(body, code, counts, isExpandable) : []);
+    }
+
+    /// <summary>Returns how many times a code has the number of each site.</summary>
+    private static int[] CountSites(ReadOnlySpan<char> code, int sites)
+    {
+        var counts = new int[sites];
+        while (TryReadSite(ref code, out _, out var site))
         {
-            return;
+            counts[site]++;
         }
 
-        var room = MaximumMethodSize - statements.Sum(static statement => OperationTree.Walk(statement).Sum(SizeOf));
-        foreach (var ((target, depth), expansion) in body.Expansions.OrderByDescending(static item => item.Key.Depth).ThenBy(static item => item.Value.Size))
-        {
-            var size = expansion.Size * expansion.Sites.Count;
-            var fits = size <= room && (depth > 0 || (!body.HasLoops && expansion.Size <= MaximumStraightSize));
-            if (fits)
-            {
-                room -= size;
-                _ = body.Expanded.Add(target);
-            }
-            else if (depth > 0)
-            {
-                Decision(expansion.Sites.First(), false, "Not expanded in the loop: the function that has it is too long");
-            }
+        return counts;
+    }
 
-            _writer.Replace(Placeholder(expansion), fits ? ExpandedMark : string.Empty, body.Start, _writer.Length - body.Start);
+    /// <summary>Finds the next number of a site, and moves after it.</summary>
+    /// <param name="before">The code before the number.</param>
+    private static bool TryReadSite(ref ReadOnlySpan<char> code, out ReadOnlySpan<char> before, out int site)
+    {
+        var start = code.IndexOf(SiteMark);
+        if (start < 0)
+        {
+            before = code;
+            site = 0;
+            return false;
         }
+
+        before = code[..start];
+        code = code[(start + 1)..];
+        var length = code.IndexOf(SiteMark);
+        site = int.Parse(code[..length], NumberStyles.None, CultureInfo.InvariantCulture);
+        code = code[(length + 1)..];
+        return true;
     }
 
     private void FinishBody()
     {
         var body = _written!;
         body.End = _writer.Length;
-        foreach (var (caller, target, isInLoop) in body.Calls)
+        foreach (var (caller, target, isInLoop) in body.Summary.Calls)
         {
             _callGraph.Add(caller, target, isInLoop);
         }
 
-        if (body.Declaration is not null || body.Expanded.Count > 0)
+        if (body.Summary.Methods.Length > 0)
         {
             _writtenBodies.Add(body);
         }
@@ -256,57 +302,142 @@ internal sealed partial class CSharpEmitter
         _caller = null;
     }
 
-    /// <summary>
-    /// Writes the copies that the loops call. A function that can call itself, also through others, expands nothing: its frame
-    /// would be larger, and it would reach the end of the stack with fewer calls.
-    /// </summary>
-    private void WriteExpandedBodies()
+    /// <summary>Returns the program, where the chosen calls use copies of the functions.</summary>
+    private string WriteChoices()
     {
-        if (!_writtenBodies.Exists(static body => body.Expanded.Count > 0))
+        var program = _writer.ToString();
+        if (!_writtenBodies.Exists(static body => body.Summary.Methods.Any(static method => method.Sites.Length > 0)))
         {
-            return;
+            return program;
         }
 
         var recursive = _callGraph.FindRecursive();
-        var repeated = _callGraph.FindRepeated();
-        var used = new HashSet<string>(StringComparer.Ordinal);
+        var runByRecursion = new HashSet<string>(recursive, StringComparer.Ordinal);
+        _callGraph.AddTargets(runByRecursion);
+        var chosen = ChooseExpansions(recursive, runByRecursion);
+        var copied = new HashSet<string>(chosen.Values.SelectMany(static sites => sites.Values), StringComparer.Ordinal);
+        var suffix = ExpandedSuffix;
+        while (copied.Count > 0 && _source.Text.Contains(suffix, StringComparison.Ordinal))
+        {
+            suffix += "_";
+        }
+
+        // The bodies are in the order of the code, so one pass writes the program.
+        var result = new StringBuilder(program.Length + (program.Length / 8));
+        var position = 0;
         foreach (var body in _writtenBodies)
         {
-            if (body.Callers.Any(recursive.Contains) || (!body.HasLoops && !repeated.Contains(body.Name)))
+            _ = result.Append(program, position, body.Start - position);
+            var code = program.AsSpan(body.Start..body.End);
+            var choices = chosen.GetValueOrDefault(body);
+            if (body.Summary.Declaration is { } place)
             {
-                body.Expands = false;
-            }
-            else
-            {
-                used.UnionWith(body.Expanded);
-            }
-        }
-
-        // From the last one to the first, so that the places of the others do not change.
-        for (var index = _writtenBodies.Count - 1; index >= 0; index--)
-        {
-            var body = _writtenBodies[index];
-            if (!body.Expands && body.Expanded.Count > 0)
-            {
-                _writer.Replace(ExpandedMark, string.Empty, body.Start, body.End - body.Start);
-            }
-
-            if (body.Declaration is { } place && used.Contains(body.Name))
-            {
-                if (body.Function is { } function)
+                var function = code[..place.End];
+                if (copied.Contains(body.Name))
                 {
-                    Decision(function, true, "Expanded in the loops that call it");
+                    _ = result.Append(function).AppendLine().Append(function[..place.Start])
+                        .Append("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] ")
+                        .Append(function[place.Start..place.Name]).Append(suffix).Append(function[place.Name..]);
+                    code = code[place.End..];
+                    if (body.Function is { } syntax)
+                    {
+                        Decision(syntax, true, "Expanded in the loops that call it");
+                    }
                 }
+                else if (choices is not null && runByRecursion.Contains(body.Name))
+                {
+                    _ = result.Append(function[..place.Start])
+                        .Append("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] ");
+                    code = code[place.Start..];
+                }
+            }
 
-                var text = _writer.Read(body.Start, place.End);
-                _writer.Insert(body.Start + place.End, string.Concat(
-                    Environment.NewLine,
-                    text.AsSpan(0, place.Start),
-                    "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] ",
-                    string.Concat(text.AsSpan(place.Start, place.Name - place.Start), ExpandedMark, text.AsSpan(place.Name))));
+            while (TryReadSite(ref code, out var before, out var site))
+            {
+                _ = result.Append(before).Append(choices?.ContainsKey(site) == true ? suffix : string.Empty);
+            }
+
+            _ = result.Append(code);
+            position = body.End;
+        }
+
+        return result.Append(program, position, program.Length - position).ToString();
+    }
+
+    /// <summary>Returns the functions that each body expands, by the number of the call.</summary>
+    /// <remarks>
+    /// A function that can call itself, also through others, expands nothing: its frame would be larger, and it would reach the
+    /// end of the stack with fewer calls. .NET can expand the functions that it calls, so the ones with loops ask it not to when
+    /// they have expansions, and the other ones have none.
+    /// </remarks>
+    /// <param name="runByRecursion">The bodies that the ones in <paramref name="recursive"/> run, and these ones.</param>
+    private Dictionary<WrittenBody, Dictionary<int, string>> ChooseExpansions(HashSet<string> recursive, HashSet<string> runByRecursion)
+    {
+        var repeated = _callGraph.FindRepeated();
+        var functions = new ExpandedFunctions();
+        foreach (var body in _writtenBodies)
+        {
+            if (body.Summary.Methods[0] is var method && method.Name == body.Name)
+            {
+                functions.Add(method);
             }
         }
 
-        _writer.Replace(ExpandedMark, ExpandedSuffix, 0, _writer.Length);
+        var result = new Dictionary<WrittenBody, Dictionary<int, string>>();
+        foreach (var body in _writtenBodies)
+        {
+            var chosen = new Dictionary<int, string>();
+            foreach (var method in body.Summary.Methods)
+            {
+                if (method.Sites.Length > 0 && !recursive.Contains(method.Name)
+                    && (!runByRecursion.Contains(method.Name) || (method.HasLoops && method.Name == body.Name && body.Summary.Declaration is not null)))
+                {
+                    ChooseExpansions(body, method, repeated.Contains(method.Name), functions, chosen);
+                }
+            }
+
+            if (chosen.Count > 0)
+            {
+                result[body] = chosen;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Keeps the expansions that fit in a method: first the ones in the deepest loops, and there first the shortest bodies,
+    /// which save more calls. The other calls use the function itself.
+    /// </summary>
+    private void ChooseExpansions(WrittenBody body, MethodSummary method, bool isRepeated, ExpandedFunctions functions, Dictionary<int, string> chosen)
+    {
+        var room = MaximumMethodSize - method.Size - method.AlwaysExpanded.Sum(call => (long)call.Count * functions.Find(call.Target).Size);
+        var depthOfOtherWork = method.AlwaysExpanded.Where(call => functions.Find(call.Target).ReadsElements)
+            .Aggregate(method.DepthOfOtherWork, static (depth, call) => Math.Max(depth, call.DepthOfOtherWork));
+        var groups = method.Sites.GroupBy(static site => (site.Depth, site.Target))
+            .Select(group => (group.Key.Depth, functions.Find(group.Key.Target).Size, Sites: group.ToArray()))
+            .OrderByDescending(static group => group.Depth).ThenBy(static group => group.Size);
+        foreach (var (depth, bodySize, sites) in groups)
+        {
+            var size = (long)bodySize * sites.Sum(static site => site.Count);
+            var reason = depth switch
+            {
+                0 when method.HasLoops || !isRepeated || bodySize > MaximumStraightSize => "it is not in a loop",
+                > 0 when depth <= depthOfOtherWork => "another loop of the function would be slower",
+                _ => size > room ? "the function that has it is too long" : null
+            };
+            if (reason is null)
+            {
+                room -= size;
+                foreach (var site in sites)
+                {
+                    chosen[site.Index] = site.Target;
+                }
+            }
+            else if (depth > 0 && _options.OptimizationReport is not null)
+            {
+                Decision(body.Sites.First(site => site.Value.Index == sites[0].Index).Key, false, "Not expanded: " + reason);
+            }
+        }
     }
 }

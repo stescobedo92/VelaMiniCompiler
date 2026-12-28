@@ -71,13 +71,14 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Theory]
-    [InlineData("var after = at + 5;", "var after = at + 5 + 1;", 5)]
+    [InlineData("var after = at + 5;", "var after = at + 5 + 1;", 7)]
     [InlineData("var after = at + 5;", "var after = at * 7;", 7)]
     [InlineData("return at; }", "return count(at); }", 7)]
     [InlineData("print(count(1));", "for i in 0..3 { print(last(i)); }", 7)]
     public void ALoopExpandsTheSameCallsWhenTheCodeAroundItComesFromTheCache(string before, string after, int reused)
     {
-        // The first edit makes `next` larger, the second keeps its size, the third makes `count` call itself, and the last one runs `last` in a loop.
+        // The functions around an edit keep their code, but the first one leaves less room for `next`, the second changes only its
+        // code, the third makes `count` call itself, and the last one runs `last` in a loop.
         const string program = """
             fn next(at: Int) -> Int { var after = at + 5; if after > 9 { after -= 9; } return after; }
             fn count(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at); } return tail(at); }

@@ -322,8 +322,7 @@ internal sealed partial class CSharpEmitter
         new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
         CheckParallelLoops(root);
         _semantic?.Freeze();
-        WriteExpandedBodies();
-        return _writer.ToString();
+        return WriteChoices();
     }
 
 
@@ -670,7 +669,7 @@ internal sealed partial class CSharpEmitter
         op.Type = result.Type;
         if (result.Type.Name == "Fn" && result.Declaration is null && expression is not LambdaExpressionSyntax)
         {
-            RecordCall(CallGraph.AnyValue);
+            RecordValueCall(result.Type);
         }
 
         if (result.Declaration is { } declaration && expression is not CallExpressionSyntax)
@@ -773,7 +772,7 @@ internal sealed partial class CSharpEmitter
         var outerBody = (_body, _hasClosures, _hasHandlers);
         var outerSums = (_loopSums, _returned);
         var outerStart = _functionStart;
-        var outerCaller = BeginLambda(lambda);
+        var outerCaller = BeginLambda(lambda, functionType);
         (_loopSums, _returned) = (null, null);
         _functionStart = 0;
         InspectLambda(lambda, scope);
@@ -1039,7 +1038,6 @@ internal sealed partial class CSharpEmitter
     {
         _modules.CheckFunction(name, key);
         ReferenceTopLevel(name, key);
-        RecordValue(key);
         var syntax = function.Syntax;
         ReportAttributeUse(syntax.Attributes ?? [], name.Span, $"function '{syntax.Identifier.Text}'");
         var code = FunctionQualifier + EscapeIdentifier(key);
@@ -1066,6 +1064,7 @@ internal sealed partial class CSharpEmitter
             code += FormatTypeArguments(syntax.GenericParameters, typeArguments);
         }
 
+        RecordValue(key, type);
         return VelaCallbackEmitter.IsSupportedSignature(type)
             ? new ExpressionResult(type, $"(({CSharpType(type)}){code})") { Function = StructOf(type, code), Declaration = syntax }
             : new ExpressionResult(VelaType.Unknown, code);

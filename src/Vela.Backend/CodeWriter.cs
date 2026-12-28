@@ -31,11 +31,6 @@ internal sealed class CodeWriter
     /// <summary>Gets the number of spaces at the start of the next line.</summary>
     public int Indentation => _indentation * 4;
 
-    public string Read(int start, int length) => _builder.ToString(start, length);
-
-    /// <summary>Changes a text in the <paramref name="length"/> characters from <paramref name="start"/>.</summary>
-    public void Replace(string text, string replacement, int start, int length) => _builder.Replace(text, replacement, start, length);
-
     public void AppendGenerated(ReadOnlySpan<char> text) => _builder.Append(text);
 
     /// <summary>Maps the next line to a source line, in the file of the previous directive when <paramref name="path"/> is null.</summary>

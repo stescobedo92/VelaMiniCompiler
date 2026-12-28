@@ -87,7 +87,7 @@ internal sealed partial class CSharpEmitter
 
     private void WriteInliningHint(FunctionDeclarationSyntax function)
     {
-        if (BodySize(function) == ExpandedEverywhere)
+        if (KindOf(function) == BodyKind.AlwaysExpanded)
         {
             _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         }

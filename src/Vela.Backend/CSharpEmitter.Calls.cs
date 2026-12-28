@@ -125,6 +125,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
+        RecordValueCall(callee.Type);
         if (call.TypeArguments.Count != 0)
         {
             Report("VEL3006", call.Span, "Function values do not accept explicit type arguments.");
@@ -176,6 +177,7 @@ internal sealed partial class CSharpEmitter
         var values = CanExpand(call, syntax) ? new ExpressionResult[syntax.Parameters.Count] : null;
         var structs = SpecializedParameters(syntax) is { Length: > 0 } specialized ? new StructArguments(specialized) : null;
         var arguments = EmitArguments(call, new CallTarget(description, syntax.Parameters, function.GenericNames, syntax.GenericParameters), typeArguments, scope, values, structs);
+        var expansion = ExpansionOf(call, syntax, _modules.FunctionKey(syntax.Identifier));
         if (values is not null && Expand(syntax, values, scope) is { } expanded)
         {
             return expanded;
@@ -187,7 +189,7 @@ internal sealed partial class CSharpEmitter
             : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{FunctionQualifier}{target}{ExpansionOf(call, syntax, _modules.FunctionKey(syntax.Identifier))}{types}({arguments})")
+            $"{FunctionQualifier}{target}{expansion}{types}({arguments})")
         {
             TailArguments = ReferenceEquals(syntax, _tailFunction) && call.Arguments.Count == syntax.Parameters.Count
                 && call.Arguments.All(static argument => !argument.IsNamed) ? arguments : null

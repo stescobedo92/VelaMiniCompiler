@@ -31,7 +31,7 @@ internal sealed class DeclarationFingerprints
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
-    /// <param name="getBodySize">Returns the size of a body that the loops of other functions can expand, or zero.</param>
+    /// <param name="getBodyKind">Returns how the functions that call another one treat its body.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -41,7 +41,7 @@ internal sealed class DeclarationFingerprints
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
         Func<FunctionDeclarationSyntax, int[]> getStructs,
-        Func<FunctionDeclarationSyntax, int> getBodySize)
+        Func<FunctionDeclarationSyntax, int> getBodyKind)
     {
         _source = source;
         _getLocation = getLocation;
@@ -98,7 +98,7 @@ internal sealed class DeclarationFingerprints
 
             foreach (var body in FunctionsOf(syntax))
             {
-                _key.Append(getBodySize(body));
+                _key.Append(getBodyKind(body));
             }
 
             foreach (var span in isWritten ? [TextSpan.FromBounds(StartOf(syntax), syntax.Span.End)] : InterfaceOf(syntax))

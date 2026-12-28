@@ -70,13 +70,17 @@ public sealed partial class ShortBodyTests
     }
 
     [Theory]
-    [InlineData(4, true)]
-    [InlineData(20, false)]
-    public void ALongMethodIsCalled(int statements, bool isExpanded)
+    [InlineData("after += -at; let last = at;", true)]
+    [InlineData("after += -at; after += 1;", false)]
+    public void AFunctionOfMoreThan60NodesIsCalled(string end, bool isExpanded)
     {
-        var method = $"fn work(amount: Int) -> Void {{ {string.Concat(Enumerable.Repeat("self.moves += amount; ", statements))}}}";
+        // Every sum has 4 nodes, a declaration has 2, and so does the end of the function.
+        var source = $$"""
+            fn next(at: Int) -> Int { var after = at; {{string.Concat(Enumerable.Repeat("after += at; ", 12))}}{{end}} return after; }
+            fn main() -> Void { var total = 0; for i in 0..9 { total += next(i); } print(total); }
+            """;
 
-        Assert.Equal(isExpanded, Copies(GeneratedProgram.Generate(Program("account.work(i)", method), optimize: true)).Length > 0);
+        Assert.Equal(isExpanded ? ["next"] : [], Copies(GeneratedProgram.Generate(source, optimize: true)));
     }
 
     [Fact]
@@ -119,14 +123,14 @@ public sealed partial class ShortBodyTests
     }
 
     [Theory]
-    [InlineData("for i in 0..9 { total += step(i); }", "", 4, true)]
-    [InlineData("total += step(1);", "", 4, false)]
-    [InlineData("for i in 0..9 { total += step(i); }", "for i in 0..2 { value += i; }", 4, false)]
-    [InlineData("for i in 0..9 { total += step(i); }", "", 9, false)]
-    public void AFunctionWithoutLoopsExpandsTheShortestBodiesWhenALoopRunsIt(string calls, string loop, int additions, bool isExpanded)
+    [InlineData("for i in 0..9 { total += step(i); }", "", "after += -at; ", true)]
+    [InlineData("total += step(1);", "", "after += -at; ", false)]
+    [InlineData("for i in 0..9 { total += step(i); }", "for i in 0..2 { value += i; }", "after += -at; ", false)]
+    [InlineData("for i in 0..9 { total += step(i); }", "", "after += at + 1; ", false)]
+    public void AFunctionWithoutLoopsExpandsTheBodiesOf30NodesWhenALoopRunsIt(string calls, string loop, string end, bool isExpanded)
     {
         var source = $$"""
-            fn next(at: Int) -> Int { var after = at; {{string.Concat(Enumerable.Repeat("after += at; ", additions))}}return after; }
+            fn next(at: Int) -> Int { var after = at; {{string.Concat(Enumerable.Repeat("after += at; ", 5))}}{{end}}return after; }
             fn step(at: Int) -> Int { var value = at; {{loop}} let first = next(value); let second = next(first); return first + second; }
             fn main() -> Void { var total = 0; {{calls}} print(total); }
             """;
@@ -184,6 +188,81 @@ public sealed partial class ShortBodyTests
         _ = GeneratedProgram.RunBothWays(source);
     }
 
+    [Theory]
+    [InlineData("for j in 0..size { total += values[j]; }", false)]
+    [InlineData("for j in 0..size { total += other[j].value; }", false)]
+    [InlineData("for j in 0..size { total += text.code_at(\"abcdefgh\", j); }", false)]
+    [InlineData("for j in 0..size { total += read(values, j); }", false)]
+    [InlineData("while total < values[0] { total += 1; }", false)]
+    [InlineData("for j in 0..size { for k in 0..j { total += values[k]; } }", false)]
+    [InlineData("for j in 0..size { total += j; }", true)]
+    [InlineData("total += values[0];", true)]
+    [InlineData("for j in 0..size { total += values[j] + next(j); }", true)]
+    [InlineData("let sum = fn(at: Int) -> Int { return values[at]; }; total += sum(1);", true)]
+    public void AnotherLoopThatReadsElementsKeepsTheFactsOfItsMethod(string loop, bool isExpanded)
+    {
+        // .NET removes the checks of the elements with a limited number of facts, and the expansions would use them.
+        var source = $$"""
+            include vela.core.text as text;
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn at_index(values: Array<Int>, at: Int) -> Int { return values[at]; }
+            fn read(values: Array<Int>, at: Int) -> Int { return at_index(values, at) + 1; }
+            fn fill(values: Array<Int>, other: List<Int?>, size: Int) -> Int {
+                var total = 0;
+                for i in 0..size { total += next(i); }
+                {{loop}}
+                return total;
+            }
+            fn main() -> Void { print(fill(Array<Int>(8), [some<Int>(3), some<Int>(4)], 2)); }
+            """;
+
+        Assert.Equal(isExpanded ? ["next"] : [], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
+        Assert.Equal(isExpanded ? ["2:1 True"] : ["7:33 False"], Report(source));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void ALoopInsideAnotherExpandsItsCallsWhenTheOuterOneReadsElements()
+    {
+        const string source = """
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn fill(values: Array<Int>) -> Int {
+                var total = 0;
+                for i in 0..4 { total += values[i]; for j in 0..4 { total += next(j); } }
+                for i in 0..4 { total += values[i]; }
+                return total;
+            }
+            fn main() -> Void { print(fill(Array<Int>(4))); }
+            """;
+
+        Assert.Equal(["next"], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData("total += 1 + 1;", true)]
+    [InlineData("total += 1 + -1;", false)]
+    public void AMethodExpandsUpTo1500NodesWithTheFunctionsInsideTheExpandedOnes(string end, bool isExpanded)
+    {
+        // .NET also expands `more` in `next`, and `most` in `more`, which have most of the nodes.
+        static string Repeat(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
+        var source = $$"""
+            fn most(at: Int) -> Int { return at{{Repeat(" + at", 19)}}; }
+            fn more(at: Int) -> Int { return most(at){{Repeat(" + at", 17)}}; }
+            fn next(at: Int) -> Int { var after = more(at); after %= 7; return after; }
+            fn fill(size: Int) -> Int {
+                var total = 0;
+                for i in 0..size { {{Repeat("total += next(i); ", 12)}} }
+                {{Repeat("total += 1; ", 71)}} {{end}}
+                return total;
+            }
+            fn main() -> Void { print(fill(4)); }
+            """;
+
+        Assert.Equal(isExpanded ? ["next"] : [], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Fact]
     public void AFunctionThatFillsAMethodByItselfExpandsNothing()
     {
@@ -209,6 +288,11 @@ public sealed partial class ShortBodyTests
     [InlineData("fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } let action = fn() -> Int { return walk(depth - 1); }; return total + action(); }")]
     [InlineData("class Later(action: Fn<(Int), Int>) { fn run(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + action(depth - 1); } } fn walk(depth: Int) -> Int { return Later(walk).run(depth); }")]
     [InlineData("class Node(depth: Int) { value: Int = walk(depth - 1); } fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } let node = Node(depth); return total + node.value; }")]
+    [InlineData("class Later() { action: Fn<(Int), Int> = walk; fn run(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + self.action(depth - 1); } } fn walk(depth: Int) -> Int { return Later().run(depth); }")]
+    [InlineData("fn run(action: Fn<(Int), Int>?, depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + action.value(depth - 1); } fn walk(depth: Int) -> Int { return run(some<Fn<(Int), Int>>(walk), depth); }")]
+    [InlineData("fn run(actions: List<Fn<(Int), Int>>, depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + actions.first().value(depth - 1); } fn walk(depth: Int) -> Int { return run([walk], depth); }")]
+    [InlineData("fn run<T>(action: Fn<(T), Int>, at: T, depth: Int) -> Int { LOOP return total + action(at); } fn walk(depth: Int) -> Int { if depth == 0 { return 0; } return run<Int>(walk, depth - 1, depth); }")]
+    [InlineData("fn later<T>(back: Fn<(T, Int), Int>) -> Fn<(T), Int> { return fn(at: T) -> Int { return back(at, 1); }; } fn run(action: Fn<(Int), Int>, depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + action(depth); } fn again(depth: Int, by: Int) -> Int { return run(later<Int>(again), depth - by); } fn walk(depth: Int) -> Int { return again(depth, 1); }")]
     [InlineData("class Walker() { fn walk(depth: Int) -> Int { LOOP if depth == 0 { return total; } return total + self.other(depth); } fn other(depth: Int) -> Int { return self.walk(depth - 1); } } fn walk(depth: Int) -> Int { return Walker().walk(depth); }")]
     public void AFunctionThatCanCallItselfExpandsNothing(string functions)
     {
@@ -219,6 +303,46 @@ public sealed partial class ShortBodyTests
 
         Assert.Empty(Copies(generated));
         Assert.DoesNotContain("__velaExpanded", generated, StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData("fn help(at: Int) -> Int { let first = next(at); return next(first); }", false)]
+    [InlineData("fn help(at: Int) -> Int { return next(at); }", false)]
+    [InlineData("fn help(at: Int) -> Int { let step = fn(by: Int) -> Int { let after = next(by); return after + 1; }; return step(at); }", false)]
+    [InlineData("fn help(at: Int) -> Int { var total = 0; for i in 0..at { total += next(i); } return total; }", true)]
+    [InlineData("fn help(at: Int) -> Int { return other(at) + 1; } fn other(at: Int) -> Int { var left = at; while next(left) > 2 { left += 1; } return left; }", true)]
+    public void AFunctionThatARecursiveOneRunsIsNotPartOfItsFrameWhenItExpandsCalls(string help, bool isExpanded)
+    {
+        // .NET can expand the helper in the recursive function, whose frame would then have the variables of both.
+        var source = $$"""
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            {{help}}
+            fn walk(depth: Int) -> Int { var total = 0; for i in 0..3 { total += help(i); } if depth == 0 { return total; } return total + walk(depth - 1); }
+            fn main() -> Void { print(walk(6)); }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+
+        Assert.Equal(isExpanded ? ["next"] : [], Copies(generated));
+        Assert.Equal(isExpanded ? 1 : 0, Regex.Count(generated, @"NoInlining\)\] internal static int (help|other)\("));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AFunctionValueOnlyRunsTheOnesOfItsType()
+    {
+        // A function that measures others is common, and one of them can run function values too.
+        const string source = """
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn steps() -> Int { let step = fn(at: Int) -> Int { return at + 2; }; var at = 0; for i in 0..4 { at = step(at); } return at; }
+            fn fill() -> Int { var total = 0; for i in 0..9 { total += next(i); } return total; }
+            fn measure(work: Fn<(), Int>) -> Void { print(work()); }
+            fn main() -> Void { measure(steps); measure(fill); }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+
+        Assert.Equal(["next"], ExpandedIn(generated, "fill"));
+        Assert.DoesNotContain("NoInlining)] internal static int fill(", generated, StringComparison.Ordinal);
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -356,6 +480,35 @@ public sealed partial class ShortBodyTests
         var output = GeneratedProgram.RunBothWays(source);
         Assert.Contains($"\n{text}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         Assert.Contains($"\n2 {text}", output.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AProgramCanUseTheNamesThatTheCompilerGivesToTheCopies()
+    {
+        const string source = """
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn next__velaExpanded(at: Int) -> Int { return at + 70; }
+            fn main() -> Void { for next__velaExpanded_ in 0..2 { print(next(next__velaExpanded_)); print(next__velaExpanded(1)); } }
+            """;
+
+        Assert.Contains(" next__velaExpanded__(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        Assert.Equal("1\n71\n2\n71\n", GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void ASummaryKeepsEveryValueInItsText()
+    {
+        var summary = new BodySummary(
+            (3, 14, 159),
+            [("run", "(Fn<(Int), Int>)", true), ("run#26", "Account.work", false)],
+            [
+                new MethodSummary("run", 53, true, false, 2, [("Account.plus", 5, 0), ("double", 8, 1)], [new ExpansionSite(0, "Account.work", 1, 3), new ExpansionSite(1, "next", 0, 1)]),
+                new MethodSummary("run#26", 5, false, true, 0, [], []),
+            ]);
+
+        Assert.Equivalent(summary, BodySummary.Read(summary.Write()), strict: true);
+        Assert.Equivalent(BodySummary.Empty, BodySummary.Read(BodySummary.Empty.Write()), strict: true);
+        Assert.DoesNotContain('\0', summary.Write());
     }
 
     [Fact]

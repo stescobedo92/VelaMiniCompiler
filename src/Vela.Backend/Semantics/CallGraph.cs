@@ -3,9 +3,6 @@ namespace Vela.Backend.Semantics;
 /// <summary>What the bodies of a program can call. A body is known by a name, and an interface method leads to its implementations.</summary>
 internal sealed class CallGraph
 {
-    /// <summary>Stands for every function that the program uses as a value, because nothing tells which one a value has.</summary>
-    internal const string AnyValue = "()";
-
     private readonly Dictionary<string, HashSet<string>> _targets = new(StringComparer.Ordinal);
     private readonly HashSet<string> _calledInLoops = new(StringComparer.Ordinal);
 
@@ -28,24 +25,13 @@ internal sealed class CallGraph
     internal HashSet<string> FindRepeated()
     {
         var repeated = new HashSet<string>(_calledInLoops, StringComparer.Ordinal);
-        var pending = new Stack<string>(repeated);
-        while (pending.TryPop(out var name))
-        {
-            foreach (var target in _targets.GetValueOrDefault(name) ?? [])
-            {
-                if (repeated.Add(target))
-                {
-                    pending.Push(target);
-                }
-            }
-        }
-
+        AddTargets(repeated);
         return repeated;
     }
 
     /// <summary>
-    /// Returns the bodies that may run again before they end. It discards the ones that call nothing else or that nothing else
-    /// calls until there are none, so a body between two recursive ones is also returned. Time and memory are linear.
+    /// Returns the bodies that may run again before they end. It discards the bodies that call nothing else or that nothing else
+    /// calls until there are none, so the ones between two cycles also remain. Time and memory are linear.
     /// </summary>
     internal HashSet<string> FindRecursive()
     {
@@ -68,6 +54,22 @@ internal sealed class CallGraph
 
         Discard(remaining, callers);
         return remaining;
+    }
+
+    /// <summary>Adds what the bodies call, also through others.</summary>
+    internal void AddTargets(HashSet<string> names)
+    {
+        var pending = new Stack<string>(names);
+        while (pending.TryPop(out var name))
+        {
+            foreach (var target in _targets.GetValueOrDefault(name) ?? [])
+            {
+                if (names.Add(target))
+                {
+                    pending.Push(target);
+                }
+            }
+        }
     }
 
     /// <summary>Removes the names without an edge to another one that remains, until every one has it.</summary>

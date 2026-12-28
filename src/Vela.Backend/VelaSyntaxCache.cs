@@ -128,44 +128,38 @@ public sealed class VelaSyntaxCache
     }
 
     /// <summary>Writes the code stored for a key and returns the summary that was saved with it, or null if there is none.</summary>
-    internal string? TryReuse(UInt128 key, CodeWriter writer)
+    internal BodySummary? TryReuse(UInt128 key, CodeWriter writer)
     {
         if (!_previous.TryGetValue(key, out var body))
         {
             return null;
         }
 
-        string summary;
         if (body.Text is { } text)
         {
-            summary = Write(text, writer);
+            writer.AppendGenerated(text);
         }
         else
         {
             var bytes = _stored.AsSpan(body.Offset, body.Length);
+            var end = bytes.IndexOf((byte)EndOfSummary);
+            body = body with { Summary = body.Summary ?? BodySummary.Read(Encoding.UTF8.GetString(bytes[..end])) };
             var characters = ArrayPool<char>.Shared.Rent(bytes.Length);
-            var count = Encoding.UTF8.GetChars(bytes, characters);
-            summary = Write(characters.AsSpan(0, count), writer);
+            var count = Encoding.UTF8.GetChars(bytes[(end + 1)..], characters);
+            writer.AppendGenerated(characters.AsSpan(0, count));
             ArrayPool<char>.Shared.Return(characters);
         }
 
         _current[key] = body;
         ReusedFunctions++;
-        return summary;
+        return body.Summary;
     }
 
-    /// <summary>Stores the code of a body and a summary of it, which has no null character.</summary>
-    internal void Save(UInt128 key, string summary, string code)
+    /// <summary>Stores the code of a body and its summary.</summary>
+    internal void Save(UInt128 key, BodySummary summary, string code)
     {
-        _current[key] = new Body(summary + EndOfSummary + code, 0, 0);
+        _current[key] = new Body(code, 0, 0, summary);
         _hasNewBodies = true;
-    }
-
-    private static string Write(ReadOnlySpan<char> text, CodeWriter writer)
-    {
-        var end = text.IndexOf(EndOfSummary);
-        writer.AppendGenerated(text[(end + 1)..]);
-        return text[..end].ToString();
     }
 
     private void Load(byte[] data)
@@ -196,7 +190,7 @@ public sealed class VelaSyntaxCache
                 return;
             }
 
-            bodies[BinaryPrimitives.ReadUInt128LittleEndian(entry)] = new Body(null, (int)offset, length);
+            bodies[BinaryPrimitives.ReadUInt128LittleEndian(entry)] = new Body(null, (int)offset, length, null);
             offset += length;
         }
 
@@ -208,9 +202,18 @@ public sealed class VelaSyntaxCache
     private byte[] Serialize()
     {
         var length = HeaderLength + _current.Count * EntryLength + sizeof(uint);
-        foreach (var body in _current.Values)
+        var summaries = new Dictionary<UInt128, string>();
+        foreach (var (key, body) in _current)
         {
-            length += body.Text is { } text ? Encoding.UTF8.GetByteCount(text) : body.Length;
+            if (body.Text is { } text)
+            {
+                var summary = summaries[key] = body.Summary!.Write() + EndOfSummary;
+                length += Encoding.UTF8.GetByteCount(summary) + Encoding.UTF8.GetByteCount(text);
+            }
+            else
+            {
+                length += body.Length;
+            }
         }
 
         var data = GC.AllocateUninitializedArray<byte>(length);
@@ -224,7 +227,8 @@ public sealed class VelaSyntaxCache
             int size;
             if (body.Text is { } text)
             {
-                size = Encoding.UTF8.GetBytes(text, data.AsSpan(offset));
+                size = Encoding.UTF8.GetBytes(summaries[key], data.AsSpan(offset));
+                size += Encoding.UTF8.GetBytes(text, data.AsSpan(offset + size));
             }
             else
             {
@@ -275,6 +279,9 @@ public sealed class VelaSyntaxCache
 
     private sealed record Entry(string Text, int Start, string? Package, ParseResult Result);
 
-    /// <summary>Generated code: a string from this session, or a range of UTF-8 in the stored file.</summary>
-    private readonly record struct Body(string? Text, int Offset, int Length);
+    /// <summary>
+    /// Generated code: a string from this session, or a range of UTF-8 in the stored file, where the summary and a null character
+    /// come first. The summary is null until that range is read.
+    /// </summary>
+    private readonly record struct Body(string? Text, int Offset, int Length, BodySummary? Summary);
 }
