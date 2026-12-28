@@ -52,6 +52,59 @@ public sealed partial class CoreFailureTests : IDisposable
         Assert.True(VelaJson.Deserialize<string, VelaJsonText>("\"\ud800\"").IsNone);
     }
 
+    [Theory]
+    [InlineData("""{"a":"\ud800"}""")]
+    [InlineData("""{"a":"\udc00\ud800"}""")]
+    [InlineData("""{"\ud800":1,"a":"x"}""")]
+    [InlineData("""["\ud800x"]""")]
+    [InlineData("""  "\uD83D" """)]
+    public void AnEscapeWithHalfOfACharacterIsWrongInput(string json)
+    {
+        Assert.False(VelaJson.IsValid(json));
+        Assert.Equal(Line, Assert.Throws<VelaFormatException>(() => VelaJson.Compact(json, Line)).SourceLocation);
+        Assert.Equal(Line, Assert.Throws<VelaFormatException>(() => VelaJson.Pretty(json, Line)).SourceLocation);
+    }
+
+    [Fact]
+    public void AnEscapeWithHalfOfACharacterOnlyMattersToTheReadProperty()
+    {
+        const string Json = """{"a":"\ud800","b":1,"c":true,"d":"\ud83d\ude00"}""";
+
+        Assert.Equal(Line, Assert.Throws<VelaFormatException>(() => VelaJson.TryGetText(Json, "a", Line)).SourceLocation);
+        Assert.Equal(Option.Some(1), VelaJson.TryGetInt(Json, "b", Line));
+        Assert.Equal(Option.Some(true), VelaJson.TryGetBool(Json, "c", Line));
+        Assert.Equal(Option.Some("😀"), VelaJson.TryGetText(Json, "d", Line));
+        Assert.True(VelaJson.TryGetText(Json, "b", Line).IsNone);
+        Assert.True(VelaJson.TryGetInt("[1]", "b", Line).IsNone);
+        Assert.Throws<VelaFormatException>(() => VelaJson.TryGetInt("""{"\ud800x":1}""", "ab", Line));
+    }
+
+    [Theory]
+    [InlineData("1", true)]
+    [InlineData(" null ", true)]
+    [InlineData("1e999", true)]
+    [InlineData("""{"a":[1,{"b":"\ud83d\ude00 \n \\ud800"}],"a":""}""", true)]
+    [InlineData("", false)]
+    [InlineData("1 2", false)]
+    [InlineData("[1,]", false)]
+    [InlineData("""{"a":1""", false)]
+    [InlineData("// a\n1", false)]
+    public void IsValidAcceptsOneCompleteValue(string json, bool expected) => Assert.Equal(expected, VelaJson.IsValid(json));
+
+    [Fact]
+    public void IsValidAcceptsTheLevelsThatTheOtherOperationsRead()
+    {
+        foreach (var (levels, expected) in new[] { (64, true), (65, false) })
+        {
+            var json = new string('[', levels) + new string(']', levels);
+            Assert.Equal(expected, VelaJson.IsValid(json));
+            if (expected)
+            {
+                Assert.Equal(json, VelaJson.Compact(json, Line));
+            }
+        }
+    }
+
     [Fact]
     public void FilesHaveNoMark()
     {
