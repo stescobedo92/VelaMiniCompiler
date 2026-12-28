@@ -28,6 +28,9 @@ internal sealed class CodeWriter
     /// <summary>Writes text before the one that starts at <paramref name="position"/>.</summary>
     public void Insert(int position, string text) => _builder.Insert(position, text);
 
+    /// <summary>Writes a line before the one that starts at <paramref name="position"/>.</summary>
+    public void InsertLine(int position, string value) => _builder.Insert(position, new string(' ', _indentation * 4) + value + Environment.NewLine);
+
     public void AppendGenerated(ReadOnlySpan<char> text) => _builder.Append(text);
 
     /// <summary>Maps the next line to a source line, in the file of the previous directive when <paramref name="path"/> is null.</summary>

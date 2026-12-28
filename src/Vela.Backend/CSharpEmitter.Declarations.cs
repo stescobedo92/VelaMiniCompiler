@@ -579,7 +579,7 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        WriteInliningHint(function);
+        var start = _writer.Length;
         _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -623,6 +623,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        WriteInliningHint(function, start);
     }
 
     private void ValidateImplementedInterfaces(ObjectSymbol symbol)
@@ -812,7 +813,6 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            WriteInliningHint(function);
             _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         }
 
@@ -864,6 +864,11 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (structs.Count == 0)
+        {
+            WriteInliningHint(function, functionStart);
+        }
+
         _unrolled = null;
         if (levels > 0)
         {

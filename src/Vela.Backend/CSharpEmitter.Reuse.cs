@@ -48,6 +48,7 @@ internal sealed partial class CSharpEmitter
         _hasHandlers = true;
         _body = default;
         _namesUsed = null;
+        _usesDecimal = false;
         _group = null;
         _functionStructs = null;
         InspectStatements(null);

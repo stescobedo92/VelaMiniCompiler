@@ -71,6 +71,23 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void AFunctionIsWrittenAgainWhenATypeThatItUsesStopsItFromBeingExpanded()
+    {
+        const string program = """
+            record Price { value: Long; }
+            fn is_dear(price: Price) -> Bool { let twice = price.value + price.value; return twice > price.value; }
+            fn main() -> Int { return 0; }
+            """;
+        VelaSourceDocument[] Split(string text) =>
+            text.ReplaceLineEndings("\n").Split('\n').Select((line, index) => Unit($"{index}.vela", line)).ToArray();
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Split(program), cache, 0);
+        AssertSameAsClean(Split(program), cache, 2);
+        AssertSameAsClean(Split(program.Replace("Long", "Decimal", StringComparison.Ordinal)), cache, 1);
+    }
+
+    [Fact]
     public void GraphqlTypesAreSharedByTheFunctionsThatUseThem()
     {
         static VelaSourceDocument[] Program(string field, string body) =>

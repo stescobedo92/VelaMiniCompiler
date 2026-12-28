@@ -667,6 +667,7 @@ internal sealed partial class CSharpEmitter
             _ => UnsupportedExpression(expression)
         };
         op.Type = result.Type;
+        _usesDecimal |= result.Type.IsSameAs(VelaType.Decimal);
         if (result.Declaration is { } declaration && expression is not CallExpressionSyntax)
         {
             op.CallTarget = declaration;
