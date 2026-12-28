@@ -106,7 +106,7 @@ public readonly struct Option<T> : IEquatable<Option<T>>, IVelaContent
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is Option<T> other && Equals(other);
 
     /// <inheritdoc />
-    public override int GetHashCode() => HasValue ? HashCode.Combine(true, _value) : 0;
+    public override int GetHashCode() => HasValue ? VelaHash.Combine(1, VelaHash.Hash(_value)) : 0;
 
     /// <inheritdoc />
     public override string ToString() => HasValue ? $"Some({_value})" : "None";

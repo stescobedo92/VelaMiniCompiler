@@ -18,5 +18,18 @@ Los instaladores y los archivos portátiles de la rama de desarrollo incluyen lo
 - `eng/capabilities/vela-capabilities.json`, el catálogo firmado.
 - `global.json`, la selección del SDK.
 
+## Comprobar una descarga {#verify}
+
+Cada versión tiene un archivo `SHA256SUMS`, y cada uno de sus otros archivos tiene un registro firmado del flujo y del commit que lo crearon. Los registros de los instaladores y de los archivos portátiles empiezan en la versión siguiente a la 0.14. Hasta entonces solo los tienen los ejecutables independientes. Para comprobar un archivo, instala la [CLI de GitHub](https://cli.github.com) y ejecuta:
+
+```bash
+gh attestation verify vela-0.15.0-win-x64-setup.exe --repo stescobedo92/VelaMiniCompiler \
+  --source-ref refs/tags/v0.15.0
+```
+
+El comando falla si alguien cambió el archivo o si no lo creó este repositorio desde la etiqueta de esa versión. No sustituye a la firma de la plataforma: Windows y macOS siguen avisando cuando una versión no la tiene.
+
+`vela-<versión>-<plataforma>.cdx.json` enumera los componentes de cada plataforma en formato CycloneDX, con el SHA-256 de cada archivo instalado y los paquetes que contienen los programas. Lo pueden leer las herramientas que buscan vulnerabilidades conocidas.
+
 ## Firma {#signing}
-El entorno protegido `release` de GitHub conserva los secretos de plataforma. Las versiones etiquetadas pueden publicarse aunque falten credenciales de firma, con una advertencia, `SHA256SUMS` y atestaciones. La publicación manual `publish=true` requiere `sign=true`. Consulta los comandos y la tabla de secretos en `docs/releasing.md` del repositorio.
+El entorno protegido `release` de GitHub conserva los secretos de plataforma. Las versiones etiquetadas pueden publicarse aunque falten credenciales de firma, con una advertencia, `SHA256SUMS` y atestaciones. La publicación manual `publish=true` requiere `sign=true` y se inicia desde la etiqueta de la versión. Consulta los comandos y la tabla de secretos en `docs/releasing.md` del repositorio.
