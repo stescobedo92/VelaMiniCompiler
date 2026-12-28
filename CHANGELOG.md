@@ -19,6 +19,7 @@
 ### Fixed
 
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty or badly compressed body, an unknown character set, or a null character in a path or a source. They ended the command with an internal error. Nothing without a valid signature was accepted.
+- The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 
 ### Documentation
 

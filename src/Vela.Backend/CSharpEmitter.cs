@@ -3198,7 +3198,7 @@ internal sealed partial class CSharpEmitter
         }
 
         _lineFile = location.FilePath;
-        _writer.WriteLineDirective(location.Line, location.FilePath.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal));
+        _writer.WriteLineDirective(location.Line, location.FilePath);
     }
 
     private static string CSharpType(VelaType type) => type.Name switch
@@ -3320,7 +3320,7 @@ internal sealed partial class CSharpEmitter
                 '\n' => builder.Append("\\n"),
                 '\r' => builder.Append("\\r"),
                 '\t' => builder.Append("\\t"),
-                _ when char.IsControl(character) => builder.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture)),
+                _ when char.IsControl(character) || character is '\u2028' or '\u2029' => builder.Append("\\u").Append(((int)character).ToString("x4", CultureInfo.InvariantCulture)),
                 _ => builder.Append(character)
             };
         }
