@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 
 namespace Vela.Runtime.Tests;
@@ -85,6 +86,102 @@ public sealed class ProcessTests : IDisposable
 
         Assert.Contains("a%b &", VelaSystem.Exec(shell, arguments, 30_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void AProcessInTheBackgroundDoesNotExtendTheTimeLimit()
+    {
+        var watch = Stopwatch.StartNew();
+
+        var result = Shell("sleep 20 & echo started", "start /b ping -n 20 127.0.0.1 & echo started", 3_000);
+
+        Assert.InRange(watch.ElapsedMilliseconds, 2_900, 15_000);
+        Assert.True(result.TimedOut);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Contains("started", result.StandardOutput, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheOutputOfAProcessInTheBackgroundIsCapturedWithinTheTimeLimit()
+    {
+        var result = Shell("(sleep 1; echo 127.0.0.1) & echo started", "start /b ping -n 2 127.0.0.1 & echo started", 20_000);
+
+        Assert.False(result.TimedOut);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("started", result.StandardOutput, StringComparison.Ordinal);
+
+        // Windows writes the address at the start, in both answers and in the summary.
+        Assert.Equal(OperatingSystem.IsWindows() ? 4 : 1, result.StandardOutput.Split("127.0.0.1").Length - 1);
+    }
+
+    [Theory]
+    [InlineData(2_048)]
+    [InlineData(2_049)]
+    [InlineData(6_144)]
+    public void TheOutputBeforeTheTimeLimitIsComplete(int characters)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The output is still open at the limit. All but the second one end with a whole block of 4096 bytes.
+        var text = new string('é', characters);
+        var result = VelaSystem.Exec("sh", ["-c", "printf %s \"$1\"; sleep 20 &", "sh", text], 3_000, 100_000, Here);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Truncated);
+        Assert.Equal(text, result.StandardOutput);
+    }
+
+    [Fact]
+    public void AByteOrderMarkIsNotPartOfTheOutput()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        Assert.Equal("é", VelaSystem.Exec("printf", ["\\357\\273\\277é"], 10_000, 100, Here).StandardOutput);
+        Assert.Equal("é", VelaSystem.Exec("printf", ["\\377\\376\\351\\000"], 10_000, 100, Here).StandardOutput);
+    }
+
+    [Fact]
+    public void ACutOutputHasNoGaps()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var result = VelaSystem.Exec("sh", ["-c", "printf 'ééé'; sleep 0.3; printf z"], 10_000, 5, Here);
+
+        Assert.True(result.Truncated);
+        Assert.Equal("éé", result.StandardOutput);
+    }
+
+    [Theory]
+    [InlineData(4098, 0)]
+    [InlineData(4099, 1)]
+    [InlineData(4102, 1)]
+    [InlineData(4103, 2)]
+    public void ACutOutputHasWholeCharacters(int maximumBytes, int characters)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The output is read in blocks of about 4096 bytes, and the first one ends in the middle of a character.
+        var ones = new string('1', 4095);
+        var result = VelaSystem.Exec("printf", ["%s", ones + "😀😀"], 10_000, maximumBytes, Here);
+
+        Assert.Equal(characters < 2, result.Truncated);
+        Assert.Equal(ones + string.Concat(Enumerable.Repeat("😀", characters)), result.StandardOutput);
+    }
+
+    private static VelaProcessResult Shell(string command, string windowsCommand, int timeoutMilliseconds) => OperatingSystem.IsWindows()
+        ? VelaSystem.Exec("cmd", ["/d", "/s", "/c", windowsCommand], timeoutMilliseconds, 4096, Here)
+        : VelaSystem.Exec("sh", ["-c", command], timeoutMilliseconds, 4096, Here);
 
     [UnsupportedOSPlatform("windows")]
     private static void MakeExecutable(string path) => File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

@@ -10,15 +10,22 @@ internal sealed record GraphqlLimits(int Depth = 20, int Fields = 2_000, int Ite
 
     /// <summary>The steps that a check can take. Operations can share fragments, so a short document can need many.</summary>
     public int Steps => Math.Max(20_000, checked(Fields * 20));
+
+    /// <summary>
+    /// The size of all the arguments that the fields of a request read. Many fields can read the same variable, so it can be
+    /// much more than the size of the document and its variables, which is what the client sent.
+    /// </summary>
+    public long Arguments(long sent) => Math.Max(1_048_576, Fields * 512L) + 10 * sent;
 }
 
 /// <summary>What is left of the limits of one document. All its operations share it.</summary>
-internal sealed class GraphqlBudget(GraphqlLimits limits)
+internal sealed class GraphqlBudget(GraphqlLimits limits, long sent)
 {
     private int _fields = limits.Fields;
     private int _steps = limits.Steps;
+    private long _arguments = limits.Arguments(sent);
 
-    public bool IsExhausted => _fields < 0 || _steps < 0;
+    public bool IsExhausted => _fields < 0 || _steps < 0 || _arguments < 0;
 
     public void UseField(GraphqlLocation location)
     {
@@ -35,6 +42,23 @@ internal sealed class GraphqlBudget(GraphqlLimits limits)
             throw new GraphqlRequestException("The document uses its fragments too many times.", location);
         }
     }
+
+    public void UseArguments(long size, GraphqlLocation location)
+    {
+        if ((_arguments -= size) < 0)
+        {
+            throw new GraphqlRequestException("The fields read the same arguments too many times. Select fewer fields.", location);
+        }
+    }
+
+    /// <summary>Counts the variables that the fields read, before any of them runs.</summary>
+    public void UseVariables(GraphqlOperationPlan plan, GraphqlContext context, GraphqlLocation location)
+    {
+        foreach (var (name, uses) in plan.Variables)
+        {
+            UseArguments(uses * context.SizeOf(name), location);
+        }
+    }
 }
 
 /// <summary>A response that exceeds a limit while it is resolved.</summary>
@@ -44,12 +68,12 @@ internal sealed class GraphqlLimitException(string message) : Exception(message)
 public sealed class GraphqlContext
 {
     private readonly HttpContext? _http;
-    private readonly Dictionary<string, GraphqlValue>? _variables;
+    private readonly Dictionary<string, GraphqlVariableValue>? _variables;
     private readonly VelaGraphqlSchema _schema;
     private VelaHttpRequest? _request;
     private int _items;
 
-    internal GraphqlContext(VelaGraphqlSchema schema, GraphqlModel model, Dictionary<string, GraphqlValue>? variables,
+    internal GraphqlContext(VelaGraphqlSchema schema, GraphqlModel model, Dictionary<string, GraphqlVariableValue>? variables,
         HttpContext? http, CancellationToken cancellation)
     {
         _schema = schema;
@@ -85,7 +109,9 @@ public sealed class GraphqlContext
 
     /// <summary>Returns a value, or the value of a variable. A variable without a value returns null.</summary>
     internal GraphqlValue? Resolve(GraphqlValue value) =>
-        value.Kind != GraphqlValueKind.Variable ? value : _variables?.GetValueOrDefault(value.Text);
+        value.Kind != GraphqlValueKind.Variable ? value : _variables?.GetValueOrDefault(value.Text).Value;
+
+    internal int SizeOf(string variable) => _variables?.GetValueOrDefault(variable).Size ?? 0;
 
     internal void CountItems(int count)
     {
