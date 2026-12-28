@@ -16,6 +16,7 @@ El informe del repositorio `security_best_practices_report.md` documenta las cor
 ## Herramientas del compilador {#tools}
 
 - **Programas.** `vela` inicia `dotnet`, Clang y el enlazador de un kernel con su ruta completa. Los busca en las carpetas absolutas de `PATH`, el enlazador también junto a Clang y, en Windows, Clang también donde lo instalan LLVM y Visual Studio. El adaptador de depuración busca `vela` en su propia carpeta y después en `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` y `velaPath` aceptan una ruta o un nombre que buscar.
+- **Runtime.** Una compilación usa los proyectos del runtime que están instalados con el compilador. La carpeta de tu programa no cambia cuáles son.
 
 ## Adaptadores de ejecución {#runtime-adapters}
 

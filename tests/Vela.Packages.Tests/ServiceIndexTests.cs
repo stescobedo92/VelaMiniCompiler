@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Vela.Packages.Tuf;
@@ -168,6 +169,139 @@ public sealed class ServiceIndexTests : IDisposable
         Assert.Contains("does not support search", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("""{"results":[{"name":"acme\ud800"}]}""")]
+    [InlineData("""{"results":[{"na\udc00me":"acme.math"}]}""")]
+    [InlineData("""{"results":[{"name":5}]}""")]
+    [InlineData("""{"results":["acme.math"]}""")]
+    public async Task SearchExplainsAnAnswerThatItCannotRead(string answer)
+    {
+        ServeIndex(("SearchDocument/1.0.0", Base + "search.json"));
+        _responses[Base + "search.json"] = Encoding.UTF8.GetBytes(answer);
+        using var client = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.SearchAsync(Index, "math"));
+        Assert.Contains("search.json", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"resources":[{"@type":"Package\ud800","@id":"https://pages.example/"}]}""")]
+    [InlineData("""{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"https://pages.example/\udfff"}]}""")]
+    public async Task AnIndexWithHalfOfACharacterIsInvalid(string index)
+    {
+        _responses[Index] = Encoding.UTF8.GetBytes(index);
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("is not valid JSON", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("root.json", """{"signed":{"_type":"root\ud800"},"signatures":[]}""")]
+    [InlineData("root.json", "")]
+    [InlineData("targets.json", """{"signed":{"_type":"targets"},"signatures":[{"keyid":"\ud800"}]}""")]
+    [InlineData("targets.json", " ")]
+    public async Task MetadataThatNobodyCanReadNamesTheRegistry(string file, string content)
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        _responses[Base + "tuf/" + file] = Encoding.UTF8.GetBytes(content);
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.StartsWith($"Registry '{Base}' cannot be trusted: TUF metadata is not valid JSON", error.Message, StringComparison.Ordinal);
+        if (file == "root.json")
+        {
+            error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(Index, null));
+            Assert.StartsWith($"Registry '{Base}' cannot be trusted", error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("bogus")]
+    [InlineData("\"\"")]
+    public async Task TheCharacterSetThatARegistryDeclaresDoesNotMatter(string charset)
+    {
+        Publish("acme.math", "1.0.0");
+        ServeIndex(("SearchDocument/1.0.0", Base + "search.json"));
+        Sign();
+        _responses[Base + "search.json"] = """{"results":[{"name":"acme.math","version":"1.0.0","kind":"SourceLibrary"}]}"""u8.ToArray();
+        HttpContent Declare(byte[] body)
+        {
+            var content = new ByteArrayContent(body);
+            content.Headers.TryAddWithoutValidation("Content-Type", $"application/json; charset={charset}");
+            return content;
+        }
+
+        using var client = CreateClient(new FakeRegistryHandler(_responses, Declare));
+        Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses, Declare));
+        Assert.Single((await search.SearchAsync(Index, "math")).Results);
+    }
+
+    [Theory]
+    [InlineData(Index, "gzip")]
+    [InlineData(Base, "gzip")]
+    [InlineData(Index, "br")]
+    [InlineData(Base, "br")]
+    public async Task ABodyThatCannotBeDecompressedNamesItsAddress(string source, string encoding)
+    {
+        _responses[Index] = _responses[Base + "tuf/root.json"] = _responses[Base + "search?q=math&skip=0&take=20"] = "not compressed"u8.ToArray();
+        using var client = CreateClient(new FakeRegistryHandler(_responses, body => Decompress(body, encoding)));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.TrustAsync(source, null));
+        Assert.Contains(source, error.Message, StringComparison.Ordinal);
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses, body => Decompress(body, encoding)));
+        error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => search.SearchAsync(source, "math"));
+        Assert.Contains(source, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("gzip")]
+    [InlineData("br")]
+    public async Task AnArchiveThatCannotBeDecompressedNamesItsAddress(string encoding)
+    {
+        const string Archive = Base + "packages/acme.math/1.0.0/package.vlpkg";
+        Publish("acme.math", "1.0.0");
+        ServeIndex();
+        Sign();
+        var broken = _responses[Archive] = "not compressed"u8.ToArray();
+        using var client = CreateClient(new FakeRegistryHandler(_responses, body => body == broken ? Decompress(body, encoding) : new ByteArrayContent(body)));
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains(Archive, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("file:///tmp/a%00b", "has a null character")]
+    [InlineData("ftp://pages.example/", "is not supported")]
+    [InlineData("feed", "is not a valid absolute URI")]
+    public async Task AnAddressThatCannotBeARegistryIsExplained(string source, string reason)
+    {
+        using var client = CreateClient(new FakeRegistryHandler(_responses));
+        using var search = new VelaRegistrySearchClient(new FakeRegistryHandler(_responses));
+        foreach (var use in new Func<Task>[]
+        {
+            () => client.RestoreAsync("acme.math", "*", source),
+            () => client.TrustAsync(source, null),
+            () => search.SearchAsync(source, "math")
+        })
+        {
+            var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(use);
+            Assert.Contains(reason, error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void AnEmptySourceIsExplained() =>
+        Assert.Contains("is empty", Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize(" ")).Message, StringComparison.Ordinal);
+
+    [Fact]
+    public async Task AVersionListWithHalfOfACharacterIsMalformed()
+    {
+        ServeIndex();
+        _responses[Base + "packages/acme.math/index.json"] = """{"versions":["1.0.0\ud800"]}"""u8.ToArray();
+        using var client = CreateClient(new FakeRegistryHandler(_responses), allowUnsignedHttp: true);
+        var error = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", "*", Index));
+        Assert.Contains("is malformed", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TrustPinsOnlyTheExpectedRoot()
     {
@@ -241,6 +375,13 @@ public sealed class ServiceIndexTests : IDisposable
         Assert.Equal(new Uri(_root).AbsoluteUri, VelaRegistrySource.Normalize(_root));
         Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize("ftp://registry.example/"));
         Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize("packages.example"));
+    }
+
+    // What the handler of the real client does with an answer that declares an encoding.
+    private static StreamContent Decompress(byte[] body, string encoding)
+    {
+        var stream = new MemoryStream(body);
+        return new StreamContent(encoding == "br" ? new BrotliStream(stream, CompressionMode.Decompress) : new GZipStream(stream, CompressionMode.Decompress));
     }
 
     private VelaRestoreClient CreateClient(FakeRegistryHandler handler, bool allowUnsignedHttp = false) =>

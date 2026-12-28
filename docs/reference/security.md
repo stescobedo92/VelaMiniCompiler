@@ -41,6 +41,8 @@ findings SEC-01 through SEC-12.
   Studio install it. The debug adapter looks for `vela` beside itself and then in
   `PATH`. `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` and `velaPath` accept a path, or a
   name to look for.
+- **Runtime.** A build compiles the runtime projects that are installed with the
+  compiler. The folder of your program does not change which ones.
 
 ## Runtime adapters
 

@@ -14,6 +14,7 @@ languages give different results. A language whose compiler is not installed is 
 
 | Option | |
 | --- | --- |
+| `--suite general` | The [other fourteen programs](#fourteen-programs-of-other-kinds) instead of these nineteen |
 | `--rounds 7` | How many times each test runs in each language. Inside each one, the test runs five times |
 | `--warmup 1` | Extra rounds that run everything without recording samples |
 | `--profile tuned` | The tuned compiler flags of section 6.3 (no PGO yet); the default is `standard` |
@@ -67,6 +68,36 @@ is unavailable if results disagree or a median is zero. `memory` records the pea
 | `closures` | Calls a function that it receives |
 | `sort` | Sorts 500 000 records with the sort of the library and a function that compares two fields |
 | `text` | Creates a text of 200 000 lines, divides it and reads its numbers |
+
+## Fourteen programs of other kinds
+
+```console
+node benchmarks/languages/run.mjs --suite general --memory yes
+```
+
+The optimizer of Vela was written with the nineteen tests in view, so their times say little about any other program. These
+fourteen, in `general/`, are for checking that an improvement is not made for one test. You can look for causes in them, but
+write and adjust each improvement with another example of the same problem, and run these at the end.
+
+| Test | What it does |
+| --- | --- |
+| `json` | Creates a JSON text of 80 000 objects and reads it with a parser written in the language |
+| `dijkstra` | Finds the cheapest paths of a grid of 500 × 500 with a heap written in the language |
+| `life` | Runs 200 steps of the game of life in a grid of 256 × 256 |
+| `lz` | Compresses a million numbers by looking for repeated parts, and restores them |
+| `vm` | Interprets a small program, one instruction at a time |
+| `bigint` | Computes the factorial of 5000 with a list of `Long` |
+| `hash32` | Mixes blocks with the additions and rotations of 32 bits of SHA-256 |
+| `kruskal` | Finds the cheapest tree of a graph with 400 000 edges: a sort and a union of sets |
+| `bst` | Adds 200 000 keys to a binary search tree |
+| `knapsack` | Fills a knapsack of capacity 100 000 with 200 objects |
+| `lu` | Factors a matrix of 450 × 450 with pivots |
+| `logs` | Reads 100 000 lines, adds them up by user and sorts the users |
+| `collatz` | Follows the Collatz sequence of 300 000 numbers |
+| `rpn` | Evaluates an expression whose tokens are the cases of an enum |
+
+`hash32` uses unsigned numbers of 32 bits, which lose the high bits, in the other languages. Vela has no additions like
+that, so its program uses `Long` and a mask.
 
 ## An HTTP server
 
