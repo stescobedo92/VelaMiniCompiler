@@ -11,6 +11,24 @@ public sealed class KeyHashTests
         record Box<T> { value: T; spot: (T, Int); }
         struct Spot { value: Long; count: Int; }
         enum Shape { Wide(value: Long), Pair(spot: (Long, Int), name: Text?), Empty }
+        enum Cell { Number(value: Int), Missing }
+        enum Corner { All(first: Int, second: Int, third: Int, fourth: Int), Other(value: Int) }
+        interface Filter { fn name() -> Text; }
+        struct Not implements Filter { inner: Filter; fn name() -> Text { return "not"; } }
+        struct Negative implements Filter { inner: Filter; fn name() -> Text { return "negative"; } }
+        struct Leaf implements Filter { value: Int; fn name() -> Text { return "leaf"; } }
+        record Query { filter: Filter; limit: Int; }
+        record Cells { a: Cell; b: Cell; c: Cell; d: Cell; e: Cell; f: Cell; g: Cell; h: Cell; i: Cell; j: Cell; k: Cell; l: Cell; m: Cell; n: Cell; o: Cell; }
+        record Corners { a: Corner; b: Corner; c: Corner; d: Corner; e: Corner; f: Corner; g: Corner; h: Corner; i: Corner; j: Corner; k: Corner; l: Corner; m: Corner; n: Corner; o: Corner; }
+        record Anything { value: Any; }
+        fn bit(index: Int, position: Int) -> Bool { return ((index >> position) & 1) == 1; }
+        fn cell(index: Int, position: Int) -> Cell { if bit(index, position) { return Cell.Missing; } return Cell.Number(1); }
+        fn corner(index: Int, position: Int) -> Corner { if bit(index, position) { return Corner.Other(7); } return Corner.All(0, 0, 1, 7); }
+        fn filter(index: Int) -> Filter {
+            var result: Filter = Leaf(7);
+            for position in 0..15 { if bit(index, position) { result = Not(result); } else { result = Negative(result); } }
+            return result;
+        }
         fn wide(index: Int) -> Long { return Long(index) * 4294967297L; }
 
         """;
@@ -20,29 +38,50 @@ public sealed class KeyHashTests
     [InlineData("((Long, Int), Text, Bool, Double, Int, Int, Int, Int)", "((value, 1), \"a\", true, 0.5, 1, 2, 3, 4)")]
     [InlineData("Id", "Id(value, \"a\")")]
     [InlineData("Box<Long>", "Box<Long>(value, (value, 1))")]
-    [InlineData("Spot", "Spot(value, 1)")]
+    [InlineData("Box<(Long, Int)>", "Box<(Long, Int)>((value, 1), ((value, 1), 1))")]
+    [InlineData("Spot", "Spot(1L, index)")]
     [InlineData("Shape", "Shape.Wide(value)")]
     [InlineData("Shape", "Shape.Pair((value, 1), nil)")]
     [InlineData("Option<Long>", "some<Long>(value)")]
     [InlineData("Option<(Long, Long)>", "some<(Long, Long)>((value, value))")]
     public void AMapIsFastWithKeysThatShareTheirHashInDotNet(string type, string key)
     {
-        // Each of these numbers has the hash 0 in .NET. Without a hash of its own, each insertion compares all the previous keys.
+        // Each of these numbers has the hash 0 in .NET, which also ignores the second field of a struct. Without a hash of its
+        // own, each insertion compares all the previous keys.
+        IsFast(type, key, 60_000);
+    }
+
+    [Theory]
+    [InlineData("Cells", "Cells(cell(index, 0), cell(index, 1), cell(index, 2), cell(index, 3), cell(index, 4), cell(index, 5), cell(index, 6), cell(index, 7), cell(index, 8), cell(index, 9), cell(index, 10), cell(index, 11), cell(index, 12), cell(index, 13), cell(index, 14))")]
+    [InlineData("Corners", "Corners(corner(index, 0), corner(index, 1), corner(index, 2), corner(index, 3), corner(index, 4), corner(index, 5), corner(index, 6), corner(index, 7), corner(index, 8), corner(index, 9), corner(index, 10), corner(index, 11), corner(index, 12), corner(index, 13), corner(index, 14))")]
+    [InlineData("Query", "Query(filter(index), 1)")]
+    [InlineData("Anything", "Anything(value)")]
+    [InlineData("Anything", "Anything((value, 1))")]
+    [InlineData("(Query, Int)", "(Query(filter(index), 1), 1)")]
+    public void AMapIsFastWithKeysOfSeveralShapes(string type, string key)
+    {
+        // Two variants, or two types behind an interface, can have the same values. Their hash has to tell them apart.
+        IsFast(type, key, 32_768);
+    }
+
+    private static void IsFast(string type, string key, int count)
+    {
         var run = GeneratedProgram.Prepare($$"""
             {{Declarations}}
             fn main() -> Int {
                 let seen = HashMap<{{type}}, Int>();
-                for index in 0..60000 {
+                for index in 0..{{count}} {
                     let value = wide(index);
                     seen[{{key}}] = index;
                 }
-                let value = wide(59999);
+                let index = {{count - 1}};
+                let value = wide(index);
                 print($"{seen.count} {seen[{{key}}]}");
                 return 0;
             }
             """, optimize: true);
         var watch = Stopwatch.StartNew();
-        Assert.Equal("60000 59999", run().Trim());
+        Assert.Equal($"{count} {count - 1}", run().Trim());
         Assert.True(watch.ElapsedMilliseconds < 1500, $"{type} took {watch.ElapsedMilliseconds} ms.");
     }
 
@@ -138,15 +177,83 @@ public sealed class KeyHashTests
         Assert.Equal("1 1 3", output.Trim());
     }
 
-    [Theory]
-    [InlineData("fn main() -> Int { print(HashSet<(Int, Text)>().count); return 0; }", 1)]
-    [InlineData("fn main() -> Int { print(HashSet<(Int, Text)>().count + HashMap<(Int, Text), Int>().count + HashSet<(Text, Int)>().count); return 0; }", 2)]
-    [InlineData("record Item { spot: (Int, Text); }\nfn main() -> Int { print(HashSet<Item>().count); return 0; }", 0)]
-    [InlineData("fn main() -> Int { print((1, 2) == (1, 2)); return 0; }", 0)]
-    public void OnlyTheTuplesThatAreKeysHaveAComparer(string program, int comparers)
+    [Fact]
+    public void AStructKeepsItsOwnMethodToCompare()
     {
-        var generated = GeneratedProgram.Generate(program, optimize: true);
-        Assert.Equal(comparers, generated.Split("internal sealed class __VelaTupleComparer").Length - 1);
-        Assert.Equal(comparers != 0, generated.Contains("ModuleInitializer", StringComparison.Ordinal));
+        const string Program = """
+            interface Named { fn name() -> Text; }
+            record IEquatable { value: Int; }
+            record EqualityComparer { value: Int; }
+            struct Tag implements Named {
+                other: Int; var note: Named?; var pair: (Double, Text);
+                fn name() -> Text { return "tag"; }
+                fn Equals(second: Tag) -> Bool { return false; }
+            }
+            struct Twin<T> { first: T; second: T; }
+            fn main() -> Int {
+                let first = Tag(1, nil, (0.0, "a"));
+                let second = Tag(1, some<Named>(first), (0.0, "a"));
+                var third = second;
+                print($"{first == second} {second == third} {second.Equals(third)}");
+                third.pair = (1.0, "a");
+                print($"{second == third} {Twin<Text>("a", "b") == Twin<Text>("a", "b")} {Twin<Int>(1, 2) == Twin<Int>(2, 1)}");
+                let tags = HashSet<Tag>();
+                print($"{tags.add(first)} {tags.add(second)} {tags.add(third)} {tags.add(second)} {tags.count}");
+                return 0;
+            }
+            """;
+
+        // Without this interface, .NET compares the fields by reflection.
+        Assert.Contains("struct Twin<T> : global::System.IEquatable<Twin<T>>", GeneratedProgram.Generate(Program, optimize: true), StringComparison.Ordinal);
+        Assert.Equal("""
+            False True False
+            False True False
+            True True True False 3
+            """.ReplaceLineEndings("\n"), GeneratedProgram.RunBothWays(Program).Trim().ReplaceLineEndings("\n"));
+    }
+
+    [Theory]
+    [InlineData("fn main() -> Int { print(HashSet<(Int, Text)>().count); return 0; }", "int, string")]
+    [InlineData("fn main() -> Int { print(HashSet<(Text, Int)>().count + HashMap<(Text, Int), Int>().count); return 0; }", "string, int")]
+    [InlineData("fn main() -> Int { print(HashSet<((Int, Bool), Text)>().count); return 0; }", "(int, bool), string|int, bool")]
+    [InlineData("record Box<T> { value: T; }\nfn main() -> Int { print(HashSet<Box<(Int, Text)>>().count); return 0; }", "int, string")]
+    [InlineData("record Item { spot: (Int, Text); }\nfn main() -> Int { print(HashSet<Item>().count); return 0; }", "")]
+    [InlineData("fn main() -> Int { print(List<(Int, Text)>().count); print((1, 2) == (1, 2)); return 0; }", "")]
+    [InlineData("fn total<T: Equatable>(value: T) -> Int { return HashSet<T>().count; }\nfn main() -> Int { print(total((1, \"a\"))); return 0; }", "int, string")]
+    public void TheProgramPreparesTheTuplesThatAreKeysWhenItStarts(string program, string tuples)
+    {
+        var lines = GeneratedProgram.Generate(program, optimize: true).Split('\n')
+            .Where(static line => line.TrimStart().StartsWith("global::Vela.Runtime.VelaHash.AddTuple<", StringComparison.Ordinal))
+            .Select(static line => line.Trim()["global::Vela.Runtime.VelaHash.AddTuple<".Length..^">();".Length]);
+        Assert.Equal(tuples, string.Join('|', lines));
+    }
+
+    [Fact]
+    public void AGenericDeclarationPreparesItsTuplesBeforeEachCollection()
+    {
+        const string Program = """
+            class Cache<K: Equatable>(size: Int) {
+                private items: LruCache<(K, Int), Text> = LruCache<(K, Int), Text>(size);
+                fn put(key: K, value: Text) -> Int { self.items[(key, 1)] = value; self.items[(key, 2)] = value; return self.items.count; }
+            }
+            fn total<A: Equatable, B: Equatable>(a: A, b: B) -> Int {
+                let keys = HashSet<((A, B), Option<(B, Int)>)>();
+                keys.add(((a, b), some<(B, Int)>((b, 1))));
+                keys.add(((a, b), some<(B, Int)>((b, 1))));
+                keys.add(((a, b), nil));
+                return keys.count;
+            }
+            fn main() -> Int {
+                print($"{total(1, "a")} {total(1.5m, (1, true))} {Cache<Text>(5).put("a", "b")} {Cache<Int>(1).put(1, "b")}");
+                return 0;
+            }
+            """;
+        var generated = GeneratedProgram.Generate(Program, optimize: true);
+
+        Assert.Contains("global::Vela.Runtime.VelaHash.AddTuple<K, int>() ? new VelaLruCache", generated, StringComparison.Ordinal);
+        Assert.Contains("AddTuple<A, B>() && ", generated, StringComparison.Ordinal);
+        Assert.Contains("AddTuple<B, int>() && ", generated, StringComparison.Ordinal);
+        Assert.Contains("AddTuple<(A, B), Option<(B, int)>>() ? new VelaHashSet", generated, StringComparison.Ordinal);
+        Assert.Equal("2 2 2 1", GeneratedProgram.RunBothWays(Program).Trim());
     }
 }

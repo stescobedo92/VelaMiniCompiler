@@ -137,11 +137,10 @@ internal sealed partial class CSharpEmitter
         _writer.Indent();
         foreach (var variant in layout.Variants.Values.Where(static variant => variant.Fields.Count > 0))
         {
-            string[] values = ["(int)__velaCase", .. variant.SlotNames.Select((slot, index) => HashOf(slot, variant.FieldTypes[index]))];
-            _writer.WriteLine($"__VelaCase.{EscapeIdentifier(variant.Member.Identifier.Text)} => {CombineHashes(values)},");
+            _writer.WriteLine($"__VelaCase.{EscapeIdentifier(variant.Member.Identifier.Text)} => {HashOfVariant(variant)},");
         }
 
-        _writer.WriteLine($"_ => {CombineHashes(["(int)__velaCase"])}");
+        _writer.WriteLine($"_ => {CombineHashes(["(int)__velaCase", "0"])}");
         _writer.Unindent();
         _writer.WriteLine("};");
         _writer.WriteLine();
@@ -311,6 +310,11 @@ internal sealed partial class CSharpEmitter
             implementedTypes = [.. implementedTypes, "IVelaNeedsValue"];
         }
 
+        if (declaration.Kind == ObjectDeclarationKind.Struct && declaration.Members.OfType<ObjectFieldSyntax>().Any())
+        {
+            implementedTypes = [.. implementedTypes, $"{Equatable}<{EscapeIdentifier(symbol.Key)}{genericSuffix}>"];
+        }
+
         var suffix = implementedTypes.Length == 0 ? string.Empty : " : " + string.Join(", ", implementedTypes);
         _writer.WriteLine($"public {kind} {EscapeIdentifier(symbol.Key)}{genericSuffix}{suffix}{whereClauses}");
         _writer.WriteLine("{");
@@ -439,7 +443,7 @@ internal sealed partial class CSharpEmitter
             _writer.Unindent();
             _writer.WriteLine("}");
             _writer.WriteLine();
-            EmitHash(values);
+            EmitStructEquality(EscapeIdentifier(symbol.Key) + genericSuffix, values);
         }
 
         var previousObject = _currentObject;

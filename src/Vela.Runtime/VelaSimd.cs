@@ -52,7 +52,8 @@ public readonly struct VelaDouble4 : IEquatable<VelaDouble4>
     public override bool Equals(object? obj) => obj is VelaDouble4 other && Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => Values.GetHashCode();
+    public override int GetHashCode() =>
+        VelaHash.Combine(VelaHash.Hash(Values[0]), VelaHash.Hash(Values[1]), VelaHash.Hash(Values[2]), VelaHash.Hash(Values[3]));
 
     /// <inheritdoc/>
     public override string ToString() => string.Create(
@@ -93,7 +94,7 @@ public readonly struct VelaMask4 : IEquatable<VelaMask4>
     public override bool Equals(object? obj) => obj is VelaMask4 other && Equals(other);
 
     /// <inheritdoc/>
-    public override int GetHashCode() => Values.GetHashCode();
+    public override int GetHashCode() => VelaHash.Combine((int)Values[0], (int)Values[1], (int)Values[2], (int)Values[3]);
 
     /// <inheritdoc/>
     public override string ToString() => $"Mask4({At(0)}, {At(1)}, {At(2)}, {At(3)})";

@@ -314,7 +314,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonFormats();
-        EmitTupleComparers();
+        EmitTupleKeys();
         EmitManagedCalls();
         EmitGraphqlTypes();
         EmitGrpcTypes();
@@ -2543,7 +2543,7 @@ internal sealed partial class CSharpEmitter
                 if (constraint.Kind == ConstraintKind.Equatable)
                 {
                     // The declaration can use it as a key.
-                    AddTupleComparers(argument);
+                    _ = AddTupleKeys(argument);
                 }
             }
             else
@@ -2958,7 +2958,7 @@ internal sealed partial class CSharpEmitter
 
     private void EnsureHashable(VelaType type, TextSpan span)
     {
-        AddTupleComparers(type);
+        _ = AddTupleKeys(type);
         CheckHashable(type, span);
     }
 

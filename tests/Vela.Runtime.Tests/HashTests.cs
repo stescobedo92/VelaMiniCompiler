@@ -30,8 +30,7 @@ public sealed class HashTests
         AreDifferent(static number => VelaKeyComparer<(int, (string, long))>.Instance!.GetHashCode((1, ("a", number))));
         AreDifferent(static number => VelaKeyComparer<(int, int, int, int, int, int, int, long)>.Instance!.GetHashCode((1, 2, 3, 4, 5, 6, 7, number)));
 
-        // Two of ten thousand random keys share their hash once in a hundred times.
-        void AreDifferent(Func<long, int> hash) => Assert.InRange(numbers.Select(hash).Distinct().Count(), Count - 10, Count);
+        void AreDifferent(Func<long, int> hash) => HaveManyHashes(numbers.Select(hash));
     }
 
     [Fact]
@@ -44,8 +43,55 @@ public sealed class HashTests
         AreDifferent(static index => VelaHash.Combine(0, 0, index, -index));
         AreDifferent(static index => VelaKeyComparer<(int, int)>.Instance!.GetHashCode((index, -index)));
 
-        static void AreDifferent(Func<int, int> hash) =>
-            Assert.InRange(Enumerable.Range(0, Count).Select(hash).Distinct().Count(), Count - 10, Count);
+        static void AreDifferent(Func<int, int> hash) => HaveManyHashes(Enumerable.Range(0, Count).Select(hash));
+    }
+
+    [Fact]
+    public void ValuesBehindAnInterface_DoNotShareTheirHash()
+    {
+        var numbers = Enumerable.Range(0, Count).Select(static index => ((long)index << 32) | (uint)index).ToArray();
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(number)));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>((number, 1))));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>((1, 2, 3, 4, 5, 6, 7, number))));
+        HaveManyHashes(numbers.Select(static number => VelaHash.Hash<object>(((number, 1), "a"))));
+
+        // Each of these keys is a list of types that have the same value.
+        HaveManyHashes(Enumerable.Range(0, Count).Select(static index =>
+        {
+            IFilter filter = new Leaf(7);
+            for (var position = 0; position < 14; position++)
+            {
+                filter = ((index >> position) & 1) == 0 ? new Not(filter) : new Negative(filter);
+            }
+
+            return VelaHash.Hash(filter);
+        }));
+
+        AreTheSame(0.0, -0.0);
+        AreTheSame(1.5m, 1.50m);
+        AreTheSame((0.0, 1.5m, "a"), (-0.0, 1.50m, new string('a', 1)));
+        AreTheSame(((string?)null, 1), ((string?)null, 1));
+        AreTheSame(new Leaf(7), new Leaf(7));
+        Assert.Equal(0, VelaHash.Hash<object?>(null));
+
+        static void AreTheSame(object first, object second)
+        {
+            Assert.Equal(first, second);
+            Assert.Equal(VelaHash.Hash(first), VelaHash.Hash(second));
+        }
+    }
+
+    [Fact]
+    public void VectorsOfNumbers_DoNotShareTheirHash()
+    {
+        // The two halves of each number are the same, so .NET gives all of them the hash 0.
+        var numbers = Enumerable.Range(0x3FF0_0000, Count).Select(static half => BitConverter.Int64BitsToDouble(((long)half << 32) | (uint)half)).ToArray();
+        Assert.Single(numbers.Select(static number => number.GetHashCode()).Distinct());
+        HaveManyHashes(numbers.Select(static number => VelaSimd.Of(number, 0, 0, 0).GetHashCode()));
+        HaveManyHashes(numbers.Select(static number => VelaSimd.Of(1, 2, 3, number).GetHashCode()));
+        HaveManyHashes(numbers.Select(static number => VelaSimd.Repeat(number).GetHashCode()));
+        Assert.Equal(VelaSimd.Of(0.0, 1, double.NaN, 3).GetHashCode(), VelaSimd.Of(-0.0, 1, double.NaN, 3).GetHashCode());
+        Assert.Equal(16, Enumerable.Range(0, 16).Select(static index => VelaSimd.Less(VelaSimd.Repeat(0), VelaSimd.Of(index & 1, index & 2, index & 4, index & 8)).GetHashCode()).Distinct().Count());
     }
 
     [Fact]
@@ -73,19 +119,59 @@ public sealed class HashTests
     }
 
     [Fact]
-    public void ATypeOfTuple_KeepsItsFirstComparer()
+    public void ATupleHasTheSameHashEachTime_WhenTheProgramPreparesIt()
     {
-        // Nothing else in these tests uses this type, because the runtime reads its comparer only once.
-        VelaHash.Add(new Comparer(7));
-        VelaHash.Add(new Comparer(8));
-        Assert.Equal(7, VelaKeyComparer<(byte, sbyte)>.Instance!.GetHashCode((1, 2)));
-        Assert.Equal(7, VelaHash.Hash(((byte)1, (sbyte)2)));
-        Assert.True(VelaKeyComparer<(byte, sbyte)>.Instance!.Equals((1, 2), (1, 2)));
-        Assert.False(VelaKeyComparer<(byte, sbyte)>.Instance!.Equals((1, 2), (1, 3)));
+        // Nothing else in these tests uses these types, because the runtime looks for a comparer only once.
+        Assert.True(VelaHash.AddTuple<byte, sbyte>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte, short>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte, short, ushort>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte, short, ushort, char>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte, short, ushort, char, float>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte, short, ushort, char, float, uint>());
+        Assert.True(VelaHash.AddTuple<byte, sbyte, short, ushort, char, float, uint, long>());
+
+        IsAKey(static index => ((byte)index, (sbyte)(index >> 8)));
+        IsAKey(static index => ((byte)index, (sbyte)(index >> 8), (short)index));
+        IsAKey(static index => ((byte)1, (sbyte)2, (short)3, (ushort)index));
+        IsAKey(static index => ((byte)1, (sbyte)2, (short)3, (ushort)4, (char)index));
+        IsAKey(static index => ((byte)1, (sbyte)2, (short)3, (ushort)4, '5', (float)index));
+        IsAKey(static index => ((byte)1, (sbyte)2, (short)3, (ushort)4, '5', (float)index, 7u));
+        IsAKey(static index => ((byte)1, (sbyte)2, (short)3, (ushort)4, '5', 6f, 7u, (long)index));
+
+        static void IsAKey<TKey>(Func<int, TKey> create) where TKey : notnull
+        {
+            var comparer = VelaKeyComparer<TKey>.Instance!;
+            HaveManyHashes(Enumerable.Range(0, Count).Select(index => comparer.GetHashCode(create(index))));
+            Assert.Equal(comparer.GetHashCode(create(5)), VelaHash.Hash(create(5)));
+            Assert.True(comparer.Equals(create(5), create(5)));
+            Assert.False(comparer.Equals(create(5), create(6)));
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var key = create(5);
+            for (var time = 0; time < 100; time++)
+            {
+                comparer.GetHashCode(key);
+            }
+
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100);
+        }
     }
 
-    private sealed class Comparer(int hash) : VelaTupleComparer<(byte, sbyte)>
+    // A secret that is new in each run can give some keys the same hash, so this only looks for a group that grows.
+    private static void HaveManyHashes(IEnumerable<int> hashes) => Assert.InRange(hashes.Distinct().Count(), Count / 10, Count);
+
+    private interface IFilter;
+
+    private readonly record struct Leaf(int Value) : IFilter;
+
+    private sealed record Not(IFilter Inner) : IFilter
     {
-        public override int GetHashCode((byte, sbyte) key) => hash;
+        public override int GetHashCode() => VelaHash.Combine(VelaHash.Hash(Inner));
+    }
+
+    private sealed record Negative(IFilter Inner) : IFilter
+    {
+        public override int GetHashCode() => VelaHash.Combine(VelaHash.Hash(Inner));
     }
 }
