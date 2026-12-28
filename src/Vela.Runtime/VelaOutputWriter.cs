@@ -466,6 +466,9 @@ internal sealed class VelaOutputWriter : TextWriter
 
         // From here on, a thread that prints sees the change, or this one sees its text.
         Interlocked.MemoryBarrierProcessWide();
-        SpinWait.SpinUntil(() => Volatile.Read(ref _count) == 0, StalledMilliseconds);
+
+        // While a program prints without a pause there is almost always a text here. The next write has all that waited.
+        var write = Volatile.Read(ref _endedWrites);
+        SpinWait.SpinUntil(() => Volatile.Read(ref _count) == 0 || Volatile.Read(ref _endedWrites) != write, StalledMilliseconds);
     }
 }

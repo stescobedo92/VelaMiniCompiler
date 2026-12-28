@@ -532,6 +532,31 @@ public sealed class OutputWriterTests
     }
 
     [Fact]
+    public void ASignalDoesNotWaitForAProgramThatPrintsWithoutAPause()
+    {
+        var stream = new Writes { Pause = 50 };
+        var output = new VelaOutputWriter(stream, Utf8) { StalledMilliseconds = 60_000 };
+        var ends = false;
+        var printer = new Thread(() =>
+        {
+            while (!Volatile.Read(ref ends))
+            {
+                output.WriteLine("line");
+            }
+        });
+        printer.Start();
+        Assert.True(SpinWait.SpinUntil(() => stream.IsBlocked, 30_000));
+        var before = stream.All.Length;
+
+        output.Stop();
+
+        // The write of what waited, and those that a busy machine adds. Without a limit there would be hundreds.
+        Assert.InRange(stream.All.Length - before, 0, 20);
+        Volatile.Write(ref ends, true);
+        printer.Join();
+    }
+
+    [Fact]
     public void NothingWaitsAfterASignalToStop()
     {
         if (OperatingSystem.IsWindows())
