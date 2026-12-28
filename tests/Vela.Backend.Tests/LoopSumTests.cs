@@ -70,7 +70,7 @@ public sealed class LoopSumTests
         var code = GeneratedProgram.Generate(source, optimize: true);
         var lines = code.Split('\n').Where(static line => line.TrimStart().StartsWith("total = ", StringComparison.Ordinal) && line.Contains("total ", StringComparison.Ordinal) | line.Contains("(total,", StringComparison.Ordinal)).ToArray();
         Assert.NotEmpty(lines);
-        Assert.Equal(isProven, !lines.Any(static line => line.Contains("VelaNumeric.", StringComparison.Ordinal)));
+        Assert.Equal(isProven, !lines.Any(static line => line.Contains("VelaNumeric.", StringComparison.Ordinal) || line.Contains("VelaChecked.", StringComparison.Ordinal)));
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -216,7 +216,7 @@ public sealed class LoopSumTests
             }
             """;
         var code = GeneratedProgram.Generate(source, optimize: true);
-        Assert.Contains(".IsSmall ? total + work.Invoke(value) : VelaNumeric.Add(total, work.Invoke(value)", code, StringComparison.Ordinal);
+        Assert.Contains(".IsSmall ? total + work.Invoke(value) : VelaChecked.Add(total, work.Invoke(value)", code, StringComparison.Ordinal);
         Assert.Equal(isSmall, code.Contains("static bool IsSmall => true;", StringComparison.Ordinal));
         _ = GeneratedProgram.RunBothWays(source);
     }

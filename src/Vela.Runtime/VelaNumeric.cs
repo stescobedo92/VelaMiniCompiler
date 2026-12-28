@@ -284,6 +284,34 @@ public static class VelaNumeric
         return result;
     }
 
+    /// <summary>Multiplies by a constant other than 0, 1 and -1, for which .NET computes the largest and the smallest operand.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long MultiplyBy(long value, long constant, string location)
+    {
+        var smallest = constant > 0 ? long.MinValue / constant : long.MaxValue / constant;
+        var largest = constant > 0 ? long.MaxValue / constant : long.MinValue / constant;
+        if (unchecked((ulong)(value - smallest) > (ulong)(largest - smallest)))
+        {
+            ThrowOverflow("Long multiplication", location);
+        }
+
+        return unchecked(value * constant);
+    }
+
+    /// <summary>Multiplies by a constant other than 0, 1 and -1, for which .NET computes the largest and the smallest operand.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MultiplyBy(int value, int constant, string location)
+    {
+        var smallest = constant > 0 ? int.MinValue / constant : int.MaxValue / constant;
+        var largest = constant > 0 ? int.MaxValue / constant : int.MinValue / constant;
+        if (unchecked((uint)(value - smallest) > (uint)(largest - smallest)))
+        {
+            ThrowOverflow("Int multiplication", location);
+        }
+
+        return unchecked(value * constant);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Divide(long left, long right, string location)
     {

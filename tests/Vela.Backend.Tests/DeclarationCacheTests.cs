@@ -421,6 +421,21 @@ public sealed class DeclarationCacheTests : IDisposable
         return program;
     }
 
+    [Fact]
+    public void ALoopHasTheSameCodeAfterAnEditOfAnotherFunction()
+    {
+        static VelaSourceDocument[] Program(string body) =>
+        [
+            Unit("first.vela", $"fn first(m: Int) -> Int {{ var x = m; {body} return x; }}"),
+            Unit("second.vela", "fn second(m: Int) -> Int { var x = m; for i in 0..m { x = x * m + x; } return x; }"),
+            Unit("main.vela", "fn main() -> Int { return first(2) + second(3); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(string.Empty), cache, 0);
+        AssertSameAsClean(Program("for i in 0..m { x = x * m + x; }"), cache, 2);
+    }
+
     private static void AssertSameAsClean(VelaSourceDocument[] program, VelaSyntaxCache cache, int reused, bool allowErrors = false)
     {
         var clean = VelaCompiler.Compile(program);

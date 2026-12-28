@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Vela.Backend.Optimization;
 using Vela.Backend.Semantics;
 using Vela.Core.Lexing;
@@ -250,7 +251,9 @@ internal sealed partial class CSharpEmitter
             TokenKind.Plus when isOrdered => $"VelaNumeric.Increase({left.Code}, {right.Code}, {location})",
             TokenKind.Plus when canSwap => $"VelaNumeric.Increase({right.Code}, {left.Code}, {location})",
             TokenKind.Minus when isOrdered => $"VelaNumeric.Decrease({left.Code}, {right.Code}, {location})",
-            _ => $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})"
+            TokenKind.Star when IsFactor(right) => $"VelaNumeric.MultiplyBy({left.Code}, {right.Code}, {location})",
+            TokenKind.Star when IsFactor(left) => $"VelaNumeric.MultiplyBy({right.Code}, {left.Code}, {location})",
+            _ => CheckedOperation(operation, method, type, left, right, location) ?? $"VelaNumeric.{method}({left.Code}, {right.Code}, {location})"
         };
         return new ExpressionResult(type, null!)
         {
@@ -260,6 +263,23 @@ internal sealed partial class CSharpEmitter
             Whole = whole,
             Wide = CombineWide(operation, symbol, type, left, right)
         };
+    }
+
+    /// <summary>
+    /// Gets whether comparing the other operand of a product costs less than testing the result. That needs a constant, and in
+    /// a loop with a handler also one that .NET multiplies by with additions and shifts, which are faster than a product.
+    /// </summary>
+    private bool IsFactor(ExpressionResult value)
+    {
+        var range = RangeOf(value);
+        if (!value.IsConstant || range.Min != range.Max || range.Min is >= -1 and <= 1)
+        {
+            return false;
+        }
+
+        var factor = (ulong)Math.Abs((decimal)range.Min);
+        return _checkedOperations is null || BitOperations.IsPow2(factor - 1) || BitOperations.IsPow2(factor + 1)
+            || (factor >> BitOperations.TrailingZeroCount(factor)) is 1 or 3 or 5 or 9;
     }
 
     private static WideIndex? CombineWide(TokenKind operation, string symbol, VelaType type, ExpressionResult left, ExpressionResult right) =>

@@ -3,6 +3,7 @@ using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Vela.Backend;
 using Vela.Core.Source;
 using Vela.Runtime;
@@ -74,8 +75,29 @@ internal static class GeneratedProgram
         using var image = new MemoryStream();
         var emitted = compilation.Emit(image);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)) + Environment.NewLine + generated);
+        RequireOwnOperations(compilation);
         var bytes = image.ToArray();
         return () => Execute(bytes);
+    }
+
+    /// <summary>
+    /// Checks that no other function uses the variable with the operation of a loop. The program would work, but the variable
+    /// would be in memory for the whole loop.
+    /// </summary>
+    private static void RequireOwnOperations(CSharpCompilation compilation)
+    {
+        const string Prefix = "__velaOperation";
+        var tree = compilation.SyntaxTrees[^1];
+        if (!tree.ToString().Contains(Prefix, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var model = compilation.GetSemanticModel(tree);
+        foreach (var body in tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Select(static method => method.Body).OfType<BlockSyntax>())
+        {
+            Assert.DoesNotContain(model.AnalyzeDataFlow(body)!.Captured, static variable => variable.Name.StartsWith(Prefix, StringComparison.Ordinal));
+        }
     }
 
     private static string Execute(byte[] image)

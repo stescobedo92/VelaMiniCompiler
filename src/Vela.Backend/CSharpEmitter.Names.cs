@@ -20,7 +20,7 @@ internal sealed partial class CSharpEmitter
         "GraphqlSubscription", "GraphqlUnion", "GraphqlVariant", "GrpcCall", "GrpcClient", "GrpcCodec",
         "GrpcDefinition", "GrpcEndpoint", "GrpcError", "GrpcKind", "GrpcServer", "GrpcStreamCall", "Guid", "GuiControl",
         "GuiForm", "HashCode", "HashSet", "HttpServer", "IEquatable", "IVelaJson", "IVelaKeys", "Index",
-        "InvalidOperationException", "Lazy", "LinkedList", "List", "Math", "Memory", "Object", "Option",
+        "InvalidOperationException", "Lazy", "LinkedList", "List", "Math", "Memory", "Object", "Option", "OverflowException",
         "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
         "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
         "Range", "ReadOnlyMemory", "ReadOnlySpan", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",

@@ -68,6 +68,8 @@ internal sealed partial class CSharpEmitter
         var identifier = _deferScopeIdentifier++.ToString(CultureInfo.InvariantCulture);
         var deferScope = "__velaDefers" + identifier;
         var primaryException = "__velaPrimaryException" + identifier;
+        var outerOperations = _checkedOperations;
+        _checkedOperations = null;
         _writer.WriteLine($"var {deferScope} = new VelaDeferScope();");
         _writer.WriteLine($"Exception {primaryException} = null;");
         _writer.WriteLine("try");
@@ -82,6 +84,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _ = _deferScopes.Pop();
+            _checkedOperations = outerOperations;
         }
 
         _writer.Unindent();
@@ -193,10 +196,10 @@ internal sealed partial class CSharpEmitter
             case HirBranch conditional:
                 return EmitIf(conditional, scope, returnType, isTail);
             case HirFor loop:
-                EmitFor(loop, scope, returnType);
+                EmitCheckedLoop(() => EmitFor(loop, scope, returnType));
                 return false;
             case HirWhile loop:
-                EmitWhile(loop, scope, returnType);
+                EmitCheckedLoop(() => EmitWhile(loop, scope, returnType));
                 return false;
             case HirLoopTransfer transfer:
                 return EmitLoopControl(transfer.Keyword, transfer.Continue ? "continue" : "break");
@@ -405,6 +408,8 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitTry(TryStatementSyntax protectedStatement, Scope scope, VelaType returnType, bool isTail)
     {
+        var outerOperations = _checkedOperations;
+        _checkedOperations = null;
         _writer.WriteLine("try");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -460,6 +465,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine("}");
         }
 
+        _checkedOperations = outerOperations;
         return isTail && tryReturns && (catchReturns.Count == 0 || catchReturns.All(static returns => returns));
     }
 

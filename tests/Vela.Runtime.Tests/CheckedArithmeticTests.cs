@@ -133,6 +133,82 @@ public sealed class CheckedArithmeticTests
     }
 
     [Fact]
+    public void ProductsByAConstant_MatchCheckedSemantics()
+    {
+        foreach (var constant in new[] { long.MinValue, -4294967296L, -10, -3, -2, 2, 3, 7, 31, 1000003, 3037000500L, long.MaxValue })
+        {
+            var limits = LongEdges.Concat(new[] { long.MinValue, long.MaxValue }.SelectMany(limit => new[] { -2L, -1L, 0L, 1L, 2L }.Select(step => limit / constant + step)));
+            foreach (var value in limits)
+            {
+                AssertSame(() => checked(value * constant), () => VelaNumeric.MultiplyBy(value, constant, Location));
+            }
+        }
+
+        foreach (var constant in new[] { int.MinValue, -65536, -10, -3, -2, 2, 3, 7, 31, 1000003, int.MaxValue })
+        {
+            var limits = IntEdges.Concat(new[] { int.MinValue, int.MaxValue }.SelectMany(limit => new[] { -2, -1, 0, 1, 2 }.Select(step => limit / constant + step)));
+            foreach (var value in limits)
+            {
+                AssertSame(() => checked(value * constant), () => VelaNumeric.MultiplyBy(value, constant, Location));
+            }
+        }
+
+        Assert.Equal(
+            $"Arithmetic overflow during 'Long multiplication'. ({Location})",
+            Assert.Throws<VelaOverflowException>(() => VelaNumeric.MultiplyBy(long.MaxValue, 2, Location)).Message);
+        Assert.Equal(
+            $"Arithmetic overflow during 'Int multiplication'. ({Location})",
+            Assert.Throws<VelaOverflowException>(() => VelaNumeric.MultiplyBy(int.MaxValue, 2, Location)).Message);
+    }
+
+    [Fact]
+    public void OperationsOfALoop_KeepTheirNumberOnlyWhenTheyFail()
+    {
+        foreach (var left in IntEdges)
+        {
+            foreach (var right in IntEdges)
+            {
+                AssertNumbered(() => checked(left + right), (ref int operation) => VelaChecked.Add(left, right, ref operation, 5), () => VelaChecked.Add(left, right, 5));
+                AssertNumbered(() => checked(left - right), (ref int operation) => VelaChecked.Subtract(left, right, ref operation, 5), () => VelaChecked.Subtract(left, right, 5));
+                AssertNumbered(() => checked(left * right), (ref int operation) => VelaChecked.Multiply(left, right, ref operation, 5), () => VelaChecked.Multiply(left, right, 5));
+            }
+        }
+
+        foreach (var left in LongEdges)
+        {
+            foreach (var right in LongEdges)
+            {
+                AssertNumbered(() => checked(left + right), (ref int operation) => VelaChecked.Add(left, right, ref operation, 5), () => VelaChecked.Add(left, right, 5));
+                AssertNumbered(() => checked(left - right), (ref int operation) => VelaChecked.Subtract(left, right, ref operation, 5), () => VelaChecked.Subtract(left, right, 5));
+                AssertNumbered(() => checked(left * right), (ref int operation) => VelaChecked.Multiply(left, right, ref operation, 5), () => VelaChecked.Multiply(left, right, 5));
+            }
+        }
+    }
+
+    private delegate T NumberedOperation<T>(ref int operation);
+
+    private static void AssertNumbered<T>(Func<T> expected, NumberedOperation<T> numbered, Func<T> plain)
+    {
+        var operation = 0;
+        T value;
+        try
+        {
+            value = expected();
+        }
+        catch (OverflowException)
+        {
+            Assert.Throws<OverflowException>(() => numbered(ref operation));
+            Assert.Equal(5, operation);
+            Assert.Throws<OverflowException>(() => plain());
+            return;
+        }
+
+        Assert.Equal(value, numbered(ref operation));
+        Assert.Equal(0, operation);
+        Assert.Equal(value, plain());
+    }
+
+    [Fact]
     public void UIntOperators_MatchCheckedSemantics()
     {
         foreach (var left in UIntEdges)
