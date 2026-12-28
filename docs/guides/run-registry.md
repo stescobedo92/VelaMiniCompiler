@@ -186,13 +186,14 @@ replaces the targets key: use it when the server may have been compromised.
 
 ### Watch the log {#log}
 
-`docker logs --timestamps registry` shows the [security log](/registry-security#security-log): who
-signed in, published or changed an account, from which address, and what was refused.
-Many `refused` lines for one account mean that somebody is guessing its password.
-For a program that collects your logs, `Logging__Console__FormatterName=json` and
-`Logging__Console__FormatterOptions__TimestampFormat=O` write each event as one line of
-JSON with its time. The example keeps the last 250 MB. The lines contain names and addresses of people, so
-decide who can read them and for how long you keep them.
+`docker logs registry` shows the [security log](/registry-security#security-log): when and
+from which address somebody signed in, published or changed an account, and what was
+refused. Many `refused code=invalid_credentials` lines for one account mean that somebody
+is guessing its password.
+
+For a program that collects your logs, `Logging__Console__FormatterName=json` writes each
+event as one line of JSON. The example keeps the last 250 MB. The lines contain names and
+addresses of people, so decide who can read them and for how long you keep them.
 
 If somebody has entered an account, `reset-password` ends their sessions, API keys and
 requests in progress. `disable-account` closes the account and also removes what it

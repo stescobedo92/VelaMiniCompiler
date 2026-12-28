@@ -16,6 +16,8 @@ public static class RegistryApplication
     /// <summary>For answers that are data: a browser that opens one directly loads, runs and embeds nothing.</summary>
     internal const string ContentPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+    private const string LogTimeFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+
     // Everything but a package upload is small JSON.
     private const int MaxJsonBodyBytes = 64 * 1024;
 
@@ -29,6 +31,8 @@ public static class RegistryApplication
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         // The slim builder chooses the text format after it reads the configuration, so the format of the operator is read again.
         builder.Services.Configure<ConsoleLoggerOptions>(builder.Configuration.GetSection("Logging:Console"));
+        builder.Services.PostConfigure<SimpleConsoleFormatterOptions>(static options => AddTime(options, LogTimeFormat + " "));
+        builder.Services.PostConfigure<JsonConsoleFormatterOptions>(static options => AddTime(options, LogTimeFormat));
         configure?.Invoke(builder);
         var settings = RegistrySettings.FromConfiguration(builder.Configuration);
         builder.WebHost.ConfigureKestrel(options =>
@@ -106,6 +110,16 @@ public static class RegistryApplication
         services.AddSingleton<DownloadCounter>();
     }
 
+    /// <summary>Starts each line of the log with its time, unless the operator chose another format.</summary>
+    private static void AddTime(ConsoleFormatterOptions options, string format)
+    {
+        if (options.TimestampFormat is null)
+        {
+            options.TimestampFormat = format;
+            options.UseUtcTimestamp = true;
+        }
+    }
+
     private static void AddRateLimits(IServiceCollection services, RegistrySettings settings) => services.AddRateLimiter(options =>
     {
         options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, ClientKey>(context =>
@@ -118,6 +132,7 @@ public static class RegistryApplication
         options.OnRejected = static async (rejected, _) =>
         {
             var wait = rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var time) ? Math.Max(1, (int)Math.Ceiling(time.TotalSeconds)) : 1;
+            rejected.HttpContext.RequestServices.GetRequiredService<SecurityLog>().Limited(rejected.HttpContext);
             rejected.HttpContext.Response.Headers.RetryAfter = wait.ToString(CultureInfo.InvariantCulture);
             await RegistryProblem.Create(StatusCodes.Status429TooManyRequests, "rate_limited", $"Too many requests. Try again in {wait} s.")
                 .ExecuteAsync(rejected.HttpContext);
@@ -166,6 +181,12 @@ public static class RegistryApplication
         try
         {
             await next(context);
+
+            // The framework answers a body that it cannot read with only a status, and the status page adds the rest.
+            if (context.Response is { HasStarted: false, StatusCode: >= 400 and < 500, ContentType: null, ContentLength: null } && context.GetEndpoint() is not null)
+            {
+                context.RequestServices.GetRequiredService<SecurityLog>().Refused(context, Unreadable(context.Response.StatusCode));
+            }
         }
         catch (RegistryProblem problem) when (!context.Response.HasStarted)
         {
@@ -181,20 +202,24 @@ public static class RegistryApplication
         }
         catch (BadHttpRequestException exception) when (!context.Response.HasStarted)
         {
+            var problem = Unreadable(exception.StatusCode);
+            context.RequestServices.GetRequiredService<SecurityLog>().Refused(context, problem);
             RemoveCookie(context);
-            // The exception text may quote the request, so it is not repeated.
-            await (exception.StatusCode switch
-            {
-                StatusCodes.Status413PayloadTooLarge => RegistryProblem.Create(exception.StatusCode, "package_too_large", "The request body is too large."),
-                StatusCodes.Status408RequestTimeout => RegistryProblem.Create(exception.StatusCode, "upload_timeout", "The request body arrived too slowly."),
-                _ => RegistryProblem.Create(exception.StatusCode, "invalid_request", "The request is malformed.")
-            }).ExecuteAsync(context);
+            await problem.ToResult().ExecuteAsync(context);
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
             // The client is gone; there is nobody to answer.
         }
     }
+
+    /// <summary>Describes a request that the framework could not read. Its own text may quote the request, so it is not repeated.</summary>
+    private static RegistryProblem Unreadable(int status) => status switch
+    {
+        StatusCodes.Status413PayloadTooLarge => new RegistryProblem(status, "package_too_large", "The request body is too large."),
+        StatusCodes.Status408RequestTimeout => new RegistryProblem(status, "upload_timeout", "The request body arrived too slowly."),
+        _ => new RegistryProblem(status, "invalid_request", "The request is malformed.")
+    };
 
     /// <summary>
     /// Keeps a refusal from replacing the cookie of the browser: the request can have renewed a session whose token another

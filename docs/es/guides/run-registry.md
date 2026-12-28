@@ -146,7 +146,7 @@ Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes
 
 ### Vigilar el registro de eventos {#log}
 
-`docker logs --timestamps registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, quién inició sesión, publicó o cambió una cuenta, desde qué dirección, y qué se rechazó. Muchas líneas `refused` de una misma cuenta indican que alguien intenta adivinar su contraseña. Para un programa que recoja tus registros, `Logging__Console__FormatterName=json` y `Logging__Console__FormatterOptions__TimestampFormat=O` escriben cada suceso en una línea JSON con su hora. El ejemplo conserva los últimos 250 MB. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.
+`docker logs registry` muestra el [registro de seguridad](/es/registry-security#security-log), es decir, cuándo y desde qué dirección alguien inició sesión, publicó o cambió una cuenta, y qué se rechazó. Muchas líneas `refused code=invalid_credentials` de una misma cuenta indican que alguien intenta adivinar su contraseña. Para un programa que recoja tus registros, `Logging__Console__FormatterName=json` escribe cada suceso en una línea JSON. El ejemplo conserva los últimos 250 MB. Las líneas contienen nombres y direcciones de personas, así que decide quién puede leerlas y cuánto tiempo las guardas.
 
 Si alguien ha entrado en una cuenta, `reset-password` cierra sus sesiones, borra sus claves de API y rechaza sus solicitudes en curso. `disable-account` cierra la cuenta y además quita lo que publicó.
 

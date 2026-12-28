@@ -191,7 +191,7 @@ public sealed class AccountTests
             Assert.Equal(RequestGuard.MaxSessions, (await first.GetJsonAsync("api/v1/account/sessions")).GetArrayLength());
         }
 
-        await guard.SignInAsync(new DefaultHttpContext(), proven);
+        Assert.Equal("ana", Assert.Single(await guard.SignInAsync(new DefaultHttpContext(), proven)).Handle);
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await first.GetAsync("api/v1/auth/me"));
         await bea.GetJsonAsync("api/v1/auth/me");
     }

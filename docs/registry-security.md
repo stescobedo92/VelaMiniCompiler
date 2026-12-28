@@ -246,8 +246,9 @@ headers.
 
 ## Security log {#security-log}
 
-The server writes one line to its log, with the category
-`Vela.Registry.Server.SecurityLog`, for each of these events:
+The server writes one entry to its log for each of these events. A line with the time in
+UTC, the level and the category `Vela.Registry.Server.SecurityLog` goes before the line of
+the event:
 
 ```text
 signed-in account=ana key=- client=203.0.113.7 subject=-
@@ -257,14 +258,21 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 
 | Event | Recorded when |
 | --- | --- |
-| `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends. A sign-in also ends the session that the browser had |
 | `password-changed`, `two-factor-enabled`, `two-factor-disabled` | The credentials change |
 | `profile-changed` | The public name, text or web site of an account changes |
 | `api-key-created`, `api-key-deleted` | An API key changes. The `subject` is its `id`, the one that the account sees |
 | `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | A version changes |
 | `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | The owners of a package change. Withdrawing an invitation is also `owner-removed` |
+| `package-reported` | Somebody reports a package. The text is only in the database |
 | `prefix-reserved`, `prefix-released` | An administrator changes a reserved prefix |
-| `refused` | A wrong password or code, an API key that is not valid, a change without a session, an action without permission, or a limit of attempts or of publication. `code` is the one of the answer |
+| `refused` | The server refuses a change. `code` is the one of the answer |
+
+A `refused` line has the level `Warning` for a wrong password or code, an API key that is
+not valid, a change without a session, an action without permission, and a limit. The
+others, such as data that is not valid, have the level `Information`. Their `detail` is
+`-` when something does not exist, because the name that somebody typed can be an email
+address.
 
 `key` is the `id` of the API key that made the request, and `client` is the address
 that the server sees, so set `TrustedProxies` if you have a proxy. Passwords, codes,
@@ -272,9 +280,10 @@ tokens, keys and email addresses are never in the log. A refused sign-in of an a
 that does not exist has `account=-`, because some people type their password in the
 field of the name.
 
-Refused reads and requests above the general limits per minute are not recorded, because
-they can be repeated many times: look for them in the log of your proxy. What is left
-can still grow with many addresses, so limit the size of the log, as
+Refused reads are not recorded, because they can be repeated many times: look for them in
+the log of your proxy. Of the requests above the general limits, the log has ten for each
+minute at most, and the next one says how many are missing. What is left can still grow
+with many addresses, so limit the size of the log, as
 [the example](/guides/run-registry#server) does. Then many refused requests push the
 older events out: to keep them as evidence, send the log to another system.
 

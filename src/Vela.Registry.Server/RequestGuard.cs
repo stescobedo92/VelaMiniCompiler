@@ -1,4 +1,5 @@
 using System.IO.Enumeration;
+using Microsoft.Data.Sqlite;
 
 namespace Vela.Registry.Server;
 
@@ -187,23 +188,22 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
 
     /// <summary>
     /// Creates a session row and its cookie, unless the credentials changed after <paramref name="account"/> proved them. The
-    /// session that the request already had ends, because its cookie is replaced and nobody could close it from the browser.
+    /// session that the request already had ends, because its cookie is replaced and signing out would no longer end it.
     /// </summary>
-    public async Task SignInAsync(HttpContext context, ProvenAccount account)
+    /// <returns>The identifier and the account of each session that ended.</returns>
+    public async Task<List<(string Id, string Handle)>> SignInAsync(HttpContext context, ProvenAccount account)
     {
+        const string Returning = $"RETURNING {AccountService.SessionId}, (SELECT handle FROM users WHERE id = user_id)";
         var token = Secrets.CreateToken();
         var previous = SessionHash(context);
         var now = clock.GetUtcNow();
-        await database.WriteAsync(session =>
+        var ended = await database.WriteAsync(session =>
         {
-            if (previous is not null)
-            {
-                session.Execute("DELETE FROM sessions WHERE hash = $hash", ("$hash", previous));
-            }
-
-            session.Execute(
-                "DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id = $user ORDER BY created_at DESC LIMIT -1 OFFSET $kept)",
-                ("$user", account.Id), ("$kept", MaxSessions - 1));
+            var closed = previous is null ? [] : session.All($"DELETE FROM sessions WHERE hash = $hash {Returning}", Session, ("$hash", previous));
+            closed.AddRange(session.All(
+                $"DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id = $user ORDER BY created_at DESC LIMIT -1 OFFSET $kept) {Returning}",
+                Session,
+                ("$user", account.Id), ("$kept", MaxSessions - 1)));
             if (session.Execute(
                 """
                 INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at)
@@ -216,8 +216,13 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
                 problem.Account = account.Handle;
                 throw problem;
             }
+
+            return closed;
         }, context.RequestAborted).ConfigureAwait(false);
         WriteCookie(context, token);
+        return ended;
+
+        static (string Id, string Handle) Session(SqliteDataReader row) => (row.GetString(0), row.GetString(1));
     }
 
     /// <summary>Ends the session of the request, if it has one.</summary>

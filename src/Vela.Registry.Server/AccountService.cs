@@ -33,7 +33,7 @@ internal sealed class AccountService(
     private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
 
     // Names a session with the first 64 bits of its hash, which say nothing about the token.
-    private const string SessionId = "lower(hex(substr(hash, 1, 8)))";
+    internal const string SessionId = "lower(hex(substr(hash, 1, 8)))";
 
     private static readonly string[] ReservedHandles = ["admin", "administrator", "api", "registry", "root", "security", "support", "system", "vela"];
     private static readonly object HasherUser = new();

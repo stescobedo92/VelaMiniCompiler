@@ -178,7 +178,7 @@ La última indica a los navegadores que usen solo HTTPS con esta dirección dura
 
 ## Registro de seguridad {#security-log}
 
-El servidor escribe una línea en su registro de eventos, con la categoría `Vela.Registry.Server.SecurityLog`, por cada uno de estos sucesos.
+El servidor escribe una entrada en su registro de eventos por cada uno de estos sucesos. Antes de la línea del suceso hay otra con la hora en UTC, el nivel y la categoría `Vela.Registry.Server.SecurityLog`.
 
 ```text
 signed-in account=ana key=- client=203.0.113.7 subject=-
@@ -188,18 +188,21 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 
 | Suceso | Cuándo se anota |
 | --- | --- |
-| `account-registered`, `signed-in`, `signed-out`, `session-ended` | Se crea una cuenta, o se abre o se cierra una sesión |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | Se crea una cuenta, o se abre o se cierra una sesión. Iniciar sesión cierra también la que tenía el navegador |
 | `password-changed`, `two-factor-enabled`, `two-factor-disabled` | Cambian las credenciales |
 | `profile-changed` | Cambia el nombre público, el texto o el sitio web de una cuenta |
 | `api-key-created`, `api-key-deleted` | Cambia una clave de API. El `subject` es su `id`, el que ve la cuenta |
 | `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | Cambia una versión |
 | `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | Cambian los propietarios de un paquete. Retirar una invitación también es `owner-removed` |
+| `package-reported` | Alguien avisa de un paquete. El texto solo está en la base de datos |
 | `prefix-reserved`, `prefix-released` | Quien administra cambia un prefijo reservado |
-| `refused` | Una contraseña o un código incorrectos, una clave de API que no es válida, un cambio sin sesión, una acción sin permiso, o un límite de intentos o de publicación. `code` es el de la respuesta |
+| `refused` | El servidor rechaza un cambio. `code` es el de la respuesta |
+
+Una línea `refused` tiene el nivel `Warning` cuando la contraseña o el código son incorrectos, la clave de API no es válida, falta la sesión o el permiso, o se supera un límite. Las demás, como los datos que no son válidos, tienen el nivel `Information`. Su `detail` es `-` cuando algo no existe, porque el nombre que alguien escribió puede ser una dirección de correo.
 
 `key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
 
-Las lecturas rechazadas y las solicitudes que superan los límites generales por minuto no se anotan, porque se pueden repetir muchas veces. Búscalas en el registro de tu proxy. Lo demás todavía puede crecer si llega desde muchas direcciones, así que limita el tamaño del registro, como hace [el ejemplo](/es/guides/run-registry#server). Con ese límite, muchas solicitudes rechazadas expulsan los sucesos más antiguos. Si quieres conservarlos como prueba, envía el registro a otro sistema.
+Las lecturas rechazadas no se anotan, porque se pueden repetir muchas veces. Búscalas en el registro de tu proxy. De las solicitudes que superan los límites generales se anotan diez por minuto como máximo, y la siguiente línea dice cuántas faltan. Lo demás todavía puede crecer si llega desde muchas direcciones, así que limita el tamaño del registro, como hace [el ejemplo](/es/guides/run-registry#server). Con ese límite, muchas solicitudes rechazadas expulsan los sucesos más antiguos. Si quieres conservarlos como prueba, envía el registro a otro sistema.
 
 `reset-password`, `create-admin` y los comandos que quitan paquetes o cambian límites se ejecutan fuera del servidor. Están en el historial que muestra `audit`.
 
