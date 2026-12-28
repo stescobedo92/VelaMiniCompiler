@@ -196,8 +196,34 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program(Once, Plain), cache, 0);
         AssertSameAsClean(Program(Once, Plain), cache, 4);
         AssertSameAsClean(Program(Loop, Plain), cache, 2);
-        AssertSameAsClean(Program(Loop, "return text.length($\"size {n}\");"), cache, 2);
+        AssertSameAsClean(Program(Loop, "return text.length($\"size {n}\");"), cache, 1);
         AssertSameAsClean(Program(Once, Plain), cache, 2);
+    }
+
+    /// <summary>A body copies the values that it passes on and gives to a match that .NET expands, so it depends on which ones it expands.</summary>
+    [Fact]
+    public void ACopyDependsOnTheMatchesThatAreExpanded()
+    {
+        static VelaSourceDocument[] Program(string value, string calls) =>
+        [
+            Unit("maybe.vela", "fn maybe(n: Int) -> Int? { if n > 1 { return some<Int>(n); } return none<Int>(); }"),
+            Unit("pick.vela", $"fn pick(x: Int?) -> Int {{ {value} }}"),
+            Unit("size.vela", "fn size(x: Int?) -> Int { var sum = 0; match x { case Some(n) { sum = n; } case None { sum = 1; } } return sum; }"),
+            Unit("use.vela", "fn use(n: Int) -> Int { let x = maybe(n); return pick(x) + size(x); }"),
+            Unit("calls.vela", $"fn calls() -> Int {{ var sum = 0; {calls} return sum; }}"),
+            Unit("main.vela", "fn main() -> Int { let n = use(calls()); return n; }")
+        ];
+
+        const string Match = "return match x { case Some(n) => n, case None => 0 };";
+        const string Block = "let n = match x { case Some(n) => n, case None => 0 }; return n;";
+        const string Once = "sum += pick(some<Int>(1));";
+        const string Loop = "for i in 0..3 { sum += pick(some<Int>(i)); }";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(Match, Loop), cache, 0);
+        AssertSameAsClean(Program(Match, Loop), cache, 6);
+        AssertSameAsClean(Program(Block, Loop), cache, 3);
+        AssertSameAsClean(Program(Match, Loop), cache, 3);
+        AssertSameAsClean(Program(Match, Once), cache, 3);
     }
 
     [Fact]

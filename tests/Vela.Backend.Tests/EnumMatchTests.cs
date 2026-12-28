@@ -338,27 +338,93 @@ public sealed class EnumMatchTests
         GeneratedProgram.RunBothWays(source);
     }
 
+    private const string Copied = """
+        enum Three { Full(a: Double, b: Double, c: Double), Empty }
+        enum Four { Full(a: Double, b: Double, c: Double, d: Double), Empty }
+        fn size3(x: Three) -> Double { var sum = 0.0; match x { case Full(a, b, c) { sum = a + b + c; } case Empty { sum = 1.0; } } return sum; }
+        fn size4(x: Four) -> Double { var sum = 0.0; match x { case Full(a, _, _, d) { sum = a + d; } case Empty { sum = 1.0; } } return sum; }
+        fn size(x: Double?) -> Double { var sum = 0.0; match x { case Some(a) { sum = a; } case None { sum = 1.0; } } return sum; }
+        fn check(x: Result<Double, Text>) -> Double { var sum = 0.0; match x { case Ok(a) { sum = a; } case Err(_) { sum = 1.0; } } return sum; }
+        fn first(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; }
+        fn parse(n: Double) -> Result<Double, Text> { if n > 1.0 { return ok<Double, Text>(n); } return err<Double, Text>("low"); }
+        fn threes() -> List<Three> { return [Three.Full(1.0, 2.0, 3.0), Three.Empty]; }
+        fn fours() -> List<Four> { return [Four.Full(1.0, 2.0, 3.0, 4.0), Four.Empty]; }
+
+        """;
+
     /// <summary>
-    /// .NET keeps the fields of an argument in registers when it expands a function. Without a copy, it would write some of
-    /// them back before each later call that takes the whole value.
+    /// .NET keeps the fields that a match reads in registers. It would write some of them back before each call that takes
+    /// the whole value, and the call would wait to read them. A local with up to three fields and its tag has no such wait.
     /// </summary>
     [Theory]
-    [InlineData(true, "shape: Shape", "return match shape { case Circle(r) => r, case Empty => 0.0 };")]
-    [InlineData(true, "maybe: Double?", "return match maybe { case Some(r) => r, case None => 0.0 };")]
-    [InlineData(true, "result: Result<Double, Text>", "return match result { case Ok(r) => r, case Err(_) => 0.0 };")]
-    [InlineData(false, "light: Light", "return match light { case Red => 1.0, case Green => 2.0 };")]
-    [InlineData(false, "n: Int", "return match n { case 1 => 1.0, default => 2.0 };")]
-    public void AMatchOverALargeValueReadsACopyOfIt(bool isCopied, string parameter, string body)
+    [InlineData(1, "for x in fours() { print(match x { case Full(a, _, _, _) => a, case Empty => 0.0 } + size4(x)); }")]
+    [InlineData(1, "for x in fours() { print(first(x) + size4(x)); }")]
+    [InlineData(1, "for x in fours() { print(first(x: x) + size4(x: x)); }")]
+    [InlineData(1, "for x in fours() { let y = x; print(first(y) + size4(y)); }")]
+    [InlineData(1, "for x in fours() { match some<Four>(x) { case Some(y) { print(first(y) + size4(y)); } case None { } } }")]
+    [InlineData(1, "for n in [1.0, 2.0] { let x = if n > 1.0 { some<Double>(n) } else { none<Double>() }; print(match x { case Some(a) => a, case None => 0.0 } + size(x)); }")]
+    [InlineData(1, "for n in [1.0, 2.0] { let x = parse(n); print(match x { case Ok(a) => a, case Err(_) => 0.0 } + check(x)); }")]
+    [InlineData(1, "for x in fours() { let work = fn(n: Double) -> Double { let y = x; return n + first(y) + size4(y); }; print(work(1.0)); }")]
+    [InlineData(1, "let work = fn(x: Four) -> Double { return first(x) + size4(x); }; for x in fours() { print(work(x)); }")]
+    [InlineData(0, "for x in threes() { print(match x { case Full(a, _, _) => a, case Empty => 0.0 } + size3(x)); }")]
+    [InlineData(0, "for x in fours() { print(first(x)); }")]
+    [InlineData(0, "for x in fours() { print(size4(x) + size4(x)); }")]
+    [InlineData(0, "for x in fours() { print(first(x)); match x { case Full(a, _, _, _) { print(a); } case Empty { print(0); } } }")]
+    [InlineData(0, "var x = fours()[0]; for y in fours() { print(first(x) + size4(x)); x = y; }")]
+    [InlineData(0, "for x in fours() { let work = fn(n: Double) -> Double { return n + first(x); }; print(work(size4(x))); }")]
+    public void AValueThatIsMatchedAndPassedOnHasACopy(int copies, string body)
     {
-        var name = parameter[..parameter.IndexOf(':', StringComparison.Ordinal)];
-        var generated = GeneratedProgram.Generate($$"""
-            enum Shape { Circle(radius: Double), Empty }
-            enum Light { Red, Green }
-            fn pick({{parameter}}) -> Double { {{body}} }
-            fn main() -> Void { print(1); }
-            """, optimize: true);
-        Assert.Equal(isCopied, generated.Contains($"({name} switch {{ var __velaMatch0 => __velaMatch0 switch {{ ", StringComparison.Ordinal));
-        Assert.Equal(!isCopied, generated.Contains($"({name} switch {{ {(name == "n" ? "1" : "global")}", StringComparison.Ordinal));
+        var program = Copied + $"fn main() -> Void {{ {body} }}";
+        Assert.Equal(copies, CountCopies(GeneratedProgram.Generate(program, optimize: true)));
+        Assert.Equal(0, CountCopies(GeneratedProgram.Generate(program, optimize: false)));
+        Assert.NotEmpty(GeneratedProgram.RunBothWays(program));
+    }
+
+    /// <summary>The copy of a parameter follows the value when a tail call jumps to the start of the function.</summary>
+    [Theory]
+    [InlineData("Three", "threes", "size3", "Full(a, _, _)")]
+    [InlineData("Four", "fours", "size4", "Full(a, _, _, _)")]
+    public void TheCopyOfAParameterFollowsATailCall(string type, string values, string size, string pattern)
+    {
+        var program = Copied + $$"""
+            fn walk(x: {{type}}, all: List<{{type}}>, i: Int, sum: Double) -> Double {
+                let next = sum + match x { case {{pattern}} => a, case Empty => 100.0 } * {{size}}(x);
+                if i == all.count { return next; }
+                return walk(all[i], all, i + 1, next);
+            }
+            fn main() -> Void { let all = {{values}}(); print(walk(all[0], all, 1, 0.0)); }
+            """;
+        Assert.Equal(1, CountCopies(GeneratedProgram.Generate(program, optimize: true)));
+        Assert.Equal([type == "Three" ? "106" : "105"], Lines(GeneratedProgram.RunBothWays(program)));
+    }
+
+    /// <summary>A program without functions has its loops in a body of its own.</summary>
+    [Fact]
+    public void TheLoopOfAScriptCopiesAValue()
+    {
+        var program = Copied + "for x in fours() { print(first(x) + size4(x)); }";
+        Assert.Equal(1, CountCopies(GeneratedProgram.Generate(program, optimize: true)));
+        Assert.Equal(["6", "1"], Lines(GeneratedProgram.RunBothWays(program)));
+    }
+
+    /// <summary>The variables that a closure or an async function uses are fields of an object, so a copy would only be one more field.</summary>
+    [Fact]
+    public void AClosureAndAnAsyncFunctionDoNotUseACopy()
+    {
+        var program = Copied + """
+            async fn later(x: Four) -> Double { return first(x) + size4(x); }
+            async fn main() -> Void {
+                for x in fours() {
+                    let work = fn(n: Double) -> Double { return n + first(x); };
+                    print(work(await later(x)));
+                }
+            }
+            """;
+        Assert.Equal(0, CountCopies(GeneratedProgram.Generate(program, optimize: true)));
+        var closure = GeneratedProgram.Generate(Copied + "fn main() -> Void { for x in fours() { let work = fn(n: Double) -> Double { return n * first(x); }; print(work(first(x) + size4(x))); } }", optimize: true);
+        Assert.Equal(1, CountCopies(closure));
+        Assert.Contains("first(__velaCopy", closure, StringComparison.Ordinal);
+        Assert.Contains("first(x)", closure, StringComparison.Ordinal);
     }
 
     /// <summary>A constant is computed before the rest of the program, when nothing is known about its calls yet.</summary>
@@ -555,6 +621,8 @@ public sealed class EnumMatchTests
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));
 
     private static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static int CountCopies(string generated) => generated.Split("var __velaCopy", StringSplitOptions.None).Length - 1;
 
     /// <summary>Whether the function whose declaration has <paramref name="name"/> asks .NET to expand its calls.</summary>
     private static bool HasHint(string generated, string name)

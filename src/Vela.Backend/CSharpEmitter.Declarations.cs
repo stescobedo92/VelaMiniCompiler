@@ -564,7 +564,7 @@ internal sealed partial class CSharpEmitter
         var scope = new Scope(constructorScope);
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
-        InspectBody(function.Body.Span);
+        InspectBody(function.Body.Span, function.Body.Statements);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
 
         foreach (var parameter in function.Parameters)
@@ -606,13 +606,14 @@ internal sealed partial class CSharpEmitter
         }
 
         BeginReused();
+        var previousAsyncContext = _isEmittingAsyncFunction;
+        _isEmittingAsyncFunction = function.AsyncKeyword is not null;
         foreach (var parameter in scope.Declared)
         {
             DeclareItems(parameter);
+            DeclareCopy(parameter);
         }
 
-        var previousAsyncContext = _isEmittingAsyncFunction;
-        _isEmittingAsyncFunction = function.AsyncKeyword is not null;
         bool alwaysReturns;
         try
         {
@@ -780,7 +781,7 @@ internal sealed partial class CSharpEmitter
         var scope = new Scope(null);
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
-        InspectBody(function.Body.Span);
+        InspectBody(function.Body.Span, function.Body.Statements);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();
@@ -841,13 +842,14 @@ internal sealed partial class CSharpEmitter
             node is CallExpressionSyntax and not { Callee: NameExpressionSyntax { Identifier.Text: "Array" or "print" or "Int" or "Long" } });
         _hasTailJump = false;
         var tailStart = _writer.Length;
+        var previousAsyncContext = _isEmittingAsyncFunction;
+        _isEmittingAsyncFunction = function.AsyncKeyword is not null;
         foreach (var parameter in scope.Declared)
         {
             DeclareItems(parameter);
+            DeclareCopy(parameter);
         }
 
-        var previousAsyncContext = _isEmittingAsyncFunction;
-        _isEmittingAsyncFunction = function.AsyncKeyword is not null;
         bool alwaysReturns;
         try
         {

@@ -236,9 +236,10 @@ internal sealed partial class CSharpEmitter
     private static bool AlwaysLeaves(BlockSyntax block) => block.Statements.Count > 0 && block.Statements[^1] is ReturnStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax;
 
     /// <summary>Finds what a body can do that limits the optimizer.</summary>
-    private void InspectBody(TextSpan body)
+    private void InspectBody(TextSpan body, IReadOnlyList<SyntaxNode> statements)
     {
         _body = body;
+        _bodyNames = new BodyNames(statements);
         _hasClosures = Mentions(body, "fn");
         _hasHandlers = Mentions(body, "try");
     }
@@ -249,7 +250,7 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private void InspectLambda(LambdaExpressionSyntax lambda, Scope scope)
     {
-        InspectBody(lambda.Body.Span);
+        InspectBody(lambda.Body.Span, lambda.Body.Statements);
         _hasClosures = _hasClosures
             || (!_parallelFunctions.Contains(lambda) && scope.VisibleVariables().Any(variable => variable.Mutable && Mentions(_body, variable.Name)));
     }

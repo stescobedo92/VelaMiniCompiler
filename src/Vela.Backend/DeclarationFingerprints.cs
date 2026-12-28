@@ -11,7 +11,8 @@ namespace Vela.Backend;
 /// Computes a content key for every function and method body. The key covers the text of the body, its position and
 /// imports, and the interface of each declaration that its names can reach: signatures, fields, enums and constants,
 /// but not the bodies of other functions, except the short ones that a call can be replaced with. It also covers whether
-/// the function gets an inlining hint, which depends on its calls. Equal keys therefore mean equal generated code.
+/// the function gets an inlining hint, which depends on its calls, and which functions with a match get it, because the body
+/// copies some values that it gives them. Equal keys therefore mean equal generated code.
 /// </summary>
 /// <remarks>
 /// Names are matched by text without resolving them. A local that shadows a declaration only adds a dependency, which
@@ -27,12 +28,14 @@ internal sealed class DeclarationFingerprints
     private readonly UInt128[] _interfaces;
     private readonly UInt128 _program;
     private readonly Func<FunctionDeclarationSyntax, bool> _isShort;
+    private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _expandedMatches;
     private readonly KeyBuilder _key = new();
 
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
     /// <param name="isShort">Tells whether a function gets an inlining hint.</param>
+    /// <param name="expandedMatches">The names of the functions with a match that get the hint.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -42,9 +45,11 @@ internal sealed class DeclarationFingerprints
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
         Func<FunctionDeclarationSyntax, int[]> getStructs,
-        Func<FunctionDeclarationSyntax, bool> isShort)
+        Func<FunctionDeclarationSyntax, bool> isShort,
+        HashSet<string> expandedMatches)
     {
         _isShort = isShort;
+        _expandedMatches = expandedMatches.GetAlternateLookup<ReadOnlySpan<char>>();
         _source = source;
         _getLocation = getLocation;
         _lookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -124,11 +129,18 @@ internal sealed class DeclarationFingerprints
         _key.Append(_isShort(function) ? 1 : 0);
         _key.Append(owner is null ? UInt128.Zero : _interfaces[_names[owner]]);
         _key.Append(text);
+        var position = 0;
         foreach (var name in new NameEnumerator(text))
         {
+            position++;
             if (_lookup.TryGetValue(name, out var index))
             {
                 _key.Append(_interfaces[index]);
+            }
+
+            if (_expandedMatches.Contains(name))
+            {
+                _key.Append(position);
             }
         }
 

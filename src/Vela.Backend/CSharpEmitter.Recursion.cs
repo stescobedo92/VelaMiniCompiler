@@ -90,23 +90,33 @@ internal sealed partial class CSharpEmitter
 
     private void WriteInliningHint(FunctionDeclarationSyntax function)
     {
-        if (IsShort(function))
+        if (ShortValue(function) is not { } value)
         {
-            _writer.WriteLine(InliningHint);
+            return;
         }
+
+        if (value.Nodes > MaximumShortNodes)
+        {
+            Decision(function, true, "Profile raised the inlining limit for a frequently called function");
+        }
+
+        _writer.WriteLine(InliningHint);
     }
 
+    /// <summary>Whether a function gets the inlining hint.</summary>
+    private bool IsShort(FunctionDeclarationSyntax function) => ShortValue(function) is not null;
+
     /// <summary>
-    /// Whether a function only returns a short expression, or the one that a match picks. Its checks make it look large to
-    /// .NET, which would then call it instead of computing the expression in the loop that needs it. A call also copies
-    /// every field of an enum with data, and the loop only needs the ones of one variant.
+    /// Returns the size of a function that only returns a short expression, or the one that a match picks, or null for any
+    /// other. Its checks make it look large to .NET, which would then call it instead of computing the expression in the loop
+    /// that needs it. A call also copies every field of an enum with data, and the loop only needs the ones of one variant.
     /// </summary>
-    private bool IsShort(FunctionDeclarationSyntax function)
+    private (int Nodes, bool HasMatch)? ShortValue(FunctionDeclarationSyntax function)
     {
         if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
             || OnlyValue(function) is not { } result)
         {
-            return false;
+            return null;
         }
 
         var limit = ShortNodes(function);
@@ -120,21 +130,11 @@ internal sealed partial class CSharpEmitter
             if (nodes > limit || (isMatch && !IsCalledOften(function)) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
-                return false;
+                return null;
             }
         }
 
-        if (hasMatch && CreatesOrComparesTexts(result))
-        {
-            return false;
-        }
-
-        if (nodes > MaximumShortNodes)
-        {
-            Decision(function, true, "Profile raised the inlining limit for a frequently called function");
-        }
-
-        return true;
+        return hasMatch && CreatesOrComparesTexts(result) ? null : (nodes, hasMatch);
     }
 
     /// <summary>Returns the most nodes that a short function can have.</summary>

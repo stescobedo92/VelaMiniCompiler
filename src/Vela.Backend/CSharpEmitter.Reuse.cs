@@ -26,7 +26,8 @@ internal sealed partial class CSharpEmitter
             _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked").Append(UsesValueRecords ? "values" : "references"),
             IsExpandable,
             SpecializedParameters,
-            IsShort);
+            IsShort,
+            _expandedMatches.Value);
     }
 
     /// <summary>
@@ -48,6 +49,7 @@ internal sealed partial class CSharpEmitter
         _hasClosures = true;
         _hasHandlers = true;
         _body = default;
+        _bodyNames = null;
         _namesUsed = null;
         _group = null;
         _functionStructs = null;
