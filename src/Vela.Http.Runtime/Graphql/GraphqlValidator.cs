@@ -23,7 +23,7 @@ internal sealed class GraphqlValidator
     {
         _model = model;
         _document = document;
-        _budget = new GraphqlBudget(model.Limits);
+        _budget = new GraphqlBudget(model.Limits, document.Text.Length);
     }
 
     public static List<GraphqlRequestException> Validate(GraphqlModel model, GraphqlDocument document)
@@ -205,16 +205,7 @@ internal sealed class GraphqlValidator
 
         if (field.AcceptsAnyArgument)
         {
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var argument in node.Arguments)
-            {
-                if (!names.Add(argument.Name))
-                {
-                    Report($"'{Shorten(argument.Name)}' appears more than once.", argument.Location);
-                }
-
-                VisitAny(argument.Value, uses);
-            }
+            VisitAny(node.Arguments, uses);
         }
         else
         {
@@ -241,6 +232,20 @@ internal sealed class GraphqlValidator
         }
     }
 
+    private void VisitAny(List<GraphqlArgument> values, Uses uses)
+    {
+        var names = values.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        foreach (var value in values)
+        {
+            if (names?.Add(value.Name) == false)
+            {
+                Report($"'{Shorten(value.Name)}' appears more than once.", value.Location);
+            }
+
+            VisitAny(value.Value, uses);
+        }
+    }
+
     private void VisitAny(GraphqlValue value, Uses uses)
     {
         switch (value.Kind)
@@ -254,7 +259,7 @@ internal sealed class GraphqlValidator
         }
 
         value.Items.ForEach(item => VisitAny(item, uses));
-        value.Fields.ForEach(field => VisitAny(field.Value, uses));
+        VisitAny(value.Fields, uses);
     }
 
     private void CheckOverlap(GraphqlType fragment, GraphqlType type, GraphqlLocation location)
@@ -360,9 +365,9 @@ internal sealed class GraphqlValidator
                     : $"A variable cannot have the type '{type}'.", variable.Location);
                 type = null;
             }
-            else if (variable.Default is not null)
+            else if (variable.Default.Value is { } initial)
             {
-                GraphqlInputChecker.Check(type, variable.Default, isJson: false, (message, value) => Report(message, value.Location));
+                GraphqlInputChecker.Check(type, initial, isJson: false, (message, value) => Report(message, value.Location));
             }
 
             if (!variables.TryAdd(variable.Name, (variable, type)))
@@ -415,7 +420,7 @@ internal sealed class GraphqlValidator
         // A nullable variable can fill a required position if it has a default value.
         if (expected.Kind == GraphqlKind.NonNull && type.Kind != GraphqlKind.NonNull)
         {
-            return variable.Default is { Kind: not GraphqlValueKind.Null } && IsCompatible(type, expected.Item!);
+            return variable.Default.Value is { Kind: not GraphqlValueKind.Null } && IsCompatible(type, expected.Item!);
         }
 
         return IsCompatible(type, expected);

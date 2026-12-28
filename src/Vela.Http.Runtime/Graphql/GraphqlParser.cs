@@ -26,6 +26,12 @@ internal ref struct GraphqlParser
     private string? _string;
     private int _end;
 
+    // The end of the token before the current one.
+    private int _lastEnd;
+
+    // The variables in the arguments of the current field.
+    private readonly List<string> _variables = [];
+
     private GraphqlParser(string text, int maximumTokens)
     {
         _text = text;
@@ -87,7 +93,14 @@ internal ref struct GraphqlParser
                 var name = TakeName();
                 Take(':');
                 var type = ParseType();
-                var initial = TryTake('=') ? ParseValue(isConstant: true) : null;
+                var initial = default(GraphqlVariableValue);
+                if (TryTake('='))
+                {
+                    var from = _start;
+                    var value = ParseValue(isConstant: true);
+                    initial = new GraphqlVariableValue(value, _lastEnd - from);
+                }
+
                 operation.Variables.Add(new GraphqlVariable(name, type, initial, ParseDirectives(isConstant: true), start));
             }
             while (!TryTake(')'));
@@ -136,9 +149,14 @@ internal ref struct GraphqlParser
         if (_kind != Token.Spread)
         {
             var key = TakeName();
-            var field = new GraphqlFieldNode(key, TryTake(':') ? TakeName() : key, location)
+            var name = TryTake(':') ? TakeName() : key;
+            var from = _start;
+            _variables.Clear();
+            var arguments = ParseArguments(isConstant: false);
+            var field = new GraphqlFieldNode(key, name, location)
             {
-                Arguments = ParseArguments(isConstant: false), Directives = ParseDirectives(isConstant: false)
+                Arguments = arguments, ArgumentsSize = arguments.Count == 0 ? 0 : _lastEnd - from, Variables = [.. _variables],
+                Directives = ParseDirectives(isConstant: false)
             };
             if (Is('{'))
             {
@@ -255,7 +273,9 @@ internal ref struct GraphqlParser
             }
 
             Next();
-            return new GraphqlValue(GraphqlValueKind.Variable, TakeName(), location);
+            var name = TakeName();
+            _variables.Add(name);
+            return new GraphqlValue(GraphqlValueKind.Variable, name, location);
         }
 
         Enter();
@@ -357,6 +377,7 @@ internal ref struct GraphqlParser
 
     private void Next()
     {
+        _lastEnd = _end;
         SkipIgnored();
         _start = _position;
         _end = _position;
