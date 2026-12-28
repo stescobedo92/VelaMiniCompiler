@@ -131,6 +131,33 @@ Requests per second, and below them the time in which 99% of the requests had an
 
 Go uses `net/http`, Rust uses axum and C# uses ASP.NET Core. Vela runs on the same server as C#, so a difference between those two is in the code around it. The test ran on Windows only, and Go and Rust are usually compared on Linux. Measure on your own system before you decide.
 
+## After 0.14 {#after-0-14}
+
+These changes are in the repository and will be in the next version. They are for loops whose path depends on the data.
+
+A processor starts the code after a condition before it knows the result. When it guesses wrong, it throws that work away, and that costs as much as several iterations of a short loop. In `quicksort` and `queens` it guessed wrong very often, and that was most of the time.
+
+- **Several elements in one comparison.** `while a[i] < pivot { i += 1; }` only moves an index. The program compares four or more elements at once and goes directly to the one that ends the loop.
+- **One jump for several elements.** `!used[c] && !left[row + c] && !right[row - c + n]` had a jump for each element. When the program has seen that all of them exist, it reads them and jumps once.
+- **An index that was already read.** After `a[i]`, the program knows that `i` is not negative and that `i + 1` fits in an `Int`, so `i += 1` has no check.
+
+The first two do more work to have fewer jumps, so they are only faster when the processor guesses wrong. That depends on the data, so the compiler writes two versions of the loop and the program chooses while it runs. It looks at 128 iterations of the new version. If the processor would guess them well, the loop goes back to the normal one, which is the same as before, and tries again later. Each thread chooses for itself.
+
+Every check that can fail is still there. If an element does not exist, the normal code reports it, with the same message, the same line and the same value of the index as before.
+
+| Change | What it needs |
+| --- | --- |
+| Several elements in one comparison | A `while` that only adds or subtracts 1, inside another loop with 256 elements or more in front of it. Its condition compares the element of an `Array` or a `List` with a value that does not change, and can also have the limit of the index. The elements are `Bool` or whole numbers other than `Decimal`. It needs an x64 processor |
+| One jump for several elements | Three or four elements of `Array` joined with `&&` or `||` inside a loop. Their indexes do not change, or move one element in each iteration |
+| An index that was already read | An `Int` variable |
+
+The loop with two versions cannot have `break`, `return`, a real number or another loop that does more than move an index. The function cannot be generic or `async`, or have lambdas. Without those conditions, the loop is the same as before.
+
+These cases take longer than before:
+
+- A loop that goes over about ten elements again and again, when one of them changes each time, takes about twice the time: 3 nanoseconds for each element and not 1.5. The processor had learned the others.
+- A function that has one of these loops, but usually ends before it, takes up to one nanosecond more for each call.
+
 ## From 0.13 to 0.14 {#from-0-13}
 
 Three programs changed. The other tests differ by 5% or less, which is what the place of a function can change. The code of the programs is the same.

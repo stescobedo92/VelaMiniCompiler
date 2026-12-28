@@ -331,9 +331,10 @@ internal sealed partial class CSharpEmitter
     private static bool AlwaysLeaves(BlockSyntax block) => block.Statements.Count > 0 && block.Statements[^1] is ReturnStatementSyntax or BreakStatementSyntax or ContinueStatementSyntax;
 
     /// <summary>Finds what a body can do that limits the optimizer.</summary>
-    private void InspectBody(TextSpan body)
+    private void InspectBody(TextSpan body, string? function = null)
     {
         _body = body;
+        _shape = new BodyShape(function);
         _hasClosures = Mentions(body, "fn");
         _hasHandlers = Mentions(body, "try");
     }

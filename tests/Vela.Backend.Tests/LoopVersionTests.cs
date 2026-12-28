@@ -1,0 +1,269 @@
+using Xunit;
+
+namespace Vela.Backend.Tests;
+
+/// <summary>Loops that have a second version for data that the processor cannot guess.</summary>
+public sealed class LoopVersionTests
+{
+    private const string Condition = "p[k] && !q[k] && a[k] > x";
+
+    [Theory]
+    [InlineData("for k in 0..a.length { if TEST { total += 1; } }", true)]
+    [InlineData("for k in 0..=a.length - 1 { if TEST { total += 1; } }", true)]
+    [InlineData("var k = 0; while k < a.length { if TEST { total += 1; } k += 1; }", true)]
+    [InlineData("for k in 0..a.length { if TEST { continue; } total += k; }", true)]
+    [InlineData("for r in 0..3 { for k in 0..a.length { if TEST { total += r; } } }", true)]
+
+    // Each kind of variable comes back from the function of the second version.
+    [InlineData("for k in 0..a.length { if TEST { sum += Long(k); seen = !seen; total += 1; } }", true)]
+    [InlineData("for k in 0..a.length { if TEST { word = $\"{word}{k}\"; } }", true)]
+    [InlineData("for k in 0..a.length { if TEST { c = a; } total += c[k] & 3; }", true)]
+    [InlineData("for k in 0..a.length { if TEST { a[k] -= 1; } }", true)]
+    [InlineData("for k in 0..a.length { if TEST { list.append(k); } }", true)]
+
+    // The other version would have to leave the function, or keep what the loop has changed when it fails.
+    [InlineData("for k in 0..a.length { if TEST { total = k; break; } }", false)]
+    [InlineData("for k in 0..a.length { if TEST { return $\"at {k}\"; } }", false)]
+    [InlineData("try { for k in 0..a.length { if TEST { total += 1; } } } catch VelaRuntimeException error { print(total); }", false)]
+    [InlineData("let add = fn(n: Int) -> Int { return n + 1; }; for k in 0..a.length { if TEST { total = add(total); } }", false)]
+
+    // The value of a pattern is part of a variable that the emitter declares.
+    [InlineData("match some<Int>(x) { case Some(n) { for k in 0..a.length { if TEST { total += n; } } } case None { total = 1; } }", false)]
+
+    // The elements of an iteration can be far from the ones of the last one.
+    [InlineData("for k in 0..a.length step 3 { if TEST { total += 1; } }", false)]
+
+    // The loop inside is the one that takes the time.
+    [InlineData("for k in 0..a.length { if TEST { for r in 0..k { total += r & 1; } } }", false)]
+
+    // Loops with real numbers that the processor guesses well would be slower.
+    [InlineData("for k in 0..a.length { if TEST { real += 0.5; } }", false)]
+    public void ALoopHasTwoVersionsWhenBothDoTheSame(string loop, bool hasVersions)
+    {
+        var source = $$"""
+            fn run(p: Array<Bool>, q: Array<Bool>, a: Array<Int>, b: Array<Int>, list: List<Int>, x: Int) -> Text {
+                var total = 0;
+                var sum = 0L;
+                var seen = false;
+                var word = "";
+                var real = 0.0;
+                var c = b;
+                {{loop.Replace("TEST", Condition, StringComparison.Ordinal)}}
+                return $"{total} {sum} {seen} {word} {real} {c.length}";
+            }
+
+            fn main() -> Void {
+                for size in [0, 1, 15, 16, 17, 127, 128, 129, 1000] {
+                    for kind in 0..3 {
+                        let p = Array<Bool>(size);
+                        let q = Array<Bool>(size);
+                        let a = Array<Int>(size);
+                        let list = List<Int>();
+                        var n = size + kind;
+                        for k in 0..size {
+                            n = n * 32749 % 65521;
+                            p[k] = kind == 0 || n % 3 > 0;
+                            q[k] = kind == 1 && n % 5 > 2;
+                            a[k] = n % 9;
+                        }
+                        for x in 0..3 { print(run(p, q, a, Array<Int>(size + x), list, x)); }
+                        print(list.count);
+                        var numbers = 0;
+                        for k in 0..size { numbers = (numbers * 31 + a[k]) % 65521; }
+                        print(numbers);
+                    }
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(hasVersions, GeneratedProgram.Generate(source, optimize: true).Contains("VelaForecast", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AFailureInTheSecondVersionLeavesTheSameElements()
+    {
+        const string source = """
+            fn run(p: Array<Bool>, q: Array<Bool>, a: Array<Int>) -> Int {
+                var total = 0;
+                for k in 0..p.length + 1 {
+                    a[k] = 2000000000 - k;
+                    if p[k] && q[k] && a[k] > 0 { total += a[k]; a[k] = total; }
+                }
+                return total;
+            }
+
+            fn main() -> Void {
+                for size in [3, 20, 150] {
+                    for first in 0..size {
+                        let p = Array<Bool>(size);
+                        let q = Array<Bool>(size);
+                        let a = Array<Int>(size + 1);
+                        p[first] = true;
+                        q[first] = true;
+                        if first % 2 == 0 { p[size - 1] = true; q[size - 1] = true; }
+                        try {
+                            print(run(p, q, a));
+                        } catch VelaRuntimeException error {
+                            print(error.message);
+                        }
+                        for x in a { print(x); }
+                    }
+                }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Contains("VelaForecast", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALoopThatCallsItsFunctionHasBothVersionsInIt()
+    {
+        const string source = """
+            fn place(row: Int, n: Int, columns: Array<Bool>, left: Array<Bool>, right: Array<Bool>) -> Int {
+                if row == n { return 1; }
+                var total = 0;
+                for c in 0..n {
+                    if !columns[c] && !left[row + c] && !right[row - c + n] {
+                        columns[c] = true;
+                        left[row + c] = true;
+                        right[row - c + n] = true;
+                        total += place(row + 1, n, columns, left, right);
+                        columns[c] = false;
+                        left[row + c] = false;
+                        right[row - c + n] = false;
+                    }
+                }
+                return total;
+            }
+
+            fn main() -> Void {
+                for n in 1..8 { print(place(0, n, Array<Bool>(n), Array<Bool>(2 * n), Array<Bool>(2 * n + 1))); }
+            }
+            """;
+        Assert.Equal(string.Join(Environment.NewLine, [1, 0, 0, 2, 10, 4, 40, string.Empty]), GeneratedProgram.RunBothWays(source));
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("__velaForecast0.Starts()", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("__velaLoop0", generated, StringComparison.Ordinal);
+    }
+
+    // A function inside a method of a struct cannot use the fields of the struct.
+    [Theory]
+    [InlineData("class Counter(first: Int, least: Int) { var total: Int = first; var limit: Int = least;", true)]
+    [InlineData("struct Counter { var total: Int; var limit: Int;", false)]
+    public void AMethodHasASecondVersionThatCanUseItsFields(string start, bool hasVersions)
+    {
+        var source = $$"""
+            {{start}}
+                fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>) -> Int {
+                    var found = 0;
+                    for k in 0..a.length {
+                        if p[k] && !q[k] && a[k] > 2 { self.total += a[k]; found += self.limit; }
+                    }
+                    return found;
+                }
+            }
+
+            fn main() -> Void {
+                let p = Array<Bool>(1000);
+                let q = Array<Bool>(1000);
+                let a = Array<Int>(1000);
+                var n = 1;
+                for k in 0..1000 {
+                    n = n * 421 % 65521;
+                    p[k] = n % 2 == 0;
+                    q[k] = n % 3 == 0;
+                    a[k] = n % 5;
+                }
+                var counter = Counter(0, 2);
+                print($"{counter.count(p, q, a)} {counter.total}");
+                print($"{counter.count(q, p, a)} {counter.total}");
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(hasVersions, GeneratedProgram.Generate(source, optimize: true).Contains(".Starts()", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void EachThreadHasItsForecastsAndTheFunctionFindsThemFirst()
+    {
+        const string source = """
+            fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>) -> Int {
+                var total = 0;
+                for r in 0..3 { for k in 0..a.length { if p[k] && q[k] && a[k] > r { total += 1; } } }
+                return total;
+            }
+
+            fn main() -> Void { print(count(Array<Bool>(3), Array<Bool>(3), Array<Int>(3))); }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true).ReplaceLineEndings("\n");
+        Assert.Contains("[System.ThreadStatic] private static System.ValueTuple<VelaForecast> __velaFunction_count_0;", generated, StringComparison.Ordinal);
+
+        // Finding them can need a call. Later, it would take registers from the loops.
+        Assert.Contains("VelaArray<int> a)\n    {\n        ref System.ValueTuple<VelaForecast> __velaForecasts = ref __velaFunction_count_0;\n", generated, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFunctionInAValueHasItsOwnForecasts()
+    {
+        const string source = """
+            fn main() -> Void {
+                let p = Array<Bool>(300);
+                let q = Array<Bool>(300);
+                let a = Array<Int>(300);
+                for k in 0..300 { p[k] = k % 7 > 2; a[k] = k * 37 % 11; }
+                let count = fn(x: Int) -> Int {
+                    var total = 0;
+                    for k in 0..a.length { if p[k] && !q[k] && a[k] > x { total += k; } }
+                    return total;
+                };
+                for r in 0..50 { print(count(r % 11)); }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Contains("private static System.ValueTuple<VelaForecast> __velaFunction_main_", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ThreadsThatRunTheSameLoopGiveTheSameResults()
+    {
+        const string source = """
+            include vela.core.parallel as parallel;
+
+            fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>, x: Int) -> Int {
+                var total = 0;
+                for k in 0..a.length { if p[k] && !q[k] && a[k] > x { total += k; } }
+                return total;
+            }
+
+            fn main() -> Void {
+                let p = Array<Bool>(500);
+                let q = Array<Bool>(500);
+                let a = Array<Int>(500);
+                for k in 0..500 { p[k] = k * 7919 % 13 > 4; q[k] = k * 104729 % 17 > 11; a[k] = k * 37 % 11; }
+                let totals = parallel.map(0..400, fn(n: Int) -> Int { return count(p, q, a, n % 11); });
+                for total in totals { print(total); }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Contains("VelaForecast", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFunctionWithManyLoopsHasVersionsOfTheFirstOnes()
+    {
+        var loops = string.Concat(Enumerable.Repeat("for k in 0..a.length { if p[k] && q[k] && a[k] > 1 { total += 1; } } ", 20));
+        var source = $$"""
+            fn count(p: Array<Bool>, q: Array<Bool>, a: Array<Int>) -> Int {
+                var total = 0;
+                {{loops}}
+                return total;
+            }
+
+            fn main() -> Void { print(count(Array<Bool>(3), Array<Bool>(3), Array<Int>(3))); }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("__velaForecasts.Item7;", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain("__velaForecasts.Item8;", generated, StringComparison.Ordinal);
+    }
+}

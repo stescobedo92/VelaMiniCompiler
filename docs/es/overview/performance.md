@@ -131,6 +131,33 @@ Peticiones por segundo y, debajo, el tiempo en el que el 99 % de las peticiones 
 
 Go usa `net/http`, Rust usa axum y C# usa ASP.NET Core. Vela funciona sobre el mismo servidor que C#, así que una diferencia entre esos dos está en el código que lo rodea. La prueba solo se hizo en Windows, y Go y Rust suelen compararse en Linux. Mide en tu propio sistema antes de decidir.
 
+## Después de la 0.14 {#after-0-14}
+
+Estos cambios están en el repositorio y saldrán en la próxima versión. Son para los bucles cuyo camino depende de los datos.
+
+Un procesador empieza el código que sigue a una condición antes de saber el resultado. Cuando se equivoca, tira ese trabajo, y eso cuesta tanto como varias vueltas de un bucle corto. En `quicksort` y `queens` se equivocaba muy a menudo, y en eso se iba la mayor parte del tiempo.
+
+- **Varios elementos en una comparación.** `while a[i] < pivot { i += 1; }` solo mueve un índice. El programa compara cuatro elementos o más a la vez y va directamente al que termina el bucle.
+- **Un salto para varios elementos.** `!used[c] && !left[row + c] && !right[row - c + n]` tenía un salto por elemento. Cuando el programa ha visto que todos existen, los lee y salta una sola vez.
+- **Un índice que ya se leyó.** Después de `a[i]`, el programa sabe que `i` no es negativo y que `i + 1` cabe en un `Int`, así que `i += 1` no lleva comprobación.
+
+Los dos primeros hacen más trabajo para tener menos saltos, así que solo son más rápidos cuando el procesador se equivoca. Eso depende de los datos, así que el compilador escribe dos versiones del bucle y el programa elige mientras se ejecuta. Mira 128 vueltas de la versión nueva. Si el procesador las habría acertado, el bucle vuelve a la normal, que es la misma de antes, y lo intenta otra vez más tarde. Cada hilo elige por su cuenta.
+
+Todas las comprobaciones que pueden fallar siguen ahí. Si un elemento no existe, lo avisa el código normal, con el mismo mensaje, la misma línea y el mismo valor del índice que antes.
+
+| Cambio | Qué necesita |
+| --- | --- |
+| Varios elementos en una comparación | Un `while` que solo suma o resta 1, dentro de otro bucle que tenga por delante 256 elementos o más. Su condición compara el elemento de un `Array` o una `List` con un valor que no cambia, y también puede tener el límite del índice. Los elementos son `Bool` o números enteros que no sean `Decimal`. Necesita un procesador x64 |
+| Un salto para varios elementos | Tres o cuatro elementos de `Array` unidos con `&&` o `||` dentro de un bucle. Sus índices no cambian, o avanzan un elemento en cada vuelta |
+| Un índice que ya se leyó | Una variable `Int` |
+
+El bucle con dos versiones no puede tener `break`, `return`, un número real ni otro bucle que haga algo más que mover un índice. La función no puede ser genérica ni `async`, ni tener lambdas. Sin esas condiciones, el bucle queda como antes.
+
+Estos casos tardan más que antes:
+
+- Un bucle que recorre una y otra vez unos diez elementos, si uno de ellos cambia cada vez, tarda cerca del doble: 3 nanosegundos por elemento en vez de 1,5. El procesador se había aprendido los demás.
+- Una función que tiene uno de estos bucles, pero que casi siempre termina antes de llegar a él, tarda hasta un nanosegundo más en cada llamada.
+
 ## De la 0.13 a la 0.14 {#from-0-13}
 
 Cambian tres programas. Las demás pruebas varían un 5 % o menos, que es lo que puede cambiar el lugar de una función. El código de los programas es el mismo.

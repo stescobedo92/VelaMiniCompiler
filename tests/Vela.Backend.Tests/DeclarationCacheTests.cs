@@ -222,6 +222,24 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void ALoopWithTwoVersionsBringsItsForecast()
+    {
+        static VelaSourceDocument[] Program(string body) =>
+        [
+            Unit("count.vela", "fn count(p: Array<Bool>, a: Array<Int>) -> Int { var total = 0; for k in 0..a.length { if p[k] && a[k] > 1 && a[k] < 9 { total += 1; } } return total; }"),
+            Unit("other.vela", $"fn other(p: Array<Bool>, a: Array<Int>) -> Int {{ var total = 0; {body} return total; }}"),
+            Unit("main.vela", "fn main() -> Void { let p = Array<Bool>(9); let a = Array<Int>(9); print(count(p, a) + other(p, a)); }")
+        ];
+
+        const string Loop = "for k in 0..a.length { if p[k] && a[k] > 2 && a[k] < 5 { total += k; } }";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(Loop), cache, 0);
+        AssertSameAsClean(Program(Loop), cache, 3);
+        AssertSameAsClean(Program(Loop + Loop), cache, 2);
+        AssertSameAsClean(Program("total += 1;"), cache, 2);
+    }
+
+    [Fact]
     public void AnImportAliasIsPartOfEveryBodyInItsFile()
     {
         static VelaSourceDocument[] Program(string module) =>

@@ -7,6 +7,11 @@
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 
+### Performance
+
+- Loops whose path depends on the data have two versions, and the program chooses while it runs. In the new one, a `while` that only moves an index, such as `while a[i] < pivot { i += 1; }`, compares four or more elements at once on x64 processors, and an `&&` or `||` of three or four elements of arrays has one jump instead of one for each element. While the processor can guess how they end, the loop uses the normal version. See [what they need and which cases take longer](https://stescobedo92.github.io/VelaMiniCompiler/overview/performance.html#after-0-14).
+- `i += 1` and `i -= 1` have no check after the program has read or changed `a[i]`, because that index is not negative and the next one fits in an `Int`.
+
 ### Added
 
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
