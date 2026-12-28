@@ -170,7 +170,10 @@ internal static class RegistrySchema
         """,
 
         // Grows when the password or two-factor authentication changes, so that a sign-in that began before does not count.
-        "ALTER TABLE users ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 0;"
+        "ALTER TABLE users ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 0;",
+
+        // Sessions last 30 days at most, also the ones from before that limit.
+        "UPDATE sessions SET expires_at = min(expires_at, created_at + 2592000000);"
     ];
 
     public static void Migrate(RegistrySession session) => Migrate(session, Steps.Length);

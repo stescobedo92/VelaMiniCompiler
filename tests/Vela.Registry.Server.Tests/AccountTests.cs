@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -46,15 +48,107 @@ public sealed class AccountTests
     public async Task SessionsSlideWhileUsedAndExpireWhenIdle()
     {
         await using var registry = await RegistryFixture.CreateAsync();
-        using var ana = await registry.SignUpAsync("ana");
-        for (var week = 0; week < 3; week++)
+        using var used = await registry.SignUpAsync("ana");
+        using var idle = registry.OpenBrowser();
+        await Browser.SucceedAsync(idle.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        for (var use = 0; use < 2; use++)
         {
             registry.Clock.Advance(TimeSpan.FromDays(10));
+            await used.GetJsonAsync("api/v1/auth/me");
+        }
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await idle.GetAsync("api/v1/auth/me"));
+    }
+
+    [Fact]
+    public async Task ASessionEndsThirtyDaysAfterTheSignInHoweverMuchItIsUsed()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        for (var day = 0; day < 29; day++)
+        {
+            registry.Clock.Advance(TimeSpan.FromDays(1));
             await ana.GetJsonAsync("api/v1/auth/me");
         }
 
-        registry.Clock.Advance(TimeSpan.FromDays(15));
+        // A new token for the same session does not extend it.
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = "another-good-one" }));
+        registry.Clock.Advance(TimeSpan.FromDays(1));
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await ana.GetAsync("api/v1/auth/me"));
+    }
+
+    [Fact]
+    public async Task ASessionFromBeforeTheMaximumAgeEndsWithTheUpgrade()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        await registry.StopAsync();
+        var path = Path.Combine(registry.DataPath, RegistrySettings.DatabaseFile);
+        File.Delete(path);
+        var token = Secrets.CreateToken();
+        using (var old = new RegistrySession(new SqliteConnection($"Data Source={path};Pooling=False")))
+        {
+            old.Connection.Open();
+            RegistrySchema.Migrate(old, 5);
+            var now = registry.Clock.GetUtcNow();
+            old.Execute("INSERT INTO users(id, handle, email, password_hash, created_at) VALUES(1, 'ana', 'ana@example.test', '', 0)");
+            old.Execute(
+                "INSERT INTO sessions(hash, user_id, created_at, expires_at) VALUES($hash, 1, $created, $expires)",
+                ("$hash", Secrets.Hash(token)), ("$created", now.AddDays(-31)), ("$expires", now.AddDays(13)));
+        }
+
+        await registry.StartAsync();
+        using var ana = registry.OpenBrowser();
+        ana.Cookies.Add(registry.Address, new Cookie("vela-session", token));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await ana.GetAsync("api/v1/auth/me"));
+    }
+
+    [Fact]
+    public async Task SessionsAreListedAndEndWithThePassword()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var phone = await registry.SignUpAsync("ana");
+        registry.Clock.Advance(TimeSpan.FromMinutes(1));
+        using var laptop = registry.OpenBrowser();
+        await Browser.SucceedAsync(laptop.PostAsync("api/v1/auth/login", new { login = "ana", password = RegistryFixture.Password }));
+        using var bea = await registry.SignUpAsync("bea");
+        var sessions = (await laptop.GetJsonAsync("api/v1/account/sessions")).EnumerateArray().ToArray();
+        Assert.Equal([true, false], sessions.Select(static session => session.GetProperty("current").GetBoolean()));
+        Assert.All(sessions, static session => Assert.Equal(14, (session.GetProperty("expiresAt").GetDateTimeOffset() - session.GetProperty("createdAt").GetDateTimeOffset()).TotalDays));
+        var id = sessions[1].GetProperty("id").GetString()!;
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await EndAsync(bea, id, null));
+        registry.Clock.Advance(TimeSpan.FromMinutes(11));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "password_required", await EndAsync(laptop, id, null));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_credentials", await EndAsync(laptop, id, "wrong-password"));
+        await phone.GetJsonAsync("api/v1/auth/me");
+        await Browser.SucceedAsync(EndAsync(laptop, id, RegistryFixture.Password));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await phone.GetAsync("api/v1/auth/me"));
+        Assert.Single((await laptop.GetJsonAsync("api/v1/account/sessions")).EnumerateArray());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await EndAsync(laptop, id, null));
+
+        static Task<HttpResponseMessage> EndAsync(Browser browser, string id, string? password) =>
+            browser.PostAsync($"api/v1/account/sessions/{id}/end", new { password });
+    }
+
+    [Fact]
+    public async Task OneSessionTooManyEndsTheOldest()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var first = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var guard = registry.Services.GetRequiredService<RequestGuard>();
+        var proven = await registry.Services.GetRequiredService<AccountService>().SignInAsync(
+            new LoginRequest("ana", RegistryFixture.Password, null), network: 1, CancellationToken.None);
+        for (var count = 1; count < RequestGuard.MaxSessions; count++)
+        {
+            registry.Clock.Advance(TimeSpan.FromSeconds(1));
+            await guard.SignInAsync(new DefaultHttpContext(), proven);
+        }
+
+        Assert.Equal(RequestGuard.MaxSessions, (await first.GetJsonAsync("api/v1/account/sessions")).GetArrayLength());
+        await guard.SignInAsync(new DefaultHttpContext(), proven);
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await first.GetAsync("api/v1/auth/me"));
+        await bea.GetJsonAsync("api/v1/auth/me");
     }
 
     [Theory]
@@ -240,7 +334,8 @@ public sealed class AccountTests
         [
             (HttpMethod.Post, "api/v1/auth/login"), (HttpMethod.Post, "api/v1/auth/register"), (HttpMethod.Post, "api/v1/auth/logout"),
             (HttpMethod.Put, "api/v1/account/profile"), (HttpMethod.Put, "api/v1/account/password"), (HttpMethod.Post, "api/v1/account/api-keys"),
-            (HttpMethod.Post, "api/v1/account/two-factor/setup"), (HttpMethod.Post, "api/v1/account/two-factor/disable"),
+            (HttpMethod.Post, "api/v1/account/two-factor/setup"), (HttpMethod.Post, "api/v1/account/two-factor/enable"),
+            (HttpMethod.Post, "api/v1/account/two-factor/disable"), (HttpMethod.Post, "api/v1/account/sessions/x/end"),
             (HttpMethod.Delete, "api/v1/account/api-keys/x"), (HttpMethod.Post, "api/v1/account/invitations/x/accept"),
             (HttpMethod.Put, "api/v1/packages/x/1.0.0/listing"), (HttpMethod.Put, "api/v1/packages/x/1.0.0/deprecation"),
             (HttpMethod.Post, "api/v1/packages/x/owners"), (HttpMethod.Delete, "api/v1/packages/x/owners/y"), (HttpMethod.Post, "api/v1/packages/x/report"),
@@ -258,7 +353,7 @@ public sealed class AccountTests
     {
         await using var registry = await RegistryFixture.CreateAsync();
         using var browser = registry.OpenBrowser();
-        foreach (var path in new[] { "auth/me", "account/packages", "account/api-keys", "account/invitations", "admin/prefixes", "admin/reports" })
+        foreach (var path in new[] { "auth/me", "account/packages", "account/api-keys", "account/sessions", "account/invitations", "admin/prefixes", "admin/reports" })
         {
             await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await browser.GetAsync("api/v1/" + path));
         }

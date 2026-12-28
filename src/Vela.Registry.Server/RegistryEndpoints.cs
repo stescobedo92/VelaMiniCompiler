@@ -170,6 +170,13 @@ internal static class RegistryEndpoints
             await accounts.DeleteApiKeyAsync((await guard.RequireSessionAsync(context)).UserId, id, context.RequestAborted);
             return Results.NoContent();
         });
+        account.MapGet("/sessions", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
+            accounts.Sessions(await guard.RequireSessionAsync(context)));
+        account.MapPost("/sessions/{id}/end", static async (HttpContext context, RequestGuard guard, AccountService accounts, string id, ConfirmationRequest request) =>
+        {
+            await accounts.EndSessionAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
+            return Results.NoContent();
+        });
         account.MapGet("/invitations", static async (HttpContext context, RequestGuard guard, PackageManager packages) =>
             packages.Invitations((await guard.RequireSessionAsync(context)).UserId));
         account.MapPost("/invitations/{id}/accept", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id) =>

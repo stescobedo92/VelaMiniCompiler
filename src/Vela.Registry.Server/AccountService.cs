@@ -24,6 +24,9 @@ internal sealed class AccountService(
     /// <summary>How long a session may create API keys after its password was typed.</summary>
     private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
 
+    // Names a session with the first 64 bits of its hash, which say nothing about the token.
+    private const string SessionId = "lower(hex(substr(hash, 1, 8)))";
+
     private static readonly string[] ReservedHandles = ["admin", "administrator", "api", "registry", "root", "security", "support", "system", "vela"];
     private static readonly object HasherUser = new();
 
@@ -307,6 +310,26 @@ internal sealed class AccountService(
             throw RegistryProblem.NotFound("There is no such API key.");
         }
     }, cancellationToken);
+
+    /// <summary>The open sessions of the caller's account, from the newest sign-in to the oldest.</summary>
+    public IReadOnlyList<SessionResponse> Sessions(Caller caller) => database.Read(session => session.All(
+        $"SELECT {SessionId}, created_at, expires_at, hash = $current FROM sessions WHERE user_id = $user AND expires_at > $now ORDER BY created_at DESC, hash",
+        static row => new SessionResponse(row.GetString(0), row.Time(1), row.Time(2), row.GetBoolean(3)),
+        ("$current", caller.Session), ("$user", caller.UserId), ("$now", clock.GetUtcNow())));
+
+    /// <summary>Ends one session of the caller's account. A session left open or stolen needs the password to close the others.</summary>
+    public async Task EndSessionAsync(Caller caller, string id, ConfirmationRequest request, CancellationToken cancellationToken)
+    {
+        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(session =>
+        {
+            caller.EnsureStillValid(session);
+            if (session.Execute($"DELETE FROM sessions WHERE user_id = $user AND {SessionId} = $id", ("$user", caller.UserId), ("$id", id)) == 0)
+            {
+                throw RegistryProblem.NotFound("There is no such session.");
+            }
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     public OwnerProfile Owner(string handle) => database.Read(session => session.First(
         """

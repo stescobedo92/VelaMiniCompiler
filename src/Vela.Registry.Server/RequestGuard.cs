@@ -59,7 +59,14 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
     public const string ApiKeyHeader = "X-Vela-ApiKey";
     public const string BrowserHeader = "X-Vela-Request";
 
+    /// <summary>How many sessions an account can have. One more sign-in ends the oldest.</summary>
+    public const int MaxSessions = 50;
+
+    /// <summary>How long a session lasts after its last use.</summary>
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromDays(14);
+
+    /// <summary>How long a session lasts after the sign-in, however much it is used.</summary>
+    private static readonly TimeSpan MaxSessionAge = TimeSpan.FromDays(30);
 
     /// <summary>Gets the cookie name. The <c>__Host-</c> prefix makes browsers require Secure, Path=/ and no Domain.</summary>
     private string CookieName { get; } = settings.RequireHttps ? "__Host-vela-session" : "vela-session";
@@ -82,21 +89,24 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         var hash = Secrets.Hash(token);
         var found = database.Read(session => session.First(
             """
-            SELECT u.id, u.handle, u.is_admin, s.expires_at, s.confirmed_at FROM sessions s JOIN users u ON u.id = s.user_id
+            SELECT u.id, u.handle, u.is_admin, s.expires_at, s.confirmed_at, s.created_at FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.hash = $hash AND s.expires_at > $now AND u.disabled_at IS NULL
             """,
-            static row => (Id: row.GetInt64(0), Handle: row.GetString(1), Admin: row.GetBoolean(2), Expires: row.Time(3), Confirmed: row.Time(4)),
+            static row => (Id: row.GetInt64(0), Handle: row.GetString(1), Admin: row.GetBoolean(2), Expires: row.Time(3), Confirmed: row.Time(4),
+                Created: row.Time(5)),
             ("$hash", hash), ("$now", now)));
         if (found.Handle is null)
         {
             throw RegistryProblem.Unauthenticated();
         }
 
-        // The session slides forward, with at most one write a day.
-        if (found.Expires - now < SessionLifetime - TimeSpan.FromDays(1))
+        // The session slides forward with at most one write a day, and one more when it reaches its maximum age.
+        var (expires, last) = (now + SessionLifetime, found.Created + MaxSessionAge);
+        expires = expires < last ? expires : last;
+        if (expires - found.Expires > TimeSpan.FromDays(1) || (expires == last && found.Expires < last))
         {
             await database.WriteAsync(
-                session => session.Execute("UPDATE sessions SET expires_at = $expires WHERE hash = $hash", ("$expires", now + SessionLifetime), ("$hash", hash)),
+                session => session.Execute("UPDATE sessions SET expires_at = $expires WHERE hash = $hash", ("$expires", expires), ("$hash", hash)),
                 context.RequestAborted).ConfigureAwait(false);
             WriteCookie(context, token);
         }
@@ -173,6 +183,9 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         var now = clock.GetUtcNow();
         await database.WriteAsync(session =>
         {
+            session.Execute(
+                "DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id = $user ORDER BY created_at DESC LIMIT -1 OFFSET $kept)",
+                ("$user", account.Id), ("$kept", MaxSessions - 1));
             if (session.Execute(
                 """
                 INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at)

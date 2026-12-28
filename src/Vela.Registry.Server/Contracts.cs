@@ -169,6 +169,15 @@ internal sealed record CreatedApiKey(
     string Id, string Name, IReadOnlyList<string> Scopes, string Pattern, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? LastUsedAt, string Secret)
     : ApiKeyResponse(Id, Name, Scopes, Pattern, CreatedAt, ExpiresAt, LastUsedAt);
 
+/// <param name="Id">Names the session in this API; it is not its token.</param>
+/// <param name="CreatedAt">When the account signed in.</param>
+/// <param name="ExpiresAt">When it ends if nobody uses it again.</param>
+/// <param name="Current">Whether the request came from this session.</param>
+internal sealed record SessionResponse(string Id, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool Current);
+
+/// <param name="Password">The account's password; needed when the sign-in is not recent.</param>
+internal sealed record ConfirmationRequest(string? Password);
+
 internal sealed record InvitationResponse(string PackageId, string InvitedBy, DateTimeOffset CreatedAt);
 
 internal sealed record PendingInvitation(string Handle, string InvitedBy, DateTimeOffset CreatedAt);
@@ -222,6 +231,8 @@ internal sealed record RestoreSearchResult(string Name, string Version, string K
 [JsonSerializable(typeof(ApiKeyRequest))]
 [JsonSerializable(typeof(IReadOnlyList<ApiKeyResponse>))]
 [JsonSerializable(typeof(CreatedApiKey))]
+[JsonSerializable(typeof(IReadOnlyList<SessionResponse>))]
+[JsonSerializable(typeof(ConfirmationRequest))]
 [JsonSerializable(typeof(IReadOnlyList<InvitationResponse>))]
 [JsonSerializable(typeof(IReadOnlyList<PendingInvitation>))]
 [JsonSerializable(typeof(ListingRequest))]

@@ -127,9 +127,11 @@ the operator of the server can [remove one](#removal).
   sends them knows the password.
 - Two-factor authentication uses time-based codes, with ten recovery codes that
   work once. A code cannot be used twice.
-- Sessions last 14 days, in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie.
-  A request that uses the cookie to change something must come from the site's
-  own origin.
+- A session ends 14 days after its last use, and 30 days after the sign-in at the
+  latest. It is in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie. A request
+  that uses the cookie to change something must come from the site's own origin.
+- An account can have 50 sessions, and one more sign-in ends the oldest. The person
+  can [see their sessions and end one](#sessions).
 - API keys and sessions are random, and the database has only their hashes. The
   log never contains them.
 - Creating an API key needs the password again when more than ten minutes passed
@@ -140,6 +142,20 @@ the operator of the server can [remove one](#removal).
   with a new token, so a copy of its cookie stops working.
 - An invitation to own a package is withdrawn when the owner who sent it is removed.
   Owners can see and withdraw the pending ones.
+
+### List and end sessions {#sessions}
+
+These requests use the session cookie, like the rest of the account:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/account/sessions` | The open sessions: `id`, `createdAt`, `expiresAt` and whether it is the `current` one |
+| `POST /api/v1/account/sessions/ID/end` | Ends one. The body is `{"password": "..."}`, or `{}` in the ten minutes after the sign-in |
+
+The list does not say from which address or browser each session came, because the
+server does not store it. To end all the others, change the password.
+
+### Your part {#account-risks}
 
 Two points need your attention:
 

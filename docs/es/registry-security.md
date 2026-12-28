@@ -97,11 +97,25 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 - Las contraseñas usan el sistema de resúmenes de ASP.NET Core. Tras diez contraseñas incorrectas en 15 minutos, el nombre escrito queda bloqueado para la red que las envió, y tras cien, para todas. Así, quien es dueño de la cuenta puede entrar desde otro lugar mientras alguien prueba contraseñas. El nombre de usuario y el correo se cuentan por separado, para que las respuestas no revelen que pertenecen a la misma cuenta.
 - Diez códigos incorrectos de la verificación en dos pasos bloquean la cuenta para todas las redes, porque quien los envía conoce la contraseña.
 - La verificación en dos pasos usa códigos temporales y diez códigos de recuperación de un solo uso. Un código no sirve dos veces.
-- Las sesiones duran 14 días en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
+- Una sesión termina 14 días después de su último uso y, como máximo, 30 días después de iniciarse. Está en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
+- Una cuenta puede tener 50 sesiones, y un inicio de sesión más cierra la más antigua. Cada persona puede [ver sus sesiones y cerrar una](#sessions).
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
 - Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
 - Tras cualquiera de los dos cambios, el servidor rechaza los inicios de sesión y las solicitudes que empezaron antes con las credenciales anteriores. La sesión que cambió la contraseña sigue con un token nuevo, así que una copia de su cookie deja de servir.
 - Una invitación para ser propietario se retira cuando deja de serlo quien la envió. Los propietarios pueden ver y retirar las pendientes.
+
+### Ver y cerrar sesiones {#sessions}
+
+Estas solicitudes usan la cookie de sesión, como las demás de la cuenta.
+
+| Solicitud | Resultado |
+| --- | --- |
+| `GET /api/v1/account/sessions` | Las sesiones abiertas, con `id`, `createdAt`, `expiresAt` y si es la actual (`current`) |
+| `POST /api/v1/account/sessions/ID/end` | Cierra una. El cuerpo es `{"password": "..."}`, o `{}` en los diez minutos posteriores al inicio de sesión |
+
+La lista no dice desde qué dirección o navegador se abrió cada sesión, porque el servidor no lo guarda. Para cerrar todas las demás, cambia la contraseña.
+
+### Lo que queda en tus manos {#account-risks}
 
 Hay dos puntos que requieren tu atención.
 
