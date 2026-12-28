@@ -18,16 +18,6 @@
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
 
-### Security
-
-- **Registry server:** the log has a line for each sign-in, change of an account, key, package or owner, and each refused change, with the account, the key and the address. `audit` also lists `create-admin` and `reset-password`. See [the events](https://stescobedo92.github.io/VelaMiniCompiler/registry-security.html#security-log).
-- **Registry server:** the answers have a restrictive `Content-Security-Policy` and `Referrer-Policy`, and `Strict-Transport-Security` over HTTPS. If your proxy adds the last one, remove it there.
-- **Registry server:** a new package name cannot differ from another one only in its separators, such as `acme-http` and `acme.http`. A reserved prefix also covers the names with other separators. Existing packages do not change.
-- **Registry server:** a new password cannot be one of the most used ones. The handle, the email address and the name of the registry do not count towards its length. Current passwords keep working.
-- **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.
-- **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.
-- **Registry server:** after a change of password or of two-factor authentication, or after `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that makes the change gets a new token.
-
 ### Fixed
 
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
@@ -36,6 +26,13 @@
 ### Security
 
 - **Collections:** `HashSet`, `OrderedMap`, `SortedMap`, `MultiMap`, `LruCache`, `UnionFind` and `HashMap`, except `HashMap<Int, Int>`, which has its own table, compute the hash of numbers, `Date`, `Instant` and `Uuid` with a secret of the process. An operation keeps its expected cost with any of these keys that a client sends. Finding a number takes 2 or 3 ns more in a small set, which is about twice the time, and 6 to 9 ns more among a million random numbers. Adding one usually takes up to 30% more. The largest differences are with a million keys, where finding can take 2.5 times as long with `Double` and 3.5 times with a `Decimal` of more than 19 digits. Compile your programs again.
+- **Registry server:** the log has a line for each sign-in, change of an account, key, package or owner, and each refused change, with the account, the key and the address. `audit` also lists `create-admin` and `reset-password`. See [the events](https://stescobedo92.github.io/VelaMiniCompiler/registry-security.html#security-log).
+- **Registry server:** the answers have a restrictive `Content-Security-Policy` and `Referrer-Policy`, and `Strict-Transport-Security` over HTTPS. If your proxy adds the last one, remove it there.
+- **Registry server:** a new package name cannot differ from another one only in its separators, such as `acme-http` and `acme.http`. A reserved prefix also covers the names with other separators. Existing packages do not change.
+- **Registry server:** a new password cannot be one of the most used ones. The handle, the email address and the name of the registry do not count towards its length. Current passwords keep working.
+- **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.
+- **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.
+- **Registry server:** after a change of password or of two-factor authentication, or after `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that makes the change gets a new token.
 
 ### Documentation
 
