@@ -449,6 +449,13 @@ internal sealed partial class CSharpEmitter
             EmitStructEquality(EscapeIdentifier(symbol.Key) + genericSuffix, values);
         }
 
+        if (symbol.Key != declaration.Identifier.Text)
+        {
+            // .NET would show the name that the type has in C#.
+            _writer.WriteLine();
+            _writer.WriteLine($"public override string ToString() => typeof({EscapeIdentifier(symbol.Key)}{genericSuffix}).ToString().Replace({QuoteString(symbol.Key)}, {QuoteString(declaration.Identifier.Text)}, global::System.StringComparison.Ordinal);");
+        }
+
         var previousObject = _currentObject;
         _currentObject = symbol;
         try

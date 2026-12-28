@@ -94,8 +94,6 @@ internal sealed partial class CSharpEmitter
     private string? CurrentOwner => _currentRecord ?? _currentObject?.Key;
     private bool _isInConstructor;
 
-    // The functions of the program belong to a class of their own.
-    private string FunctionQualifier => CurrentOwner is null && !_isInConstructor ? string.Empty : "Program.";
     private bool _libraryMode;
     private string _libraryPackageName = string.Empty;
     private readonly List<VelaFfiExport> _ffiExports = [];
@@ -1012,7 +1010,7 @@ internal sealed partial class CSharpEmitter
         var functionKey = _modules.FunctionKey(name.Identifier);
         if (_functions.TryGetValue(functionKey, out var function))
         {
-            return EmitFunctionName(name.Identifier, functionKey, function, expected);
+            return EmitFunctionName(name.Identifier, functionKey, function, scope, expected);
         }
 
         var typeKey = _modules.TypeKey(name.Identifier);
@@ -1027,14 +1025,21 @@ internal sealed partial class CSharpEmitter
         return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(name.Identifier.Text));
     }
 
+    /// <summary>
+    /// Returns what goes before the name of a function in C#. The functions belong to a class of their own, and the methods of a
+    /// type and the variables around the call, such as a parameter, hide them there, but not in Vela.
+    /// </summary>
+    private string FunctionQualifier(string key, Scope scope) =>
+        CurrentOwner is null && !_isInConstructor && !scope.IsTaken(key) ? string.Empty : "Program.";
+
     /// <summary>Emits a function that is used as a value. A generic function takes its type arguments from the expected type.</summary>
-    private ExpressionResult EmitFunctionName(SyntaxToken name, string key, FunctionSymbol function, VelaType? expected)
+    private ExpressionResult EmitFunctionName(SyntaxToken name, string key, FunctionSymbol function, Scope scope, VelaType? expected)
     {
         _modules.CheckFunction(name, key);
         ReferenceTopLevel(name, key);
         var syntax = function.Syntax;
         ReportAttributeUse(syntax.Attributes ?? [], name.Span, $"function '{syntax.Identifier.Text}'");
-        var code = FunctionQualifier + EscapeIdentifier(key);
+        var code = FunctionQualifier(key, scope) + EscapeIdentifier(key);
         var returnType = ResolveType(syntax.ReturnType, function.GenericNames, syntax.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
         var type = CreateFunctionType(
             [.. syntax.Parameters.Select(parameter => ResolveType(parameter.Type, function.GenericNames, parameter.Type.Span))],
@@ -1098,7 +1103,7 @@ internal sealed partial class CSharpEmitter
 
         if (ResolveModule(member.Receiver, scope) is { } module)
         {
-            return EmitModuleMember(member.Member, module, expected);
+            return EmitModuleMember(member.Member, module, scope, expected);
         }
 
         return EmitMemberOf(member, EmitExpression(member.Receiver, scope));
@@ -2074,7 +2079,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3006", call.Span, "Enum variants do not accept type arguments.");
         }
 
-        var arguments = EmitArguments(call, new CallTarget($"variant '{enumName.Text}.{variantName.Text}'", variant.Fields, [], []), [], scope);
+        var arguments = EmitArguments(call, new CallTarget($"variant '{enumName.Text}.{variantName.Text}'", variant.Fields, [], [], HasFields: true), [], scope);
         return new ExpressionResult(type, $"{target}({arguments})");
     }
 

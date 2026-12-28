@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -64,18 +66,32 @@ internal static class GeneratedProgram
     {
         var generated = Generate(source, optimize);
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
-        generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
+        var bytes = Build(generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal), CSharpOptions);
+        return () => Execute(bytes);
+    }
+
+    /// <summary>Compiles a library and returns the address of each function that it exports, by its symbol.</summary>
+    public static Dictionary<string, nint> Exports(string source, string package)
+    {
+        var library = VelaCompiler.CompileLibrary(new SourceText(source, "library.vela"), package);
+        Assert.Empty(library.Compilation.Diagnostics);
+        var image = Build(library.Compilation.GeneratedSource!, CSharpOptions.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        return Assembly.Load(image).GetType("Vela.Generated.VelaExports", throwOnError: true)!.GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .ToDictionary(static method => method.GetCustomAttribute<UnmanagedCallersOnlyAttribute>()!.EntryPoint!, static method => method.MethodHandle.GetFunctionPointer());
+    }
+
+    private static byte[] Build(string generated, CSharpCompilationOptions csharp)
+    {
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(
             "Generated" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(Usings, options), CSharpSyntaxTree.ParseText(generated, options)],
             References,
-            CSharpOptions);
+            csharp);
         using var image = new MemoryStream();
         var emitted = compilation.Emit(image);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)) + Environment.NewLine + generated);
-        var bytes = image.ToArray();
-        return () => Execute(bytes);
+        return image.ToArray();
     }
 
     private static string Execute(byte[] image)

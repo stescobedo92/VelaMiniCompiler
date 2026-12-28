@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Vela.Core.Source;
@@ -64,6 +65,85 @@ public sealed class GeneratedNameTests
             fn use(twice: Int = 2, other: Int = twice + 1) -> Int { return if twice == 2 { twice(3) + other } else { twice(3) + twice }; }
 
             """ + "fn main() -> Void { " + statements + " }"));
+
+    /// <summary>A default value is written at the call, where a variable can have the name of the function that it uses.</summary>
+    [Theory]
+    [InlineData("print(run(fn(x: Int) -> Int { return 100; }));", "106")]
+    [InlineData("for twice in 1..3 { print(apply(twice)); }", "2 4")]
+    [InlineData("for twice in 1..3 { print(add(twice)); }", "11 12")]
+    [InlineData("for twice in 1..3 { let f: Fn<(Int), Int> = Tool().get(); print(f(twice)); }", "2 4")]
+    public void AVariableDoesNotHideTheFunctionOfADefaultValue(string statements, string expected) =>
+        Assert.Equal(expected, Lines("""
+            fn twice(x: Int) -> Int { var sum = 0; for i in 0..2 { sum += x; } return sum; }
+            fn apply(x: Int, f: Fn<(Int), Int> = twice) -> Int { return f(x); }
+            fn add(x: Int, y: Int = twice(5)) -> Int { return x + y; }
+            fn run(twice: Fn<(Int), Int>) -> Int { return apply(3) + twice(0); }
+            class Tool() { fn get() -> Fn<(Int), Int> { return twice; } }
+
+            """ + "fn main() -> Void { " + statements + " }"));
+
+    [Theory]
+    [InlineData("System")]
+    [InlineData("Clone")]
+    [InlineData("Task")]
+    [InlineData("__velaCallArg0")]
+    public void AnArgumentCanNameAFieldOrAParameterWithAnyName(string name)
+    {
+        // A record cannot have a field called Clone.
+        var field = name == "Clone" ? "Copy" : name;
+        Assert.Equal("1 2 1 2 1 2 1 2 1 2", Lines($$"""
+            record R { {{field}}: Int; n: Int; }
+            struct S { {{name}}: Int; n: Int; }
+            enum E { None, Some({{name}}: Int, n: Int) }
+            class C({{name}}: Int, n: Int) { fn show() -> Void { print({{name}}); print(n); } }
+            fn show({{name}}: Int, n: Int) -> Void { print({{name}}); print(n); }
+            fn main() -> Void {
+                let r = R(n: 2, {{field}}: 1); print(r.{{field}}); print(r.n);
+                let s = S(n: 2, {{name}}: 1); print(s.{{name}}); print(s.n);
+                match E.Some(n: 2, {{name}}: 1) { case Some(a, b) { print(a); print(b); } case None { } }
+                C(n: 2, {{name}}: 1).show();
+                show(n: 2, {{name}}: 1);
+            }
+            """));
+    }
+
+    /// <summary>These types have another name in C#, which a program does not show.</summary>
+    [Fact]
+    public void ATypeShowsItsOwnName() => Assert.Equal(
+        "Vela.Generated.Clone|Vela.Generated.Plain|Vela.Generated.Task`1[System.Int32]|<Vela.Generated.System>|Cannot unbox value of type 'Clone' as 'Int32'.|Cannot unbox value of type 'Int32' as 'System'.",
+        string.Join('|', GeneratedProgram.RunBothWays("""
+            class Clone(x: Int) { }
+            class Plain(x: Int) { }
+            class Task<T>(x: T) { }
+            struct System { x: Int; }
+            fn main() -> Void {
+                print(Clone(1));
+                print(Plain(1));
+                print(Task(1));
+                print($"<{System(1)}>");
+                let object: Any = Clone(1);
+                try { print(unbox<Int>(object)); } catch VelaRuntimeException error { print(error.message); }
+                let number: Any = 1;
+                try { print(unbox<System>(number).x); } catch VelaRuntimeException error { print(error.message); }
+            }
+            """).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(static line => line.Split(" (program.vela")[0])));
+
+    /// <summary>The library exports the function of the program, not a member of every type with the same name.</summary>
+    [Theory]
+    [InlineData("", "Equals")]
+    [InlineData("", "ReferenceEquals")]
+    [InlineData("", "System")]
+    [InlineData("", "Task")]
+    [InlineData("", "add")]
+    [InlineData("module sample;", "add")]
+    public void ALibraryExportsTheFunctionWithTheName(string module, string name)
+    {
+        var exports = GeneratedProgram.Exports($"{module} public ffi fn {name}(a: Int, b: Int) -> Int {{ return a * 10 + b; }}", "sample");
+        Assert.Equal(12, Marshal.GetDelegateForFunctionPointer<Export>(exports[$"vela_sample_{name}"])(1, 2));
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int Export(int a, int b);
 
     /// <summary>Every type of C# has members with some of these names, and a record has others.</summary>
     [Theory]

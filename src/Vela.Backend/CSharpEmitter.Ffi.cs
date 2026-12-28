@@ -75,10 +75,11 @@ internal sealed partial class CSharpEmitter
 
         var exportReturn = VelaAbiEmitter.ExportReturnCSharpType(returnType);
         var arguments = function.Parameters.Select((parameter, index) => FfiIncomingCode(parameterTypes[index], EscapeIdentifier(parameter.Identifier.Text)));
-        var invocation = $"Program.{EscapeIdentifier(function.Identifier.Text)}({string.Join(", ", arguments)})";
+        var name = EscapeIdentifier(_modules.FunctionKey(function.Identifier));
+        var invocation = $"Program.{name}({string.Join(", ", arguments)})";
         var hasResultPointer = returnType.IsSameAs(VelaType.Text) || returnType.IsSameAs(VelaType.Decimal) || returnType.Name is "Array" or "Option";
         _writer.WriteLine($"[UnmanagedCallersOnly(EntryPoint = \"{symbol}\", CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
-        _writer.WriteLine($"public static {(hasResultPointer ? "unsafe " : string.Empty)}{exportReturn} {EscapeIdentifier(function.Identifier.Text)}({parameters}{outClause})");
+        _writer.WriteLine($"public static {(hasResultPointer ? "unsafe " : string.Empty)}{exportReturn} {name}({parameters}{outClause})");
         _writer.WriteLine("{");
         _writer.Indent();
         if (!VelaAbiEmitter.UsesStatusOutProtocol(returnType))

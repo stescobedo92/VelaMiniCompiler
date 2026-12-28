@@ -33,6 +33,29 @@ public sealed class SafetyRuntimeTests
         Assert.Contains("test:3:1", nullReference.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>The compiler writes the module before a name that is repeated, or that C# also uses.</summary>
+    [Theory]
+    [InlineData(typeof(__t0__Task), "Task")]
+    [InlineData(typeof(__t10_my_ustock_da_Item), "Item")]
+    [InlineData(typeof(__t1_a___velaX), "__velaX")]
+    [InlineData(typeof(__t99999999999_a), "__t99999999999_a")]
+    [InlineData(typeof(__temporary), "__temporary")]
+    [InlineData(typeof(__t2x), "__t2x")]
+    [InlineData(typeof(int), "Int32")]
+    public void TheNameOfATypeIsTheOneOfTheProgram(Type type, string expected) => Assert.Equal(expected, VelaTypeName.Of(type));
+
+    private sealed class __t0__Task;
+
+    private sealed class __t10_my_ustock_da_Item;
+
+    private sealed class __t1_a___velaX;
+
+    private sealed class __t99999999999_a;
+
+    private sealed class __temporary;
+
+    private sealed class __t2x;
+
     [Fact]
     public void Array_UsesFixedStorageAndSourceAwareBoundsErrors()
     {
