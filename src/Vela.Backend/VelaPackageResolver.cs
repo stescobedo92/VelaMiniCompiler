@@ -273,7 +273,7 @@ public sealed partial class VelaPackageResolver
     internal static Dictionary<string, VelaPackageLockPackage> ReadLock(string manifestPath)
     {
         var path = Path.Combine(Path.GetDirectoryName(manifestPath)!, "vela.lock");
-        if (!File.Exists(path))
+        if (!LockExists(path))
         {
             return new Dictionary<string, VelaPackageLockPackage>(StringComparer.OrdinalIgnoreCase);
         }
@@ -330,12 +330,22 @@ public sealed partial class VelaPackageResolver
         var content = FormatLock(graph);
         if (!LockHasContent(graph, content))
         {
+            // A link comes with the sources of the project, so it does not decide which file of this computer changes.
+            if (new FileInfo(graph.LockFilePath).LinkTarget is not null)
+            {
+                throw new VelaPackageException($"'{graph.LockFilePath}' is a link, and Vela does not write through it. Remove it and try again.");
+            }
+
             File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
     }
 
+    // For .NET, a link that points to nothing is a file that exists and cannot be read.
+    private static bool LockExists(string path) =>
+        File.Exists(path) && File.ResolveLinkTarget(path, returnFinalTarget: true) is null or { Exists: true };
+
     private static bool LockHasContent(VelaPackageGraph graph, string content) =>
-        File.Exists(graph.LockFilePath)
+        LockExists(graph.LockFilePath)
         && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal);
 
     private static string FormatLock(VelaPackageGraph graph)

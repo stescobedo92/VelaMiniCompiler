@@ -58,6 +58,38 @@ public sealed class PackageLockTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALockFileThatIsALinkIsNotWritten(bool targetExists)
+    {
+        var directory = CreateDirectory();
+        var outside = CreateDirectory();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory, "src"));
+            File.WriteAllText(Path.Combine(directory, "vela.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nkind = \"application\"\n");
+            File.WriteAllText(Path.Combine(directory, "src", "main.vela"), "fn main() -> Void { }");
+            var target = Path.Combine(outside, "settings.json");
+            if (targetExists)
+            {
+                File.WriteAllText(target, "{}");
+            }
+
+            File.CreateSymbolicLink(Path.Combine(directory, "vela.lock"), target);
+
+            var failure = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.Resolve(directory));
+
+            Assert.Contains("vela.lock' is a link", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(targetExists ? "{}" : null, File.Exists(target) ? File.ReadAllText(target) : null);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(null, "https://a.example/v3/index.json", "1.0.0", "https://a.example/v3/index.json", "v1.0.0 (new)")]
     [InlineData("1.0.0", "https://a.example/v3/index.json", "1.0.0", "https://a.example/v3/index.json", null)]
     [InlineData("1.0.0", "https://a.example/v3/", "1.0.0", "https://a.example/v3/index.json", null)]
