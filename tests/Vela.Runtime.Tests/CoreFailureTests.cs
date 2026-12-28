@@ -66,6 +66,18 @@ public sealed partial class CoreFailureTests : IDisposable
     }
 
     [Fact]
+    public void AnEnormousTextIsValid()
+    {
+        // Three bytes for each character do not fit in an array. The test uses 2.1 GB.
+        if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes < 8L * 1024 * 1024 * 1024)
+        {
+            return;
+        }
+
+        Assert.True(VelaJson.IsValid(new string('1', Array.MaxLength / 3)));
+    }
+
+    [Fact]
     public void AnEscapeWithHalfOfACharacterOnlyMattersToTheReadProperty()
     {
         const string Json = """{"a":"\ud800","b":1,"c":true,"d":"\ud83d\ude00"}""";

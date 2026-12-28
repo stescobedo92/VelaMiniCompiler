@@ -175,8 +175,14 @@ public static class VelaJson
         var length = 0;
         try
         {
-            // An array does not have room for three bytes of each character when the text is enormous.
-            bytes = ArrayPool<byte>.Shared.Rent(json.Length < Array.MaxLength / 3 ? StrictUtf8.GetMaxByteCount(json.Length) : StrictUtf8.GetByteCount(json));
+            var size = FindSize(json);
+            if (size > Array.MaxLength)
+            {
+                value = default!;
+                return input.Fail("the text is too long");
+            }
+
+            bytes = ArrayPool<byte>.Shared.Rent(size);
 
             // A failed conversion can leave a partial prefix without returning a byte count.
             length = bytes.Length;
@@ -188,17 +194,31 @@ public static class VelaJson
             value = default!;
             return input.Fail("the text is not valid Unicode");
         }
-        catch (ArgumentException) when (bytes.Length == 0)
-        {
-            // The text has more bytes than an array.
-            value = default!;
-            return input.Fail("the text is too long");
-        }
         finally
         {
             // The next user of the array must not see a password.
             bytes.AsSpan(0, length).Clear();
             ArrayPool<byte>.Shared.Return(bytes);
+        }
+    }
+
+    /// <summary>Returns a number of bytes that is enough for a text.</summary>
+    private static int FindSize(string json)
+    {
+        // Three bytes for each character are quick to compute, but an array does not have room for them when the text is enormous.
+        if (json.Length < Array.MaxLength / 3)
+        {
+            return StrictUtf8.GetMaxByteCount(json.Length);
+        }
+
+        try
+        {
+            return StrictUtf8.GetByteCount(json);
+        }
+        catch (ArgumentException error) when (error is not EncoderFallbackException)
+        {
+            // .NET does not count more than 2 GB.
+            return int.MaxValue;
         }
     }
 
