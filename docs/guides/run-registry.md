@@ -116,6 +116,48 @@ New accounts are closed by default. `Registry__Registration=open` lets anyone
 register. The [settings](/registry-security#configuration) are environment
 variables.
 
+### Encrypt the connection of the proxy {#internal-https}
+
+In the example only the containers of one Docker network can see the traffic between the
+proxy and the server. If other computers or programs share that network, or the proxy is
+on another computer, use HTTPS there too, because the passwords travel on it. Create a
+certificate for the name `registry`:
+
+```sh
+mkdir tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 365 \
+  -subj /CN=registry -addext subjectAltName=DNS:registry \
+  -keyout tls/registry.key -out tls/registry.pem
+cp tls/registry.pem registry.pem
+sudo chown -R 1654:1654 tls && sudo chmod -R u=rX,go= tls
+```
+
+Add these options to `docker run`:
+
+```sh
+  -v "$PWD/tls:/tls:ro" \
+  -e ASPNETCORE_HTTPS_PORTS=8443 \
+  -e Kestrel__Certificates__Default__Path=/tls/registry.pem \
+  -e Kestrel__Certificates__Default__KeyPath=/tls/registry.key \
+```
+
+Give Caddy the file `registry.pem`, so that it accepts only this server:
+
+```text
+packages.example {
+    reverse_proxy https://registry:8443 {
+        transport http {
+            tls_trust_pool file /etc/caddy/registry.pem
+        }
+    }
+}
+```
+
+Port 8080 keeps answering without encryption for `healthcheck`, so do not publish it. If
+the proxy is on another computer, publish 8443 only for its address, put that address in
+`Registry__TrustedProxies` and add `tls_server_name registry` below `tls_trust_pool`.
+Replace the certificate before the 365 days end and restart both.
+
 ## 4. Or export a static feed {#static}
 
 Put the `.vpkg` files in a folder and export them:

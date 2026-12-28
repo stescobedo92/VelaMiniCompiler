@@ -95,6 +95,42 @@ read -rs password && printf '%s\n' "$password" | docker exec -i registry /app/ve
 
 El registro de cuentas está cerrado de forma predeterminada. `Registry__Registration=open` permite que cualquiera cree una. Los [ajustes](/es/registry-security#configuration) son variables de entorno.
 
+### Cifrar la conexión del proxy {#internal-https}
+
+En el ejemplo, solo los contenedores de una red de Docker pueden ver el tráfico entre el proxy y el servidor. Si otros equipos o programas comparten esa red, o el proxy está en otro equipo, usa HTTPS también ahí, porque por ella viajan las contraseñas. Crea un certificado para el nombre `registry`.
+
+```sh
+mkdir tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 365 \
+  -subj /CN=registry -addext subjectAltName=DNS:registry \
+  -keyout tls/registry.key -out tls/registry.pem
+cp tls/registry.pem registry.pem
+sudo chown -R 1654:1654 tls && sudo chmod -R u=rX,go= tls
+```
+
+Añade estas opciones a `docker run`.
+
+```sh
+  -v "$PWD/tls:/tls:ro" \
+  -e ASPNETCORE_HTTPS_PORTS=8443 \
+  -e Kestrel__Certificates__Default__Path=/tls/registry.pem \
+  -e Kestrel__Certificates__Default__KeyPath=/tls/registry.key \
+```
+
+Entrega a Caddy el archivo `registry.pem` para que solo acepte este servidor.
+
+```text
+packages.example {
+    reverse_proxy https://registry:8443 {
+        transport http {
+            tls_trust_pool file /etc/caddy/registry.pem
+        }
+    }
+}
+```
+
+El puerto 8080 sigue respondiendo sin cifrar para `healthcheck`, así que no lo publiques. Si el proxy está en otro equipo, publica el 8443 solo para su dirección, pon esa dirección en `Registry__TrustedProxies` y añade `tls_server_name registry` debajo de `tls_trust_pool`. Reemplaza el certificado antes de que pasen los 365 días y reinicia los dos.
+
 ## 4. O exportar una fuente estática {#static}
 
 Reúne los archivos `.vpkg` en una carpeta y expórtalos.

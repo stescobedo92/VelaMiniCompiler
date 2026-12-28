@@ -41,6 +41,9 @@ public static class RegistryApplication
             options.Limits.MaxRequestBodySize = MaxJsonBodyBytes;
             options.Limits.MinRequestBodyDataRate = new MinDataRate(settings.MinUploadBytesPerSecond, gracePeriod: TimeSpan.FromSeconds(5));
         });
+
+        // The slim builder leaves HTTPS out. The proxy can need it to reach this server through a network with other computers.
+        builder.WebHost.UseKestrelHttpsConfiguration();
         AddServices(builder.Services, settings);
         builder.Services.AddHostedService(static services => services.GetRequiredService<DownloadCounter>());
         builder.Services.AddHostedService<RegistryMaintenance>();
