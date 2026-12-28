@@ -52,6 +52,19 @@ public sealed class VersionRangesTests
         Assert.Equal(expected, VelaPackageDependencySpec.TryParse($"\"{range}\"", out _));
 
     [Theory]
+    [InlineData("1.1.0", "1.1.0", true)]
+    [InlineData("1.1.0", "2.0.0 ||  1.1.0", true)]
+    [InlineData("1.1.0", "^1.1.0", false)]
+    [InlineData("1.1.0", "=1.1.0", false)]
+    [InlineData("1.1.0", ">=1.1.0 <=1.1.0", false)]
+    [InlineData("1.1.0-rc.1", "1.1.0", false)]
+    public void OnlyAnExactVersionNamesIt(string version, string range, bool expected)
+    {
+        Assert.Equal(expected, new VelaVersionRanges("*", range).NameExactly(SemVer.Parse(version)));
+        Assert.Equal(expected, SemVer.NamesExactly(SemVer.Parse(version), range));
+    }
+
+    [Theory]
     [InlineData("abc")]
     [InlineData("")]
     [InlineData(" ")]

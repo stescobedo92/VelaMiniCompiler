@@ -103,7 +103,15 @@ public sealed class ServiceIndexTests : IDisposable
         using var client = CreateClient(new FakeRegistryHandler(_responses));
         Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "^1.0.0", Index)).Version);
         Assert.Equal("1.0.0", (await client.RestoreAsync("acme.math", "*", Index)).Version);
-        Assert.Equal("1.1.0", (await client.RestoreAsync("acme.math", "1.1.0", Index)).Version);
+        Assert.False((await client.RestoreAsync("acme.math", "*", Index)).IsUnlisted);
+
+        // The second time it comes from the cache, and the registry still says that it is unlisted.
+        foreach (var range in new[] { "1.1.0", "1.1.0 || 3.0.0" })
+        {
+            var unlisted = await client.RestoreAsync("acme.math", range, Index);
+            Assert.Equal(("1.1.0", true), (unlisted.Version, unlisted.IsUnlisted));
+        }
+
         Assert.Equal("2.0.0-rc.1", (await client.RestoreAsync("acme.math", ">=2.0.0-rc.0", Index)).Version);
         await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync("acme.math", ">1.0.0 <2.0.0", Index));
     }

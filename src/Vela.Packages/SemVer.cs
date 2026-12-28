@@ -151,6 +151,9 @@ public sealed class SemVer : IComparable<SemVer>, IEquatable<SemVer>
         }
     }
 
+    /// <summary>Whether an alternative of a range is only this version.</summary>
+    internal static bool NamesExactly(SemVer version, string range) => NamesExactly(version.ToCore(), range);
+
     /// <inheritdoc />
     public int CompareTo(SemVer? other) => other is null ? 1 : Compare(this, other);
 

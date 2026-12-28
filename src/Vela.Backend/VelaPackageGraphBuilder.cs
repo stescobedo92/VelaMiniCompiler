@@ -24,7 +24,8 @@ internal sealed record VelaPackageRequest(
 /// <summary>A registry package on disk.</summary>
 /// <param name="Directory">The extracted package; its name is the version.</param>
 /// <param name="ArchiveSha256">The hash of its archive, or <see langword="null"/> when it has none.</param>
-internal readonly record struct VelaLocatedPackage(string Directory, string? ArchiveSha256);
+/// <param name="IsUnlisted">Whether its author unlisted the version, so it was located only because a range names it.</param>
+internal readonly record struct VelaLocatedPackage(string Directory, string? ArchiveSha256, bool IsUnlisted = false);
 
 /// <summary>
 /// Selects one version of each package and orders the graph. Building, which only reads the cache, and restoring, which
@@ -80,15 +81,13 @@ internal sealed class VelaPackageGraphBuilder(
                 {
                     if (await SelectAsync(rootManifestPath, stopping.Token).ConfigureAwait(false) is { } graph)
                     {
-                        // Its author may have withdrawn a version that only somebody who is not in the graph names.
-                        var isWithdrawn = _refusals.Exists(refusal =>
-                            !_nodes.ContainsKey(refusal.RequesterPath) && refusal.Range == _selected.GetValueOrDefault(refusal.Package)?.Version);
+                        var unwanted = FindUnlistedForNobody();
                         if (!ForgetAbsent())
                         {
-                            return graph;
+                            return unwanted is null ? graph : found ?? throw NoCommonVersion(unwanted.Explanation, unwanted.Package);
                         }
 
-                        found = isWithdrawn ? found : graph;
+                        found = unwanted is null ? graph : found;
                     }
                 }
                 catch (Exception exception) when (found is not null && IsAboutPackages(exception))
@@ -164,8 +163,31 @@ internal sealed class VelaPackageGraphBuilder(
         // It keeps the package below the version that it refused, or it names the version, which may be one that is not listed.
         // A local path has no version to choose.
         static bool DecidesVersion(Refusal refusal, string? selected) =>
-            selected is not null && (refusal.Version > SemVer.Parse(selected) || refusal.Range == selected);
+            SemVer.TryParse(selected ?? "", out var version) && (refusal.Version > version || new VelaVersionRanges(refusal.Range).NameExactly(version));
     }
+
+    /// <summary>
+    /// Finds who asked for a version that its author unlisted, when that package is not in the graph and nobody there names the
+    /// version. A graph like that is not a result.
+    /// </summary>
+    private Refusal? FindUnlistedForNobody()
+    {
+        foreach (var (package, selection) in _selected)
+        {
+            if (selection.IsUnlisted && SemVer.TryParse(selection.Version!, out var version)
+                && !_nodes.Values.Any(node => node.Manifest.Dependencies.Any(dependency =>
+                    dependency.Name.Equals(package, StringComparison.OrdinalIgnoreCase)
+                    && dependency.VersionRange is { } range && new VelaVersionRanges(range).NameExactly(version))))
+            {
+                return _refusals.FindLast(refusal => refusal.IsFor(package) && new VelaVersionRanges(refusal.Range).NameExactly(version));
+            }
+        }
+
+        return null;
+    }
+
+    private static VelaPackageException NoCommonVersion(string explanation, string package) =>
+        new($"{explanation} No version is accepted by all. Use versions of these packages that accept the same '{package}'.");
 
     /// <summary>Whether an error is about what the packages ask for, and not about the network, the trust or the disk.</summary>
     private static bool IsAboutPackages(Exception exception) =>
@@ -243,7 +265,7 @@ internal sealed class VelaPackageGraphBuilder(
         var path = VelaPackageResolver.ResolveManifestPath(dependency.Path);
         if (!_selected.TryGetValue(dependency.Name, out var selection))
         {
-            _selected.Add(dependency.Name, new Selection(path, null, null, null, null, node.Manifest.Name, ReferenceEquals(node, _application)));
+            _selected.Add(dependency.Name, new Selection(path, null, null, null, null, node.Manifest.Name, ReferenceEquals(node, _application), IsUnlisted: false));
         }
         else if (selection.VersionRange is not null)
         {
@@ -270,8 +292,7 @@ internal sealed class VelaPackageGraphBuilder(
                     || _refusals.Exists(refusal => refusal.RequesterPath == manifestPath && refusal.IsFor(dependency.Name)))
                 {
                     // Nobody chooses the version of a local path, and what is known already could not be taken into account.
-                    throw new VelaPackageException(
-                        $"{explanation} No version is accepted by all. Use versions of these packages that accept the same '{dependency.Name}'.");
+                    throw NoCommonVersion(explanation, dependency.Name);
                 }
 
                 _refusals.Add(new Refusal(dependency.Name, dependency.VersionRange!, node.Manifest.Name, manifestPath, parsed, explanation));
@@ -293,11 +314,11 @@ internal sealed class VelaPackageGraphBuilder(
                 + $"A published package can only depend on packages of its registry. If you trust the other one, declare '{dependency.Name}' in the application.");
         }
 
-        var (directory, archive) = await LocateAcceptedAsync(node, dependency, source, cancellationToken).ConfigureAwait(false);
+        var (directory, archive, isUnlisted) = await LocateAcceptedAsync(node, dependency, source, cancellationToken).ConfigureAwait(false);
         var path = VelaPackageResolver.ResolveManifestPath(directory);
         _selected.Add(
             dependency.Name,
-            new Selection(path, Path.GetFileName(directory), dependency.VersionRange, source, archive, node.Manifest.Name, ReferenceEquals(node, _application)));
+            new Selection(path, Path.GetFileName(directory), dependency.VersionRange, source, archive, node.Manifest.Name, ReferenceEquals(node, _application), isUnlisted));
         return (path, source);
     }
 
@@ -380,7 +401,7 @@ internal sealed class VelaPackageGraphBuilder(
     }
 
     /// <summary>The copy chosen for one package name; <c>Version</c> and <c>VersionRange</c> are null for a local path.</summary>
-    internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string? ArchiveSha256, string RequestedBy, bool IsChosenByApplication);
+    internal sealed record Selection(string Path, string? Version, string? VersionRange, string? Source, string? ArchiveSha256, string RequestedBy, bool IsChosenByApplication, bool IsUnlisted);
 
     /// <summary>A range that did not accept the version chosen for a package.</summary>
     /// <param name="Package">The package.</param>

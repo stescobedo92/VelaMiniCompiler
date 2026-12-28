@@ -28,6 +28,16 @@ public sealed class VelaVersionRanges : IEquatable<VelaVersionRanges>
         return Array.TrueForAll(_ranges, range => SemVer.Satisfies(version, range));
     }
 
+    /// <summary>
+    /// Returns whether one of the ranges names exactly <paramref name="version"/>, also as one of its alternatives. That is what
+    /// an unlisted version needs to be chosen.
+    /// </summary>
+    public bool NameExactly(SemVer version)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        return Array.Exists(_ranges, range => SemVer.NamesExactly(version, range));
+    }
+
     /// <summary>Allocation-free <see cref="Accept(SemVer)"/>. An unlisted version also needs a range that names it.</summary>
     internal bool Accept(SemVer.VersionCore version, bool unlisted)
     {

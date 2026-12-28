@@ -56,6 +56,9 @@ public sealed record VelaRestoredPackage(
 {
     /// <summary>Gets the SHA-256 of the restored archive, or <see langword="null"/> for a version kept as a directory.</summary>
     public string? ArchiveSha256 { get; init; }
+
+    /// <summary>Gets whether its registry says that the author unlisted the version. Only a range that names it chooses it.</summary>
+    public bool IsUnlisted { get; init; }
 }
 
 /// <summary>Registry client supporting local file registries and HTTP(S) registries verified with TUF metadata.</summary>
@@ -227,7 +230,7 @@ public sealed class VelaRestoreClient : IDisposable
         return FindTrustedOrigin(cache, registryUri, packageName, locked.Version, cancellationToken) is { } origin
             && (origin.ArchiveSha256 ?? sha256) == sha256
             && cache.TryOpen(packageName, locked.Version, origin with { ArchiveSha256 = sha256 }, cancellationToken)
-                ? Describe(packageName, locked.Version, cache.GetPackagePath(packageName, locked.Version), sha256)
+                ? Describe(packageName, locked.Version, cache.GetPackagePath(packageName, locked.Version), sha256, target: null)
                 : null;
     }
 
@@ -625,11 +628,15 @@ public sealed class VelaRestoreClient : IDisposable
 
         var sha256 = target?.Hashes?.Sha256?.ToLowerInvariant() ?? TufVerifier.ComputeSha256Hex(workspace.ArchivePath);
         EnsureLocked(locked, registry.Trust, packageName, versionText, sha256);
-        return Describe(packageName, versionText, cache.Install(packageName, versionText, workspace.ArchivePath, registry.DescribeOrigin(sha256), cancellationToken), sha256);
+        return Describe(packageName, versionText, cache.Install(packageName, versionText, workspace.ArchivePath, registry.DescribeOrigin(sha256), cancellationToken), sha256, target);
     }
 
-    private static VelaRestoredPackage Describe(string packageName, string versionText, string path, string? archiveSha256) =>
-        new(packageName, versionText, path, VelaPackageManifest.FromToml(Path.Combine(path, "vela.toml"))) { ArchiveSha256 = archiveSha256 };
+    private static VelaRestoredPackage Describe(string packageName, string versionText, string path, string? archiveSha256, TufTargetFile? target) =>
+        new(packageName, versionText, path, VelaPackageManifest.FromToml(Path.Combine(path, "vela.toml")))
+        {
+            ArchiveSha256 = archiveSha256,
+            IsUnlisted = target?.IsUnlisted ?? false
+        };
 
     private static bool TryGetCached(
         VelaPackageCache cache,
@@ -672,7 +679,7 @@ public sealed class VelaRestoreClient : IDisposable
             return false;
         }
 
-        restored = Describe(packageName, versionText, cache.GetPackagePath(packageName, versionText), sha256);
+        restored = Describe(packageName, versionText, cache.GetPackagePath(packageName, versionText), sha256, target);
         return true;
     }
 

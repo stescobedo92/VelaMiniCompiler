@@ -195,10 +195,12 @@ Note acme.core is at v1.2.4, because 'acme.beta' needs ~1.2.0
 ```
 
 A prerelease is chosen only when every range accepts it. A version that its author
-unlisted is chosen only when one of the packages names exactly that version. When
-there is no version for all, the error names two packages that exclude each other:
-use versions of them that accept the same one. The order of the dependencies in `vela.toml` and
-the speed of the network do not change the result.
+unlisted is chosen only when one of the packages names exactly that version, or
+when `vela.lock` already has it. When there is no version for all, the error
+names two packages that exclude each other. Vela does not go back to an older
+version of one of them by itself: write the range that you want in `vela.toml`.
+The order of the dependencies there and the speed of the network do not change
+the result.
 
 The name of a package can exist in two registries with other code. A dependency
 of a published package comes from the registry of that package, and two packages
