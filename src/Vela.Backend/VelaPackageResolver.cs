@@ -341,8 +341,18 @@ public sealed partial class VelaPackageResolver
     }
 
     // For .NET, a link that points to nothing is a file that exists and cannot be read.
-    private static bool LockExists(string path) =>
-        File.Exists(path) && File.ResolveLinkTarget(path, returnFinalTarget: true) is null or { Exists: true };
+    private static bool LockExists(string path)
+    {
+        try
+        {
+            return File.Exists(path) && File.ResolveLinkTarget(path, returnFinalTarget: true) is null or { Exists: true };
+        }
+        catch (IOException)
+        {
+            // Its links end in themselves.
+            return false;
+        }
+    }
 
     private static bool LockHasContent(VelaPackageGraph graph, string content) =>
         LockExists(graph.LockFilePath)
@@ -471,6 +481,6 @@ internal sealed record VelaPackageLockPackage(
         // The same version of another registry can have other code, so the two sources are shown.
         return VelaRegistrySource.IsSame(before.Source, Source)
             ? before.Version == Version ? null : $"v{before.Version} -> v{Version}"
-            : $"v{before.Version} from {before.Source} -> v{Version} from {Source}";
+            : $"v{before.Version} from {VelaRegistrySource.Describe(before.Source ?? "a local path")} -> v{Version} from {Source}";
     }
 }

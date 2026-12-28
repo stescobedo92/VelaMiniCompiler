@@ -248,11 +248,13 @@ public sealed class RegistryRestoreRegressionTests : IDisposable
         Assert.Contains("did not answer 'https://registry.example/vela/", error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task AnAddressWithAPasswordIsRefusedWithoutRepeatingIt()
+    [Theory]
+    [InlineData("https://someone:hidden-word@registry.example/vela/")]
+    [InlineData("https://someone:hidden-word#1@registry.example/vela/")]
+    [InlineData("https://someone:hidden-word/1@registry.example/vela/")]
+    public async Task AnAddressWithAPasswordIsRefusedWithoutRepeatingIt(string source)
     {
         using var client = NewClient(static _ => throw new InvalidOperationException("Nothing must be asked."));
-        const string source = "https://someone:hidden-word@registry.example/vela/";
 
         var restore = await Assert.ThrowsAsync<VelaRegistryRestoreException>(() => client.RestoreAsync(PackageName, Version, source));
         var normalize = Assert.Throws<VelaRegistryRestoreException>(() => VelaRegistrySource.Normalize(source));

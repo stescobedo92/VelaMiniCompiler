@@ -58,7 +58,7 @@ internal static partial class VelaCommandLine
         renderer.Detail("Location", VelaRegistrySource.SettingsPath);
         if (Environment.GetEnvironmentVariable(VelaRegistrySource.Variable) is { Length: > 0 } current)
         {
-            renderer.Detail("Warning", $"{VelaRegistrySource.Variable} is set to '{current}' and takes precedence");
+            renderer.Detail("Warning", $"{VelaRegistrySource.Variable} is set to {VelaRegistrySource.Describe(current)} and takes precedence");
         }
 
         return 0;

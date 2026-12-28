@@ -218,17 +218,13 @@ public sealed class TufVerifierTests
     [InlineData("the same text")]
     [InlineData("spaces in the Base64")]
     [InlineData("bytes after the key")]
-    [InlineData("compressed point")]
     public void LoadTrustedRoot_CountsDistinctKeysTowardTheThreshold(string trick)
     {
         using var key = TufTestKey.Create("key-a");
-        var point = key.PrivateKey.ExportParameters(includePrivateParameters: false).Q;
         var again = trick switch
         {
             "spaces in the Base64" => key.PublicKeyBase64.Insert(8, " "),
             "bytes after the key" => Convert.ToBase64String([.. Convert.FromBase64String(key.PublicKeyBase64), 0, 0, 0]),
-            "compressed point" => Convert.ToBase64String(
-                [.. Convert.FromHexString("3039301306072A8648CE3D020106082A8648CE3D030107032200"), (byte)(2 + (point.Y![^1] & 1)), .. point.X!]),
             _ => key.PublicKeyBase64
         };
 

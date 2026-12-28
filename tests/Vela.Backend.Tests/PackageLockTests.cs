@@ -60,7 +60,8 @@ public sealed class PackageLockTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ALockFileThatIsALinkIsNotWritten(bool targetExists)
+    [InlineData(false, true)]
+    public void ALockFileThatIsALinkIsNotWritten(bool targetExists, bool toItself = false)
     {
         var directory = CreateDirectory();
         var outside = CreateDirectory();
@@ -75,7 +76,8 @@ public sealed class PackageLockTests
                 File.WriteAllText(target, "{}");
             }
 
-            File.CreateSymbolicLink(Path.Combine(directory, "vela.lock"), target);
+            var lockPath = Path.Combine(directory, "vela.lock");
+            File.CreateSymbolicLink(lockPath, toItself ? lockPath : target);
 
             var failure = Assert.Throws<VelaPackageException>(() => VelaPackageResolver.Resolve(directory));
 
@@ -95,6 +97,8 @@ public sealed class PackageLockTests
     [InlineData("1.0.0", "https://a.example/v3/", "1.0.0", "https://a.example/v3/index.json", null)]
     [InlineData("1.0.0", "https://a.example/v3/", "1.1.0", "https://a.example/v3/", "v1.0.0 -> v1.1.0")]
     [InlineData("1.0.0", "https://a.example/", "1.0.0", "https://b.example/", "v1.0.0 from https://a.example/ -> v1.0.0 from https://b.example/")]
+    [InlineData("1.0.0", "https://me:secret@a.example/", "1.0.0", "https://b.example/", "v1.0.0 from an address with a user name or a password -> v1.0.0 from https://b.example/")]
+    [InlineData("1.0.0", "file:///tmp/a%00b", "1.0.0", "https://b.example/", "v1.0.0 from file:///tmp/a%00b -> v1.0.0 from https://b.example/")]
     public void AChangeOfVersionOrRegistryIsDescribed(string? oldVersion, string oldSource, string version, string source, string? expected)
     {
         var before = oldVersion is null ? null : Entry(oldVersion, oldSource);

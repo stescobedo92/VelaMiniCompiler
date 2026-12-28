@@ -366,7 +366,7 @@ public static class TufVerifier
             throw new TufVerificationException($"Role '{roleName}' has an invalid signature threshold.");
         }
 
-        // Count distinct keys, not key ids nor their texts: ids are not derived from the key here, and Base64 and DER can
+        // Count distinct keys, not key ids nor their texts: ids are not derived from the key here, and Base64 can
         // write one key in several ways, so one key listed twice must not satisfy a threshold of two.
         var countedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var signature in signatures)

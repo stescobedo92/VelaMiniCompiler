@@ -306,15 +306,19 @@ public sealed class VelaRestoreClient : IDisposable
         {
             var rootPath = Path.Combine(tufDirectory, RootFileName);
             var targetsPath = Path.Combine(tufDirectory, TargetsFileName);
-            if (File.Exists(rootPath) != File.Exists(targetsPath))
+            // A pinned registry goes on with only a new root, because that root can already retire a key.
+            if (File.Exists(rootPath) != File.Exists(targetsPath) && (trust.Record is null || !File.Exists(rootPath)))
             {
-                throw new VelaRegistryRestoreException(
-                    $"Registry '{trust.Source}' provides incomplete TUF metadata: root.json and targets.json must be published together.");
+                throw IncompleteMetadata(trust);
             }
 
-            var rootJson = ReadMetadataFile(trust, rootPath);
-            var targetsJson = ReadMetadataFile(trust, targetsPath);
-            var targets = await VerifyMetadataAsync(trust, registryUri, tuf: null, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
+            var targets = await VerifyMetadataAsync(
+                trust,
+                registryUri,
+                tuf: null,
+                ReadMetadataFile(trust, rootPath),
+                () => File.Exists(targetsPath) ? Task.FromResult(ReadMetadataFile(trust, targetsPath)) : throw IncompleteMetadata(trust),
+                cancellationToken).ConfigureAwait(false);
             if (!TryResolveSignedVersion(targets, packageName, versionRange, out versionText, out var signedTarget))
             {
                 var message = NoSignedVersionMessage(trust, packageName, versionRange);
@@ -654,26 +658,32 @@ public sealed class VelaRestoreClient : IDisposable
     private async Task<TufVerifiedTargets?> LoadHttpTargetsAsync(TrustContext trust, Uri registryUri, Uri tuf, CancellationToken cancellationToken)
     {
         var rootJson = await TryDownloadMetadataAsync(trust, new Uri(tuf, RootFileName), cancellationToken).ConfigureAwait(false);
-        var targetsJson = await TryDownloadMetadataAsync(trust, new Uri(tuf, TargetsFileName), cancellationToken).ConfigureAwait(false);
-        if (rootJson is null && targetsJson is null)
+        if (rootJson is not null)
         {
-            if (trust.Required)
-            {
-                throw new VelaRegistryRestoreException(
-                    $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its TUF metadata could not be downloaded.");
-            }
-
-            return null;
+            return await VerifyMetadataAsync(
+                trust,
+                registryUri,
+                tuf,
+                rootJson,
+                async () => await DownloadTargetsAsync().ConfigureAwait(false) ?? throw IncompleteMetadata(trust),
+                cancellationToken).ConfigureAwait(false);
         }
 
-        if (rootJson is null || targetsJson is null)
+        if (await DownloadTargetsAsync().ConfigureAwait(false) is not null)
         {
-            throw new VelaRegistryRestoreException(
-                $"Registry '{trust.Source}' provides incomplete TUF metadata: root.json and targets.json must be published together.");
+            throw IncompleteMetadata(trust);
         }
 
-        return await VerifyMetadataAsync(trust, registryUri, tuf, rootJson, targetsJson, cancellationToken).ConfigureAwait(false);
+        return trust.Required
+            ? throw new VelaRegistryRestoreException(
+                $"Registry '{trust.Source}' requires TUF verification ({DescribeRequirement(trust)}), but its TUF metadata could not be downloaded.")
+            : null;
+
+        Task<string?> DownloadTargetsAsync() => TryDownloadMetadataAsync(trust, new Uri(tuf, TargetsFileName), cancellationToken);
     }
+
+    private static VelaRegistryRestoreException IncompleteMetadata(TrustContext trust) =>
+        new($"Registry '{trust.Source}' provides incomplete TUF metadata: root.json and targets.json must be published together.");
 
     /// <summary>Downloads TUF metadata, or returns <see langword="null"/> when the registry does not have the document.</summary>
     private async Task<string?> TryDownloadMetadataAsync(TrustContext trust, Uri url, CancellationToken cancellationToken)
@@ -710,13 +720,16 @@ public sealed class VelaRestoreClient : IDisposable
         return File.ReadAllText(path);
     }
 
-    /// <summary>Verifies the registry's latest root and targets metadata, then persists the new trusted state.</summary>
+    /// <summary>
+    /// Verifies the registry's latest root and targets metadata, then persists the new trusted state. The targets are read when
+    /// the root is already verified and stored, so nothing that happens to them keeps an older root in use.
+    /// </summary>
     private async Task<TufVerifiedTargets> VerifyMetadataAsync(
         TrustContext trust,
         Uri registryUri,
         Uri? tuf,
         string rootJson,
-        string targetsJson,
+        Func<Task<string>> readTargetsAsync,
         CancellationToken cancellationToken)
     {
         // Start from the pinned state when it grew from the configured root (or none is configured), otherwise
@@ -801,13 +814,14 @@ public sealed class VelaRestoreClient : IDisposable
         }
 
         // A root that follows the pinned one counts from now on, whatever comes after it (TUF 5.3.8): the keys that it retires
-        // are not trusted again when its targets fail or the connection ends here.
+        // are not trusted again when its targets fail or cannot be read.
         if (pinned is not null && trusted.Version > pinned.Version)
         {
             _trustStore.Save(new TufTrustRecord(
                 trust.Source, anchorFingerprint, trusted.Version, minimumTargetsVersion, ToJsonElement(trusted.Json), knownDigest));
         }
 
+        var targetsJson = await readTargetsAsync().ConfigureAwait(false);
         var targets = TufVerifier.VerifyTargets(trusted, targetsJson, minimumTargetsVersion);
         var targetsDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(targetsJson)));
         if (minimumTargetsVersion == targets.Version
