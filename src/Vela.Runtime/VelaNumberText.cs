@@ -117,11 +117,11 @@ public static class VelaNumberText
         return Concat(a, Format(first, digits[..MaximumLength]), b, Format(second, digits[MaximumLength..]));
     }
 
-    // When the sum of the lengths is not an Int, .NET would report an arithmetic overflow and not a lack of memory. In that case
-    // two of the parts are already too long for a text.
+    // When the sum of the lengths is not an Int, string.Concat reports an arithmetic overflow. An interpolated string asks for an
+    // array of this length then, which is longer than .NET allows, and reports a lack of memory.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static string Concat(ReadOnlySpan<char> a, ReadOnlySpan<char> b, ReadOnlySpan<char> c, ReadOnlySpan<char> d) =>
-        (long)a.Length + b.Length + c.Length + d.Length <= int.MaxValue ? string.Concat(a, b, c, d) : string.Concat(string.Concat(a, b), string.Concat(c, d));
+        (long)a.Length + b.Length + c.Length + d.Length <= int.MaxValue ? string.Concat(a, b, c, d) : new string(GC.AllocateUninitializedArray<char>(int.MaxValue));
 
     private static ReadOnlySpan<char> Format<T>(T number, Span<char> digits)
         where T : struct, ISpanFormattable => number.TryFormat(digits, out var length, default, CultureInfo.InvariantCulture)
