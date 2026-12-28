@@ -28,6 +28,9 @@ internal sealed partial class CSharpEmitter
     private const int LeastCount = 16;
     private const int LeastCountWithOthers = 32;
 
+    // Few programs have larger numbers in an Int. The square of an Int as a Long allows a few more than this.
+    private const long LargeInt = 100_000_000;
+
     /// <summary>The version of a function for two numbers.</summary>
     /// <param name="Code">The C# expression, whose argument is <see cref="Argument"/>.</param>
     /// <param name="Arguments">The arguments that it allows. They are as many as a power of two, and also the negative ones are.</param>
@@ -195,18 +198,31 @@ internal sealed partial class CSharpEmitter
         WholePair? PairFor(ValueRange arguments)
         {
             var writer = new PairWriter(this, scope, argument, arguments, isArgument, hidden);
-            return writer.Write(value) is var (code, type, results) && results.IsInside(PairResults)
-                ? new WholePair(code, arguments, results, AllowsMost(arguments, argument, type) ? LeastCount : LeastCountWithOthers, writer.Conditions, writer.Variables)
+            return writer.Write(value) is var (code, type, results) && results.IsInside(PairResults) && results.IsInside(FullRange(result))
+                ? new WholePair(code, arguments, results, AllowsMost(arguments, argument, results, type) ? LeastCount : LeastCountWithOthers, writer.Conditions, writer.Variables)
                 : null;
         }
     }
 
-    /// <summary>Tells whether the numbers that a function leaves out are rare, or almost all of them make it fail.</summary>
+    /// <summary>
+    /// Tells whether a program hardly ever has the numbers that a function leaves out, or they fail because an operation leaves an Int.
+    /// </summary>
     /// <param name="arguments">The numbers that it allows.</param>
-    /// <param name="type">The type of its results.</param>
-    private static bool AllowsMost(ValueRange arguments, VelaType argument, VelaType type) =>
-        arguments.Min == ~arguments.Max
-            && (argument.IsSameAs(VelaType.Long) ? arguments.Max > int.MaxValue : type.IsSameAs(VelaType.Int) || arguments.Max >= 100_000_000);
+    /// <param name="argument">The type of the numbers.</param>
+    /// <param name="results">The results for those numbers.</param>
+    /// <param name="type">The type of the results.</param>
+    private static bool AllowsMost(ValueRange arguments, VelaType argument, ValueRange results, VelaType type)
+    {
+        if (arguments.Min != ~arguments.Max)
+        {
+            return false;
+        }
+
+        // With results of this size, twice as large a number overflows. An Int that comes from a Long is often small, and does not.
+        return argument.IsSameAs(VelaType.Long)
+            ? arguments.Max > int.MaxValue
+            : arguments.Max >= LargeInt || (type.IsSameAs(VelaType.Int) && results.Max >= LargeInt);
+    }
 
     /// <summary>Returns the version for two numbers of a lambda that only returns an expression.</summary>
     private WholePair? WholePairOf(LambdaExpressionSyntax lambda, VelaType type, Scope scope) =>

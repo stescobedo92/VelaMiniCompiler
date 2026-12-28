@@ -277,6 +277,8 @@ public sealed class WholeLoopTests
     [InlineData("Int", "Int", "value - 2000000000", -(1L << 27), int.MaxValue - (1L << 27), 32)]
     [InlineData("Int", "Int", "value & 255", int.MinValue, int.MaxValue, 16)]
     [InlineData("Int", "Int", "value ^ 5", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "Int(Long(value) * Long(value) % 1000L)", -(1L << 15), (1L << 15) - 1, 32)]
+    [InlineData("Int", "Int", "Int((Long(value) * 31L + 7L) * 31L & 1023L)", -(1L << 26), (1L << 26) - 1, 32)]
     [InlineData("Int", "Int", "(value ^ 5) / 3", 0, int.MaxValue, 32)]
     [InlineData("Int", "Int", "value % 7 + 1", 0, int.MaxValue, 32)]
     [InlineData("Int", "Int", "value % 7 - value", 0, int.MaxValue, 32)]
@@ -306,6 +308,8 @@ public sealed class WholeLoopTests
     [InlineData("total += (value & 1) - ((-(-2147483648L)) & 3);", "Int negation")]
     [InlineData("total += (value & 1) + ((value - 2147483600) & 3);", "Int subtraction")]
     [InlineData("total += (value * value & 1) + (((value & 2147483647) + 1) & 3);", "Int addition")]
+    [InlineData("total += (((value & 1431655765) | (value & 715827882)) + 1) & 3;", "Int addition")]
+    [InlineData("total += (((value & 1431655765) ^ (value & 715827882)) + 1) & 3;", "Int addition")]
     public void AnOperationThatLeavesAnIntFails(string statement, string operation)
     {
         var source = $$"""
@@ -313,9 +317,12 @@ public sealed class WholeLoopTests
             fn main() -> Void {
                 for count in [1, 16, 60, 64, 200] {
                     for first in [0, -1, -500] {
-                        let values = Array<Int>(count);
-                        for i in 0..count { values[i] = first + i; }
-                        try { print(work(values)); } catch VelaRuntimeException error { print(error.message); }
+                        for last in [first, 2147483647] {
+                            let values = Array<Int>(count);
+                            for i in 0..count { values[i] = first + i; }
+                            values[count - 1] = last;
+                            try { print(work(values)); } catch VelaRuntimeException error { print(error.message); }
+                        }
                     }
                 }
             }
