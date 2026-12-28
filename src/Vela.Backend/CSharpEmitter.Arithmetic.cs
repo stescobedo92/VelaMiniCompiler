@@ -119,7 +119,7 @@ internal sealed partial class CSharpEmitter
 
         var (first, second) = (left, right);
         string Single() => $"VelaNumeric.{method}({first.Code}, {second.Code}, {location})";
-        if (!_optimize || !IsReal(type) || OperandOf(ref left, leftNames) is not { } leftValue || OperandOf(ref right, rightNames) is not { } rightValue)
+        if (!_optimize || !IsReal(type) || OperandOf(ref left, binary.Left, leftNames) is not { } leftValue || OperandOf(ref right, binary.Right, rightNames) is not { } rightValue)
         {
             return new ExpressionResult(type, Single());
         }
@@ -187,17 +187,19 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>
     /// Returns an operand that can run without a test. An operand that is not arithmetic, such as a call, stays in its place
-    /// and keeps its value in a variable. Returns null if it cannot, because a function value can change the variables.
+    /// and keeps its value in a variable. Returns null if it cannot, because a function value or an assignment can change the
+    /// variables that the place of the result, or the repetition after a failure, reads later.
     /// </summary>
     /// <param name="names">Which of the variables read by the statement belong to the operand.</param>
-    private PureValue? OperandOf(ref ExpressionResult operand, Range names)
+    private PureValue? OperandOf(ref ExpressionResult operand, ExpressionSyntax source, Range names)
     {
         if (PureOf(operand) is { } pure)
         {
             return pure;
         }
 
-        if (_hasClosures || operand.Code.Contains("await ", StringComparison.Ordinal))
+        if (_hasClosures || operand.Code.Contains("await ", StringComparison.Ordinal)
+            || OperationTree.Walk(source).Any(static node => node is AssignmentExpressionSyntax))
         {
             return null;
         }

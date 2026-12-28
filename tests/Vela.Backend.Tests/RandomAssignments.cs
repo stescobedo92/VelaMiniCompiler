@@ -74,6 +74,10 @@ internal sealed class RandomAssignments(int seed)
             case 2:
                 Line(Grouped($"{DoublePlace(1)} = {Limited(3)}"));
                 break;
+            case 3 when _random.Next(2) == 0:
+                // The value changes the variable that has already chosen the element.
+                Line($"c = ({Int(1)}) & 7; d[c] = (d[c = {Pick("0", "3", "7")}] + {Double(2)}) * 0.001;");
+                break;
             case 3:
                 Line($"{Pick("a", "b")} += {Small(2)};");
                 break;
