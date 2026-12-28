@@ -182,6 +182,12 @@ public sealed partial class VelaPackageResolver
                     throw new VelaPackageException($"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a source that is empty or has a null character.");
                 }
 
+                if (spec.Source is not null && VelaRegistrySource.HasCredentials(spec.Source))
+                {
+                    throw new VelaPackageException(
+                        $"{manifestPath}:{lineNumber}: dependency '{dependencyName}' has a user name or a password in its source. Vela does not send them. Write the address without them.");
+                }
+
                 if (spec.Path is null)
                 {
                     dependencies.Add(new VelaPackageDependency(dependencyName, string.Empty, spec.VersionRange, spec.Source));
@@ -267,7 +273,7 @@ public sealed partial class VelaPackageResolver
     internal static Dictionary<string, VelaPackageLockPackage> ReadLock(string manifestPath)
     {
         var path = Path.Combine(Path.GetDirectoryName(manifestPath)!, "vela.lock");
-        if (!File.Exists(path))
+        if (!LockExists(path))
         {
             return new Dictionary<string, VelaPackageLockPackage>(StringComparer.OrdinalIgnoreCase);
         }
@@ -324,12 +330,32 @@ public sealed partial class VelaPackageResolver
         var content = FormatLock(graph);
         if (!LockHasContent(graph, content))
         {
+            // A link comes with the sources of the project, so it does not decide which file of this computer changes.
+            if (new FileInfo(graph.LockFilePath).LinkTarget is not null)
+            {
+                throw new VelaPackageException($"'{graph.LockFilePath}' is a link, and Vela does not write through it. Remove it and try again.");
+            }
+
             File.WriteAllText(graph.LockFilePath, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
     }
 
+    // For .NET, a link that points to nothing is a file that exists and cannot be read.
+    private static bool LockExists(string path)
+    {
+        try
+        {
+            return File.Exists(path) && File.ResolveLinkTarget(path, returnFinalTarget: true) is null or { Exists: true };
+        }
+        catch (IOException)
+        {
+            // Its links end in themselves.
+            return false;
+        }
+    }
+
     private static bool LockHasContent(VelaPackageGraph graph, string content) =>
-        File.Exists(graph.LockFilePath)
+        LockExists(graph.LockFilePath)
         && string.Equals(File.ReadAllText(graph.LockFilePath).ReplaceLineEndings("\n"), content, StringComparison.Ordinal);
 
     private static string FormatLock(VelaPackageGraph graph)
@@ -442,4 +468,19 @@ internal sealed record VelaPackageLockPackage(
     string ManifestHash,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VersionRange = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArchiveHash = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ArchiveHash = null)
+{
+    /// <summary>Says what changed since <paramref name="before"/>, or returns <see langword="null"/> for the same package.</summary>
+    public string? DescribeChange(VelaPackageLockPackage? before)
+    {
+        if (before is null)
+        {
+            return $"v{Version} (new)";
+        }
+
+        // The same version of another registry can have other code, so the two sources are shown.
+        return VelaRegistrySource.IsSame(before.Source, Source)
+            ? before.Version == Version ? null : $"v{before.Version} -> v{Version}"
+            : $"v{before.Version} from {VelaRegistrySource.Describe(before.Source ?? "a local path")} -> v{Version} from {Source}";
+    }
+}

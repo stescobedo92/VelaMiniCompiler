@@ -5,6 +5,8 @@
 ### Upgrading
 
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
+- **Changed, packages:** a project that takes packages from two registries stops when two packages want the same name from each one. Declare that package in `vela.toml` with the `source` that you trust. A published package that uses a local path or names another registry is refused, and so is a registry address with a user name or a password, which Vela never sent.
+- **Changed, packages:** `vela check` and `vela vet` no longer create or change `vela.lock`. `vela package restore`, `vela build`, `vela run` and `vela test` do it, as before.
 - **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 - **Changed, tools:** `vela` looks for `dotnet`, `clang` and `ld.lld` in the absolute folders of `PATH` and in the places where they are usually installed. `vela-dap` looks for `vela` beside itself and in `PATH`. If you keep one of these programs in another place, write its path in `VELA_CLANG`, `VELA_LLD`, `VELA_PATH` or `velaPath`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#tools).
 - **Changed, tools:** the compiler only uses the runtime projects that are installed with it. The standalone executable of a release has none, so `vela build`, `vela run` and `vela doctor` say so and stop, even inside the repository of Vela. Use an installer, a portable archive or the build in `src/Vela.Cli/bin`.
@@ -15,6 +17,8 @@
 
 - Comparing two structs with `==` or `!=` takes less than 1 ns when the fields are numbers or short texts. It took 12 ns or more in a native program, and up to 200 ns in one that needs .NET.
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
+- `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 
 ### Added
 
@@ -23,8 +27,11 @@
 
 ### Fixed
 
+- **Packages:** version 0.1.1 of `vela.std.cli`, `vela.std.config`, `vela.std.http`, `vela.std.log` and `vela.std.test` states its license, Apache-2.0.
+- **Packages:** a download that is too slow, a connection that ends in the middle of an archive, a registry that does not answer and a restore that waits for another one end with an error that says so. They kept the command waiting without a limit, or ended it with an internal error. `vela package push` shows the reason of the registry when it refuses a name, and not the advice for a repeated version.
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
+- **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
 - **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.
 - **Tools:** the messages of `vela` show the control characters of a source, a manifest or a registry as visible characters, such as `␛`, and indent the second and next lines of an error. A Windows console without UTF-8 shows `?` instead of the symbols that its code page writes as control characters, such as `→`. The output of your program does not change.
@@ -35,6 +42,11 @@
 
 Compile your programs again to include the changes in collections, processes, JSON and GraphQL.
 
+- **Packages:** somebody who publishes in one registry cannot take the place of a package that comes from another one. `vela package update` shows every package whose registry changes, and `--locked` fails when `vela.lock` has a version that `vela.toml` does not accept.
+- **Packages:** `vela.std.log` 0.1.1 writes a message with control characters, such as a line break, as a JSON text. It cannot add a false line to the log or change the terminal of whoever reads it.
+- **Packages:** `vela.std.http` 0.1.1 refuses a line break in the host, the path or the content type of a request, and a space in the path, before it connects.
+- **Packages:** `vela package pack` stops when a file or a folder of the package is a link, so a link in a pull request cannot publish a private file of the computer. No command writes `vela.lock` through a link.
+- **Packages:** one key written in two ways no longer counts as two signatures, a new root of a registry is kept even when the rest of its metadata fails, and an archive with too many files is refused before its list is read into memory.
 - **Collections:** `HashMap`, `HashSet`, `OrderedMap`, `SortedMap`, `MultiMap`, `LruCache` and `UnionFind` compute the hash of numbers, `Date`, `Instant` and `Uuid` with a secret of the process. An operation keeps its expected cost with any of these keys that a client sends. Finding a number takes 2 or 3 ns more in a small set, which is about twice the time, and 6 to 9 ns more among a million random numbers. Adding one usually takes up to 30% more. The largest differences are with a million keys, where finding can take 2.5 times as long with `Double` and 3.5 times with a `Decimal` of more than 19 digits. `HashMap<Int, Int>` has its own table, which keeps its speed: it starts with a short hash and changes to one with a secret when a key does not fit near its place. Looking for a key that is not there takes up to 1 ns more.
 - **Collections:** the hash of a tuple, a record, a struct, an enum with data, an optional value or a `Result` also depends on a secret. The value can be behind an interface or `Any`, or be a `Double4`. A tuple of numbers and an optional number take about the same time as before, or less when the numbers are small. Finding a record of two numbers takes 2 ns more in a small set, and one of five fields 3 ns more. Among a million, one of five fields takes twice as long. A record with a field of an interface also takes twice as long, about 14 ns more. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#runtime-adapters).
 - **Processes:** the time limit of `system.exec` includes the output. Until 0.14 a process that the program left in the background could keep the call waiting after the limit. Now the result has `timed_out`, `-1` as its exit code and what was written until then. An output that is cut at `max_output_bytes` has no gaps and ends in a whole character. A server with all its threads busy also keeps the limit.

@@ -307,7 +307,7 @@ internal static partial class VelaCommandLine
 
     private static int Check(CommandOptions options, VelaConsoleRenderer renderer)
     {
-        var input = ResolveInput(options, renderer, out var package);
+        var input = ResolveInput(options, renderer, out var package, writeLock: false);
         if (input is null)
         {
             return 2;
@@ -348,7 +348,7 @@ internal static partial class VelaCommandLine
 
     private static int Vet(CommandOptions options, VelaConsoleRenderer renderer)
     {
-        var input = ResolveInput(options, renderer, out var package);
+        var input = ResolveInput(options, renderer, out var package, writeLock: false);
         if (input is null)
         {
             return 2;
@@ -1083,7 +1083,12 @@ internal static partial class VelaCommandLine
         return 0;
     }
 
-    private static string? ResolveInput(CommandOptions options, VelaConsoleRenderer renderer, out VelaPackageGraph? package)
+    /// <summary>Finds the source file or the package of a command.</summary>
+    /// <param name="options">The options of the command.</param>
+    /// <param name="renderer">Receives the error when there is no input.</param>
+    /// <param name="package">The package, or <see langword="null"/> for a single file.</param>
+    /// <param name="writeLock">Whether <c>vela.lock</c> may be created or brought up to date. A command that only looks leaves it.</param>
+    private static string? ResolveInput(CommandOptions options, VelaConsoleRenderer renderer, out VelaPackageGraph? package, bool writeLock = true)
     {
         package = null;
         var candidate = options.InputPath ?? Directory.GetCurrentDirectory();
@@ -1101,7 +1106,7 @@ internal static partial class VelaCommandLine
 
         if (Directory.Exists(fullPath) || string.Equals(Path.GetFileName(fullPath), "vela.toml", StringComparison.OrdinalIgnoreCase))
         {
-            package = VelaPackageResolver.Resolve(fullPath, writeLockFile: !options.Locked);
+            package = VelaPackageResolver.Resolve(fullPath, writeLockFile: writeLock && !options.Locked);
             if (options.Locked)
             {
                 VelaPackageResolver.EnsureLockIsCurrent(package, VelaPackageResolver.ReadLock(package.Root.ManifestPath));

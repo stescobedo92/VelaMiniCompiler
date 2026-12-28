@@ -1,9 +1,11 @@
 [package]
 name = "vela.std.http"
-version = "0.1.0"
+version = "0.1.1"
 kind = "source-library"
 summary = "Small HTTP/1.1 requests without TLS, for services in your own network."
 authors = "Vela"
+license = "Apache-2.0"
 tags = "http, network"
 repository_url = "https://github.com/stescobedo92/VelaMiniCompiler"
 readme = "README.md"
+release_notes = "The host, the path and the content type cannot have line breaks, and the path cannot have spaces: write %20. The functions raise VelaAssertionException before they connect. States the license."
