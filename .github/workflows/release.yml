@@ -42,6 +42,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - id: release
         name: Validate version and release mode
@@ -76,8 +79,8 @@ jobs:
           fi
 
           file_version="$(tr -d '[:space:]' < VERSION)"
-          if [[ "$EVENT_NAME" == "push" && "$version" != "$file_version" ]]; then
-            echo "Tag version '$version' does not match VERSION file '$file_version'." >&2
+          if [[ "$publish" == "true" && "$version" != "$file_version" ]]; then
+            echo "Release version '$version' does not match VERSION file '$file_version'." >&2
             exit 1
           fi
 
@@ -87,6 +90,18 @@ jobs:
           if [[ "$EVENT_NAME" != "push" && "$publish" == "true" && "$sign" != "true" ]]; then
             echo "Publishing an unsigned release via workflow_dispatch is forbidden." >&2
             exit 1
+          fi
+
+          # A release holds only reviewed code: its tag exists and names a commit of master.
+          if [[ "$publish" == "true" ]]; then
+            if [[ "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+              echo "Publish version $version from its tag v$version, not from '$GITHUB_REF'." >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor HEAD refs/remotes/origin/master; then
+              echo "The tag v$version does not name a commit of master." >&2
+              exit 1
+            fi
           fi
 
           {
@@ -103,20 +118,6 @@ jobs:
     environment: release
     outputs:
       sign: ${{ steps.signing.outputs.sign }}
-    env:
-      WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-      MACOS_APPLICATION_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_P12_BASE64 }}
-      MACOS_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_PASSWORD }}
-      MACOS_INSTALLER_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12_BASE64 }}
-      MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
-      MACOS_APPLICATION_IDENTITY: ${{ secrets.MACOS_APPLICATION_IDENTITY }}
-      MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
-      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-      APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
-      LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
-      LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
     steps:
       - id: signing
         name: Resolve release signing mode
@@ -124,6 +125,19 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           SIGN_REQUESTED: ${{ needs.prepare.outputs.sign }}
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          MACOS_APPLICATION_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_P12_BASE64 }}
+          MACOS_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_PASSWORD }}
+          MACOS_INSTALLER_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12_BASE64 }}
+          MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
+          MACOS_APPLICATION_IDENTITY: ${{ secrets.MACOS_APPLICATION_IDENTITY }}
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
         run: |
           set -euo pipefail
 
@@ -179,11 +193,11 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PUBLISH: .release\publish
       DIST: .release\dist
-      WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -208,6 +222,9 @@ jobs:
       - name: Sign compiler binary
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: .\eng\release\windows\sign.ps1 -Paths "$env:PUBLISH\vela.exe","$env:PUBLISH\vela-lsp.exe","$env:PUBLISH\vela-dap.exe"
 
       - name: Install WiX Toolset
@@ -221,6 +238,9 @@ jobs:
       - name: Sign MSI package
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: .\eng\release\windows\sign.ps1 -Paths "$env:DIST\vela-$env:VERSION-win-x64.msi"
 
       - name: Build graphical setup wizard
@@ -230,6 +250,9 @@ jobs:
       - name: Sign setup wizard
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: .\eng\release\windows\sign.ps1 -Paths "$env:DIST\vela-$env:VERSION-win-x64-setup.exe"
 
       - name: Stage standalone compiler
@@ -237,12 +260,21 @@ jobs:
         run: |
           Copy-Item "$env:PUBLISH\vela.exe" "$env:DIST\vela-$env:VERSION-win-x64.exe"
           Compress-Archive -Path "$env:PUBLISH\*" -DestinationPath "$env:DIST\vela-$env:VERSION-win-x64.zip"
-          "DIRECT_ARTIFACT=$env:DIST\vela-$env:VERSION-win-x64.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Attest compiler provenance
+      - name: List the components
+        shell: bash
+        run: node eng/release/sbom.mjs create "$VERSION" win-x64 .release/publish ".release/dist/vela-$VERSION-win-x64.cdx.json"
+
+      - name: Attest the origin of every file
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: ${{ env.DIRECT_ARTIFACT }}
+          subject-path: .release/dist/vela-${{ env.VERSION }}-win-x64*
+
+      - name: Attest the components of every file
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: .release/dist/vela-${{ env.VERSION }}-win-x64*
+          sbom-path: .release/dist/vela-${{ env.VERSION }}-win-x64.cdx.json
 
       - name: Upload Windows distribution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -276,19 +308,11 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PUBLISH: .release/publish
       DIST: .release/dist
-      MACOS_APPLICATION_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_P12_BASE64 }}
-      MACOS_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_PASSWORD }}
-      MACOS_INSTALLER_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12_BASE64 }}
-      MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
-      MACOS_APPLICATION_IDENTITY: ${{ secrets.MACOS_APPLICATION_IDENTITY }}
-      MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
-      MACOS_KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
-      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-      APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -331,11 +355,19 @@ jobs:
       - name: Import signing certificates
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
+        env:
+          MACOS_APPLICATION_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_P12_BASE64 }}
+          MACOS_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_APPLICATION_CERTIFICATE_PASSWORD }}
+          MACOS_INSTALLER_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12_BASE64 }}
+          MACOS_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
         run: ./eng/release/macos/prepare-signing.sh
 
       - name: Sign compiler binary
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
+        env:
+          MACOS_APPLICATION_IDENTITY: ${{ secrets.MACOS_APPLICATION_IDENTITY }}
         run: |
           ./eng/release/macos/sign-binary.sh "$PUBLISH/vela"
           ./eng/release/macos/sign-binary.sh "$PUBLISH/vela-lsp"
@@ -348,11 +380,17 @@ jobs:
       - name: Sign PKG installer
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
+        env:
+          MACOS_INSTALLER_IDENTITY: ${{ secrets.MACOS_INSTALLER_IDENTITY }}
         run: ./eng/release/macos/sign-package.sh "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}.pkg"
 
       - name: Notarize PKG installer
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
+        env:
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
         run: ./eng/release/macos/notarize.sh "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}.pkg"
 
       - name: Build DMG installer image
@@ -362,6 +400,11 @@ jobs:
       - name: Sign and notarize DMG installer image
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
+        env:
+          MACOS_APPLICATION_IDENTITY: ${{ secrets.MACOS_APPLICATION_IDENTITY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
         run: |
           ./eng/release/macos/sign-dmg.sh "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}.dmg"
           ./eng/release/macos/notarize.sh "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}.dmg"
@@ -371,19 +414,28 @@ jobs:
         run: |
           cp "$PUBLISH/vela" "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}"
           tar -C "$PUBLISH" -czf "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}.tar.gz" .
-          echo "DIRECT_ARTIFACT=$DIST/vela-$VERSION-macos-${{ matrix.architecture }}" >> "$GITHUB_ENV"
 
-      - name: Attest compiler provenance
+      - name: List the components
+        shell: bash
+        run: node eng/release/sbom.mjs create "$VERSION" "${{ matrix.runtime }}" "$PUBLISH" "$DIST/vela-$VERSION-macos-${{ matrix.architecture }}.cdx.json"
+
+      - name: Attest the origin of every file
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: ${{ env.DIRECT_ARTIFACT }}
+          subject-path: .release/dist/*
+
+      - name: Attest the components of every file
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: .release/dist/*
+          sbom-path: .release/dist/vela-${{ env.VERSION }}-macos-${{ matrix.architecture }}.cdx.json
 
       - name: Upload macOS distribution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos-${{ matrix.architecture }}
           if-no-files-found: error
-          path: ${{ env.DIST }}/*
+          path: .release/dist/*
 
   # The programs restore packages of other authors, so this job has no environment, no secrets and no write permission.
   verify:
@@ -425,7 +477,7 @@ jobs:
           name: ${{ matrix.artifact }}
           path: .release/dist
 
-      - name: Build and run programs with the archive and the installer
+      - name: Compare the files with the component list, then build and run programs
         shell: pwsh
         run: |
           function Find-One([string]$Filter) {
@@ -449,6 +501,10 @@ jobs:
           foreach ($folder in '.release/portable', $installed) {
             $pin = Get-ChildItem $folder -Recurse -File -Filter global.json | Select-Object -First 1
             if (-not $pin) { throw "No compiler was found in $folder." }
+            # The installers leave out the debug symbols that the archive holds.
+            $options = @(if ($folder -ne $installed) { '--complete' })
+            node ./eng/release/sbom.mjs check (Find-One '*.cdx.json') $pin.DirectoryName $options
+            if ($LASTEXITCODE -ne 0) { throw "The files in $folder are not the ones in the component list." }
             ./eng/release/verify-install.ps1 -InstallDirectory $pin.DirectoryName
           }
 
@@ -466,14 +522,16 @@ jobs:
     environment: release
     permissions:
       contents: write
+      attestations: read
     env:
-      GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
       SIGNED: ${{ needs.signing_preflight.outputs.sign }}
     steps:
       - name: Check out source for release notes
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -486,12 +544,11 @@ jobs:
         shell: bash
         run: |
           cd release
-          sha256sum -- * > SHA256SUMS
+          sha256sum -- vela* > SHA256SUMS
 
-      - name: Create GitHub Release
+      - name: Write the release notes
         shell: bash
         run: |
-          notes_file="$(mktemp)"
           {
             if [[ -f CHANGELOG.md ]]; then
               # Emit the matching changelog section when present.
@@ -513,13 +570,29 @@ jobs:
             echo "### Adapters staged with the compiler"
             echo "- \`runtime/\`, \`ui-runtime/\`, \`http-runtime/\`, \`grpc-runtime/\`, \`sqlite-runtime/\`, \`postgres-runtime/\`, \`duckdb-runtime/\`, \`yaml-runtime/\`, \`app-runtime/\`, \`global.json\`"
             echo
+            echo "### Origin and components"
+            echo "- Every file except \`SHA256SUMS\` has a provenance attestation: \`gh attestation verify FILE --repo $GITHUB_REPOSITORY --source-ref refs/tags/$TAG\`."
+            echo "- The \`.cdx.json\` files list the components of each platform in CycloneDX format."
+            echo
             echo "Docs: https://stescobedo92.github.io/VelaMiniCompiler/ (preview locally with \`npm run docs:dev\` in \`docs/\`)."
-          } > "$notes_file"
+          } > "$RUNNER_TEMP/notes.md"
 
+      # Only the build jobs can attest, so this also finds a file that another job changed. Nothing changes the files after it.
+      - name: Verify the origin and the components of every file
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./eng/release/verify-release.sh release "$VERSION" "$GITHUB_SHA"
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release create "$TAG" release/* \
             --verify-tag \
             --title "Vela $VERSION" \
-            --notes-file "$notes_file" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
             --repo "$GITHUB_REPOSITORY"
 
   linux:
@@ -537,12 +610,11 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PUBLISH: .release/publish
       DIST: .release/dist
-      LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
-      LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
-      LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -554,7 +626,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes rpm
-          sudo gem install fpm --no-document
 
       - name: Publish Native AOT compiler
         shell: bash
@@ -598,21 +669,34 @@ jobs:
         run: |
           install -D -m 0755 "$PUBLISH/vela" "$DIST/vela-$VERSION-linux-x64"
           tar -C "$PUBLISH" -czf "$DIST/vela-$VERSION-linux-x64.tar.gz" .
-          echo "DIRECT_ARTIFACT=$DIST/vela-$VERSION-linux-x64" >> "$GITHUB_ENV"
 
       - name: Sign Linux artifacts
         if: needs.signing_preflight.outputs.sign == 'true'
         shell: bash
-        run: ./eng/release/linux/sign-artifacts.sh "$DIRECT_ARTIFACT" "$DIST/vela_${VERSION}_amd64.deb" "$DIST/vela-$VERSION-1.x86_64.rpm" "$DIST/vela-$VERSION-linux-x64.tar.gz"
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: ./eng/release/linux/sign-artifacts.sh "$DIST/vela-$VERSION-linux-x64" "$DIST/vela_${VERSION}_amd64.deb" "$DIST/vela-$VERSION-1.x86_64.rpm" "$DIST/vela-$VERSION-linux-x64.tar.gz"
 
-      - name: Attest compiler provenance
+      - name: List the components
+        shell: bash
+        run: node eng/release/sbom.mjs create "$VERSION" linux-x64 "$PUBLISH" "$DIST/vela-$VERSION-linux-x64.cdx.json"
+
+      - name: Attest the origin of every file
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
-          subject-path: ${{ env.DIRECT_ARTIFACT }}
+          subject-path: .release/dist/*
+
+      - name: Attest the components of every file
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: .release/dist/*
+          sbom-path: .release/dist/vela-${{ env.VERSION }}-linux-x64.cdx.json
 
       - name: Upload Linux distribution
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-linux-x64
           if-no-files-found: error
-          path: ${{ env.DIST }}/*
+          path: .release/dist/*
