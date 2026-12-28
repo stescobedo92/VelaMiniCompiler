@@ -66,6 +66,12 @@ findings SEC-01 through SEC-12.
   and `.bat` files with `cmd.exe`, so their arguments cannot have quotation
   marks, percent signs or line breaks. The time limit includes the output, even
   if a process in the background keeps it open.
+- **Collections:** the hash of a key depends on a secret of each process, so a
+  client cannot choose keys that make a map or a set slow. This includes numbers,
+  dates, text, tuples, records, structs, enums and optional values, also behind an
+  interface or `Any`. `FrozenMap` and `FrozenSet` do not promise it: use them only with
+  keys that you trust. All the values of `Secret`, and all the `CryptoKey` of one size,
+  have the same hash, which says nothing about them, so do not use many as keys.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
   requires a per-session token with a time-bounded handshake. The adapter closes
   the port when the program connects.
@@ -90,9 +96,11 @@ See [Secrets and encryption](/guides/secrets-and-encryption) for the limits of e
 ## Supply chain
 
 Restore and build fail on known-vulnerable NuGet packages
-(`NuGetAuditMode=all`, NU190x as errors). CI runs the full test matrix, a
-vulnerable-package gate, CodeQL, and Dependabot for NuGet and GitHub
-Actions. The SDK is pinned by `global.json` (`latestFeature` within the
+(`NuGetAuditMode=all`, NU190x as errors). CI runs the full test matrix, CodeQL
+for C#, JavaScript and the workflows, fuzzing of the code that reads files and
+messages of other people, a search for secrets, and a check for vulnerable and
+deprecated packages. Dependabot updates NuGet, npm and GitHub Actions. You can
+[check where a download was built and what it contains](/release/installers#verify). The SDK is pinned by `global.json` (`latestFeature` within the
 pinned major), so a new major SDK never arrives silently.
 
 A build does not run the MSBuild files, the analyzers or the source generators of

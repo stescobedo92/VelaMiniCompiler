@@ -316,6 +316,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.WriteLine("#line default");
         EmitJsonFormats();
+        EmitTupleKeys();
         EmitManagedCalls();
         EmitGraphqlTypes();
         EmitGrpcTypes();
@@ -2540,7 +2541,17 @@ internal sealed partial class CSharpEmitter
                 constraint = constraint with { InterfaceType = interfaceType.Substitute(substitutions) };
             }
 
-            if (substitutions.TryGetValue(parameter.Identifier.Text, out var argument) && !argument.IsUnknown && !Satisfies(argument, constraint))
+            if (!substitutions.TryGetValue(parameter.Identifier.Text, out var argument) || argument.IsUnknown)
+            {
+                continue;
+            }
+
+            if (Satisfies(argument, constraint))
+            {
+                // The declaration can use it as a key, or as a part of one, such as an optional value.
+                PrepareTupleKeys(argument);
+            }
+            else
             {
                 Report(
                     "VEL3037",
