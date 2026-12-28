@@ -106,7 +106,7 @@ public sealed class VelaPackagePublishingTests
         var outside = Directory.CreateTempSubdirectory("vela-outside-").FullName;
         try
         {
-            var path = Path.Combine(root, link);
+            var path = Path.GetFullPath(Path.Combine(root, link));
             var target = Path.Combine(outside, "target");
             if (File.Exists(path))
             {
