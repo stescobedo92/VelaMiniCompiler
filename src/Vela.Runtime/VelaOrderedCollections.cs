@@ -344,17 +344,15 @@ public sealed class VelaDeque<T> : IEnumerable<T>
     /// <returns>An option containing the removed value, or an empty option.</returns>
     public Option<T> PopBack()
     {
-        var count = _count;
-        if (count == 0)
+        if (_count == 0)
         {
             return Option.None<T>();
         }
 
-        var items = _items;
-        var tail = VelaCircular.Slot(_head, --count, items.Length);
-        var value = items[tail];
-        items[tail] = default!;
-        _count = count;
+        var tail = VelaCircular.Slot(_head, _count - 1, _items.Length);
+        var value = _items[tail];
+        _items[tail] = default!;
+        _count--;
         return Option.Some(value);
     }
 

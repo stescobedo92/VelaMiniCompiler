@@ -202,41 +202,40 @@ public sealed class QueueDifferentialTests
     [Fact]
     public void RemovedValuesCanBeCollected()
     {
-        var queue = new VelaPriorityQueue<string>();
-        var cleared = new VelaPriorityQueue<string>();
-        var deque = new VelaDeque<string>();
-        var ring = new RingBuffer<string>(4);
-        var removed = AddAndRemove(queue, cleared, deque, ring);
+        var (collections, removed) = AddAndRemove();
 
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
 
         Assert.All(removed, static reference => Assert.False(reference.IsAlive));
-        GC.KeepAlive(queue);
-        GC.KeepAlive(cleared);
-        GC.KeepAlive(deque);
-        GC.KeepAlive(ring);
+        GC.KeepAlive(collections);
 
+        // Each collection loses its values in one way only, because clearing it would hide a value that another way left there.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static WeakReference[] AddAndRemove(VelaPriorityQueue<string> queue, VelaPriorityQueue<string> cleared, VelaDeque<string> deque, RingBuffer<string> ring)
+        static (object[] Collections, WeakReference[] Removed) AddAndRemove()
         {
             var values = Enumerable.Range(0, 7).Select(static index => new string((char)('a' + index), 3)).ToArray();
+            var queue = new VelaPriorityQueue<string>();
             queue.Push(values[0]);
             queue.Push(values[1]);
             _ = queue.Pop();
             _ = queue.Pop();
-            cleared.Push(values[2]);
-            cleared.Clear();
+            var clearedQueue = new VelaPriorityQueue<string>();
+            clearedQueue.Push(values[2]);
+            clearedQueue.Clear();
+            var deque = new VelaDeque<string>();
             deque.PushBack(values[3]);
             deque.PushFront(values[4]);
             _ = deque.PopBack();
             _ = deque.PopFront();
-            deque.PushBack(values[6]);
-            deque.Clear();
-            _ = ring.TryEnqueue(values[5]);
+            var clearedDeque = new VelaDeque<string>();
+            clearedDeque.PushBack(values[5]);
+            clearedDeque.Clear();
+            var ring = new RingBuffer<string>(4);
+            _ = ring.TryEnqueue(values[6]);
             _ = ring.Dequeue();
-            return Array.ConvertAll(values, static value => new WeakReference(value));
+            return ([queue, clearedQueue, deque, clearedDeque, ring], Array.ConvertAll(values, static value => new WeakReference(value)));
         }
     }
 
