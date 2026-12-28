@@ -2284,7 +2284,7 @@ internal sealed partial class CSharpEmitter
 
         return new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true)
         {
-            Range = type.IsSameAs(VelaType.Long) && HasRange(value.Type) ? RangeOf(value) : null
+            Range = HasRange(type) && HasRange(value.Type) ? RangeOf(value) : null
         };
     }
 

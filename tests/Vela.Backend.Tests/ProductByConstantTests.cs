@@ -84,4 +84,35 @@ public sealed class ProductByConstantTests
             """;
         Assert.Equal(["left", "right", "35", "left", "right", "35"], GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n").TrimEnd().Split('\n'));
     }
+
+    [Fact]
+    public void ADefaultValueKnowsTheConstantsOfTheCall()
+    {
+        const string Source = """
+            fn work(n: Long, more: Long = n * 3L) -> Long { return n + more; }
+            fn main() -> Void { print(work(5L)); }
+            """;
+        Assert.Contains("work(5L, (5L * 3L))", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        Assert.Equal("20\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
+    }
+
+    [Theory]
+    [InlineData("x % LOCAL * LOCAL", 77, true)]
+    [InlineData("x / LOCAL", 7, true)]
+    [InlineData("x - LOCAL", 39, true)]
+    [InlineData("x * WIDE", 180000000000, false)]
+    public void ASumReadsALocalConstant(string added, long expected, bool isPaired)
+    {
+        var source = $$"""
+            fn total(items: List<Long>) -> Long {
+                const LOCAL: Long = 7L; const WIDE = 3000000000L; const SMALL = 1;
+                var sum = 0L;
+                for x in items { sum += {{added}}; }
+                return sum * SMALL + (LOCAL - 7L) + (WIDE - WIDE);
+            }
+            fn main() -> Void { print(total([10L, 20L, 30L])); }
+            """;
+        Assert.Equal(expected.ToString(CultureInfo.InvariantCulture), GeneratedProgram.RunBothWays(source).TrimEnd());
+        Assert.Equal(isPaired, GeneratedProgram.Generate(source, optimize: true).Contains("VelaWholes.Add(", StringComparison.Ordinal));
+    }
 }
