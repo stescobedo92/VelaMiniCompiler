@@ -144,8 +144,8 @@ print(prices[2]); // 12
 | --- | --- |
 | `ColumnarTable<T>(rows)` | Cada `put(name, array)` añade o reemplaza una columna de exactamente `rows` elementos. `column(name)` devuelve el arreglo compartido. Los nombres distinguen mayúsculas de minúsculas. |
 | `SmallList<T>()` | `append` guarda los cuatro primeros elementos dentro de la lista y los pasa a un búfer ampliable al añadir el quinto. Lee por índice o con `get(i)`. |
-| `FrozenMap<K, V>(map)` | Copia superficial de un `HashMap`. Lee con `contains(key)`, `get_or(key, fallback)` o `[key]`. Reemplazar un valor en el original deja intacta la copia. |
-| `FrozenSet<T>(set)` | Instantánea de los elementos de un `HashSet`. Usa `contains(value)`. |
+| `FrozenMap<K, V>(map)` | Copia superficial de un `HashMap`. Lee con `contains(key)`, `get_or(key, fallback)` o `[key]`. Su hash no usa una semilla, así que no lo uses con claves que elija un cliente que no es de confianza. Reemplazar un valor en el original deja intacta la copia. |
+| `FrozenSet<T>(set)` | Instantánea de los elementos de un `HashSet`. Usa `contains(value)`. Como `FrozenMap`, es solo para valores de confianza. |
 | `CsrGraph(rows)` | Copia una lista de listas de adyacencia. `degree(v)` cuenta las aristas salientes y `neighbor(v, i)` lee el destino en orden de inserción. Cada destino debe ser un vértice existente. |
 | `Matrix<T>(rows, columns)` | Celdas contiguas por filas. Usa `get(r, c)` y `set(r, c, value)`. Para `Double`, `a.multiply(b)` requiere tantas columnas en `a` como filas en `b` y devuelve una matriz nueva. |
 | `Tensor<T>(shape)` | Copia la lista de dimensiones. Proporciona un índice por dimensión a `get(indices)` o `set(indices, value)`. |

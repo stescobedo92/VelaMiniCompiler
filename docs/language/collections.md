@@ -144,8 +144,8 @@ print(prices[2]); // 12
 | --- | --- |
 | `ColumnarTable<T>(rows)` | Each `put(name, array)` attaches or replaces a column of exactly `rows` elements. `column(name)` returns the shared array. Names are case sensitive. |
 | `SmallList<T>()` | `append` stores the first four elements inline and moves them into a growing buffer on the fifth append. Read by index or with `get(i)`. |
-| `FrozenMap<K, V>(map)` | A shallow snapshot of a `HashMap`. Read with `contains(key)`, `get_or(key, fallback)` or `[key]`. Replacing a value in the source leaves the snapshot intact. |
-| `FrozenSet<T>(set)` | A membership snapshot of a `HashSet`. Use `contains(value)`. |
+| `FrozenMap<K, V>(map)` | A shallow snapshot of a `HashMap`. Read with `contains(key)`, `get_or(key, fallback)` or `[key]`. Its hash is not seeded, so do not use it for keys that an untrusted client chooses. Replacing a value in the source leaves the snapshot intact. |
+| `FrozenSet<T>(set)` | A membership snapshot of a `HashSet`. Use `contains(value)`. Like `FrozenMap`, it is for trusted values only. |
 | `CsrGraph(rows)` | Copies a list of adjacency lists. `degree(v)` counts outgoing edges and `neighbor(v, i)` reads the destination in insertion order. Each destination must be an existing vertex. |
 | `Matrix<T>(rows, columns)` | Dense row-major cells. Use `get(r, c)` and `set(r, c, value)`. For `Double`, `a.multiply(b)` requires as many columns in `a` as rows in `b` and returns a new matrix. |
 | `Tensor<T>(shape)` | Copies the list of dimensions. Supply one index per dimension to `get(indices)` or `set(indices, value)`. |
