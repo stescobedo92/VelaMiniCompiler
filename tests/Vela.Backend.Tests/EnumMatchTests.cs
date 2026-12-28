@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Vela.Backend.Tests;
 
-/// <summary>A match that names every case, whose last one takes the values that the others leave.</summary>
+/// <summary>A match that names every member of an enum, whose last case takes the values that the others leave.</summary>
 public sealed class EnumMatchTests
 {
     private const string Impossible = "Unreachable exhaustive Vela match.";
@@ -14,24 +14,35 @@ public sealed class EnumMatchTests
     [InlineData("return match shape { case Circle(r) => r, case Rect(w, h) => w * h, case Empty => 0 };")]
     [InlineData("return match shape { case Empty => 0, case Circle(_) => 1, case Rect(w, h) => w * h };")]
     [InlineData("return match light { case Red => 1, case Light.Green => 2 };")]
-    [InlineData("return match maybe { case Some(n) => n, case None => 0 };")]
-    [InlineData("return match maybe { case None => 0, case Some(n) => n };")]
-    [InlineData("return match result { case Ok(n) => n, case Err(text) => 0 - 1 };")]
     [InlineData("match shape { case Circle(r) { return r; } case Rect(w, h) { return w * h; } case Empty { return 0; } }")]
     [InlineData("match light { case Green { return 2; } case Red { return 1; } }")]
-    [InlineData("match maybe { case Some(n) { return n; } case None { return 0; } }")]
-    [InlineData("match result { case Err(text) { return 0 - 1; } case Ok(n) { return n; } }")]
-    [InlineData("match flag { case true { return 1; } case false { return 0; } }")]
-    public void TheLastCaseNeedsNoTest(string body)
+    public void TheLastCaseOfAnEnumNeedsNoTest(string body)
     {
         var source = $$"""
             enum Shape { Circle(radius: Int), Rect(width: Int, height: Int), Empty }
             enum Light { Red, Green }
-            fn pick(shape: Shape, light: Light, maybe: Int?, result: Result<Int, Text>, flag: Bool) -> Int { {{body}} }
-            fn main() -> Void { print(pick(Shape.Empty, Light.Red, nil, ok<Int, Text>(1), true)); }
+            fn pick(shape: Shape, light: Light) -> Int { {{body}} }
+            fn main() -> Void { print(pick(Shape.Empty, Light.Red)); }
             """;
         Assert.DoesNotContain(Impossible, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
         Assert.Contains(Impossible, GeneratedProgram.Generate(source, optimize: false), StringComparison.Ordinal);
+        GeneratedProgram.RunBothWays(source);
+    }
+
+    /// <summary>.NET removes the second test by itself. Without it in the C#, a recursion over results took up to 14 % more time.</summary>
+    [Theory]
+    [InlineData("return match maybe { case Some(n) => n, case None => 0 };")]
+    [InlineData("return match result { case Ok(n) => n, case Err(text) => 0 - 1 };")]
+    [InlineData("match maybe { case None { return 0; } case Some(n) { return n; } }")]
+    [InlineData("match result { case Err(text) { return 0 - 1; } case Ok(n) { return n; } }")]
+    [InlineData("match flag { case true { return 1; } case false { return 0; } }")]
+    public void AValueWithTwoStatesKeepsBothTests(string body)
+    {
+        var source = $$"""
+            fn pick(maybe: Int?, result: Result<Int, Text>, flag: Bool) -> Int { {{body}} }
+            fn main() -> Void { print(pick(nil, ok<Int, Text>(1), true)); print(pick(some<Int>(7), err<Int, Text>("no"), false)); }
+            """;
+        Assert.Contains(Impossible, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
         GeneratedProgram.RunBothWays(source);
     }
 

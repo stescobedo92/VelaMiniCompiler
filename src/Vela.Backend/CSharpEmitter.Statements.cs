@@ -1285,7 +1285,7 @@ internal sealed partial class CSharpEmitter
             }
 
             isExhaustive = ReferenceEquals(matchCase, match.Cases[^1]) && IsExhaustiveMatch(subject.Type, isOption, isResult, enumSymbol, seen);
-            _writer.WriteLine((hasCase, isExhaustive && match.DefaultClause is null && IsLastCaseCertain) switch
+            _writer.WriteLine((hasCase, isExhaustive && match.DefaultClause is null && IsLastCaseCertain(enumSymbol)) switch
             {
                 (false, false) => $"if ({condition})",
                 (false, true) => "if (true)",
@@ -1322,7 +1322,7 @@ internal sealed partial class CSharpEmitter
             var missing = GetMissingMatchPatterns(subject.Type, enumSymbol, seen);
             Report("VEL3024", match.Span, $"Match over '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every variant/member or add a default block.");
         }
-        else if (!IsLastCaseCertain)
+        else if (!IsLastCaseCertain(enumSymbol))
         {
             _writer.WriteLine("else");
             _writer.WriteLine("{");
@@ -1531,16 +1531,16 @@ internal sealed partial class CSharpEmitter
         || enumSymbol is not null && enumSymbol.Syntax.Members.All(member => seen.Contains(member.Identifier.Text));
 
     /// <summary>
-    /// Whether the last case of an exhaustive match takes every value that the others leave, without a test. No other
-    /// value exists. <c>Bool</c>, <c>Option</c> and <c>Result</c> have two states, and each one excludes the other. A value
-    /// of an enum is always one of its members: its default value is the first one, and an enum has at least one (P009). Nothing
+    /// Whether the last case of an exhaustive match takes every value that the others leave, without a test. A value of an
+    /// enum is always one of its members: its default value is the first one, and an enum has at least one (P009). Nothing
     /// converts a number to an enum, native functions, NuGet packages and SQL columns cannot return one, and the
     /// readers of JSON, GraphQL and gRPC only make a member that they found. A new way to make a value of an enum has to
     /// reject the ones that are not a member too. Each of the other cases also has to test its own member, so its C# name is
-    /// one that nothing hides (<see cref="EnumMemberCode"/>). Without optimizations the generated program keeps the test and
-    /// its failure.
+    /// one that nothing hides (<see cref="EnumMemberCode"/>). <c>Bool</c>, <c>Option</c> and <c>Result</c> keep the test: .NET
+    /// sees that one state excludes the other and removes it, and orders the blocks of nested matches better with it.
+    /// Without optimizations the generated program keeps the test and its failure for enums too.
     /// </summary>
-    private bool IsLastCaseCertain => _optimize;
+    private bool IsLastCaseCertain(EnumSymbol? enumSymbol) => _optimize && enumSymbol is not null;
 
     /// <summary>
     /// Lowers a match expression to a C# switch expression, which evaluates the subject once and allocates
@@ -1669,7 +1669,7 @@ internal sealed partial class CSharpEmitter
             code.Append("var ").Append(copy).Append(" => ").Append(copy).Append(" switch { ");
         }
 
-        var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain;
+        var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain(enumSymbol);
         foreach (var (index, (test, name)) in patterns.Index())
         {
             var isCertain = isLastCertain && index == patterns.Count - 1;
