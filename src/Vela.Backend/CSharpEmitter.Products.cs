@@ -12,7 +12,7 @@ namespace Vela.Backend;
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
-    private const string Products = "__VelaProducts";
+    private const string Products = "VelaProducts";
 
     /// <summary>
     /// Returns a product that only compares <paramref name="value"/> with the limits from which it does not fit, or null when
@@ -30,7 +30,9 @@ internal sealed partial class CSharpEmitter
 
         // The number itself, and not the variable that has it, because the other operand can change the variable.
         var number = constant.ToString(CultureInfo.InvariantCulture).Replace("-", "Minus", StringComparison.Ordinal);
-        return $"{Products}.{type}By{number}({value.Code}, {location})";
+
+        // The full name, because a field or a function of the program can be called like the class.
+        return $"global::Vela.Generated.{Products}.{type}By{number}({value.Code}, {location})";
     }
 
     /// <summary>Returns the functions of the products that some code has. The name of each one says what it does, also in the code of a previous build.</summary>
@@ -62,6 +64,6 @@ internal sealed partial class CSharpEmitter
         return functions.Length == 0 ? functions : $"internal static class {Products}{Environment.NewLine}{{{Environment.NewLine}{functions}}}{Environment.NewLine}";
     }
 
-    [GeneratedRegex($@"{Products}\.(?<type>Int|Long)By(?<number>(?:Minus)?[0-9]{{1,19}})(?=\()", RegexOptions.CultureInvariant)]
+    [GeneratedRegex($@"\b{Products}\.(?<type>Int|Long)By(?<number>(?:Minus)?[0-9]{{1,19}})(?=\()", RegexOptions.CultureInvariant)]
     private static partial Regex ProductNames();
 }

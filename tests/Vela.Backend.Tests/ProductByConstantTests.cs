@@ -18,7 +18,7 @@ public sealed class ProductByConstantTests
     public void AProductComparesTheOtherOperandWithTwoLimits(string product, int column, string name, string numbers)
     {
         var generated = Generate(product);
-        Assert.Contains($"return (__VelaProducts.{name}(n, \"program.vela:5:{column}\") ^ others);", generated, StringComparison.Ordinal);
+        Assert.Contains($"return (global::Vela.Generated.VelaProducts.{name}(n, \"program.vela:5:{column}\") ^ others);", generated, StringComparison.Ordinal);
         Assert.Contains($"internal static long {name}(long value, string location) => VelaNumeric.MultiplyBy(value, {numbers}, location);", generated, StringComparison.Ordinal);
     }
 
@@ -53,7 +53,7 @@ public sealed class ProductByConstantTests
             """;
         Assert.Equal("a\n124\n155\n186\n124\n217\n155\n4805\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
         var generated = GeneratedProgram.Generate(Source, optimize: true);
-        Assert.Equal(7, generated.Split("__VelaProducts.IntBy31(").Length - 1);
+        Assert.Equal(7, generated.Split("global::Vela.Generated.VelaProducts.IntBy31(").Length - 1);
         Assert.Equal(2, generated.Split("VelaNumeric.MultiplyBy(").Length - 1);
     }
 
@@ -70,11 +70,22 @@ public sealed class ProductByConstantTests
     }
 
     [Theory]
-    [InlineData("__VelaProducts.IntBy0(")]
-    [InlineData("__VelaProducts.IntBy60(")]
-    [InlineData("__VelaProducts.LongByMinus1(")]
-    [InlineData("__VelaProducts.IntBy2147483648(")]
-    [InlineData("__VelaProducts.LongBy9999999999999999999(")]
+    [InlineData("fn work(n: Int) -> Int { let VelaProducts = n + 1; return n * 60 + VelaProducts; }")]
+    [InlineData("fn work(VelaProducts: Int) -> Int { return VelaProducts * 60 + VelaProducts + 1; }")]
+    [InlineData("fn VelaProducts(n: Int) -> Int { return n * 60; } fn work(n: Int) -> Int { return VelaProducts(n) + n + 1; }")]
+    [InlineData("class VelaProducts(n: Int) { fn twice() -> Int { return n * 60 + n + 1; } } fn work(n: Int) -> Int { return VelaProducts(n).twice(); }")]
+    [InlineData("class Box(n: Int) { VelaProducts: Int = n * 60; fn more() -> Int { return self.VelaProducts + 4; } } fn work(n: Int) -> Int { return Box(n).more(); }")]
+    [InlineData("enum VelaProducts { One, Two } fn work(n: Int) -> Int { return match VelaProducts.One { case One => n * 60 + 4, case Two => 0 }; }")]
+    [InlineData("fn same<VelaProducts>(value: VelaProducts, n: Int) -> Int { return n * 60 + 4; } fn work(n: Int) -> Int { return same(\"a\", n); }")]
+    public void AProgramCanUseTheNameOfTheClassWithTheProducts(string declarations) =>
+        Assert.Equal("184", GeneratedProgram.RunBothWays($"{declarations}\nfn main() -> Void {{ print(work(3)); }}").TrimEnd());
+
+    [Theory]
+    [InlineData("VelaProducts.IntBy0(")]
+    [InlineData("VelaProducts.IntBy60(")]
+    [InlineData("VelaProducts.LongByMinus1(")]
+    [InlineData("VelaProducts.IntBy2147483648(")]
+    [InlineData("VelaProducts.LongBy9999999999999999999(")]
     public void ATextOfTheProgramCanLookLikeAProduct(string text)
     {
         var source = $$"""
@@ -101,7 +112,7 @@ public sealed class ProductByConstantTests
             fn main() -> Void { let c = Array<Double>(64); print(work(Array<Double>(64), Array<Double>(192), c, 8, 8)); print(c[63]); }
             """;
         var generated = GeneratedProgram.Generate(Source, optimize: true);
-        Assert.Contains("__VelaProducts.IntBy3(k, ", generated, StringComparison.Ordinal);
+        Assert.Contains("global::Vela.Generated.VelaProducts.IntBy3(k, ", generated, StringComparison.Ordinal);
         Assert.Contains("VelaLoops.HasRows<", generated, StringComparison.Ordinal);
         Assert.Equal("24\n0\n", GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n"));
     }
