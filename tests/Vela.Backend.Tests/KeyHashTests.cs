@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -20,10 +19,15 @@ public sealed class KeyHashTests
         record Query { filter: Filter; limit: Int; }
         record Cells { a: Cell; b: Cell; c: Cell; d: Cell; e: Cell; f: Cell; g: Cell; h: Cell; i: Cell; j: Cell; k: Cell; l: Cell; m: Cell; n: Cell; o: Cell; }
         record Corners { a: Corner; b: Corner; c: Corner; d: Corner; e: Corner; f: Corner; g: Corner; h: Corner; i: Corner; j: Corner; k: Corner; l: Corner; m: Corner; n: Corner; o: Corner; }
+        enum Twin { Left(value: Int), Right(value: Int) }
+        record Twins { a: Twin; b: Twin; c: Twin; d: Twin; e: Twin; f: Twin; g: Twin; h: Twin; i: Twin; j: Twin; k: Twin; l: Twin; m: Twin; n: Twin; o: Twin; }
+        record Maybes { a: Int?; b: Int?; c: Int?; d: Int?; e: Int?; f: Int?; g: Int?; h: Int?; i: Int?; j: Int?; k: Int?; l: Int?; m: Int?; n: Int?; o: Int?; }
         record Anything { value: Any; }
         fn bit(index: Int, position: Int) -> Bool { return ((index >> position) & 1) == 1; }
         fn cell(index: Int, position: Int) -> Cell { if bit(index, position) { return Cell.Missing; } return Cell.Number(1); }
         fn corner(index: Int, position: Int) -> Corner { if bit(index, position) { return Corner.Other(7); } return Corner.All(0, 0, 1, 7); }
+        fn twin(index: Int, position: Int) -> Twin { if bit(index, position) { return Twin.Left(7); } return Twin.Right(7); }
+        fn maybe(index: Int, position: Int) -> Int? { if bit(index, position) { return some<Int>(0); } return nil; }
         fn filter(index: Int) -> Filter {
             var result: Filter = Leaf(7);
             for position in 0..15 { if bit(index, position) { result = Not(result); } else { result = Negative(result); } }
@@ -54,6 +58,8 @@ public sealed class KeyHashTests
     [Theory]
     [InlineData("Cells", "Cells(cell(index, 0), cell(index, 1), cell(index, 2), cell(index, 3), cell(index, 4), cell(index, 5), cell(index, 6), cell(index, 7), cell(index, 8), cell(index, 9), cell(index, 10), cell(index, 11), cell(index, 12), cell(index, 13), cell(index, 14))")]
     [InlineData("Corners", "Corners(corner(index, 0), corner(index, 1), corner(index, 2), corner(index, 3), corner(index, 4), corner(index, 5), corner(index, 6), corner(index, 7), corner(index, 8), corner(index, 9), corner(index, 10), corner(index, 11), corner(index, 12), corner(index, 13), corner(index, 14))")]
+    [InlineData("Twins", "Twins(twin(index, 0), twin(index, 1), twin(index, 2), twin(index, 3), twin(index, 4), twin(index, 5), twin(index, 6), twin(index, 7), twin(index, 8), twin(index, 9), twin(index, 10), twin(index, 11), twin(index, 12), twin(index, 13), twin(index, 14))")]
+    [InlineData("Maybes", "Maybes(maybe(index, 0), maybe(index, 1), maybe(index, 2), maybe(index, 3), maybe(index, 4), maybe(index, 5), maybe(index, 6), maybe(index, 7), maybe(index, 8), maybe(index, 9), maybe(index, 10), maybe(index, 11), maybe(index, 12), maybe(index, 13), maybe(index, 14))")]
     [InlineData("Query", "Query(filter(index), 1)")]
     [InlineData("Anything", "Anything(value)")]
     [InlineData("Anything", "Anything((value, 1))")]
@@ -229,31 +235,44 @@ public sealed class KeyHashTests
     }
 
     [Fact]
-    public void AGenericDeclarationPreparesItsTuplesBeforeEachCollection()
+    public void AGenericDeclarationPreparesItsTuplesWhenItStarts()
     {
         const string Program = """
+            record Box<T> { value: Option<(T, Int)>; }
             class Cache<K: Equatable>(size: Int) {
                 private items: LruCache<(K, Int), Text> = LruCache<(K, Int), Text>(size);
                 fn put(key: K, value: Text) -> Int { self.items[(key, 1)] = value; self.items[(key, 2)] = value; return self.items.count; }
+                fn wrap<V: Equatable>(key: K, value: V) -> Int { return unique((key, value, 1.5)); }
             }
+            fn unique<U: Equatable>(item: U) -> Int { let keys = HashSet<U>(); keys.add(item); keys.add(item); return keys.count; }
+            fn boxed<T>(item: T) -> Int { return unique(Box<T>(some<(T, Int)>((item, 1)))); }
             fn total<A: Equatable, B: Equatable>(a: A, b: B) -> Int {
                 let keys = HashSet<((A, B), Option<(B, Int)>)>();
                 keys.add(((a, b), some<(B, Int)>((b, 1))));
                 keys.add(((a, b), some<(B, Int)>((b, 1))));
                 keys.add(((a, b), nil));
-                return keys.count;
+                let twice = fn(item: A) -> Int { return unique((item, item)); };
+                return keys.count + twice(a);
             }
             fn main() -> Int {
-                print($"{total(1, "a")} {total(1.5m, (1, true))} {Cache<Text>(5).put("a", "b")} {Cache<Int>(1).put(1, "b")}");
+                print($"{total(1, "a")} {total(1.5m, (1, true))} {Cache<Text>(5).put("a", "b")} {Cache<Int>(1).put(1, "b")} {Cache<Int>(1).wrap(1, "a")} {boxed("a")}");
                 return 0;
             }
             """;
-        var generated = GeneratedProgram.Generate(Program, optimize: true);
+        var lines = GeneratedProgram.Generate(Program, optimize: true).Split('\n').Select(static line => line.Trim()).ToArray();
 
-        Assert.Contains("global::Vela.Runtime.VelaHash.AddTuple<K, int>() ? new VelaLruCache", generated, StringComparison.Ordinal);
-        Assert.Contains("AddTuple<A, B>() && ", generated, StringComparison.Ordinal);
-        Assert.Contains("AddTuple<B, int>() && ", generated, StringComparison.Ordinal);
-        Assert.Contains("AddTuple<(A, B), Option<(B, int)>>() ? new VelaHashSet", generated, StringComparison.Ordinal);
-        Assert.Equal("2 2 2 1", GeneratedProgram.RunBothWays(Program).Trim());
+        // The function that receives the tuple only knows that it is a type, so the one that creates it has to prepare it.
+        Assert.Equal(["AddTuple<K, int>"], StartOf("public Cache(int size)"));
+        Assert.Equal(["AddTuple<K, V, double>"], StartOf("public int wrap<V>("));
+        Assert.Equal(["AddTuple<(A, B), Option<(B, int)>>", "AddTuple<A, A>", "AddTuple<A, B>", "AddTuple<B, int>"], StartOf("internal static int total<A, B>("));
+        Assert.Empty(StartOf("public int put("));
+        Assert.Empty(StartOf("internal static int unique<U>("));
+        Assert.Contains("(global::Vela.Runtime.VelaHash.AddTuple<T, int>() ? global::Vela.Runtime.VelaHash.Hash(value) : 0)", string.Concat(lines), StringComparison.Ordinal);
+        Assert.Equal("3 3 2 1 1 1", GeneratedProgram.RunBothWays(Program).Trim());
+
+        string[] StartOf(string declaration) => [.. lines
+            .SkipWhile(line => !line.StartsWith(declaration, StringComparison.Ordinal)).Skip(2)
+            .TakeWhile(static line => line.StartsWith("global::Vela.Runtime.VelaHash.AddTuple<", StringComparison.Ordinal))
+            .Select(static line => line["global::Vela.Runtime.VelaHash.".Length..^"();".Length])];
     }
 }

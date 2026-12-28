@@ -71,9 +71,7 @@ findings SEC-01 through SEC-12.
   dates, text, tuples, records, structs, enums and optional values, also behind an
   interface or `Any`. `FrozenMap` and `FrozenSet` do not promise it: use them only with
   keys that you trust. All the values of `Secret`, and all the `CryptoKey` of one size,
-  have the same hash, which says nothing about them, so do not use many as keys. A tuple
-  that a generic declaration makes with its own type parameter and gives to another one
-  has a secret hash, but each operation takes about 50 ns more.
+  have the same hash, which says nothing about them, so do not use many as keys.
 - **Debugger:** DAP frames cap at 16 MiB and the loopback debug channel
   requires a per-session token with a time-bounded handshake. The adapter closes
   the port when the program connects.

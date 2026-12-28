@@ -398,6 +398,8 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
+            _bodyTupleKeys.Clear();
+            var start = _writer.Length;
             foreach (var parameter in constructorParameters.Where(parameter => capturedParameters.Contains(parameter.Identifier.Text)))
             {
                 _writer.WriteLine($"this.{ConstructorCaptureName(parameter.Identifier.Text)} = {ParameterName(parameter)};");
@@ -419,6 +421,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"{FieldInitialization(field, fieldType, ConvertCode(fieldType, initializer, field.Initializer))};");
             }
 
+            WriteBodyTupleKeys(start);
             _writer.Unindent();
             _writer.WriteLine("}");
         }

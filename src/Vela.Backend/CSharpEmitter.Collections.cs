@@ -553,10 +553,10 @@ internal sealed partial class CSharpEmitter
         bool capacitySupported = true)
     {
         var typeArguments = ValidateCollectionTypeArguments(call, sourceName, explicitTypes, expectedTypeArgumentCount);
-        var isHashed = canonicalName is "HashMap" or "HashSet" or "OrderedMap" or "MultiMap" or "LruCache" or "UnionFind";
-        if (isHashed)
+        if (canonicalName is "HashMap" or "HashSet" or "OrderedMap" or "MultiMap" or "LruCache" or "UnionFind")
         {
             CheckHashable(typeArguments[0], call.Span);
+            PrepareTupleKeys(typeArguments[0]);
         }
 
         if (canonicalName is "SortedMap" or "SortedSet" or "PriorityQueue")
@@ -571,7 +571,7 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3006", call.Span, $"Collection '{sourceName}' does not accept constructor arguments.");
             }
 
-            return new ExpressionResult(new VelaType(canonicalName, typeArguments), Create(string.Empty));
+            return new ExpressionResult(new VelaType(canonicalName, typeArguments), $"new {runtimeName}<{string.Join(", ", typeArguments.Select(CSharpType))}>()");
         }
 
         ValidateCapacityConstructorArguments(call, sourceName, arguments, capacityRequired);
@@ -582,16 +582,11 @@ internal sealed partial class CSharpEmitter
         }
 
         var capacity = arguments.Length == 0 ? string.Empty : CapacityCode(call, arguments[0], canonicalName is "RingBuffer" or "LruCache" ? 1 : 0);
-        return new ExpressionResult(new VelaType(canonicalName, typeArguments), Create(capacity))
+        var genericSuffix = $"<{string.Join(", ", typeArguments.Select(CSharpType))}>";
+        return new ExpressionResult(new VelaType(canonicalName, typeArguments), $"new {runtimeName}{genericSuffix}({capacity})")
         {
             FixedLength = canonicalName == "Array" && arguments is [{ IntConstant: >= 0 and var length }] ? length : null
         };
-
-        string Create(string argument)
-        {
-            var code = $"new {runtimeName}<{string.Join(", ", typeArguments.Select(CSharpType))}>({argument})";
-            return isHashed ? CreateWithKeys(typeArguments[0], code) : code;
-        }
     }
 
     private ExpressionResult EmitBitSetConstruction(CallExpressionSyntax call, ExpressionResult[] arguments, VelaType[] explicitTypes)

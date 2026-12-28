@@ -6,10 +6,13 @@ internal sealed partial class CSharpEmitter
     // The program can declare a type or a field with one of these names.
     private const string RuntimeHash = "global::Vela.Runtime.VelaHash";
     private const string Equatable = "global::System.IEquatable";
-    private const string Comparer = "global::System.Collections.Generic.EqualityComparer";
+    private const string EqualityComparer = "global::System.Collections.Generic.EqualityComparer";
 
     /// <summary>The calls that prepare the comparers of the tuples that are keys, for the start of the program.</summary>
     private readonly SortedSet<string> _tupleKeys = new(StringComparer.Ordinal);
+
+    /// <summary>The same calls for the tuples with a type parameter, which the body of a generic declaration makes when it starts.</summary>
+    private readonly SortedSet<string> _bodyTupleKeys = new(StringComparer.Ordinal);
 
     /// <summary>Writes the hash of a type with fields, which C# would compute without a secret.</summary>
     private void EmitHash((string Code, VelaType Type)[] fields)
@@ -26,10 +29,10 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private void EmitStructEquality(string name, (string Code, VelaType Type)[] fields)
     {
-        var comparisons = fields.Select(field => $"{Comparer}<{CSharpType(field.Type)}>.Default.Equals(this.{field.Code}, other.{field.Code})");
+        var comparisons = fields.Select(field => $"{EqualityComparer}<{CSharpType(field.Type)}>.Default.Equals(this.{field.Code}, other.{field.Code})");
         _writer.WriteLine($"bool {Equatable}<{name}>.Equals({name} other) => {string.Join(" && ", comparisons)};");
         _writer.WriteLine();
-        _writer.WriteLine($"public override bool Equals(object obj) => obj is {name} other && {Comparer}<{name}>.Default.Equals(this, other);");
+        _writer.WriteLine($"public override bool Equals(object obj) => obj is {name} other && {EqualityComparer}<{name}>.Default.Equals(this, other);");
         _writer.WriteLine();
         EmitHash(fields);
     }
@@ -50,8 +53,8 @@ internal sealed partial class CSharpEmitter
             return CombineHashes([.. type.TypeArguments.Select((element, index) => HashOf($"{code}.Item{index + 1}", element))]);
         }
 
-        _ = AddTupleKeys(type);
-        return $"{RuntimeHash}.Hash({code})";
+        var hash = $"{RuntimeHash}.Hash({code})";
+        return AddTupleKeys(type) is { Count: > 0 } calls ? $"({string.Join(" && ", calls)} ? {hash} : 0)" : hash;
     }
 
     private static string CombineHashes(ReadOnlySpan<string> values)
@@ -81,6 +84,11 @@ internal sealed partial class CSharpEmitter
 
         void Add(VelaType key)
         {
+            if (key.IsUnknown)
+            {
+                return;
+            }
+
             var isTuple = key.Name == "Tuple";
             if (!isTuple && key.Name is not ("Option" or "Result") && !_records.ContainsKey(key.Name) && !_enums.ContainsKey(key.Name) && !_objects.ContainsKey(key.Name))
             {
@@ -110,11 +118,22 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>Writes the creation of a collection after the calls that its keys need.</summary>
-    private string CreateWithKeys(VelaType key, string creation) =>
-        AddTupleKeys(key) is { Count: > 0 } calls ? $"({string.Join(" && ", calls)} ? {creation} : null!)" : creation;
+    /// <summary>Prepares the tuples of a key before the body that is being written creates its collection or gives it to another one.</summary>
+    private void PrepareTupleKeys(VelaType key) => _bodyTupleKeys.UnionWith(AddTupleKeys(key));
 
-    private bool HasGenericParameter(VelaType type) => type.IsUnknown || IsGenericParameter(type) || type.TypeArguments.Any(HasGenericParameter);
+    /// <summary>Writes the calls of a body at its start, which is at <paramref name="start"/>.</summary>
+    private void WriteBodyTupleKeys(int start)
+    {
+        if (_bodyTupleKeys.Count == 0)
+        {
+            return;
+        }
+
+        _writer.Insert(start, string.Concat(_bodyTupleKeys.Select(static call => $"        {call};{Environment.NewLine}")));
+        _bodyTupleKeys.Clear();
+    }
+
+    private bool HasGenericParameter(VelaType type) => IsGenericParameter(type) || type.TypeArguments.Any(HasGenericParameter);
 
     private void EmitTupleKeys()
     {

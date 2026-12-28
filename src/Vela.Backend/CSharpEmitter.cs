@@ -2543,7 +2543,7 @@ internal sealed partial class CSharpEmitter
                 if (constraint.Kind == ConstraintKind.Equatable)
                 {
                     // The declaration can use it as a key.
-                    _ = AddTupleKeys(argument);
+                    PrepareTupleKeys(argument);
                 }
             }
             else
