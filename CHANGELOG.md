@@ -13,9 +13,6 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-
-### Performance
-
 - An operation with `Double` or `Float` that uses the result of a method, such as `total + shape.area(scale)`, has one check and not one in the method and another in the sum. The method can only compute its result, in every class that implements the interface.
 - A loop over a list or an array that only computes `Double` or `Float` variables, such as a sum, an average or a variance, checks them once, at its end, if it has 12 elements or more. If the check fails, the program repeats the loop and checks each iteration, so the failure is the same. In the cloud, the `shapes` test takes about 20% less time. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/performance-tuning.html#real-sums).
 
