@@ -1647,6 +1647,17 @@ internal sealed partial class CSharpEmitter
 
         // In C#, 'switch' takes its operand before most operators do.
         var code = new StringBuilder("(").Append(IsCSharpName(subject.Code) ? subject.Code : $"({subject.Code})").Append(" switch { ");
+
+        // A match over a variable reads a copy, as the statement does. Where .NET expands the function, it keeps the fields
+        // of a parameter in registers. It would write one of them back before each call that takes the whole value, and
+        // that call would wait to read it.
+        var copies = IsCSharpName(subject.Code) && (isOption || isResult || enumSymbol is { IsAlgebraic: true });
+        if (copies)
+        {
+            var copy = "__velaMatch" + _switchIdentifier++.ToString(CultureInfo.InvariantCulture);
+            code.Append("var ").Append(copy).Append(" => ").Append(copy).Append(" switch { ");
+        }
+
         var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain;
         foreach (var (index, (test, name)) in patterns.Index())
         {
@@ -1666,7 +1677,7 @@ internal sealed partial class CSharpEmitter
             code.Append("_ => throw new InvalidOperationException(\"Unreachable exhaustive Vela match.\"), ");
         }
 
-        code.Append("})");
+        code.Append(copies ? "} })" : "})");
         return new ExpressionResult(resultType, code.ToString());
     }
 

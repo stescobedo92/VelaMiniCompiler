@@ -298,6 +298,29 @@ public sealed class EnumMatchTests
         GeneratedProgram.RunBothWays(source);
     }
 
+    /// <summary>
+    /// .NET keeps the fields of an argument in registers when it expands a function. Without a copy, it would write some of
+    /// them back before each later call that takes the whole value.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "shape: Shape", "return match shape { case Circle(r) => r, case Empty => 0.0 };")]
+    [InlineData(true, "maybe: Double?", "return match maybe { case Some(r) => r, case None => 0.0 };")]
+    [InlineData(true, "result: Result<Double, Text>", "return match result { case Ok(r) => r, case Err(_) => 0.0 };")]
+    [InlineData(false, "light: Light", "return match light { case Red => 1.0, case Green => 2.0 };")]
+    [InlineData(false, "n: Int", "return match n { case 1 => 1.0, default => 2.0 };")]
+    public void AMatchOverALargeValueReadsACopyOfIt(bool isCopied, string parameter, string body)
+    {
+        var name = parameter[..parameter.IndexOf(':', StringComparison.Ordinal)];
+        var generated = GeneratedProgram.Generate($$"""
+            enum Shape { Circle(radius: Double), Empty }
+            enum Light { Red, Green }
+            fn pick({{parameter}}) -> Double { {{body}} }
+            fn main() -> Void { print(1); }
+            """, optimize: true);
+        Assert.Equal(isCopied, generated.Contains($"({name} switch {{ var __velaMatch0 => __velaMatch0 switch {{ ", StringComparison.Ordinal));
+        Assert.Equal(!isCopied, generated.Contains($"({name} switch {{ {(name == "n" ? "1" : "global")}", StringComparison.Ordinal));
+    }
+
     /// <summary>A constant is computed before the rest of the program, when nothing is known about its calls yet.</summary>
     [Theory]
     [InlineData("return match n { case 1 => 2, default => 3 };")]
