@@ -23,9 +23,11 @@ internal sealed partial class CSharpEmitter
         Intermediate.IsRecording = false;
         cache.BeginEmission();
         _fingerprints = new DeclarationFingerprints(root, _source, _getLocation, _getPackage, _modules,
-            _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked").Append(UsesValueRecords ? "values" : "references"),
+            _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked").Append(UsesValueRecords ? "values" : "references")
+                .Append(_options.PrefersSize ? "size" : "speed"),
             IsExpandable,
-            SpecializedParameters);
+            SpecializedParameters,
+            BodySize);
     }
 
     /// <summary>
@@ -48,15 +50,20 @@ internal sealed partial class CSharpEmitter
         _hasHandlers = true;
         _body = default;
         _namesUsed = null;
-        _usesDecimal = false;
         _group = null;
         _functionStructs = null;
+        _written = null;
+        _caller = null;
         InspectStatements(null);
     }
 
-    private bool TryReuse(FunctionDeclarationSyntax function, string? owner, out BodyMark mark)
+    /// <summary>Starts the code of a function or method, or writes the stored one if nothing that it depends on changed.</summary>
+    /// <param name="name">The name of the body in the call graph.</param>
+    /// <param name="owner">The declaring type of a method.</param>
+    private bool TryReuse(FunctionDeclarationSyntax function, string name, string? owner, out BodyMark mark)
     {
         BeginDeclaration();
+        BeginBody(name);
         if (_fingerprints is null || function.FfiKeyword is not null)
         {
             mark = default;
@@ -65,14 +72,25 @@ internal sealed partial class CSharpEmitter
 
         var key = _fingerprints.Of(function, owner);
         mark = new BodyMark(true, key, _writer.Length, _diagnostics.Items.Count, _sharedUses);
-        return _options.SyntaxCache!.TryReuse(key, _writer);
+        if (_options.SyntaxCache!.TryReuse(key, _writer) is not { } summary)
+        {
+            return false;
+        }
+
+        _written!.Read(summary);
+        FinishBody();
+        return true;
     }
 
-    private void Remember(in BodyMark mark)
+    /// <summary>Ends the code of a function, a method or the script, and stores it if nothing outside its own text changed.</summary>
+    private void EndBody(in BodyMark mark, params IEnumerable<SyntaxNode> statements)
     {
+        ChooseExpansions(statements);
         if (mark.IsReusable && mark.Diagnostics == _diagnostics.Items.Count && mark.SharedUses == _sharedUses)
         {
-            _options.SyntaxCache!.Save(mark.Key, _writer.Since(mark.Start));
+            _options.SyntaxCache!.Save(mark.Key, _written!.Summary(), _writer.Since(mark.Start));
         }
+
+        FinishBody();
     }
 }

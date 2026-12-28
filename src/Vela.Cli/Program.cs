@@ -773,7 +773,7 @@ internal static partial class VelaCommandLine
         if (target is "desktop" or "web" or "android" && !options.BuildLibrary)
         {
             // Applications of vela.core.app are ordinary programs, so they accept packages and modes.
-            var app = Compile(input, [], package);
+            var app = Compile(input, [], package, CompileOptions(options));
             if (app.RequiresApp)
             {
                 renderer.PrintDiagnostics(app);
@@ -864,8 +864,8 @@ internal static partial class VelaCommandLine
             {
                 var packageName = package?.Root.Name ?? Path.GetFileNameWithoutExtension(input);
                 var libraryCompilation = package is null
-                    ? VelaCompiler.CompileLibrary(new SourceText(File.ReadAllText(input), input), packageName)
-                    : VelaCompiler.CompileLibrary(VelaProjectSources.ReadPackage(package.Root), packageName);
+                    ? VelaCompiler.CompileLibrary(new SourceText(File.ReadAllText(input), input), packageName, CompileOptions(options))
+                    : VelaCompiler.CompileLibrary(VelaProjectSources.ReadPackage(package.Root), packageName, CompileOptions(options));
                 renderer.PrintDiagnostics(libraryCompilation.Compilation);
                 if (libraryCompilation.Compilation.HasErrors)
                 {

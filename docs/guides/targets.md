@@ -28,7 +28,7 @@ A native build prefers speed. Two options change what the native compiler does:
 | Option | Effect |
 | --- | --- |
 | `--optimize speed` | The default. The program is about a tenth larger than without a preference |
-| `--optimize size` | The smallest program |
+| `--optimize size` | The smallest program. Its loops call short functions instead of expanding them |
 | `--cpu x86-64-v3` | Uses AVX2 and the other instructions of processors made since about 2015. Loops over arrays of numbers gain most |
 | `--cpu x86-64-v4` | Also uses AVX-512 |
 | `--cpu native` | Uses everything that the processor of this computer has |

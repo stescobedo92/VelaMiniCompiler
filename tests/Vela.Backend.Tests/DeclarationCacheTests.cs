@@ -70,21 +70,35 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
     }
 
-    [Fact]
-    public void AFunctionIsWrittenAgainWhenATypeThatItUsesStopsItFromBeingExpanded()
+    [Theory]
+    [InlineData("var after = at + 5;", "var after = at + 5 + 1;", 5)]
+    [InlineData("var after = at + 5;", "var after = at * 7;", 7)]
+    [InlineData("return at; }", "return count(at); }", 7)]
+    [InlineData("print(count(1));", "for i in 0..3 { print(once(i)); }", 7)]
+    public void ALoopExpandsTheSameCallsWhenTheCodeAroundItComesFromTheCache(string before, string after, int reused)
     {
+        // The first edit makes `next` larger, the second keeps its size, the third makes `count` call itself, and the last one runs `once` in a loop.
         const string program = """
-            record Price { value: Long; }
-            fn is_dear(price: Price) -> Bool { let twice = price.value + price.value; return twice > price.value; }
-            fn main() -> Int { return 0; }
+            fn next(at: Int) -> Int { var after = at + 5; if after > 9 { after -= 9; } return after; }
+            fn count(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at); } return tail(at); }
+            fn tail(at: Int) -> Int { while at < 0 { print(at); } return at; }
+            fn once(size: Int) -> Int { let first = next(size); return first * 2; }
+            class Counter(start: Int) { var at: Int = start; fn add(value: Int) -> Void { self.at += value; self.at -= 1; } fn fill() -> Void { for i in 0..9 { self.add(i); } } }
+            fn last(at: Int) -> Int { let after = once(at); return after + 1; }
+            fn main() -> Int { print(count(1)); return last(2) + Counter(1).at; }
             """;
+        Assert.Contains(before, program, StringComparison.Ordinal);
         VelaSourceDocument[] Split(string text) =>
             text.ReplaceLineEndings("\n").Split('\n').Select((line, index) => Unit($"{index}.vela", line)).ToArray();
 
-        var cache = new VelaSyntaxCache();
+        var cache = VelaSyntaxCache.Open(CachePath);
         AssertSameAsClean(Split(program), cache, 0);
-        AssertSameAsClean(Split(program), cache, 2);
-        AssertSameAsClean(Split(program.Replace("Long", "Decimal", StringComparison.Ordinal)), cache, 1);
+        AssertSameAsClean(Split(program), cache, 8);
+        cache.Persist();
+        AssertSameAsClean(Split(program), VelaSyntaxCache.Open(CachePath), 8);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), VelaSyntaxCache.Open(CachePath), reused);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused);
+        Assert.Contains("next__velaExpanded(", VelaCompiler.Compile(Split(program)).GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]

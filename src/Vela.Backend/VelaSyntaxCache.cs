@@ -18,6 +18,7 @@ public sealed class VelaSyntaxCache
     private const int HeaderLength = sizeof(ulong) + 16 + sizeof(int);
     private const int EntryLength = 16 + sizeof(int);
     private const ulong Magic = 0x3130_4344_414C_4556; // "VELADC01"
+    private const char EndOfSummary = '\0';
 
     private Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private Dictionary<UInt128, Body> _previous = [];
@@ -126,35 +127,45 @@ public sealed class VelaSyntaxCache
         _current.EnsureCapacity(_previous.Count);
     }
 
-    internal bool TryReuse(UInt128 key, CodeWriter writer)
+    /// <summary>Writes the code stored for a key and returns the summary that was saved with it, or null if there is none.</summary>
+    internal string? TryReuse(UInt128 key, CodeWriter writer)
     {
         if (!_previous.TryGetValue(key, out var body))
         {
-            return false;
+            return null;
         }
 
+        string summary;
         if (body.Text is { } text)
         {
-            writer.AppendGenerated(text);
+            summary = Write(text, writer);
         }
         else
         {
             var bytes = _stored.AsSpan(body.Offset, body.Length);
             var characters = ArrayPool<char>.Shared.Rent(bytes.Length);
             var count = Encoding.UTF8.GetChars(bytes, characters);
-            writer.AppendGenerated(characters.AsSpan(0, count));
+            summary = Write(characters.AsSpan(0, count), writer);
             ArrayPool<char>.Shared.Return(characters);
         }
 
         _current[key] = body;
         ReusedFunctions++;
-        return true;
+        return summary;
     }
 
-    internal void Save(UInt128 key, string code)
+    /// <summary>Stores the code of a body and a summary of it, which has no null character.</summary>
+    internal void Save(UInt128 key, string summary, string code)
     {
-        _current[key] = new Body(code, 0, 0);
+        _current[key] = new Body(summary + EndOfSummary + code, 0, 0);
         _hasNewBodies = true;
+    }
+
+    private static string Write(ReadOnlySpan<char> text, CodeWriter writer)
+    {
+        var end = text.IndexOf(EndOfSummary);
+        writer.AppendGenerated(text[(end + 1)..]);
+        return text[..end].ToString();
     }
 
     private void Load(byte[] data)

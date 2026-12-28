@@ -85,13 +85,11 @@ internal sealed partial class CSharpEmitter
         };
     }
 
-    /// <summary>Asks .NET to expand the calls to a function that has just been written, if it is short.</summary>
-    /// <param name="start">Where its declaration starts.</param>
-    private void WriteInliningHint(FunctionDeclarationSyntax function, int start)
+    private void WriteInliningHint(FunctionDeclarationSyntax function)
     {
-        if (IsShort(function) || IsShortBody(function))
+        if (BodySize(function) == ExpandedEverywhere)
         {
-            _writer.InsertLine(start, "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+            _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         }
     }
 

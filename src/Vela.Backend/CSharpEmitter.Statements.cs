@@ -16,6 +16,7 @@ internal sealed partial class CSharpEmitter
     private void EmitScript(MirRegion statements)
     {
         BeginDeclaration();
+        BeginBody("__script");
         _writer.WriteLine("private static int __script()");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -37,6 +38,7 @@ internal sealed partial class CSharpEmitter
         _writer.Unindent();
         _writer.WriteLine("}");
         WriteFunctionStructs();
+        EndBody(mark: default, statements.Operations.Select(static operation => operation.Source));
     }
 
     private bool EmitBlock(BlockSyntax block, Scope parent, VelaType returnType, bool isTailBlock)
@@ -1056,7 +1058,9 @@ internal sealed partial class CSharpEmitter
     private void EmitWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
+        _hiddenLoops++;
         var condition = EmitExpression(loop.Condition, scope);
+        _hiddenLoops--;
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");

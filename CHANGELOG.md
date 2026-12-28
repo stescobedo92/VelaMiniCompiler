@@ -17,7 +17,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
-- A native program does the work of a short function or method of several statements where it is called, as it already did with the ones that only return an expression. A loop that moves a thousand particles with a method takes about 17% less time.
+- A loop does the work of the short functions and methods of several statements that it calls, as it already did with the ones that only return an expression. A program that moves a thousand particles with a method takes about 17% less time. A function that can call itself does not do it, so it reaches the same depth as before. With `--optimize size` no program does it.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 

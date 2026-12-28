@@ -187,7 +187,7 @@ internal sealed partial class CSharpEmitter
             : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{FunctionQualifier}{target}{types}({arguments})")
+            $"{FunctionQualifier}{target}{ExpansionOf(call, syntax, _modules.FunctionKey(syntax.Identifier))}{types}({arguments})")
         {
             TailArguments = ReferenceEquals(syntax, _tailFunction) && call.Arguments.Count == syntax.Parameters.Count
                 && call.Arguments.All(static argument => !argument.IsNamed) ? arguments : null
@@ -208,7 +208,8 @@ internal sealed partial class CSharpEmitter
 
         _modules.CheckMember(member, method.Visibility, receiver.Type, CurrentOwner);
         ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{receiver.Type.DisplayName}.{member.Text}'");
-        return EmitMethodCall(call, receiver, receiver.Type, ownerNames, method.Identifier, method.GenericParameters, method.Parameters, method.ReturnType, method.AsyncKeyword, scope);
+        var expansion = ExpansionOf(call, method, MethodBody(receiver.Type.Name, member.Text));
+        return EmitMethodCall(call, receiver, receiver.Type, ownerNames, method.Identifier, expansion, method.GenericParameters, method.Parameters, method.ReturnType, method.AsyncKeyword, scope);
     }
 
     private ExpressionResult EmitInterfaceMethodCall(
@@ -224,11 +225,13 @@ internal sealed partial class CSharpEmitter
         }
 
         ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{interfaceSymbol.DisplayName}.{member.Text}'");
-        return EmitMethodCall(call, receiver, interfaceType, interfaceSymbol.GenericNames, method.Identifier, method.GenericParameters, method.Parameters, method.ReturnType, method.AsyncKeyword, scope);
+        RecordCall(MethodBody(interfaceSymbol.Key, member.Text));
+        return EmitMethodCall(call, receiver, interfaceType, interfaceSymbol.GenericNames, method.Identifier, string.Empty, method.GenericParameters, method.Parameters, method.ReturnType, method.AsyncKeyword, scope);
     }
 
+    /// <param name="expansion">The end of the name in C#, which <see cref="ExpansionOf"/> returns.</param>
     private ExpressionResult EmitMethodCall(
-        CallExpressionSyntax call, ExpressionResult receiver, VelaType owner, string[] ownerNames, SyntaxToken method,
+        CallExpressionSyntax call, ExpressionResult receiver, VelaType owner, string[] ownerNames, SyntaxToken method, string expansion,
         IReadOnlyList<GenericParameterSyntax> genericParameters, IReadOnlyList<ParameterSyntax> parameters, TypeSyntax? returnType,
         SyntaxToken? asyncKeyword, Scope scope)
     {
@@ -243,7 +246,7 @@ internal sealed partial class CSharpEmitter
         var arguments = EmitArguments(call, new CallTarget(description, parameters, names, genericParameters), typeArguments, scope);
         return new ExpressionResult(
             CallResultType(returnType, asyncKeyword, method, names, typeArguments),
-            $"{receiver.Code}.{EscapeIdentifier(method.Text)}{FormatTypeArguments(genericParameters, typeArguments)}({arguments})");
+            $"{receiver.Code}.{EscapeIdentifier(method.Text)}{expansion}{FormatTypeArguments(genericParameters, typeArguments)}({arguments})");
     }
 
     private ExpressionResult EmitRecordConstruction(CallExpressionSyntax call, RecordSymbol record, Scope scope)
@@ -266,6 +269,7 @@ internal sealed partial class CSharpEmitter
     {
         var typeArguments = BindTypeArguments(call, genericParameters, description);
         var arguments = EmitArguments(call, new CallTarget(description, parameters, genericNames, genericParameters), typeArguments, scope);
+        RecordCall(ConstructorBody(type.Key));
         return new ExpressionResult(
             type.ToType(genericNames.Length == 0 ? [] : [.. genericNames.Select(name => typeArguments[name])]),
             $"new {EscapeIdentifier(type.Key)}{FormatTypeArguments(genericParameters, typeArguments)}({arguments})");

@@ -28,7 +28,7 @@ Una compilación nativa prefiere la velocidad. Dos opciones cambian lo que hace 
 | Opción | Efecto |
 | --- | --- |
 | `--optimize speed` | La predeterminada. El programa ocupa cerca de una décima parte más que sin preferencia |
-| `--optimize size` | El programa más pequeño |
+| `--optimize size` | El programa más pequeño. Sus bucles llaman a las funciones cortas en vez de expandirlas |
 | `--cpu x86-64-v3` | Usa AVX2 y las demás instrucciones de los procesadores fabricados desde 2015, aproximadamente. Los bucles sobre arrays de números son los que más ganan |
 | `--cpu x86-64-v4` | Usa también AVX-512 |
 | `--cpu native` | Usa todo lo que tiene el procesador de este equipo |

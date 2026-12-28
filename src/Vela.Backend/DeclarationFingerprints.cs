@@ -31,6 +31,7 @@ internal sealed class DeclarationFingerprints
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
+    /// <param name="getBodySize">Returns the size of a body that the loops of other functions can expand, or zero.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -39,7 +40,8 @@ internal sealed class DeclarationFingerprints
         VelaModuleIndex modules,
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
-        Func<FunctionDeclarationSyntax, int[]> getStructs)
+        Func<FunctionDeclarationSyntax, int[]> getStructs,
+        Func<FunctionDeclarationSyntax, int> getBodySize)
     {
         _source = source;
         _getLocation = getLocation;
@@ -92,6 +94,11 @@ internal sealed class DeclarationFingerprints
             foreach (var index in syntax is FunctionDeclarationSyntax receiver ? getStructs(receiver) : [])
             {
                 _key.Append(index);
+            }
+
+            foreach (var body in FunctionsOf(syntax))
+            {
+                _key.Append(getBodySize(body));
             }
 
             foreach (var span in isWritten ? [TextSpan.FromBounds(StartOf(syntax), syntax.Span.End)] : InterfaceOf(syntax))
@@ -190,14 +197,7 @@ internal sealed class DeclarationFingerprints
     private static IEnumerable<TextSpan> InterfaceOf(StatementSyntax declaration)
     {
         var position = StartOf(declaration);
-        IEnumerable<BlockSyntax> bodies = declaration switch
-        {
-            FunctionDeclarationSyntax function => [function.Body],
-            RecordDeclarationSyntax record => record.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function.Body),
-            ObjectDeclarationSyntax type => type.Members.OfType<ObjectMethodSyntax>().Select(static method => method.Function.Body),
-            _ => []
-        };
-        foreach (var body in bodies)
+        foreach (var body in FunctionsOf(declaration).Select(static function => function.Body))
         {
             yield return TextSpan.FromBounds(position, body.Span.Start);
             position = body.Span.End;
@@ -208,6 +208,14 @@ internal sealed class DeclarationFingerprints
             yield return TextSpan.FromBounds(position, declaration.Span.End);
         }
     }
+
+    private static IEnumerable<FunctionDeclarationSyntax> FunctionsOf(StatementSyntax declaration) => declaration switch
+    {
+        FunctionDeclarationSyntax function => [function],
+        RecordDeclarationSyntax record => record.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function),
+        ObjectDeclarationSyntax type => type.Members.OfType<ObjectMethodSyntax>().Select(static method => method.Function),
+        _ => []
+    };
 
     private static int StartOf(StatementSyntax declaration)
     {

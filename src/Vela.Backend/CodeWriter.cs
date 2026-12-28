@@ -28,8 +28,13 @@ internal sealed class CodeWriter
     /// <summary>Writes text before the one that starts at <paramref name="position"/>.</summary>
     public void Insert(int position, string text) => _builder.Insert(position, text);
 
-    /// <summary>Writes a line before the one that starts at <paramref name="position"/>.</summary>
-    public void InsertLine(int position, string value) => _builder.Insert(position, new string(' ', _indentation * 4) + value + Environment.NewLine);
+    /// <summary>Gets the number of spaces at the start of the next line.</summary>
+    public int Indentation => _indentation * 4;
+
+    public string Read(int start, int length) => _builder.ToString(start, length);
+
+    /// <summary>Changes a text in the <paramref name="length"/> characters from <paramref name="start"/>.</summary>
+    public void Replace(string text, string replacement, int start, int length) => _builder.Replace(text, replacement, start, length);
 
     public void AppendGenerated(ReadOnlySpan<char> text) => _builder.Append(text);
 

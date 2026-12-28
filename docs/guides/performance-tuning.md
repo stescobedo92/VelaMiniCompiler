@@ -46,6 +46,8 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible single-expression functions. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
 
+A loop also expands the calls to short functions and methods of several statements, such as one that adds to two fields. The function must have no loop, `try`, `defer`, `await` or lambda, and call at most one other function. A function that can call itself expands nothing, to keep its stack frame small. `--optimize size` turns this off.
+
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 
 ## Choose a capacity {#capacity}

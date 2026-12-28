@@ -60,6 +60,11 @@ internal sealed partial class CSharpEmitter
     /// <param name="iterations">The most iterations that the loop can have, or null when nothing limits them.</param>
     private Dictionary<VariableSymbol, LoopSum>? EnterLoop(StatementSyntax loop, Scope before, Scope body, Int128? iterations)
     {
+        if (_written is not null)
+        {
+            _written.HasLoops = true;
+        }
+
         var outer = _loopSums;
         _loopSums = iterations is { } count ? SumsOf(loop, before, count) : null;
         ForgetAssigned(loop, body);
