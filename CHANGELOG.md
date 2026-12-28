@@ -22,7 +22,7 @@
 - A loop that reads what the iteration before wrote, such as a running sum in the rows of a table, no longer looks for vectors in each row. It takes from 10% to 25% less time with rows of 16 to 40 elements. One that reads other rows of the table that it writes, such as the elimination of a matrix, takes up to 25% less with rows of 12 to 48.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
-- A sum of whole numbers computes two at a time from 16 elements, instead of 64, and also the last ones of a longer loop. Adding a table with rows of 32 to 63 elements that are not negative takes from 40% to 75% less time.
+- A sum of whole numbers also computes two at a time when some are negative, and from 16 elements instead of 64. Adding the rows of a table takes from 20% to 80% less time when they have negative numbers or fewer than 64 elements. A row of 64 to 67 `Long` numbers can take up to 18% more time.
 
 ### Added
 

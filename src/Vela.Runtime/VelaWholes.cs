@@ -9,15 +9,24 @@ using System.Runtime.Intrinsics.X86;
 namespace Vela.Runtime;
 
 /// <summary>A function of a whole number that can compute two results at the same time.</summary>
-/// <remarks>It does it only for arguments from zero to <see cref="Limit"/>, for which none of its operations can fail.</remarks>
+/// <remarks>
+/// It does it only for arguments up to <see cref="Limit"/>, for which none of its operations can fail. The least argument is zero
+/// or, if the function is signed, the opposite of the limit less one.
+/// </remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface IVelaWholes
 {
     /// <summary>Gets the greatest argument, which is one less than a power of two, or zero when the function does not do it.</summary>
     static virtual long Limit => 0;
 
-    /// <summary>Gets whether no result is negative.</summary>
-    static virtual bool IsNotNegative => false;
+    /// <summary>Gets whether the arguments can be negative.</summary>
+    static virtual bool IsSigned => false;
+
+    /// <summary>Gets a number that no result is less than.</summary>
+    static virtual long LeastResult => long.MinValue;
+
+    /// <summary>Gets a number that no result is greater than.</summary>
+    static virtual long GreatestResult => long.MaxValue;
 
     /// <summary>Gets whether the variables of the function are small enough.</summary>
     bool CanPair => false;
@@ -34,11 +43,15 @@ public static class VelaWholes
     // How many elements are added between two tests of their size.
     private const int BatchSize = 64;
 
-    // With fewer elements, the call and the tests take almost as long as the normal loop.
+    // With fewer elements, the call and the tests take almost as long as the normal loop, even when all the numbers are inside
+    // the limits.
     private const int LeastElements = 16;
 
     // A sum inside this limit and another batch cannot leave a Long, not even halfway: each result is below 2^55.
     private const long MaximumLong = 1L << 62;
+
+    // The same for an Int, when the results can have both signs. The sum is then as far from the limits as a batch can take it.
+    private const long MaximumIntResult = 1L << 24;
 
     /// <summary>Gets whether the processor has the operations.</summary>
     public static bool IsSupported
@@ -102,95 +115,121 @@ public static class VelaWholes
     /// <param name="total">The sum.</param>
     /// <param name="items">The elements.</param>
     /// <param name="function">The function.</param>
-    /// <param name="isInt">Whether the sum is an Int, for a function without negative results.</param>
+    /// <param name="isInt">Whether the sum is an Int.</param>
     public static int Add<TItem, TFunction>(ref long total, Span<TItem> items, TFunction function, bool isInt)
         where TItem : unmanaged, IBinaryInteger<TItem>
         where TFunction : struct, IVelaWholes
     {
-        if (TFunction.Limit <= 0 || !IsSupported || (isInt && !TFunction.IsNotNegative) || items.Length < LeastElements || !function.CanPair)
+        if (TFunction.Limit <= 0 || !IsSupported || items.Length < LeastElements || !function.CanPair)
         {
             return 0;
         }
 
-        var (least, most) = isInt ? (int.MinValue, int.MaxValue) : (-MaximumLong, MaximumLong);
+        var (least, most) = (-MaximumLong, MaximumLong);
+        if (isInt)
+        {
+            (least, most) = (int.MinValue, int.MaxValue);
+            if (TFunction.LeastResult < 0)
+            {
+                // The sum can leave an Int in the middle of a batch and come back. Without negative results it only grows.
+                if (TFunction.LeastResult < -MaximumIntResult || TFunction.GreatestResult > MaximumIntResult)
+                {
+                    return 0;
+                }
+
+                least -= BatchSize * TFunction.LeastResult;
+                most -= BatchSize * Math.Max(TFunction.GreatestResult, 0);
+            }
+        }
+
         var sum = total;
         if (sum < least || sum > most)
         {
             return 0;
         }
 
-        // Numbers that are often outside the limits, such as the negative ones, would make a batch a waste of time.
         ref var start = ref MemoryMarshal.GetReference(items);
-        if (!StartsInside<TItem, TFunction>(ref start))
-        {
-            return 0;
-        }
-
+        var outside = Outside<TItem, TFunction>();
         nint done = 0;
-        while (done <= items.Length - BatchSize)
+        if (items.Length >= BatchSize)
         {
-            if (!TryAdd(ref start, done, done + BatchSize, function, least, most, ref sum))
+            // Without this test, a loop over negative numbers would do a batch for nothing. The result does not depend on it.
+            if (!TFunction.IsSigned && (Load<TItem, TFunction>(ref start, 0, out _, out _) & outside) != Vector128<long>.Zero)
             {
-                total = sum;
-                return (int)done;
+                return 0;
             }
 
-            done += BatchSize;
-        }
+            do
+            {
+                ref var batch = ref Unsafe.Add(ref start, done);
+                var arguments = Vector128<long>.Zero;
+                var (even, odd) = (Vector128<long>.Zero, Vector128<long>.Zero);
+                for (nint offset = 0; offset < BatchSize; offset += 4)
+                {
+                    arguments |= Load<TItem, TFunction>(ref batch, offset, out var first, out var second);
+                    even += function.InvokeBoth(first);
+                    odd += function.InvokeBoth(second);
+                }
 
-        // The last batch has the groups of four that are left, so its results also stay far from the limits of a Long.
-        var end = items.Length & -4;
-        if (done < end && TryAdd(ref start, done, end, function, least, most, ref sum))
-        {
-            done = end;
+                var next = sum + Vector128.Sum(even + odd);
+                if ((arguments & outside) != Vector128<long>.Zero || next < least || next > most)
+                {
+                    total = sum;
+                    return (int)done;
+                }
+
+                sum = next;
+                done += BatchSize;
+            }
+            while (done <= items.Length - BatchSize);
         }
 
         total = sum;
-        return (int)done;
+        var rest = (items.Length - (int)done) & -4;
+        return (int)done + (rest == 0 ? 0 : AddGroups(ref Unsafe.Add(ref start, done), rest, function, least, most, ref total));
     }
 
-    /// <summary>Tells whether the first elements, as many as a vector has, are inside the limits of a function.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool StartsInside<TItem, TFunction>(ref TItem start)
-        where TItem : unmanaged, IBinaryInteger<TItem>
-        where TFunction : struct, IVelaWholes =>
-        (Vector128.LoadUnsafe(ref start) & Vector128.Create(TItem.CreateTruncating(~TFunction.Limit))) == Vector128<TItem>.Zero;
-
     /// <summary>
-    /// Adds the results for some elements, or returns false and leaves the sum as it was when an argument or the new sum is outside
-    /// the limits.
+    /// Adds the results for groups of four elements, up to the first group with an argument outside the limits, and returns how many
+    /// elements they are. It adds none if the sum leaves its limits.
     /// </summary>
-    /// <param name="start">The first element of the loop.</param>
-    /// <param name="position">The first element to add.</param>
-    /// <param name="end">The element after the last one, which is a multiple of four away.</param>
+    /// <remarks>
+    /// A short row is only here, so one number outside the limits must not waste the work of the numbers before it. The elements are
+    /// fewer than in a batch, so the sum also stays inside a Long.
+    /// </remarks>
+    /// <param name="start">The first element.</param>
+    /// <param name="count">The number of elements, a multiple of four that is less than a batch.</param>
     /// <param name="function">The function.</param>
     /// <param name="least">The least sum.</param>
     /// <param name="most">The greatest sum.</param>
-    /// <param name="sum">The sum.</param>
+    /// <param name="total">The sum.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TryAdd<TItem, TFunction>(ref TItem start, nint position, nint end, TFunction function, long least, long most, ref long sum)
+    private static int AddGroups<TItem, TFunction>(ref TItem start, int count, TFunction function, long least, long most, ref long total)
         where TItem : unmanaged
         where TFunction : struct, IVelaWholes
     {
-        var arguments = Vector128<long>.Zero;
+        var outside = Outside<TItem, TFunction>();
         var (even, odd) = (Vector128<long>.Zero, Vector128<long>.Zero);
-        for (; position < end; position += 4)
+        nint position = 0;
+        for (; position < count; position += 4)
         {
-            var first = Load(ref start, position);
-            var second = Load(ref start, position + 2);
-            arguments |= first | second;
+            if ((Load<TItem, TFunction>(ref start, position, out var first, out var second) & outside) != Vector128<long>.Zero)
+            {
+                break;
+            }
+
             even += function.InvokeBoth(first);
             odd += function.InvokeBoth(second);
         }
 
-        var next = sum + Vector128.Sum(even + odd);
-        if (((arguments[0] | arguments[1]) & ~TFunction.Limit) != 0 || next < least || next > most)
+        var next = total + Vector128.Sum(even + odd);
+        if (next < least || next > most)
         {
-            return false;
+            return 0;
         }
 
-        sum = next;
-        return true;
+        total = next;
+        return (int)position;
     }
 
     /// <summary>Returns the elements that are left.</summary>
@@ -201,16 +240,53 @@ public static class VelaWholes
     /// <inheritdoc cref="Rest{T}(VelaArray{T}, int)"/>
     public static Span<T> Rest<T>(VelaVector<T> array, int done) => array.Items[done..];
 
+    /// <summary>Returns the bits that a number from <see cref="Load"/> only has for an argument outside the limits.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector128<long> Load<TItem>(ref TItem start, nint position)
+    private static Vector128<long> Outside<TItem, TFunction>()
         where TItem : unmanaged
+        where TFunction : struct, IVelaWholes
     {
-        ref var item = ref Unsafe.Add(ref start, position);
+        var limit = LimitOf<TItem, TFunction>();
+        var outside = TFunction.IsSigned ? ~((2 * limit) + 1) : ~limit;
+        return typeof(TItem) == typeof(long) ? Vector128.Create(outside) : Vector128.Create((int)outside).AsInt64();
+    }
+
+    /// <summary>Returns the greatest argument that an element can be.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long LimitOf<TItem, TFunction>()
+        where TFunction : struct, IVelaWholes =>
+        typeof(TItem) == typeof(long) ? TFunction.Limit : Math.Min(TFunction.Limit, int.MaxValue);
+
+    /// <summary>Reads four elements, and returns the bits of all of them, counted from the least argument of a function.</summary>
+    /// <param name="start">The first element of the loop, a Long or an Int.</param>
+    /// <param name="position">The first of the four.</param>
+    /// <param name="first">The first two elements.</param>
+    /// <param name="second">The other two.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<long> Load<TItem, TFunction>(ref TItem start, nint position, out Vector128<long> first, out Vector128<long> second)
+        where TItem : unmanaged
+        where TFunction : struct, IVelaWholes
+    {
+        var limit = LimitOf<TItem, TFunction>();
         if (typeof(TItem) == typeof(long))
         {
-            return Vector128.LoadUnsafe(ref Unsafe.As<TItem, long>(ref item));
+            first = Vector128.LoadUnsafe(ref Unsafe.As<TItem, long>(ref start), (nuint)position);
+            second = Vector128.LoadUnsafe(ref Unsafe.As<TItem, long>(ref start), (nuint)position + 2);
+            return TFunction.IsSigned ? (first + Vector128.Create(limit + 1)) | (second + Vector128.Create(limit + 1)) : first | second;
         }
 
-        return Vector128.WidenLower(Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<long>(ref Unsafe.As<TItem, byte>(ref item))).AsInt32());
+        // Without SSE4.1, which a program does not take for granted, .NET computes the signs of each half on its own.
+        var items = Vector128.LoadUnsafe(ref Unsafe.As<TItem, int>(ref start), (nuint)position);
+        var signs = items >> 31;
+        (first, second) = Sse2.IsSupported
+            ? (Sse2.UnpackLow(items, signs).AsInt64(), Sse2.UnpackHigh(items, signs).AsInt64())
+            : Vector128.Widen(items);
+        if (!TFunction.IsSigned)
+        {
+            return items.AsInt64();
+        }
+
+        // Every Int is inside the greatest limit.
+        return limit == int.MaxValue ? Vector128<long>.Zero : (items + Vector128.Create((int)limit + 1)).AsInt64();
     }
 }

@@ -225,7 +225,11 @@ public sealed class WholeLoopTests
     [InlineData("Int", "value", "0", "Int addition")]
     [InlineData("Int", "value * 3", "0", "Int multiplication")]
     [InlineData("Int", "value % 7 + 1", "2147483600", "Int addition")]
+    [InlineData("Int", "4 - value", "2147483640", "Int addition")]
+    [InlineData("Int", "value - 4", "-2147483640", "Int addition")]
+    [InlineData("Int", "value - 4", "1073741800", "Int subtraction")]
     [InlineData("Long", "value", "9223372036854775800L", "Long addition")]
+    [InlineData("Long", "4L - value", "9223372036854775800L", "Long addition")]
     [InlineData("Long", "value * value", "0L", "Long multiplication")]
     public void AShortRowFailsInTheSameElementAsBefore(string type, string added, string start, string operation)
     {
@@ -241,7 +245,7 @@ public sealed class WholeLoopTests
             fn main() -> Void {
                 for count in [12, 15, 16, 18, 24, 35, 63, 70, 100] {
                     for place in 0..count + 1 {
-                        for special in [{{most}}, {{type}}(-1), {{type}}(500000)] {
+                        for special in [{{most}}, -{{most}} - {{type}}(1), {{type}}(-1), {{type}}(500000)] {
                             let list = List<{{type}}>();
                             for i in 0..count { list.append(if i == place { special } else { {{type}}(i % 9) }); }
                             let rows = List<List<{{type}}>>();

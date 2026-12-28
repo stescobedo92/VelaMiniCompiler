@@ -23,12 +23,17 @@ internal sealed partial class CSharpEmitter
     // The results of a batch cannot leave a Long, whatever their signs are.
     private static readonly ValueRange PairResults = new(-(1L << 55), 1L << 55);
 
+    // The results of a batch take at most half of the numbers of an Int, so a sum near zero cannot leave it halfway.
+    private static readonly ValueRange SmallPairResults = new(-(1L << 24), 1L << 24);
+
     /// <summary>The version of a function for two numbers.</summary>
     /// <param name="Code">The C# expression, whose argument is <see cref="Argument"/>.</param>
     /// <param name="Limit">The greatest argument.</param>
+    /// <param name="IsSigned">Whether the arguments can also be negative.</param>
+    /// <param name="Results">The results for those arguments.</param>
     /// <param name="Conditions">What must be true of the variables of the function.</param>
     /// <param name="Variables">The variables that the function reads.</param>
-    private sealed record WholePair(string Code, long Limit, bool IsNotNegative, IReadOnlyCollection<string> Conditions, IReadOnlyCollection<VariableSymbol> Variables)
+    private sealed record WholePair(string Code, long Limit, bool IsSigned, ValueRange Results, IReadOnlyCollection<string> Conditions, IReadOnlyCollection<VariableSymbol> Variables)
     {
         public const string Argument = "__velaBoth";
     }
@@ -136,8 +141,12 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>Returns the version of an expression for two numbers, for the greatest arguments that it allows.</summary>
-    private WholePair? WholePairOf(ExpressionSyntax value, VelaType argument, Func<ExpressionSyntax, bool> isArgument, Scope scope, params string[] hidden)
+    /// <summary>
+    /// Returns the version of an expression for two numbers, for the greatest arguments that it allows. They are only the ones that
+    /// are not negative when an operation, such as a division, needs it.
+    /// </summary>
+    /// <param name="result">The type of the results, or of the sum when it is known.</param>
+    private WholePair? WholePairOf(ExpressionSyntax value, VelaType argument, VelaType result, Func<ExpressionSyntax, bool> isArgument, Scope scope, params string[] hidden)
     {
         if (!HasRange(argument) || !IsPlainArithmetic(value))
         {
@@ -146,13 +155,18 @@ internal sealed partial class CSharpEmitter
 
         return Attempt<WholePair>(() =>
         {
-            for (var bits = MaximumArgumentBits; bits >= MinimumArgumentBits; bits--)
+            foreach (var isSigned in (ReadOnlySpan<bool>)[true, false])
             {
-                var limit = (1L << bits) - 1;
-                var writer = new PairWriter(this, scope, argument, new ValueRange(0, limit), isArgument, hidden);
-                if (writer.Write(value) is var (code, _, range) && range.IsInside(PairResults))
+                // A sum of numbers with any sign can leave an Int and come back, so each batch must be far from its limits.
+                var results = isSigned && result.IsSameAs(VelaType.Int) ? SmallPairResults : PairResults;
+                for (var bits = MaximumArgumentBits; bits >= MinimumArgumentBits; bits--)
                 {
-                    return new WholePair(code, limit, range.Min >= 0, writer.Conditions, writer.Variables);
+                    var limit = (1L << bits) - 1;
+                    var writer = new PairWriter(this, scope, argument, new ValueRange(isSigned ? ~limit : 0, limit), isArgument, hidden);
+                    if (writer.Write(value) is var (code, _, range) && range.IsInside(results))
+                    {
+                        return new WholePair(code, limit, isSigned, range, writer.Conditions, writer.Variables);
+                    }
                 }
             }
 
@@ -164,7 +178,7 @@ internal sealed partial class CSharpEmitter
     private WholePair? WholePairOf(LambdaExpressionSyntax lambda, VelaType type, Scope scope) =>
         type.TypeArguments is [var argument, var result] && HasRange(argument) && HasRange(result) && lambda.Parameters is [var parameter]
             && lambda.Body.Statements is [ReturnStatementSyntax { Expression: { } value }]
-                ? WholePairOf(value, argument, expression => expression is NameExpressionSyntax name && name.Identifier.Text == parameter.Identifier.Text, scope)
+                ? WholePairOf(value, argument, result, expression => expression is NameExpressionSyntax name && name.Identifier.Text == parameter.Identifier.Text, scope)
                 : null;
 
     /// <summary>Writes the members of a struct that compute two results.</summary>
@@ -174,7 +188,9 @@ internal sealed partial class CSharpEmitter
         const string vector = "System.Runtime.Intrinsics.Vector128<long>";
         const string inlined = "    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
         writer.WriteLine($"    public static long Limit => {pair.Limit.ToString(CultureInfo.InvariantCulture)}L;");
-        writer.WriteLine($"    public static bool IsNotNegative => {(pair.IsNotNegative ? "true" : "false")};");
+        writer.WriteLine($"    public static bool IsSigned => {(pair.IsSigned ? "true" : "false")};");
+        writer.WriteLine($"    public static long LeastResult => {pair.Results.Min.ToString(CultureInfo.InvariantCulture)}L;");
+        writer.WriteLine($"    public static long GreatestResult => {pair.Results.Max.ToString(CultureInfo.InvariantCulture)}L;");
         writer.WriteLine("    public bool CanPair");
         writer.WriteLine("    {");
         writer.WriteLine("        get");
@@ -238,7 +254,7 @@ internal sealed partial class CSharpEmitter
             return isArgument(argument) && function.Type.TypeArguments is [var parameter, var result] && parameter.IsSameAs(element) && HasRange(result) ? (total, create()) : null;
         }
 
-        return WholePairOf(added, element, isArgument, scope, target.Identifier.Text, loopName) is { } pair ? (total, DeclareWholePair(pair)) : null;
+        return WholePairOf(added, element, total.Type, isArgument, scope, target.Identifier.Text, loopName) is { } pair ? (total, DeclareWholePair(pair)) : null;
     }
 
     /// <summary>Returns the lines that do most of a loop over a range which adds whole numbers, or null if it does something else.</summary>
