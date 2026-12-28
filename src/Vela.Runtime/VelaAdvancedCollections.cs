@@ -19,7 +19,7 @@ public sealed class VelaOrderedMap<TKey, TValue> : IEnumerable<(TKey Key, TValue
     public VelaOrderedMap(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _nodes = new Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>>(capacity, EqualityComparer<TKey>.Default);
+        _nodes = new Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>>(capacity, VelaKeyComparer<TKey>.Instance);
     }
 
     /// <summary>Gets the number of entries stored in insertion order.</summary>
@@ -163,7 +163,7 @@ public sealed class VelaMultiMap<TKey, TValue> : IEnumerable<(TKey Key, TValue V
     public VelaMultiMap(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(capacity);
-        _values = new Dictionary<TKey, List<TValue>>(capacity, EqualityComparer<TKey>.Default);
+        _values = new Dictionary<TKey, List<TValue>>(capacity, VelaKeyComparer<TKey>.Instance);
         _keyOrder.EnsureCapacity(capacity);
     }
 
@@ -297,7 +297,7 @@ public sealed class VelaLruCache<TKey, TValue> : IEnumerable<(TKey Key, TValue V
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         Capacity = capacity;
-        _nodes = new Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>>(capacity, EqualityComparer<TKey>.Default);
+        _nodes = new Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value)>>(capacity, VelaKeyComparer<TKey>.Instance);
     }
 
     /// <summary>Gets the current entry count.</summary>
@@ -633,8 +633,8 @@ public sealed class VelaTrie<TValue> : IEnumerable<(string Key, TValue Value)>
 public sealed class VelaUnionFind<T> : IEnumerable<T>
     where T : notnull
 {
-    private readonly Dictionary<T, T> _parents = new(EqualityComparer<T>.Default);
-    private readonly Dictionary<T, int> _sizes = new(EqualityComparer<T>.Default);
+    private readonly Dictionary<T, T> _parents = new(VelaKeyComparer<T>.Instance);
+    private readonly Dictionary<T, int> _sizes = new(VelaKeyComparer<T>.Instance);
     private readonly List<T> _order = [];
 
     /// <summary>Gets the number of elements ever added and not cleared.</summary>
