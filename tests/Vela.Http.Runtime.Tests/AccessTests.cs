@@ -153,7 +153,9 @@ public sealed class AccessTests
         server.Route("GET", "/x", static request => VelaHttpResults.Response(200, request.Subject));
         using var client = Start(server);
         var token = server.IssueToken("ada", Roles(), 60);
-        using var errors = new StringWriter();
+
+        // It stays open, because the server of another test can still be writing to it.
+        var errors = new StringWriter();
         var original = Console.Error;
         Console.SetError(TextWriter.Synchronized(errors));
         try
