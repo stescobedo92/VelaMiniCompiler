@@ -101,7 +101,7 @@ Llama a `http.issue_token` en una ruta `@anonymous` después de comprobar la con
 - Quien tiene el token puede leer sus datos. No guardes secretos en ellos.
 - Un token no se puede anular por separado. Usa una duración corta y comprueba en una política lo que pueda cambiar antes, como una cuenta bloqueada.
 
-También sirven los tokens de otro programa. Necesitan el algoritmo HS256, el mismo emisor y la misma audiencia, una fecha de caducidad y los roles en el dato `role`. Si ese programa firma con RS256 o ES256, [usa sus claves públicas](#public-keys).
+También sirven los tokens de otro programa. Necesitan el algoritmo HS256, el mismo emisor y la misma audiencia, y una fecha de caducidad. Si una ruta exige un rol, también lo necesitan en el dato `role`. Si ese programa firma con RS256 o ES256, [usa sus claves públicas](#public-keys).
 
 ## Cambiar las claves {#keys}
 
@@ -170,9 +170,9 @@ openssl pkey -pubin -in public.pem -outform DER | openssl base64 -A
 | `ES256` | La curva P-256 |
 
 - Cada clave acepta solo el algoritmo de su línea. Un token cuya cabecera indica otro recibe 401, también con `none` o `HS256`. Lo mismo ocurre con un token que lleva la cabecera `crit`, porque el servidor no conoce ninguna cabecera crítica.
-- Un token necesita el emisor y la audiencia del servidor, una fecha de caducidad y los roles en el dato `role`. Un token sin `kid` se comprueba con todas las claves de su algoritmo y tarda más, así que es mejor que lo lleve.
+- Un token necesita el emisor y la audiencia del servidor, y una fecha de caducidad. Si una ruta exige un rol, el token también lo necesita en el dato `role`. Un token sin `kid` se comprueba con todas las claves de su algoritmo y tarda más, así que es mejor que lo lleve.
 - Usa una audiencia que el otro programa escriba solo en los tokens para esta API. El servidor no mira la cabecera `typ`, así que también sirve otro tipo de token con la misma audiencia.
-- El servidor vuelve a leer las claves [igual que los secretos](#keys). Para cambiar una clave, añade la nueva antes de que el otro programa firme con ella y quita la anterior cuando hayan caducado sus tokens.
+- El servidor vuelve a leer las claves [igual que los secretos](#keys). Para cambiar una clave, añade la nueva y comprueba que todos los servidores aceptan un token firmado con ella, lo que puede tardar un minuto. Solo entonces deja que el otro programa firme con ella. Quita la anterior cuando hayan caducado sus tokens.
 - `http.issue_token` falla en este servidor, porque no tiene clave privada.
 - Solo alguien de confianza debería poder cambiar el archivo. Una clave pública no es un secreto, pero quien añade una puede firmar tokens.
 

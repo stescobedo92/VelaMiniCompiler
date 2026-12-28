@@ -5,7 +5,7 @@
 ### Upgrading
 
 - **Changed, PostgreSQL:** a connection to another computer needs TLS and a valid certificate with the name of the server, unless the connection string has `SSL Mode`. Until 0.14 it was encrypted only if the server offered it, and any certificate was accepted. If your own authority signed the certificate, add `Root Certificate=/path/ca.pem`. If the server has no TLS, write `SSL Mode=Disable`. If you use the encryption of Kerberos, write `GSS Encryption Mode=Require`. Connections to `localhost`, a loopback address or a Unix socket do not change. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/data.html#postgres-tls).
-- **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key in PEM or Base64 as a secret, because anybody could sign tokens with it.
+- **Changed, HTTP:** `http.use_jwt` and `http.use_jwt_keys` refuse a public key as a secret when it is a PEM or the Base64 of a SubjectPublicKeyInfo, because anybody could sign tokens with it. They do not detect other forms, such as a JWK.
 
 ### Added
 
