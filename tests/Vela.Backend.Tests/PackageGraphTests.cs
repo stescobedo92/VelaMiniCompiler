@@ -540,7 +540,7 @@ public sealed class PackageGraphTests : IDisposable
     {
         var found = _available[request.Name].Where(IsAccepted).MaxBy(static path => SemVer.Parse(Path.GetFileName(path)))
             ?? throw new VelaRegistryRestoreException($"No version of '{request.Name}' satisfies {request.Wanted}.") { HasNoVersion = true };
-        return new VelaLocatedPackage(found, ArchiveSha256: null, IsWithdrawn(found) && request.LockedVersion is null);
+        return new VelaLocatedPackage(found, ArchiveSha256: null, IsWithdrawn(found));
 
         bool IsWithdrawn(string path) => _withdrawn.Contains($"{request.Name} {Path.GetFileName(path)}");
 

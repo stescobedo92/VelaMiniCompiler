@@ -95,9 +95,7 @@ public static class VelaPackageRestorer
         try
         {
             var restored = await client.RestoreAsync(request.Name, request.Wanted, request.Source, request.LockedArchive, cancellationToken).ConfigureAwait(false);
-
-            // A lock file names its version as much as a range does.
-            return new VelaLocatedPackage(restored.Path, restored.ArchiveSha256, restored.IsUnlisted && request.LockedVersion is null);
+            return new VelaLocatedPackage(restored.Path, restored.ArchiveSha256, restored.IsUnlisted);
         }
         catch (VelaLockedArchiveException exception)
         {

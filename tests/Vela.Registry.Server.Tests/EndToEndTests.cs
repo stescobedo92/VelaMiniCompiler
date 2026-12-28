@@ -248,6 +248,30 @@ public sealed class EndToEndTests
         Assert.Contains("42", await user.SucceedAsync("run", app), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AnUnlistedVersionThatOnlyAnExcludedPackageNamesIsNotChosen()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var user = VelaCommand.Create();
+        user.Environment["VELA_REGISTRY_SOURCE"] = registry.Address + "v3/index.json";
+        user.Environment["VELA_API_KEY"] = await ana.CreateKeyAsync();
+        await user.SucceedAsync("package", "trust", "--fingerprint", (await registry.GetJsonAsync("api/v1/site")).GetProperty("tufRootFingerprint").GetString()!);
+        const string Library = "fn acme_value() -> Int { return 2; }";
+        await PublishAsync(user, "acme.beta", "1.4.0", Library);
+        await PublishAsync(user, "acme.alpha", "1.2.0", Library, "acme.beta = \"1.4.0\"");
+        await PublishAsync(user, "acme.alpha", "1.3.0", Library);
+        await PublishAsync(user, "acme.beta", "2.0.0", Library, "acme.alpha = \"1.2.0\"");
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/packages/acme.alpha/1.2.0/listing", new { listed = false }));
+
+        // acme.beta 2.0.0 names the unlisted acme.alpha 1.2.0, which excludes that acme.beta. Neither stays.
+        var app = user.CreateProject("demo", "application", "fn main() -> Int { return 0; }\n");
+        await user.SucceedAsync("package", "add", "acme.alpha@^1.0.0", app);
+        await user.SucceedAsync("package", "add", "acme.beta@>=1.0.0", app);
+
+        Assert.Equal([("acme.alpha", "1.3.0"), ("acme.beta", "1.4.0")], Locked(app).Where(static entry => entry.Item1.StartsWith("acme.", StringComparison.Ordinal)).Order());
+    }
+
     /// <summary>Follows docs/guides/publish-packages.md with the packages of examples/packages.</summary>
     [Fact]
     public async Task TheDocumentedExamplePackagesArePublishedAndConsumed()

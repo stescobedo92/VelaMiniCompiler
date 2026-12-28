@@ -24,7 +24,7 @@ internal sealed record VelaPackageRequest(
 /// <summary>A registry package on disk.</summary>
 /// <param name="Directory">The extracted package; its name is the version.</param>
 /// <param name="ArchiveSha256">The hash of its archive, or <see langword="null"/> when it has none.</param>
-/// <param name="IsUnlisted">Whether its author unlisted the version, so it was located only because a range names it.</param>
+/// <param name="IsUnlisted">Whether its author unlisted the version, so it was located only because a range or the lock file names it.</param>
 internal readonly record struct VelaLocatedPackage(string Directory, string? ArchiveSha256, bool IsUnlisted = false);
 
 /// <summary>
@@ -168,7 +168,7 @@ internal sealed class VelaPackageGraphBuilder(
 
     /// <summary>
     /// Finds who asked for a version that its author unlisted, when that package is not in the graph and nobody there names the
-    /// version. A graph like that is not a result.
+    /// version. A graph like that is not a result. When no package asked for it, the lock file has that version, and it stays.
     /// </summary>
     private Refusal? FindUnlistedForNobody()
     {

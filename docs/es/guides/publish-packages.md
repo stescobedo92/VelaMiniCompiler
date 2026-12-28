@@ -139,7 +139,7 @@ Una aplicación usa una sola versión de cada paquete. Cuando dos paquetes acept
 Note acme.core is at v1.2.4, because 'acme.beta' needs ~1.2.0
 ```
 
-Una versión preliminar se elige solo cuando la aceptan todos los intervalos. Una versión que su autor ocultó se elige solo cuando uno de los paquetes nombra exactamente esa versión, o cuando `vela.lock` ya la tiene. Si no hay ninguna versión para todos, el error nombra dos paquetes que se excluyen. Vela no vuelve por su cuenta a una versión anterior de uno de ellos: escribe en `vela.toml` el intervalo que quieres. El orden de las dependencias en ese archivo y la velocidad de la red no cambian el resultado.
+Una versión preliminar se elige solo cuando la aceptan todos los intervalos. Una versión que su autor ocultó se elige solo cuando uno de los paquetes nombra exactamente esa versión, o cuando `vela.lock` ya la tiene. Con `--offline`, que no puede preguntar al registro, cuenta como visible toda versión que esté en la caché. Si no hay ninguna versión para todos, el error nombra dos paquetes que se excluyen. Vela no vuelve por su cuenta a una versión anterior de uno de ellos: escribe en `vela.toml` el intervalo que quieres. El orden de las dependencias en ese archivo y la velocidad de la red no cambian el resultado.
 
 El nombre de un paquete puede existir en dos registros con código distinto. Las dependencias de un paquete publicado vienen de su mismo registro, y es un error que dos paquetes pidan el mismo nombre a dos registros. Solo decide la aplicación: declara ese paquete en su `vela.toml` con el `source` en el que confías. `update` muestra cada paquete que cambia de registro.
 
