@@ -1207,7 +1207,7 @@ public sealed class VelaRestoreClient : IDisposable
         {
             var url = new Uri(registryUri, path);
             return await TryDownloadStringAsync(url, cancellationToken).ConfigureAwait(false)
-                ?? throw new VelaRegistryRestoreException($"Package '{packageName}' {versions} was not found: the registry does not have '{url}'.") { HasNoVersion = true };
+                ?? throw new VelaRegistryRestoreException($"Package '{packageName}' {versions} was not found: the registry does not have '{url}', or does not let you read it.") { HasNoVersion = true };
         }
     }
 
