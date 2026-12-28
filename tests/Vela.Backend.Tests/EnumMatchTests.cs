@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vela.Core.Diagnostics;
 using Vela.Core.Source;
 using Xunit;
 
@@ -195,6 +196,34 @@ public sealed class EnumMatchTests
         var output = GeneratedProgram.Run(
             [Unit("orders.vela", orders), Unit("stock.vela", "module stock;\npublic enum Status { Full, Empty }"), Unit("program.vela", program)], optimize);
         Assert.Equal(["open open open open", "closed closed closed closed"], Lines(output));
+    }
+
+    /// <summary>When two imports have the name of a variable, it never means the enum of one of them.</summary>
+    [Fact]
+    public void AVariableHidesTheEnumsOfTwoModules()
+    {
+        static VelaSourceDocument[] Program(string member) =>
+        [
+            Unit("orders.vela", "module orders;\npublic enum Status { Closed, Open }"),
+            Unit("stock.vela", "module stock;\npublic enum Status { Open, Full }"),
+            Unit("program.vela", $"include stock;\ninclude orders;\nrecord Row {{ n: Int; }}\nfn read(Status: Row) -> Text {{ return $\"{{Status.{member}}}\"; }}\nfn main() -> Void {{ print(read(Row(3))); }}")
+        ];
+
+        Assert.Equal(["3"], Lines(GeneratedProgram.Run(Program("n"), optimize: true)));
+        Assert.Equal("Type 'Row' does not contain member 'Open'.", Assert.Single(VelaCompiler.Compile(Program("Open")).Diagnostics).Message);
+    }
+
+    /// <summary>The enums of two modules are different types, although they have the same name and the same cases.</summary>
+    [Theory]
+    [InlineData("return match x { case stock.Status.Open => 1, case orders.Status.Closed => 2 };")]
+    [InlineData("match x { case orders.Status.Open { return 1; } case stock.Status.Closed { return 2; } }")]
+    [InlineData("switch x { case orders.Status.Open { return 1; } case stock.Status.Closed { return 2; } }")]
+    public void ACaseOfTheEnumOfAnotherModuleIsAnError(string body)
+    {
+        var program = $"include orders;\ninclude stock;\nfn pick(x: orders.Status) -> Int {{ {body} }}\nfn main() -> Void {{ print(pick(orders.Status.Open)); }}";
+        var compilation = VelaCompiler.Compile(
+            [Unit("orders.vela", "module orders;\npublic enum Status { Open, Closed }"), Unit("stock.vela", "module stock;\npublic enum Status { Open, Closed }"), Unit("program.vela", program)]);
+        Assert.Contains(compilation.Diagnostics, static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
     [Fact]

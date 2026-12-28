@@ -214,7 +214,7 @@ internal sealed class VelaModuleIndex(
     /// <summary>Returns the key of the type named by a declaration or an unqualified use, or its text when unknown.</summary>
     public string TypeKey(SyntaxToken name) => Resolve(_types, name)?.Key ?? name.Text;
 
-    /// <summary>Like <see cref="TypeKey(SyntaxToken)"/> where a variable has the name, so that two imports with it are not an error.</summary>
+    /// <summary>Like <see cref="TypeKey(SyntaxToken)"/> where a variable has the name. When two imports have it too, it only means the variable.</summary>
     public string HiddenTypeKey(SyntaxToken name) => Resolve(_types, name, isHidden: true)?.Key ?? name.Text;
 
     /// <summary>
@@ -290,11 +290,12 @@ internal sealed class VelaModuleIndex(
 
             if (found is not null)
             {
-                if (!isHidden)
+                if (isHidden)
                 {
-                    ReportAmbiguous(table, name, file);
+                    return null;
                 }
 
+                ReportAmbiguous(table, name, file);
                 return found;
             }
 
