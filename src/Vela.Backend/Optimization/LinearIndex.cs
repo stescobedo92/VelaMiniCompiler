@@ -23,12 +23,18 @@ internal sealed class LinearIndex
     // No array of .NET is longer, so no index that exists is larger.
     private static readonly ValueRange Element = new(0, 0x7FFF_FFC7 - 1);
 
+    // A name can have another index inside, and that one another, so the code could double with each name.
+    private const int MaximumLength = 400;
+
     private readonly TokenKind _operation;
     private readonly LinearIndex? _left;
     private readonly LinearIndex? _right;
     private readonly bool _testsLeft;
     private readonly bool _testsRight;
     private readonly string? _code;
+
+    // About how many characters the code has.
+    private readonly int _length;
 
     private LinearIndex(string? code, string? variable, ValueRange range, IndexTerms @fixed, IndexTerms slope)
     {
@@ -38,6 +44,7 @@ internal sealed class LinearIndex
         VariableRange = range;
         Fixed = @fixed;
         Slope = slope;
+        _length = code?.Length ?? 0;
     }
 
     private LinearIndex(TokenKind operation, LinearIndex left, LinearIndex right, ValueRange range, bool testsLeft, bool testsRight, IndexTerms @fixed, IndexTerms slope)
@@ -45,6 +52,7 @@ internal sealed class LinearIndex
     {
         (_operation, _left, _right, _testsLeft, _testsRight) = (operation, left, right, testsLeft, testsRight);
         VariableRange = left.Variable is null ? right.VariableRange : left.VariableRange;
+        _length = left._length + right._length + 1;
     }
 
     /// <summary>Gets the name of the variable that the operations use, or null when they use none.</summary>
@@ -74,10 +82,13 @@ internal sealed class LinearIndex
     /// <param name="code">C# code that cannot fail and changes nothing.</param>
     internal static LinearIndex OfName(string code, ValueRange range) => new(IndexTerms.Wide(code), null, range.Intersect(ValueRange.Int), IndexTerms.Of(code), IndexTerms.Zero);
 
-    /// <summary>Returns the result of an operation, or null when it does not change by the same amount each time that one variable does.</summary>
+    /// <summary>
+    /// Returns the result of an operation, or null when it does not change by the same amount each time that one variable does, or
+    /// when its code is too long.
+    /// </summary>
     internal static LinearIndex? Combine(TokenKind operation, LinearIndex left, LinearIndex right)
     {
-        if (left.Variable is not null && right.Variable is not null && left.Variable != right.Variable)
+        if ((left.Variable is not null && right.Variable is not null && left.Variable != right.Variable) || left._length + right._length >= MaximumLength)
         {
             return null;
         }
@@ -101,16 +112,11 @@ internal sealed class LinearIndex
             return ValueRange.Apply(operation, ValueRange.Of(first), ValueRange.Of(second)) is { } number && number.IsInside(ValueRange.Int) ? OfNumber((int)number.Min) : null;
         }
 
-        // A product of two Ints and a sum with it fit in 64 bits, but not every sum of products does.
+        // A product of two Ints and a sum with it fit in 64 bits, but not every sum of products does. Its operands have to be Ints.
         var range = ValueRange.Apply(operation, left.Range, right.Range);
-        var isExact = operation != TokenKind.Star && range is not null;
-        var testsLeft = !isExact && !left.Range.IsInside(ValueRange.Int);
-        var testsRight = !isExact && !right.Range.IsInside(ValueRange.Int);
-        if (testsLeft || testsRight)
-        {
-            range = ValueRange.Apply(operation, left.Range.Intersect(ValueRange.Int), right.Range.Intersect(ValueRange.Int));
-        }
-
+        var testsLeft = range is null && !left.Range.IsInside(ValueRange.Int);
+        var testsRight = range is null && !right.Range.IsInside(ValueRange.Int);
+        range ??= ValueRange.Apply(operation, left.Range.Intersect(ValueRange.Int), right.Range.Intersect(ValueRange.Int));
         return range is { } reached ? new LinearIndex(operation, left, right, reached, testsLeft, testsRight, value, slope) : null;
     }
 
@@ -195,6 +201,9 @@ internal sealed class IndexTerms
     // Generated code has no line breaks inside an expression.
     private const char Separator = '\n';
 
+    // A product of sums has all the products of their parts.
+    private const int MaximumProducts = 16;
+
     // How many times the sum has each product. The names of a product are in order, and the number has none.
     private readonly SortedDictionary<string, long> _products;
 
@@ -218,9 +227,15 @@ internal sealed class IndexTerms
 
     private IEnumerable<KeyValuePair<string, long>> Named => _products.Where(static product => product.Key.Length > 0);
 
+    /// <summary>Whether the sum is only an Int with a name, plus a number.</summary>
+    internal bool IsName => Named.ToArray() is [{ Value: 1 } name] && !name.Key.Contains(Separator);
+
     /// <summary>Gets the C# code of the sum, which wraps around 64 bits.</summary>
-    internal string Code => IsZero ? "0L" : string.Join(" + ", _products.Select(static product => product.Key.Length == 0 ? LinearIndex.Literal(product.Value)
-        : (product.Value == 1 ? string.Empty : LinearIndex.Literal(product.Value) + " * ") + string.Join(" * ", product.Key.Split(Separator).Select(Wide))));
+    internal string Code => Offset == 0 && !IsZero ? NamesCode : Constant is { } number ? LinearIndex.Literal(number) : $"{LinearIndex.Literal(Offset)} + {NamesCode}";
+
+    /// <summary>Gets the C# code of the sum without the number that it adds to its names.</summary>
+    internal string NamesCode => string.Join(" + ", Named.Select(static product =>
+        (product.Value == 1 ? string.Empty : LinearIndex.Literal(product.Value) + " * ") + string.Join(" * ", product.Key.Split(Separator).Select(Wide))));
 
     internal static IndexTerms Of(long number) => number == 0 ? Zero : new(new(StringComparer.Ordinal) { [string.Empty] = number });
 
@@ -229,7 +244,7 @@ internal sealed class IndexTerms
     /// <summary>Returns the code of an Int with 64 bits.</summary>
     internal static string Wide(string code) => $"(long){code}";
 
-    /// <summary>Returns the first sum plus the second one a number of times, or null when a number does not fit in 64 bits.</summary>
+    /// <summary>Returns the first sum plus the second one a number of times, or null when a number does not fit in 64 bits or the sum is too long.</summary>
     internal static IndexTerms? Add(IndexTerms left, IndexTerms right, long times)
     {
         var products = new SortedDictionary<string, long>(left._products, StringComparer.Ordinal);
@@ -241,7 +256,7 @@ internal sealed class IndexTerms
             }
         }
 
-        return new IndexTerms(products);
+        return products.Count > MaximumProducts ? null : new IndexTerms(products);
     }
 
     internal static IndexTerms? Multiply(IndexTerms left, IndexTerms right)
@@ -260,7 +275,7 @@ internal sealed class IndexTerms
             }
         }
 
-        return new IndexTerms(products);
+        return products.Count > MaximumProducts ? null : new IndexTerms(products);
     }
 
     private static bool TryAdd(SortedDictionary<string, long> products, string names, Int128 count)

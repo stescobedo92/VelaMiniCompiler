@@ -25,31 +25,55 @@ namespace Vela.Backend;
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
-    // With fewer iterations, the tests before the loop cost as much as the ones that they save.
-    private const int MinimumLinearIterations = 2;
-
-    // Two indexes that are farther from each other than this do not share a reference.
+    // Two indexes that are farther from each other than this do not share a base.
     private const long MaximumLinearOffset = 1 << 20;
 
-    // The body is written twice, so a very long one is not worth it.
-    private const int MaximumLinearCode = 40_000;
+    // Each condition can make the limits of a variable longer.
+    private const int MaximumLimitCode = 200;
 
-    private const string ElementAt = "global::System.Runtime.CompilerServices.Unsafe.Add";
-
-    // The loop that is being written without the tests of its indexes.
-    private LinearLoop? _linearLoop;
+    // Two Ints are never this far from each other, and a limit that is can change without an overflow.
+    private const long MaximumLimitDistance = 1L << 40;
 
     /// <summary>The values that a variable can have at one point of the body.</summary>
-    /// <param name="Low">The code of the first value, as a Long, or null when nothing limits it.</param>
-    /// <param name="High">The code of the last value, as a Long, or null when nothing limits it.</param>
+    /// <param name="Low">The first value, or null when nothing limits it.</param>
+    /// <param name="High">The last value, or null when nothing limits it.</param>
     /// <param name="IsWhole">Whether the variable has all of them, or they come from the condition of the loop.</param>
     /// <param name="Changes">A number that identifies the last statement that has changed the variable.</param>
-    private sealed record LoopInterval(string? Low, string? High, bool IsWhole, int Changes = 0)
+    private sealed record LoopInterval(LoopLimit? Low, LoopLimit? High, bool IsWhole, int Changes = 0)
     {
         /// <summary>Gets the values of an index that does not depend on any variable.</summary>
-        public static LoopInterval Always { get; } = new("0L", "0L", IsWhole: true);
+        public static LoopInterval Always { get; } = new(LoopLimit.Zero, LoopLimit.Zero, IsWhole: true);
 
         public bool HasLimits => Low is not null && High is not null;
+    }
+
+    /// <summary>The first or the last value that a variable can have: what some code gives, plus a number.</summary>
+    /// <remarks>
+    /// Where the program gets, no variable is outside its limits. A lower limit is never below the numbers of an Int, and an
+    /// upper one is never above them, so where the program gets both fit in an Int.
+    /// </remarks>
+    /// <param name="Name">C# code with a Long that needs no parentheses, or null when the limit is only the number.</param>
+    private sealed record LoopLimit(string? Name, long Distance)
+    {
+        public static LoopLimit Zero { get; } = new(null, 0);
+
+        /// <summary>Gets the code of the limit, which needs no parentheses.</summary>
+        public string Code => Name is null ? LinearIndex.Literal(Distance) : Distance == 0 ? Name : $"({Moved(Name, Distance)})";
+
+        public LoopLimit After(long step) => this with { Distance = Distance + step };
+
+        /// <summary>Returns the highest of two limits, or the first one when the code is too long.</summary>
+        public static LoopLimit Highest(LoopLimit one, LoopLimit other) => Join("Max", one, other) ?? one;
+
+        /// <summary>Returns the lowest of two limits, or the first one when the code is too long.</summary>
+        public static LoopLimit Lowest(LoopLimit one, LoopLimit other) => Join("Min", one, other) ?? one;
+
+        /// <summary>Returns the result of a method of <c>Math</c>, <c>Max</c> or <c>Min</c>, or null when its code is too long.</summary>
+        public static LoopLimit? Join(string method, LoopLimit one, LoopLimit other) =>
+            one.Name == other.Name ? method == "Max" == one.Distance > other.Distance ? one : other
+            : OfCode($"global::System.Math.{method}({one.Code}, {other.Code})");
+
+        public static LoopLimit? OfCode(string name) => name.Length > MaximumLimitCode ? null : new(name, 0);
     }
 
     /// <summary>The numbers of a <c>for</c> loop.</summary>
@@ -65,7 +89,7 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>A variable of a <c>while</c> loop that only grows, or only shrinks, by numbers that the compiler knows.</summary>
     /// <param name="Form">The variable as an index.</param>
-    /// <param name="Name">The C# variable that has its value with 64 bits.</param>
+    /// <param name="Name">The C# variable that has its value as a Long.</param>
     /// <param name="Alias">The C# variable that has its value in one iteration.</param>
     /// <param name="Statements">How many statements change it.</param>
     private sealed record LinearCounter(VariableSymbol Symbol, LinearIndex Form, string Name, string Alias, bool Grows, int Statements);
@@ -101,9 +125,6 @@ internal sealed partial class CSharpEmitter
         public Dictionary<LoopInterval, (long Low, long High, bool CanBeNegative)> Used { get; } = [];
     }
 
-    /// <summary>What is known about a variable at one point of the function, or null when it is nothing.</summary>
-    private sealed record KnownRange(VariableSymbol Variable, ValueRange? Range);
-
     /// <summary>What the compiler knows about the indexes of a loop.</summary>
     private sealed class LinearLoop(string prefix, LinearRange? range)
     {
@@ -134,6 +155,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets what the program tests before the loop.</summary>
         public List<string> Tests { get; } = [];
 
+        /// <summary>Gets how many iterations take as long as the tests, more or less. Each element saves a comparison or two.</summary>
+        public int MinimumIterations => 2 + (Tests.Sum(static test => 1 + CountOf(test, "global::System.Math.") + CountOf(test, " || ")) / (2 * Math.Max(1, Elements.Count)));
+
         /// <summary>Gets or sets whether the condition of the loop is what limits the variables.</summary>
         public bool IsCondition { get; set; }
 
@@ -153,6 +177,8 @@ internal sealed partial class CSharpEmitter
                 Tests.Add(test);
             }
         }
+
+        private static int CountOf(string test, string part) => test.Split(part).Length - 1;
     }
 
     /// <summary>The values that each variable of a loop can have at one point of its body.</summary>
@@ -172,14 +198,14 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Finds the indexes of a <c>for</c> loop that the program can test before it, or returns null when it has none.</summary>
-    /// <param name="start">The C# variable with the first value of the loop.</param>
+    /// <param name="start">The C# variable with the first value of the loop, or with the one of the iteration that makes the tests.</param>
     /// <param name="end">The C# variable with the end of the loop.</param>
     /// <param name="stride">The values that the step can have, all of them on the same side of zero.</param>
     /// <param name="step">The step, when it is a number.</param>
     private LinearLoop? LinearForOf(HirFor loop, RangeExpressionSyntax range, Scope scope, VariableSymbol variable, string identifier, string start, string end, ValueRange stride, int? step)
     {
         var numbers = variable.Range ?? ValueRange.Int;
-        if (!variable.Type.IsSameAs(VelaType.Int) || (numbers.Max - numbers.Min) / Math.Abs((long)(step ?? 1)) < MinimumLinearIterations - 1 || !MayHaveLinearIndexes(loop.Body))
+        if (!variable.Type.IsSameAs(VelaType.Int) || !MayHaveLinearIndexes(loop.Body))
         {
             return null;
         }
@@ -191,152 +217,22 @@ internal sealed partial class CSharpEmitter
         HideAssigned(linear, loop.Body);
         linear.Names[name] = LinearIndex.OfVariable(name, numbers);
         var (first, last) = (linearRange.First, linearRange.Last);
-        var state = new LoopState { [name] = linearRange.IsForward ? new LoopInterval(first, last, IsWhole: true) : new LoopInterval(last, first, IsWhole: true) };
+        var state = new LoopState { [name] = linearRange.IsForward ? new LoopInterval(new(first, 0), new(last, 0), IsWhole: true) : new LoopInterval(new(last, 0), new(first, 0), IsWhole: true) };
         _ = WithoutTrace(() =>
         {
             _ = FindLinear(loop.Body, linear, state, scope);
             return null;
         });
-        return TryAddTests(linear) ? linear : null;
+        return TryAddTests(linear) && (numbers.Max - numbers.Min) / Math.Abs((long)(step ?? 1)) >= linear.MinimumIterations - 1 ? linear : null;
     }
 
-    /// <summary>Returns the copy of a <c>for</c> loop that does not test its indexes, or null when it is not worth it.</summary>
-    private string? LinearForText(HirFor loop, RangeExpressionSyntax range, LinearLoop linear, Scope scope, VariableSymbol variable, VelaType returnType) =>
-        WithoutTrace(() =>
-        {
-            _writer.WriteLine(LastNumber(linear.Range!));
-            _writer.WriteLine($"if ({LinearCondition(linear)})");
-            WriteLinearLoop(
-                linear,
-                LinearHeader(linear),
-                [LinearBinding(linear, variable)],
-                loop.Body,
-                range is { Step: null, IsInclusive: false } ? loop.Syntax.Identifier.Text : null,
-                scope,
-                returnType);
-            return string.Empty;
-        });
-
-    /// <summary>
-    /// Returns the copy of a <c>while</c> loop that does not test its indexes, or null when it has none that the program can
-    /// test before it.
-    /// </summary>
-    /// <param name="before">What was known about the variables of the loop before the normal one was written.</param>
-    private string? LinearWhileText(HirWhile loop, Scope scope, VelaType returnType, IReadOnlyList<KnownRange> before)
-    {
-        if (_diagnostics.HasErrors)
-        {
-            return null;
-        }
-
-        var after = RangesOfAssigned(loop.Syntax, scope);
-        RestoreRanges(before, scope);
-        var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
-        try
-        {
-            var linear = new LinearLoop("__velaLinear" + _rangeIdentifier.ToString(CultureInfo.InvariantCulture), null);
-            HideAssigned(linear, loop.Syntax);
-            FindCounters(loop.Syntax, linear, scope);
-            if (linear.Counters.Count == 0 || LinearWhileText(loop, linear, scope, returnType) is not { } text)
-            {
-                return null;
-            }
-
-            _rangeIdentifier++;
-            return text;
-        }
-        finally
-        {
-            LeaveLoop(outerSums, scope);
-            RestoreRanges(after, scope);
-        }
-    }
-
-    private string? LinearWhileText(HirWhile loop, LinearLoop linear, Scope scope, VelaType returnType) =>
-        WithoutTrace(() =>
-        {
-            var state = new LoopState();
-            foreach (var (name, counter) in linear.Counters)
-            {
-                var value = "(long)" + counter.Symbol.CSharpCode;
-                state[name] = counter.Grows ? new LoopInterval(value, null, IsWhole: true) : new LoopInterval(null, value, IsWhole: true);
-            }
-
-            linear.IsCondition = true;
-            var body = FindLinearOfCondition(loop.Condition, linear, state, scope).Then;
-            linear.IsCondition = false;
-            _ = FindLinear(loop.Body, linear, body, scope);
-            var used = linear.UsedCounters.ToArray();
-            if (Array.Exists(used, counter => linear.Changes.Values.Count(change => linear.Counters[change.Counter] == counter) != counter.Statements) || !TryAddTests(linear))
-            {
-                return null;
-            }
-
-            // These tests go first, because they fail in a loop that has few iterations or none.
-            linear.Tests.InsertRange(0, used.Select(counter => body[counter.Form.Variable!]).Where(static interval => interval.HasLimits)
-                .Select(static interval => $"{interval.High} - {interval.Low} >= {(MinimumLinearIterations - 1).ToString(CultureInfo.InvariantCulture)}"));
-
-            var names = used.Select(static counter => counter.Symbol.CSharpCode).ToArray();
-            _writer.WriteLine($"if ({LinearCondition(linear)})");
-            try
-            {
-                foreach (var counter in used)
-                {
-                    counter.Symbol.CSharpCode = "(int)" + counter.Name;
-                }
-
-                _linearLoop = linear;
-                var condition = EmitExpression(loop.Condition, scope).Code;
-                foreach (var counter in used)
-                {
-                    counter.Symbol.CSharpCode = counter.Alias;
-                }
-
-                var bodyScope = new Scope(scope);
-                Assume(loop.Condition, true, bodyScope);
-                WriteLinearLoop(
-                    linear,
-                    $"while ({condition})",
-                    [.. used.Select(static counter => $"int {counter.Alias} = (int){counter.Name};")],
-                    loop.Body,
-                    cursor: null,
-                    bodyScope,
-                    returnType,
-                    [.. used.Zip(names, static (counter, name) => $"nint {counter.Name} = {name};")],
-                    [.. used.Zip(names, static (counter, name) => $"{name} = (int){counter.Name};")]);
-            }
-            finally
-            {
-                foreach (var (counter, name) in used.Zip(names))
-                {
-                    counter.Symbol.CSharpCode = name;
-                }
-            }
-
-            return string.Empty;
-        });
+    /// <summary>Whether an iteration can end a loop before its last number.</summary>
+    private static bool CanEndEarly(HirFor loop) => OperationTree.Walk(loop.Body).Any(static node => node is BreakStatementSyntax or ReturnStatementSyntax);
 
     /// <summary>Whether a <c>while</c> loop is one that the compiler can write twice.</summary>
     private bool MayHaveLinearIndexes(HirWhile loop) =>
         // The variables of the loop are up to date only after it, which a failure must not reveal.
         !_hasClosures && !_hasHandlers && MayHaveLinearIndexes(loop.Condition) && MayHaveLinearIndexes(loop.Body);
-
-    /// <summary>Returns what is known here about the variables that a loop assigns.</summary>
-    private static IReadOnlyList<KnownRange> RangesOfAssigned(SyntaxNode loop, Scope scope) =>
-        [.. NamesAssigned(loop).Distinct(StringComparer.Ordinal).Select(name => scope.TryLookup(name, out var variable) ? variable : null).OfType<VariableSymbol>()
-            .Select(variable => new KnownRange(variable, scope.TryGetFact(variable, out var range) ? range : null))];
-
-    private static void RestoreRanges(IReadOnlyList<KnownRange> known, Scope scope)
-    {
-        foreach (var (variable, range) in known)
-        {
-            scope.Forget(variable);
-            if (range is { } values)
-            {
-                scope.SetFact(variable, values);
-            }
-        }
-    }
 
     private static IEnumerable<string> NamesAssigned(SyntaxNode loop) =>
         OperationTree.Walk(loop).OfType<AssignmentExpressionSyntax>().Select(static assignment => assignment.Target).OfType<NameExpressionSyntax>().Select(static name => name.Identifier.Text);
@@ -345,29 +241,6 @@ internal sealed partial class CSharpEmitter
     private bool MayHaveLinearIndexes(SyntaxNode body) =>
         _optimize && _semantic is null && !_isEmittingAsyncFunction && !_isInBatch && !_hasShortRows && !_localStorage && _linearLoop is null && _keptLoop is null && _group is null
         && !_diagnostics.HasErrors && !OperationTree.Walk(body).Any(static node => node is ForStatementSyntax or WhileStatementSyntax);
-
-    /// <summary>
-    /// Runs an action that emits code only to look at it or to write the body again. Its lines are the result, unless the
-    /// action returns null, and nothing else remains of it.
-    /// </summary>
-    private string? WithoutTrace(Func<string?> action)
-    {
-        var start = _writer.Length;
-        var diagnostics = _diagnostics.Items.Count;
-        var wasRecording = Intermediate.IsRecording;
-        Intermediate.IsRecording = false;
-        try
-        {
-            return action() is null || _diagnostics.HasErrors || _writer.Length - start > MaximumLinearCode ? null : _writer.Since(start);
-        }
-        finally
-        {
-            _linearLoop = null;
-            _writer.Truncate(start);
-            _diagnostics.Truncate(diagnostics);
-            Intermediate.IsRecording = wasRecording;
-        }
-    }
 
     private static void HideAssigned(LinearLoop linear, SyntaxNode loop)
     {
@@ -389,7 +262,7 @@ internal sealed partial class CSharpEmitter
         {
             var steps = changes.Select(StepOf).ToArray();
             if (!changes.All(followed.Contains) || steps.Contains(null) || (Array.Exists(steps, static step => step > 0) && Array.Exists(steps, static step => step < 0))
-                || !scope.TryLookup(changes.Key, out var variable) || variable is not { Kind: BindingKind.Local, Mutable: true, Shared: null }
+                || !scope.TryLookup(changes.Key, out var variable) || variable is not { Kind: BindingKind.Local }
                 || !variable.Type.IsSameAs(VelaType.Int) || !IsCSharpName(variable.CSharpCode))
             {
                 continue;
@@ -444,8 +317,9 @@ internal sealed partial class CSharpEmitter
                 case LetStatementSyntax let:
                     FindLinear(let.Initializer, linear, state, scope);
                     var form = let.Type is null || TextOf(let.Type) == "Int" ? LinearIndexOf(let.Initializer, linear, scope) : null;
-                    if (form is not null && Unwrap(let.Initializer) is BinaryExpressionSyntax && IntervalOf(form, linear, state) is { } interval && BaseOf(form, linear) is { } known)
+                    if (form is not null && Unwrap(let.Initializer) is BinaryExpressionSyntax && IntervalOf(form, linear, state) is { } interval)
                     {
+                        var known = BaseOf(form, linear);
                         linear.Values[let.Initializer] = (known, known.OffsetOf(form));
                         AddTests(linear, interval, form, static (index, value, tests) => index.AddNumberTests(value, tests));
                     }
@@ -513,7 +387,7 @@ internal sealed partial class CSharpEmitter
     /// <summary>Forgets the names that have an index with the value that a variable had before it changed.</summary>
     private static void HideOldValues(LinearLoop linear, string counter)
     {
-        foreach (var name in linear.Names.Where(each => each.Value?.Variable == counter && each.Value != linear.Counters[counter].Form).Select(static each => each.Key).ToArray())
+        foreach (var name in linear.Names.Where(each => each.Key != counter && each.Value?.Variable == counter).Select(static each => each.Key).ToArray())
         {
             linear.Names[name] = null;
         }
@@ -528,14 +402,12 @@ internal sealed partial class CSharpEmitter
         if (limit is not null)
         {
             // Within the other limit, the variable only moves away from an overflow.
-            AddTests(linear, interval, [$"VelaLoops.IsInt({Moved(limit, step)})"]);
+            AddTests(linear, interval, [$"VelaLoops.IsInt({limit.After(step).Code})"]);
         }
 
         HideOldValues(linear, name);
         linear.Changes[change] = (name, step, limit is not null);
-        return state.With(name, interval with { Low = After(interval.Low), High = After(interval.High), Changes = linear.Changes.Count });
-
-        string? After(string? value) => value is null ? null : $"({Moved(value, step)})";
+        return state.With(name, interval with { Low = interval.Low?.After(step), High = interval.High?.After(step), Changes = linear.Changes.Count });
     }
 
     private LoopState? FindLinear(IfStatementSyntax conditional, LinearLoop linear, LoopState state, Scope scope)
@@ -556,8 +428,8 @@ internal sealed partial class CSharpEmitter
             if (one.Changes != before.Changes || other.Changes != before.Changes)
             {
                 joined = joined.With(name, new LoopInterval(
-                    one.Low is null || other.Low is null ? null : one.Low == other.Low ? one.Low : $"global::System.Math.Min({one.Low}, {other.Low})",
-                    one.High is null || other.High is null ? null : one.High == other.High ? one.High : $"global::System.Math.Max({one.High}, {other.High})",
+                    one.Low is null || other.Low is null ? null : LoopLimit.Join("Min", one.Low, other.Low),
+                    one.High is null || other.High is null ? null : LoopLimit.Join("Max", one.High, other.High),
                     before.IsWhole,
                     linear.Changes.Count));
             }
@@ -653,18 +525,11 @@ internal sealed partial class CSharpEmitter
             return (state, state);
         }
 
-        // The lowest and the highest value of the other side.
-        var (lowest, highest) = (string.Empty, string.Empty);
+        // The lowest and the highest value of the other side. A variable with the opposite sign has them the other way around.
         var isFixed = other.Slope.IsZero;
-        if (!isFixed && other.Variable is { } second)
-        {
-            var values = state[second];
-            var grows = other.Slope.Constant == (isOpposite ? -1 : 1);
-            var sign = grows ? " + " : " - ";
-            lowest = (grows ? values.Low : values.High) is { } low ? sign + low : null;
-            highest = (grows ? values.High : values.Low) is { } high ? sign + high : null;
-        }
-
+        var isAdded = isFixed || other.Slope.Constant == (isOpposite ? -1 : 1);
+        var values = isFixed || other.Variable is not { } second ? LoopInterval.Always : state[second];
+        var (lowest, highest) = isAdded ? (values.Low, values.High) : (values.High, values.Low);
         var before = state[name];
         return (isOpposite ? Mirror(operation) : operation) switch
         {
@@ -677,25 +542,58 @@ internal sealed partial class CSharpEmitter
             _ => (state, state)
         };
 
-        LoopState From(long distance) => lowest is null || (lowest.Length == 0 && limit.Constant is { } least && (Int128)least + distance <= index.VariableRange.Min) ? state
-            : state.With(name, before with { Low = Highest(before.Low, Moved(limit.Code, distance) + lowest), IsWhole = linear.IsCondition });
+        LoopState From(long distance) => Low(distance) is { } found ? With(Higher(found), before.High) : state;
 
-        LoopState To(long distance) => highest is null || (highest.Length == 0 && limit.Constant is { } most && (Int128)most + distance >= index.VariableRange.Max) ? state
-            : state.With(name, before with { High = Lowest(before.High, Moved(limit.Code, distance) + highest), IsWhole = linear.IsCondition });
+        LoopState To(long distance) => High(distance) is { } found ? With(before.Low, Lower(found)) : state;
 
-        LoopState Only() => state.With(name, before with { Low = Highest(before.Low, limit.Code), High = Lowest(before.High, limit.Code), IsWhole = linear.IsCondition });
+        LoopState Only() => Low(0) is { } low && High(0) is { } high ? With(Higher(low), Lower(high)) : state;
 
         // Without the first or the last value, the next one takes its place.
-        LoopState Except() => state.With(name, before with
+        LoopState Except() => With(
+            before.Low is { } first ? LoopLimit.OfCode($"VelaLoops.FirstAfter({first.Code}, {limit.Code})") ?? first : null,
+            before.High is { } final ? LoopLimit.OfCode($"VelaLoops.LastBefore({final.Code}, {limit.Code})") ?? final : null);
+
+        LoopState With(LoopLimit? low, LoopLimit? high) => state.With(name, before with { Low = low, High = high, IsWhole = linear.IsCondition });
+
+        LoopLimit Higher(LoopLimit found) => before.Low is { } known ? LoopLimit.Highest(known, found) : found;
+
+        LoopLimit Lower(LoopLimit found) => before.High is { } known ? LoopLimit.Lowest(known, found) : found;
+
+        LoopLimit? Low(long distance) => lowest is not null && LimitOf(limit, distance, lowest, isAdded, isUpper: false) is { } found
+            && (found.Name is not null || found.Distance > index.VariableRange.Min) ? found : null;
+
+        LoopLimit? High(long distance) => highest is not null && LimitOf(limit, distance, highest, isAdded, isUpper: true) is { } found
+            && (found.Name is not null || found.Distance < index.VariableRange.Max) ? found : null;
+    }
+
+    /// <summary>
+    /// Returns a sum that limits a variable, or null when its code is too long. A lower limit under the numbers of an Int, or an
+    /// upper one over them, says nothing more than the first or the last Int, so that one takes its place.
+    /// </summary>
+    /// <param name="other">A limit that the sum also has, or subtracts when <paramref name="isAdded"/> is false.</param>
+    private static LoopLimit? LimitOf(IndexTerms sum, long distance, LoopLimit other, bool isAdded, bool isUpper)
+    {
+        var number = (Int128)sum.Offset + distance + (isAdded ? other.Distance : -(Int128)other.Distance);
+        if (Int128.Abs(number) > MaximumLimitDistance)
         {
-            Low = before.Low is { } first ? $"VelaLoops.FirstAfter({first}, {limit.Code})" : null,
-            High = before.High is { } final ? $"VelaLoops.LastBefore({final}, {limit.Code})" : null,
-            IsWhole = linear.IsCondition
-        });
+            return null;
+        }
 
-        static string Highest(string? known, string found) => known is null ? $"({found})" : $"global::System.Math.Max({known}, {found})";
+        var names = sum.Constant is null ? sum.NamesCode : null;
+        if (names is null && other.Name is null)
+        {
+            return new LoopLimit(null, (long)number);
+        }
 
-        static string Lowest(string? known, string found) => known is null ? $"({found})" : $"global::System.Math.Min({known}, {found})";
+        // An Int that goes away from the numbers on the other side needs no comparison.
+        var isInt = (isUpper ? number <= 0 : number >= 0) && (names is null ? isAdded : other.Name is null && sum.IsName);
+        var name = names is null ? isAdded ? other.Name! : $"(-{other.Name})"
+            : other.Name is null ? sum.IsName ? names : $"({names})"
+            : $"({names} {(isAdded ? '+' : '-')} {other.Name})";
+        var limit = new LoopLimit(name, (long)number);
+        return name.Length > MaximumLimitCode ? null
+            : isInt ? limit
+            : LoopLimit.OfCode($"global::System.Math.{(isUpper ? "Min" : "Max")}({limit.Code}, {LinearIndex.Literal(isUpper ? int.MaxValue : int.MinValue)})");
     }
 
     /// <summary>Returns the index that an expression is, or null when each iteration does not change it by the same amount.</summary>
@@ -738,11 +636,12 @@ internal sealed partial class CSharpEmitter
         if (index.Receiver is not NameExpressionSyntax { Identifier.Text: var array } || linear.Names.ContainsKey(array)
             || !scope.TryLookup(array, out var variable) || variable.Items is not { } items
             || LinearIndexOf(index.Index, linear, scope) is not { } form || form.Range.Max < 0 || form.Range.Min >= Array.MaxLength
-            || IntervalOf(form, linear, state) is not { } interval || BaseOf(form, linear) is not { } known)
+            || IntervalOf(form, linear, state) is not { } interval)
         {
             return false;
         }
 
+        var known = BaseOf(form, linear);
         var row = linear.Rows.Find(row => row.Items == items && row.Base == known);
         if (row is null)
         {
@@ -763,13 +662,14 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Returns the indexes that only differ from one in a number, or null when the number is too large.</summary>
-    private static LinearBase? BaseOf(LinearIndex form, LinearLoop linear)
+    /// <summary>Returns the indexes that only differ from one in a number that is not very large.</summary>
+    private static LinearBase BaseOf(LinearIndex form, LinearLoop linear)
     {
-        var known = linear.Bases.Find(each => each.Form.Variable == form.Variable && each.Form.Slope.IsSame(form.Slope) && each.Form.Fixed.IsNear(form.Fixed));
+        var known = linear.Bases.Find(each => each.Form.Variable == form.Variable && each.Form.Slope.IsSame(form.Slope) && each.Form.Fixed.IsNear(form.Fixed)
+            && Int128.Abs((Int128)form.Fixed.Offset - each.Form.Fixed.Offset) <= MaximumLinearOffset);
         if (known is not null)
         {
-            return Int128.Abs((Int128)form.Fixed.Offset - known.Form.Fixed.Offset) <= MaximumLinearOffset ? known : null;
+            return known;
         }
 
         var number = linear.Bases.Count;
@@ -786,10 +686,10 @@ internal sealed partial class CSharpEmitter
     private static void AddTests(LinearLoop linear, LoopInterval interval, LinearIndex index, Action<LinearIndex, string, List<string>> add)
     {
         var tests = new List<string>();
-        add(index, interval.Low!, tests);
+        add(index, interval.Low!.Code, tests);
         if (index.Variable is not null)
         {
-            add(index, interval.High!, tests);
+            add(index, interval.High!.Code, tests);
         }
 
         AddTests(linear, interval, tests);
@@ -802,10 +702,10 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (!interval.IsWhole && interval.HasLimits)
+        if (!interval.IsWhole && interval is { Low: { } low, High: { } high })
         {
             // No iteration gets there when there is no value between the limits.
-            linear.Add($"({interval.Low} > {interval.High} || ({string.Join(" && ", tests)}))");
+            linear.Add($"({low.Code} > {high.Code} || ({string.Join(" && ", tests)}))");
             return;
         }
 
@@ -838,7 +738,7 @@ internal sealed partial class CSharpEmitter
     {
         var tests = new List<string>();
         var form = row.Base.Form;
-        var (first, last) = (form.Code(interval.Low!), form.Code(interval.High!));
+        var (first, last) = (interval.Low!, interval.High!);
         switch (form.Slope.Constant)
         {
             case >= 0:
@@ -860,209 +760,30 @@ internal sealed partial class CSharpEmitter
 
         return tests;
 
-        void AddLow(string index)
+        void AddLow(LoopLimit limit)
         {
-            if (low is { } distance)
+            if (low is { } distance && !IsPositive(limit, distance))
             {
-                tests.Add($"{Moved(index, distance)} >= 0");
+                tests.Add($"{Moved(form.Code(limit.Code), distance)} >= 0");
             }
         }
 
-        void AddHigh(string index) => tests.Add($"{Moved(index, high)} < {row.Items}.Length");
+        // The compiler knows some of the indexes, as the last one of a loop that goes down to zero.
+        bool IsPositive(LoopLimit limit, long distance) => limit.Name is null && form.Slope.Constant is { } slope && form.Fixed.Constant is { } start
+            && ((Int128)slope * limit.Distance) + start + distance >= 0;
+
+        void AddHigh(LoopLimit limit) => tests.Add($"{Moved(form.Code(limit.Code), high)} < (long){row.Items}.Length");
     }
 
     /// <summary>Returns the code of a number that is some units after another one.</summary>
-    private static string Moved(string code, long distance) => distance switch
+    private static string Moved(string code, long distance)
     {
-        0 => code,
-        > 0 => $"{code} + {distance.ToString(CultureInfo.InvariantCulture)}",
-        _ => $"{code} - {(-(Int128)distance).ToString(CultureInfo.InvariantCulture)}"
-    };
-
-    /// <summary>Writes a loop that uses the elements directly, in the block of the condition that has the tests.</summary>
-    /// <param name="bindings">The lines that declare the variables of the loop.</param>
-    /// <param name="cursor">The variable of a loop over consecutive numbers, or null.</param>
-    /// <param name="before">The lines that declare what the loop needs.</param>
-    /// <param name="after">The lines that give the variables of the program their last value.</param>
-    private void WriteLinearLoop(
-        LinearLoop linear, string header, string[] bindings, BlockSyntax body, string? cursor, Scope scope, VelaType returnType, string[]? before = null, string[]? after = null)
-    {
-        _writer.WriteLine("{");
-        _writer.Indent();
-        foreach (var line in (before ?? []).Concat(LinearDeclarations(linear)))
+        var units = Int128.Abs(distance).ToString(CultureInfo.InvariantCulture);
+        return distance switch
         {
-            _writer.WriteLine(line);
-        }
-
-        _writer.WriteLine(header);
-        _writer.WriteLine("{");
-        _writer.Indent();
-        foreach (var binding in bindings)
-        {
-            _writer.WriteLine(binding);
-        }
-
-        WriteListsAhead(body, cursor, scope);
-        _linearLoop = linear;
-        _loopDepth++;
-        _ = EmitBlock(body, scope, returnType, isTailBlock: false);
-        _loopDepth--;
-        _writer.Unindent();
-        _writer.WriteLine("}");
-        foreach (var line in after ?? [])
-        {
-            _writer.WriteLine(line);
-        }
-
-        _writer.Unindent();
-        _writer.WriteLine("}");
-    }
-
-    /// <summary>Returns the declaration of the last value of a loop. If only the program knows the step, it can be a little after it.</summary>
-    private static string LastNumber(LinearRange range)
-    {
-        var last = $"(long){range.End}{(range.IsInclusive ? string.Empty : range.IsForward ? " - 1" : " + 1")}";
-        return range.Step is { } step and not (1 or -1)
-            ? $"long {range.Last} = {range.First} + (({last} - {range.First}) / {LinearIndex.Literal(step)} * {LinearIndex.Literal(step)});"
-            : $"long {range.Last} = {last};";
-    }
-
-    /// <summary>Returns the condition that shows that the elements of a loop exist, which computes with 64 bits.</summary>
-    private static string LinearCondition(LinearLoop linear) =>
-        $"unchecked({string.Join(" && ", linear.Range is { } range ? linear.Tests.Prepend(EnoughNumbers(range)) : linear.Tests)})";
-
-    /// <summary>Returns the test that a loop has enough iterations.</summary>
-    private static string EnoughNumbers(LinearRange range)
-    {
-        var distance = range.IsForward ? $"{range.Last} - {range.First}" : $"{range.First} - {range.Last}";
-        return range.Step is { } step
-            ? $"{distance} >= {(Math.Abs(step) * (MinimumLinearIterations - 1)).ToString(CultureInfo.InvariantCulture)}"
-            : $"{distance} >= {(range.IsForward ? MinimumLinearIterations - 1 : 1 - MinimumLinearIterations).ToString(CultureInfo.InvariantCulture)}L * {range.StepCode}";
-    }
-
-    /// <summary>Returns the lines before the loop. The references are to elements that the tests have found.</summary>
-    private static IEnumerable<string> LinearDeclarations(LinearLoop linear)
-    {
-        foreach (var (each, number) in linear.Bases.Select(static (each, number) => (each, number)))
-        {
-            if (each.Start is { } start)
-            {
-                yield return $"long {start} = unchecked({(linear.Range is { } range ? each.Form.Code(range.First) : each.Form.Fixed.Code)});";
-            }
-
-            if (linear.Range is null && each.Form is { Variable: not null, Slope.Constant: not 1 })
-            {
-                yield return $"nint {linear.Name("Slope", number)} = unchecked((nint)({each.Form.Slope.Code}));";
-            }
-        }
-
-        foreach (var row in linear.Rows.DistinctBy(linear.ReferenceOf))
-        {
-            yield return $"ref var {linear.ReferenceOf(row)} = ref VelaLoops.Element({row.Items}, {(row.Anchor is { } anchor ? Moved(row.Base.Start!, anchor) : "0")});";
-        }
-
-        foreach (var each in Moving(linear))
-        {
-            yield return $"nint {each.Position}Step = unchecked((nint)(({each.Form.Slope.Code}) * {(linear.Range!.Step is { } step ? LinearIndex.Literal(step) : linear.Range.StepCode)}));";
-        }
-    }
-
-    /// <summary>Returns one index of a <c>for</c> loop for each amount other than its step by which an iteration changes some of them.</summary>
-    private static IEnumerable<LinearBase> Moving(LinearLoop linear) => linear.Range is null ? []
-        : linear.Bases.Where(each => each.Position is { } position && position != linear.Position).DistinctBy(static each => each.Position);
-
-    /// <summary>Returns the line that starts a <c>for</c> loop, which counts from zero.</summary>
-    private static string LinearHeader(LinearLoop linear)
-    {
-        var range = linear.Range!;
-        var moving = Moving(linear).ToArray();
-        var (position, end) = (linear.Position, linear.Position + "End");
-        var declared = string.Concat(moving.Select(static each => $", {each.Position} = 0"));
-
-        // The last one can be after the end of the array, or anywhere when no iteration uses its elements.
-        var advanced = string.Concat(moving.Select(static each => $", {each.Position} = unchecked({each.Position} + {each.Position}Step)"));
-        var advance = range.Step switch
-        {
-            1 => position + "++",
-            { } step => $"{position} += {step.ToString(CultureInfo.InvariantCulture)}",
-            _ => $"{position} += (nint){range.StepCode}"
+            0 => code,
+            > 0 => $"{code} + {units}",
+            _ => $"{code} - {units}"
         };
-        return $"for (nint {position} = 0, {end} = (nint)({range.Last} - {range.First}){(range.IsForward ? " + 1" : " - 1")}{declared}; {position} {(range.IsForward ? "<" : ">")} {end}; {advance}{advanced})";
-    }
-
-    /// <summary>Returns the line that declares the variable of a <c>for</c> loop.</summary>
-    private static string LinearBinding(LinearLoop linear, VariableSymbol variable) => $"int {variable.CSharpCode} = (int)({linear.Range!.Start} + {linear.Position});";
-
-    /// <summary>Returns the code of an element that the tests before the loop have found, or null for any other one.</summary>
-    private string? LinearElement(SyntaxNode source)
-    {
-        if (_linearLoop is not { } linear || source is not IndexExpressionSyntax index || !linear.Elements.TryGetValue(index, out var element))
-        {
-            return null;
-        }
-
-        var (row, offset) = element;
-        var distance = row.Anchor is not { } anchor ? $"(nint)({row.Base.CodeOf(offset)})"
-            : row.Base.Position is { } position ? Moved(position, offset - anchor)
-            : (offset - anchor).ToString(CultureInfo.InvariantCulture);
-        return $"{ElementAt}(ref {linear.ReferenceOf(row)}, {distance})";
-    }
-
-    /// <summary>Returns the reading of an element that exists, which can keep the code that repeats it after a failure.</summary>
-    private static ExpressionResult LinearRead(ExpressionResult read, string element, VelaType collection)
-    {
-        if (IsReal(read.Type) && read.Pure is { MayBeMissing: false })
-        {
-            // An assignment that waits for a test has the value of this element.
-            return read;
-        }
-
-        return read with
-        {
-            Code = element,
-            CheckedCode = read.CheckedCode,
-            Pure = IsReal(read.Type) ? new PureValue(element) { Reads = read.Pure?.Reads ?? [collection + "[]"] } : null
-        };
-    }
-
-    /// <summary>Returns the value of a variable of the body that is an index, when the tests before the loop have shown that it fits.</summary>
-    private ExpressionResult LinearValue(ExpressionSyntax initializer, ExpressionResult value)
-    {
-        if (_linearLoop is not { } linear || !linear.Values.TryGetValue(initializer, out var known))
-        {
-            return value;
-        }
-
-        var code = $"(int)({known.Base.CodeOf(known.Offset)})";
-        return value with { Code = code, CheckedCode = value.CheckedCode, Pure = new PureValue(code), Wide = null, Whole = null };
-    }
-
-    /// <summary>Writes a statement that changes a counter of the loop, or returns false for any other one.</summary>
-    private bool TryWriteCounter(ExpressionResult assignment, SyntaxNode source)
-    {
-        if (_linearLoop is not { } linear || source is not AssignmentExpressionSyntax change || !linear.Changes.TryGetValue(change, out var known))
-        {
-            return false;
-        }
-
-        var counter = linear.Counters[known.Counter];
-        if (!linear.UsedCounters.Contains(counter))
-        {
-            return false;
-        }
-
-        FlushGroup();
-        if (known.IsTested)
-        {
-            _writer.WriteLine($"{counter.Name} = {Moved(counter.Name, known.Distance)};");
-            _writer.WriteLine($"{counter.Alias} = (int){counter.Name};");
-        }
-        else
-        {
-            _writer.WriteLine($"{assignment.Code};");
-            _writer.WriteLine($"{counter.Name} = {counter.Alias};");
-        }
-
-        return true;
     }
 }

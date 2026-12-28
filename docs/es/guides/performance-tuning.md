@@ -148,12 +148,14 @@ fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
 Todos los índices se comprueban. En un bucle como el interior, donde cada vuelta cambia los índices en la misma cantidad, el programa comprueba el primero y el último antes de empezar y después usa las celdas directamente. Si alguno de los dos no existe, comprueba cada celda como siempre, y falla en la misma y con el mismo mensaje.
 
 - Funciona en un bucle que no tiene otro dentro: un `for` sobre un rango de `Int`, o un `while` cuya condición limita una variable que solo crece o solo disminuye, como en `while j >= 0 && values[j] > x`. La cantidad tiene que ser un número escrito en el código, como en `j -= 1`.
-- El arreglo tiene números o `Bool`, y el bucle no asigna otro arreglo a su variable. Un `List` comprueba cada índice.
+- El arreglo tiene números o `Bool`. Es una variable o un parámetro, y el bucle no le asigna otro arreglo. Si es un campo, dale un nombre antes del bucle: `let cells = grid.cells;`. Un `List` comprueba cada índice.
 - El índice se calcula con `+`, `-` y `*`, y en él solo cambia la variable del bucle. En `values[order[i]]`, solo `order[i]` se comprueba antes del bucle.
 - Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
 - Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
 
-`vela build --optimization-report` muestra estos bucles con el texto `Checked the indexes once before the loop`. Un bucle con una sola vuelta tarda un poco más que antes, porque hace la comprobación y no gana nada.
+La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`, y esos comprueban los índices después de sus primeras vueltas. La mejora empieza en las filas de dos o tres celdas y crece con su longitud.
+
+`vela build --optimization-report` muestra estos bucles con el texto `Checked the indexes once`. Uno que además guarda un elemento para la vuelta siguiente, como `a[i - 1]`, puede mostrar en su lugar `Reused elements across iterations`.
 
 ## Comparar dos versiones {#compare}
 

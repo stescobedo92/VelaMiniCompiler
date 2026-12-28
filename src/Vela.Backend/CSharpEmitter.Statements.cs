@@ -879,7 +879,7 @@ internal sealed partial class CSharpEmitter
 
         var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
         var wasInBatch = _isInBatch;
-        var loopStart = 0;
+        var (loopStart, bodyStart) = (0, 0);
         string? vectorStart = null;
         var header = string.Empty;
         var condition = string.Empty;
@@ -904,6 +904,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine(header);
             _writer.WriteLine("{");
             _writer.Indent();
+            bodyStart = _writer.Length;
 
             // A fresh binding per iteration, so lambdas capture the value of their own iteration.
             binding = $"{elementCSharp} {variable} = {cursor};";
@@ -934,6 +935,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine(header);
             _writer.WriteLine("{");
             _writer.Indent();
+            bodyStart = _writer.Length;
             binding = $"{elementCSharp} {variable} = {(cursorType.IsSameAs(elementType) ? string.Empty : "(int)")}{cursor};";
             _writer.WriteLine(binding);
         }
@@ -1001,8 +1003,12 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        var linear = LinearForOf(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, stride, step is null ? 1 : step.IntConstant);
-        if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear) is { } keptLoop)
+        // Nobody knows how many iterations this loop has, so the first ones have the tests of the normal one.
+        var canEndEarly = CanEndEarly(loop);
+        var isInside = canEndEarly && !CanRepeatFirst(bodyStart);
+        var linearStart = isInside ? "__velaRangeValue" + identifier : vectorStart;
+        var linear = LinearForOf(loop, range, loopScope, loopVariable, identifier, linearStart, endName, stride, step is null ? 1 : step.IntConstant);
+        if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear: null) is { } keptLoop)
         {
             Decision(loop.Syntax, true, "Reused elements across iterations");
             var normalLoop = _writer.Since(loopStart);
@@ -1012,7 +1018,18 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine(line);
             }
 
-            WriteLoops(keptLoop, normalLoop);
+            if (linear is not null && !canEndEarly
+                && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear) is { } testedLoop)
+            {
+                _writer.AppendGenerated(testedLoop);
+                _writer.WriteLine("else");
+            }
+
+            _writer.AppendGenerated(keptLoop);
+            _writer.WriteLine("else");
+            _writer.WriteLine("{");
+            _writer.AppendGenerated(normalLoop);
+            _writer.WriteLine("}");
         }
         else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
         {
@@ -1022,12 +1039,26 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(twinLoop);
             _writer.AppendGenerated(normalLoop);
         }
-        else if (linear is not null && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
+        else if (linear is not null && (!canEndEarly || IsWorthwhile(linear, loop.Body))
+            && LinearForText(loop, range, linear, loopScope, loopVariable, returnType, isInside) is { } linearLoop)
         {
-            Decision(loop.Syntax, true, "Checked the indexes once before the loop");
-            var normalLoop = _writer.Since(loopStart);
-            _writer.Truncate(loopStart);
-            WriteLoops(linearLoop, normalLoop);
+            Decision(loop.Syntax, true, "Checked the indexes once");
+            if (isInside)
+            {
+                WriteLoopInside(linear, linearLoop, loopStart, bodyStart);
+            }
+            else if (canEndEarly)
+            {
+                var cursor = $"{(isLongCursor ? "long" : elementCSharp)} __velaRangeValue{identifier} = {vectorStart};";
+                var advance = step is null ? $"{vectorStart}++;" : $"{vectorStart} += __velaRangeStep{identifier};";
+                WriteFirstIterations(condition, linear, linearLoop, loopStart, bodyStart, (cursor, advance));
+            }
+            else
+            {
+                var normalLoop = _writer.Since(loopStart);
+                _writer.Truncate(loopStart);
+                WriteTestedLoop(linear, linearLoop, normalLoop);
+            }
         }
         else
         {
@@ -1071,27 +1102,26 @@ internal sealed partial class CSharpEmitter
 
         var known = RangesOfAssigned(loop.Syntax, scope);
         var start = _writer.Length;
-        WriteWhile(loop, scope, returnType);
-        if (LinearWhileText(loop, scope, returnType, known) is { } linearLoop)
+        var (condition, bodyStart) = WriteWhile(loop, scope, returnType);
+        var isInside = !CanRepeatFirst(bodyStart);
+        if (LinearWhileText(loop, scope, returnType, known, isInside) is not var (linear, linearLoop))
         {
-            Decision(loop.Syntax, true, "Checked the indexes once before the loop");
-            var normalLoop = _writer.Since(start);
-            _writer.Truncate(start);
-            WriteLoops(linearLoop, normalLoop);
+            return;
+        }
+
+        Decision(loop.Syntax, true, "Checked the indexes once");
+        if (isInside)
+        {
+            WriteLoopInside(linear, linearLoop, start, bodyStart);
+        }
+        else
+        {
+            WriteFirstIterations(condition, linear, linearLoop, start, bodyStart);
         }
     }
 
-    /// <summary>Writes a loop with a condition before it, and the normal loop for when the condition is false.</summary>
-    private void WriteLoops(string loop, string normalLoop)
-    {
-        _writer.AppendGenerated(loop);
-        _writer.WriteLine("else");
-        _writer.WriteLine("{");
-        _writer.AppendGenerated(normalLoop);
-        _writer.WriteLine("}");
-    }
-
-    private void WriteWhile(HirWhile loop, Scope scope, VelaType returnType)
+    /// <summary>Writes a <c>while</c> loop, and returns its condition and where its body starts.</summary>
+    private (string Condition, int BodyStart) WriteWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);
@@ -1099,6 +1129,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
+        var bodyStart = _writer.Length;
         var bodyScope = new Scope(scope);
         Assume(loop.Condition, true, bodyScope);
         WriteListsAhead(loop.Body, cursor: null, bodyScope);
@@ -1115,6 +1146,7 @@ internal sealed partial class CSharpEmitter
         LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
+        return (condition.Code, bodyStart);
     }
 
     private bool EmitLoopControl(SyntaxToken keyword, string emittedKeyword)

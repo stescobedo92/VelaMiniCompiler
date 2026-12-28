@@ -115,7 +115,9 @@ public sealed class OwnedCollectionTests
     [InlineData("let sums = Array<Double>(i + 1); sums[i] += 1.5; for value in sums { if value > 1.0 { total += 1; } }", 1)]
     [InlineData("let queue = List<Int>(); queue.append(i); queue.append(total); for value in queue { total += value; }", 1)]
     [InlineData("var queue = List<Int>(i); for j in 0..i { queue.append(j); } queue.sort(); total += queue.count;", 1)]
-    [InlineData("let a = Array<Int>(3); for j in 0..3 { let b = Array<Int>(j + 1); b[j] += a[j] + 1; a[j] = b[j]; } total += a[2];", 2)]
+
+    // The inner loop is written twice, with the tests of its indexes and without them. Only one of the two runs.
+    [InlineData("let a = Array<Int>(3); for j in 0..3 { let b = Array<Int>(j + 1); b[j] += a[j] + 1; a[j] = b[j]; } total += a[2];", 3)]
     [InlineData("let a = List<Int>(); a.append(i); if i == 1 { continue; } a.append(2); total += a.count;", 1)]
     [InlineData("let a = Array<Int>(2 - i); total += a.length;", 1)]
     [InlineData("let a = List<Int>(1 - i); total += a.count;", 1)]

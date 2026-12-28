@@ -83,7 +83,7 @@ internal sealed partial class RandomTables(int seed)
     private void WriteCall(int index, int call)
     {
         var name = $"{index}_{call}";
-        var width = _random.Next(6) == 0 ? _random.Next(3) : 4 + _random.Next(4);
+        var width = _random.Next(6) == 0 ? _random.Next(4) : 5 + _random.Next(7);
         var size = Math.Max(0, (width * (width + 1)) + (_random.Next(4) == 0 ? _random.Next(-3, 4) : 3));
         Line(1, $"let a{name} = ints({size}, {call});");
         Line(1, $"let b{name} = {(_random.Next(4) == 0 ? $"a{name}" : $"ints({size}, {call + 1})")};");
@@ -270,7 +270,8 @@ internal sealed partial class RandomTables(int seed)
                     break;
                 }
 
-                Line(level, $"let {name} = {Index(1)};");
+                // A copy of a variable keeps its value when the variable changes.
+                Line(level, $"let {name} = {(_random.Next(4) == 0 ? (_steps.Length > 0 ? Pick(["c", "e", "(c)"]) : "c") : Index(1))};");
                 _indexes.Add(name);
                 break;
             case 2 or 3 or 4 or 5:
@@ -348,6 +349,11 @@ internal sealed partial class RandomTables(int seed)
     private string Condition()
     {
         var condition = AnyCondition();
+        if (_indexes.Count > 0 && _random.Next(6) == 0)
+        {
+            return LoopVariable().Replace(condition, _indexes[_random.Next(_indexes.Count)]);
+        }
+
         return _steps.Length > 0 && _random.Next(3) == 0 ? LoopVariable().Replace(condition, "e") : condition;
     }
 

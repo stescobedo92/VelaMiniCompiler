@@ -4,11 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace Vela.Runtime;
 
-/// <summary>Supports loops that compute several elements at the same time.</summary>
+/// <summary>Supports loops that check their indexes once, and the ones that compute several elements at the same time.</summary>
 /// <remarks>
-/// Such a loop runs before the normal one and does part of its work. It checks the first and the last index of each
-/// collection once, and it stores a block of results only if all of them are finite. Otherwise it stops, and the normal
-/// loop continues from there and reports the failure.
+/// A loop that computes several elements runs before the normal one and does part of its work. It checks the first and the
+/// last index of each collection once, and it stores a block of results only if all of them are finite. Otherwise it stops,
+/// and the normal loop continues from there and reports the failure.
 /// </remarks>
 public static class VelaLoops
 {

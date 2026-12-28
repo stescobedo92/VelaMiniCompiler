@@ -40,13 +40,14 @@ internal static partial class WatchedElements
 
             public static ref T Add<T>(ref T start, nint distance) where T : struct
             {
-                ref var place = ref System.Runtime.CompilerServices.Unsafe.Add(ref start, distance);
+                // The element has to be in the array of the reference, and not in another one.
                 foreach (var items in t_arrays!.OfType<T[]>().Reverse())
                 {
-                    var offset = System.Runtime.CompilerServices.Unsafe.ByteOffset(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(items), ref place);
-                    if (offset >= 0 && offset < (nint)items.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
+                    var index = System.Runtime.CompilerServices.Unsafe.ByteOffset(ref System.Runtime.InteropServices.MemoryMarshal.GetArrayDataReference(items), ref start)
+                        / System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+                    if (index == 0 || (index > 0 && index < items.Length))
                     {
-                        return ref place;
+                        return ref items[checked(index + distance)];
                     }
                 }
 
@@ -63,10 +64,11 @@ internal static partial class WatchedElements
         return (string.Concat(parts), parts.Length - 1);
     }
 
-    private static string Change(string generated) => Condition().Replace(generated, "if (Watch.Loop($1))$2")
+    private static string Change(string generated) => Condition().Replace(generated, "if ($1Watch.Loop($2))$3")
         .Replace("VelaLoops.Element(", "Watch.Element(", StringComparison.Ordinal)
         .Replace("global::System.Runtime.CompilerServices.Unsafe.Add(", "Watch.Add(", StringComparison.Ordinal) + Watch;
 
-    [GeneratedRegex(@"if \((.*\bunchecked\(.*)\)(\r?)$", RegexOptions.Multiline)]
+    // The condition that counts iterations also has an unchecked operation.
+    [GeneratedRegex(@"if \((!?)((?!unchecked\(--).*\bunchecked\(.*)\)(\r?)$", RegexOptions.Multiline)]
     private static partial Regex Condition();
 }
