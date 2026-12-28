@@ -37,6 +37,30 @@ public sealed class ToolLookupTests : IDisposable
     }
 
     [Fact]
+    public async Task ABuildDoesNotChangeTheWorkloadsOfTheSdk()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // The test needs an SDK that writes its environment, and a script cannot be one there.
+            return;
+        }
+
+        var program = Path.Combine(Folder("program"), "main.vela");
+        await File.WriteAllTextAsync(program, "print(\"from the program\");\n");
+        var environment = Path.Combine(Folder("tools"), "environment");
+        AddScript(Path.Combine(Folder("tools"), "dotnet"), $"env > '{environment}'; exit 1");
+
+        var (code, output) = await RunAsync(Folder("work"),
+            [("PATH", Folder("tools") + Path.PathSeparator + Environment.GetEnvironmentVariable("PATH")), ("DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE", "false"), ("DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK", "false")],
+            "run", program);
+
+        Assert.True(code != 0 && File.Exists(environment), output);
+        var lines = await File.ReadAllLinesAsync(environment);
+        Assert.Contains("DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true", lines);
+        Assert.Contains("DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=true", lines);
+    }
+
+    [Fact]
     public async Task WithoutTheSdkTheCommandSaysWhatIsMissing()
     {
         var working = Folder("work");
@@ -131,13 +155,13 @@ public sealed class ToolLookupTests : IDisposable
             return;
         }
 
-        AddScript(Path.Combine(folder, name));
+        AddScript(Path.Combine(folder, name), $"echo '{Marker}'");
     }
 
     [UnsupportedOSPlatform("windows")]
-    private static void AddScript(string path)
+    private static void AddScript(string path, string command)
     {
-        File.WriteAllText(path, $"#!/bin/sh\necho '{Marker}'\n");
+        File.WriteAllText(path, $"#!/bin/sh\n{command}\n");
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
@@ -151,6 +175,7 @@ public sealed class ToolLookupTests : IDisposable
         };
         start.Environment["VELA_HOME"] = Path.Combine(_root, "home");
         start.Environment["VELA_CACHE_DIR"] = Path.Combine(_root, "cache");
+        start.Environment["VELA_BUILD_DIR"] = Path.Combine(_root, "build");
         if (Environment.ProcessPath is { } host && Path.GetFileNameWithoutExtension(host) == "dotnet")
         {
             // The compiler itself needs the runtime that this test uses, also when PATH does not have it.

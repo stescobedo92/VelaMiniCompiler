@@ -3,24 +3,24 @@
   "Packages": [
     {
       "Name": "vela.std.cli",
-      "Version": "0.1.0",
+      "Version": "0.1.1",
       "Kind": "source-library",
       "Path": "../../../packages/vela.std.cli",
-      "ManifestHash": "23a4b70ca4db24683854244ec81ae671ff08c13a5c52b4be22ec6d876857403d"
+      "ManifestHash": "65a1293e105a5f595c4e6105610c4185f7d38589a06a4bdc5cda138116511246"
     },
     {
       "Name": "vela.std.config",
-      "Version": "0.1.0",
+      "Version": "0.1.1",
       "Kind": "source-library",
       "Path": "../../../packages/vela.std.config",
-      "ManifestHash": "a857b3523e16105bbdbdd3ec78bb61a4be687f1d648fc881e9b8c5a872aabf20"
+      "ManifestHash": "371e8b9aa15e018c5b3952793d6ccedc5c8edbdcd40b2b49176bbadc5e61f532"
     },
     {
       "Name": "vela.std.log",
-      "Version": "0.1.0",
+      "Version": "0.1.1",
       "Kind": "source-library",
       "Path": "../../../packages/vela.std.log",
-      "ManifestHash": "5908833655b2be41e186cb0b5aad586ddb0cd66807f2b09bb6a4a57adb1f2e6b"
+      "ManifestHash": "0a220b83a93039262911bf5023addad16f2bc9902bba40d481e3ac2f999b6dbe"
     },
     {
       "Name": "vela.std.sample",
@@ -31,10 +31,10 @@
     },
     {
       "Name": "vela.std.test",
-      "Version": "0.1.0",
+      "Version": "0.1.1",
       "Kind": "source-library",
       "Path": "../../../packages/vela.std.test",
-      "ManifestHash": "4869fd7e25b5b46db28acb28f41267e32e407600edb2083b8324207c838a7976"
+      "ManifestHash": "c439bbe99e24c96c45bce8de0fb7ce595a840aad04992232528b30b1237a3f23"
     }
   ]
 }

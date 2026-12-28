@@ -366,8 +366,8 @@ public static class TufVerifier
             throw new TufVerificationException($"Role '{roleName}' has an invalid signature threshold.");
         }
 
-        // Count distinct key material, not key ids: ids are not derived from the key here, so one key listed
-        // under two ids must not satisfy a threshold of two.
+        // Count distinct keys, not key ids nor their texts: ids are not derived from the key here, and Base64 can
+        // write one key in several ways, so one key listed twice must not satisfy a threshold of two.
         var countedKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var signature in signatures)
         {
@@ -386,9 +386,12 @@ public static class TufVerifier
                 throw new TufVerificationException($"Unsupported TUF key type '{key.KeyType}'.");
             }
 
-            if (!countedKeys.Contains(key.KeyVal.Public)
-                && VerifySignature(key.KeyVal.Public, signature.Sig, canonical)
-                && countedKeys.Add(key.KeyVal.Public)
+            using var publicKey = ImportKey(key.KeyVal.Public);
+            var point = publicKey.ExportParameters(includePrivateParameters: false).Q;
+            var identity = $"{Convert.ToHexString(point.X!)}:{Convert.ToHexString(point.Y!)}";
+            if (!countedKeys.Contains(identity)
+                && VerifySignature(publicKey, signature.Sig, canonical)
+                && countedKeys.Add(identity)
                 && countedKeys.Count >= role.Threshold)
             {
                 return;
@@ -412,19 +415,30 @@ public static class TufVerifier
         return false;
     }
 
-    private static bool VerifySignature(string publicKeyBase64, string signatureBase64, ReadOnlySpan<byte> payload)
+    private static ECDsa ImportKey(string publicKeyBase64)
+    {
+        var key = ECDsa.Create();
+        try
+        {
+            key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKeyBase64), out _);
+            return key;
+        }
+        catch (Exception ex) when (ex is FormatException or CryptographicException)
+        {
+            key.Dispose();
+            throw new TufVerificationException("TUF key encoding is invalid.", ex);
+        }
+    }
+
+    private static bool VerifySignature(ECDsa key, string signatureBase64, ReadOnlySpan<byte> payload)
     {
         try
         {
-            var publicKeyBytes = Convert.FromBase64String(publicKeyBase64);
-            var signatureBytes = Convert.FromBase64String(signatureBase64);
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(publicKeyBytes, out _);
-            return ecdsa.VerifyData(payload, signatureBytes, HashAlgorithmName.SHA256);
+            return key.VerifyData(payload, Convert.FromBase64String(signatureBase64), HashAlgorithmName.SHA256);
         }
         catch (FormatException ex)
         {
-            throw new TufVerificationException("TUF key or signature encoding is invalid.", ex);
+            throw new TufVerificationException("TUF signature encoding is invalid.", ex);
         }
         catch (CryptographicException ex)
         {

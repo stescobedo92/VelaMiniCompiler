@@ -3448,6 +3448,9 @@ internal sealed partial class CSharpEmitter
         public int? FixedLength { get; set; }
         public bool IsSpan { get; set; }
 
+        /// <summary>Whether the variable is an array of Bool that has a bit for each element.</summary>
+        public bool IsPacked { get; set; }
+
         /// <summary>The C# variable that has a view of a text, or its parts. <see cref="CSharpCode"/> then creates the text.</summary>
         public string? View { get; set; }
 
