@@ -115,6 +115,8 @@ public sealed class NumberLoopTests
     [InlineData("let x = a[i * w + k];", "c[k * w + j] += x * b[i * w + j]", false)]
     [InlineData("let x = a[i * w + k];", "c[i * w + j] *= x + b[k * w + j]", false)]
     [InlineData("let x = a[i * w + k];", "c[i * w + j] = x * b[k * w + j]", false)]
+    [InlineData("let x = a[i * w + k];", "c[i * w + j] += x * c[k * w + j + 1]", true)]
+    [InlineData("let x = a[i * w + k];", "c[i * w + j] += x * c[i * w + j + 1]", false)]
     public void LoopsThatAddToTheSameElementsJoinTheirIterations(string declarations, string statement, bool expected)
     {
         var source = Functions + $$"""
@@ -600,17 +602,23 @@ public sealed class NumberLoopTests
 
     // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row.
     [Theory]
-    [InlineData("y * w + x", "y * w + x - 1", false)]
-    [InlineData("y * (w + 1) + x", "y * (w + 1) + x - 1", false)]
-    [InlineData("(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", false)]
-    [InlineData("(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x", true)]
-    [InlineData("(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 4", true)]
-    [InlineData("(y + z) * (w + 1) + x", "(y + z - 1) * (w + 1) + x", true)]
-    public void ATableThatReadsWhatItWritesHasNoVectors(string target, string index, bool hasVectors)
+    [InlineData("", "y * w + x", "y * w + x - 1", false)]
+    [InlineData("", "y * (w + 1) + x", "y * (w + 1) + x - 1", false)]
+    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", false)]
+    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x", true)]
+    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 4", true)]
+    [InlineData("", "(y + z) * (w + 1) + x", "(y + z - 1) * (w + 1) + x", true)]
+    [InlineData("let here = y * (w + 1) + x; let left = here - 1;", "here", "left", false)]
+    [InlineData("let left = y * (w + 1) + x - 1;", "y * (w + 1) + x", "left", false)]
+    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 2", false)]
+    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 1", true)]
+    [InlineData("let here = y * w + x; let up = here - w;", "here", "up", true)]
+    [InlineData("let here = y * (w + 1) + x; let far = here + 4;", "here", "far", true)]
+    public void ATableThatReadsWhatItWritesHasNoVectors(string values, string target, string index, bool hasVectors)
     {
         var source = $$"""
             fn work(c: Array<Double>, w: Int, h: Int, z: Int) -> Void {
-                for y in 1..h { for x in 1..w { c[{{target}}] = c[{{index}}] * 0.5 + 1.0; } }
+                for y in 1..h { for x in 1..w { {{values}} c[{{target}}] = c[{{index}}] * 0.5 + 1.0; } }
             }
             fn main() -> Void {
                 for (w, h, z) in [(40, 20, 1), (3, 20, 1), (5, 200, 2), (40, 200, 1)] {

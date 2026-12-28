@@ -46,8 +46,11 @@ internal sealed partial class CSharpEmitter
 
         public string? Target { get; set; }
 
-        /// <summary>Gets or sets the element that the loop writes, or null when several loops write together.</summary>
+        /// <summary>Gets or sets the element that the loop writes.</summary>
         public IndexExpressionSyntax? Written { get; set; }
+
+        /// <summary>Gets the variables of type Int that each iteration declares.</summary>
+        public List<LetStatementSyntax> Integers { get; } = [];
 
         /// <summary>Gets how much each Int of an iteration grows in the next one.</summary>
         public Dictionary<string, int> Slopes { get; } = new(StringComparer.Ordinal) { [variable] = 1 };
@@ -175,6 +178,7 @@ internal sealed partial class CSharpEmitter
             else
             {
                 vector.Slopes[name] = slope!.Value;
+                vector.Integers.Add(let);
                 RequireNoOverflow(first, vector.Conditions);
                 RequireNoOverflow(last, vector.Conditions);
             }
@@ -384,7 +388,7 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private static bool IsOfNearIteration(IndexExpressionSyntax index, VectorLoop vector) =>
         vector.Written is { } written && KeptElements.IsSame(index.Receiver, written.Receiver)
-        && DistanceOf(index.Index, written.Index) is not (null or 0 or <= -LeastIterationsOfBlock or >= LeastIterationsOfBlock);
+        && DistanceOf(index.Index, written.Index, vector.Integers) is not (null or 0 or <= -LeastIterationsOfBlock or >= LeastIterationsOfBlock);
 
     /// <summary>
     /// Returns the name of a reference to the elements that the loop reads or writes, or the name of a vector if all
