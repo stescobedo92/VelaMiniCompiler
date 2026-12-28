@@ -279,7 +279,9 @@ A `refused` line has the level `Warning` for a wrong password or code, an API ke
 not valid, a change without a session, an action without permission, and a limit. The
 others, such as data that is not valid, have the level `Information`. Their `detail` is
 `-` when something does not exist, because the name that somebody typed can be an email
-address.
+address. A body that the server cannot read also has `account=-`, because the server looks
+for the session after it. An address, a method or a type of content that the server does
+not have changes nothing and is not recorded.
 
 `key` is the `id` of the API key that made the request, and `client` is the address
 that the server sees, so set `TrustedProxies` if you have a proxy. Passwords, codes,

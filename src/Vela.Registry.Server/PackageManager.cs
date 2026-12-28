@@ -119,7 +119,8 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
             var versionId = FindVersion(session, package, id, version);
             if (alternate is not null && !session.Exists("SELECT 1 FROM packages WHERE name = $name AND removed_at IS NULL", ("$name", alternate)))
             {
-                throw RegistryProblem.Invalid($"There is no package '{alternate}'.", "alternateId");
+                // The log has this text, and what somebody typed can be an email.
+                throw RegistryProblem.Invalid("There is no package with that name.", "alternateId");
             }
 
             session.Execute(

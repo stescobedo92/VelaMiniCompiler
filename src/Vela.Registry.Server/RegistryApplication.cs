@@ -185,8 +185,9 @@ public static class RegistryApplication
         {
             await next(context);
 
-            // The framework answers a body that it cannot read with only a status, and the status page adds the rest.
-            if (context.Response is { HasStarted: false, StatusCode: >= 400 and < 500, ContentType: null, ContentLength: null } && context.GetEndpoint() is not null)
+            // The framework answers a body that it cannot read with only a status, and the status page adds the rest. A method or
+            // a type of content that no route takes has an endpoint of its own, and it reaches nothing that could change.
+            if (context.Response is { HasStarted: false, StatusCode: >= 400 and < 500, ContentType: null, ContentLength: null } && context.GetEndpoint() is RouteEndpoint)
             {
                 context.RequestServices.GetRequiredService<SecurityLog>().Refused(context, Unreadable(context.Response.StatusCode));
             }

@@ -199,7 +199,7 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 | `prefix-reserved`, `prefix-released` | Quien administra cambia un prefijo reservado |
 | `refused` | El servidor rechaza un cambio. `code` es el de la respuesta |
 
-Una línea `refused` tiene el nivel `Warning` cuando la contraseña o el código son incorrectos, la clave de API no es válida, falta la sesión o el permiso, o se supera un límite. Las demás, como los datos que no son válidos, tienen el nivel `Information`. Su `detail` es `-` cuando algo no existe, porque el nombre que alguien escribió puede ser una dirección de correo.
+Una línea `refused` tiene el nivel `Warning` cuando la contraseña o el código son incorrectos, la clave de API no es válida, falta la sesión o el permiso, o se supera un límite. Las demás, como los datos que no son válidos, tienen el nivel `Information`. Su `detail` es `-` cuando algo no existe, porque el nombre que alguien escribió puede ser una dirección de correo. Un contenido que el servidor no puede leer también lleva `account=-`, porque el servidor busca la sesión después. Una dirección, un método o un tipo de contenido que el servidor no tiene no cambian nada y no se anotan.
 
 `key` es el `id` de la clave de API que hizo la solicitud y `client` es la dirección que ve el servidor, así que configura `TrustedProxies` si tienes un proxy. Las contraseñas, los códigos, los tokens, las claves y los correos no aparecen nunca. Un inicio de sesión rechazado de una cuenta que no existe lleva `account=-`, porque hay quien escribe la contraseña en el campo del nombre.
 

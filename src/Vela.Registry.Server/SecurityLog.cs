@@ -54,8 +54,9 @@ internal sealed partial class SecurityLog(ILogger<SecurityLog> logger, TimeProvi
                 || problem.Code is "invalid_credentials" or "invalid_code")
             ? LogLevel.Warning
             : LogLevel.Information;
-        // What does not exist is a name that somebody typed, perhaps an email.
-        Write(context, level, problem.Code, problem.Account, problem.Status == StatusCodes.Status404NotFound ? "-" : problem.Message);
+        // What does not exist is a name that somebody typed, and a wrong package can have any text. Both can be an email.
+        var repeatsInput = problem.Status == StatusCodes.Status404NotFound || problem.Code == RegistryProblem.InvalidPackageCode;
+        Write(context, level, problem.Code, problem.Account, repeatsInput ? "-" : problem.Message);
     }
 
     /// <summary>
@@ -95,10 +96,10 @@ internal sealed partial class SecurityLog(ILogger<SecurityLog> logger, TimeProvi
             return;
         }
 
-        // The route and not the path, which can contain anything.
+        // The route and not the path, which can contain anything. Without a route the method can also be any text.
         var caller = context.Features.Get<Caller>();
         var client = Client(context);
-        var request = $"{context.Request.Method} {(context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "-"}";
+        var request = context.GetEndpoint() is RouteEndpoint route ? $"{context.Request.Method} {route.RoutePattern.RawText}" : "-";
         detail = OneLine(detail.Length <= MaxDetailLength ? detail : detail[..MaxDetailLength] + "...");
         LogRefused(logger, level, code, account ?? caller?.Handle ?? "-", caller?.KeyId ?? "-", client, request, detail);
     }
