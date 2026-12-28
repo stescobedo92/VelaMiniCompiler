@@ -593,6 +593,11 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+    // Two real numbers need the mask of a vector comparison, because the comparison of VelaCompare has a jump for NaN.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int OneIfLess(T left, T right) =>
+        typeof(T) == typeof(double) ? VelaBranchless.One(VelaBranchless.LessOf(left, right)) : VelaBranchless.One(VelaCompare.Less(left, right));
+
     /// <summary>
     /// Puts <paramref name="value"/> in the empty root of <paramref name="items"/> and moves the smallest children up until it
     /// fits. Among equal children the first one moves.
@@ -605,8 +610,8 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
             // Which child of a pair is smaller is close to a coin toss, so the pairs are compared without a jump.
             var first = (4 * slot) + 1;
             var children = items.Slice(first, 4);
-            int left = Unsafe.BitCast<bool, byte>(VelaCompare.Less(children[1], children[0]));
-            var right = 2 + Unsafe.BitCast<bool, byte>(VelaCompare.Less(children[3], children[2]));
+            var left = OneIfLess(children[1], children[0]);
+            var right = 2 + OneIfLess(children[3], children[2]);
             var smallest = children[left];
             var other = children[right];
             if (VelaCompare.Less(other, smallest))

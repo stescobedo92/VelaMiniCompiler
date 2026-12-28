@@ -23,12 +23,21 @@ public static class VelaCompare
     /// Returns whether a value goes before another one in the order of <see cref="Compare{T}"/>. The native compiler does not
     /// reduce the three results of a comparison to one instruction, so numbers compare directly. NaN goes before every number.
     /// </summary>
+    /// <remarks>
+    /// Because of NaN, one answer of two real numbers needs a second comparison: false here and in <see cref="LessOrEqual{T}"/>,
+    /// and true in <see cref="Greater{T}"/> and <see cref="GreaterOrEqual{T}"/>. <see cref="Compare{T}"/> never decides sooner.
+    /// </remarks>
     /// <typeparam name="T">The compared type.</typeparam>
     /// <param name="left">The first value.</param>
     /// <param name="right">The second value.</param>
     /// <returns>The result of the comparison.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool Less<T>(T left, T right) => IsDirect<T>() ? !LessOrEqual(right, left) : Compare(left, right) < 0;
+    public static bool Less<T>(T left, T right) =>
+        typeof(T) == typeof(int) ? (int)(object)left! < (int)(object)right!
+        : typeof(T) == typeof(long) ? (long)(object)left! < (long)(object)right!
+        : typeof(T) == typeof(uint) ? (uint)(object)left! < (uint)(object)right!
+        : typeof(T) == typeof(double) ? Less((double)(object)left!, (double)(object)right!)
+        : Compare(left, right) < 0;
 
     /// <summary>Returns whether a value goes before another one or in the same place.</summary>
     /// <inheritdoc cref="Less{T}(T, T)"/>
@@ -37,18 +46,18 @@ public static class VelaCompare
         typeof(T) == typeof(int) ? (int)(object)left! <= (int)(object)right!
         : typeof(T) == typeof(long) ? (long)(object)left! <= (long)(object)right!
         : typeof(T) == typeof(uint) ? (uint)(object)left! <= (uint)(object)right!
-        : typeof(T) == typeof(double) ? (double)(object)left! <= (double)(object)right! || double.IsNaN((double)(object)left!)
+        : typeof(T) == typeof(double) ? LessOrEqual((double)(object)left!, (double)(object)right!)
         : Compare(left, right) <= 0;
 
     /// <summary>Returns whether a value goes after another one.</summary>
     /// <inheritdoc cref="Less{T}(T, T)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool Greater<T>(T left, T right) => IsDirect<T>() ? !LessOrEqual(left, right) : Compare(left, right) > 0;
+    public static bool Greater<T>(T left, T right) => !LessOrEqual(left, right);
 
     /// <summary>Returns whether a value goes after another one or in the same place.</summary>
     /// <inheritdoc cref="Less{T}(T, T)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool GreaterOrEqual<T>(T left, T right) => IsDirect<T>() ? LessOrEqual(right, left) : Compare(left, right) >= 0;
+    public static bool GreaterOrEqual<T>(T left, T right) => !Less(left, right);
 
     /// <summary>Returns whether two values are equal by value.</summary>
     /// <typeparam name="T">The compared type.</typeparam>
@@ -58,7 +67,10 @@ public static class VelaCompare
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool Equal<T>(T left, T right) => EqualityComparer<T>.Default.Equals(left, right);
 
-    /// <summary>Whether <see cref="LessOrEqual{T}"/> compares two values of the type without <see cref="Compare{T}"/>.</summary>
+    // Two real numbers without order have a NaN. Testing for the opposite order takes one jump, and testing for a NaN takes two.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsDirect<T>() => typeof(T) == typeof(int) || typeof(T) == typeof(long) || typeof(T) == typeof(uint) || typeof(T) == typeof(double);
+    private static bool Less(double left, double right) => left < right || (!(left >= right) && !double.IsNaN(right));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool LessOrEqual(double left, double right) => left <= right || (!(left > right) && double.IsNaN(left));
 }
