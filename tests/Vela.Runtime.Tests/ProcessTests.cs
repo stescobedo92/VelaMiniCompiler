@@ -84,7 +84,11 @@ public sealed class ProcessTests : IDisposable
             ? ["-NoProfile", "-Command", "Write-Output 'a%b & \"c\"'"]
             : ["-c", "printf '%s\\n' \"$1\"", "sh", "a%b & \"c\""];
 
-        Assert.Contains("a%b &", VelaSystem.Exec(shell, arguments, 30_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
+        // PowerShell can need more than 30 seconds to start on a busy computer.
+        var result = VelaSystem.Exec(shell, arguments, 120_000, 4096, Here);
+
+        Assert.False(result.TimedOut);
+        Assert.Contains("a%b &", result.StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
