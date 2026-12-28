@@ -135,6 +135,70 @@ public sealed class EnumMatchTests
         }
     }
 
+    /// <summary>These enums have another name in the generated C#, because it is one of .NET or several declarations have it.</summary>
+    [Theory]
+    [InlineData("enum Action { Start, Stop }", "Action", "Start", "Stop")]
+    [InlineData("enum State { State, Ready }", "State", "State", "Ready")]
+    public void AVariableDoesNotHideAnEnumWithAnotherNameInTheGeneratedCode(string declaration, string name, string first, string second)
+    {
+        var output = GeneratedProgram.RunBothWays($$"""
+            {{declaration}}
+            enum Other { {{first}}, {{second}} }
+            record Plan { {{first}}: {{name}}; {{second}}: {{name}}; }
+            fn done(x: {{name}}, {{name}}: Plan) -> Text { match x { case {{name}}.{{first}} { return "first"; } case {{name}}.{{second}} { return "second"; } } }
+            fn value(x: {{name}}, {{name}}: Plan) -> Text { return match x { case {{name}}.{{first}} => "first", case {{name}}.{{second}} => "second" }; }
+            fn chosen(x: {{name}}, {{name}}: Plan) -> Text { switch x { case {{name}}.{{first}} { return "first"; } case {{name}}.{{second}} { return "second"; } } }
+            fn same({{name}}: {{name}}) -> Bool { return {{name}} == {{name}}.{{second}}; }
+            fn main() -> Void {
+                let plan = Plan({{name}}.{{second}}, {{name}}.{{first}});
+                for x in [{{name}}.{{first}}, {{name}}.{{second}}] { print($"{done(x, plan)} {value(x, plan)} {chosen(x, plan)} {same(x)}"); }
+            }
+            """);
+        Assert.Equal(["first first first False", "second second second True"], Lines(output));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AVariableDoesNotHideTheEnumOfAModule(bool optimize)
+    {
+        const string orders = """
+            module orders;
+            public enum Status { Open, Closed }
+            public record Row { Open: Status; Closed: Status; }
+            public record Page { Status: Row; }
+            public fn label(x: Status, Status: Row) -> Text { match x { case Status.Open { return "open"; } case Status.Closed { return "closed"; } } }
+            """;
+        const string program = """
+            include orders;
+            include stock;
+            fn done(x: orders.Status, orders: orders.Page) -> Text { match x { case orders.Status.Open { return "open"; } case orders.Status.Closed { return "closed"; } } }
+            fn value(x: orders.Status, orders: orders.Page) -> Text { return match x { case orders.Status.Open => "open", case orders.Status.Closed => "closed" }; }
+            fn chosen(x: orders.Status, orders: orders.Page) -> Text { switch x { case orders.Status.Open { return "open"; } case orders.Status.Closed { return "closed"; } } }
+            fn main() -> Void {
+                let row = orders.Row(orders.Status.Closed, orders.Status.Open);
+                let page = orders.Page(row);
+                for x in [orders.Status.Open, orders.Status.Closed] { print($"{orders.label(x, row)} {done(x, page)} {value(x, page)} {chosen(x, page)}"); }
+            }
+            """;
+        var output = GeneratedProgram.Run(
+            [Unit("orders.vela", orders), Unit("stock.vela", "module stock;\npublic enum Status { Full, Empty }"), Unit("program.vela", program)], optimize);
+        Assert.Equal(["open open open open", "closed closed closed closed"], Lines(output));
+    }
+
+    [Fact]
+    public void AVariableOfAPatternHidesTheMembersThatItHas()
+    {
+        var output = GeneratedProgram.RunBothWays("""
+            enum Light { Red, Green, Blue }
+            record Lamp { Red: Light; }
+            fn value(lamp: Lamp?) -> Light { return match lamp { case Some(Light) => Light.Red, case None => Light.Blue }; }
+            fn done(lamp: Lamp?) -> Light { match lamp { case Some(Light) { return Light.Red; } case None { return Light.Red; } } }
+            fn main() -> Void { let lamp = some<Lamp>(Lamp(Light.Green)); print($"{value(lamp)} {value(nil)} {done(lamp)} {done(nil)}"); }
+            """);
+        Assert.Equal(["Green Blue Green Red"], Lines(output));
+    }
+
     [Fact]
     public void AVariableOnlyHidesTheMembersThatItHas()
     {
@@ -291,6 +355,8 @@ public sealed class EnumMatchTests
         var compilation = VelaCompiler.Compile(new SourceText(source, "profile.vela"), new VelaCompileOptions { HotFunctions = isHot ? new HashSet<string>(["pick"]) : null });
         Assert.Equal(isHot, HasHint(compilation.GeneratedSource!, " pick("));
     }
+
+    private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));
 
     private static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 

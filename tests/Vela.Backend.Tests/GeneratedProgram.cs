@@ -59,10 +59,19 @@ internal static class GeneratedProgram
     /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
-    /// <summary>Compiles a program and returns the function that runs it.</summary>
-    public static Func<string> Prepare(string source, bool optimize)
+    /// <summary>Runs a program with several files and returns what it writes to the console.</summary>
+    public static string Run(IReadOnlyList<VelaSourceDocument> files, bool optimize)
     {
-        var generated = Generate(source, optimize);
+        var compilation = VelaCompiler.Compile(files, options: new VelaCompileOptions { Optimize = optimize });
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        return PrepareGenerated(compilation.GeneratedSource!)();
+    }
+
+    /// <summary>Compiles a program and returns the function that runs it.</summary>
+    public static Func<string> Prepare(string source, bool optimize) => PrepareGenerated(Generate(source, optimize));
+
+    private static Func<string> PrepareGenerated(string generated)
+    {
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
         var options = new CSharpParseOptions(LanguageVersion.Latest);

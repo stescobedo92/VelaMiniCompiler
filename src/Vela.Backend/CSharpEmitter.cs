@@ -1070,12 +1070,10 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitMember(MemberAccessExpressionSyntax member, Scope scope, VelaType? expected)
     {
-        if (ResolveEnum(member.Receiver, scope, out var enumName) is { } enumSymbol)
+        if (ResolveEnum(member.Receiver, scope, out var enumName) is { } enumSymbol
+            && !(member.Receiver is NameExpressionSyntax && scope.TryLookup(enumName.Text, out var variable) && HidesEnum(variable, enumSymbol, member.Member.Text)))
         {
-            // A variable with the name of the enum hides it when it has a field with the name of the member.
-            return member.Receiver is NameExpressionSyntax variable && scope.TryLookup(variable.Identifier.Text, out _) && EmitField(member.Member, EmitExpression(variable, scope)) is { } field
-                ? field
-                : EmitEnumMember(member, enumName, enumSymbol);
+            return EmitEnumMember(member, enumName, enumSymbol);
         }
 
         if (ResolveModule(member.Receiver, scope) is { } module)

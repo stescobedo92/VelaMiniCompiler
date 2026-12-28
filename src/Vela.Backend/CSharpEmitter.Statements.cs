@@ -1112,7 +1112,18 @@ internal sealed partial class CSharpEmitter
         var everyCaseReturns = true;
         foreach (var switchCase in selection.Cases)
         {
-            var value = EmitCaseValue(switchCase.Value, isEnum, scope);
+            string? memberName = null;
+            ExpressionResult value;
+            if (isEnum && switchCase.Value is MemberAccessExpressionSyntax member && IsCaseQualifier(member.Receiver, enumSymbol!, out var enumName))
+            {
+                memberName = member.Member.Text;
+                value = EmitEnumMember(member, enumName, enumSymbol!);
+            }
+            else
+            {
+                value = EmitExpression(switchCase.Value, scope);
+            }
+
             if (!isEnum && !value.IsConstant)
             {
                 Report("VEL3006", switchCase.Value.Span, "Switch case values must be constants.", "Use an Int, UInt, Long, Bool, or Text literal or const.");
@@ -1135,8 +1146,7 @@ internal sealed partial class CSharpEmitter
                 }
             }
 
-            var key = subject.Type + "|" + value.Code;
-            if (!seenCases.Add(key))
+            if (!seenCases.Add(memberName ?? "value|" + value.Code))
             {
                 Report("VEL3000", switchCase.Value.Span, "Duplicate switch case value.", "Keep each case value unique.");
             }
@@ -1151,7 +1161,7 @@ internal sealed partial class CSharpEmitter
             everyCaseReturns &= caseReturns;
         }
 
-        var isExhaustiveEnum = isEnum && enumSymbol!.Syntax.Members.All(member => seenCases.Contains($"{subject.Type}|{EnumMemberCode(enumSymbol, member.Identifier.Text)}"));
+        var isExhaustiveEnum = isEnum && enumSymbol!.Syntax.Members.All(member => seenCases.Contains(member.Identifier.Text));
         var defaultReturns = false;
         if (selection.Fallback is not null)
         {
@@ -1166,7 +1176,7 @@ internal sealed partial class CSharpEmitter
         if (isEnum && selection.Fallback is null && !isExhaustiveEnum)
         {
             var missing = enumSymbol!.Syntax.Members
-                .Where(member => !seenCases.Contains($"{subject.Type}|{EnumMemberCode(enumSymbol, member.Identifier.Text)}"))
+                .Where(member => !seenCases.Contains(member.Identifier.Text))
                 .Select(member => member.Identifier.Text)
                 .ToArray();
             Report("VEL3016", selection.Source.Span, $"Switch over enum '{subject.Type}' is not exhaustive; missing: {string.Join(", ", missing)}.", "Handle every enum member or add a default block.");
@@ -1226,6 +1236,9 @@ internal sealed partial class CSharpEmitter
                 case var bareMember when isEnum && IsBareEnumMember(bareMember, enumSymbol, out var memberName):
                     condition = $"{subjectName} == {BindBareEnumMember(memberName, enumSymbol!, seen)}";
                     break;
+                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax member } when isEnum && IsCaseQualifier(member.Receiver, enumSymbol!, out var enumName):
+                    condition = $"{subjectName} == {BindEnumMember(member, enumName, enumSymbol!, seen)}";
+                    break;
                 case VariantMatchPatternSyntax variant:
                     condition = BindVariantPattern(variant, subject.Type, subjectName, isOption, isResult, caseScope, seen);
                     break;
@@ -1235,7 +1248,7 @@ internal sealed partial class CSharpEmitter
                         Report("VEL3024", valuePattern.Span, $"Type '{subject.Type}' requires variant patterns.", isOption ? "Use Some(value) or None." : "Use Ok(value) or Err(error).");
                     }
 
-                    var value = EmitCaseValue(valuePattern.Value, isEnum, scope);
+                    var value = EmitExpression(valuePattern.Value, scope);
                     if (isEnum && valuePattern.Value is not MemberAccessExpressionSyntax)
                     {
                         Report("VEL3024", valuePattern.Span, $"'{DescribeSource(valuePattern)}' is not a member of enum '{subject.Type}'.", $"Use a member name such as '{FirstMemberName(enumSymbol!)}' or '{subject.Type}.{FirstMemberName(enumSymbol!)}'.");
@@ -1403,7 +1416,7 @@ internal sealed partial class CSharpEmitter
             return "false";
         }
 
-        if (!seen.Add("value|" + EnumMemberCode(symbol, variantName.Text)))
+        if (!seen.Add(variantName.Text))
         {
             Report("VEL3024", variantName.Span, $"Duplicate match pattern '{variantName.Text}'.", "Keep each variant pattern unique.");
         }
@@ -1469,23 +1482,25 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        var code = EnumMemberCode(symbol, member.Text);
-        if (!seen.Add("value|" + code))
-        {
-            Report("VEL3024", member.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
-        }
-
-        return code;
+        AddCaseMember(member, member.Span, seen);
+        return EnumMemberCode(symbol, member.Text);
     }
 
-    /// <summary>
-    /// Emits the value of a case. <c>Enum.Member</c> is always that member, because a case over an enum names one, even where
-    /// a variable has the name of the enum.
-    /// </summary>
-    private ExpressionResult EmitCaseValue(ExpressionSyntax value, bool isEnum, Scope scope) =>
-        isEnum && value is MemberAccessExpressionSyntax member && ResolveEnum(member.Receiver, scope, out var name) is { } symbol
-            ? EmitEnumMember(member, name, symbol)
-            : EmitExpression(value, scope);
+    /// <summary>Binds <c>case Enum.Member</c> or <c>case alias.Enum.Member</c> over a plain enum.</summary>
+    private string BindEnumMember(MemberAccessExpressionSyntax pattern, SyntaxToken enumName, EnumSymbol symbol, HashSet<string> seen)
+    {
+        AddCaseMember(pattern.Member, pattern.Span, seen);
+        return EmitEnumMember(pattern, enumName, symbol).Code;
+    }
+
+    /// <summary>Records the member that a case names. Any other value has a prefix in <paramref name="seen"/>, so it never counts as a member.</summary>
+    private void AddCaseMember(SyntaxToken member, TextSpan pattern, HashSet<string> seen)
+    {
+        if (!seen.Add(member.Text))
+        {
+            Report("VEL3024", pattern, "Duplicate match pattern.", "Keep each match pattern unique.");
+        }
+    }
 
     private static string FirstMemberName(EnumSymbol symbol) =>
         symbol.Syntax.Members.Count == 0 ? "Member" : symbol.Syntax.Members[0].Identifier.Text;
@@ -1494,7 +1509,7 @@ internal sealed partial class CSharpEmitter
         isOption && seen.Contains("variant|Some") && seen.Contains("variant|None")
         || subjectType.IsSameAs(VelaType.Bool) && seen.Contains("value|true") && seen.Contains("value|false")
         || isResult && seen.Contains("variant|Ok") && seen.Contains("variant|Err")
-        || enumSymbol is not null && enumSymbol.Syntax.Members.All(member => seen.Contains("value|" + EnumMemberCode(enumSymbol, member.Identifier.Text)));
+        || enumSymbol is not null && enumSymbol.Syntax.Members.All(member => seen.Contains(member.Identifier.Text));
 
     /// <summary>
     /// Whether the last case of an exhaustive match takes every value that the others leave, without a test. No other
@@ -1563,6 +1578,9 @@ internal sealed partial class CSharpEmitter
                 case var bareMember when isEnum && IsBareEnumMember(bareMember, enumSymbol, out var memberName):
                     patterns.Add((BindBareEnumMember(memberName, enumSymbol!, seen), null));
                     break;
+                case ValueMatchPatternSyntax { Value: MemberAccessExpressionSyntax member } when isEnum && IsCaseQualifier(member.Receiver, enumSymbol!, out var enumName):
+                    patterns.Add((BindEnumMember(member, enumName, enumSymbol!, seen), null));
+                    break;
                 case VariantMatchPatternSyntax variant:
                     var designation = "__velaArm" + _armIdentifier++.ToString(CultureInfo.InvariantCulture);
                     _ = BindVariantPattern(variant, subject.Type, designation, isOption, isResult, armScope, seen);
@@ -1581,7 +1599,7 @@ internal sealed partial class CSharpEmitter
                         Report("VEL3024", valuePattern.Span, $"Type '{subject.Type}' requires variant patterns.", isOption ? "Use Some(value) or None." : "Use Ok(value) or Err(error).");
                     }
 
-                    var value = EmitCaseValue(valuePattern.Value, isEnum, scope);
+                    var value = EmitExpression(valuePattern.Value, scope);
                     if (isEnum && valuePattern.Value is not MemberAccessExpressionSyntax)
                     {
                         Report("VEL3024", valuePattern.Span, $"'{DescribeSource(valuePattern)}' is not a member of enum '{subject.Type}'.", $"Use a member name such as '{FirstMemberName(enumSymbol!)}' or '{subject.Type}.{FirstMemberName(enumSymbol!)}'.");
@@ -1732,7 +1750,7 @@ internal sealed partial class CSharpEmitter
         {
             return enumSymbol.Syntax.Members
                 .Select(static member => member.Identifier.Text)
-                .Where(name => !seen.Contains("value|" + EnumMemberCode(enumSymbol, name)))
+                .Where(name => !seen.Contains(name))
                 .ToArray();
         }
 

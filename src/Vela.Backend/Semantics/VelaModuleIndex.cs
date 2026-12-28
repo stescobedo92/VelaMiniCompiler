@@ -214,6 +214,9 @@ internal sealed class VelaModuleIndex(
     /// <summary>Returns the key of the type named by a declaration or an unqualified use, or its text when unknown.</summary>
     public string TypeKey(SyntaxToken name) => Resolve(_types, name)?.Key ?? name.Text;
 
+    /// <summary>Like <see cref="TypeKey(SyntaxToken)"/> where a variable has the name, so that two imports with it are not an error.</summary>
+    public string HiddenTypeKey(SyntaxToken name) => Resolve(_types, name, isHidden: true)?.Key ?? name.Text;
+
     /// <summary>
     /// Returns the key of a type that reuses a built-in name and is declared in the module of the file that uses it,
     /// or null. Elsewhere the plain name keeps its built-in meaning.
@@ -264,7 +267,7 @@ internal sealed class VelaModuleIndex(
     /// without a module. Two accessible imports are ambiguous. Otherwise any declaration is returned so that the
     /// access check can explain which import or modifier is missing.
     /// </summary>
-    private NamedDeclaration? Resolve(Dictionary<string, NamedDeclaration> table, SyntaxToken name)
+    private NamedDeclaration? Resolve(Dictionary<string, NamedDeclaration> table, SyntaxToken name, bool isHidden = false)
     {
         if (!table.TryGetValue(name.Text, out var first) || first.Next is null)
         {
@@ -287,7 +290,11 @@ internal sealed class VelaModuleIndex(
 
             if (found is not null)
             {
-                ReportAmbiguous(table, name, file);
+                if (!isHidden)
+                {
+                    ReportAmbiguous(table, name, file);
+                }
+
                 return found;
             }
 
