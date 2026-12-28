@@ -190,6 +190,27 @@ public sealed class CredentialChangeTests
         await ana.GetJsonAsync("api/v1/auth/me");
     }
 
+    [Fact]
+    public async Task ARefusedRequestDoesNotBringBackTheReplacedCookie()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        registry.Clock.Advance(TimeSpan.FromDays(2));
+
+        // The upload renews its session when it begins, and the password changes before it ends.
+        var rest = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var body = new MultipartFormDataContent { { new HeldContent(TestArchive.Create("acme.demo", "1.0.0"), rest.Task), "package", "package.vpkg" } };
+        var upload = ana.SendAsync(HttpMethod.Put, "api/v2/package", body);
+        await PublicationTests.WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 1);
+        await Browser.SucceedAsync(ana.PutAsync("api/v1/account/password", new { currentPassword = RegistryFixture.Password, newPassword = NewPassword }));
+        rest.SetResult();
+
+        using var refused = await upload;
+        Assert.False(refused.Headers.Contains("Set-Cookie"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", refused);
+        await ana.GetJsonAsync("api/v1/auth/me");
+    }
+
     private static async Task AssertRefusedAsync(RegistryFixture registry, Func<Task> change, params Func<Task>[] requests)
     {
         var (changed, started) = await InterleaveAsync(registry, change, requests);
@@ -215,4 +236,22 @@ public sealed class CredentialChangeTests
 
     private static (long Sessions, long Keys) CountCredentials(RegistryFixture registry) => registry.Services.GetRequiredService<RegistryDatabase>().Read(
         static session => (session.Number("SELECT count(*) FROM sessions"), session.Number("SELECT count(*) FROM api_keys")));
+
+    /// <summary>Sends half of the bytes, and the rest when the test says so.</summary>
+    private sealed class HeldContent(byte[] content, Task rest) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(content.AsMemory(0, content.Length / 2));
+            await stream.FlushAsync();
+            await rest;
+            await stream.WriteAsync(content.AsMemory(content.Length / 2));
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = content.Length;
+            return true;
+        }
+    }
 }

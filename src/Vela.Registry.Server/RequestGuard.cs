@@ -113,7 +113,7 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
                 context.RequestAborted).ConfigureAwait(false);
             if (renewed == 0)
             {
-                // It ended after the read above. Its cookie must not replace the one of the change that ended it.
+                // It ended after the read above.
                 throw RegistryProblem.Unauthenticated();
             }
 
