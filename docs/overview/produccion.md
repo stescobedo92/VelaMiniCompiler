@@ -15,7 +15,7 @@ description: "Interpret Vela test coverage, check deployment requirements and as
 | Small and medium HTTP services | Use it after a test with your own load, and read [the open limits](#open-limits). |
 | Payments, medical data, systems that must not stop | Wait for 1.0. Nobody outside the project has reviewed the security of Vela yet. |
 
-The language can still change before 1.0. The [changelog](../release/changelog) names each change that breaks a program.
+The language can still change before 1.0. The [changelog](../release/changelog) names each change that breaks a program. The [stability policy](../reference/stability) says what 1.x will keep compatible and what 1.0 still needs.
 
 ## Evidence from this review {#evidencia-de-esta-revision}
 Local baseline on Windows x64 in the Release configuration, with the [development examples](https://github.com/stescobedo92/VelaMiniCompiler/tree/master/examples/packages).

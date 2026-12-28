@@ -16,7 +16,7 @@ lang: es-MX
 | Servicios HTTP pequeños y medianos | Úsala después de una prueba con tu propia carga, y lee [los límites abiertos](#open-limits). |
 | Pagos, datos médicos y sistemas que no pueden detenerse | Espera a la 1.0. Nadie ajeno al proyecto ha revisado todavía la seguridad de Vela. |
 
-El lenguaje aún puede cambiar antes de la 1.0. El [historial de cambios](../release/changelog) nombra cada cambio que rompe un programa.
+El lenguaje aún puede cambiar antes de la 1.0. El [historial de cambios](../release/changelog) nombra cada cambio que rompe un programa. La [política de estabilidad](../reference/stability) dice qué mantendrá compatible la serie 1.x y qué falta para la 1.0.
 
 ## Evidencia de esta revisión
 
