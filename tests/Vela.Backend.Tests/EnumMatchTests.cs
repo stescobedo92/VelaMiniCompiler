@@ -173,6 +173,23 @@ public sealed class EnumMatchTests
         Assert.Equal(message, compilation.Diagnostics[0].Message);
     }
 
+    [Fact]
+    public void AMatchTakesTheResultOfAnyOperator()
+    {
+        var output = GeneratedProgram.RunBothWays("""
+            fn same(a: Bool, b: Bool) -> Text { return match a == b { case true => "same", case false => "other" }; }
+            fn small(n: Int) -> Text { return match n < 2 { case false => "large", case true => "small" }; }
+            fn both(a: Bool, b: Bool) -> Int { return match a && b { case true => 1, case false => 0 }; }
+            fn next(n: Int) -> Int { return match n + 1 { case 2 => 20, default => 0 - n } + 1; }
+            fn main() -> Void {
+                print($"{same(true, true)} {same(false, false)} {same(true, false)} {same(false, true)}");
+                print($"{small(1)} {small(2)} {both(true, true)} {both(false, true)} {next(1)} {next(2)}");
+                print(match "a" + "b" { case "ab" => 1, default => 2 });
+            }
+            """);
+        Assert.Equal(["same same other other", "small large 1 0 21 -1", "1"], Lines(output));
+    }
+
     [Theory]
     [InlineData(true, "return match shape { case Circle(r) => r, case Rect(w, h) => w * h };")]
     [InlineData(true, "match shape { case Circle(r) { return r; } case Rect(w, h) { return w * h; } }")]

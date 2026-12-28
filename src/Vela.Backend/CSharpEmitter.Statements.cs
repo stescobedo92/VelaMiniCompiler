@@ -1618,7 +1618,9 @@ internal sealed partial class CSharpEmitter
         }
 
         var resultType = UnifyValueTypes(values, expected);
-        var code = new StringBuilder("(").Append(subject.Code).Append(" switch { ");
+
+        // In C#, 'switch' takes its operand before most operators do.
+        var code = new StringBuilder("(").Append(IsCSharpName(subject.Code) ? subject.Code : $"({subject.Code})").Append(" switch { ");
         var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain;
         foreach (var (index, (test, name)) in patterns.Index())
         {
