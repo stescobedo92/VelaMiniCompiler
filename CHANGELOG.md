@@ -11,6 +11,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- A loop that writes the same value at regular distances in an `Array<Bool>` that does not leave its function changes many elements at a time. The loop can go up or down, and be a `for` with a `step`, a `for` with an index such as `y * width + x`, or a `while`. The `sieve` test takes 35% less time. A loop that leaves the array still fails in the same iteration, with the same elements written. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/performance-tuning.html#bool-arrays).
 
 ### Added
 

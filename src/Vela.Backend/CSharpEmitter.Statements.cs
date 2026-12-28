@@ -946,6 +946,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"long {endName} = {CoerceCode(VelaType.Long, end, range.End)};");
             _writer.WriteLine($"long {stepName} = {(step is null ? "1L" : CoerceCode(VelaType.Long, step, range.Step!))};");
             _writer.WriteLine($"ulong {countName} = VelaRange.Count({startName}, {endName}, {stepName}, {(range.IsInclusive ? "true" : "false")}, {SourceLocationCode(range)});");
+            loopStart = _writer.Length;
             _writer.WriteLine($"for (ulong {indexName} = 0; {indexName} < {countName}; {indexName}++)");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -968,6 +969,11 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (_localStorage && !_diagnostics.HasErrors)
+        {
+            FillBeforeRange(loop, range, loopScope, identifier, loopStart, loopVariable.Range ?? FullRange(elementType), stride);
+        }
+
         if (!_optimize || vectorStart is null || _hasShortRows || _localStorage || _diagnostics.HasErrors)
         {
             LeaveLoop(outerSums, scope);
@@ -1058,6 +1064,7 @@ internal sealed partial class CSharpEmitter
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
+        var loopStart = _writer.Length;
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -1077,6 +1084,10 @@ internal sealed partial class CSharpEmitter
         LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (_localStorage && !_diagnostics.HasErrors)
+        {
+            FillBeforeWhile(loop, scope, bodyScope, loopStart);
+        }
     }
 
     private bool EmitLoopControl(SyntaxToken keyword, string emittedKeyword)
