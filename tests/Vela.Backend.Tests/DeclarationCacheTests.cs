@@ -176,6 +176,30 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program("\n\n", "5", "a"), cache, 1);
     }
 
+    /// <summary>A function with a match enters its callers when a loop calls it, unless it creates texts.</summary>
+    [Fact]
+    public void AFunctionWithAMatchDependsOnItsCallsAndOnTheOnesItMakes()
+    {
+        static VelaSourceDocument[] Program(string calls, string size) =>
+        [
+            Unit("light.vela", "enum Light { Red, Green }"),
+            Unit("pick.vela", "fn pick(light: Light) -> Int { return match light { case Red => size(1), case Green => 2 }; }"),
+            Unit("size.vela", $"include vela.core.text as text;\nfn size(n: Int) -> Int {{ {size} }}"),
+            Unit("use.vela", $"fn use() -> Int {{ var sum = 0; {calls} return sum; }}"),
+            Unit("main.vela", "fn main() -> Int { let n = use(); return n; }")
+        ];
+
+        const string Once = "sum += pick(Light.Red);";
+        const string Loop = "for i in 0..3 { sum += pick(Light.Green); }";
+        const string Plain = "let next = n + 1; return next;";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(Once, Plain), cache, 0);
+        AssertSameAsClean(Program(Once, Plain), cache, 4);
+        AssertSameAsClean(Program(Loop, Plain), cache, 2);
+        AssertSameAsClean(Program(Loop, "return text.length($\"size {n}\");"), cache, 2);
+        AssertSameAsClean(Program(Once, Plain), cache, 2);
+    }
+
     [Fact]
     public void ACallDependsOnTheFunctionsThatItsTargetReceivesAsStructs()
     {

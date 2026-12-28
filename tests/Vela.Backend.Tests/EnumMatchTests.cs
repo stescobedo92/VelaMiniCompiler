@@ -292,10 +292,63 @@ public sealed class EnumMatchTests
             const LIMIT = 1;
             enum Shape { Circle(radius: Int), Rect(width: Int, height: Int) }
             fn pick(shape: Shape, n: Int, text: Text) -> Int { {{body}} }
-            fn main() -> Void { print(pick(Shape.Rect(2, 3), 1, "a")); }
+            fn main() -> Void { for n in 1..4 { print(pick(Shape.Rect(2, 3), n, "a")); } }
             """;
         Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
         GeneratedProgram.RunBothWays(source);
+    }
+
+    /// <summary>Only a loop gains more than the code of every case costs. A recursion would also need more stack for each level.</summary>
+    [Theory]
+    [InlineData(true, "for shape in shapes { total += pick(shape); }")]
+    [InlineData(true, "while total < 9 { total += pick(shapes[0]); }")]
+    [InlineData(true, "let work = fn(shape: Shape) -> Int { return pick(shape); }; total += work(shapes[0]);")]
+    [InlineData(true, "total += apply(pick, shapes[0]);")]
+    [InlineData(true, "for shape in shapes { total += twice(shape); }")]
+    [InlineData(true, "for shape in shapes { total += other(shape); }")]
+    [InlineData(true, "for shape in shapes { total += tool.twice(shape); }")]
+    [InlineData(false, "total += pick(shapes[0]);")]
+    [InlineData(false, "total += twice(shapes[0]);")]
+    [InlineData(false, "total += walk(shapes, 1);")]
+    [InlineData(false, "for shape in shapes { total += walk(shapes, 1); }")]
+    public void AFunctionWithAMatchEntersItsCallersWhenALoopCallsIt(bool isShort, string body)
+    {
+        var source = $$"""
+            enum Shape { Circle(radius: Int), Empty }
+            class Tool() { fn twice(shape: Shape) -> Int { return 2 * pick(shape); } }
+            fn pick(shape: Shape) -> Int { return match shape { case Circle(r) => r * r, case Empty => 0 }; }
+            fn twice(shape: Shape) -> Int { return 2 * pick(shape); }
+            fn other(shape: Shape) -> Int { return match shape { case Circle(_) => pick(shape), case Empty => 1 }; }
+            fn none_of(_shape: Shape) -> Int { return 0; }
+            fn apply(work: Fn<(Shape), Int>, shape: Shape) -> Int { return work(shape); }
+            fn walk(shapes: List<Shape>, at: Int) -> Int { if at < 0 { return 0; } return pick(shapes[at]) + walk(shapes, at - 1); }
+            fn main() -> Void {
+                let shapes = [Shape.Circle(3), Shape.Empty];
+                let tool = Tool();
+                var total = 0;
+                {{body}}
+                print($"{total} {tool.twice(shapes[1])} {twice(shapes[1])} {other(shapes[1])} {walk(shapes, 0)} {apply(none_of, shapes[1])}");
+            }
+            """;
+        Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
+        GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void AConstantOfTextWithTheNameOfAMemberDoesNotKeepAMatchAsACall()
+    {
+        const string source = """
+            enum Light { Red, Green }
+            const Red = "red";
+            const Off = "off";
+            fn pick(light: Light) -> Int { return match light { case Red => 1, case Light.Green => 2 }; }
+            fn read(text: Text) -> Int { return match text { case Off => 1, default => 0 }; }
+            fn main() -> Void { for light in [Light.Red, Light.Green] { print($"{pick(light)} {read(Red)} {read(Off)}"); } }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.True(HasHint(generated, " pick("));
+        Assert.False(HasHint(generated, " read("));
+        Assert.Equal(["1 0 1", "2 0 1"], Lines(GeneratedProgram.RunBothWays(source)));
     }
 
     /// <summary>The code that creates a text or a list is large. Every caller would carry it, with the stack that it needs.</summary>
@@ -310,16 +363,29 @@ public sealed class EnumMatchTests
     [InlineData(false, "fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => name(r), case Empty => \"empty\" }; }")]
     [InlineData(false, "fn pick(shape: Shape) -> List<Int> { match shape { case Circle(r) { return repeat(r); } case Empty { return repeat(0); } } }")]
     [InlineData(false, "fn pick(shape: Shape) -> Result<Text, Text> { return match shape { case Circle(r) => ok<Text, Text>(name(r)), case Empty => err<Text, Text>(\"empty\") }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Int { return match shape { case Circle(r) => letters(r), case Empty => 0 }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Tag { return match shape { case Circle(r) => tag(r), case Empty => Tag(\"empty\") }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Tag? { match shape { case Circle(r) { return some<Tag>(tag(r)); } case Empty { return nil; } } }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Result<Tag, Text> { return match shape { case Circle(r) => found(r), case Empty => err<Tag, Text>(\"empty\") }; }")]
+    [InlineData(false, "fn pick(shape: Shape) -> Bool { return match shape { case Circle(r) => Tool().is_large(r), case Empty => false }; }")]
     [InlineData(true, "fn pick(shape: Shape) -> Int { return match shape { case Circle(r) => double(r), case Empty => 0 }; }")]
+    [InlineData(true, "fn pick(shape: Shape) -> Text { return match shape { case Circle(r) => label(shape), case Empty => \"empty\" }; }")]
     public void AFunctionWhoseMatchCreatesATextOrAListStaysACall(bool isShort, string function)
     {
         var source = $$"""
+            include vela.core.text as text;
             enum Shape { Circle(radius: Int), Empty }
+            record Tag { name: Text; }
+            class Tool() { fn is_large(size: Int) -> Bool { return letters(size) > 10; } }
             fn name(size: Int) -> Text { return $"circle {size}"; }
             fn repeat(size: Int) -> List<Int> { return [size, size]; }
             fn double(size: Int) -> Int { return size * 2; }
+            fn letters(size: Int) -> Int { return text.length(name(size)); }
+            fn tag(size: Int) -> Tag { return Tag($"circle {size}"); }
+            fn found(size: Int) -> Result<Tag, Text> { return ok<Tag, Text>(tag(size)); }
+            fn label(shape: Shape) -> Text { return match shape { case Circle(r) => $"circle {r}", case Empty => "empty" }; }
             {{function}}
-            fn main() -> Void { let first = pick(Shape.Circle(2)); let second = pick(Shape.Empty); print($"{first} {second}"); }
+            fn main() -> Void { for shape in [Shape.Circle(2), Shape.Empty] { let picked = pick(shape); print($"{picked} {letters(1)} {found(2)} {label(shape)}"); } }
             """;
         Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
         GeneratedProgram.RunBothWays(source);
@@ -334,10 +400,10 @@ public sealed class EnumMatchTests
             enum Shape { Circle(radius: Int), Empty }
             class Tool() { fn area(shape: Shape) -> Int { match shape { case Circle(r) { return 3 * r * r; } case Empty { return 0; } } } }
             fn either<T>(maybe: T?, other: T) -> T { return match maybe { case Some(value) => value, case None => other }; }
-            fn main() -> Void { print(Tool().area(Shape.Circle(2)) + either<Int>(nil, 4) + either<Int>(some<Int>(1), 5)); }
+            fn main() -> Void { for r in 1..3 { print(Tool().area(Shape.Circle(r)) + either<Int>(nil, 4) + either<Int>(some<Int>(1), 5)); } }
             """;
         Assert.True(HasHint(GeneratedProgram.Generate(source, optimize: true), name));
-        Assert.Equal(["17"], Lines(GeneratedProgram.RunBothWays(source)));
+        Assert.Equal(["8", "17"], Lines(GeneratedProgram.RunBothWays(source)));
     }
 
     [Theory]

@@ -10,8 +10,8 @@ namespace Vela.Backend;
 /// <summary>
 /// Computes a content key for every function and method body. The key covers the text of the body, its position and
 /// imports, and the interface of each declaration that its names can reach: signatures, fields, enums and constants,
-/// but not the bodies of other functions, except the short ones that a call can be replaced with. Equal keys therefore
-/// mean equal generated code.
+/// but not the bodies of other functions, except the short ones that a call can be replaced with. It also covers whether
+/// the function gets an inlining hint, which depends on its calls. Equal keys therefore mean equal generated code.
 /// </summary>
 /// <remarks>
 /// Names are matched by text without resolving them. A local that shadows a declaration only adds a dependency, which
@@ -26,11 +26,13 @@ internal sealed class DeclarationFingerprints
     private readonly Dictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> _lookup;
     private readonly UInt128[] _interfaces;
     private readonly UInt128 _program;
+    private readonly Func<FunctionDeclarationSyntax, bool> _isShort;
     private readonly KeyBuilder _key = new();
 
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
+    /// <param name="isShort">Tells whether a function gets an inlining hint.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -39,8 +41,10 @@ internal sealed class DeclarationFingerprints
         VelaModuleIndex modules,
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
-        Func<FunctionDeclarationSyntax, int[]> getStructs)
+        Func<FunctionDeclarationSyntax, int[]> getStructs,
+        Func<FunctionDeclarationSyntax, bool> isShort)
     {
+        _isShort = isShort;
         _source = source;
         _getLocation = getLocation;
         _lookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -117,6 +121,7 @@ internal sealed class DeclarationFingerprints
         _key.Append(_files[location.FilePath]);
         _key.Append(location.Line);
         _key.Append(location.Column);
+        _key.Append(_isShort(function) ? 1 : 0);
         _key.Append(owner is null ? UInt128.Zero : _interfaces[_names[owner]]);
         _key.Append(text);
         foreach (var name in new NameEnumerator(text))

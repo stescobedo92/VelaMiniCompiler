@@ -1,5 +1,4 @@
 using Vela.Backend.Semantics;
-using Vela.Core.Lexing;
 using Vela.Core.Syntax;
 
 namespace Vela.Backend;
@@ -97,33 +96,34 @@ internal sealed partial class CSharpEmitter
     /// <summary>
     /// Whether a function only returns a short expression, or the one that a match picks. Its checks make it look large to
     /// .NET, which would then call it instead of computing the expression in the loop that needs it. A call also copies
-    /// every field of an enum with data, and the loop only needs the ones of one variant. A match that creates texts or
-    /// lists, or that compares texts, stays a call: that work costs much more than the call, and its code would make every
-    /// caller larger, with more stack for each level of a recursion.
+    /// every field of an enum with data, and the loop only needs the ones of one variant.
     /// </summary>
     private bool IsShort(FunctionDeclarationSyntax function)
     {
         if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
-            || (OnlyResult(function) ?? (SyntaxNode?)OnlyMatch(function)) is not { } result)
+            || OnlyValue(function) is not { } result)
         {
             return false;
         }
 
-        var limit = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true ? 2 * MaximumShortNodes : MaximumShortNodes;
+        var isHot = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true;
+        var limit = isHot ? 2 * MaximumShortNodes : MaximumShortNodes;
         var nodes = 0;
         var hasMatch = false;
-        var hasLargePart = false;
         foreach (var node in OperationTree.Walk(result))
         {
-            // Both ways to write a match have the same size here.
-            nodes += node is BlockSyntax or ReturnStatementSyntax ? 0 : 1;
+            nodes += CountsAsNode(node) ? 1 : 0;
             hasMatch |= node is MatchExpressionSyntax or MatchStatementSyntax;
-            hasLargePart |= IsLargePart(node, function);
-            if (nodes > limit || (hasMatch && hasLargePart) || node is LambdaExpressionSyntax
+            if (nodes > limit || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return false;
             }
+        }
+
+        if (hasMatch && !IsMatchWorthExpanding(function, result, isHot))
+        {
+            return false;
         }
 
         if (nodes > MaximumShortNodes)
@@ -134,25 +134,11 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Whether a part of a function with a match creates a text or a list, itself or in a call, or compares texts.</summary>
-    private bool IsLargePart(SyntaxNode part, FunctionDeclarationSyntax function) => part switch
-    {
-        InterpolatedStringExpressionSyntax or ListExpressionSyntax => true,
-        CallExpressionSyntax call => IsTextOrList(function.ReturnType) || IsTextOrList(CalledFunction(call)?.ReturnType),
-        ValueMatchPatternSyntax pattern => OperationTree.Walk(pattern.Value).Any(IsText),
-        _ => false
-    };
+    /// <summary>Whether a node adds to the size of a function. Both ways to write a match have the same size.</summary>
+    private static bool CountsAsNode(SyntaxNode node) => node is not (BlockSyntax or ReturnStatementSyntax);
 
-    private static bool IsTextOrList(TypeSyntax? type) => type is NamedTypeSyntax { Identifier.Text: "Text" or "List" };
-
-    /// <summary>Whether an operand of the constant of a case is a text. The case then compares texts.</summary>
-    private bool IsText(SyntaxNode operand) => operand switch
-    {
-        LiteralExpressionSyntax literal => literal.LiteralToken.Kind == TokenKind.StringLiteral,
-        NameExpressionSyntax name => _textConstants.Contains(name.Identifier.Text),
-        MemberAccessExpressionSyntax member => _textConstants.Contains(member.Member.Text),
-        _ => false
-    };
+    /// <summary>Returns the expression or the match that is all the work of a function, or null for any other function.</summary>
+    private static SyntaxNode? OnlyValue(FunctionDeclarationSyntax function) => OnlyResult(function) ?? (SyntaxNode?)OnlyMatch(function);
 
     /// <summary>Returns the expression of a function that does nothing but return it, or null for any other function.</summary>
     private static ExpressionSyntax? OnlyResult(FunctionDeclarationSyntax function) => function.Body.Statements switch
