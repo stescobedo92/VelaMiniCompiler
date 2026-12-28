@@ -249,10 +249,14 @@ public sealed class OutputWriterTests
         var stream = new Writes();
         var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Never, StalledMilliseconds = 50 };
         using var reads = new ManualResetEventSlim();
-        using var stalled = new ManualResetEventSlim();
+        using var first = new ManualResetEventSlim();
+        using var waits = new ManualResetEventSlim();
+        using var empty = new ManualResetEventSlim();
         var printer = new Thread(() =>
         {
             WriteUntilALineWaits(output, stream);
+            waits.Set();
+            empty.Wait();
             stream.Reads = reads;
             output.Flush();
         });
@@ -260,8 +264,10 @@ public sealed class OutputWriterTests
         {
             // What it printed before is already out, and an empty text is nothing.
             output.WriteLine("first");
+            first.Set();
+            waits.Wait();
             output.Write("");
-            stalled.Set();
+            empty.Set();
             Assert.True(SpinWait.SpinUntil(() => stream.IsBlocked, 30_000));
 
             // The first call waits a little, in case that the reader is only slow. If each one did, they would take 8 minutes.
@@ -271,7 +277,7 @@ public sealed class OutputWriterTests
             }
         });
         other.Start();
-        stalled.Wait();
+        first.Wait();
         printer.IsBackground = true;
         printer.Start();
 

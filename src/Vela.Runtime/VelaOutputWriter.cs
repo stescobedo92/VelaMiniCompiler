@@ -230,6 +230,11 @@ internal sealed class VelaOutputWriter : TextWriter
         {
             _earlier?.Settle();
             ThrowFailure();
+            if (text.IsEmpty && !endsLine)
+            {
+                return;
+            }
+
             if (_characters.Length == 0)
             {
                 _characters = GC.AllocateUninitializedArray<char>(Capacity);
@@ -247,11 +252,6 @@ internal sealed class VelaOutputWriter : TextWriter
             if (endsLine)
             {
                 Copy(CoreNewLine);
-            }
-
-            if (_count == 0)
-            {
-                return;
             }
 
             _writers |= CurrentWriter;
