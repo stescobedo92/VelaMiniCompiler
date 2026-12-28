@@ -259,7 +259,8 @@ public sealed class ChoiceLoopTests
     [InlineData("Int", "b[i] = if a[i] > k && b[i] > k && c[i] > k { 1 } else { 0 };", true)]
     [InlineData("Int", "if a[i] > k { a[i] = 1; b[i] = k; c[i] = 2; }", true)]
     [InlineData("Double", "if a[i] > k { b[i] = k; }", true)]
-    [InlineData("Double", "if a[i] > k { b[i] = a[i] + k; }", false)]
+    [InlineData("Double", "if a[i] > k { b[i] = a[i] + k; }", true)]
+    [InlineData("Double", "if a[i] > k { b[i] = (a[i] + k) * a[i]; }", false)]
     [InlineData("Double", "if a[i] > k { b[i] = math.sqrt(a[i]); }", false)]
     [InlineData("Double", "b[i] = if a[i] > k { c[i] / a[i] } else { 0.0 };", false)]
     [InlineData("Double", "let s = c[i] / a[i]; if s < b[i] { b[i] = s; }", true)]
@@ -338,6 +339,33 @@ public sealed class ChoiceLoopTests
         var source = $"fn loop(a: Array<Int>, b: Array<Int>) -> Void {{ for i in 0..a.length {{ let j0 = i + i; {names} if a[i] < b[i] {{ b[i] = a[i]; }} }} }} "
             + "fn main() -> Void { let a = Array<Int>(1); loop(a, a); print(a[0]); }";
         Assert.InRange(GeneratedProgram.Generate(source, optimize: true).Length, 1, 10_000);
+    }
+
+    [Fact]
+    public void TheFolderOfTheSourceDoesNotChangeTheLoops()
+    {
+        // The code of an operation has its place in the source, and a program is compiled with the complete path of its file.
+        const string Source = """
+            fn loop(a: Array<Int>, n: Int, y: Int) -> Void {
+                for i in 0..n {
+                    let here = y * n + i;
+                    let up = here - n;
+                    let next = (y + 1) * n + i + 1;
+                    if a[up] > a[here] { a[here] = a[up] + a[next]; }
+                }
+            }
+            fn main() -> Void {
+                let a = Array<Int>(400);
+                for i in 0..400 { a[i] = (i * 7919) % 101; }
+                for y in 1..5 { loop(a, 50, y); }
+                for x in a { print(x); }
+            }
+            """;
+        var folder = "/" + string.Join('/', Enumerable.Repeat("a-folder-with-a-long-name", 12)) + "/";
+        var near = GeneratedProgram.Generate(Source, optimize: true);
+        Assert.Contains(Vectors, near, StringComparison.Ordinal);
+        Assert.Equal(near, GeneratedProgram.Generate(Source, optimize: true, folder + "program.vela").Replace(folder, string.Empty, StringComparison.Ordinal));
+        _ = RunBothWays(Source, 50);
     }
 
     [Fact]
@@ -518,6 +546,7 @@ public sealed class ChoiceLoopTests
                 }
             }
             fn grow(d: Array<{{type}}>, place: Int) -> Void { for i in 0..d.length { d[i] = d[i] + d[place]; } }
+            fn copy(d: Array<{{type}}>, other: Array<{{type}}>, place: Int) -> Void { for i in 0..d.length { if other[i] > d[place] { d[i] = other[i]; } } }
             fn main() -> Void {
                 for n in [1, 5, 17, 40, 70] {
                     let d = Array<{{type}}>(n * n);
@@ -530,6 +559,10 @@ public sealed class ChoiceLoopTests
                     let d = Array<{{type}}>(50);
                     for i in 0..50 { d[i] = {{type}}(i % 7); }
                     grow(d, place);
+                    for x in d { print(x); }
+                    let other = Array<{{type}}>(50);
+                    for i in 0..50 { other[i] = {{type}}((i * 7919) % 53); }
+                    copy(d, other, place);
                     for x in d { print(x); }
                 }
             }
@@ -606,11 +639,13 @@ public sealed class ChoiceLoopTests
     }
 
     [Theory]
-    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; d[i] = 2; }", 1)]
-    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; } else { d[i] = 2; }", 2)]
-    [InlineData("if a[i] > k { b[i] = a[i]; if a[i] < 90 { c[i] = k; d[i] = 1; } }", 2)]
-    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = 1; } if a[i] < 20 { b[i] = k; d[i] = 1; }", 3)]
-    public void TheElementsThatTheSameIterationsWriteAreFoundOnce(string body, int scans)
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; d[i] = 2; }", 1, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; } else { d[i] = 2; }", 2, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; if a[i] < 90 { c[i] = k; d[i] = 1; } }", 2, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = 1; } if a[i] < 20 { b[i] = k; d[i] = 1; }", 3, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; } if a[i] < 90 { c[i] = b[i]; }", 2, 2)]
+    [InlineData("if a[i] > k { b[i] = a[i]; } c[i] = b[i]; if a[i] < 20 { b[i] = 3; }", 0, 2)]
+    public void TheElementsThatTheSameIterationsWriteAreFoundOnce(string body, int scans, int reads)
     {
         var source = $$"""
             fn loop(a: Array<Int>, b: Array<Int>, c: Array<Int>, d: Array<Int>, k: Int) -> Void { for i in 0..a.length { {{body}} } }
@@ -630,7 +665,14 @@ public sealed class ChoiceLoopTests
             """;
 
         // The body is five times in the code: in the blocks of four vectors and in the ones of one.
-        Assert.Equal(5 * scans, GeneratedProgram.Generate(source, optimize: true).Split("VelaChoices.Chosen(").Length - 1);
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Equal(5 * scans, generated.Split("VelaChoices.Chosen(").Length - 1);
+
+        // Reading an element that nobody uses is slow in an array that is larger than the cache.
+        Assert.Equal(5 * reads, generated.Split("VelaLoops.Load(").Length - 1);
+
+        // A write that chooses no element is very slow in memory that the program has not used yet.
+        Assert.Equal(5 * scans, Regex.Count(generated, @"if \(\(\w+ = VelaChoices\.Chosen\(\w+\)\) != 0\)\s+\{\s+if \(VelaChoices\.AreAll<int>\(\w+\)\)"));
         _ = RunBothWays(source, 150);
     }
 
@@ -640,10 +682,11 @@ public sealed class ChoiceLoopTests
         const string Source = """
             class Marks(count: Int) {
                 Math: Int = 7;
+                System: Int = 3;
                 first: Array<Int> = Array<Int>(count);
                 second: Array<Int> = Array<Int>(count);
                 best: Array<Int> = Array<Int>(count);
-                fn choose() -> Void { for i in 0..self.best.length { self.best[i] = if self.first[i] > self.second[i] { self.first[i] } else { self.second[i] }; } }
+                fn choose() -> Void { for i in 0..self.best.length { self.best[i] = if self.first[i] > self.second[i] { self.first[i] } else { self.second[i] + self.System }; } }
             }
             fn main() -> Void {
                 let marks = Marks(50);

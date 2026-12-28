@@ -44,7 +44,7 @@ internal sealed partial class CSharpEmitter
     private const int LeastChoiceIterations = 12;
 
     // An index that is a sum of others has their code, so the code could double with each name.
-    private const int MaximumIndexCode = 500;
+    private const int MaximumIndexNodes = 40;
 
     // The smallest vectors, in bytes. The compiler does not know which ones the program will have.
     private const int LeastVectorSize = 16;
@@ -61,10 +61,11 @@ internal sealed partial class CSharpEmitter
     // The instructions that an iteration of the normal loop needs only to advance.
     private const int LoopInstructions = 3;
 
-    // What it takes to find the chosen elements of a vector one by one, when only some of them are chosen.
+    // What it takes to find the chosen elements of a vector, when only some of them are chosen, and to write them in each window.
     private const int ScanInstructions = 6;
+    private const int ChosenStoreInstructions = 4;
 
-    private const string VectorClass = "System.Numerics.Vector";
+    private const string VectorClass = "global::System.Numerics.Vector";
 
     /// <summary>The first and the last iteration of a loop that changes a number by one.</summary>
     /// <param name="Loop">The loop.</param>
@@ -93,7 +94,10 @@ internal sealed partial class CSharpEmitter
 
         public bool IsList { get; init; }
 
-        /// <summary>Gets or sets the code of the value that the elements have at this point of the iteration.</summary>
+        /// <summary>
+        /// Gets or sets the code of the value that the elements have at this point of the iteration, or null when the loop has not
+        /// read them.
+        /// </summary>
         public Func<int, string>? Value { get; set; }
 
         public bool IsWritten { get; set; }
@@ -221,6 +225,9 @@ internal sealed partial class CSharpEmitter
         /// </summary>
         public Dictionary<string, (Func<int, string> Result, List<HashSet<string>> Tested)> Results { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>Gets how many nodes the value of each name of an index has, with the ones of the names that it uses.</summary>
+        public Dictionary<string, int> IndexNodes { get; } = new(StringComparer.Ordinal);
+
         /// <summary>Gets the names that the body has used or declared.</summary>
         public HashSet<string> Used { get; } = new(StringComparer.Ordinal);
 
@@ -246,7 +253,8 @@ internal sealed partial class CSharpEmitter
         {
             // Some condition is true in most loops. Then the normal loop does more, and the vectors may have to find the elements
             // that they write.
-            var saved = Math.Max(SavedInstructions - (ScanInstructions * Scans.Count()), NormalInstructions * Lanes / 4);
+            var scans = Scans.Sum(static scan => ScanInstructions + (ChosenStoreInstructions * scan.Count()));
+            var saved = Math.Max(SavedInstructions - scans, NormalInstructions * Lanes / 4);
             return Math.Max(LeastChoiceIterations, ((CallInstructions + (PlaceInstructions * places)) * Lanes / saved) + 1);
         }
 
@@ -430,10 +438,13 @@ internal sealed partial class CSharpEmitter
             && EmitExpression(initializer, names.First) is var from && EmitExpression(initializer, names.Last) is var to && ElementIndex(from) is not null && ElementIndex(to) is not null)
         {
             // It can be the index of an element.
-            if ((annotation is not null && TextOf(annotation) != from.Type.Name) || from.Code.Length > MaximumIndexCode)
+            var nodes = OperationTree.Walk(initializer).Sum(node => node is NameExpressionSyntax used ? loop.IndexNodes.GetValueOrDefault(used.Identifier.Text, 1) : 1);
+            if ((annotation is not null && TextOf(annotation) != from.Type.Name) || nodes > MaximumIndexNodes)
             {
                 return false;
             }
+
+            loop.IndexNodes.Add(name, nodes);
 
             RequireNoOverflow(from, names.Conditions);
             RequireNoOverflow(to, names.Conditions);
@@ -638,13 +649,13 @@ internal sealed partial class CSharpEmitter
         if (target is NameExpressionSyntax name)
         {
             // A name that the loop has not declared would keep its value after it.
-            if (!loop.Variables.TryGetValue(name.Identifier.Text, out var before))
+            if (!loop.Variables.TryGetValue(name.Identifier.Text, out var number))
             {
                 return false;
             }
 
             loop.Spend(vector: mask is null ? 0 : 1, normal: 0);
-            loop.Variables[name.Identifier.Text] = Chosen(before);
+            loop.Variables[name.Identifier.Text] = Chosen(number);
             return true;
         }
 
@@ -653,24 +664,27 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
-        loop.Spend(vector: mask is null ? 0 : 1, normal: 2);
-        var isFirst = window.Stored is null;
-        window.Value = Chosen(mask is null ? value : LoadedValue(window, 0, loop));
-        window.StoredValue = isFirst ? value : window.Value;
+        // The old value of an element that nobody reads does not matter, and reading it takes time in a large array.
+        var before = window.Value ?? window.StoredValue;
+        loop.Spend(vector: mask is null || before is null ? 0 : 1, normal: 2);
+        var after = before is null ? value : Chosen(before);
+        window.StoredValue = window.Stored is null ? value : after;
         window.IsWritten = true;
         if (mask is null)
         {
+            window.Value = after;
             (window.IsAlwaysWritten, window.IsAlwaysUsed) = (true, true);
         }
         else
         {
+            window.Value = window.Value is null ? null : after;
             window.Stored = window.Stored is { } stored ? NamedMask(lane => $"{stored(lane)} | {mask(lane)}", loop) : mask;
         }
 
         return true;
 
-        Func<int, string> Chosen(Func<int, string> before) =>
-            Named(mask is null ? value : lane => $"{VectorClass}.ConditionalSelect({mask(lane)}, {value(lane)}, {before(lane)})", "Number", loop);
+        Func<int, string> Chosen(Func<int, string> old) =>
+            Named(mask is null ? value : lane => $"{VectorClass}.ConditionalSelect({mask(lane)}, {value(lane)}, {old(lane)})", "Number", loop);
     }
 
     /// <summary>Returns the value of an expression in the iterations of a mask, or null when the loop cannot compute it.</summary>
@@ -931,10 +945,23 @@ internal sealed partial class CSharpEmitter
             return known;
         }
 
-        loop.Spend(vector: window.IsRepeated ? 0 : 1, normal);
-        return window.Value = window.IsRepeated
-            ? _ => window.Name
-            : Named(lane => $"VelaLoops.Load(ref {window.Name}, {loop.Position}, {lane.ToString(CultureInfo.InvariantCulture)})", "Number", loop);
+        if (window.IsRepeated)
+        {
+            loop.Spend(vector: 0, normal);
+            return window.Value = _ => window.Name;
+        }
+
+        loop.Spend(vector: 1, normal);
+        var elements = Named(lane => $"VelaLoops.Load(ref {window.Name}, {loop.Position}, {lane.ToString(CultureInfo.InvariantCulture)})", "Number", loop);
+        if (window is { Stored: { } stored, StoredValue: { } changed })
+        {
+            // The loop has written some of them, and now it reads all.
+            loop.Spend(vector: 1, normal: 0);
+            var loaded = elements;
+            elements = Named(lane => $"{VectorClass}.ConditionalSelect({stored(lane)}, {changed(lane)}, {loaded(lane)})", "Number", loop);
+        }
+
+        return window.Value = elements;
     }
 
     private ChoiceWindow? ChoiceWindowOf(IndexExpressionSyntax index, ChoiceLoop loop)
@@ -1005,6 +1032,7 @@ internal sealed partial class CSharpEmitter
                 if (other.IsRepeated && !other.WrittenBefore.Contains(written))
                 {
                     var name = loop.Name("Place");
+                    _ = LoadedValue(written, 0, loop);
                     loop.SharedElements.Add((written, other, name));
                     loop.References.Add($"nint {name} = VelaChoices.PlaceOf({written.Name}Items, {other.Name}Items);");
                     continue;
@@ -1048,7 +1076,7 @@ internal sealed partial class CSharpEmitter
         var distances = new List<string>();
 
         // A loop that only copies is often a short one, which the test of its length would slow down.
-        if (loop.Operations == 0 || !loop.IsWorthIt || !loop.Windows.Values.Any(static window => window.IsWritten) || !TryAddDistances(loop, distances))
+        if (loop.Operations == 0 || !loop.Windows.Values.Any(static window => window.IsWritten) || !TryAddDistances(loop, distances) || !loop.IsWorthIt)
         {
             return null;
         }
@@ -1075,7 +1103,7 @@ internal sealed partial class CSharpEmitter
             $"    int {last} = (int)({range.Start} {(range.IsUp ? "+" : "-")} ({count} - 1));",
             .. names.Conditions.Count == 0 ? [$"    {advance}"] : new[] { $"    if ({string.Join(" && ", names.Conditions)})", "    {", $"        {advance}", "    }" },
             string.Empty,
-            "    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]",
+            "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]",
             $"    static int {prefix}({string.Join(", ", loop.Parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}").Prepend($"long {count}"))})",
             "    {",
             .. loop.Setup.Select(static line => "        " + line),
@@ -1176,22 +1204,26 @@ internal sealed partial class CSharpEmitter
             lines.Add(string.Empty);
         }
 
-        // Writes only the chosen elements. Another task may be using the other ones, which this loop has not read.
+        // Writes only the chosen elements. Another task may be using the other ones.
         void WriteChosen(ChoiceWindow[] windows, int lane)
         {
-            lines.Add("            if (VelaChoices.HasChosenStores)");
+            // A write without any element is not free: in memory that the program has not used yet, a processor takes very long.
+            lines.Add($"            if (({chosen} = VelaChoices.Chosen({windows[0].Stored!(lane)})) != 0)");
             lines.Add("            {");
-            lines.AddRange(windows.Select(window => $"                VelaChoices.StoreChosen({window.Stored!(lane)}, {window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
-            lines.Add("            }");
-            lines.Add($"            else if (VelaChoices.AreAll<{loop.Type}>({chosen} = VelaChoices.Chosen({windows[0].Stored!(lane)})))");
-            lines.Add("            {");
-            lines.AddRange(windows.Select(window => $"                VelaLoops.Store({window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
-            lines.Add("            }");
-            lines.Add("            else");
-            lines.Add("            {");
-            lines.Add($"                for (; {chosen} != 0; {chosen} &= {chosen} - 1)");
+            lines.Add($"                if (VelaChoices.AreAll<{loop.Type}>({chosen}))");
             lines.Add("                {");
-            lines.AddRange(windows.Select(window => $"                    VelaChoices.StoreFirst({chosen}, {window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
+            lines.AddRange(windows.Select(window => $"                    VelaLoops.Store({window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
+            lines.Add("                }");
+            lines.Add("                else if (VelaChoices.HasChosenStores)");
+            lines.Add("                {");
+            lines.AddRange(windows.Select(window => $"                    VelaChoices.StoreChosen({window.Stored!(lane)}, {window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
+            lines.Add("                }");
+            lines.Add("                else");
+            lines.Add("                {");
+            lines.Add($"                    for (; {chosen} != 0; {chosen} &= {chosen} - 1)");
+            lines.Add("                    {");
+            lines.AddRange(windows.Select(window => $"                        VelaChoices.StoreFirst({chosen}, {window.StoredValue!(lane)}, {PlaceOf(window, lane)});"));
+            lines.Add("                    }");
             lines.Add("                }");
             lines.Add("            }");
         }

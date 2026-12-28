@@ -87,7 +87,7 @@ You write it as always, with `if` and `else` or with `math.min` and `math.max`. 
 
 | Part | What the loop needs |
 | --- | --- |
-| Header | A `for` over a range, or a `while` whose last statement adds or subtracts 1. The index goes one by one, up or down, for at least 12 iterations. A body that uses many collections or does little with them needs more, up to a hundred |
+| Header | A `for` over a range, or a `while` whose last statement adds or subtracts 1. The index goes one by one, up or down, for at least 12 iterations. A body that uses many collections or does little with them needs more, up to about 150 |
 | Elements | `Array` or `List` of `Int`, `Long`, `Float` or `Double`, and the same type in the whole body |
 | Indexes | They move one element in each iteration, such as `i`, `i - length` or `row * width + i` |
 | Body | `let`, `var`, `if`, `else` and assignments to elements. For real numbers also `*` and `/`, and for `Double` also `math.sqrt` |

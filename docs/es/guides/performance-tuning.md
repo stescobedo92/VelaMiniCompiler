@@ -87,7 +87,7 @@ Se escribe como siempre, con `if` y `else` o con `math.min` y `math.max`. Un des
 
 | Parte | Qué necesita el bucle |
 | --- | --- |
-| Cabecera | Un `for` sobre un rango, o un `while` cuya última instrucción suma o resta 1. El índice va de uno en uno, hacia arriba o hacia abajo, durante al menos 12 vueltas. Un cuerpo que usa muchas colecciones o hace poco con ellas necesita más, hasta un centenar |
+| Cabecera | Un `for` sobre un rango, o un `while` cuya última instrucción suma o resta 1. El índice va de uno en uno, hacia arriba o hacia abajo, durante al menos 12 vueltas. Un cuerpo que usa muchas colecciones o hace poco con ellas necesita más, hasta unas 150 |
 | Elementos | `Array` o `List` de `Int`, `Long`, `Float` o `Double`, y el mismo tipo en todo el cuerpo |
 | Índices | Avanzan un elemento en cada vuelta, como `i`, `i - length` o `row * width + i` |
 | Cuerpo | `let`, `var`, `if`, `else` y asignaciones a elementos. Con números reales, también `*` y `/`, y con `Double`, además, `math.sqrt` |
