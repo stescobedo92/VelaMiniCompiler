@@ -87,6 +87,7 @@ try {
     [void]$start.Environment.Remove('VELA_PATH')
     $start.Environment['VELA_HOME'] = Join-Path $work 'home'
     $start.Environment['VELA_CACHE_DIR'] = Join-Path $work 'cache'
+    $start.Environment['VELA_BUILD_DIR'] = Join-Path $work 'build'
     $process = [System.Diagnostics.Process]::Start($start)
 
     Send-Request 'initialize' @{ adapterID = 'vela' }
