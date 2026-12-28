@@ -97,6 +97,7 @@ const sections: Section[] = [
     ['/reference/cli', 'CLI', 'CLI'],
     ['/reference/core-modules', 'Core modules', 'Módulos principales'],
     ['/reference/standard-library', 'Standard library', 'Biblioteca estándar'],
+    ['/reference/stability', 'Stability policy', 'Política de estabilidad'],
     ['/reference/security', 'Security model', 'Modelo de seguridad'],
     ['/registry-security', 'Registry security', 'Seguridad del registro'],
     ['/security-semantic-review', '0.4 security review', 'Revisión de seguridad 0.4'],

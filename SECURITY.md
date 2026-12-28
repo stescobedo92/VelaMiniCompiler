@@ -5,6 +5,10 @@
 Security fixes go into the latest minor version. Before 1.0, older minor versions receive no fixes, so update to the
 latest release.
 
+From 1.0, the previous minor version also receives security fixes for 3 months. The
+[stability policy](https://stescobedo92.github.io/VelaMiniCompiler/reference/stability.html) lists the support of every
+version.
+
 ## Report a vulnerability
 
 Do not open a public issue. Use
