@@ -65,16 +65,20 @@ public sealed partial class CoreFailureTests : IDisposable
         Assert.Equal(Line, Assert.Throws<VelaFormatException>(() => VelaJson.Pretty(json, Line)).SourceLocation);
     }
 
-    [Fact]
-    public void AnEnormousTextIsValid()
+    [Theory]
+    [InlineData('1', 0, true)]
+    [InlineData('€', 1, false)]
+    [InlineData('€', 100, false)]
+    public void AnEnormousTextIsValidWhenItsBytesFitInAnArray(char character, int more, bool expected)
     {
-        // Three bytes for each character do not fit in an array. The test uses 2.1 GB.
+        // Three bytes for each character do not fit in an array. The first text and its bytes use 2.1 GB. The others use
+        // 1.4 GB, and need a little less and a little more than the 2 GB that .NET can count.
         if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes < 8L * 1024 * 1024 * 1024)
         {
             return;
         }
 
-        Assert.True(VelaJson.IsValid(new string('1', Array.MaxLength / 3)));
+        Assert.Equal(expected, VelaJson.IsValid(new string(character, Array.MaxLength / 3 + more)));
     }
 
     [Fact]

@@ -124,7 +124,7 @@ public sealed class ProcessTests : IDisposable
             return;
         }
 
-        // The output has whole blocks of 4096 bytes, and it is still open at the limit.
+        // The output is still open at the limit. All but the second one end with a whole block of 4096 bytes.
         var text = new string('é', characters);
         var result = VelaSystem.Exec("sh", ["-c", "printf %s \"$1\"; sleep 20 &", "sh", text], 3_000, 100_000, Here);
 
