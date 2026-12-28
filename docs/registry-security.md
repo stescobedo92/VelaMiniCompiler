@@ -73,6 +73,13 @@ other owners. An administrator can reserve a prefix, such as `acme`, for one
 account. Then only that account can create names that start with `acme.`, and they
 show as verified.
 
+A new name cannot differ from another one only in its separators: with
+`acme.http-client` published, nobody can create `acme-http-client` or
+`acme_http.client`. For the same reason a reserved prefix also covers `acme-` and
+`acme_`. The owner of a prefix can use any name below it, also when an older one is
+similar. Packages that already exist do not change, and `import` accepts any name.
+A name without the separators, such as `acmehttpclient`, is a different name.
+
 An API key has a name, an expiry date of at most one year, a pattern of package
 names and one or more scopes:
 
@@ -111,13 +118,17 @@ the operator of the server can [remove one](#removal).
 | 401 | The key or session is missing, unknown or expired |
 | 403 | You do not own the package, the prefix is reserved or the key has no such scope. `storage_quota_exceeded`: the account has no space left |
 | 408 | The upload took too long |
-| 409 | The version exists, or the operator removed it |
+| 409 | The version exists, or the operator removed it. `name_too_similar`: the new name differs from another one only in its separators |
 | 413 | The archive is too large |
 | 429 | Too many requests, or all upload places are in use. `daily_quota_exceeded`: the account published enough today. `Retry-After` says when to try again |
 | 507 | `registry_full`: the registry accepts no more packages |
 
 ## Accounts and secrets {#accounts}
 
+- A password has 10 to 256 characters, with at least five different ones. The handle,
+  the email address, the name of the registry and the words `vela`, `registry`,
+  `package` and `packages` do not count towards them. The server also refuses about
+  8,900 of the [most used passwords](https://github.com/danielmiessler/SecLists).
 - Passwords use the ASP.NET Core password hasher. After ten wrong passwords in 15
   minutes, the name that was typed is blocked for the network that sent them, and
   after a hundred for every network. The owner of the account can therefore sign in
@@ -127,16 +138,37 @@ the operator of the server can [remove one](#removal).
   sends them knows the password.
 - Two-factor authentication uses time-based codes, with ten recovery codes that
   work once. A code cannot be used twice.
-- Sessions last 14 days, in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie.
-  A request that uses the cookie to change something must come from the site's
-  own origin.
+- A session ends 14 days after its last use, and 30 days after the sign-in at the
+  latest. It is in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie. A request
+  that uses the cookie to change something must come from the site's own origin.
+- An account can have 50 sessions, and one more sign-in ends the oldest. The person
+  can [see their sessions and end one](#sessions).
 - API keys and sessions are random, and the database has only their hashes. The
   log never contains them.
 - Creating an API key needs the password again when more than ten minutes passed
   since the sign-in. Changing the password closes the other sessions and deletes the
   API keys, unless the person keeps the keys. `reset-password` always deletes them.
+- Starting two-factor authentication needs the password in the same case, and stopping
+  it always needs the password and a code. Both close the other sessions.
+- After any of these changes, the server refuses the sign-ins and requests that began
+  before with the previous credentials. The session that made the change continues
+  with a new token, so a copy of its cookie stops working.
 - An invitation to own a package is withdrawn when the owner who sent it is removed.
   Owners can see and withdraw the pending ones.
+
+### List and end sessions {#sessions}
+
+These requests use the session cookie, like the rest of the account:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/account/sessions` | The open sessions: `id`, `createdAt`, `expiresAt` and whether it is the `current` one |
+| `POST /api/v1/account/sessions/ID/end` | Ends one. The body is `{"password": "..."}`, or `{}` in the ten minutes after the sign-in |
+
+The list does not say from which address or browser each session came, because the
+server does not store it. To end all the others, change the password.
+
+### Your part {#account-risks}
 
 Two points need your attention:
 
@@ -146,6 +178,60 @@ Two points need your attention:
 - The registration form cannot send a confirmation email. When an address is
   already in use, the answer is neutral, but it is not the answer of a new
   account. Keep registration closed if that matters to you.
+
+## Headers of the answers {#headers}
+
+Every answer to a valid HTTP request has these headers, so a browser that opens one directly loads, runs and
+embeds nothing:
+
+| Header | Value |
+| --- | --- |
+| `Content-Security-Policy` | `default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `Strict-Transport-Security` | `max-age=31536000`, over HTTPS only |
+
+The last one tells browsers to use only HTTPS with this address for a year. Your proxy
+must report the protocol in `X-Forwarded-Proto`, as [the guide](/guides/run-registry#server)
+says. The pages of the gallery web site are not part of this server and need their own
+headers.
+
+## Security log {#security-log}
+
+The server writes one line to its log, with the category
+`Vela.Registry.Server.SecurityLog`, for each of these events:
+
+```text
+signed-in account=ana key=- client=203.0.113.7 subject=-
+version-published account=ana key=4f1c09d2a7b35e68 client=203.0.113.7 subject=acme.http 1.2.0
+refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=POST /api/v1/auth/login detail=The account or the password is not correct.
+```
+
+| Event | Recorded when |
+| --- | --- |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends |
+| `password-changed`, `two-factor-enabled`, `two-factor-disabled` | The credentials change |
+| `profile-changed` | The public name, text or web site of an account changes |
+| `api-key-created`, `api-key-deleted` | An API key changes. The `subject` is its `id`, the one that the account sees |
+| `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | A version changes |
+| `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | The owners of a package change. Withdrawing an invitation is also `owner-removed` |
+| `prefix-reserved`, `prefix-released` | An administrator changes a reserved prefix |
+| `refused` | A wrong password or code, an API key that is not valid, a change without a session, an action without permission, or a limit of attempts or of publication. `code` is the one of the answer |
+
+`key` is the `id` of the API key that made the request, and `client` is the address
+that the server sees, so set `TrustedProxies` if you have a proxy. Passwords, codes,
+tokens, keys and email addresses are never in the log. A refused sign-in of an account
+that does not exist has `account=-`, because some people type their password in the
+field of the name.
+
+Refused reads and requests above the general limits per minute are not recorded, because
+they can be repeated many times: look for them in the log of your proxy. What is left
+can still grow with many addresses, so limit the size of the log, as
+[the example](/guides/run-registry#server) does. Then many refused requests push the
+older events out: to keep them as evidence, send the log to another system.
+
+`reset-password`, `create-admin` and the commands that remove packages or change limits
+run outside the server. They are in the history that `audit` shows.
 
 ## Remove a malicious package {#removal}
 
@@ -163,7 +249,8 @@ Without `--yes` they only say what they would remove. `--reason TEXT` goes to th
 history that `audit` shows. The files and the entries of the signed list disappear
 together, and a removed version number is never accepted again. The exception is
 `import` with exactly the same archive, which brings the version back: use it to
-correct a mistake.
+correct a mistake. A removed name also blocks the new ones that only have other
+separators. If an account should have one of them, reserve a prefix for it.
 
 Three things remain outside the reach of the server:
 

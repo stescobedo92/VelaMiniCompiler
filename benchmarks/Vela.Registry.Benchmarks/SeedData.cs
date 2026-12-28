@@ -60,7 +60,8 @@ internal static class SeedData
             Directory.Delete(work, recursive: true);
         }
 
-        await provider.GetRequiredService<PackageManager>().ReservePrefixAsync(new PrefixEntry("acme", "acme"), CancellationToken.None);
+        var administrator = new Caller(UserId: 0, Owners[0], IsAdmin: true, Key: null);
+        await provider.GetRequiredService<PackageManager>().ReservePrefixAsync(administrator, new PrefixEntry("acme", "acme"), CancellationToken.None);
         await AddHistoryAsync(database);
         Console.WriteLine($"Accounts: {string.Join(", ", Owners)}. Password of each: {Password}");
         return 0;
