@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 
 namespace Vela.Runtime.Tests;
@@ -85,6 +86,50 @@ public sealed class ProcessTests : IDisposable
 
         Assert.Contains("a%b &", VelaSystem.Exec(shell, arguments, 30_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void AProcessInTheBackgroundDoesNotExtendTheTimeLimit()
+    {
+        var watch = Stopwatch.StartNew();
+
+        var result = Shell("sleep 20 & echo started", "start /b ping -n 20 127.0.0.1 & echo started", 3_000);
+
+        Assert.InRange(watch.ElapsedMilliseconds, 2_900, 15_000);
+        Assert.True(result.TimedOut);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Contains("started", result.StandardOutput, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheOutputOfAProcessInTheBackgroundIsCapturedWithinTheTimeLimit()
+    {
+        var result = Shell("(sleep 1; echo 127.0.0.1) & echo started", "start /b ping -n 2 127.0.0.1 & echo started", 20_000);
+
+        Assert.False(result.TimedOut);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("started", result.StandardOutput, StringComparison.Ordinal);
+
+        // Windows writes the address at the start, in both answers and in the summary.
+        Assert.Equal(OperatingSystem.IsWindows() ? 4 : 1, result.StandardOutput.Split("127.0.0.1").Length - 1);
+    }
+
+    [Fact]
+    public void ACutOutputHasNoGaps()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var result = VelaSystem.Exec("sh", ["-c", "printf 'ééé'; sleep 0.3; printf z"], 10_000, 5, Here);
+
+        Assert.True(result.Truncated);
+        Assert.Equal("éé", result.StandardOutput);
+    }
+
+    private static VelaProcessResult Shell(string command, string windowsCommand, int timeoutMilliseconds) => OperatingSystem.IsWindows()
+        ? VelaSystem.Exec("cmd", ["/d", "/s", "/c", windowsCommand], timeoutMilliseconds, 4096, Here)
+        : VelaSystem.Exec("sh", ["-c", command], timeoutMilliseconds, 4096, Here);
 
     [UnsupportedOSPlatform("windows")]
     private static void MakeExecutable(string path) => File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);

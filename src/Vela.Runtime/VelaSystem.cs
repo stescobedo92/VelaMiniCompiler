@@ -17,6 +17,7 @@ public static class VelaSystem
 {
     private const int MaximumTimeoutMilliseconds = 600_000;
     private const int MaximumCaptureBytes = 16 * 1024 * 1024;
+    private const int TerminationMilliseconds = 1_000;
 
     /// <summary>
     /// Executes a child process with bounded time and captured output without invoking a shell. A name without a folder is
@@ -27,7 +28,10 @@ public static class VelaSystem
     /// The arguments passed directly to the executable. Windows runs a batch file with its command interpreter, so the
     /// arguments of one cannot have quotation marks, percent signs or line breaks.
     /// </param>
-    /// <param name="timeoutMilliseconds">The maximum execution time.</param>
+    /// <param name="timeoutMilliseconds">
+    /// The maximum time, which includes the output, because a process that the program leaves in the background can keep it
+    /// open. Then the result says so and has what was written until then. Ending the program can take one second more.
+    /// </param>
     /// <param name="maximumOutputBytes">The maximum UTF-8 byte count captured from each output stream.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>The process exit status and bounded output.</returns>
@@ -189,17 +193,24 @@ public static class VelaSystem
             throw new InvalidOperationException($"Process '{startInfo.FileName}' did not start.");
         }
 
-        var outputTask = CaptureAsync(process.StandardOutput, maximumOutputBytes);
-        var errorTask = CaptureAsync(process.StandardError, maximumOutputBytes);
+        using var stop = new CancellationTokenSource();
+        var output = new CapturedText(maximumOutputBytes);
+        var error = new CapturedText(maximumOutputBytes);
+
+        // The limit includes the output, because a process that this one leaves in the background can keep it open.
+        var end = Task.WhenAll(
+            process.WaitForExitAsync(stop.Token),
+            output.ReadAsync(process.StandardOutput, stop.Token),
+            error.ReadAsync(process.StandardError, stop.Token));
         var timedOut = false;
-        using var timeout = new CancellationTokenSource(timeoutMilliseconds);
         try
         {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            await end.WaitAsync(TimeSpan.FromMilliseconds(timeoutMilliseconds)).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        catch (TimeoutException)
         {
             timedOut = true;
+            var isRunning = !process.HasExited;
             try
             {
                 process.Kill(entireProcessTree: true);
@@ -209,51 +220,20 @@ public static class VelaSystem
                 // The process exited between the timeout and termination request.
             }
 
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            if (isRunning)
+            {
+                // What the process wrote before the limit can still be on its way.
+                await Task.WhenAny(end, Task.Delay(TerminationMilliseconds)).ConfigureAwait(false);
+            }
         }
-
-        var output = await outputTask.ConfigureAwait(false);
-        var error = await errorTask.ConfigureAwait(false);
-        return new VelaProcessResult(
-            timedOut ? -1 : process.ExitCode,
-            output.Text,
-            error.Text,
-            timedOut,
-            output.Truncated || error.Truncated);
-    }
-
-    private static async Task<CapturedText> CaptureAsync(StreamReader reader, int maximumBytes)
-    {
-        var builder = new StringBuilder(Math.Min(maximumBytes, 4096));
-        var buffer = new char[4096];
-        var capturedBytes = 0;
-        var truncated = false;
-        int count;
-        while ((count = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+        finally
         {
-            if (capturedBytes >= maximumBytes)
-            {
-                truncated = true;
-                continue;
-            }
-
-            var available = maximumBytes - capturedBytes;
-            var span = buffer.AsSpan(0, count);
-            var bytes = Encoding.UTF8.GetByteCount(span);
-            if (bytes <= available)
-            {
-                builder.Append(span);
-                capturedBytes += bytes;
-                continue;
-            }
-
-            var length = FindFittingCharacterCount(span, available);
-            builder.Append(span[..length]);
-            capturedBytes += Encoding.UTF8.GetByteCount(span[..length]);
-            truncated = true;
+            await stop.CancelAsync().ConfigureAwait(false);
         }
 
-        return new CapturedText(builder.ToString(), truncated);
+        var (outputText, isOutputTruncated) = output.Result;
+        var (errorText, isErrorTruncated) = error.Result;
+        return new VelaProcessResult(timedOut ? -1 : process.ExitCode, outputText, errorText, timedOut, isOutputTruncated || isErrorTruncated);
     }
 
     private static int FindFittingCharacterCount(ReadOnlySpan<char> value, int maximumBytes)
@@ -281,5 +261,61 @@ public static class VelaSystem
         return low;
     }
 
-    private sealed record CapturedText(string Text, bool Truncated);
+    /// <summary>The start of an output. It can be read while the output is still open.</summary>
+    private sealed class CapturedText(int maximumBytes)
+    {
+        private readonly Lock _lock = new();
+        private readonly StringBuilder _text = new(Math.Min(maximumBytes, 4096));
+        private int _bytes;
+        private bool _isTruncated;
+
+        internal (string Text, bool IsTruncated) Result
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return (_text.ToString(), _isTruncated);
+                }
+            }
+        }
+
+        /// <summary>Reads until the end, so that the process never waits for somebody to read its output.</summary>
+        internal async Task ReadAsync(StreamReader reader, CancellationToken cancellation)
+        {
+            using (reader)
+            {
+                var buffer = new char[4096];
+                int count;
+                while ((count = await reader.ReadAsync(buffer.AsMemory(), cancellation).ConfigureAwait(false)) > 0)
+                {
+                    Append(buffer.AsSpan(0, count));
+                }
+            }
+        }
+
+        private void Append(ReadOnlySpan<char> text)
+        {
+            lock (_lock)
+            {
+                if (_isTruncated)
+                {
+                    // The result is the start of the output, without gaps.
+                    return;
+                }
+
+                var available = maximumBytes - _bytes;
+                var bytes = Encoding.UTF8.GetByteCount(text);
+                if (bytes > available)
+                {
+                    _isTruncated = true;
+                    text = text[..FindFittingCharacterCount(text, available)];
+                    bytes = Encoding.UTF8.GetByteCount(text);
+                }
+
+                _text.Append(text);
+                _bytes += bytes;
+            }
+        }
+    }
 }
