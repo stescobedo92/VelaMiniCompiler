@@ -77,9 +77,10 @@ function* readObjects(repository, objects) {
 function* split(content) {
   let texts = [content];
   if (content.includes(0)) {
-    // UTF-16 text is readable without its zeros, and two of them can end a part of it. In other data one zero ends a text.
+    // UTF-32 and UTF-16 text is readable without its zeros, and in UTF-16 two more can end a part. In other data one ends a text.
     const text = content.toString('latin1');
-    texts = [text.replaceAll('\0\0', '\n').replaceAll('\0', ''), text.replaceAll('\0', '\n')].map(variant => Buffer.from(variant, 'latin1'));
+    texts = [text.replaceAll('\0', ''), text.replaceAll('\0\0', '\n').replaceAll('\0', ''), text.replaceAll('\0', '\n')]
+      .map(variant => Buffer.from(variant, 'latin1'));
   }
   for (const text of texts) {
     let at = 0;

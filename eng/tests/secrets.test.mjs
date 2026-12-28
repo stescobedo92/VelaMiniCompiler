@@ -70,8 +70,8 @@ test('finds a secret in the index', () => {
   finds(/^github-pat: object \w+, "new\.txt"$/);
 });
 
-test('finds a secret in UTF-16 text, between zeros and after the marks of an archive or a program', () => {
-  const contents = [Buffer.from(token, 'utf16le'), Buffer.from(`${awsKey}\0NEXT`, 'utf16le'), `AWS_ACCESS_KEY_ID=${awsKey}\0HOME=/root\0`, `${'x'.repeat(257)}ustar ${token}`, `PK\x03\x04 ${token}`, `MZ ${token}`,
+test('finds a secret in UTF-16 and UTF-32 text, between zeros and after the marks of an archive or a program', () => {
+  const contents = [Buffer.from(token, 'utf16le'), [...token].join('\0\0\0'), Buffer.from(`${awsKey}\0NEXT`, 'utf16le'), `AWS_ACCESS_KEY_ID=${awsKey}\0HOME=/root\0`, `${'x'.repeat(257)}ustar ${token}`, `PK\x03\x04 ${token}`, `MZ ${token}`,
     `%PDF-1.7 ${token}`, `${'x'.repeat(32_769 - 600)}CD001 ${token}`];
   for (const content of contents) commit({ file: content });
   assert.equal(findSecrets(work).length, contents.length);
