@@ -25,6 +25,7 @@ internal sealed record TufTrustRecord(
 internal sealed class TufTrustStore
 {
     private const long MaxRecordBytes = 16L * 1024 * 1024;
+    private const int MaxAttempts = 5;
 
     public TufTrustStore(string directory)
     {
@@ -128,19 +129,17 @@ internal sealed class TufTrustStore
         TufTrustRecord? record;
         try
         {
-            var info = new FileInfo(path);
-            if (!info.Exists)
-            {
-                return null;
-            }
-
-            if (info.Length > MaxRecordBytes)
+            using var stream = Retry(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete));
+            if (stream.Length > MaxRecordBytes)
             {
                 throw Corrupted(path, null);
             }
 
-            using var stream = info.OpenRead();
             record = JsonSerializer.Deserialize(stream, TufJsonContext.Default.TufTrustRecord);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
         }
         catch (JsonException ex)
         {
@@ -187,7 +186,11 @@ internal sealed class TufTrustStore
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(tempPath, path, overwrite: true);
+            Retry(() =>
+            {
+                File.Move(tempPath, path, overwrite: true);
+                return path;
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -196,6 +199,26 @@ internal sealed class TufTrustStore
         finally
         {
             File.Delete(tempPath);
+        }
+    }
+
+    /// <summary>
+    /// Windows does not replace a file while another command reads it, nor open one that is being replaced. The lock does not
+    /// prevent it, because who only looks at the trust does not take it.
+    /// </summary>
+    private static T Retry<T>(Func<T> open)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return open();
+            }
+            catch (Exception exception) when (OperatingSystem.IsWindows() && attempt < MaxAttempts
+                && exception is IOException and not FileNotFoundException and not DirectoryNotFoundException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(10 << attempt);
+            }
         }
     }
 

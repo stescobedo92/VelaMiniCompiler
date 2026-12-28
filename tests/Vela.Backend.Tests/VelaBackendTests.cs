@@ -404,6 +404,9 @@ public sealed class VelaBackendTests
         Assert.False(compilation.HasErrors);
         Assert.Contains("LibraryImport(\"vela_math\"", compilation.GeneratedSource, StringComparison.Ordinal);
         Assert.Contains("VelaImports.Import_math_add(40, 2)", compilation.GeneratedSource, StringComparison.Ordinal);
+
+        // The library can print, and what the program printed before goes first.
+        Assert.Contains("Import_math_add(int value0, int value1) { VelaConsole.Flush(); return RawImport_math_add(value0, value1); }", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Fact]
