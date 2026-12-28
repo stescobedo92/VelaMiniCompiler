@@ -54,7 +54,7 @@ internal sealed class LanguageServerTarget : ProtocolTarget
     {
         using var input = Frame(data);
         using var output = new MemoryStream();
-        using var log = new StringWriter();
+        using var log = new FailureLog();
 
         // Diagnostics that run beside the messages would give the same input another coverage each time.
         using (var server = new LspServer(input, output, log, maxContentLength: 1024 * 1024, diagnosticsDelay: null))
@@ -63,8 +63,7 @@ internal sealed class LanguageServerTarget : ProtocolTarget
         }
 
         // The server survives an unexpected exception and logs it. For this target it is a finding all the same.
-        var text = log.ToString();
-        Require(!text.Contains(" failed: ", StringComparison.Ordinal), text);
+        Require(log.Failure is null, log.Failure ?? "");
     }
 
     public override IEnumerable<byte[]> Seeds(string repository)
@@ -105,6 +104,10 @@ internal sealed class LanguageServerTarget : ProtocolTarget
             Request("shutdown", ""),
             Notification("exit", "")));
         yield return Framed(initialize);
+
+        // The log repeats this name, and that does not make it a failure of the server.
+        const string Name = "\\nvela-lsp: 'a' failed: ";
+        yield return Bytes($"{{\"{Name}\":0,\"{Name}\":1}}");
     }
 
     private static string Open(string text) =>
@@ -117,6 +120,22 @@ internal sealed class LanguageServerTarget : ProtocolTarget
 
     private static string Notification(string method, string parameters) =>
         $"{{\"jsonrpc\":\"2.0\",\"method\":\"{method}\",\"params\":{{{parameters}}}}}";
+
+    /// <summary>Finds the failures in the log of the server by the start of each entry, because the rest can repeat the input.</summary>
+    private sealed class FailureLog : StringWriter
+    {
+        public string? Failure { get; private set; }
+
+        public override void WriteLine(string? value)
+        {
+            var isMethod = value!.StartsWith("vela-lsp: '", StringComparison.Ordinal)
+                && !value.EndsWith("' was sent without an id.", StringComparison.Ordinal);
+            if (isMethod || value.StartsWith("vela-lsp: diagnostics for '", StringComparison.Ordinal))
+            {
+                Failure ??= value;
+            }
+        }
+    }
 }
 
 /// <summary>The debug adapter up to the point where it would start the program.</summary>
