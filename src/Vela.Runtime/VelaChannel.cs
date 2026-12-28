@@ -54,16 +54,15 @@ public sealed class VelaChannel<T>
         ArgumentNullException.ThrowIfNull(cancellation);
 
         // Most values find room. Only the others, and every failure, need the state of an async method.
-        return !cancellation.IsCancellationRequested && _channel.Writer.TryWrite(value)
-            ? Task.CompletedTask
-            : WaitToSendAsync(value, cancellation, sourceLocation);
+        var sending = _channel.Writer.WriteAsync(value, cancellation.Token);
+        return sending.IsCompletedSuccessfully ? sending.AsTask() : WaitToSendAsync(sending, cancellation, sourceLocation);
     }
 
-    private async Task WaitToSendAsync(T value, VelaCancellation cancellation, string sourceLocation)
+    private static async Task WaitToSendAsync(ValueTask sending, VelaCancellation cancellation, string sourceLocation)
     {
         try
         {
-            await _channel.Writer.WriteAsync(value, cancellation.Token).ConfigureAwait(false);
+            await sending.ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
@@ -88,16 +87,15 @@ public sealed class VelaChannel<T>
     public Task<T> ReceiveAsync(VelaCancellation cancellation, string sourceLocation)
     {
         ArgumentNullException.ThrowIfNull(cancellation);
-        return !cancellation.IsCancellationRequested && _channel.Reader.TryRead(out var value)
-            ? Task.FromResult(value)
-            : WaitForValueAsync(cancellation, sourceLocation);
+        var receiving = _channel.Reader.ReadAsync(cancellation.Token);
+        return receiving.IsCompletedSuccessfully ? receiving.AsTask() : WaitForValueAsync(receiving, cancellation, sourceLocation);
     }
 
-    private async Task<T> WaitForValueAsync(VelaCancellation cancellation, string sourceLocation)
+    private static async Task<T> WaitForValueAsync(ValueTask<T> receiving, VelaCancellation cancellation, string sourceLocation)
     {
         try
         {
-            return await _channel.Reader.ReadAsync(cancellation.Token).ConfigureAwait(false);
+            return await receiving.ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
