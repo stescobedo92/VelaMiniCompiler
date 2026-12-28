@@ -73,6 +73,12 @@ other owners. An administrator can reserve a prefix, such as `acme`, for one
 account. Then only that account can create names that start with `acme.`, and they
 show as verified.
 
+A new name cannot differ from another one only in its separators: with
+`acme.http-client` published, nobody can create `acme-http-client` or
+`acme_http.client`. For the same reason a reserved prefix also covers `acme-` and
+`acme_`. The owner of a prefix can use any name below it, also when an older one is
+similar. Packages that already exist do not change, and `import` accepts any name.
+
 An API key has a name, an expiry date of at most one year, a pattern of package
 names and one or more scopes:
 
@@ -111,7 +117,7 @@ the operator of the server can [remove one](#removal).
 | 401 | The key or session is missing, unknown or expired |
 | 403 | You do not own the package, the prefix is reserved or the key has no such scope. `storage_quota_exceeded`: the account has no space left |
 | 408 | The upload took too long |
-| 409 | The version exists, or the operator removed it |
+| 409 | The version exists, or the operator removed it. `name_too_similar`: the new name differs from another one only in its separators |
 | 413 | The archive is too large |
 | 429 | Too many requests, or all upload places are in use. `daily_quota_exceeded`: the account published enough today. `Retry-After` says when to try again |
 | 507 | `registry_full`: the registry accepts no more packages |

@@ -25,6 +25,40 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
         }
     }
 
+    /// <summary>
+    /// Refuses a new id that a person can take for another one, because only their separators differ: one that exists, or one
+    /// below the reserved prefix of another owner. The owner of a prefix can use any id below it.
+    /// </summary>
+    public static void EnsureNotConfusable(RegistrySession session, Caller caller, string name)
+    {
+        if (FindPrefixOwner(session, name) == caller.UserId)
+        {
+            return;
+        }
+
+        var folded = SimilarNames.Fold(name);
+        for (var length = folded.Length; length > 0; length = folded.LastIndexOf('.', length - 1))
+        {
+            var owned = session.First<long?>(
+                "SELECT max(user_id = $user) FROM prefixes WHERE folded = $prefix", static row => row.IsDBNull(0) ? null : row.GetInt64(0),
+                ("$user", caller.UserId), ("$prefix", folded[..length]));
+            if (owned == 1)
+            {
+                return;
+            }
+
+            if (owned == 0)
+            {
+                throw RegistryProblem.Forbidden("prefix_reserved", $"The prefix of '{name}' is reserved for another owner, also with other separators.");
+            }
+        }
+
+        if (session.First("SELECT name FROM packages WHERE folded = $folded", static row => row.GetString(0), ("$folded", folded)) is { } other)
+        {
+            throw RegistryProblem.Conflict("name_too_similar", $"'{name}' differs from the package '{other}' only in its separators. Choose another name.");
+        }
+    }
+
     /// <summary>Lists or unlists a version and signs the change, which clients learn from the targets metadata.</summary>
     public Task SetListedAsync(Caller caller, string id, string version, ListingRequest request, CancellationToken cancellationToken)
     {
@@ -216,9 +250,13 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
         {
             caller.EnsureStillValid(session);
             var user = FindUser(session, request.Owner, "owner");
-            if (session.Execute("INSERT INTO prefixes(prefix, user_id) VALUES($prefix, $user) ON CONFLICT DO NOTHING", ("$prefix", prefix), ("$user", user)) == 0)
+            var folded = SimilarNames.Fold(prefix);
+            if (session.Exists("SELECT 1 FROM prefixes WHERE folded = $folded AND user_id <> $user", ("$folded", folded), ("$user", user))
+                || session.Execute(
+                    "INSERT INTO prefixes(prefix, folded, user_id) VALUES($prefix, $folded, $user) ON CONFLICT DO NOTHING",
+                    ("$prefix", prefix), ("$folded", folded), ("$user", user)) == 0)
             {
-                throw RegistryProblem.Conflict("conflict", $"The prefix '{prefix}' is already reserved.", "prefix");
+                throw RegistryProblem.Conflict("conflict", $"The prefix '{prefix}' is already reserved, perhaps with other separators.", "prefix");
             }
 
             RefreshVerified(session, prefix);

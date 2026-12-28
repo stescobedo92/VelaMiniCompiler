@@ -14,6 +14,7 @@
 
 ### Security
 
+- **Registry server:** a new package name cannot differ from another one only in its separators, such as `acme-http` and `acme.http`. A reserved prefix also covers the names with other separators. Existing packages do not change.
 - **Registry server:** a new password cannot be one of the most used ones. The handle, the email address and the name of the registry do not count towards its length. Current passwords keep working.
 - **Registry server:** a session ends 30 days after the sign-in, however much it is used. An account can list its sessions and end one. It can have 50, and one more sign-in ends the oldest.
 - **Registry server:** starting two-factor authentication needs the password when more than ten minutes passed since the sign-in. Starting or stopping it closes the other sessions.

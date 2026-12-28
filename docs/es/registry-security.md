@@ -58,6 +58,8 @@ Los límites por cuenta no detienen a quien puede crear muchas cuentas. Con las 
 
 Cualquier cuenta puede publicar un nombre que nadie use y pasa a ser su propietaria. Solo quienes son propietarios pueden publicar más versiones, ocultarlas, marcarlas como obsoletas o invitar a otras personas. La administración puede reservar un prefijo, como `acme`, para una cuenta. Desde entonces solo esa cuenta puede crear nombres que empiecen por `acme.`, que aparecen como verificados.
 
+Un nombre nuevo no puede diferir de otro solo en los separadores. Con `acme.http-client` publicado, nadie puede crear `acme-http-client` ni `acme_http.client`. Por el mismo motivo, un prefijo reservado cubre también `acme-` y `acme_`. Quien tiene un prefijo puede usar cualquier nombre por debajo de él, aunque se parezca a otro más antiguo. Los paquetes que ya existen no cambian, e `import` acepta cualquier nombre.
+
 Una clave de API tiene un nombre, una fecha de caducidad de un año como máximo, un patrón de nombres de paquete y uno o varios permisos.
 
 | Permiso | Autoriza |
@@ -87,7 +89,7 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 | 401 | Falta la clave o la sesión, o es desconocida o ha caducado |
 | 403 | El paquete no es tuyo, el prefijo está reservado o la clave no tiene ese permiso. Con `storage_quota_exceeded`, a la cuenta no le queda espacio |
 | 408 | La carga tardó demasiado |
-| 409 | La versión existe o la quitó la administración |
+| 409 | La versión existe o la quitó la administración. Con `name_too_similar`, el nombre nuevo solo se distingue de otro por los separadores |
 | 413 | El archivo es demasiado grande |
 | 429 | Demasiadas solicitudes o todos los puestos de carga ocupados. Con `daily_quota_exceeded`, la cuenta ya publicó bastante hoy. `Retry-After` indica cuándo repetir |
 | 507 | `registry_full`. El registro no admite más paquetes |
