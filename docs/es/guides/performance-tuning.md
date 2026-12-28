@@ -68,6 +68,39 @@ Con las optimizaciones activadas, el compilador puede reservar espacio si a una 
 
 En un `HashMap<Int, Int>`, un bucle que actualiza una clave a partir de su valor anterior y después asigna `mapa[clave] = i` también puede usar el número de iteraciones como límite superior. Si se repiten claves, puede quedar espacio sin usar. Si esperas muchas repeticiones, pasa tu estimación al constructor. Busca `Reserved` en la salida de `--optimization-report` y `Capacity unknown` en la de `--explain`.
 
+## Quedarse con el número menor o mayor en un bucle {#choices}
+
+Los caminos más cortos, las tablas de mejores precios y el menor número de cada columna tienen el mismo bucle: calcula un número y lo guarda si es mejor que el que había. El compilador calcula varios elementos de ese bucle a la vez:
+
+```vela
+fn lower(best: Array<Int>, before: Array<Int>, cost: Int) -> Void {
+    for i in 0..best.length {
+        let candidate = before[i] + cost;
+        if candidate < best[i] {
+            best[i] = candidate;
+        }
+    }
+}
+```
+
+Se escribe como siempre, con `if` y `else` o con `math.min` y `math.max`. Un desbordamiento o un índice incorrecto da el mismo mensaje, en la misma vuelta, y deja los mismos elementos en el arreglo.
+
+| Parte | Qué necesita el bucle |
+| --- | --- |
+| Cabecera | Un `for` sobre un rango, o un `while` cuya última instrucción suma o resta 1. El índice va de uno en uno, hacia arriba o hacia abajo, durante al menos 12 vueltas. Un cuerpo que usa muchas colecciones o hace poco con ellas necesita más, hasta un centenar |
+| Elementos | `Array` o `List` de `Int`, `Long`, `Float` o `Double`, y el mismo tipo en todo el cuerpo |
+| Índices | Avanzan un elemento en cada vuelta, como `i`, `i - length` o `row * width + i` |
+| Cuerpo | `let`, `var`, `if`, `else` y asignaciones a elementos. Con números reales, también `*` y `/`, y con `Double`, además, `math.sqrt` |
+
+Algunos bucles se ejecutan como antes, elemento a elemento:
+
+- Una vuelta necesita el resultado de alguna de las pocas anteriores, como en `row[i] = math.min(row[i], row[i - 1])`. Más de 16 vueltas antes siempre es bastante lejos, y 8 o 16 suelen serlo. Cuando la distancia es una variable, o los dos arreglos pueden ser el mismo, el programa la mira al ejecutarse.
+- El cuerpo llama a otra función, escribe en pantalla o tiene un `break`, o la condición del `while` es más que una comparación.
+- Un `if` protege más trabajo del que el bucle hace fuera de él. Todos los elementos pagarían un trabajo que quizá necesiten pocos, como en `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
+- El cuerpo solo copia elementos, sin comparar ni operar.
+
+Un bucle que compara números `Long` necesita [`--cpu x86-64-v3`](./targets#native-options), porque sin esa opción el procesador solo compara dos a la vez. Busca `Chose the values` en la salida de `--optimization-report`, que también dice cuándo un bucle necesita esa opción.
+
 ## Medir cada lote por separado {#example}
 
 Guarda este programa como `visits.vela`. Mide la creación y el llenado de ambas colecciones. La medición con el [reloj monotónico](./date-and-time#elapsed) termina antes de las comprobaciones. Tras el último lote, el programa imprime las muestras en microsegundos y después las ordena para el resumen.

@@ -13,6 +13,7 @@
 ### Performance
 
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
+- A loop that keeps the smaller or the greater of two numbers, such as `if candidate < best[i] { best[i] = candidate; }`, computes several elements at a time. Shortest paths between all the nodes of a graph take about 80% less time. It works with `if`, `else`, `math.min` and `math.max` over arrays and lists of numbers, and a failure still comes in the same iteration. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/performance-tuning.html#choices).
 
 ### Added
 

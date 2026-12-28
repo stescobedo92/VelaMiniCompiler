@@ -57,12 +57,14 @@ internal static class GeneratedProgram
     }
 
     /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
-    public static string Run(string source, bool optimize) => Prepare(source, optimize)();
+    /// <param name="change">Changes the generated code, for a value that only other code can give to a program.</param>
+    public static string Run(string source, bool optimize, Func<string, string>? change = null) => Prepare(source, optimize, change)();
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
-    public static Func<string> Prepare(string source, bool optimize)
+    public static Func<string> Prepare(string source, bool optimize, Func<string, string>? change = null)
     {
         var generated = Generate(source, optimize);
+        generated = change?.Invoke(generated) ?? generated;
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
         var options = new CSharpParseOptions(LanguageVersion.Latest);
@@ -97,10 +99,10 @@ internal static class GeneratedProgram
     }
 
     /// <summary>Checks that the optimizer changes neither the results nor the failures, and returns the output.</summary>
-    public static string RunBothWays(string source)
+    public static string RunBothWays(string source, Func<string, string>? change = null)
     {
-        var expected = Run(source, optimize: false);
-        var actual = Run(source, optimize: true);
+        var expected = Run(source, optimize: false, change);
+        var actual = Run(source, optimize: true, change);
         Assert.Equal(expected, actual);
         return actual;
     }

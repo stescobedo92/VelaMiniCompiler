@@ -68,6 +68,39 @@ With optimizations enabled, the compiler can reserve space when a new empty coll
 
 For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and then assigns `map[key] = i` can also use the iteration count as an upper bound. Repeated keys may leave unused space. If you expect many repetitions, pass your own estimate to the constructor. Check `--optimization-report` for `Reserved` and `--explain` for `Capacity unknown`.
 
+## Keep the smaller or the greater number in a loop {#choices}
+
+Shortest paths, tables of best prices and the least number of each column have the same loop: it computes a number and keeps it if it is better than the one that was there. The compiler computes several elements of such a loop at a time:
+
+```vela
+fn lower(best: Array<Int>, before: Array<Int>, cost: Int) -> Void {
+    for i in 0..best.length {
+        let candidate = before[i] + cost;
+        if candidate < best[i] {
+            best[i] = candidate;
+        }
+    }
+}
+```
+
+You write it as always, with `if` and `else` or with `math.min` and `math.max`. An overflow or a wrong index gives the same message, in the same iteration, and leaves the same elements in the array.
+
+| Part | What the loop needs |
+| --- | --- |
+| Header | A `for` over a range, or a `while` whose last statement adds or subtracts 1. The index goes one by one, up or down, for at least 12 iterations. A body that uses many collections or does little with them needs more, up to a hundred |
+| Elements | `Array` or `List` of `Int`, `Long`, `Float` or `Double`, and the same type in the whole body |
+| Indexes | They move one element in each iteration, such as `i`, `i - length` or `row * width + i` |
+| Body | `let`, `var`, `if`, `else` and assignments to elements. For real numbers also `*` and `/`, and for `Double` also `math.sqrt` |
+
+Some loops run as before, one element at a time:
+
+- An iteration needs the result of one of the few before it, as in `row[i] = math.min(row[i], row[i - 1])`. More than 16 iterations before is always far enough, and 8 or 16 usually are. When the distance is a variable, or the two arrays can be the same one, the program looks at it when it runs.
+- The body calls another function, prints or has a `break`, or the condition of the `while` is more than one comparison.
+- An `if` protects more work than what the loop does outside it. All the elements would pay for work that perhaps few of them need, such as `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
+- The body only copies elements, without a comparison or an operation.
+
+A loop that compares `Long` numbers needs [`--cpu x86-64-v3`](./targets#native-options), because without it the processor compares only two at a time. Look for `Chose the values` in the output of `--optimization-report`, which also says when a loop needs that option.
+
 ## Time one batch at a time {#example}
 
 Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.

@@ -987,22 +987,15 @@ internal sealed partial class CSharpEmitter
             ?? WholeSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)) is { } lines)
         {
             Decision(loop.Syntax, true, "Generated a vector, table or reduction fast path with scalar fallback");
-            var normalLoop = _writer.Since(loopStart);
-            _writer.Truncate(loopStart);
-            foreach (var line in lines)
-            {
-                _writer.WriteLine(line);
-            }
-
-            _writer.WriteLine();
-            _writer.AppendGenerated(normalLoop);
+            InsertBefore(loopStart, lines);
         }
         else if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding) is { } keptLoop)
         {
             Decision(loop.Syntax, true, "Reused elements across iterations");
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
-            foreach (var line in RowLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor) ?? [])
+            foreach (var line in RowLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+                ?? ChoiceLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName) ?? [])
             {
                 _writer.WriteLine(line);
             }
@@ -1012,6 +1005,10 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine("{");
             _writer.AppendGenerated(normalLoop);
             _writer.WriteLine("}");
+        }
+        else if (ChoiceLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName) is { } choices)
+        {
+            InsertBefore(loopStart, choices);
         }
         else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
         {
@@ -1027,6 +1024,20 @@ internal sealed partial class CSharpEmitter
         }
 
         LeaveLoop(outerSums, scope);
+    }
+
+    /// <summary>Writes some lines before a loop that is already written.</summary>
+    private void InsertBefore(int loopStart, List<string> lines)
+    {
+        var normalLoop = _writer.Since(loopStart);
+        _writer.Truncate(loopStart);
+        foreach (var line in lines)
+        {
+            _writer.WriteLine(line);
+        }
+
+        _writer.WriteLine();
+        _writer.AppendGenerated(normalLoop);
     }
 
     /// <summary>Chooses the type of the counter of a loop, or null when advancing past the end could overflow a Long.</summary>
@@ -1058,6 +1069,7 @@ internal sealed partial class CSharpEmitter
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         var condition = EmitExpression(loop.Condition, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
+        var loopStart = _writer.Length;
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -1074,9 +1086,14 @@ internal sealed partial class CSharpEmitter
             _loopDepth--;
         }
 
-        LeaveLoop(outerSums, scope);
         _writer.Unindent();
         _writer.WriteLine("}");
+        if (ChoiceWhileLines(loop, scope) is { } choices)
+        {
+            InsertBefore(loopStart, choices);
+        }
+
+        LeaveLoop(outerSums, scope);
     }
 
     private bool EmitLoopControl(SyntaxToken keyword, string emittedKeyword)
