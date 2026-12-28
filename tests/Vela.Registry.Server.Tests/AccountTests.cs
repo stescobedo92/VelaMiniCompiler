@@ -48,6 +48,19 @@ public sealed class AccountTests
     }
 
     [Fact]
+    public async Task ARequestCannotChooseWhatOnlyTheServerDecides()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var browser = registry.OpenBrowser();
+        await Browser.SucceedAsync(browser.PostAsync(
+            "api/v1/auth/register", new { handle = "ana", email = "ana@example.test", password = RegistryFixture.Password, isAdmin = true, is_admin = 1, id = 7 }));
+        await Browser.SucceedAsync(browser.PutAsync("api/v1/account/profile", new { displayName = "Ana", isAdmin = true, handle = "root", twoFactorEnabled = true }));
+        var me = await browser.GetJsonAsync("api/v1/auth/me");
+        Assert.Equal(("ana", false, false), (me.GetProperty("handle").GetString(), me.GetProperty("isAdmin").GetBoolean(), me.GetProperty("twoFactorEnabled").GetBoolean()));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "forbidden", await browser.GetAsync("api/v1/admin/reports"));
+    }
+
+    [Fact]
     public async Task SessionsSlideWhileUsedAndExpireWhenIdle()
     {
         await using var registry = await RegistryFixture.CreateAsync();
