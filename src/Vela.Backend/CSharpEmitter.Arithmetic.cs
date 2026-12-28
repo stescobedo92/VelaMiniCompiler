@@ -797,7 +797,7 @@ internal sealed partial class CSharpEmitter
         var parameters = names.Where(static variable => IsCSharpName(variable.CSharpCode) && variable.CSharpCode != "this")
             .DistinctBy(static variable => variable.CSharpCode).ToArray();
         _writer.WriteLine($"throw {name}({string.Join(", ", parameters.Select(static variable => variable.CSharpCode).Concat(group.Kept.Select(static kept => kept.Name)))});");
-        _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         _writer.WriteLine($"Exception {name}({string.Join(", ", parameters.Select(static variable => $"{ReplayType(variable)} {variable.CSharpCode}").Concat(group.Kept.Select(static kept => $"{kept.Type} {kept.Name}")))})");
         _writer.WriteLine("{");
         _writer.Indent();

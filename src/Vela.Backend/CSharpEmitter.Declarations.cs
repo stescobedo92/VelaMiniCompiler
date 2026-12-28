@@ -581,6 +581,12 @@ internal sealed partial class CSharpEmitter
             }
         }
 
+        if (function is { Identifier.Text: "Equals" or "ReferenceEquals", Parameters.Count: 2, GenericParameters.Count: 0 }
+            && function.Parameters.All(parameter => scope.TryLookup(parameter.Identifier.Text, out var variable) && variable.Type.IsSameAs(VelaType.Any)))
+        {
+            Report("VEL3000", function.Identifier.Span, $"'{function.Identifier.Text}' cannot be a method of '{container.DisplayName}' that receives two values of type 'Any'.", "Every type already has a method with this name and these parameters. Choose another name.");
+        }
+
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)
         {
             Report("VEL3019", function.AsyncKeyword.Span, "An async function cannot be exported through the native FFI.", "Expose a synchronous ABI-safe wrapper instead.");

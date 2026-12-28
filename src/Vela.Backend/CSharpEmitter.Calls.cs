@@ -181,13 +181,17 @@ internal sealed partial class CSharpEmitter
             return expanded;
         }
 
-        var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(_modules.FunctionKey(syntax.Identifier));
+        var key = _modules.FunctionKey(syntax.Identifier);
+        var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(key);
+
+        // A parameter or the variable of a loop hides the function in C#, but not in Vela.
+        var qualifier = scope.IsTaken(key) ? "Program." : FunctionQualifier;
         var types = structs is not { Types.Count: > 0 }
             ? FormatTypeArguments(syntax.GenericParameters, typeArguments)
             : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{FunctionQualifier}{target}{types}({arguments})")
+            $"{qualifier}{target}{types}({arguments})")
         {
             TailArguments = ReferenceEquals(syntax, _tailFunction) && call.Arguments.Count == syntax.Parameters.Count
                 && call.Arguments.All(static argument => !argument.IsNamed) ? arguments : null

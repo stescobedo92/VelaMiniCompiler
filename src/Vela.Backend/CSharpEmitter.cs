@@ -3010,7 +3010,7 @@ internal sealed partial class CSharpEmitter
     private string AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
     {
         symbol.Name = name;
-        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, IsHostType(name) || (kind == BindingKind.Local && _functions.ContainsKey(name))));
+        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, (kind != BindingKind.Synthetic && IsHostType(name)) || (kind == BindingKind.Local && _functions.ContainsKey(name))));
         symbol.Kind = kind;
         symbol.LoopDepth = _loopDepth;
         symbol.Declaration = span;
@@ -3695,7 +3695,8 @@ internal sealed partial class CSharpEmitter
             return candidate;
         }
 
-        private bool IsTaken(string name)
+        /// <summary>Whether a C# variable of this scope, or of one around it or inside it, has a name.</summary>
+        public bool IsTaken(string name)
         {
             for (var used = _csharpNames.GetValueOrDefault(name); used is not null; used = used.Next)
             {

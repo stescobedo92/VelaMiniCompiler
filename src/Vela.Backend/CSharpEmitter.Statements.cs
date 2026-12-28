@@ -28,7 +28,9 @@ internal sealed partial class CSharpEmitter
         _bindingScope = script;
         InspectBody(script);
         FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
-        BeginFunctionStructs("script", script, isGeneric: false);
+
+        // No function has an empty name, so no other one gives these names to its structs.
+        BeginFunctionStructs(string.Empty, script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         WriteReused();

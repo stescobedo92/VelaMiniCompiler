@@ -205,7 +205,7 @@ internal sealed partial class CSharpEmitter
 
         if (isInlined)
         {
-            writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+            writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         }
 
         var result = type.TypeArguments[^1];
@@ -373,7 +373,7 @@ internal sealed partial class CSharpEmitter
         writer.WriteLine("{");
         writer.WriteLine($"    public static int Count => {reads.Count.ToString(CultureInfo.InvariantCulture)};");
         writer.WriteLine($"    public static int Subtracted => {order.Index().Sum(static key => key.Item.IsSubtracted ? 1 << key.Index : 0).ToString(CultureInfo.InvariantCulture)};");
-        writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+        writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         writer.WriteLine($"    public long ReadKey({CSharpType(element)} {item}, int key) => {string.Concat(reads.SkipLast(1).Select(static (read, index) => $"key == {index.ToString(CultureInfo.InvariantCulture)} ? {read} : "))}{reads[^1]};");
         writer.WriteLine("}");
         _functionStructs.Add(writer.ToString());

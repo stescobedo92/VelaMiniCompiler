@@ -171,8 +171,8 @@ internal sealed partial class CSharpEmitter
     /// <param name="fields">The lines that give the variables their values.</param>
     private static void WriteWholePair(CodeWriter writer, WholePair pair, IReadOnlyCollection<string> fields)
     {
-        const string vector = "System.Runtime.Intrinsics.Vector128<long>";
-        const string inlined = "    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
+        const string vector = "global::System.Runtime.Intrinsics.Vector128<long>";
+        const string inlined = "    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
         writer.WriteLine($"    public static long Limit => {pair.Limit.ToString(CultureInfo.InvariantCulture)}L;");
         writer.WriteLine($"    public static bool IsNotNegative => {(pair.IsNotNegative ? "true" : "false")};");
         writer.WriteLine("    public bool CanPair");

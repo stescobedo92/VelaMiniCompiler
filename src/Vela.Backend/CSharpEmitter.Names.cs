@@ -24,7 +24,7 @@ internal sealed partial class CSharpEmitter
         "PriorityQueue", "Progress", "ProtoBytes", "ProtoEmpty",
         "ProtoException", "ProtoFields", "ProtoMessage", "ProtoReader", "ProtoWire", "ProtoWriter", "Program", "Queue",
         "Range", "ReadOnlyMemory", "ReadOnlySpan", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
-        "StringComparer", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void",
+        "StringComparer", "System", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void",
 
         // The generated code discards values with it.
         "_"
@@ -42,8 +42,14 @@ internal sealed partial class CSharpEmitter
         "Clone", "Deconstruct", "EqualityContract", "PrintMembers"
     };
 
+    /// <summary>
+    /// Whether a type, a function or a variable needs another name in C#: the generated code uses this one, or C# gives a
+    /// member with it to every type or record, which cannot be inside a type with the same name.
+    /// </summary>
     internal static bool IsHostType(string name) =>
-        HostTypes.Contains(name) || name.StartsWith("Vela", StringComparison.Ordinal) || name.StartsWith("IVela", StringComparison.Ordinal);
+        HostTypes.Contains(name) || InheritedMembers.Contains(name) || RecordMembers.Contains(name)
+        || name.StartsWith("Vela", StringComparison.Ordinal) || name.StartsWith("IVela", StringComparison.Ordinal)
+        || name.StartsWith("__vela", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Reports the members of a type that repeat a name, or that hide a member that C# gives to every type.</summary>
     private void ValidateMemberNames(StatementSyntax declaration, SyntaxToken type)
