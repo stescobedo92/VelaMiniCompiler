@@ -27,7 +27,7 @@ dotnet run --project src/Vela.Registry.Server -- init-trust --out trust
 
 El comando muestra la huella de la raíz. Publícala donde tus usuarios puedan comprobarla sin preguntar al registro, por ejemplo en la documentación de tu proyecto.
 
-El servidor firma cada publicación con la clave de destinos. Si alguien la roba, la clave raíz la reemplaza y los clientes aceptan el cambio. Si se pierde o se roba la clave raíz, cada cliente tiene que confiar a mano en una raíz nueva. El servidor arranca con ella después de que borres la carpeta `tuf` de su directorio de datos.
+El servidor firma cada publicación con la clave de destinos. Si alguien la roba, la clave raíz la reemplaza y los clientes aceptan el cambio. Si se pierde o se roba la clave raíz, cada cliente tiene que confiar a mano en una raíz nueva. Para iniciar el servidor con esa raíz, deja solo los archivos nuevos en su directorio de claves y borra la carpeta `tuf` de su directorio de datos. Haz la siguiente [copia de seguridad](#backup) en una carpeta vacía.
 
 ## 2. Probarlo en tu equipo {#local}
 
@@ -148,7 +148,7 @@ vela-registry export-static --packages packages --out site/v3 \
   --public-url https://example.github.io/packages/v3/ --keys trust/keys
 ```
 
-`--public-url` es la dirección de la carpeta que contendrá `index.json` y puede estar debajo de otra ruta. El comando comprueba cada paquete igual que el servidor y se detiene si uno no es válido. Reemplaza por completo una exportación anterior y rechaza cualquier otra carpeta que no esté vacía.
+`--public-url` es la dirección de la carpeta que contendrá `index.json` y puede estar debajo de otra ruta. El comando comprueba cada paquete igual que el servidor y se detiene si uno no es válido. Reemplaza por completo una exportación anterior y rechaza cualquier otra carpeta que no esté vacía. Conserva las raíces de la exportación anterior y rechaza otra raíz con el número de una de ellas, porque los clientes no la aceptarían. En una carpeta vacía no puede compararlas, así que conserva todos los `N.root.json` en `trust/keys`.
 
 `add`, `restore` y `search` funcionan con el resultado. `push` responde que el registro es de solo lectura.
 
@@ -203,7 +203,7 @@ vela-registry renew-trust --dir trust
 
 Copia al servidor los archivos que nombra el comando y reinícialo. Los clientes siguen la rotación sin hacer nada y la huella que publicaste antes sigue sirviendo, porque la clave anterior firma la raíz nueva. `--new-targets-key` también reemplaza la clave de destinos. Úsalo si el servidor pudo haber sido comprometido. Si el comando se interrumpe, ejecútalo otra vez y copia después `targets.key.pem` y todos los `N.root.json` de `trust/keys`.
 
-La carpeta `tuf` del directorio de datos tiene todas las raíces que publicó el servidor. Si en `trust/keys` falta alguna, cópiala de allí antes de ejecutar el comando. Los clientes rechazan otra raíz con el mismo número y el servidor no arranca con ella.
+La carpeta `tuf` del directorio de datos tiene todas las raíces que publicó el servidor. Si en `trust/keys` falta alguna, cópiala de allí, junto con el `targets.key.pem` del servidor, antes de ejecutar el comando. Los clientes rechazan otra raíz con el mismo número y el servidor no arranca con ella.
 
 `--new-root-key` reemplaza la clave raíz, por ejemplo cuando la van a guardar otras personas. La clave anterior firma la raíz nueva por última vez y queda en `offline` como `root.key.pem.old`. Guarda la nueva igual que guardaste la anterior. Si otra persona tiene la clave anterior, esto no basta, porque puede firmar otra raíz para los clientes que no han visto la tuya. Publica la huella nueva y pide a todos que confíen otra vez en el registro con ella.
 

@@ -56,7 +56,7 @@ internal sealed class RegistryTrust : IDisposable
                 throw new InvalidOperationException(
                     $"The {version}{RootSuffix} of '{keysPath}' is not the one of '{publishedPath}', which clients already have, and they reject another one. "
                     + "Replace it with that one, here and where the root key is stored, and run 'vela-registry renew-trust --dir DIR' there. "
-                    + $"If you lost the root key and created another root, delete '{publishedPath}': every client has to trust the new root by hand.");
+                    + $"If you lost the root key and created another root, leave only its files in '{keysPath}' and delete '{publishedPath}': every client has to trust it by hand.");
             }
         }
 
@@ -132,11 +132,11 @@ internal sealed class RegistryTrust : IDisposable
 
         try
         {
-            return Parse(published).CanonicalSigned.AsSpan().SequenceEqual(Parse(root).CanonicalSigned);
+            return TufVerifier.LoadTrustedRoot(Parse(published)).CanonicalSigned.AsSpan().SequenceEqual(Parse(root).CanonicalSigned);
         }
         catch (TufVerificationException)
         {
-            // A damaged copy takes the content of the keys directory again, and Verify reports a damaged document of that one.
+            // A copy that is damaged, so its signature too, takes the content of the keys directory again. Verify reports a damaged document of that one.
             return true;
         }
     }

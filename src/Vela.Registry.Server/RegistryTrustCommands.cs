@@ -52,23 +52,16 @@ internal static class RegistryTrustCommands
             RestoreReplaced(targetsPath, current.Signed.Roles[TufVerifier.TargetsRole]);
         }
 
-        using var root = File.Exists(rootPath) ? TufSigningKey.Load(rootPath) : null;
-        if (root is null || !IsNamedBy(root, current.Signed.Roles[TufVerifier.RootRole]))
-        {
-            // The key can be the one of a later document that is not here, and then only it can sign the next one.
-            throw new InvalidOperationException(
-                $"'{rootPath}' is not the root key that {current.Version}.root.json names. If you replaced the root key later, keep this one and copy the "
-                + $"root documents of the server that '{keys}' does not have. If not, restore the key from your backup.");
-        }
+        // The key can be the one of a later document that is not here, and then only it can sign the next one.
+        using var root = LoadNamed(rootPath, current.Signed.Roles[TufVerifier.RootRole]) ?? throw new InvalidOperationException(
+            $"'{rootPath}' does not have the root key that {current.Version}.root.json names. A key that is there can belong to a later root: keep it and copy "
+            + $"the root documents of the server that '{keys}' does not have. If none is missing, move it to another folder and put '{RootKeyFile}.old' or the "
+            + "key of your backup in its place.");
 
-        if (!newTargetsKey && !File.Exists(targetsPath))
-        {
-            throw new InvalidOperationException(
-                $"'{targetsPath}' does not exist. Copy from the server the root documents that '{keys}' does not have, and then this key too, "
-                + "or create another one with --new-targets-key.");
-        }
-
-        using var targets = newTargetsKey ? TufSigningKey.Create() : TufSigningKey.Load(targetsPath);
+        // Another key can be the one that '--new-targets-key' replaced because somebody had it.
+        using var targets = newTargetsKey ? TufSigningKey.Create() : LoadNamed(targetsPath, current.Signed.Roles[TufVerifier.TargetsRole]) ?? throw new InvalidOperationException(
+            $"'{targetsPath}' does not have the targets key that {current.Version}.root.json names. Copy from the server the root documents that '{keys}' does not "
+            + "have, and then this key. If the server does not have it, create another one with --new-targets-key.");
         using var nextRoot = newRootKey ? TufSigningKey.Create() : null;
         var expires = clock.GetUtcNow() + RootLifetime;
         var content = nextRoot is null
@@ -107,10 +100,7 @@ internal static class RegistryTrustCommands
 
         File.Move(rootDocument + ".new", rootDocument);
         output.WriteLine($"{name} created, valid until {expires:yyyy-MM-dd}. Fingerprint for new clients: {fingerprint}");
-
-        // The key of the server is the one of the current document, also when somebody replaced the file by hand.
-        var copies = IsNamedBy(targets, current.Signed.Roles[TufVerifier.TargetsRole]) ? name : $"{name} and {RegistryTrust.TargetsKeyFile}";
-        output.WriteLine($"Copy {copies} to the server's keys directory and restart the server.");
+        output.WriteLine($"Copy {(newTargetsKey ? $"{name} and {RegistryTrust.TargetsKeyFile}" : name)} to the server's keys directory and restart the server.");
         if (nextRoot is not null)
         {
             output.WriteLine($"'{rootPath}' is the new root key: replace the one of your backup. The next roots need it, not '{RootKeyFile}.old'.");
@@ -138,20 +128,26 @@ internal static class RegistryTrustCommands
     /// <summary>Gives its name again to a key that a renewal had already replaced when it stopped.</summary>
     private static void RestoreReplaced(string path, TufRoleDefinition role)
     {
-        if (!File.Exists(path + ".old"))
-        {
-            return;
-        }
-
-        // Without this check, the one of an earlier renewal would replace the key in use.
-        using var old = TufSigningKey.Load(path + ".old");
-        if (IsNamedBy(old, role))
+        // The one of an earlier renewal must not replace the key in use.
+        using var old = LoadNamed(path + ".old", role);
+        if (old is not null)
         {
             File.Move(path + ".old", path, overwrite: true);
         }
     }
 
-    private static bool IsNamedBy(TufSigningKey key, TufRoleDefinition role) => role.KeyIds.Contains(key.Id, StringComparer.Ordinal);
+    /// <summary>Loads a key, or returns <see langword="null"/> when there is none or the role does not name it.</summary>
+    private static TufSigningKey? LoadNamed(string path, TufRoleDefinition role)
+    {
+        var key = File.Exists(path) ? TufSigningKey.Load(path) : null;
+        if (key is null || role.KeyIds.Contains(key.Id, StringComparer.Ordinal))
+        {
+            return key;
+        }
+
+        key.Dispose();
+        return null;
+    }
 
     private static (string Offline, string Keys) Paths(string directory)
     {

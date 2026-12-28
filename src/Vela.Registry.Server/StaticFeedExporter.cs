@@ -164,7 +164,7 @@ internal static class StaticFeedExporter
             return;
         }
 
-        string[] known = [IndexFile, SearchFile, "packages", "tuf"];
+        string[] known = [IndexFile, SearchFile, "packages", TufDirectory];
         var unknown = Directory.EnumerateFileSystemEntries(directory).Select(Path.GetFileName).FirstOrDefault(name => !known.Contains(name, StringComparer.Ordinal));
         if (unknown is not null || !File.Exists(Path.Combine(directory, IndexFile)) || !File.Exists(Path.Combine(directory, SearchFile)))
         {

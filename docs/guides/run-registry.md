@@ -35,8 +35,9 @@ documentation.
 
 The server signs every publication with the targets key. If that key is stolen,
 the root key replaces it, and clients accept the change. If the root key is lost
-or stolen, every client has to trust a new root by hand. The server starts with the
-new root after you delete the folder `tuf` of its data directory.
+or stolen, every client has to trust a new root by hand. To start the server with that
+one, leave only the new files in its keys directory and delete the folder `tuf` of its
+data directory. Then make the next [backup](#backup) in an empty folder.
 
 ## 2. Try it on your computer {#local}
 
@@ -189,7 +190,9 @@ vela-registry export-static --packages packages --out site/v3 \
 `--public-url` is the address of the folder that will contain `index.json`. It
 can be below another path. The command checks each package like the server does,
 and one invalid file stops it. It replaces a previous export completely, and
-refuses any other folder that is not empty.
+refuses any other folder that is not empty. It keeps the roots of the previous export and
+refuses another root with the number of one of them, because clients would reject it. In an
+empty folder it cannot compare them, so keep every `N.root.json` in `trust/keys`.
 
 `add`, `restore` and `search` work against the result. `push` answers that the
 registry is read-only.
@@ -266,8 +269,9 @@ stops before its end, run it again, and then copy `targets.key.pem` and every
 `N.root.json` of `trust/keys`.
 
 The folder `tuf` of the data directory has every root that the server has published. If
-`trust/keys` does not have one of them, copy it from there before you run the command:
-clients reject another root with the same number, and the server does not start with it.
+`trust/keys` does not have one of them, copy it from there, with the `targets.key.pem` of
+the server, before you run the command. Clients reject another root with the same number,
+and the server does not start with it.
 
 `--new-root-key` replaces the root key, for example when other people will keep it. The
 old key signs the new root for the last time and stays in `offline` as
