@@ -132,25 +132,17 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine();
         _writer.WriteLine($"public override bool Equals(object obj) => obj is {name} other && Equals(other);");
         _writer.WriteLine();
-        _writer.WriteLine("public override int GetHashCode()");
-        _writer.WriteLine("{");
-        _writer.Indent();
-        _writer.WriteLine("var hash = new HashCode();");
-        _writer.WriteLine("hash.Add(__velaCase);");
-        _writer.WriteLine("switch (__velaCase)");
+        _writer.WriteLine("public override int GetHashCode() => __velaCase switch");
         _writer.WriteLine("{");
         _writer.Indent();
         foreach (var variant in layout.Variants.Values.Where(static variant => variant.Fields.Count > 0))
         {
-            _writer.WriteLine($"case __VelaCase.{EscapeIdentifier(variant.Member.Identifier.Text)}: {string.Concat(variant.SlotNames.Select(static slot => $"hash.Add({slot}); "))}break;");
+            _writer.WriteLine($"__VelaCase.{EscapeIdentifier(variant.Member.Identifier.Text)} => {HashOfVariant(variant)},");
         }
 
+        _writer.WriteLine($"_ => {CombineHashes(["(int)__velaCase", "0"])}");
         _writer.Unindent();
-        _writer.WriteLine("}");
-        _writer.WriteLine();
-        _writer.WriteLine("return hash.ToHashCode();");
-        _writer.Unindent();
-        _writer.WriteLine("}");
+        _writer.WriteLine("};");
         _writer.WriteLine();
         _writer.WriteLine($"public static bool operator ==({name} left, {name} right) => left.Equals(right);");
         _writer.WriteLine();
@@ -213,16 +205,17 @@ internal sealed partial class CSharpEmitter
 
         WriteLineDirective(record);
         var genericSuffix = FormatGenericParameterNames(genericNames);
-        var parameters = string.Join(", ", fields.Select(field =>
+        var values = Array.ConvertAll(fields, field =>
         {
             var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
             SetMemberType(symbol.Key, field.Identifier.Text, fieldType);
-            return $"{CSharpType(fieldType)} {EscapeIdentifier(field.Identifier.Text)}";
-        }));
+            return (Code: EscapeIdentifier(field.Identifier.Text), Type: fieldType);
+        });
+        var parameters = string.Join(", ", values.Select(value => $"{CSharpType(value.Type)} {value.Code}"));
         var isValue = IsValueRecord(symbol.ToType([]));
         var header = $"public {(isValue ? "readonly record struct" : "sealed record")} {EscapeIdentifier(symbol.Key)}{genericSuffix}({parameters}){FormatWhereClauses(record.GenericParameters)}{(isValue ? " : IVelaNeedsValue" : string.Empty)}";
         var isRenamed = symbol.Key != record.Identifier.Text;
-        if (methods.Length == 0 && !isRenamed)
+        if (fields.Length == 0 && methods.Length == 0 && !isRenamed)
         {
             _writer.WriteLine(header + ";");
             return;
@@ -237,6 +230,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public override string ToString() {{ var text = new StringBuilder({QuoteString(record.Identifier.Text + " { ")}); if (PrintMembers(text)) {{ text.Append(' '); }} return text.Append('}}').ToString(); }}");
         }
 
+        EmitHash(values);
         var instance = new Scope(null);
         var type = symbol.ToType(genericNames.Select(n => new VelaType(n)).ToArray());
 
@@ -316,6 +310,11 @@ internal sealed partial class CSharpEmitter
         if (declaration.Kind == ObjectDeclarationKind.Struct && ContainsValueRecord(symbol.Parameters, genericNames))
         {
             implementedTypes = [.. implementedTypes, "IVelaNeedsValue"];
+        }
+
+        if (declaration.Kind == ObjectDeclarationKind.Struct && declaration.Members.OfType<ObjectFieldSyntax>().Any())
+        {
+            implementedTypes = [.. implementedTypes, $"{Equatable}<{EscapeIdentifier(symbol.Key)}{genericSuffix}>"];
         }
 
         var suffix = implementedTypes.Length == 0 ? string.Empty : " : " + string.Join(", ", implementedTypes);
@@ -401,6 +400,8 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
+            _bodyTupleKeys.Clear();
+            var start = _writer.Length;
             foreach (var parameter in constructorParameters.Where(parameter => capturedParameters.Contains(parameter.Identifier.Text)))
             {
                 _writer.WriteLine($"this.{ConstructorCaptureName(parameter.Identifier.Text)} = {ParameterName(parameter)};");
@@ -422,6 +423,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"{FieldInitialization(field, fieldType, ConvertCode(fieldType, initializer, field.Initializer))};");
             }
 
+            WriteBodyTupleKeys(start);
             _writer.Unindent();
             _writer.WriteLine("}");
         }
@@ -433,18 +435,20 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3021", field.Initializer!.Span, "Struct fields cannot declare initializers in this language version.", "Pass field values when constructing the struct.");
             }
 
-            var parameters = string.Join(", ", fields.Select(field =>
-                $"{CSharpType(ResolveType(field.Type, genericNames, field.Type.Span))} {EscapeIdentifier(field.Identifier.Text)}"));
+            var values = Array.ConvertAll(fields, field => (Code: EscapeIdentifier(field.Identifier.Text), Type: ResolveType(field.Type, genericNames, field.Type.Span)));
+            var parameters = string.Join(", ", values.Select(value => $"{CSharpType(value.Type)} {value.Code}"));
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
-            foreach (var field in fields)
+            foreach (var (code, _) in values)
             {
-                _writer.WriteLine($"this.{EscapeIdentifier(field.Identifier.Text)} = {EscapeIdentifier(field.Identifier.Text)};");
+                _writer.WriteLine($"this.{code} = {code};");
             }
 
             _writer.Unindent();
             _writer.WriteLine("}");
+            _writer.WriteLine();
+            EmitStructEquality(EscapeIdentifier(symbol.Key) + genericSuffix, values);
         }
 
         var previousObject = _currentObject;
@@ -572,6 +576,12 @@ internal sealed partial class CSharpEmitter
             _ = defaults?.TryAdd(parameter.Identifier.Text, symbol);
             AddVariable(scope, parameter.Identifier.Text, symbol, parameter.Identifier.Span, BindingKind.Parameter);
             parameters.Add($"{CSharpType(parameterType)} {ParameterName(parameter)}");
+            if (function is { Identifier.Text: "Equals", Parameters.Count: 1, GenericParameters.Count: 0 }
+                && (parameterType.IsSameAs(VelaType.Any) || (container is RecordSymbol && parameterType.IsSameAs(container.ToType([.. objectGenericNames.Select(static name => new VelaType(name))])))))
+            {
+                // It would replace how the fields are compared but not their hash, so a set could keep two equal values.
+                Report("VEL3000", function.Identifier.Span, $"'Equals' cannot be a method of '{container.DisplayName}' that receives a value of type '{parameterType}'.", "It would replace the way in which the values of the type are compared. Choose another name.");
+            }
         }
 
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)

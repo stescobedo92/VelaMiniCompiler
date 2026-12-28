@@ -75,6 +75,19 @@ public sealed class LspServerTests
     }
 
     [Fact]
+    public async Task WithoutADelayTheDiagnosticsWaitForTheEndOfTheInput()
+    {
+        const string uri = "file:///main.vela";
+        var session = await RunAsync(
+            [Request(1, "initialize"), DidOpen(uri, InvalidSource), DidChange(uri, ValidSource, version: 2), DocumentRequest(2, "textDocument/documentSymbol", uri)],
+            maxContentLength: 4096,
+            diagnosticsDelay: null);
+
+        Assert.Equal(["1", "2", "textDocument/publishDiagnostics"], session.Messages.Select(static message => (message["id"] ?? message["method"])!.ToString()));
+        Assert.Equal(2, (int)session.Messages[2]["params"]!["version"]!);
+    }
+
+    [Fact]
     public async Task ContentLengthAtTheLimitIsAccepted()
     {
         const string body = """{"jsonrpc":"2.0","id":42,"method":"initialize"}""";
