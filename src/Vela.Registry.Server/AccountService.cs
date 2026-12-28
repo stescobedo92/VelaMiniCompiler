@@ -6,6 +6,11 @@ using Microsoft.Extensions.Options;
 
 namespace Vela.Registry.Server;
 
+/// <summary>An account that proved its password and, if it has one, its second factor.</summary>
+/// <param name="Id">The account.</param>
+/// <param name="CredentialsVersion">The version of what it proved. Once it changes, the proof is worth nothing.</param>
+internal readonly record struct ProvenAccount(long Id, long CredentialsVersion);
+
 /// <summary>Accounts, passwords, two-factor authentication and API keys.</summary>
 internal sealed class AccountService(
     RegistryDatabase database, RegistrySettings settings, IDataProtectionProvider protection, FailureThrottle throttle, TimeProvider clock)
@@ -31,16 +36,17 @@ internal sealed class AccountService(
 
     private readonly IDataProtector _totpProtector = protection.CreateProtector("Vela.Registry.Totp.v1");
 
-    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep, bool Disabled);
+    private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep, bool Disabled, long CredentialsVersion);
 
-    public async Task<long> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
+    public async Task<ProvenAccount> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
     {
         if (!settings.RegistrationOpen)
         {
             throw RegistryProblem.Forbidden("registration_closed", "This registry does not accept new accounts.");
         }
 
-        return await CreateAsync(request.Handle, request.Email, request.Password, isAdmin: false, cancellationToken).ConfigureAwait(false);
+        return new ProvenAccount(
+            await CreateAsync(request.Handle, request.Email, request.Password, isAdmin: false, cancellationToken).ConfigureAwait(false), CredentialsVersion: 0);
     }
 
     public async Task<long> CreateAsync(string? handleText, string? emailText, string? password, bool isAdmin, CancellationToken cancellationToken)
@@ -78,8 +84,8 @@ internal sealed class AccountService(
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Checks a sign-in and returns the user. Unknown accounts and wrong passwords are indistinguishable.</summary>
-    public async Task<long> SignInAsync(LoginRequest request, ulong network, CancellationToken cancellationToken)
+    /// <summary>Checks a sign-in. Unknown accounts and wrong passwords are indistinguishable.</summary>
+    public async Task<ProvenAccount> SignInAsync(LoginRequest request, ulong network, CancellationToken cancellationToken)
     {
         var login = (request.Login ?? string.Empty).Trim().ToLowerInvariant();
         login = login.Length > MaxEmailLength ? login[..MaxEmailLength] : login;
@@ -99,7 +105,7 @@ internal sealed class AccountService(
         throttle.Succeed(counter);
         return account.Disabled
             ? throw RegistryProblem.Forbidden("account_disabled", "The operator of this registry disabled this account.")
-            : account.Id;
+            : new ProvenAccount(account.Id, account.CredentialsVersion);
     }
 
     public MeResponse Me(long userId) => database.Read(session => session.First(
@@ -125,27 +131,30 @@ internal sealed class AccountService(
     }
 
     /// <summary>Changes the password, ends every other session of the account and, unless refused, deletes its API keys.</summary>
-    public async Task ChangePasswordAsync(Caller caller, PasswordRequest request, CancellationToken cancellationToken)
+    /// <returns>The new token of the caller's session.</returns>
+    public async Task<string> ChangePasswordAsync(Caller caller, PasswordRequest request, CancellationToken cancellationToken)
     {
         var account = Find("id = $value", caller.UserId)!;
         await VerifyPasswordAsync(account, request.CurrentPassword, "currentPassword", FailureCounter.Password(account.Id), null, cancellationToken)
             .ConfigureAwait(false);
         EnsurePassword(request.NewPassword, "newPassword", account.Handle, Me(account.Id).Email);
         var hash = Hasher.HashPassword(HasherUser, request.NewPassword!);
-        await database.WriteAsync(session =>
+        return await database.WriteAsync(session =>
         {
+            var token = ReplaceSessions(session, caller);
             session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
-            session.Execute("DELETE FROM sessions WHERE user_id = $id AND hash <> $current", ("$id", account.Id), ("$current", caller.Session));
             if (request.RevokeApiKeys is not false)
             {
                 session.Execute("DELETE FROM api_keys WHERE user_id = $id", ("$id", account.Id));
             }
+
+            return token;
         }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Sets a password without the current one; for the administration command. It is what ends a break-in, so nothing that
-    /// was signed in or could publish before is left.
+    /// was signed in or could publish before is left, and what is in progress is refused when it ends.
     /// </summary>
     public async Task ResetPasswordAsync(string handle, string? password, bool disableTwoFactor, CancellationToken cancellationToken)
     {
@@ -155,7 +164,8 @@ internal sealed class AccountService(
         var hash = Hasher.HashPassword(HasherUser, password!);
         await database.WriteAsync(session =>
         {
-            session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
+            session.Execute(
+                "UPDATE users SET password_hash = $hash, credentials_version = credentials_version + 1 WHERE id = $id", ("$hash", hash), ("$id", account.Id));
             session.Execute("DELETE FROM sessions WHERE user_id = $id", ("$id", account.Id));
             session.Execute("DELETE FROM api_keys WHERE user_id = $id", ("$id", account.Id));
             if (disableTwoFactor)
@@ -172,6 +182,7 @@ internal sealed class AccountService(
         var stored = Convert.ToBase64String(_totpProtector.Protect(secret));
         await database.WriteAsync(session =>
         {
+            caller.EnsureStillValid(session);
             if (session.Execute(
                 "UPDATE users SET totp_secret = $secret, totp_last_step = 0 WHERE id = $id AND totp_enabled = 0", ("$secret", stored), ("$id", caller.UserId)) == 0)
             {
@@ -201,7 +212,16 @@ internal sealed class AccountService(
 
         await database.WriteAsync(session =>
         {
-            session.Execute("UPDATE users SET totp_enabled = 1 WHERE id = $id", ("$id", account.Id));
+            caller.EnsureStillValid(session);
+
+            // The code proved this secret. Another setup may have replaced it since then.
+            if (session.Execute(
+                "UPDATE users SET totp_enabled = 1 WHERE id = $id AND totp_enabled = 0 AND totp_secret = $secret",
+                ("$id", account.Id), ("$secret", account.TotpSecret)) == 0)
+            {
+                throw RegistryProblem.Conflict("conflict", "The setup changed in the meantime. Start it again.");
+            }
+
             session.Execute("DELETE FROM recovery_codes WHERE user_id = $id", ("$id", account.Id));
             foreach (var code in codes)
             {
@@ -222,7 +242,11 @@ internal sealed class AccountService(
             await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
         }
 
-        await database.WriteAsync(session => RemoveTwoFactor(session, account.Id), cancellationToken).ConfigureAwait(false);
+        await database.WriteAsync(session =>
+        {
+            caller.EnsureStillValid(session);
+            RemoveTwoFactor(session, account.Id);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public IReadOnlyList<ApiKeyResponse> ApiKeys(long userId) => database.Read(session => session.All(
@@ -259,6 +283,7 @@ internal sealed class AccountService(
             Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)), name, scopes, pattern, now, now.AddDays(request.ExpiresInDays.Value), null, secret);
         await database.WriteAsync(session =>
         {
+            caller.EnsureStillValid(session);
             if (session.Number("SELECT count(*) FROM api_keys WHERE user_id = $id", ("$id", userId)) >= MaxApiKeys)
             {
                 throw RegistryProblem.Conflict("conflict", $"An account can have {MaxApiKeys} API keys. Delete one you no longer use.");
@@ -346,6 +371,20 @@ internal sealed class AccountService(
             cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Ends what the previous credentials opened: the sign-ins in progress and every session. The caller's one continues with
+    /// a new token, because somebody else may have the old one.
+    /// </summary>
+    /// <returns>The new token.</returns>
+    private static string ReplaceSessions(RegistrySession session, Caller caller)
+    {
+        caller.EnsureStillValid(session);
+        var token = Secrets.CreateToken();
+        session.Execute("UPDATE sessions SET hash = $new WHERE hash = $old", ("$new", Secrets.Hash(token)), ("$old", caller.Session));
+        session.Execute("DELETE FROM sessions WHERE user_id = $id AND hash <> $new", ("$id", caller.UserId), ("$new", Secrets.Hash(token)));
+        session.Execute("UPDATE users SET credentials_version = credentials_version + 1 WHERE id = $id", ("$id", caller.UserId));
+        return token;
+    }
 
     private static void RemoveTwoFactor(RegistrySession session, long userId)
     {
@@ -355,8 +394,9 @@ internal sealed class AccountService(
 
     // The condition is one of three constants in this class.
     private Account? Find(string condition, object value) => database.Read(session => session.First(
-        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step, disabled_at IS NOT NULL FROM users WHERE " + condition,
-        static row => new Account(row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5), row.GetBoolean(6)),
+        "SELECT id, handle, password_hash, totp_secret, totp_enabled, totp_last_step, disabled_at IS NOT NULL, credentials_version FROM users WHERE " + condition,
+        static row => new Account(
+            row.GetInt64(0), row.GetString(1), row.GetString(2), row.Text(3), row.GetBoolean(4), row.GetInt64(5), row.GetBoolean(6), row.GetInt64(7)),
         ("$value", value)));
 
     /// <summary>Checks a password: for a sign-in, or for the form field that a signed-in user filled in.</summary>
@@ -380,9 +420,7 @@ internal sealed class AccountService(
                 throttle.Fail(failed);
             }
 
-            throw new RegistryProblem(
-                field is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status400BadRequest, "invalid_credentials",
-                field is null ? "The account or the password is not correct." : "The password is not correct.", field);
+            throw field is null ? RegistryProblem.WrongSignIn() : RegistryProblem.Invalid("The password is not correct.", field, "invalid_credentials");
         }
 
         if (result == PasswordVerificationResult.SuccessRehashNeeded)

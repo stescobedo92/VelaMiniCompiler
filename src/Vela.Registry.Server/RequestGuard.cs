@@ -166,16 +166,24 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         EnsureSecure(context);
     }
 
-    /// <summary>Creates a session row and its cookie.</summary>
-    public async Task SignInAsync(HttpContext context, long userId)
+    /// <summary>Creates a session row and its cookie, unless the credentials changed after <paramref name="account"/> proved them.</summary>
+    public async Task SignInAsync(HttpContext context, ProvenAccount account)
     {
         var token = Secrets.CreateToken();
         var now = clock.GetUtcNow();
-        await database.WriteAsync(
-            session => session.Execute(
-                "INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at) VALUES($hash, $user, $now, $now, $expires)",
-                ("$hash", Secrets.Hash(token)), ("$user", userId), ("$now", now), ("$expires", now + SessionLifetime)),
-            context.RequestAborted).ConfigureAwait(false);
+        await database.WriteAsync(session =>
+        {
+            if (session.Execute(
+                """
+                INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at)
+                SELECT $hash, id, $now, $now, $expires FROM users WHERE id = $user AND credentials_version = $version AND disabled_at IS NULL
+                """,
+                ("$hash", Secrets.Hash(token)), ("$user", account.Id), ("$version", account.CredentialsVersion), ("$now", now),
+                ("$expires", now + SessionLifetime)) == 0)
+            {
+                throw RegistryProblem.WrongSignIn();
+            }
+        }, context.RequestAborted).ConfigureAwait(false);
         WriteCookie(context, token);
     }
 
@@ -192,6 +200,14 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         context.Response.Cookies.Delete(CookieName, CookieOptions());
     }
 
+    /// <summary>Sends the token of a session that was just created or got a new one.</summary>
+    public void WriteCookie(HttpContext context, string token)
+    {
+        var options = CookieOptions();
+        options.MaxAge = SessionLifetime;
+        context.Response.Cookies.Append(CookieName, token, options);
+    }
+
     private void EnsureSecure(HttpContext context)
     {
         if (settings.RequireHttps && !context.Request.IsHttps)
@@ -199,13 +215,6 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
             throw RegistryProblem.Forbidden(
                 "https_required", "Credentials are accepted only over HTTPS. Behind a proxy, check Registry__TrustedProxies and X-Forwarded-Proto.");
         }
-    }
-
-    private void WriteCookie(HttpContext context, string token)
-    {
-        var options = CookieOptions();
-        options.MaxAge = SessionLifetime;
-        context.Response.Cookies.Append(CookieName, token, options);
     }
 
     private CookieOptions CookieOptions() =>

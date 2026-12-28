@@ -53,6 +53,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
 
         (long Package, long Version) Authorize(RegistrySession session)
         {
+            caller.EnsureStillValid(session);
             var package = PackageCatalog.FindPackage(session, id);
             caller.EnsureScope(ApiKeyGrant.Unlist, id.ToLowerInvariant());
             EnsureModerator(session, caller, package, id);
@@ -71,6 +72,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
         var alternate = AccountService.Trim(request?.AlternateId, VelaPackageName.MaxLength, "alternateId")?.ToLowerInvariant();
         return database.WriteAsync(session =>
         {
+            caller.EnsureStillValid(session);
             var package = PackageCatalog.FindPackage(session, id);
             EnsureModerator(session, caller, package, id);
             var versionId = FindVersion(session, package, id, version);
@@ -92,6 +94,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
     /// <summary>Invites an owner. Nobody becomes the owner of a package without accepting.</summary>
     public Task InviteAsync(Caller caller, string id, HandleRequest request, CancellationToken cancellationToken) => database.WriteAsync(session =>
     {
+        caller.EnsureStillValid(session);
         var package = PackageCatalog.FindPackage(session, id);
         EnsureOwner(session, caller, package, id);
         var user = FindUser(session, request.Handle, "handle");
@@ -121,6 +124,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
     /// <summary>Removes an owner together with the invitations that they sent, or withdraws an invitation.</summary>
     public Task RemoveOwnerAsync(Caller caller, string id, string handle, CancellationToken cancellationToken) => database.WriteAsync(session =>
     {
+        caller.EnsureStillValid(session);
         var package = PackageCatalog.FindPackage(session, id);
         EnsureOwner(session, caller, package, id);
         var user = FindUser(session, handle, null);
@@ -155,6 +159,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
 
     public Task AnswerInvitationAsync(Caller caller, string id, bool accept, CancellationToken cancellationToken) => database.WriteAsync(session =>
     {
+        caller.EnsureStillValid(session);
         var package = PackageCatalog.FindPackage(session, id);
         if (session.Execute("DELETE FROM invitations WHERE package_id = $package AND user_id = $user", ("$package", package), ("$user", caller.UserId)) == 0)
         {
@@ -199,7 +204,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
         "SELECT p.prefix, u.handle FROM prefixes p JOIN users u ON u.id = p.user_id ORDER BY p.prefix",
         static row => new PrefixEntry(row.GetString(0), row.GetString(1))));
 
-    public async Task<PrefixEntry> ReservePrefixAsync(PrefixEntry request, CancellationToken cancellationToken)
+    public async Task<PrefixEntry> ReservePrefixAsync(Caller caller, PrefixEntry request, CancellationToken cancellationToken)
     {
         var prefix = NormalizePrefix(request.Prefix);
         if (!VelaPackageName.IsValid(prefix))
@@ -209,6 +214,7 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
 
         return await database.WriteAsync(session =>
         {
+            caller.EnsureStillValid(session);
             var user = FindUser(session, request.Owner, "owner");
             if (session.Execute("INSERT INTO prefixes(prefix, user_id) VALUES($prefix, $user) ON CONFLICT DO NOTHING", ("$prefix", prefix), ("$user", user)) == 0)
             {
@@ -220,8 +226,9 @@ internal sealed class PackageManager(RegistryDatabase database, TargetsPublisher
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task ReleasePrefixAsync(string text, CancellationToken cancellationToken) => database.WriteAsync(session =>
+    public Task ReleasePrefixAsync(Caller caller, string text, CancellationToken cancellationToken) => database.WriteAsync(session =>
     {
+        caller.EnsureStillValid(session);
         var prefix = NormalizePrefix(text);
         if (session.Execute("DELETE FROM prefixes WHERE prefix = $prefix", ("$prefix", prefix)) == 0)
         {

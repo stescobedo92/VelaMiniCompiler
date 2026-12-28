@@ -167,7 +167,10 @@ internal static class RegistrySchema
             id INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL, detail TEXT NOT NULL);
         ALTER TABLE tuf_targets ADD COLUMN signature TEXT NOT NULL DEFAULT '';
         ALTER TABLE tuf_targets DROP COLUMN content;
-        """
+        """,
+
+        // Grows when the password or two-factor authentication changes, so that a sign-in that began before does not count.
+        "ALTER TABLE users ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 0;"
     ];
 
     public static void Migrate(RegistrySession session) => Migrate(session, Steps.Length);

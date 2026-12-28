@@ -448,9 +448,9 @@ public sealed class AccountTests
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await bea.DeleteAsync("api/v1/account/api-keys/" + id));
     }
 
-    private static string Code(RegistryFixture registry, byte[] secret) => OneTimeCodes.Compute(secret, registry.Clock.GetUtcNow().ToUnixTimeSeconds() / 30);
+    internal static string Code(RegistryFixture registry, byte[] secret) => OneTimeCodes.Compute(secret, registry.Clock.GetUtcNow().ToUnixTimeSeconds() / 30);
 
-    private static byte[] DecodeBase32(string text)
+    internal static byte[] DecodeBase32(string text)
     {
         var bits = string.Concat(text.Select(static character => Convert.ToString("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".IndexOf(character, StringComparison.Ordinal), 2).PadLeft(5, '0')));
         return Enumerable.Range(0, bits.Length / 8).Select(index => Convert.ToByte(bits.Substring(index * 8, 8), 2)).ToArray();

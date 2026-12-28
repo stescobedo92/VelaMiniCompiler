@@ -12,6 +12,10 @@
 - The installers, the portable archives and the `install-local` scripts include the debug adapter `vela-dap`. Until 0.14 it had to be built from the repository. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/debugging.html).
 - **HTTP:** `http.use_jwt_public_keys` checks tokens that another program signed with RS256 or ES256. The server only has the public keys, so it cannot create tokens. Each key has one algorithm, which the header of a token cannot change. See the [guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/protect-api.html#public-keys).
 
+### Security
+
+- **Registry server:** after a change of password or `reset-password`, the server refuses the sign-ins and requests that began before with the previous credentials. The session that changes the password gets a new token.
+
 ### Documentation
 
 - The [stability policy](https://stescobedo92.github.io/VelaMiniCompiler/reference/stability.html) says what 1.x will keep compatible, how a function is retired, how long each version gets fixes and what 1.0 still needs.

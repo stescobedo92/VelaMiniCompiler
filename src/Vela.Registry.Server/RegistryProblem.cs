@@ -28,6 +28,10 @@ internal sealed class RegistryProblem(int status, string code, string detail, st
     public static RegistryProblem Unauthenticated(string detail = "Sign in to continue.") =>
         new(StatusCodes.Status401Unauthorized, "unauthenticated", detail);
 
+    /// <summary>Refuses a sign-in with the same answer for an unknown account, a wrong password and one that just changed.</summary>
+    public static RegistryProblem WrongSignIn() =>
+        new(StatusCodes.Status401Unauthorized, "invalid_credentials", "The account or the password is not correct.");
+
     public IResult ToResult() => Create(Status, Code, Message, Field);
 
     public static IResult Create(int status, string code, string detail, string? field = null)

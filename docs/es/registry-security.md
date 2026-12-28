@@ -100,6 +100,7 @@ La versión, su lugar en la búsqueda y la nueva lista firmada se hacen visibles
 - Las sesiones duran 14 días en una cookie `Secure`, `HttpOnly` y `SameSite=Strict`. Una solicitud que use la cookie para cambiar algo debe proceder del propio sitio.
 - Las claves de API y las sesiones son aleatorias y la base de datos solo contiene sus resúmenes. No aparecen nunca en el registro de eventos.
 - Crear una clave de API exige otra vez la contraseña cuando pasaron más de diez minutos desde el inicio de sesión. Cambiar la contraseña cierra las demás sesiones y borra las claves de API, salvo que la persona decida conservarlas. `reset-password` las borra siempre.
+- Tras cualquiera de los dos cambios, el servidor rechaza los inicios de sesión y las solicitudes que empezaron antes con las credenciales anteriores. La sesión que cambió la contraseña sigue con un token nuevo, así que una copia de su cookie deja de servir.
 - Una invitación para ser propietario se retira cuando deja de serlo quien la envió. Los propietarios pueden ver y retirar las pendientes.
 
 Hay dos puntos que requieren tu atención.

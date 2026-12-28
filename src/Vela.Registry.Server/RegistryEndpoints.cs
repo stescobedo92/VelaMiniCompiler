@@ -116,16 +116,16 @@ internal static class RegistryEndpoints
         auth.MapPost("/register", static async (HttpContext context, RequestGuard guard, AccountService accounts, RegisterRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
-            var user = await accounts.RegisterAsync(request, context.RequestAborted);
-            await guard.SignInAsync(context, user);
-            return Results.Json(accounts.Me(user), RegistryJsonContext.Default.MeResponse, statusCode: StatusCodes.Status201Created);
+            var account = await accounts.RegisterAsync(request, context.RequestAborted);
+            await guard.SignInAsync(context, account);
+            return Results.Json(accounts.Me(account.Id), RegistryJsonContext.Default.MeResponse, statusCode: StatusCodes.Status201Created);
         }).RequireRateLimiting(AuthPolicy);
         auth.MapPost("/login", static async (HttpContext context, RequestGuard guard, AccountService accounts, LoginRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
-            var user = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
-            await guard.SignInAsync(context, user);
-            return accounts.Me(user);
+            var account = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
+            await guard.SignInAsync(context, account);
+            return accounts.Me(account.Id);
         }).RequireRateLimiting(AuthPolicy);
         auth.MapPost("/logout", static async (HttpContext context, RequestGuard guard) =>
         {
@@ -144,7 +144,7 @@ internal static class RegistryEndpoints
         });
         account.MapPut("/password", static async (HttpContext context, RequestGuard guard, AccountService accounts, PasswordRequest request) =>
         {
-            await accounts.ChangePasswordAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, await accounts.ChangePasswordAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted));
             return Results.NoContent();
         }).RequireRateLimiting(AuthPolicy);
         account.MapPost("/two-factor/setup", static async (HttpContext context, RequestGuard guard, AccountService accounts) =>
@@ -224,14 +224,12 @@ internal static class RegistryEndpoints
         });
         admin.MapPost("/prefixes", static async (HttpContext context, RequestGuard guard, PackageManager packages, PrefixEntry request) =>
         {
-            await guard.RequireAdminAsync(context);
-            return Results.Json(
-                await packages.ReservePrefixAsync(request, context.RequestAborted), RegistryJsonContext.Default.PrefixEntry, statusCode: StatusCodes.Status201Created);
+            var reserved = await packages.ReservePrefixAsync(await guard.RequireAdminAsync(context), request, context.RequestAborted);
+            return Results.Json(reserved, RegistryJsonContext.Default.PrefixEntry, statusCode: StatusCodes.Status201Created);
         });
         admin.MapDelete("/prefixes/{prefix}", static async (HttpContext context, RequestGuard guard, PackageManager packages, string prefix) =>
         {
-            await guard.RequireAdminAsync(context);
-            await packages.ReleasePrefixAsync(prefix, context.RequestAborted);
+            await packages.ReleasePrefixAsync(await guard.RequireAdminAsync(context), prefix, context.RequestAborted);
             return Results.NoContent();
         });
         admin.MapGet("/reports", static async (HttpContext context, RequestGuard guard, PackageManager packages, int? skip, int? take) =>
