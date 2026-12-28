@@ -94,6 +94,106 @@ internal sealed partial class CSharpEmitter
         }
     }
 
+    /// <summary>
+    /// Records what is known after a statement that computes a value: the elements that it reads or changes exist, so their
+    /// indexes are not negative and can grow by one. A real number can wait for its test, so its index proves nothing yet.
+    /// </summary>
+    /// <param name="changed">The variable that takes the value of the expression, whose previous value was the index.</param>
+    private void AssumeDone(ExpressionSyntax expression, string? changed, Scope scope)
+    {
+        if (!_optimize || _hasClosures)
+        {
+            return;
+        }
+
+        if (Semantics.OperationTree.Walk(expression).Any(node => node is AssignmentExpressionSyntax ? !ReferenceEquals(node, expression)
+            : node is IndexExpressionSyntax read && ElementType(read, scope) is not { Name: "Int" or "Long" or "UInt" or "Bool" or "Array" or "List" }))
+        {
+            return;
+        }
+
+        if (expression is AssignmentExpressionSyntax assignment)
+        {
+            AssumeReads(assignment.Target, scope, changed);
+            expression = assignment.Value;
+        }
+
+        AssumeReads(expression, scope, changed);
+    }
+
+    /// <summary>Records that the elements that an expression always reads exist.</summary>
+    /// <param name="changed">A variable that has another value since then, or null.</param>
+    private void AssumeReads(ExpressionSyntax expression, Scope scope, string? changed)
+    {
+        while (true)
+        {
+            switch (expression)
+            {
+                case ParenthesizedExpressionSyntax group:
+                    expression = group.Expression;
+                    continue;
+                case UnaryExpressionSyntax operation:
+                    expression = operation.Operand;
+                    continue;
+                case MemberAccessExpressionSyntax member:
+                    expression = member.Receiver;
+                    continue;
+                case CallExpressionSyntax { TypeArguments.Count: 0, Callee: NameExpressionSyntax function, Arguments: [{ IsNamed: false } argument] } when TryGetNumericType(function.Identifier.Text, out _):
+                    expression = argument.Expression;
+                    continue;
+                case BinaryExpressionSyntax operation:
+                    if (operation.OperatorToken.Kind is not (TokenKind.AmpersandAmpersand or TokenKind.PipePipe))
+                    {
+                        AssumeReads(operation.Right, scope, changed);
+                    }
+
+                    expression = operation.Left;
+                    continue;
+                case IndexExpressionSyntax read:
+                    if (ElementType(read, scope) is not null)
+                    {
+                        AssumeIndex(read.Index, scope, changed);
+                    }
+
+                    AssumeReads(read.Index, scope, changed);
+                    expression = read.Receiver;
+                    continue;
+                default:
+                    return;
+            }
+        }
+    }
+
+    /// <summary>Records that a list or an array has an element with an index, such as <c>i</c>, <c>i + 1</c> or <c>i - 1</c>.</summary>
+    private void AssumeIndex(ExpressionSyntax index, Scope scope, string? changed)
+    {
+        var (name, offset) = Unwrap(index) switch
+        {
+            BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus, Right: LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long value } } } sum => (Unwrap(sum.Left), value),
+            BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Plus, Left: LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long value } } } sum => (Unwrap(sum.Right), value),
+            BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus, Right: LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: long value } } } difference => (Unwrap(difference.Left), -value),
+            var other => (other, 0L)
+        };
+        if (name is NameExpressionSyntax variable && variable.Identifier.Text != changed && Math.Abs(offset) <= int.MaxValue)
+        {
+            // The number of elements is an Int, so the last index is smaller than the largest one.
+            Refine(name, TokenKind.GreaterOrEqual, ValueRange.Of(-offset), scope);
+            Refine(name, TokenKind.Less, ValueRange.Of(int.MaxValue - offset), scope);
+        }
+    }
+
+    /// <summary>Returns the type of an element of a list or an array that a variable has, or null for any other expression.</summary>
+    private static VelaType? ElementType(IndexExpressionSyntax read, Scope scope)
+    {
+        var collection = Unwrap(read.Receiver) switch
+        {
+            NameExpressionSyntax name when scope.TryLookup(name.Identifier.Text, out var variable) => variable.Type,
+            IndexExpressionSyntax outer => ElementType(outer, scope),
+            _ => null
+        };
+        return collection is { Name: "Array" or "List", TypeArguments: [var element] } ? element : null;
+    }
+
     private void AssumeCore(ExpressionSyntax condition, bool truth, Scope scope)
     {
         switch (condition)
@@ -112,19 +212,14 @@ internal sealed partial class CSharpEmitter
                 AssumeCore(either.Left, false, scope);
                 AssumeCore(either.Right, false, scope);
                 return;
-            case BinaryExpressionSyntax comparison:
-                var operation = truth ? comparison.OperatorToken.Kind : Opposite(comparison.OperatorToken.Kind);
-                if (operation is not { } known)
+            default:
+                AssumeReads(condition, scope, changed: null);
+                if (condition is BinaryExpressionSyntax comparison
+                    && (truth ? comparison.OperatorToken.Kind : Opposite(comparison.OperatorToken.Kind)) is { } operation
+                    && RangeOf(comparison.Left, scope) is { } left && RangeOf(comparison.Right, scope) is { } right)
                 {
-                    return;
-                }
-
-                var left = RangeOf(comparison.Left, scope);
-                var right = RangeOf(comparison.Right, scope);
-                if (left is { } leftRange && right is { } rightRange)
-                {
-                    Refine(comparison.Left, known, rightRange, scope);
-                    Refine(comparison.Right, Mirror(known), leftRange, scope);
+                    Refine(comparison.Left, operation, right, scope);
+                    Refine(comparison.Right, Mirror(operation), left, scope);
                 }
 
                 return;

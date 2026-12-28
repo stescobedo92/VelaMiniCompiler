@@ -167,6 +167,7 @@ internal sealed partial class CSharpEmitter
                 return false;
             case HirBinding local:
                 EmitVariable(local, scope, following);
+                AssumeDone(local.Initializer, local.Name.Text, scope);
                 return false;
             case HirDeclaration { Syntax: ConstStatementSyntax constant }:
                 EmitLocalConstant(constant, scope);
@@ -189,7 +190,9 @@ internal sealed partial class CSharpEmitter
             case HirProtect guard:
                 return EmitTry(guard.Syntax, scope, returnType, isTail);
             case HirEvaluate eval:
-                return EmitExpressionStatement(eval.Expression, scope, returnType, isTail);
+                var isResult = EmitExpressionStatement(eval.Expression, scope, returnType, isTail);
+                AssumeDone(eval.Expression, eval.Expression is AssignmentExpressionSyntax { Target: NameExpressionSyntax changed } ? changed.Identifier.Text : null, scope);
+                return isResult;
             case HirBranch conditional:
                 return EmitIf(conditional, scope, returnType, isTail);
             case HirFor loop:
@@ -679,6 +682,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine($"if ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
+        AssumeDone(conditional.Condition, changed: null, scope);
         var thenScope = new Scope(scope);
         Assume(conditional.Condition, true, thenScope);
         var thenReturns = EmitBlock(conditional.Then, thenScope, returnType, isTail);
