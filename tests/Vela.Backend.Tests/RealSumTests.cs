@@ -378,6 +378,7 @@ public sealed class RealSumTests
     [InlineData("for s in shapes { total -= s.area(scale); }")]
     [InlineData("for s in shapes { total = total - s.area(scale) * 2.0; }")]
     [InlineData("for s in shapes { let a = s.area(scale); total += a; other -= a * a; }")]
+    [InlineData("for s in shapes { let double_scale = scale * 2.0; total += s.area(double_scale); }")]
     [InlineData("for s in shapes { let a = s.area(scale); let b = 1.0 / (a - 6.0); total += b; }")]
     [InlineData("for x in numbers { let next = total * 0.5 + x; total = next; }")]
     [InlineData("for x in numbers { let next = total * 2.0 + x; other = total; total = next; }")]
@@ -406,6 +407,7 @@ public sealed class RealSumTests
     [InlineData("for x in array { total += x * scale; }")]
     [InlineData("for x in copied(numbers) { total += x; }")] // The call prints, so it can only run once.
     [InlineData("for k in wholes { total += Double(k) * scale; }")]
+    [InlineData("for k in wholes { total += Double(k) * 2.0 * scale; }")]
     [InlineData("for p in points { total += p.x * p.y; }")]
     [InlineData("for p in points { total += p.dot(scale); }")]
     [InlineData("for x in numbers { for y in numbers { total += x * y; } }")]
@@ -430,6 +432,11 @@ public sealed class RealSumTests
     [InlineData("for x in numbers { let y = loud(x); total += y; }")]
     [InlineData("for x in numbers { let y = 1.0 / x; loud(y); }")]
     [InlineData("for s in shapes { total += 1.0 / s.area(scale); }")]
+    [InlineData("for s in shapes { total += s.area(scale * 2.0); }")]
+    [InlineData("for p in points { total += p.twice(scale); }")]
+    [InlineData("for k in wholes { total += Double(k * 2); }")]
+    [InlineData("for x in numbers { total += larger(x); }")]
+    [InlineData("for x in numbers { total += math.round(x, 2); }")]
     [InlineData("for x in numbers { total = 1.0 / (total * x * 1.0e200); }")] // Two values that no sum shows cost more than their tests.
     [InlineData("for x in numbers { let a = x * 1.0e200; let b = x * 1.0e300; total += 1.0 / a + 1.0 / b; }")]
     [InlineData("for part in text.split(\"1,2,3\", \",\") { total += Double(text.length(part)); }")]
@@ -713,7 +720,8 @@ public sealed class RealSumTests
 
     /// <summary>A loop over lists of many lengths, where some elements or none are so large or so small that something fails.</summary>
     private static string Program(string loop) => Types + $$"""
-        record Point { x: Double; y: Double; fn dot(k: Double) -> Double { return self.x * k + self.y * k; } }
+        record Point { x: Double; y: Double; fn dot(k: Double) -> Double { return self.x * k + self.y * k; } fn twice(k: Double) -> Double { return self.dot(k) * 2.0; } }
+        fn larger(value: Double) -> Double { return if value > 1.0 { value } else { 1.0 }; }
         fn square(value: Double) -> Double { return value * value; }
         fn loud(value: Double) -> Double { print(value); return value; }
         fn copied(numbers: List<Double>) -> List<Double> { print("copied"); let result = List<Double>(); for x in numbers { result.append(x); } return result; }

@@ -74,17 +74,19 @@ Una operación con `Double` o `Float` falla cuando su resultado es infinito o in
 
 | Código | Qué comprueba el programa |
 | --- | --- |
-| `total + shape.area(scale)` | Solo la suma. El método tiene que ser un único `return` corto con operaciones, campos y parámetros. Con una interfaz, todas las clases que la implementan necesitan un método así |
+| `total + shape.area(scale)` | Solo la suma. El método tiene que ser un único `return` corto con operaciones de números reales, campos y parámetros, y cada argumento, un valor sin operaciones. Con una interfaz, todas las clases que la implementan necesitan un método así |
 | `for x in numbers { total += x; }` | Las variables, una vez, al terminar el bucle, a partir de 12 elementos. El bucle recorre una `List` o un `Array`, y cada instrucción de su cuerpo da un `Double` o `Float` a un `let` o a una variable local declarada antes del bucle |
 
 Si una comprobación falla, el programa repite esas operaciones y comprueba cada una. El fallo tiene el mismo mensaje y la misma línea, y las variables tienen los mismos valores. Por eso, en un bucle con muchos elementos el fallo llega después de leerlos todos.
 
-Un bucle que llama a un método de una interfaz solo tiene la comprobación única de la segunda fila en un programa nativo, el que crea `vela build`. Con `vela run` tiene una comprobación en cada vuelta, porque ahí .NET compila mejor estas llamadas si el bucle se queda en su sitio.
+Un bucle que llama a un método de una interfaz solo tiene la comprobación única de la segunda fila en un programa nativo, el que crea `vela build`. Con `vela run` tiene una comprobación en cada vuelta, porque ahí .NET compila mejor estas llamadas si el bucle se queda en su sitio. Ahí, cada uno de los demás bucles de la segunda fila tarda alrededor de medio milisegundo más la primera vez que tiene 12 elementos, porque .NET lo compila en ese momento.
 
 Estos bucles comprueban cada vuelta:
 
-- Los que tienen un `if`, un `var`, un contador como `count += 1`, un `let` que no es un número real, un `print` o un cambio en un campo. Si necesitas contar y sumar, `numbers.count` o un segundo bucle mantienen rápida la suma.
-- Los que llaman a una función con más de una instrucción, o a una como `math.sin` o `math.pow`. Las funciones con un único `return`, `math.sqrt`, `math.abs`, `math.min`, `math.max` y las que redondean no lo impiden.
+- Los que tienen un `if`, un `var`, un contador como `count += 1`, un `let` que no es un número real, un `print`, un cambio en un campo o un patrón como `for (precio, unidades) in lineas`. Si necesitas contar y sumar, `numbers.count` o un segundo bucle mantienen rápida la suma.
+- Los que llaman a una función o un método de tu programa, salvo que sea un único `return` corto con operaciones. Un `if` en ese `return` conserva las comprobaciones, igual que un método que llama a otro.
+- Los que usan `math.sin`, `math.pow` o un redondeo con decimales, como `math.round(x, 2)`. `math.sqrt`, `math.abs`, `math.min`, `math.max` y los redondeos sin decimales no lo impiden.
+- Los que tienen una operación en el argumento de un método, como `total += item.cost(tasa * 2.0)`, u operaciones con `Int`, como `Double(unidades * 2)`. Escribe `let doble = tasa * 2.0; total += item.cost(doble);` y `Double(unidades) * 2.0`.
 - Los que tienen dos o más valores que las variables no muestran, como `1.0 / (x * a) + 1.0 / (x * b)` o `math.min(x * a, 5.0) + math.min(x * b, 6.0)`: un divisor puede ser infinito y su cociente, cero, y un mínimo puede ocultar un operando infinito.
 - Los que recorren una fila de una `List<List<Double>>` creada en la misma función.
 - Los de un método de un `struct` que usan `self`, y los de una función que contiene una lambda.
