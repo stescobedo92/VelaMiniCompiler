@@ -53,10 +53,10 @@ jobs:
 
       - name: Plant a weakness in each language
         run: |
-          mkdir -p planted/.github/workflows
-          cd planted
-          # Empty, so that the project does not take the settings of the repository.
-          echo '<Project />' > Directory.Build.props
+          # Only the planted files stay. CodeQL reads the folder of the job, whatever "source-root" says, and the project
+          # must not take the settings of the repository.
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          mkdir -p .github/workflows
           cat > Planted.csproj <<'EOF'
           <Project Sdk="Microsoft.NET.Sdk">
             <PropertyGroup>
@@ -101,11 +101,10 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          source-root: planted
 
       - name: Build for CodeQL
         if: matrix.language == 'csharp'
-        run: dotnet build planted/Planted.csproj --configuration Release
+        run: dotnet build Planted.csproj --configuration Release
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
