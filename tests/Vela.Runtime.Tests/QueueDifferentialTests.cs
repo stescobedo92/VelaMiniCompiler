@@ -211,11 +211,11 @@ public sealed class QueueDifferentialTests
         Assert.All(removed, static reference => Assert.False(reference.IsAlive));
         GC.KeepAlive(collections);
 
-        // Each collection loses its values in one way only, because clearing it would hide a value that another way left there.
+        // No collection is both popped and cleared, because clearing it would hide a value that a pop left there.
         [MethodImpl(MethodImplOptions.NoInlining)]
         static (object[] Collections, WeakReference[] Removed) AddAndRemove()
         {
-            var values = Enumerable.Range(0, 7).Select(static index => new string((char)('a' + index), 3)).ToArray();
+            var values = Enumerable.Range(0, 8).Select(static index => new string((char)('a' + index), 3)).ToArray();
             var queue = new VelaPriorityQueue<string>();
             queue.Push(values[0]);
             queue.Push(values[1]);
@@ -235,7 +235,10 @@ public sealed class QueueDifferentialTests
             var ring = new RingBuffer<string>(4);
             _ = ring.TryEnqueue(values[6]);
             _ = ring.Dequeue();
-            return ([queue, clearedQueue, deque, clearedDeque, ring], Array.ConvertAll(values, static value => new WeakReference(value)));
+            var clearedRing = new RingBuffer<string>(4);
+            _ = clearedRing.TryEnqueue(values[7]);
+            clearedRing.Clear();
+            return ([queue, clearedQueue, deque, clearedDeque, ring, clearedRing], Array.ConvertAll(values, static value => new WeakReference(value)));
         }
     }
 
