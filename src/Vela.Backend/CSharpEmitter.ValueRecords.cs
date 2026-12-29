@@ -154,10 +154,13 @@ internal sealed partial class CSharpEmitter
         return _capturedNames.Contains(name);
     }
 
-    private void InspectStatements(IReadOnlyList<StatementSyntax>? statements)
+    /// <summary>Starts a function with these statements, and with a scope that has its parameters.</summary>
+    private void InspectStatements(IReadOnlyList<StatementSyntax>? statements, Scope? scope)
     {
         _statements = statements;
         _capturedNames = null;
+        _functionScope = scope;
+        _bodyVariables = null;
     }
 
     /// <param name="Fields">The values that it has, also inside other records.</param>

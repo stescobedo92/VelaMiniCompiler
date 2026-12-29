@@ -626,27 +626,32 @@ internal sealed partial class CSharpEmitter
         _ => false
     };
 
-    private bool IsPlainArithmetic(ExpressionSyntax expression) => expression switch
+    /// <summary>Whether an expression only computes a value, so nothing can change while the program does it.</summary>
+    private bool IsPlainArithmetic(ExpressionSyntax expression) => IsPlainArithmetic(expression, CallsVariable);
+
+    /// <param name="callsVariable">Whether a call can be to a variable of the function that has the expression.</param>
+    private bool IsPlainArithmetic(ExpressionSyntax expression, Func<CallExpressionSyntax, bool> callsVariable) => expression switch
     {
         LiteralExpressionSyntax or NameExpressionSyntax => true,
-        MemberAccessExpressionSyntax member => IsPlainArithmetic(member.Receiver),
-        IndexExpressionSyntax index => IsPlainArithmetic(index.Receiver) && IsPlainArithmetic(index.Index),
-        ParenthesizedExpressionSyntax group => IsPlainArithmetic(group.Expression),
-        UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation => IsPlainArithmetic(negation.Operand),
+        MemberAccessExpressionSyntax member => IsPlainArithmetic(member.Receiver, callsVariable),
+        IndexExpressionSyntax index => IsPlainArithmetic(index.Receiver, callsVariable) && IsPlainArithmetic(index.Index, callsVariable),
+        ParenthesizedExpressionSyntax group => IsPlainArithmetic(group.Expression, callsVariable),
+        UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation => IsPlainArithmetic(negation.Operand, callsVariable),
         BinaryExpressionSyntax
         {
             OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
                 or TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret or TokenKind.LessLess or TokenKind.GreaterGreater
         } binary =>
-            IsPlainArithmetic(binary.Left) && IsPlainArithmetic(binary.Right),
-        CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call) && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression)),
+            IsPlainArithmetic(binary.Left, callsVariable) && IsPlainArithmetic(binary.Right, callsVariable),
+        CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call, callsVariable)
+            && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression, callsVariable)),
         _ => false
     };
 
-    private bool IsPlainFunction(CallExpressionSyntax call) => call.Callee switch
+    private bool IsPlainFunction(CallExpressionSyntax call, Func<CallExpressionSyntax, bool> callsVariable) => !callsVariable(call) && call.Callee switch
     {
         NameExpressionSyntax name when TryGetNumericType(name.Identifier.Text, out _) => true,
-        _ when CalledFunction(call) is { } function => IsExpandable(function),
+        _ when CalledFunction(call) is { } function => IsExpandable(function) && HasPlainDefaults(call, function),
         _ => IsMathFunction(call)
     };
 

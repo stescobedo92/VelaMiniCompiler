@@ -1,5 +1,6 @@
 using Vela.Backend.Optimization;
 using Vela.Backend.Semantics;
+using Vela.Core.Lexing;
 using Vela.Core.Syntax;
 
 namespace Vela.Backend;
@@ -13,6 +14,10 @@ internal sealed partial class CSharpEmitter
     // Counts the functions that a function expands, so that a chain of them cannot make the program much larger.
     private const int MaximumExpandedNodes = 120;
     private const int MaximumRepeatedCode = 200;
+
+    // The variables that the current function has at its start, and the ones that its body declares when something has asked for them.
+    private Scope? _functionScope;
+    private Dictionary<string, bool>? _bodyVariables;
 
     private readonly Dictionary<FunctionDeclarationSyntax, int> _expandedNodes = new(ReferenceEqualityComparer.Instance);
 
@@ -41,7 +46,8 @@ internal sealed partial class CSharpEmitter
 
         // A function that reaches itself through others finds this zero, and none of them is expanded.
         _expandedNodes[function] = 0;
-        if (_semantic is not null || function.GenericParameters.Count > 0 || !IsShort(function, null) || OnlyResult(function) is not { } result || !IsPlainArithmetic(result))
+        if (_semantic is not null || function.GenericParameters.Count > 0 || !IsShort(function, null) || OnlyResult(function) is not { } result
+            || !IsPlainArithmetic(result, call => CallsParameter(call, function)))
         {
             return 0;
         }
@@ -49,11 +55,91 @@ internal sealed partial class CSharpEmitter
         var nodes = 0;
         foreach (var node in OperationTree.Walk(result))
         {
-            nodes += node is CallExpressionSyntax call && CalledFunction(call) is { } called ? ExpandedNodes(called) : 1;
+            nodes += node is CallExpressionSyntax call && CalledFunction(call) is { } called ? ExpandedNodes(called) + DefaultNodes(call, called) : 1;
         }
 
         return _expandedNodes[function] = nodes <= MaximumExpandedNodes ? nodes : 0;
     }
+
+    /// <summary>Returns the size of the values that a call leaves out, which are written where the call is.</summary>
+    private static int DefaultNodes(CallExpressionSyntax call, FunctionDeclarationSyntax function) =>
+        function.Parameters.Skip(call.Arguments.Count).Sum(static parameter => parameter.DefaultValue is { } value ? OperationTree.Walk(value).Count() : 0);
+
+    /// <summary>Whether the parameters that a call leaves out have a value that calls nothing, because a function could do anything.</summary>
+    private bool HasPlainDefaults(CallExpressionSyntax call, FunctionDeclarationSyntax function) =>
+        call.Arguments.Count == function.Parameters.Count
+        || (call.Arguments.All(static argument => !argument.IsNamed)
+            && function.Parameters.Skip(call.Arguments.Count).All(parameter => parameter.DefaultValue is { } value && IsPlainArithmetic(value, static _ => true)));
+
+    /// <summary>Whether a call in a function is to one of its parameters, or to a method of one.</summary>
+    private static bool CallsParameter(CallExpressionSyntax call, FunctionDeclarationSyntax function) =>
+        (call.Callee is MemberAccessExpressionSyntax member ? member.Receiver : call.Callee) is NameExpressionSyntax { Identifier.Text: var name }
+        && function.Parameters.Any(parameter => parameter.Identifier.Text == name);
+
+    /// <summary>
+    /// Whether a call can be to a variable of the current function. One that has a function hides any function with its name,
+    /// and any variable hides the module with its name.
+    /// </summary>
+    private bool CallsVariable(CallExpressionSyntax call) => call.Callee switch
+    {
+        // Nobody knows the variables of the code around here. A default value belongs to another function than the one that has the call.
+        NameExpressionSyntax or MemberAccessExpressionSyntax when _statements is null || _functionScope is null || _isEmittingDefaultValue => true,
+        NameExpressionSyntax { Identifier.Text: var name } => (_functionScope.TryLookup(name, out var variable) && variable.Type.Name == "Fn")
+            || (BodyVariables.TryGetValue(name, out var canBeFunction) && canBeFunction),
+        MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax { Identifier.Text: var name } } =>
+            _functionScope.TryLookup(name, out _) || BodyVariables.ContainsKey(name),
+        _ => false
+    };
+
+    /// <summary>Gets the names that the current function gives to a value anywhere in its body, and whether that can be a function.</summary>
+    private Dictionary<string, bool> BodyVariables
+    {
+        get
+        {
+            if (_bodyVariables is null)
+            {
+                // The value of a variable can be a call to another one, which is already here because the source declares it before.
+                _bodyVariables = new(StringComparer.Ordinal);
+                foreach (var (name, type, value) in (_statements ?? []).SelectMany(static statement => OperationTree.Walk(statement)).SelectMany(DeclaredNames))
+                {
+                    _bodyVariables[name.Text] = _bodyVariables.GetValueOrDefault(name.Text)
+                        || (type is null ? value is null || CanBeFunction(value) : type is FunctionTypeSyntax);
+                }
+            }
+
+            return _bodyVariables;
+        }
+    }
+
+    /// <summary>Returns the names that a node gives to values, with the type or the value that the source has for each one.</summary>
+    private static IEnumerable<(SyntaxToken Name, TypeSyntax? Type, ExpressionSyntax? Value)> DeclaredNames(SyntaxNode node) => node switch
+    {
+        LetStatementSyntax let => [(let.Identifier, let.Type, let.Initializer)],
+        VarStatementSyntax variable => [(variable.Identifier, variable.Type, variable.Initializer)],
+        ConstStatementSyntax constant => [(constant.Identifier, constant.Type, constant.Initializer)],
+        ParameterSyntax parameter => [(parameter.Identifier, parameter.Type, null)],
+        CatchClauseSyntax clause => [(clause.Identifier, clause.ExceptionType, null)],
+        ForStatementSyntax { DestructuringBindings: null } loop => [(loop.Identifier, null, loop.Collection as RangeExpressionSyntax)],
+        ForStatementSyntax { DestructuringBindings: { } names } => names.Select(WithoutValue),
+        TupleDestructuringStatementSyntax tuple => tuple.Bindings.Select(WithoutValue),
+        RecordDestructuringStatementSyntax record => record.Fields.Select(WithoutValue),
+        VariantMatchPatternSyntax pattern => pattern.Bindings.Select(WithoutValue),
+        _ => []
+    };
+
+    private static (SyntaxToken Name, TypeSyntax? Type, ExpressionSyntax? Value) WithoutValue(SyntaxToken name) => (name, null, null);
+
+    /// <summary>Whether the value that the source gives to a variable of the current function can be a function.</summary>
+    private bool CanBeFunction(ExpressionSyntax value) => Unwrap(value) switch
+    {
+        LiteralExpressionSyntax or InterpolatedStringExpressionSyntax or BinaryExpressionSyntax or UnaryExpressionSyntax or TupleExpressionSyntax
+            or ListExpressionSyntax or RangeExpressionSyntax => false,
+        // The language has its own function with this name, whatever the program declares.
+        CallExpressionSyntax { Callee: NameExpressionSyntax { Identifier.Text: "unbox" } } => true,
+        // A variable can have a function that returns another one, and a generic function can return any type.
+        CallExpressionSyntax call => CallsVariable(call) || CalledFunction(call) is not { GenericParameters.Count: 0, ReturnType: not FunctionTypeSyntax },
+        _ => true
+    };
 
     /// <summary>Whether a call gives every argument of a short function by position, so that nothing changes their order.</summary>
     private bool CanExpand(CallExpressionSyntax call, FunctionDeclarationSyntax function) =>

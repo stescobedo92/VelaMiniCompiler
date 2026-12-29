@@ -27,7 +27,6 @@ internal sealed partial class CSharpEmitter
     /// <param name="name">The name of the function, or null for the statements outside any function.</param>
     private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync, VelaType result, string? name)
     {
-        InspectStatements(statements);
         _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements, TextOperation) : OwnedCollections.None;
         _builderEnds = BuilderEnds.Of(statements, !result.IsSameAs(VelaType.Unit), _owned.Builders, result.IsSameAs(VelaType.Text) ? null : name);
         _textViews = _optimize && !isAsync && !_options.DebugHooks && _coreModuleAliases.ContainsValue(TextModule)

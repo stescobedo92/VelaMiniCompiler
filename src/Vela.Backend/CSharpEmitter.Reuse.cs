@@ -51,7 +51,7 @@ internal sealed partial class CSharpEmitter
         _group = null;
         _functionStructs = null;
         _staysCall = false;
-        InspectStatements(null);
+        InspectStatements(null, null);
     }
 
     private bool TryReuse(FunctionDeclarationSyntax function, string? owner, TypeSymbol? container, out BodyMark mark)
