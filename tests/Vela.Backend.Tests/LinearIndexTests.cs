@@ -88,6 +88,12 @@ public sealed class LinearIndexTests
     [InlineData("var i = 11; while 0 <= i { s = s * 3 % 1000 + a[i] * b[i]; i -= 1; }", 12, "974", 1)]
     [InlineData("var i = 11; while i >= 0 { let k = i % 3; s += k; if i >= 0 { let k = i; s += a[k] + b[k]; } i -= 1; }", 12, "144", 1)]
 
+    // Conditions that search a map. The body uses the value that they find, and each version of the loop has its own searches.
+    [InlineData("let m = HashMap<Int, Int>(); m[2] = 7; var i = 0; while i + 1 < 16 && m.contains(2) { s += (a[i] + a[i + 1]) * m[2]; i += 2; }", 16, "840", 1)]
+    [InlineData("let m = HashMap<Int, Int>(); m[2] = 7; var i = 0; while m.contains(2) && i + 1 < 16 { s += (a[i] + a[i + 1]) * m[2]; i += 2; } if m.contains(2) { s += m[2]; }", 16, "847", 1)]
+    [InlineData("let m = HashMap<Int, Int>(); for k in 5..12 { m[k] = k - 1; } var k = 11; var i = 0; while i + 1 < 12 && m.contains(k) { a[i + 1] = a[i] + m[k]; k = m[k]; i += 1; } s = i * 100 + a[i];", 12, "749", 1)]
+    [InlineData("let m = HashMap<Int, Int>(); m[2] = 7; if m.contains(2) { var i = 0; while i < 15 && m.contains(i % 3 + 2) == false { i += 1; } while i < 15 && m.contains(2) { s += a[i] * b[i] + m[2]; m[2] = i; s += m[2]; i += 1; } }", 16, "1218", 1)]
+
     // A copy of a counter keeps its value when the counter changes.
     [InlineData("var i = 0; while i < 11 { let k = i; i += 1; a[k] = a[i] + b[i] + b[k]; } s = i;", 12, "11", 1)]
     [InlineData("var i = 11; while i > 0 { let k = i; i -= 1; a[k] = a[i] + b[i] + b[k]; } s = i;", 12, "0", 1)]
@@ -350,6 +356,23 @@ public sealed class LinearIndexTests
         Assert.Equal("8\n24\n16\n", Run(Source, fastLoops: 5));
     }
 
+    // The compiler follows what comes after a search at most so many times in one function. When it stops between the two versions
+    // of a loop, only the first one keeps the value.
+    [Theory]
+    [InlineData(0, 1, 0, 0)]
+    [InlineData(255, 30, 1, 119)]
+    public void EachVersionOfALoopHasItsOwnSearches(int before, int loops, int least, int most)
+    {
+        var body = "let map = HashMap<Int, Int>(); map[1] = 1; map[2] = 7; "
+            + string.Concat(Enumerable.Repeat("if !map.contains(1) { return -1; } ", before))
+            + string.Concat(Enumerable.Range(0, loops).Select(static loop => $"var i{loop} = 0; while i{loop} + 1 < 16 && map.contains(2) {{ s += (a[i{loop}] + a[i{loop} + 1]) * map[2]; i{loop} += 2; }} "))
+            + string.Concat(Enumerable.Repeat("s = s * 31 % 1000003 + n; ", before));
+        Assert.StartsWith(before == 0 ? "840\n" : "", Run(body, 16, loops), StringComparison.Ordinal);
+        var code = GeneratedProgram.Generate(Program(body, 16), optimize: true);
+        Assert.InRange(code.Split("map.Get(").Length - 1, least, most);
+        Assert.Contains("map.TryFind(", code, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ALoopCanKeepElementsAndCheckTheOthersOnce()
     {
@@ -592,7 +615,9 @@ public sealed class LinearIndexTests
     }
 
     /// <summary>Runs a body that computes a number and changes an array, and shows both or the failure.</summary>
-    private static string Run(string body, int count, int fastLoops) => Run(Show + $$"""
+    private static string Run(string body, int count, int fastLoops) => Run(Program(body, count), fastLoops);
+
+    private static string Program(string body, int count) => Show + $$"""
         // The other array is longer, so only the first one can fail near its end.
         fn work(a: Array<Int>, b: Array<Int>, n: Int, m: Int) -> Int {
             var s = 0;
@@ -605,7 +630,7 @@ public sealed class LinearIndexTests
             try { print(work(a, numbers(a.length + 8), a.length, 1000000000)); } catch VelaRuntimeException error { print(error.message); }
             show(a);
         }
-        """, fastLoops);
+        """;
 
     /// <summary>Checks that a program does the same with the optimizer, and that it starts as many fast loops as expected.</summary>
     private static string Run(string source, int fastLoops)

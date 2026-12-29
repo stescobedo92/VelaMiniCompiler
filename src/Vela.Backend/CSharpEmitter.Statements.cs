@@ -1115,14 +1115,17 @@ internal sealed partial class CSharpEmitter
     private (string Condition, int BodyStart) WriteWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
-        var condition = EmitCondition(loop.Condition, loop.Body, whenFalse: null, following: [], scope);
+
+        // Each version of the loop has its own searches, so it has its own scope for the values that they find.
+        var loopScope = new Scope(scope);
+        var condition = EmitCondition(loop.Condition, loop.Body, whenFalse: null, following: [], loopScope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         var loopStart = _writer.Length;
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
         var bodyStart = _writer.Length;
-        var bodyScope = new Scope(scope);
+        var bodyScope = new Scope(loopScope);
         Assume(loop.Condition, true, bodyScope);
         WriteListsAhead(loop.Body, cursor: null, bodyScope);
         _loopDepth++;
