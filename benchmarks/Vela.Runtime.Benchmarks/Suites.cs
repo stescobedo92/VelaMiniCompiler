@@ -10,6 +10,7 @@ internal static class BenchmarkSuites
     private const int TextCount = 50_000;
     private const int ParallelCount = 1_000_000;
     private const int MapCount = 200_000;
+    private const int ConsecutiveCount = 1_000_000;
 
     /// <summary>The measured workloads, in a fixed order. Inputs are generated here, before any timing.</summary>
     internal static (string Name, Func<long> Workload)[] All(string location)
@@ -42,6 +43,9 @@ internal static class BenchmarkSuites
         {
             insertKeys[index] = insertRng.Next(MapCount * 4);
         }
+
+        // A few keys in an order that the processor cannot guess, as in a count by category.
+        var categories = Array.ConvertAll(insertKeys, static key => key % 25 * 37);
 
         var lookupMap = new VelaHashMap<int, int>(MapCount);
         for (var index = 0; index < MapCount; index++)
@@ -77,6 +81,8 @@ internal static class BenchmarkSuites
             ("Sort Text random 50k", () => SortTexts(words)),
             ("Map Int insert 200k", () => MapInsert(insertKeys)),
             ("Map Int lookup hit+miss 200k", () => MapLookup(lookupMap)),
+            ("Map Int consecutive keys 1M", () => MapConsecutive(ConsecutiveCount, location)),
+            ("Map Int count of 25 keys 200k", () => MapCategories(categories, location)),
             ("Map Text word count 200k", () => MapWordCount(vocabulary, tokens, location)),
             ("Text split into lines (views)", () => TextLines(linesCorpus)),
             ("Text split into lines (texts)", () => VelaTextOperations.Lines(linesCorpus).Count),
@@ -155,6 +161,9 @@ internal static class BenchmarkSuites
         Require(inserted.TryGet(4).TryGetValue(out var hit) && hit == 40, "map lookup hit");
         Require(!inserted.TryGet(3).HasValue, "map lookup miss");
 
+        Require(MapConsecutive(10_000, location) == 49_995_000, "map with consecutive keys");
+        Require(MapCategories([5, 0, 5, 7, 5, 7], location) == 29, "map with a few keys");
+
         var corpus = Corpus(100);
         Require(VelaTextParts.SplitLines(corpus.AsSpan()).Count == 100, "line count (views)");
         Require(VelaTextOperations.Lines(corpus).Count == 100, "line count (texts)");
@@ -206,6 +215,41 @@ internal static class BenchmarkSuites
 
         list.Sort();
         return list[0].Length + list[words.Length - 1][0];
+    }
+
+    // The keys of a loop. The map must not take the ones that are next to each other to different parts of the memory.
+    private static long MapConsecutive(int count, string location)
+    {
+        var map = new VelaHashMap<int, int>();
+        for (var key = 0; key < count; key++)
+        {
+            map.Set(key, key);
+        }
+
+        var sum = 0L;
+        for (var key = 0; key < count; key++)
+        {
+            sum += map.Get(key, location);
+        }
+
+        return sum;
+    }
+
+    private static long MapCategories(int[] keys, string location)
+    {
+        var counts = new VelaHashMap<int, int>();
+        foreach (var key in keys)
+        {
+            _ = VelaHashMap.AddOr(counts, key, 0, 1, location);
+        }
+
+        var sum = 0L;
+        foreach (var entry in counts)
+        {
+            sum += (long)entry.Key * entry.Value;
+        }
+
+        return sum;
     }
 
     private static long MapInsert(int[] keys)
