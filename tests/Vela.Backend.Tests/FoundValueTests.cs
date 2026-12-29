@@ -189,6 +189,9 @@ public sealed class FoundValueTests
     [InlineData("if m.contains(k) { switch color { case paint(m, k, Color.Green).color { s = 1; } case Color.Red { s = m[k]; } default { s = m[k] * 2; } } }")]
     [InlineData("if m.contains(k) { match color { case (paint(m, k, Color.Green)).color { s = 1; } case Color.Red { s = m[k]; } default { s = m[k] * 2; } } }")]
     [InlineData("if m.contains(k) { match color { case (paint(m, k, Color.Green)).color { s = 1; } default { s = 2; } } s += m[k]; }")]
+    [InlineData("let green = Shade(Color.Green); if shades.contains(k) { switch color { case (shades[k] = green).color { s = 1; } default { if shades[k].color == Color.Green { s = 2; } } } }")]
+    [InlineData("let green = Shade(Color.Green); if shades.contains(k) { match color { case (shades[k] = green).color { s = 1; } default { if shades[k].color == Color.Green { s = 2; } } } }")]
+    [InlineData("var key = k; let greens = [Shade(Color.Green), Shade(Color.Green), Shade(Color.Green)]; if m.contains(key) { switch color { case greens[(key = 2)].color { s = 1; } default { s = m[key]; } } }")]
     [InlineData("s = Keeper(m).work(k);")]
     [InlineData("let any: Any = fn(x: Int) -> Int { m[x] = 99; return 1; }; let twice = unbox<Fn<(Int), Int>>(any); if m.contains(k) { s = twice(k); s += m[k]; }")]
     public void TheValueIsTheOneOfItsPlaceInTheProgram(string body) => _ = GeneratedProgram.RunBothWays(Header + $$"""
@@ -202,7 +205,7 @@ public sealed class FoundValueTests
         fn unbox(x: Any) -> Int { return 1; }
         fn paint(m: HashMap<Int, Int>, k: Int, color: Color) -> Shade { m[k] = m[k] + 100; return Shade(color); }
         fn renew(lists: HashMap<Int, List<Place>>, k: Int) -> Int { lists[k] = [Place(50)]; return 8; }
-        fn work(m: HashMap<Int, Int>, points: HashMap<Int, Place>, pairs: HashMap<Int, (Place, Int)>, lists: HashMap<Int, List<Place>>, row: List<Place>, color: Color, k: Int) -> Int {
+        fn work(m: HashMap<Int, Int>, points: HashMap<Int, Place>, pairs: HashMap<Int, (Place, Int)>, lists: HashMap<Int, List<Place>>, shades: HashMap<Int, Shade>, row: List<Place>, color: Color, k: Int) -> Int {
             var s = 0;
             {{body}}
             return s;
@@ -213,9 +216,10 @@ public sealed class FoundValueTests
                 let points = HashMap<Int, Place>();
                 let pairs = HashMap<Int, (Place, Int)>();
                 let lists = HashMap<Int, List<Place>>();
+                let shades = HashMap<Int, Shade>();
                 let row = [Place(1), Place(2), Place(3), Place(4)];
-                for i in 1..3 { m[i] = i * 5; points[i] = Place(i); pairs[i] = (Place(i), i); lists[i] = [Place(i)]; }
-                print(work(m, points, pairs, lists, row, Color.Red, k));
+                for i in 1..3 { m[i] = i * 5; points[i] = Place(i); pairs[i] = (Place(i), i); lists[i] = [Place(i)]; shades[i] = Shade(Color.Blue); }
+                print(work(m, points, pairs, lists, shades, row, Color.Red, k));
                 for place in row { print(place.x); }
                 for i in 0..3 { print(m.get_or(i, -1)); if points.contains(i) { print(points[i].x); } if lists.contains(i) { print(lists[i][0].x); } }
             }
@@ -408,6 +412,12 @@ public sealed class FoundValueTests
                 if m.contains(k) { let x = await task; return m[k] + x; }
                 return 0;
             }
+            enum Side { Left, Right }
+            record Turn { side: Side; }
+            async fn chosen(task: Future<Turn>, m: HashMap<Int, Int>, k: Int) -> Int {
+                if m.contains(k) { switch Side.Left { case (await task).side { return 0; } default { return m[k]; } } }
+                return 0;
+            }
             async fn other(ready: Channel<Int>, m: HashMap<Int, Int>, k: Int) -> Int { let x = await ready.receive_async(concurrent.create()); m[k] = 199; return 1; }
             async fn main() -> Void {
                 let m = HashMap<Int, Int>();
@@ -415,7 +425,7 @@ public sealed class FoundValueTests
                 print(await work(m, m, 1));
             }
             """;
-        Assert.Equal(2, Count(GeneratedProgram.Generate(source, optimize: true), "m.Get("));
+        Assert.Equal(3, Count(GeneratedProgram.Generate(source, optimize: true), "m.Get("));
         Assert.Equal("100", GeneratedProgram.RunBothWays(source).Trim());
     }
 
@@ -439,7 +449,8 @@ public sealed class FoundValueTests
             """, "program.vela"), times: 8);
     }
 
-    // A copy of a large value costs more than the search that it saves when the program seldom reads it.
+    // A copy of a large value costs more than the search that it saves when the program seldom reads it. A struct is never kept,
+    // because its methods can change the copy.
     [Theory]
     [InlineData("Int", true)]
     [InlineData("Text", true)]
@@ -455,6 +466,8 @@ public sealed class FoundValueTests
     [InlineData("Outer", false)]
     [InlineData("Option<Large>", false)]
     [InlineData("Wide", false)]
+    [InlineData("Shell", false)]
+    [InlineData("Case", true)]
     [InlineData("T", false)]
     [InlineData("(T, T)", false)]
     [InlineData("(Large, Large)", false)]
@@ -467,6 +480,8 @@ public sealed class FoundValueTests
             struct Outer { a: Small; b: Small; }
             enum Shape { Dot, Circle(radius: Double), Square(side: Double), Line(length: Double), Name(text: Text) }
             enum Wide { None, All(a: Double, b: Double, c: Double, d: Double) }
+            enum Shell { None, Full(large: Large) }
+            enum Case { None, Full(small: Small) }
             fn find<T>(m: HashMap<Int, {{type}}>, other: {{type}}) -> {{type}} { if m.contains(1) { return m[1]; } return other; }
             fn main() -> Void { print(1); }
             """, optimize: true);
