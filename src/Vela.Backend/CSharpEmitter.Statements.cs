@@ -344,7 +344,7 @@ internal sealed partial class CSharpEmitter
             }
 
             _modules.CheckMember(binding, field.Visibility, record.ToType(), CurrentOwner);
-            var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+            var fieldType = FieldType(field.Type, record.GenericNames, substitutions);
             var variable = AddVariable(scope, binding.Text, new VariableSymbol(fieldType, false), binding.Span);
             _writer.WriteLine($"{CSharpType(fieldType)} {variable} = {temporary}.{EscapeIdentifier(binding.Text)};");
         }
@@ -1201,7 +1201,7 @@ internal sealed partial class CSharpEmitter
                 }
             }
 
-            var key = subject.Type + "|" + value.Code;
+            var key = subject.Type + "|" + CaseKey(value);
             if (!seenCases.Add(key))
             {
                 Report("VEL3000", switchCase.Value.Span, "Duplicate switch case value.", "Keep each case value unique.");
@@ -1310,7 +1310,7 @@ internal sealed partial class CSharpEmitter
                     }
 
                     EnsureAssignable(subject.Type, value.Type, valuePattern.Span);
-                    var key = "value|" + value.Code;
+                    var key = "value|" + CaseKey(value);
                     if (!seen.Add(key))
                     {
                         Report("VEL3024", valuePattern.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
@@ -1629,7 +1629,7 @@ internal sealed partial class CSharpEmitter
                     }
 
                     EnsureAssignable(subject.Type, value.Type, valuePattern.Span);
-                    if (!seen.Add("value|" + value.Code))
+                    if (!seen.Add("value|" + CaseKey(value)))
                     {
                         Report("VEL3024", valuePattern.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
                     }
@@ -1689,6 +1689,7 @@ internal sealed partial class CSharpEmitter
             $"({condition.Code} ? {BranchCode(type, whenTrue, conditional.WhenTrue)} : {BranchCode(type, whenFalse, conditional.WhenFalse)})",
             IsConstant: condition.IsConstant && whenTrue.IsConstant && whenFalse.IsConstant)
         {
+            TextLength = Math.Max(whenTrue.TextLength, whenFalse.TextLength),
             Range = _optimize && HasRange(type) && HasRange(whenTrue.Type) && HasRange(whenFalse.Type) ? RangeOf(whenTrue).Union(RangeOf(whenFalse)) : null
         };
     }

@@ -187,6 +187,11 @@ internal sealed partial class CSharpEmitter
     /// <summary>Returns the descriptor that writes values of <paramref name="type"/>.</summary>
     private string GraphqlOutput(VelaType type, TextSpan span)
     {
+        if (_sizeError is not null)
+        {
+            return "default!";
+        }
+
         if (IsGraphqlScalar(type))
         {
             return $"{GraphqlNamespace}GraphqlScalars.{type.Name}";
@@ -201,7 +206,7 @@ internal sealed partial class CSharpEmitter
         if (type.Name is "List" or "Option" && type.TypeArguments is [var item])
         {
             var inner = GraphqlOutput(item, span);
-            return AddGraphqlDescriptor(code, $"Graphql{type.Name}<{CSharpType(item)}>", inner);
+            return AddGraphqlDescriptor(type, span, code, $"Graphql{type.Name}<{CSharpType(item)}>", inner);
         }
 
         if (HasMoreLevels(type, MaximumTypeLevels))
@@ -211,10 +216,9 @@ internal sealed partial class CSharpEmitter
 
         if (_records.TryGetValue(type.Name, out var record))
         {
-            var fields = GraphqlFields(type, record, span);
             var name = GraphqlName(type, record.Syntax.Identifier, "", span);
-            return AddGraphqlDescriptor(code, $"GraphqlObject<{code}>", () => $"{name}, {GraphqlDescription(record.Syntax.Documentation)}, static () => [" +
-                string.Join(", ", fields.Select(field =>
+            return AddGraphqlDescriptor(type, span, code, $"GraphqlObject<{code}>", () => $"{name}, {GraphqlDescription(record.Syntax.Documentation)}, static () => [" +
+                string.Join(", ", GraphqlFields(type, record, span).Select(field =>
                     $"new {GraphqlNamespace}GraphqlProperty<{code}, {CSharpType(field.Type)}>({QuoteString(field.Syntax.Identifier.Text)}, " +
                     $"{GraphqlOutput(field.Type, field.Syntax.Type.Span)}, static __v => __v.{EscapeIdentifier(field.Syntax.Identifier.Text)}, " +
                     $"{GraphqlDescription(field.Syntax.Documentation)}, {GraphqlDeprecation(field.Syntax.Attributes)})")) + "]");
@@ -233,7 +237,7 @@ internal sealed partial class CSharpEmitter
                 CheckGraphqlName(member.Identifier.Text, span);
             }
 
-            return AddGraphqlDescriptor(code, $"GraphqlEnum<{code}>", $"{name}, {GraphqlDescription(symbol.Syntax.Documentation)}, [" +
+            return AddGraphqlDescriptor(type, span, code, $"GraphqlEnum<{code}>", $"{name}, {GraphqlDescription(symbol.Syntax.Documentation)}, [" +
                 string.Join(", ", symbol.Syntax.Members.Select(static member =>
                     $"new({QuoteString(member.Identifier.Text)}, {GraphqlDescription(member.Documentation)}, {GraphqlDeprecation(member.Attributes)})")) +
                 "], static __v => (int)__v");
@@ -249,7 +253,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var unionName = GraphqlName(type, symbol.Syntax.Identifier, "", span);
-        return AddGraphqlDescriptor(code, $"GraphqlUnion<{code}>", () => $"{unionName}, {GraphqlDescription(symbol.Syntax.Documentation)}, static () => [" +
+        return AddGraphqlDescriptor(type, span, code, $"GraphqlUnion<{code}>", () => $"{unionName}, {GraphqlDescription(symbol.Syntax.Documentation)}, static () => [" +
             string.Join(", ", variants.Select(variant =>
                 $"new {GraphqlNamespace}GraphqlVariant<{code}, {CSharpType(variant.FieldTypes[0])}>({GraphqlOutput(variant.FieldTypes[0], span)}, static __v => __v.{variant.SlotNames[0]})")) +
             "], static __v => (int)__v.__velaCase");
@@ -258,6 +262,11 @@ internal sealed partial class CSharpEmitter
     /// <summary>Returns the descriptor that reads values of <paramref name="type"/> from arguments and variables.</summary>
     private string GraphqlInput(VelaType type, TextSpan span)
     {
+        if (_sizeError is not null)
+        {
+            return "default!";
+        }
+
         if (IsGraphqlScalar(type))
         {
             return $"{GraphqlNamespace}GraphqlScalars.{type.Name}Input";
@@ -273,7 +282,7 @@ internal sealed partial class CSharpEmitter
         if (type.Name is "List" or "Option" && type.TypeArguments is [var item])
         {
             var inner = GraphqlInput(item, span);
-            return AddGraphqlDescriptor(key, $"Graphql{type.Name}Input<{CSharpType(item)}>", inner);
+            return AddGraphqlDescriptor(type, span, key, $"Graphql{type.Name}Input<{CSharpType(item)}>", inner);
         }
 
         if (HasMoreLevels(type, MaximumTypeLevels))
@@ -284,7 +293,7 @@ internal sealed partial class CSharpEmitter
         if (_enums.TryGetValue(type.Name, out var symbol) && !symbol.IsAlgebraic)
         {
             var output = GraphqlOutput(type, span);
-            return AddGraphqlDescriptor(key, $"GraphqlEnumInput<{code}>", $"{output}, static __i => ({code})__i");
+            return AddGraphqlDescriptor(type, span, key, $"GraphqlEnumInput<{code}>", $"{output}, static __i => ({code})__i");
         }
 
         if (!_records.TryGetValue(type.Name, out var record))
@@ -292,17 +301,17 @@ internal sealed partial class CSharpEmitter
             return ReportGraphqlType(type, span);
         }
 
-        if (RequiresItself(type, type, []))
+        if (RequiresItself(type, span))
         {
             Report("VEL3051", span, $"No value of '{type}' can be written, because it always contains another one.", "Make the recursive field optional or a list.");
             return "default!";
         }
 
-        var fields = GraphqlFields(type, record, span);
         var suffix = record.Syntax.Identifier.Text.EndsWith("Input", StringComparison.Ordinal) ? "" : "Input";
         var name = GraphqlName(type, record.Syntax.Identifier, suffix, span);
-        return AddGraphqlDescriptor(key, $"GraphqlInputObject<{code}>", () =>
+        return AddGraphqlDescriptor(type, span, key, $"GraphqlInputObject<{code}>", () =>
         {
+            var fields = GraphqlFields(type, record, span);
             var types = fields.Select(field => GraphqlInput(field.Type, field.Syntax.Type.Span)).ToArray();
             var descriptions = fields.Select((field, index) =>
             {
@@ -338,7 +347,7 @@ internal sealed partial class CSharpEmitter
     {
         var substitutions = CreateGenericSubstitutions(record.GenericNames, [.. type.TypeArguments]);
         var fields = record.Syntax.Members.OfType<RecordFieldSyntax>()
-            .Select(field => (field, ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions))).ToArray();
+            .Select(field => (field, FieldType(field.Type, record.GenericNames, substitutions))).ToArray();
         foreach (var (field, _) in fields)
         {
             if (field.Visibility?.Text is "private" or "internal")
@@ -354,32 +363,11 @@ internal sealed partial class CSharpEmitter
     private static bool HasMoreLevels(VelaType type, int levels) =>
         type.TypeArguments.Any(argument => levels == 0 || HasMoreLevels(argument, levels - 1));
 
-    /// <summary>Returns whether a value of <paramref name="type"/> always contains one of <paramref name="target"/>.</summary>
-    private bool RequiresItself(VelaType type, VelaType target, HashSet<string> visited)
-    {
-        if (!_records.TryGetValue(type.Name, out var record) || !visited.Add(CSharpType(type)))
-        {
-            return false;
-        }
-
-        if (HasMoreLevels(type, MaximumTypeLevels))
-        {
-            // Each value contains one of a larger type, which never ends.
-            return true;
-        }
-
-        var substitutions = CreateGenericSubstitutions(record.GenericNames, [.. type.TypeArguments]);
-        return record.Syntax.Members.OfType<RecordFieldSyntax>().Any(field =>
-        {
-            var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
-            return fieldType.IsSameAs(target) || RequiresItself(fieldType, target, visited);
-        });
-    }
-
-    private string AddGraphqlDescriptor(string key, string type, string arguments) => AddGraphqlDescriptor(key, type, () => arguments);
+    private string AddGraphqlDescriptor(VelaType described, TextSpan span, string key, string type, string arguments) =>
+        AddGraphqlDescriptor(described, span, key, type, () => arguments);
 
     /// <summary>Reserves the position before <paramref name="arguments"/> runs, because it can need this same descriptor.</summary>
-    private string AddGraphqlDescriptor(string key, string type, Func<string> arguments)
+    private string AddGraphqlDescriptor(VelaType described, TextSpan span, string key, string type, Func<string> arguments)
     {
         // The type inside a list or an option can contain that same list or option.
         if (_graphqlReferences.TryGetValue(key, out var known))
@@ -391,7 +379,11 @@ internal sealed partial class CSharpEmitter
         var name = "T" + index.ToString(CultureInfo.InvariantCulture);
         _graphqlDescriptors.Add("");
         _graphqlReferences.Add(key, $"{GraphqlHolder}.{name}");
-        _graphqlDescriptors[index] = $"internal static readonly {GraphqlNamespace}{type} {name} = new({arguments()});";
+        WriteContract(() =>
+        {
+            _graphqlDescriptors[index] = $"internal static readonly {GraphqlNamespace}{type} {name} = new({arguments()});";
+            CountContract(described, _graphqlDescriptors[index].Length, span);
+        });
         return $"{GraphqlHolder}.{name}";
     }
 
@@ -427,7 +419,7 @@ internal sealed partial class CSharpEmitter
 
     private string ReportEndlessGraphqlType(VelaType type, TextSpan span)
     {
-        Report("VEL3051", span, $"The generic type '{type.Name}' contains itself with a larger type each time, so its schema never ends.", "Use the same type arguments in the recursive field.");
+        ReportEndlessType("VEL3051", type, span, $"The generic type '{type.Name}' contains itself with a larger type each time, so its schema never ends.", "Use the same type arguments in the recursive field.");
         return "default!";
     }
 
