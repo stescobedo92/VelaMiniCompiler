@@ -89,7 +89,7 @@ if user.has_value && password.has_value {
 
 In a terminal each line appears at once. When the output goes to a file or to another program, as in `app > log.txt` or `app | sort`, the lines that come together share a write, so printing many of them is several times faster.
 
-- **In time.** The first 32 texts of every 10 milliseconds do not wait. The next ones go out about a millisecond later, or up to 16 on Windows, also when the program prints nothing more, so a service can write its log this way.
+- **In time.** The first 32 texts of every 10 milliseconds do not wait. The next ones go out about a millisecond later, also when the program prints nothing more, so a service can write its log this way.
 - **In order.** The lines that wait go out before the program writes to standard error, reads the input, starts another process or calls a [native library](../guides/native-interop). A file that receives both outputs has them in the order of the program. If a pipe is full for half a second, because its reader is paused or very slow, a new process, a native call or `read_all` no longer waits for the lines that another thread printed. After an `await`, a task can continue in another thread.
 - **Whole.** The lines of several tasks do not mix. When several programs share a pipe on Linux, a line of up to 4,096 bytes arrives whole, and on macOS one of up to 512.
 - **Complete.** They also go out when the program ends: after `main`, after a failure that nobody catches, and when it receives Ctrl+C, `SIGTERM` or `SIGQUIT`. A program does not end while the reader of its output is paused, as `less` does, because its lines would be lost. A signal waits half a second at most.
@@ -102,7 +102,7 @@ The lines that wait are lost if the process ends at once:
 - it crashes inside a native library;
 - it runs out of stack, because of a recursion without end that does not print, in a program compiled by `vela build`.
 
-These are the lines of about the last millisecond, or 16 on Windows, and only when the program was printing many. Until 0.14 each line went out before the next instruction.
+These are the lines of about the last millisecond, 16,384 characters at most, and only when the program was printing many. Windows 10 before the version 1803 and Windows Server 2016 or earlier do not have a precise timer, and there a line can wait up to 16 milliseconds. Until 0.14 each line went out before the next instruction.
 
 A NuGet package that uses `Console.Out` follows the same rules. One that opens the standard output by itself can write before the lines that wait.
 
