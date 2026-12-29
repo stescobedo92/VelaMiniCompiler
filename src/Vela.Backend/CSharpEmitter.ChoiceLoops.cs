@@ -1237,7 +1237,9 @@ internal sealed partial class CSharpEmitter
             lines.Add("                {");
 
             // The elements of a vector are read one by one from memory. It goes there once, before all of them.
+            var index = prefix + "Index";
             var elements = new Dictionary<string, string>(StringComparer.Ordinal);
+            var reads = new List<string>();
             foreach (var value in windows.Select(window => window.StoredValue!(lane)).Distinct(StringComparer.Ordinal))
             {
                 if (loop.Scalars.TryGetValue(value, out var scalar))
@@ -1246,14 +1248,17 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
-                var name = $"{prefix}Values{elements.Count.ToString(CultureInfo.InvariantCulture)}";
-                lines.Add($"                    var {name} = {value};");
-                elements.Add(value, "ref " + name);
+                var number = reads.Count.ToString(CultureInfo.InvariantCulture);
+                var element = elements[value] = $"{prefix}Element{number}";
+                lines.Add($"                    var {prefix}Values{number} = {value};");
+                reads.Add($"                        {loop.Type} {element} = VelaChoices.Element(ref {prefix}Values{number}, {index});");
             }
 
             lines.Add($"                    for (; {chosen} != 0; {chosen} &= {chosen} - 1)");
             lines.Add("                    {");
-            lines.AddRange(windows.Select(window => $"                        VelaChoices.StoreFirst({chosen}, {elements[window.StoredValue!(lane)]}, {PlaceOf(window, lane)});"));
+            lines.Add($"                        nint {index} = VelaChoices.First({chosen});");
+            lines.AddRange(reads);
+            lines.AddRange(windows.Select(window => $"                        VelaChoices.StoreElement({elements[window.StoredValue!(lane)]}, {PlaceOf(window, lane)}, {index});"));
             lines.Add("                    }");
             lines.Add("                }");
             lines.Add("            }");

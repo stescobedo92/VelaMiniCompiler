@@ -636,18 +636,19 @@ public sealed class ChoiceLoopTests
         int CountOfChosen(string function)
         {
             var start = generated.IndexOf($"static void {function}(", StringComparison.Ordinal);
-            return generated[start..generated.IndexOf("internal static", start + 1, StringComparison.Ordinal)].Split("VelaChoices.StoreFirst").Length - 1;
+            return generated[start..generated.IndexOf("internal static", start + 1, StringComparison.Ordinal)].Split("VelaChoices.StoreElement(").Length - 1;
         }
     }
 
     [Theory]
-    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; d[i] = 2; }", 1, 1)]
-    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; } else { d[i] = 2; }", 2, 1)]
-    [InlineData("if a[i] > k { b[i] = a[i]; if a[i] < 90 { c[i] = k; d[i] = 1; } }", 2, 1)]
-    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = 1; } if a[i] < 20 { b[i] = k; d[i] = 1; }", 3, 1)]
-    [InlineData("if a[i] > k { b[i] = a[i]; } if a[i] < 90 { c[i] = b[i]; }", 2, 2)]
-    [InlineData("if a[i] > k { b[i] = a[i]; } c[i] = b[i]; if a[i] < 20 { b[i] = 3; }", 0, 2)]
-    public void TheElementsThatTheSameIterationsWriteAreFoundOnce(string body, int scans, int reads)
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; d[i] = 2; }", 1, 1, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = a[i]; d[i] = a[i] + 1; }", 1, 1, 2)]
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = k; } else { d[i] = 2; }", 2, 1, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; if a[i] < 90 { c[i] = k; d[i] = 1; } }", 2, 1, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; c[i] = 1; } if a[i] < 20 { b[i] = k; d[i] = 1; }", 3, 1, 1)]
+    [InlineData("if a[i] > k { b[i] = a[i]; } if a[i] < 90 { c[i] = b[i]; }", 2, 2, 2)]
+    [InlineData("if a[i] > k { b[i] = a[i]; } c[i] = b[i]; if a[i] < 20 { b[i] = 3; }", 0, 2, 0)]
+    public void TheElementsThatTheSameIterationsWriteAreFoundOnce(string body, int scans, int reads, int values)
     {
         var source = $$"""
             fn loop(a: Array<Int>, b: Array<Int>, c: Array<Int>, d: Array<Int>, k: Int) -> Void { for i in 0..a.length { {{body}} } }
@@ -675,6 +676,12 @@ public sealed class ChoiceLoopTests
 
         // A write that chooses no element is very slow in memory that the program has not used yet.
         Assert.Equal(5 * scans, Regex.Count(generated, @"if \(\(\w+ = VelaChoices\.Chosen\(\w+\)\) != 0\)\s+\{\s+if \(VelaChoices\.AreAll<int>\(\w+\)\)"));
+
+        // An element that is written alone is found once for all the arrays, and each vector goes to memory once for all its elements.
+        Assert.Equal(5 * scans, generated.Split("VelaChoices.First(").Length - 1);
+        Assert.Equal(5 * values, generated.Split("VelaChoices.Element(").Length - 1);
+        Assert.Equal(5 * values, Regex.Count(generated, @"var \w+Values\d+ = "));
+        Assert.DoesNotMatch(@"for \(; \w+ != 0;[^}]*Values\d+ = ", generated);
         _ = RunBothWays(source, 150);
     }
 

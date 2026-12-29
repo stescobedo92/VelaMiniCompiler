@@ -156,20 +156,24 @@ public static class VelaChoices
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool AreAll<T>(uint chosen) where T : struct => chosen == (1U << Vector<T>.Count) - 1;
 
-    /// <summary>Writes the first of the chosen elements of a vector, and leaves the other ones as they are.</summary>
+    /// <summary>Gets the index in a vector of the first of its chosen elements.</summary>
     /// <param name="chosen">A bit for each element, which is set in the chosen ones. There has to be some.</param>
-    /// <param name="values">The values.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static nint First(uint chosen) => (nint)(uint)BitOperations.TrailingZeroCount(chosen);
+
+    /// <summary>Reads an element of a vector that is in memory. The index has to be one of the vector.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Element<T>(ref Vector<T> values, nint index) where T : struct => Unsafe.Add(ref Unsafe.As<Vector<T>, T>(ref values), index);
+
+    /// <summary>Writes one of the elements that belong to a vector.</summary>
+    /// <param name="value">The value.</param>
     /// <param name="start">The first element of the window.</param>
     /// <param name="position">The first element of the block.</param>
     /// <param name="vector">The vector of the block.</param>
+    /// <param name="index">The index of the element in the vector.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void StoreFirst<T>(uint chosen, ref Vector<T> values, ref T start, nint position, int vector) where T : struct =>
-        StoreFirst(chosen, Unsafe.Add(ref Unsafe.As<Vector<T>, T>(ref values), (nint)(uint)BitOperations.TrailingZeroCount(chosen)), ref start, position, vector);
-
-    /// <summary>Writes the same value in the first of the chosen elements of a vector, and leaves the other ones as they are.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void StoreFirst<T>(uint chosen, T value, ref T start, nint position, int vector) where T : struct =>
-        Unsafe.Add(ref start, position + ((nint)vector * Vector<T>.Count) + (nint)(uint)BitOperations.TrailingZeroCount(chosen)) = value;
+    public static void StoreElement<T>(T value, ref T start, nint position, int vector, nint index) where T : struct =>
+        Unsafe.Add(ref start, position + index + ((nint)vector * Vector<T>.Count)) = value;
 
     /// <summary>Notes that a loop has changed the elements of a list, so that another one that is reading it notices.</summary>
     public static void NoteChange<T>(VelaVector<T>? list) => list?.NoteChange();

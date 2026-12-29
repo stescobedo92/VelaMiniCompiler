@@ -127,23 +127,21 @@ public sealed class VelaChoicesTests
                     VelaChoices.StoreChosen(Vector.GreaterThan(new Vector<T>(masks), Vector<T>.Zero), new Vector<T>(values), start, 1, 1);
                 }
 
-                CheckItems(others, values);
+                CheckItems(others);
             }
 
             Assert.Equal(chosen == (1 << count) - 1, VelaChoices.AreAll<T>(bits));
-            var repeated = new T[items.Length];
             var vector = new Vector<T>(values);
             for (; bits != 0; bits &= bits - 1)
             {
-                VelaChoices.StoreFirst(bits, ref vector, ref items[0], 1, 1);
-                VelaChoices.StoreFirst(bits, values[^1], ref repeated[0], 1, 1);
+                var index = VelaChoices.First(bits);
+                VelaChoices.StoreElement(VelaChoices.Element(ref vector, index), ref items[0], 1, 1, index);
             }
 
-            CheckItems(items, values);
-            CheckItems(repeated, Enumerable.Repeat(values[^1], count).ToArray());
+            CheckItems(items);
 
-            void CheckItems(T[] written, T[] expected) => Assert.Equal(
-                Enumerable.Range(0, written.Length).Select(index => index - count - 1 is var place && place >= 0 && place < count && (chosen >> place & 1) != 0 ? expected[place] : T.Zero),
+            void CheckItems(T[] written) => Assert.Equal(
+                Enumerable.Range(0, written.Length).Select(index => index - count - 1 is var place && place >= 0 && place < count && (chosen >> place & 1) != 0 ? values[place] : T.Zero),
                 written);
         }
     }
