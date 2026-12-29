@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Vela.Core.Diagnostics;
 using Vela.Core.Source;
 using Vela.Runtime;
 using Xunit;
@@ -427,12 +428,15 @@ public sealed partial class ShortBodyTests
     [InlineData("var x = at; if at > 9 { if at > 20 { return 5; } } return x;", true)]
     [InlineData("var x = at; let y = some<Int>(at); if at > 9 { x = y.value; } return x;", true)]
     [InlineData("var x = at; let y = some<Int>(at); return if at > 9 { y.value } else { x };", true)]
+    [InlineData("var x = at; let y = Array<Int>(60); if at > 9 { return 1; } return y[x];", true)]
+    [InlineData("var x = at; if at >= text.length(\"abc\") { return 1; } return text.code_at(\"abc\", x);", true)]
     public void AFunctionWhoseChoiceDotNetWritesWithoutAJumpIsCalled(string body, bool isExpanded)
     {
         // In a loop it would write the jump, and the processor cannot guess the one of a hash or of a random generator.
         // The choice can also be in a function that .NET expands in the copy, with or without being asked.
         var source = $$"""
             include vela.core.math as math;
+            include vela.core.text as text;
             fn double(at: Int) -> Int { return at * 2; }
             fn half(at: Int) -> Double { let x = Double(at); return x * 0.5; }
             fn smaller(at: Int) -> Int { return if at < 5 { at } else { 5 }; }
@@ -450,6 +454,18 @@ public sealed partial class ShortBodyTests
 
         Assert.Equal(isExpanded ? ["next"] : [], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
         _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
+    public void TheChoicesOfALongFunctionAreFoundInOnePass()
+    {
+        // Each one looked at all the statements after it, which took 560 MB.
+        var choices = string.Concat(Enumerable.Range(0, 8000).Select(static index => $"if at == {index} {{ return {index + 1}; }} "));
+        var source = $"fn find(at: Int) -> Int {{ {choices} return 0; }} fn main() -> Void {{ print(find(7)); }}";
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.DoesNotContain(VelaCompiler.Compile(new SourceText(source, "program.vela")).Diagnostics, static item => item.Severity == DiagnosticSeverity.Error);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 200L * 1024 * 1024);
     }
 
     [Theory]

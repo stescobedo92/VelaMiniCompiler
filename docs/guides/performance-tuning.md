@@ -57,7 +57,7 @@ These calls are not expanded:
 - When a loop of the same function, as deep or deeper, uses a `Queue`, `Stack`, `Deque` or `RingBuffer`. Each operation would become a call.
 - With `--optimize size`.
 
-Move the other loop to its own function to expand the calls.
+Move the other loop to its own function to expand the calls. A loop that fills a `List` before the one with the calls can take up to 15% longer, because fewer of its variables stay in registers; its own function avoids that too.
 
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 

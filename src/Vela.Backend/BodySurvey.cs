@@ -36,29 +36,32 @@ internal static class BodySurvey
     /// <summary>Whether .NET could write a choice between two values without a jump, which it only does outside loops.</summary>
     /// <remarks>
     /// Only .NET knows which ones it writes that way, so this is true unless one of the sides has to jump: it stores in a field or
-    /// an element, or it reads what may be missing.
+    /// an element, or it reads an element or what may be missing.
     /// </remarks>
     /// <param name="node">An expression, or the block that has an <c>if</c>.</param>
     public static bool Chooses(SyntaxNode node) => node switch
     {
         MatchExpressionSyntax or MatchStatementSyntax or SwitchStatementSyntax => true,
         IfExpressionSyntax choice => IsPlain(choice.WhenTrue) && IsPlain(choice.WhenFalse),
-        BlockSyntax block => block.Statements.Index().Any(item => item.Item is IfStatementSyntax choice && Chooses(choice, block.Statements.Skip(item.Index + 1))),
+        BlockSyntax block => block.Statements.Index().Any(item => item.Item is IfStatementSyntax choice && Chooses(choice, block.Statements, item.Index + 1)),
         _ => false
     };
 
-    /// <param name="next">The statements after the <c>if</c>.</param>
-    private static bool Chooses(IfStatementSyntax choice, IEnumerable<StatementSyntax> next)
+    /// <param name="block">The statements around the <c>if</c>, which are its other side when it returns.</param>
+    /// <param name="next">The position of the statement after the <c>if</c>.</param>
+    private static bool Chooses(IfStatementSyntax choice, IReadOnlyList<StatementSyntax> block, int next)
     {
         var first = choice.ThenBlock.Statements;
-        var second = choice.ElseClause is { } clause ? clause.Block.Statements : first is [.., ReturnStatementSyntax] ? [.. next] : first;
-        return first is [.., ReturnStatementSyntax] == second is [.., ReturnStatementSyntax] && IsPlain(first) && IsPlain(second);
+        var second = choice.ElseClause?.Block.Statements;
+        return first is [.., ReturnStatementSyntax]
+            ? (second ?? block) is [.., ReturnStatementSyntax] && IsPlain(first) && (second is null ? IsPlain(block, next) : IsPlain(second))
+            : second is not [.., ReturnStatementSyntax] && IsPlain(first) && (second is null || IsPlain(second));
     }
 
     /// <summary>Whether some statements only compute a value that they return, or that they give to one variable of the code around them.</summary>
-    private static bool IsPlain(IReadOnlyList<StatementSyntax> statements)
+    private static bool IsPlain(IReadOnlyList<StatementSyntax> statements, int start = 0)
     {
-        var values = statements.Select(static statement => statement switch
+        var values = statements.Skip(start).Select(static statement => statement switch
         {
             LetStatementSyntax constant => constant.Initializer,
             VarStatementSyntax variable => variable.Initializer,
@@ -67,15 +70,15 @@ internal static class BodySurvey
             ReturnStatementSyntax result => result.Expression,
             _ => null
         });
-        var changed = statements.OfType<ExpressionStatementSyntax>()
+        var changed = statements.Skip(start).OfType<ExpressionStatementSyntax>()
             .Select(static statement => statement.Expression is AssignmentExpressionSyntax { Target: NameExpressionSyntax target } ? target.Identifier.Text : string.Empty)
-            .Except(statements.OfType<VarStatementSyntax>().Select(static variable => variable.Identifier.Text), StringComparer.Ordinal);
-        return statements.Count > 0 && values.All(static value => value is not null && IsPlain(value)) && changed.Count() < 2;
+            .Except(statements.Skip(start).OfType<VarStatementSyntax>().Select(static variable => variable.Identifier.Text), StringComparer.Ordinal);
+        return statements.Count > start && values.All(static value => value is not null && IsPlain(value)) && changed.Count() < 2;
     }
 
     /// <summary>Whether a value comes from variables, fields, operators and calls. A call can be a conversion, or a function that .NET expands.</summary>
     private static bool IsPlain(ExpressionSyntax value) => OperationTree.Walk(value).All(static node => node is LiteralExpressionSyntax or NameExpressionSyntax
-        or MemberAccessExpressionSyntax { Member.Text: not "value" } or UnaryExpressionSyntax or BinaryExpressionSyntax or ParenthesizedExpressionSyntax
+        or MemberAccessExpressionSyntax { Member.Text: not ("value" or "code_at") } or UnaryExpressionSyntax or BinaryExpressionSyntax or ParenthesizedExpressionSyntax
         or IfExpressionSyntax or CallExpressionSyntax or CallArgumentSyntax);
 
     /// <summary>Returns the methods of a body that have calls to choose, and the function itself if others can expand it.</summary>

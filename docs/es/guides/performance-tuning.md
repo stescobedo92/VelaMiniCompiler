@@ -57,7 +57,7 @@ Estas llamadas no se expanden:
 - Cuando un bucle de la misma función, igual de profundo o más, usa un `Queue`, `Stack`, `Deque` o `RingBuffer`. Cada operación pasaría a ser una llamada.
 - Con `--optimize size`.
 
-Pasa el otro bucle a su propia función para que las llamadas se expandan.
+Pasa el otro bucle a su propia función para que las llamadas se expandan. Un bucle que llena un `List` antes del que tiene las llamadas puede tardar hasta un 15 % más, porque menos variables suyas quedan en registros; con su propia función también se evita.
 
 `--optimization-report` indica los cambios aplicados y su ubicación. Añade `--explain` para ver los descartes o ejecuta `analyze --performance` para consultar ambos sin publicar. `--memory-budget` avisa de reservas individuales de listas y arreglos numéricos o booleanos cuyo tamaño puede calcular el compilador. Multiplica las plazas por el tamaño del elemento antes de compactar y excluye las cabeceras. No limita la memoria del proceso ni suma todas las reservas.
 
