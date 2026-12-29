@@ -616,6 +616,17 @@ public sealed class FoundValueTests
         Assert.DoesNotContain("TryFind", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
+    // The compiler writes the code that a sum replaces to know its types, and the limits of the program do not count it.
+    [Fact]
+    public void TheLimitsDoNotCountTheCodeThatASumReplaces()
+    {
+        var half = new string('a', 20_000);
+        var sums = string.Concat(Enumerable.Repeat("if m.contains(A + B) { m[A + B] += 1; } else { m[A + B] = 1; } ", 60));
+        var source = new SourceText($"const A = \"{half}\"; const B = \"{half}\"; fn main() -> Void {{ let m = HashMap<Text, Int>(); {sums} }}", "program.vela");
+        Assert.False(VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = false }).HasErrors);
+        Assert.False(VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = true }).HasErrors);
+    }
+
     // Later stages, such as the check of the parallel loops, read the type of each expression, also of one that the optimizer does not write.
     [Theory]
     [InlineData("o.map.set(k, o.map.get_or(k, 0) + 1);")]

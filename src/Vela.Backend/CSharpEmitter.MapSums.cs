@@ -167,20 +167,26 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private void RecordTypes(Scope scope, params ReadOnlySpan<ExpressionSyntax> replaced)
     {
-        if (Intermediate.IsRecording)
+        if (!Intermediate.IsRecording)
         {
-            foreach (var expression in replaced)
-            {
-                if (expression is AssignmentExpressionSyntax { IsCompound: true, Target: IndexExpressionSyntax element })
-                {
-                    // It is only valid as a statement, so it is not written as an expression. The sum has already recorded its amount.
-                    RecordTypes(scope, element.Receiver, element.Index);
-                    continue;
-                }
-
-                _ = EmitExpression(expression, scope);
-            }
+            return;
         }
+
+        // The limits do not count code that the program does not have.
+        var (longCode, joinedTexts) = (_longCode, _joinedTexts);
+        foreach (var expression in replaced)
+        {
+            if (expression is AssignmentExpressionSyntax { IsCompound: true, Target: IndexExpressionSyntax element })
+            {
+                // It is only valid as a statement, so it is not written as an expression. The sum has already recorded its amount.
+                RecordTypes(scope, element.Receiver, element.Index);
+                continue;
+            }
+
+            _ = EmitExpression(expression, scope);
+        }
+
+        (_longCode, _joinedTexts) = (longCode, joinedTexts);
     }
 
     /// <summary>Whether a value can be added to one of a type without a conversion that fails.</summary>
