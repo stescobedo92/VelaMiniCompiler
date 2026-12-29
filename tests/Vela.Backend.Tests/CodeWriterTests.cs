@@ -7,7 +7,7 @@ public sealed class CodeWriterTests
     [Fact]
     public void WritingTheEndAgainDoesNotCopyTheRest()
     {
-        const int times = 2000;
+        const int times = 20_000;
         var line = new string('x', 100);
         var writer = new CodeWriter();
         var expected = new CodeWriter();
@@ -31,8 +31,8 @@ public sealed class CodeWriterTests
             writer.WriteLine(line);
         }
 
-        // The text has 0.4 MB. Copying it each time would take more than 100.
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 8 * 1024 * 1024);
+        // The text has 4 MB. With a copy of it for each block, this would take hundreds.
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 40 * 1024 * 1024);
         for (var time = 0; time < times; time++)
         {
             expected.WriteLine(line);
