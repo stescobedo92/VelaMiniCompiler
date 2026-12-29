@@ -2251,9 +2251,9 @@ internal sealed partial class CSharpEmitter
         }
 
         // The handler that avoids boxing lives on the stack, and C# cannot keep it while it waits.
-        return new ExpressionResult(VelaType.Text, _awaits == awaits
+        return _awaits == awaits
             ? InterpolatedText(interpolated, holes, builder.ToString())
-            : $"global::System.FormattableString.Invariant($\"{builder}\")");
+            : new ExpressionResult(VelaType.Text, $"global::System.FormattableString.Invariant($\"{builder}\")");
     }
 
     private static void AppendInterpolatedText(StringBuilder builder, string text)
@@ -3463,6 +3463,12 @@ internal sealed partial class CSharpEmitter
     {
         private readonly string? _checkedCode;
         private string? _code = Code;
+
+        /// <summary>
+        /// Gets the interpolated string of C# that is this text, or null. <c>VelaConsole.WriteLine</c> prints it without
+        /// creating the text.
+        /// </summary>
+        public string? Line { get; init; }
 
         /// <summary>Gets the C# expression, which reports its own failures.</summary>
         public string Code
