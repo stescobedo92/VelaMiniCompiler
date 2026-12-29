@@ -49,6 +49,15 @@ public static class VelaTextBuilders
         return text;
     }
 
+    /// <summary>Returns the text of a text builder that nobody uses after this call, when only a part of the ways out go through it.</summary>
+    /// <param name="builder">The text builder.</param>
+    /// <param name="variable">The new value of its variable, null, which tells the others that they have nothing to give.</param>
+    public static string Finish(StringBuilder builder, StringBuilder? variable)
+    {
+        _ = variable;
+        return Finish(builder);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static StringBuilder TakeFree()
     {

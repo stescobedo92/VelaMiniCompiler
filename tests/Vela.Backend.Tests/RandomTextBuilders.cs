@@ -69,7 +69,7 @@ internal sealed class RandomTextBuilders(int seed)
     /// <returns>Whether nothing can come after the statement.</returns>
     private bool WriteStatement(int level, bool isInLoop, bool isLast)
     {
-        var choice = _random.Next(level > 3 ? 12 : 22);
+        var choice = _random.Next(level > 3 ? 12 : 27);
         switch (choice)
         {
             case < 3:
@@ -147,6 +147,28 @@ internal sealed class RandomTextBuilders(int seed)
 
                 _text.Append("}\n");
                 return isClosed;
+            case < 23:
+                _text.Append(CultureInfo.InvariantCulture, $"for l{_identifier++} in text.lines({Value()}) {{\nsteps += 1; if steps > 30 {{ return {Result()}; }}\n");
+                _ = WriteStatements(level + 1, _random.Next(1, 4), isInLoop: true, returns: false);
+                _text.Append("}\n");
+                return false;
+            case 23:
+                _text.Append(CultureInfo.InvariantCulture, $"if {(_random.Next(2) == 0 ? "n > 1 || " : string.Empty)}{Value()} == \"p\" {{\n");
+                _ = WriteStatements(level + 1, _random.Next(1, 4), isInLoop, returns: false);
+                _text.Append("}\n");
+                return false;
+            case < 26:
+                _text.Append("match n {\n");
+                isClosed = true;
+                foreach (var pattern in new[] { "case 1", "case 2", "default" })
+                {
+                    _text.Append(CultureInfo.InvariantCulture, $"{pattern} {{\n");
+                    isClosed &= WriteStatements(level + 1, _random.Next(1, 4), isInLoop, returns: false);
+                    _text.Append("}\n");
+                }
+
+                _text.Append("}\n");
+                return isClosed;
             default:
                 if (_isInLambda)
                 {
@@ -173,7 +195,7 @@ internal sealed class RandomTextBuilders(int seed)
         < 4 when _builders.Count > 0 => Builder() + ".to_text()",
         4 when _function >= Level => $"short(f{(_function / Level * Level) - 1 - _random.Next(Level)}(n - 1, p))",
         5 when _builders.Count > 0 => $"text.trim({Builder()}.to_text())",
-        6 => "$\"<{n}{steps}>\"",
+        6 => _random.Next(3) == 0 ? $"(if n > 1 {{ {Value()} }} else {{ {Value()} }})" : "$\"<{n}{steps}>\"",
         _ => "p"
     };
 

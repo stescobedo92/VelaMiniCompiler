@@ -13,6 +13,8 @@ namespace Vela.Backend.Optimization;
 /// out that is not understood has none. An exception has no place either, and the text builder is then lost, as any other object.
 /// Variables that would seldom find a free text builder have no places either: the last ones when many are in use at the same
 /// time, and one that is in use while the function calls itself, because each level of the calls has its own.
+/// The last <c>to_text</c> gives back the text builder when it can, and does not wait for the end of its statement. A loop over
+/// the lines of a large text would keep the characters twice.
 /// </remarks>
 internal sealed class BuilderEnds
 {
@@ -26,6 +28,7 @@ internal sealed class BuilderEnds
     private readonly Dictionary<int, List<int>> _before = [];
     private readonly Dictionary<int, List<int>> _after = [];
     private readonly Dictionary<int, int> _lastTexts = [];
+    private readonly HashSet<int> _early = [];
 
     // Where the search ended for each text builder in use at this point, and the loops around its variable.
     private readonly List<(int End, int Loops)> _inUse = [];
@@ -67,6 +70,13 @@ internal sealed class BuilderEnds
     /// <param name="method">The position of the name of the method.</param>
     /// <param name="variable">The position of the name in the declaration.</param>
     internal bool IsLastText(int method, out int variable) => _lastTexts.TryGetValue(method, out variable);
+
+    /// <summary>
+    /// Whether a call of <c>to_text</c> can give back the text builder before one of the places of <see cref="Before"/> or
+    /// <see cref="After"/>, so the variable has to say it.
+    /// </summary>
+    /// <param name="variable">The position of the name in the declaration.</param>
+    internal bool CanEndEarly(int variable) => _early.Contains(variable);
 
     /// <summary>Returns the variables whose text builder is free before a statement that leaves their block.</summary>
     /// <param name="statement">The position of the statement.</param>
@@ -141,32 +151,32 @@ internal sealed class BuilderEnds
     /// <returns>Where the search ended.</returns>
     private int Close(int variable, int[] uses, IReadOnlyList<StatementSyntax> statements, int index, bool hasResult)
     {
-        var ways = new Ways(uses, [], []);
+        var ways = new Ways(uses, [], [], []);
         StatementSyntax end;
+        ExpressionSyntax? start;
+        bool isFinished;
         do
         {
             end = statements[++index];
-            if (CountBefore(_selfCalls, end.Span.End) > CountBefore(_selfCalls, end.Span.Start) || !FindWays(end, ways, isInLoop: false, isInTry: false))
+            start = StartOf(end);
+            isFinished = start is not null && end.Span.End > uses[^1] && Count(uses, end) == 1 && FindLastText(start, ways);
+            var span = isFinished ? start!.Span : end.Span;
+            if (CountBefore(_selfCalls, span.End) > CountBefore(_selfCalls, span.Start) || (!isFinished && !FindWays(end, ways, isInLoop: false, isInTry: false)))
             {
-                return end.Span.End;
+                return span.End;
             }
         }
         while (end.Span.End <= uses[^1]);
 
-        var isResult = hasResult && index == statements.Count - 1;
-        if (isResult && end is ExpressionStatementSyntax { Expression: var result })
+        if (!isFinished && end is not ReturnStatementSyntax)
         {
-            if (!FindLastText(result, ways))
+            if (hasResult && index == statements.Count - 1 && (end is ExpressionStatementSyntax || HasValue(end)))
             {
+                // The function ends in the statement, so it has no place after it.
                 return end.Span.End;
             }
-        }
-        else if (isResult && HasValue(end))
-        {
-            return end.Span.End;
-        }
-        else if (end is not ReturnStatementSyntax)
-        {
+
+            FindEarlyTexts(end, ways, isUsedAfter: false);
             Add(_after, end.Span.Start, variable);
         }
 
@@ -180,9 +190,70 @@ internal sealed class BuilderEnds
             _lastTexts.Add(method, variable);
         }
 
+        foreach (var method in ways.EarlyTexts)
+        {
+            _lastTexts.Add(method, variable);
+            _ = _early.Add(variable);
+        }
+
         _ = _variables.Add(variable);
-        return end.Span.End;
+        return isFinished ? start!.Span.End : end.Span.End;
     }
+
+    /// <summary>Returns the expression that a statement computes first, and only once.</summary>
+    private static ExpressionSyntax? StartOf(StatementSyntax statement) => statement switch
+    {
+        LetStatementSyntax let => let.Initializer,
+        VarStatementSyntax changing => changing.Initializer,
+        ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assignment } => assignment.Value,
+        ExpressionStatementSyntax { Expression: var value } => value,
+        ForStatementSyntax loop => loop.Collection,
+        IfStatementSyntax test => test.Condition,
+        MatchStatementSyntax match => match.Expression,
+        SwitchStatementSyntax selection => selection.Expression,
+        _ => null
+    };
+
+    /// <summary>Finds the calls of <c>to_text</c> that are the last use of the text builder when the program goes through them.</summary>
+    /// <param name="node">A part of the last statement that uses the text builder.</param>
+    /// <param name="ways">Where to add the calls.</param>
+    /// <param name="isUsedAfter">Whether something can use the text builder after the part.</param>
+    private static void FindEarlyTexts(SyntaxNode node, Ways ways, bool isUsedAfter)
+    {
+        // The search for the ways out has the texts of a return, and the condition of a while repeats.
+        if (isUsedAfter || Count(ways.Uses, node) == 0 || node is ReturnStatementSyntax or WhileStatementSyntax or MatchPatternSyntax)
+        {
+            return;
+        }
+
+        if (LastText(node, ways) is { } method)
+        {
+            ways.EarlyTexts.Add(method);
+            return;
+        }
+
+        foreach (var child in OperationTree.Children(node))
+        {
+            if (child is not null && !(node is ForStatementSyntax && child is BlockSyntax))
+            {
+                FindEarlyTexts(child, ways, IsUsedAfter(node, child, ways.Uses));
+            }
+        }
+    }
+
+    /// <summary>Whether a part of a statement can run after another one of its parts and use the text builder.</summary>
+    private static bool IsUsedAfter(SyntaxNode node, SyntaxNode child, int[] uses) => (node, child) switch
+    {
+        // Only one of these runs, and nothing of its statement after it.
+        (IfStatementSyntax test, _) when child != test.Condition => false,
+        (IfExpressionSyntax choice, _) when child != choice.Condition => false,
+        (SwitchCaseSyntax, not BlockSyntax) => true,
+        (MatchCaseSyntax or SwitchCaseSyntax, _) => false,
+        (MatchStatementSyntax match, _) when child != match.Expression => false,
+        (SwitchStatementSyntax selection, _) when child != selection.Expression => false,
+        (BlockSyntax, _) => CountBefore(uses, node.Span.End) > CountBefore(uses, child.Span.End),
+        _ => Count(uses, node) > Count(uses, child)
+    };
 
     /// <summary>Finds the statements that leave the block of a variable.</summary>
     /// <returns>Whether each one can end the use of the text builder.</returns>
@@ -228,10 +299,9 @@ internal sealed class BuilderEnds
             return false;
         }
 
-        if (expression is CallExpressionSyntax { Callee: MemberAccessExpressionSyntax { Member: { Text: "to_text" } method, Receiver: var receiver } }
-            && Inner(receiver) is NameExpressionSyntax name && Array.BinarySearch(ways.Uses, name.Span.Start) >= 0)
+        if (LastText(expression, ways) is { } method)
         {
-            ways.LastTexts.Add(method.Span.Start);
+            ways.LastTexts.Add(method);
             return true;
         }
 
@@ -246,6 +316,11 @@ internal sealed class BuilderEnds
         };
         return parts.Any(part => FindLastText(part, ways));
     }
+
+    /// <summary>Returns the position of the name of the method when an expression is <c>to_text</c> of the text builder.</summary>
+    private static int? LastText(SyntaxNode node, Ways ways) =>
+        node is CallExpressionSyntax { Callee: MemberAccessExpressionSyntax { Member: { Text: "to_text" } method, Receiver: var receiver } }
+        && Inner(receiver) is NameExpressionSyntax name && Array.BinarySearch(ways.Uses, name.Span.Start) >= 0 ? method.Span.Start : null;
 
     /// <summary>Whether a statement can give the result of the function without <c>return</c>.</summary>
     private static bool HasValue(StatementSyntax statement) => statement is not (ForStatementSyntax or WhileStatementSyntax)
@@ -282,6 +357,7 @@ internal sealed class BuilderEnds
 
     /// <param name="Uses">The positions of the uses of the text builder, in order.</param>
     /// <param name="Exits">The positions of the statements that leave the block without a use.</param>
-    /// <param name="LastTexts">The positions of the names of the methods that are the last use.</param>
-    private sealed record Ways(int[] Uses, List<int> Exits, List<int> LastTexts);
+    /// <param name="LastTexts">The positions of the names of the methods that are the last use, and always run.</param>
+    /// <param name="EarlyTexts">Those that are the last use when they run.</param>
+    private sealed record Ways(int[] Uses, List<int> Exits, List<int> LastTexts, List<int> EarlyTexts);
 }

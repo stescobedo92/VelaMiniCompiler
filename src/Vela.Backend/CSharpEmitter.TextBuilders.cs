@@ -26,9 +26,14 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Whether a call of <c>to_text</c> is the last use of a text builder that the function gives back.</summary>
+    /// <summary>
+    /// Returns the code of a call of <c>to_text</c> that also gives back the text builder, or null when something can use it later.
+    /// </summary>
     /// <param name="method">The position of the name of the method.</param>
-    private bool IsLastText(int method) => _builderEnds.IsLastText(method, out var variable) && _takenBuilders.ContainsKey(variable);
+    private string? LastTextOf(int method) =>
+        !_builderEnds.IsLastText(method, out var variable) || !_takenBuilders.TryGetValue(variable, out var name) ? null
+        : _builderEnds.CanEndEarly(variable) ? $"VelaTextBuilders.Finish({name}, {name} = null!)"
+        : $"VelaTextBuilders.Finish({name})";
 
     /// <summary>Gives back the text builders that nothing uses from here.</summary>
     /// <param name="variables">The positions of the names of the variables.</param>
@@ -39,7 +44,7 @@ internal sealed partial class CSharpEmitter
             if (_takenBuilders.TryGetValue(variable, out var name))
             {
                 FlushGroup();
-                _writer.WriteLine($"VelaTextBuilders.Give({name});");
+                _writer.WriteLine($"{(_builderEnds.CanEndEarly(variable) ? $"if ({name} is not null) " : string.Empty)}VelaTextBuilders.Give({name});");
             }
         }
     }

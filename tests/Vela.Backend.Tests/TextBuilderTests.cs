@@ -21,37 +21,54 @@ public sealed class TextBuilderTests
     [InlineData("let line = text.builder(); line.append(\"a\"); if n > 1 { line.to_text(); } else { \"few\"; }", 0, 0, 0)]
     [InlineData("let line = text.builder(); line.append(\"a\"); return line.to_text() + line.to_text();", 0, 0, 0)]
     [InlineData("let line = text.builder(); line.append(\"a\"); return if n > 1 { line.to_text() } else { \"few\" };", 0, 0, 0)]
-    [InlineData("let line = text.builder(); let other = text.builder(); line.append(\"a\"); other.append(line.to_text()); other.append(line.to_text()); return other.to_text();", 2, 1, 1)]
+    [InlineData("let line = text.builder(); let other = text.builder(); line.append(\"a\"); other.append(line.to_text()); other.append(line.to_text()); return other.to_text();", 2, 0, 2)]
     [InlineData("let line = text.builder(); if n == 2 { let line = text.builder(); line.append(\"b\"); return line.to_text(); } line.append(\"a\"); return line.to_text();", 2, 1, 2)]
     [InlineData("let work = fn(size: Int) -> Text { let line = text.builder(); line.append_int(size); return line.to_text(); }; return work(n) + work(n + 1);", 1, 0, 1)]
-    [InlineData("let line = text.builder(); line.append_int(n); let first = line.to_text(); let next = text.builder(); next.append(first); return next.to_text();", 2, 1, 1)]
+    [InlineData("let line = text.builder(); line.append_int(n); let first = line.to_text(); let next = text.builder(); next.append(first); return next.to_text();", 2, 0, 2)]
     [InlineData("return \"no builder\";", 0, 0, 0)]
     public void AFunctionGivesBackItsTextBuilder(string statements, int taken, int given, int finished) =>
         Check($"fn work(n: Int) -> Text {{ {statements} }}", taken, given, finished);
 
     [Theory]
-    [InlineData("let line = text.builder(); line.append_int(i); line.append(\"-\"); out.append(line.to_text());", 1, 1)]
-    [InlineData("var line = text.builder(); if i == 1 { continue; } line.append_line(\"a\"); line.append_char(233 + i); out.append(line.to_text());", 1, 2)]
-    [InlineData("let line = text.builder(); line.append(\"a\"); if i == 2 { break; } for j in 0..i { if j == 1 { break; } line.append_int(j); } out.append(line.to_text());", 1, 2)]
-    [InlineData("let line = text.builder(); for j in 0..i { let part = text.builder(); part.append_int(j); line.append(part.to_text()); line.append(part.to_text()); } out.append(line.to_text());", 2, 2)]
-    [InlineData("let line = text.builder(); line.append(text.repeat(\"long\", i * 700)); out.append($\"{line.length}{text.length(line.to_text())}\");", 1, 1)]
-    [InlineData("let line = text.builder(); line.append(\"a\"); while line.length < i { line.append(line.to_text()); } out.append(\"-\");", 1, 1)]
-    [InlineData("let line = text.builder(); line.append_int(i); match i { case 0 { out.append(line.to_text()); } case 1 { continue; } default { line.append(\"b\"); out.append(line.to_text()); } }", 1, 2)]
-    [InlineData("let line = text.builder(); if i == 1 { let line = text.builder(); line.append(\"b\"); out.append(line.to_text()); } line.append(\"a\"); out.append(line.to_text());", 2, 2)]
-    [InlineData("let line = text.builder(); if i == 1 { line.append(\"a\"); break; } line.append(\"b\"); while true { if line.length > 3 { return \"long\"; } line.append(\"c\"); }", 1, 3)]
-    [InlineData("let line = text.builder(); out.append(\"no use\");", 0, 0)]
-    public void AnIterationGivesBackItsTextBuilder(string statements, int taken, int given) => Check(Loop(statements), taken, given, 0);
+    [InlineData("let line = text.builder(); line.append_int(i); line.append(\"-\"); out.append(line.to_text());", 1, 0, 1)]
+    [InlineData("var line = text.builder(); if i == 1 { continue; } line.append_line(\"a\"); line.append_char(233 + i); out.append(line.to_text());", 1, 1, 1)]
+    [InlineData("let line = text.builder(); line.append(\"a\"); if i == 2 { break; } for j in 0..i { if j == 1 { break; } line.append_int(j); } out.append(line.to_text());", 1, 1, 1)]
+    [InlineData("let line = text.builder(); for j in 0..i { let part = text.builder(); part.append_int(j); line.append(part.to_text()); line.append(part.to_text()); } out.append(line.to_text());", 2, 0, 2)]
+    [InlineData("let line = text.builder(); line.append(text.repeat(\"long\", i * 700)); out.append($\"{line.length}{text.length(line.to_text())}\");", 1, 1, 0)]
+    [InlineData("let line = text.builder(); line.append(\"a\"); while line.length < i { line.append(line.to_text()); } out.append(\"-\");", 1, 1, 0)]
+    [InlineData("let line = text.builder(); line.append_int(i); match i { case 0 { out.append(line.to_text()); } case 1 { continue; } default { line.append(\"b\"); out.append(line.to_text()); } }", 1, 2, 2)]
+    [InlineData("let line = text.builder(); if i == 1 { let line = text.builder(); line.append(\"b\"); out.append(line.to_text()); } line.append(\"a\"); out.append(line.to_text());", 2, 0, 2)]
+    [InlineData("let line = text.builder(); if i == 1 { line.append(\"a\"); break; } line.append(\"b\"); while true { if line.length > 3 { return \"long\"; } line.append(\"c\"); }", 1, 3, 0)]
+    [InlineData("let line = text.builder(); out.append(\"no use\");", 0, 0, 0)]
+    public void AnIterationGivesBackItsTextBuilder(string statements, int taken, int given, int finished) => Check(Loop(statements), taken, given, finished);
 
     [Theory]
-    [InlineData("let line = text.builder(); try { line.append_int(i); line.append_char(-i); } catch VelaRuntimeException error { line.append(error.message); } out.append(line.to_text());", 1, 1)]
-    [InlineData("let line = text.builder(); line.append(\"a\"); try { line.append_char(-i); } catch VelaRuntimeException error { continue; } out.append(line.to_text());", 1, 2)]
-    [InlineData("try { let line = text.builder(); line.append_char(1 - i); if i == 0 { continue; } out.append(line.to_text()); } catch VelaRuntimeException error { out.append(\"failed\"); }", 1, 2)]
-    [InlineData("let line = text.builder(); try { line.append(\"a\"); if i == 1 { continue; } line.append_char(-i); } catch VelaRuntimeException error { line.append(error.message); } out.append(line.to_text());", 0, 0)]
-    [InlineData("let line = text.builder(); try { line.append(\"a\"); return fail(line.to_text(), i); } catch VelaRuntimeException error { line.append(\"b\"); out.append(line.to_text()); }", 0, 0)]
-    [InlineData("let line = text.builder(); try { return fail(\"no use\", i); } catch VelaRuntimeException error { line.append(\"b\"); } out.append(line.to_text());", 0, 0)]
-    [InlineData("let line = text.builder(); line.append(\"a\"); try { out.append(\"b\"); } finally { out.append(line.to_text()); }", 1, 1)]
-    [InlineData("let line = text.builder(); try { fail(\"a\", i); } catch VelaRuntimeException error { return \"left\"; } finally { out.append(line.to_text()); }", 0, 0)]
-    public void AHandlerNeverUsesATextBuilderThatIsFree(string statements, int taken, int given) => Check(Loop(statements), taken, given, 0);
+    [InlineData("let line = text.builder(); try { line.append_int(i); line.append_char(-i); } catch VelaRuntimeException error { line.append(error.message); } out.append(line.to_text());", 1, 0, 1)]
+    [InlineData("let line = text.builder(); line.append(\"a\"); try { line.append_char(-i); } catch VelaRuntimeException error { continue; } out.append(line.to_text());", 1, 1, 1)]
+    [InlineData("try { let line = text.builder(); line.append_char(1 - i); if i == 0 { continue; } out.append(line.to_text()); } catch VelaRuntimeException error { out.append(\"failed\"); }", 1, 1, 1)]
+    [InlineData("let line = text.builder(); try { line.append(\"a\"); if i == 1 { continue; } line.append_char(-i); } catch VelaRuntimeException error { line.append(error.message); } out.append(line.to_text());", 0, 0, 0)]
+    [InlineData("let line = text.builder(); try { line.append(\"a\"); return fail(line.to_text(), i); } catch VelaRuntimeException error { line.append(\"b\"); out.append(line.to_text()); }", 0, 0, 0)]
+    [InlineData("let line = text.builder(); try { return fail(\"no use\", i); } catch VelaRuntimeException error { line.append(\"b\"); } out.append(line.to_text());", 0, 0, 0)]
+    [InlineData("let line = text.builder(); line.append(\"a\"); try { out.append(\"b\"); } finally { out.append(line.to_text()); }", 1, 1, 1)]
+    [InlineData("let line = text.builder(); try { fail(\"a\", i); } catch VelaRuntimeException error { return \"left\"; } finally { out.append(line.to_text()); }", 0, 0, 0)]
+    public void AHandlerNeverUsesATextBuilderThatIsFree(string statements, int taken, int given, int finished) => Check(Loop(statements), taken, given, finished);
+
+    [Theory]
+    [InlineData("let line = text.builder(); line.append_line(\"a\"); for part in text.lines(line.to_text()) { let other = text.builder(); other.append(part); if i == 2 { break; } out.append(other.to_text()); }", 2, 1, 2, "Lines(VelaTextBuilders.Finish(line))")]
+    [InlineData("let line = text.builder(); line.append_int(i); if i > 1 { for part in text.lines(line.to_text()) { if i == 3 { return \"left\"; } out.append(part); } } else if i == 1 { out.append(line.to_text()); out.append(\"b\"); }", 1, 2, 2, "Finish(line, line = null!)")]
+    [InlineData("let line = text.builder(); line.append_int(i); match i { case 0 { out.append(line.to_text()); out.append(line.to_text()); } case 1 { out.append(line.to_text()); } default { out.append(\"c\"); } }", 1, 1, 2, "Finish(line, line = null!)")]
+    [InlineData("let line = text.builder(); line.append_int(i); match line.to_text() { case \"0\" { continue; } case \"3\" { return \"left\"; } default { out.append(\"c\"); } }", 1, 0, 1, "Finish(line)")]
+    [InlineData("let line = text.builder(); line.append_int(i); if i > 0 && line.to_text() == \"2\" { out.append(\"d\"); }", 1, 1, 1, "Finish(line, line = null!)")]
+    [InlineData("let line = text.builder(); line.append_int(i); out.append(if i > 1 { line.to_text() } else { text.trim(line.to_text()) });", 1, 1, 2, "Finish(line, line = null!)")]
+    [InlineData("let line = text.builder(); line.append_int(i); try { out.append(line.to_text()); out.append(fail(\"e\", i)); } catch VelaRuntimeException error { out.append(error.message); }", 1, 1, 1, "Finish(line, line = null!)")]
+    [InlineData("let line = text.builder(); line.append_int(i); for j in 0..2 { out.append(line.to_text()); }", 1, 1, 0, "line.ToString()")]
+    [InlineData("let line = text.builder(); line.append_int(i); for part in text.lines(line.to_text()) { out.append(part); line.append(\"f\"); out.append(line.to_text()); }", 1, 1, 0, "Lines(line.ToString())")]
+    [InlineData("let line = text.builder(); line.append_int(i); if line.to_text() == \"1\" { out.append(line.to_text()); }", 1, 1, 1, "line.ToString()")]
+    public void TheLastTextDoesNotWaitForTheEndOfItsStatement(string statements, int taken, int given, int finished, string code)
+    {
+        Check(Loop(statements), taken, given, finished);
+        Assert.Contains(code, GeneratedProgram.Generate($"include vela.core.text;\n{Loop(statements)}\nfn main() -> Void {{ print(work(3)); }}", optimize: true), StringComparison.Ordinal);
+    }
 
     [Theory]
     [InlineData("let line = text.builder(); line.append(\"a\"); keep.append(line);")]
@@ -78,7 +95,8 @@ public sealed class TextBuilderTests
             var generated = GeneratedProgram.Generate(source, optimize: true);
             Assert.InRange(Count(generated, "Take()"), 10, int.MaxValue);
             Assert.InRange(Count(generated, "Give("), 10, int.MaxValue);
-            Assert.InRange(Count(generated, "Finish("), 1, int.MaxValue);
+            Assert.InRange(Count(generated, "Finish("), 10, int.MaxValue);
+            Assert.Contains(" = null!)", generated, StringComparison.Ordinal);
         });
     }
 
@@ -119,12 +137,12 @@ public sealed class TextBuilderTests
     }
 
     [Theory]
-    [InlineData("fn size(n: Int) -> Int { let line = text.builder(); line.append_int(n); let rest = if n > 0 { size(n - 1) } else { 0 }; return rest + text.length(line.to_text()); }", 0, 0)]
-    [InlineData("fn size(n: Int) -> Int { let line = text.builder(); for i in 0..n { line.append_int(i); } let own = text.length(line.to_text()); return if n > 0 { own + size(n - 1) } else { own }; }", 1, 1)]
-    [InlineData("fn size(n: Int) -> Int { for i in 0..n { let line = text.builder(); line.append_int(i); if i > 2 { line.append_int(size(i - 2)); } let part = text.builder(); part.append(line.to_text()); let all = part.length; if all > 3 { return all; } } return n; }", 1, 1)]
-    [InlineData("class Steps() { fn size(n: Int) -> Int { let line = text.builder(); line.append_int(n); if n > 0 { line.append_int(self.size(n - 1)); } return line.length; } } fn size(n: Int) -> Int { return Steps().size(n); }", 0, 0)]
-    public void AFunctionThatCallsItselfWhileItFillsATextHasNewTextBuilders(string function, int taken, int given) =>
-        Check(function + " fn work(n: Int) -> Text { return $\"{size(n)}\"; }", taken, given, 0);
+    [InlineData("fn size(n: Int) -> Int { let line = text.builder(); line.append_int(n); let rest = if n > 0 { size(n - 1) } else { 0 }; return rest + text.length(line.to_text()); }", 0, 0, 0)]
+    [InlineData("fn size(n: Int) -> Int { let line = text.builder(); for i in 0..n { line.append_int(i); } let own = text.length(line.to_text()); return if n > 0 { own + size(n - 1) } else { own }; }", 1, 0, 1)]
+    [InlineData("fn size(n: Int) -> Int { for i in 0..n { let line = text.builder(); line.append_int(i); if i > 2 { line.append_int(size(i - 2)); } let part = text.builder(); part.append(line.to_text()); let all = part.length; if all > 3 { return all; } } return n; }", 1, 1, 0)]
+    [InlineData("class Steps() { fn size(n: Int) -> Int { let line = text.builder(); line.append_int(n); if n > 0 { line.append_int(self.size(n - 1)); } return line.length; } } fn size(n: Int) -> Int { return Steps().size(n); }", 0, 0, 0)]
+    public void AFunctionThatCallsItselfWhileItFillsATextHasNewTextBuilders(string function, int taken, int given, int finished) =>
+        Check(function + " fn work(n: Int) -> Text { return $\"{size(n)}\"; }", taken, given, finished);
 
     [Fact]
     public void AFunctionWithManyTextBuildersTakesTheFirstOnes()
@@ -140,7 +158,7 @@ public sealed class TextBuilderTests
                 return next.to_text();
             }
             """;
-        Check(source, 5, 4, 1);
+        Check(source, 5, 4, 5);
     }
 
     [Theory]
