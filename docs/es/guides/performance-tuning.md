@@ -84,7 +84,7 @@ El bucle también puede ir hacia atrás, con un paso negativo, un índice como `
 
 ## Multiplicar para elevar al cuadrado {#squares}
 
-`x * x` es una sola multiplicación. `math.pow(x, 2.0)` llama a una función que admite cualquier exponente y tarda unas 25 veces más. El compilador no sustituye una por la otra porque puede cambiar la última cifra: en Linux fue distinta en 7 de cada 10 000 números. `x * x` siempre da el `Double` más cercano al cuadrado exacto. Lo mismo vale para `x * x * x`, que redondea dos veces, si tu programa admite otra última cifra.
+`x * x` es una sola multiplicación. `math.pow(x, 2.0)` llama a una función que admite cualquier exponente y tarda unas 25 veces más. El compilador no sustituye una por la otra porque puede cambiar la última cifra: fue distinta en 7 de cada 10 000 números en Linux y en 4 en Windows. `x * x` siempre da el `Double` más cercano al cuadrado exacto. Si el cuadrado no cabe en un `Double`, las dos fallan. Lo mismo vale para `x * x * x`, que redondea dos veces, si tu programa admite otra última cifra.
 
 ## Medir cada lote por separado {#example}
 

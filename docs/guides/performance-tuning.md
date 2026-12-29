@@ -84,7 +84,7 @@ The loop can also go down, with a negative step, an index such as `n - 1 - i` or
 
 ## Multiply for a square {#squares}
 
-`x * x` is one multiplication. `math.pow(x, 2.0)` calls a function that accepts any exponent and takes about 25 times longer. The compiler does not replace one with the other, because the last digit can change: on Linux, it was different for 7 of every 10,000 numbers. `x * x` is always the `Double` closest to the exact square. The same advice applies to `x * x * x`, which rounds twice, if your program accepts a different last digit.
+`x * x` is one multiplication. `math.pow(x, 2.0)` calls a function that accepts any exponent and takes about 25 times longer. The compiler does not replace one with the other, because the last digit can change: it was different for 7 of every 10,000 numbers on Linux and for 4 on Windows. `x * x` is always the `Double` closest to the exact square. When the square is too large for a `Double`, both fail. The same advice applies to `x * x * x`, which rounds twice, if your program accepts a different last digit.
 
 ## Time one batch at a time {#example}
 
