@@ -17,8 +17,9 @@ internal sealed partial class CSharpEmitter
         const string api = "global::Vela.Yaml.VelaYaml";
         var type = ResolveWrittenType(call.TypeArguments[0], call.Span);
         var nodes = 0;
+        var isReported = false;
         var active = new HashSet<string>(StringComparer.Ordinal);
-        var read = Reader(type, "__root", 0);
+        var read = CountContract(Reader(type, "__root", 0), call.Span);
         // A text can have several documents, and each one is a value of the type.
         var (method, result) = operation.Text == "deserialize_all" ? ("DeserializeAll", new VelaType("List", [type])) : ("Deserialize", type);
         return EmitCoreFunction(call, operation, arguments, new VelaType("Option", [result]), [VelaType.Text],
@@ -34,10 +35,11 @@ internal sealed partial class CSharpEmitter
 
         string Reader(VelaType current, string value, int depth, RecordFieldSyntax? member = null)
         {
-            if (++nodes > 2048 || depth > 32 || !Bounded(current))
+            if (++nodes > 2048 || depth > 32 || _sizeError is not null || !Bounded(current))
             {
-                if (nodes <= 2049)
+                if (!isReported)
                 {
+                    isReported = true;
                     Report("VEL3045", call.Span, "YAML contract exceeds 2048 nodes or 32 nested levels.");
                 }
 
@@ -64,7 +66,7 @@ internal sealed partial class CSharpEmitter
             }
 
             if (!_records.TryGetValue(current.Name, out var record) || record.GenericNames.Length != current.TypeArguments.Count ||
-                !active.Add(current.ToString()))
+                !active.Add(name))
             {
                 Report("VEL3045", call.Span, $"Unsupported or recursive YAML type '{current}'.");
                 return "default";
@@ -79,11 +81,11 @@ internal sealed partial class CSharpEmitter
                     Report("VEL3045", field.Span, $"YAML cannot assign non-public field '{field.Identifier.Text}'.");
                 }
 
-                var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+                var fieldType = FieldType(field.Type, record.GenericNames, substitutions);
                 fields.Add(Reader(fieldType, $"{arg}.Take({QuoteString(field.Identifier.Text)})", depth + 1, field));
             }
 
-            active.Remove(current.ToString());
+            active.Remove(name);
             return $"{api}.Record<{name}>({value}, static {arg} => new {name}({string.Join(", ", fields)}))";
         }
     }

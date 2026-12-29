@@ -244,6 +244,22 @@ public sealed class CallTests
         Assert.Equal(["4", "4"], lines);
     }
 
+    /// <summary>The value of a parameter determines a type argument that the default values before it do not use.</summary>
+    [Theory]
+    [InlineData("fn next<T: Numeric>(items: List<T> = [], size: Int = 2 * 5, start: T = 1, more: Int = count(items)) -> Int { return size + more; }", "10")]
+    [InlineData("fn next<T: Numeric>(items: List<T> = [], size: Int = 2 * 5, start: T = 1, first: T = total(items, start)) -> T { return first; }", "1")]
+    [InlineData("fn next<T: Numeric, U: Numeric>(items: List<T> = [], others: List<U> = [], size: Int = count([1, 2]), start: T = 1, first: T = total(items, start), other: U = 4, last: U = total(others, other)) -> U { return last; }", "4")]
+    public async Task ADefaultValueCanUseATypeThatTheLastOneDetermines(string declaration, string expected)
+    {
+        var lines = await LanguageFeatureTests.RunAsync($$"""
+            fn count<T>(items: List<T>) -> Int { return items.count; }
+            fn total<T: Numeric>(items: List<T>, start: T) -> T { var sum = start; for item in items { sum += item; } return sum; }
+            {{declaration}}
+            fn main() -> Void { print(next()); }
+            """);
+        Assert.Equal([expected], lines);
+    }
+
     [Fact]
     public async Task ATypeParameterWithEqualityCanBeAHashKey()
     {

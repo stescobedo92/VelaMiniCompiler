@@ -30,6 +30,7 @@
 - A loop over an `Array<Double>` or an `Array<Float>` can use vectors when its index has more than one factor that the compiler does not know, as in `(z * height + y) * width + x`. With rows of 16 to 128 elements it takes from 45% to 90% less time.
 - A loop that reads what the iteration before wrote, such as a running sum in the rows of a table, no longer looks for vectors in each row. It takes from 10% to 25% less time with rows of 16 to 40 elements. One that reads other rows of the table that it writes, such as the elimination of a matrix, takes up to 25% less with rows of 12 to 48.
 - `PriorityQueue` keeps each value once, so it uses half the memory, and compares `Int` and `Long` without a call. `Deque` and `RingBuffer` find their positions without a division. The order in which values leave is the same.
+- Taking and releasing a `Mutex` that is free takes about 75% less time, and tasks that compete for one that is held for a short time lose less time. A `Channel` that has room or a value answers `send_async`, `receive_async` and `next_async` without the state of an async function, so passing numbers through a channel with a buffer takes about a third less.
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 - A `HashMap<Int, Int>` with space for 262,144 keys or more recognizes consecutive keys when it has 4,096 of them, and keeps them in that order in its index. With space for 524,288 it also recognizes the ones of a loop with another step, such as `i * 10`. A map that nobody reserves has these spaces from key 131,073 on and from key 262,145 on. With a million keys of a loop, adding them takes about half the time of 0.14, and reading them in order less than a third. Other maps take about the same time. The order of iteration does not change.
 - A `for` over a list no longer makes a second copy in memory of a struct or a record of more than 16 bytes. Most loops that give a record of four `Double` to a function take about 15% less time, and those that read up to four fields of a struct with six take from 25% to 35% less. A few loops take more, such as one that reads two fields of a record of 24 bytes: 13% on average.
@@ -50,6 +51,7 @@
 - **Packages:** a download that is too slow, a connection that ends in the middle of an archive, a registry that does not answer and a restore that waits for another one end with an error that says so. They kept the command waiting without a limit, or ended it with an internal error. `vela package push` shows the reason of the registry when it refuses a name, and not the advice for a repeated version.
 - **Packages:** the client explains, with the registry or the line of `vela.toml`, an answer or an address that it cannot read: half of a character in the JSON (`\ud800`), an empty body, one that does not decompress, or a null character in a path or a source. They ended the command with an internal error, and so did a character set that .NET does not know, which is now ignored because JSON is always UTF-8. Nothing without a valid signature was accepted.
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
+- **Concurrency:** a task that takes a `Mutex` again as soon as it releases it can no longer keep it for seconds while others wait. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/concurrency.html#locks-and-sleep).
 - A sum of 64 or more `Int` numbers did not report the overflow of an operation with `-2147483648L`, as in `total += (x - -2147483648L) & 255`. That number is an `Int`, also with the `L`.
 - A loop over an `Array<Double>` did not report the overflow of an `Int` in some indexes when the operations after it gave a valid index, as in `values[(j + 1 - 1) - k]` when `j` is the largest `Int`.
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
@@ -58,6 +60,16 @@
 - **Tools:** the messages of `vela` show the control characters of a source, a manifest or a registry as visible characters, such as `␛`, and indent the second and next lines of an error. A Windows console without UTF-8 shows `?` instead of the symbols that its code page writes as control characters, such as `→`. The output of your program does not change.
 - **NuGet:** a build does not give the analyzers and the source generators of the packages in `[nuget]` to the compiler of C#.
 - **Tools:** the files `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` of the folders above an installed compiler do not change a build.
+- The value of an assignment between parentheses is the value that it stores. Until 0.14, `(a = f()) && g()` stored the result of `f() && g()`. A statement can also have parentheses around it, as in `(a = 1);`.
+- `match` compares its whole value when it is an operation or a constant with `+`, as in `match a + b { … }`. Until 0.14 it compared only the last operand.
+- The compiler reports `VEL3055` when the types, the default values, the constant texts or the data contracts of a program need too much code. Until 0.14 it could use all the memory. The generated C# has a long constant only once.
+- The title of an application, the version of a library in its C header and the names of an imported library can have any character.
+- A program can use the names `__velaSelfName` and `__velaSelfCall`.
+- A parallel loop can share a generic record that contains itself with other type arguments.
+- A default value that uses itself, as in `fn next(a: Int = next())`, is the error `VEL3023`. An error or a warning inside a default value appears once, and not again for each call.
+- The constants of a program can be in any order, also when thousands of them use the next one.
+- When a default value fails, the message has its current line, also in a function that did not change since the last build.
+- The time to compile a function grows with the number of its blocks and lambdas that declare the same name, and not with the square of that number: 20,000 blocks took 7.3 seconds and take 1.2.
 
 ### Security
 
