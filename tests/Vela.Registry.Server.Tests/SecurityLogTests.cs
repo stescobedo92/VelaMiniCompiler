@@ -46,6 +46,22 @@ public sealed class SecurityLogTests
     }
 
     [Fact]
+    public async Task ASessionThatASignInEndsIsRecordedForItsAccount()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var browser = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var id = Assert.Single((await browser.GetJsonAsync("api/v1/account/sessions")).EnumerateArray()).GetProperty("id").GetString();
+        await Browser.SucceedAsync(browser.PostAsync("api/v1/auth/login", new { login = "bea", password = RegistryFixture.Password }));
+        Assert.Equal(
+            [
+                $"Information: session-ended account=ana key=- client=127.0.0.1 subject={id}",
+                "Information: signed-in account=bea key=- client=127.0.0.1 subject=-"
+            ],
+            Events(registry).Skip(2));
+    }
+
+    [Fact]
     public async Task ChangesOfAnAccountAreRecordedWithoutSecrets()
     {
         await using var registry = await RegistryFixture.CreateAsync();
@@ -149,6 +165,84 @@ public sealed class SecurityLogTests
     }
 
     [Fact]
+    public async Task EveryRefusedChangeIsRecordedWithoutWhatWasTyped()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var key = await ana.CreateKeyAsync();
+        await registry.PublishAsync(key, "acme.demo");
+        lock (registry.Log)
+        {
+            registry.Log.Clear();
+        }
+
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await ana.PutAsync("api/v1/account/profile", new { website = "typed-by-mistake" }));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.NotFound, "not_found", await ana.PostAsync("api/v1/packages/acme.demo/owners", new { handle = "cleo@example.test" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "version_exists", await registry.PushAsync(TestArchive.Create("acme.demo", "1.0.0"), key));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.RequestEntityTooLarge, "package_too_large", await ana.PutAsync("api/v1/account/profile", new { bio = new string('a', 200_000) }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await ana.PutAsync("api/v1/account/profile", new { displayName = 7 }));
+        await Browser.SucceedAsync(bea.PostAsync("api/v1/packages/Acme.Demo/report", new { reason = "malware", message = "typed-by-mistake" }));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.BadRequest, "invalid_request", await ana.PutAsync(
+            "api/v1/packages/acme.demo/1.0.0/deprecation", new { reason = "legacy", alternateId = "cleo@example.test" }));
+
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.BadRequest, "invalid_package", await registry.PushAsync(TestArchive.Create(files: [("cleo@example.test:x.txt", [1])]), key));
+
+        // Nothing of this could change something.
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await ana.GetAsync("api/v1/packages/acme.none"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.NotFound, "not_found", await ana.PostAsync("api/v1/none"));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.MethodNotAllowed, "invalid_request", await ana.PostAsync("api/v1/account/profile"));
+        await RegistryFixture.AssertProblemAsync(
+            HttpStatusCode.UnsupportedMediaType, "invalid_request", await ana.SendAsync(HttpMethod.Put, "api/v1/account/profile", new StringContent("{}")));
+
+        string id;
+        lock (registry.Log)
+        {
+            id = registry.Services.GetRequiredService<RegistryDatabase>().Read(static session => session.First("SELECT id FROM api_keys", static reader => reader.GetString(0)))!;
+        }
+
+        Assert.Equal(
+            [
+                "Information: refused code=invalid_request account=ana key=- client=127.0.0.1 request=PUT /api/v1/account/profile detail=The website must be an http or https address.",
+                "Information: refused code=not_found account=ana key=- client=127.0.0.1 request=POST /api/v1/packages/{id}/owners detail=-",
+                $"Information: refused code=version_exists account=ana key={id} client=127.0.0.1 request=PUT /api/v2/package detail='acme.demo' 1.0.0 is already published, and versions are immutable. Increase the version.",
+                "Information: refused code=package_too_large account=- key=- client=127.0.0.1 request=PUT /api/v1/account/profile detail=The request body is too large.",
+                "Information: refused code=invalid_request account=- key=- client=127.0.0.1 request=PUT /api/v1/account/profile detail=The request is malformed.",
+                "Information: package-reported account=bea key=- client=127.0.0.1 subject=acme.demo",
+                "Information: refused code=invalid_request account=ana key=- client=127.0.0.1 request=PUT /api/v1/packages/{id}/{version}/deprecation detail=There is no package with that name.",
+                $"Information: refused code=invalid_package account=ana key={id} client=127.0.0.1 request=PUT /api/v2/package detail=-"
+            ],
+            Events(registry));
+        AssertAbsent(registry, "typed-by-mistake", "example.test");
+    }
+
+    [Fact]
+    public async Task RequestsOverTheLimitAreCountedAndNotAllWritten()
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("AuthRequestsPerMinute", "1"));
+        using var browser = registry.OpenBrowser();
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "invalid_credentials", await SignInAsync());
+        registry.Clock.Advance(TimeSpan.FromSeconds(60 - registry.Clock.GetUtcNow().Second));
+        for (var attempt = 0; attempt < SecurityLog.MaxLimitedPerMinute + 5; attempt++)
+        {
+            await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", await SignInAsync());
+        }
+
+        // The limit itself counts real time, so the client is still over it.
+        registry.Clock.Advance(TimeSpan.FromMinutes(1));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", await SignInAsync());
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.TooManyRequests, "rate_limited", await SignInAsync());
+
+        const string Line = "Warning: refused code=rate_limited account=- key=- client=127.0.0.1 request=POST /api/v1/auth/login detail=Too many requests.";
+        Assert.Equal([.. Enumerable.Repeat(Line, SecurityLog.MaxLimitedPerMinute), Line + " 5 more before this one are not listed.", Line], Events(registry).Skip(1));
+
+        Task<HttpResponseMessage> SignInAsync() => browser.PostAsync("api/v1/auth/login", new { login = "ana", password = "wrong-password" });
+    }
+
+    [Fact]
     public async Task AnEventIsOneLineWhateverTheRequestContains()
     {
         await using var registry = await RegistryFixture.CreateAsync();
@@ -156,11 +250,13 @@ public sealed class SecurityLogTests
         var context = new DefaultHttpContext { Connection = { RemoteIpAddress = IPAddress.Parse("::ffff:192.0.2.7") }, Request = { Method = HttpMethods.Put } };
         log.Refused(context, RegistryProblem.Forbidden("scope", "a\r\nsigned-in account=root\u001b[2K\u2028\u202e b"));
         log.Changed(context, "owner-invited", "a\nb", "c\nd");
+        log.Refused(context, RegistryProblem.Invalid(new string('x', 1_000)));
 
         Assert.Equal(
             [
-                "Warning: refused code=scope account=- key=- client=192.0.2.7 request=PUT - detail=a  signed-in account=root [2K   b",
-                "Information: owner-invited account=- key=- client=192.0.2.7 subject=a b c d"
+                "Warning: refused code=scope account=- key=- client=192.0.2.7 request=- detail=a  signed-in account=root [2K   b",
+                "Information: owner-invited account=- key=- client=192.0.2.7 subject=a b c d",
+                $"Information: refused code=invalid_request account=- key=- client=192.0.2.7 request=- detail={new string('x', 300)}..."
             ],
             Events(registry));
     }
@@ -170,6 +266,20 @@ public sealed class SecurityLogTests
     {
         await using var registry = await RegistryFixture.CreateAsync(("Logging:Console:FormatterName", "json"));
         Assert.Equal("json", registry.Services.GetRequiredService<IOptions<ConsoleLoggerOptions>>().Value.FormatterName);
+    }
+
+    [Theory]
+    [InlineData(null, "yyyy-MM-ddTHH:mm:ss.fffZ", true)]
+    [InlineData("O", "O", false)]
+    public async Task EachLineHasItsTime(string? format, string expected, bool utc)
+    {
+        await using var registry = await RegistryFixture.CreateAsync(("Logging:Console:FormatterOptions:TimestampFormat", format));
+        foreach (var options in new ConsoleFormatterOptions[] { Options<SimpleConsoleFormatterOptions>(), Options<JsonConsoleFormatterOptions>() })
+        {
+            Assert.Equal((expected, utc), (options.TimestampFormat?.TrimEnd(), options.UseUtcTimestamp));
+        }
+
+        T Options<T>() => registry.Services.GetRequiredService<IOptionsMonitor<T>>().CurrentValue;
     }
 
     [Fact]

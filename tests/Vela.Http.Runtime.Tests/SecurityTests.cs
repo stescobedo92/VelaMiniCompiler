@@ -67,6 +67,57 @@ public sealed class SecurityTests
     }
 
     [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(null, "https://client.example", false)]
+    [InlineData("https://client.example", "https://client.example", true)]
+    [InlineData("https://client.example", "https://other.example", false)]
+    public async Task APageOfAnotherOriginCannotOpenAWebSocket(string? allowed, string? origin, bool opens)
+    {
+        await using var server = HttpServer.Create("127.0.0.1", 0);
+        server.WebSocket("/socket", static text => text);
+        if (allowed is not null)
+        {
+            server.AllowOrigin(allowed);
+        }
+
+        using var socket = new ClientWebSocket();
+        if (origin is not null)
+        {
+            socket.Options.SetRequestHeader("Origin", origin);
+        }
+
+        var connection = socket.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Start()}/socket"), CancellationToken.None);
+        if (opens)
+        {
+            await connection;
+            Assert.Equal(WebSocketState.Open, socket.State);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<WebSocketException>(() => connection);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABodyOverTheLimitDoesNotReachTheHandler(bool chunked)
+    {
+        var calls = 0;
+        await using var server = CreateServer(() => calls++);
+        server.SetMaxBodyBytes(256);
+        using var client = Connect(server.Start());
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/simple") { Content = new StringContent(new string('a', 257)) };
+        request.Headers.TransferEncodingChunked = chunked;
+
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        Assert.Equal("{\"error\":\"payload_too_large\"}", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
     [InlineData("/simple")]
     [InlineData("/simple/")]
     [InlineData("/simple//")]

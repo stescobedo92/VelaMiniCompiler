@@ -10,6 +10,11 @@ internal sealed class RegistryTrust : IDisposable
     public const string TargetsKeyFile = "targets.key.pem";
     private const string RootSuffix = ".root.json";
 
+    private const string CopyAgain =
+        "Copy it from a place where it is intact: the folder 'tuf' of the server's data or of the static feed, the keys directory of the server, or the one "
+        + "where the root key is stored. Sign another one with its number only if the server has never had it, because clients reject a different one. If you "
+        + "lost the root key and created another root, remove the documents of the previous one.";
+
     private readonly Dictionary<int, byte[]> _roots;
 
     private RegistryTrust(TufSigningKey targetsKey, Dictionary<int, byte[]> roots, TufTrustedRoot root)
@@ -29,16 +34,18 @@ internal sealed class RegistryTrust : IDisposable
 
     /// <summary>
     /// Loads and verifies the key material: each root is signed by the one before it, the latest one is not expired and
-    /// delegates targets to the online key. Clients would reject anything else, so the server refuses to start with it.
+    /// delegates targets to the online key, and none replaces another one of its version. Clients would reject anything else,
+    /// so the server refuses to start with it.
     /// </summary>
     /// <param name="keysPath">The directory with <c>targets.key.pem</c> and <c>N.root.json</c>.</param>
-    /// <param name="publishedPath">Where earlier public roots were kept, so removing one from the keys directory never breaks the chain.</param>
+    /// <param name="publishedPath">Where the public roots that clients already know were kept, so removing one from the keys directory never breaks the chain.</param>
     /// <param name="now">The current time.</param>
     public static RegistryTrust Load(string keysPath, string? publishedPath, DateTimeOffset now)
     {
         var keyPath = Path.Combine(keysPath, TargetsKeyFile);
-        var roots = new Dictionary<int, byte[]>();
-        ReadRoots(publishedPath, roots);
+        var published = new Dictionary<int, byte[]>();
+        ReadRoots(publishedPath, published);
+        var roots = new Dictionary<int, byte[]>(published);
         ReadRoots(keysPath, roots);
         if (!File.Exists(keyPath) || roots.Count == 0)
         {
@@ -47,7 +54,26 @@ internal sealed class RegistryTrust : IDisposable
                 + "computer and copy the content of DIR/keys, never DIR/offline.");
         }
 
+        foreach (var (version, content) in published.OrderBy(static root => root.Key))
+        {
+            if (!IsSameRoot(content, roots[version]))
+            {
+                throw new InvalidOperationException(
+                    $"The {version}{RootSuffix} of '{keysPath}' is not the one of '{publishedPath}', which clients already have, and they reject another one. "
+                    + $"If you lost the root key and created another root, leave only its files in '{keysPath}' and delete '{publishedPath}': every client has to "
+                    + "trust it by hand. If not, move that document and the later ones out of the keys directory, here and where the root key is stored, copy there the "
+                    + "published ones, and run 'vela-registry renew-trust --dir DIR' there with the same options as before.");
+            }
+        }
+
         var trusted = Verify(roots);
+
+        // A server of an older version can have published such a root, and stopping it does not help its clients.
+        if (!published.ContainsKey(trusted.Version))
+        {
+            RefuseReplacedTargetsKey(roots);
+        }
+
         if (trusted.Expires <= now)
         {
             throw new InvalidOperationException(
@@ -87,27 +113,76 @@ internal sealed class RegistryTrust : IDisposable
     /// <summary>Walks the chain the way a client does and returns the latest root.</summary>
     internal static TufTrustedRoot Verify(IReadOnlyDictionary<int, byte[]> roots)
     {
-        try
+        TufTrustedRoot? trusted = null;
+        foreach (var version in roots.Keys.Order())
         {
-            TufTrustedRoot? trusted = null;
-            foreach (var version in roots.Keys.Order())
+            if (trusted is not null && version != trusted.Version + 1)
             {
-                var candidate = TufVerifier.ParseRoot(Encoding.UTF8.GetString(roots[version]));
+                throw new InvalidOperationException($"{trusted.Version + 1}{RootSuffix} is missing. {CopyAgain}");
+            }
+
+            try
+            {
+                var candidate = Parse(roots[version]);
                 if (candidate.Version != version)
                 {
-                    throw new TufVerificationException($"{version}{RootSuffix} holds version {candidate.Version}.");
+                    throw new TufVerificationException($"It holds version {candidate.Version}.");
                 }
 
                 trusted = trusted is null ? TufVerifier.LoadTrustedRoot(candidate) : TufVerifier.RotateRoot(trusted, candidate);
             }
-
-            return trusted ?? throw new TufVerificationException("there is no root metadata.");
+            catch (TufVerificationException exception)
+            {
+                throw new InvalidOperationException($"{version}{RootSuffix} is not valid: {exception.Message} {CopyAgain}", exception);
+            }
         }
-        catch (TufVerificationException exception)
+
+        return trusted ?? throw new ArgumentException("There is no root.", nameof(roots));
+    }
+
+    /// <summary>Refuses a verified chain when its latest root names a targets key that an earlier one replaced, which clients would accept again.</summary>
+    internal static void RefuseReplacedTargetsKey(IReadOnlyDictionary<int, byte[]> roots)
+    {
+        var replaced = new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlyList<string> current = [];
+        foreach (var version in roots.Keys.Order())
         {
-            throw new InvalidOperationException("The root metadata chain is invalid: " + exception.Message, exception);
+            var next = Parse(roots[version]).Signed.Roles.TryGetValue(TufVerifier.TargetsRole, out var role) ? role.KeyIds : [];
+            replaced.UnionWith(current.Except(next, StringComparer.Ordinal));
+            current = next;
+        }
+
+        if (replaced.Overlaps(current))
+        {
+            throw new InvalidOperationException(
+                $"{roots.Keys.Max()}{RootSuffix} names a targets key that an earlier root replaced, so somebody else can have it. Create another one with "
+                + "'vela-registry renew-trust --dir DIR --new-targets-key' where the root key is stored.");
         }
     }
+
+    /// <summary>Compares the signed content, as a client does.</summary>
+    private static bool IsSameRoot(byte[] published, byte[] root)
+    {
+        if (published.AsSpan().SequenceEqual(root))
+        {
+            return true;
+        }
+
+        try
+        {
+            return Signed(published).SequenceEqual(Signed(root));
+        }
+        catch (TufVerificationException)
+        {
+            // A published copy that is damaged takes the content of the keys directory again. Verify reports a damaged document of that one.
+            return true;
+        }
+
+        // The signature shows that nothing is damaged.
+        static ReadOnlySpan<byte> Signed(byte[] content) => TufVerifier.LoadTrustedRoot(Parse(content)).CanonicalSigned;
+    }
+
+    internal static TufRootCandidate Parse(byte[] content) => TufVerifier.ParseRoot(Encoding.UTF8.GetString(content));
 
     internal static void ReadRoots(string? directory, Dictionary<int, byte[]> roots)
     {

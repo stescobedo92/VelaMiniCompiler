@@ -516,7 +516,7 @@ internal sealed partial class CSharpEmitter
             var type = types[previous].Substitute(typeArguments);
             var value = bound[previous]!.Value;
             symbols[previous] = value.IsConstant && value.Type.IsSameAs(type)
-                ? new VariableSymbol(type, false, value.Code, value.IntConstant, IsConstant: true)
+                ? new VariableSymbol(type, false, value.Code, value.IntConstant, IsConstant: true) { Range = HasRange(type) ? RangeOf(value) : null }
                 : new VariableSymbol(type, false, bound[previous]!.Kept ?? "__velaCallArg" + (_callArgumentIdentifier++).ToString(CultureInfo.InvariantCulture));
             _ = defaults.TryAdd(target.Parameters[previous].Identifier.Text, symbols[previous]);
         }

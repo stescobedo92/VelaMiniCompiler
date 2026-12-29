@@ -181,6 +181,7 @@ internal sealed class PackageRemover(RegistryDatabase database, TargetsPublisher
             session.Execute("DELETE FROM api_keys WHERE user_id = $user", ("$user", removal.Account));
             session.Execute("DELETE FROM owners WHERE user_id = $user", ("$user", removal.Account));
             session.Execute("DELETE FROM invitations WHERE user_id = $user OR invited_by = $user", ("$user", removal.Account));
+            session.Execute("DELETE FROM reports WHERE user_id = $user", ("$user", removal.Account));
         }
 
         foreach (var (id, _) in removal.Blocked)
@@ -188,6 +189,7 @@ internal sealed class PackageRemover(RegistryDatabase database, TargetsPublisher
             session.Execute("UPDATE packages SET removed_at = $now WHERE id = $id", ("$now", now), ("$id", id));
             session.Execute("DELETE FROM owners WHERE package_id = $id", ("$id", id));
             session.Execute("DELETE FROM invitations WHERE package_id = $id", ("$id", id));
+            session.Execute("DELETE FROM reports WHERE package_id = $id", ("$id", id));
         }
 
         foreach (var package in removal.Versions.Select(static version => version.Package)

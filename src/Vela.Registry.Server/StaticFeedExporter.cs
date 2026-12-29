@@ -14,6 +14,7 @@ internal static class StaticFeedExporter
 {
     private const string IndexFile = "index.json";
     private const string SearchFile = "search.json";
+    private const string TufDirectory = "tuf";
 
     /// <summary>Exports every <c>.vpkg</c> below a directory. Nothing is written when one of them is invalid.</summary>
     /// <param name="packagesDirectory">The archives, searched recursively.</param>
@@ -30,7 +31,7 @@ internal static class StaticFeedExporter
         outputDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
         EnsureReplaceable(outputDirectory);
         var now = clock.GetUtcNow();
-        using var trust = keysDirectory is null ? null : RegistryTrust.Load(Path.GetFullPath(keysDirectory), null, now);
+        using var trust = keysDirectory is null ? null : RegistryTrust.Load(Path.GetFullPath(keysDirectory), Path.Combine(outputDirectory, TufDirectory), now);
         if (trust is not null && trust.Root.Expires < now + lifetime)
         {
             lifetime = trust.Root.Expires - now;
@@ -49,13 +50,13 @@ internal static class StaticFeedExporter
             };
             if (trust is not null)
             {
-                var tuf = Path.Combine(staging, "tuf");
+                var tuf = Path.Combine(staging, TufDirectory);
                 trust.PublishRoots(tuf);
                 File.WriteAllBytes(Path.Combine(tuf, "root.json"), trust.Roots[trust.Root.Version]);
                 File.WriteAllBytes(
                     Path.Combine(tuf, "targets.json"),
                     TargetsDocument.Sign(targets, TargetsPublisher.VersionAt(now), now + lifetime, trust.TargetsKey).Content.Span);
-                resources.Insert(1, new ServiceResource(baseUrl + "tuf/", "TufRepository/1.0.0"));
+                resources.Insert(1, new ServiceResource(baseUrl + TufDirectory + "/", "TufRepository/1.0.0"));
             }
 
             Write(Path.Combine(staging, IndexFile), new ServiceIndex("3.0.0", resources), RegistryJsonContext.Default.ServiceIndex);
@@ -163,7 +164,7 @@ internal static class StaticFeedExporter
             return;
         }
 
-        string[] known = [IndexFile, SearchFile, "packages", "tuf"];
+        string[] known = [IndexFile, SearchFile, "packages", TufDirectory];
         var unknown = Directory.EnumerateFileSystemEntries(directory).Select(Path.GetFileName).FirstOrDefault(name => !known.Contains(name, StringComparer.Ordinal));
         if (unknown is not null || !File.Exists(Path.Combine(directory, IndexFile)) || !File.Exists(Path.Combine(directory, SearchFile)))
         {

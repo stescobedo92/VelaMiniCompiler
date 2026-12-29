@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Vela.Registry.Server.Tests;
@@ -261,6 +262,122 @@ public sealed class PackageManagementTests
         Assert.True((await registry.VerifiedTargetsAsync())[TestArchive.Target("acme.demo", "1.0.0")].IsUnlisted);
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Forbidden, "not_owner", await registry.PushAsync(TestArchive.Create(version: "1.1.0"), await admin.CreateKeyAsync()));
     }
+
+    [Fact]
+    public async Task ReportsHaveALimitAndAnAge()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var admin = await registry.SignInAdminAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        var key = await ana.CreateKeyAsync();
+        await registry.PublishAsync(key, "acme.demo");
+        await registry.PublishAsync(key, "acme.other");
+
+        // Another report of the same account about the same package takes the place of the first.
+        await Browser.SucceedAsync(ReportAsync(bea, "acme.demo", "The first."));
+        await Browser.SucceedAsync(ReportAsync(bea, "acme.demo", "The second."));
+        await Browser.SucceedAsync(ReportAsync(ana, "acme.demo", "Mine."));
+        Assert.Equal(["Mine.", "The second."], await MessagesAsync());
+
+        await registry.Services.GetRequiredService<RegistryDatabase>().WriteAsync(
+            session => FillReports(session, "bea", PackageManager.MaxReportsPerAccount - 1, registry.Clock.GetUtcNow()));
+        await RegistryFixture.AssertProblemAsync(HttpStatusCode.Conflict, "conflict", await ReportAsync(bea, "acme.other", "One more."));
+        await Browser.SucceedAsync(ReportAsync(bea, "acme.demo", "The third."));
+        await Browser.SucceedAsync(ReportAsync(ana, "acme.other", "Also mine."));
+
+        // The server removes the old ones when it starts and each hour, together with the sessions that ended.
+        registry.Clock.Advance(TimeSpan.FromDays(179));
+        await registry.StopAsync();
+        await registry.StartAsync();
+        await PublicationTests.WaitUntilAsync(() => Count("sessions") == 0);
+        Assert.Equal(3, Count("reports"));
+        registry.Clock.Advance(TimeSpan.FromDays(2));
+        await registry.StopAsync();
+        await registry.StartAsync();
+        await PublicationTests.WaitUntilAsync(() => Count("reports") == 0);
+
+        static Task<HttpResponseMessage> ReportAsync(Browser browser, string package, string message) =>
+            browser.PostAsync($"api/v1/packages/{package}/report", new { reason = "malware", message });
+
+        async Task<IEnumerable<string?>> MessagesAsync() => (await admin.GetJsonAsync("api/v1/admin/reports")).GetProperty("items").EnumerateArray()
+            .Select(static report => report.GetProperty("message").GetString()).Order();
+
+        long Count(string table) => registry.Services.GetRequiredService<RegistryDatabase>().Read(session => session.Number("SELECT count(*) FROM " + table));
+    }
+
+    [Fact]
+    public async Task ManyReportsOfOneAccountDoNotCloseTheDoorToTheOthers()
+    {
+        await using var registry = await RegistryFixture.CreateAsync();
+        using var ana = await registry.SignUpAsync("ana");
+        using var bea = await registry.SignUpAsync("bea");
+        using var cleo = await registry.SignUpAsync("cleo");
+        using var dan = await registry.SignUpAsync("dan");
+        var key = await ana.CreateKeyAsync();
+        await registry.PublishAsync(key, "acme.demo");
+        await registry.PublishAsync(key, "acme.other");
+        var database = registry.Services.GetRequiredService<RegistryDatabase>();
+        await Browser.SucceedAsync(ReportAsync(ana, "acme.demo"));
+        await database.WriteAsync(session =>
+        {
+            FillReports(session, "bea", 3, registry.Clock.GetUtcNow());
+            FillReports(session, "dan", PackageManager.MaxReports - 4, registry.Clock.GetUtcNow());
+        });
+        var oldest = Oldest("dan");
+
+        // The account with the most reports loses its oldest one.
+        await Browser.SucceedAsync(ReportAsync(cleo, "acme.demo"));
+        Assert.Equal((1, 3, 1, PackageManager.MaxReports - 5), Counts());
+        Assert.Equal(oldest + 1, Oldest("dan"));
+
+        // The registry is full again, with one report of each of many accounts instead of all the ones of Dan.
+        await database.WriteAsync(session =>
+        {
+            session.Execute("DELETE FROM reports WHERE user_id = (SELECT id FROM users WHERE handle = 'dan')");
+            session.Execute(
+                """
+                WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < $count)
+                INSERT INTO users(handle, email, password_hash, created_at) SELECT 'many-' || n, 'many-' || n, '', $now FROM counter
+                """,
+                ("$count", PackageManager.MaxReports - 5), ("$now", registry.Clock.GetUtcNow()));
+            session.Execute(
+                """
+                INSERT INTO reports(package_id, user_id, reason, message, created_at)
+                SELECT (SELECT id FROM packages WHERE name = 'acme.demo'), id, 'other', 'filler', $now FROM users WHERE handle LIKE 'many-%'
+                """,
+                ("$now", registry.Clock.GetUtcNow()));
+        });
+
+        // Bea has three, so another account can have two. After that a new one would only take the place of another.
+        await Browser.SucceedAsync(ReportAsync(cleo, "acme.other"));
+        Assert.Equal((1, 2, 2, 0), Counts());
+        await RegistryFixture.AssertProblemAsync((HttpStatusCode)507, "registry_full", await ReportAsync(ana, "acme.other"));
+        Assert.Equal((1, 2, 2, 0), Counts());
+        await Browser.SucceedAsync(ReportAsync(dan, "acme.other"));
+        Assert.Equal(1, CountOf("dan"));
+        await Browser.SucceedAsync(ReportAsync(ana, "acme.demo"));
+        Assert.Contains(registry.Log, static line => line.StartsWith("Warning: refused code=registry_full account=ana ", StringComparison.Ordinal));
+
+        static Task<HttpResponseMessage> ReportAsync(Browser browser, string package) =>
+            browser.PostAsync($"api/v1/packages/{package}/report", new { reason = "malware", message = "It steals passwords." });
+
+        long Oldest(string handle) => database.Read(session => session.Number(
+            "SELECT min(r.id) FROM reports r JOIN users u ON u.id = r.user_id WHERE u.handle = $handle", ("$handle", handle)));
+
+        (long, long, long, long) Counts() => (CountOf("ana"), CountOf("bea"), CountOf("cleo"), CountOf("dan"));
+
+        long CountOf(string handle) => database.Read(session => session.Number(
+            "SELECT count(*) FROM reports r JOIN users u ON u.id = r.user_id WHERE u.handle = $handle", ("$handle", handle)));
+    }
+
+    private static int FillReports(RegistrySession session, string handle, long count, DateTimeOffset now) => session.Execute(
+        """
+        WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < $count)
+        INSERT INTO reports(package_id, user_id, reason, message, created_at)
+        SELECT (SELECT id FROM packages WHERE name = 'acme.demo'), (SELECT id FROM users WHERE handle = $handle), 'other', 'filler', $now FROM counter
+        """,
+        ("$count", count), ("$handle", handle), ("$now", now));
 
     private static Task<HttpResponseMessage> SetListedAsync(RegistryFixture registry, string key)
     {
