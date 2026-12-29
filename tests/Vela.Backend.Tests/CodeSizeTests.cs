@@ -428,16 +428,17 @@ public sealed class CodeSizeTests
 
     /// <summary>The compiler looks at the condition of a short branch before it chooses how to write it.</summary>
     [Theory]
-    [InlineData(10, 11, false)]
-    [InlineData(20, 7, true)]
-    public void ATextInTheConditionOfABranchCountsOnce(int parts, int branches, bool isError)
+    [InlineData("name == TEXT", 10, 11, false)]
+    [InlineData("!(name != TEXT)", 10, 11, false)]
+    [InlineData("name == TEXT", 20, 7, true)]
+    public void ATextInTheConditionOfABranchCountsOnce(string condition, int parts, int branches, bool isError)
     {
         var text = string.Join(" + ", Enumerable.Repeat("PART", parts));
         var source = $$"""
             const PART: Text = "{{new string('x', MaximumJoinedTexts / 11 / 11)}}";
             fn count(names: List<Text>) -> Int {
                 var total = 0;
-                for name in names { {{string.Concat(Enumerable.Repeat($"if name == {text} {{ total += 1; }} ", branches))}} }
+                for name in names { {{string.Concat(Enumerable.Repeat($"if {condition.Replace("TEXT", text, StringComparison.Ordinal)} {{ total += 1; }} ", branches))}} }
                 return total;
             }
             fn main() -> Void { print(count(["a", "b"])); }

@@ -193,7 +193,7 @@ internal sealed partial class CSharpEmitter
         var start = _writer.Length;
         var diagnostics = _diagnostics.Items.Count;
         var wasRecording = Intermediate.IsRecording;
-        var limits = (_longCode, _joinedTexts, _sizeError);
+        var joinedTexts = _joinedTexts;
         Intermediate.IsRecording = false;
         try
         {
@@ -202,8 +202,8 @@ internal sealed partial class CSharpEmitter
         }
         finally
         {
-            // The program has this code only once, and the code of a branch without a jump is short.
-            (_longCode, _joinedTexts, _sizeError) = limits;
+            // The normal statement or the one without a jump joins the same texts again.
+            _joinedTexts = joinedTexts;
             Intermediate.IsRecording = wasRecording;
             _writer.Truncate(start);
             _diagnostics.Truncate(diagnostics);

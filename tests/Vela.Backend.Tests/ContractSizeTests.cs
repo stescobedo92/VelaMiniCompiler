@@ -33,6 +33,7 @@ public sealed class ContractSizeTests
     [MemberData(nameof(Uses))]
     [InlineData("fn use(text: Text) -> Void { let _value = yaml.deserialize<Root<Int>>(text); }")]
     [InlineData("fn use(server: HttpServer) -> Void { http.contract<Root<Int>>(server, \"GET\", \"/\", 200); }")]
+    [InlineData("fn use(texts: List<Text>) -> Int { var total = 0; for i in 0..texts.count { if yaml.deserialize<Root<Int>>(texts[i]).value == i { total += 1; } } return total; }")]
     public void AFieldWithALargerTypeEachTimeIsAnError(string use)
     {
         // The name of the type has twelve times as many characters each time.
