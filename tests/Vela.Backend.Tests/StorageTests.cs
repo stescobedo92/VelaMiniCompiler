@@ -160,6 +160,39 @@ public sealed class StorageTests
         Assert.Contains(expected, GeneratedProgram.RunBothWays(code), StringComparison.Ordinal);
     }
 
+    // It also receives the table that has the lists of a list, one of its rows, and the struct of a function value.
+    [Theory]
+    [InlineData("for i in 0..4 { totals[rows[i].count] += 1.5 * Double(i); }", "0;1.5;3;4.5")]
+    [InlineData("for i in 0..4 { totals[rows[i].count] += Double(Int(2.9)); }", "2;2;2;2")]
+    [InlineData("for i in 1..4 { totals[rows.count - i] += Double(Int(2.9)); }", "0;2;2;2")]
+    [InlineData("for row in rows { totals[row.count] += 1.5; }", "1.5;1.5;1.5;1.5")]
+    [InlineData("for row in rows { totals[row.count] += Double(Int(2.9)); }", "2;2;2;2")]
+    [InlineData("for row in rows { totals[row.count] += 1.0; totals[0] += 1e308; }", "Double addition")]
+    [InlineData("add(totals, fn(i: Int) -> Int { return i % size; });", "13.5;16.5;10;0")]
+    [InlineData("weigh(totals, fn(i: Int) -> Double { return Double(i % size); });", "0;2;4;0")]
+    [InlineData("for line in lines { line[0] += 1.0; line[1] = line[0] * 1e300 * 1e300; }", "Double multiplication")]
+    [InlineData("for i in 0..2 { lines[i][0] += Double(Int(2.9)); totals[i] = lines[i][0] * lines[i][1]; }", "6;6;0;0")]
+    public void AListOrAFunctionWithAFormOfItsOwnIsPartOfASum(string statement, string expected)
+    {
+        var code = $$"""
+            fn add(totals: Array<Double>, place: Fn<(Int), Int>) -> Void { for i in 0..8 { totals[place(i)] += 1.5 + Double(i) * Double(Int(1.9)); } }
+            fn weigh(totals: Array<Double>, weight: Fn<(Int), Double>) -> Void { for i in 0..4 { totals[i] += weight(i) * Double(Int(2.9)); } }
+            fn main() -> Void {
+                let size = 3;
+                let totals = Array<Double>(4);
+                let rows = List<List<Int>>();
+                for i in 0..4 { rows.append(List<Int>()); for j in 0..i { rows[i].append(j); } }
+                let lines = List<List<Double>>();
+                for i in 0..2 { lines.append(List<Double>()); lines[i].append(1.0); lines[i].append(2.0); }
+                try { {{statement}} } catch VelaRuntimeException error { print(error.message); }
+                print($"{totals[0]};{totals[1]};{totals[2]};{totals[3]}");
+                print($"{lines[0][0]};{lines[0][1]};{lines[1][0]};{lines[1][1]}");
+            }
+            """;
+        Assert.Contains("__velaReplay", GeneratedProgram.Generate(code, optimize: true), StringComparison.Ordinal);
+        Assert.Contains(expected, GeneratedProgram.RunBothWays(code), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(2147483591, true)]
     [InlineData(2147483592, false)]

@@ -910,12 +910,16 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
     }
 
-    // An index of 64 bits stands for an Int, and the function can keep an array in a form of its own.
+    // An index of 64 bits stands for an Int, and a function can keep an array or a list in a form of its own, or receive the
+    // struct of a function value.
     private static string ReplayType(VariableSymbol variable) => variable switch
     {
         { Value.IsReadBefore: true } => "long",
+        { Value.Function: { } create } => create().Type,
         { IsSpan: true } => "VelaLocalInts",
         { IsPacked: true } => "VelaPackedFlags",
+        { Place: ListPlace.Table, Type.TypeArguments: [{ TypeArguments: [var element] }] } => $"VelaListTable<{CSharpType(element)}>",
+        { Place: ListPlace.Row, Type.TypeArguments: [var element] } => $"VelaListRow<{CSharpType(element)}>",
         _ => CSharpType(variable.Type)
     };
 
