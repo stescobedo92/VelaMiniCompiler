@@ -64,6 +64,11 @@ public sealed class TextBuilderTests
     [InlineData("let line = text.builder(); line.append_int(i); for j in 0..2 { out.append(line.to_text()); }", 1, 1, 0, "line.ToString()")]
     [InlineData("let line = text.builder(); line.append_int(i); for part in text.lines(line.to_text()) { out.append(part); line.append(\"f\"); out.append(line.to_text()); }", 1, 1, 0, "Lines(line.ToString())")]
     [InlineData("let line = text.builder(); line.append_int(i); if line.to_text() == \"1\" { out.append(line.to_text()); }", 1, 1, 1, "line.ToString()")]
+    [InlineData("let line = text.builder(); line.append_int(i); let k = i + 1; out.append(match k { case 1 => line.to_text(), case 2 => text.trim(line.to_text()), default => \"g\" });", 1, 1, 2, "Finish(line, line = null!)")]
+    [InlineData("let line = text.builder(); line.append(\"hh\"); var k = 0; while k < text.length(line.to_text()) { k += 1; } out.append($\"{k}\");", 1, 1, 0, "line.ToString()")]
+    [InlineData("let line = text.builder(); line.append_int(i); var k = 0; while k < 3 { k += 1; out.append(line.to_text()); }", 1, 1, 0, "line.ToString()")]
+    [InlineData("let line = text.builder(); line.append_int(i); var k = 0; while more(line.to_text(), k) { k += 1; } out.append($\"{k}\");", 1, 1, 0, "more(line.ToString(), k)")]
+    [InlineData("let a = text.builder(); let b = text.builder(); let c = text.builder(); let d = text.builder(); a.append_int(i); b.append(\"b\"); c.append(\"c\"); d.append(\"d\"); match a.to_text() { case \"1\" { continue; } default { let e = text.builder(); e.append(\"e\"); out.append(e.to_text()); } } out.append(b.to_text() + c.to_text() + d.to_text());", 5, 3, 5, "Finish(e)")]
     public void TheLastTextDoesNotWaitForTheEndOfItsStatement(string statements, int taken, int given, int finished, string code)
     {
         Check(Loop(statements), taken, given, finished);
@@ -140,6 +145,7 @@ public sealed class TextBuilderTests
     [InlineData("fn size(n: Int) -> Int { let line = text.builder(); line.append_int(n); let rest = if n > 0 { size(n - 1) } else { 0 }; return rest + text.length(line.to_text()); }", 0, 0, 0)]
     [InlineData("fn size(n: Int) -> Int { let line = text.builder(); for i in 0..n { line.append_int(i); } let own = text.length(line.to_text()); return if n > 0 { own + size(n - 1) } else { own }; }", 1, 0, 1)]
     [InlineData("fn size(n: Int) -> Int { for i in 0..n { let line = text.builder(); line.append_int(i); if i > 2 { line.append_int(size(i - 2)); } let part = text.builder(); part.append(line.to_text()); let all = part.length; if all > 3 { return all; } } return n; }", 1, 1, 0)]
+    [InlineData("fn size(n: Int) -> Int { let line = text.builder(); for i in 0..n { line.append_line(\"a\"); } var all = 0; for part in text.lines(line.to_text()) { all += text.length(part) + size(n - 1) % 9; } return all; }", 1, 0, 1)]
     [InlineData("class Steps() { fn size(n: Int) -> Int { let line = text.builder(); line.append_int(n); if n > 0 { line.append_int(self.size(n - 1)); } return line.length; } } fn size(n: Int) -> Int { return Steps().size(n); }", 0, 0, 0)]
     public void AFunctionThatCallsItselfWhileItFillsATextHasNewTextBuilders(string function, int taken, int given, int finished) =>
         Check(function + " fn work(n: Int) -> Text { return $\"{size(n)}\"; }", taken, given, finished);
@@ -245,6 +251,7 @@ public sealed class TextBuilderTests
     private static string Loop(string statements) => $$"""
         fn fill(line: TextBuilder) -> Void { line.append("filled"); }
         fn fail(value: Text, i: Int) -> Text { return $"{value}{10 / (i - i)}"; }
+        fn more(value: Text, count: Int) -> Bool { return count < text.length(value) + 1; }
         fn work(n: Int) -> Text {
             let keep = List<TextBuilder>();
             let out = List<Text>();

@@ -51,7 +51,10 @@ public static class VelaTextBuilders
 
     /// <summary>Returns the text of a text builder that nobody uses after this call, when only a part of the ways out go through it.</summary>
     /// <param name="builder">The text builder.</param>
-    /// <param name="variable">The new value of its variable, null, which tells the others that they have nothing to give.</param>
+    /// <param name="variable">
+    /// The new value of its variable, null, which tells the others that they have nothing to give. A reference to the variable
+    /// would do the same, but the variable could not stay in a register.
+    /// </param>
     public static string Finish(StringBuilder builder, StringBuilder? variable)
     {
         _ = variable;

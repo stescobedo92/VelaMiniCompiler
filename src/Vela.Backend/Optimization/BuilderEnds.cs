@@ -250,6 +250,7 @@ internal sealed class BuilderEnds
         (SwitchCaseSyntax, not BlockSyntax) => true,
         (MatchCaseSyntax or SwitchCaseSyntax, _) => false,
         (MatchStatementSyntax match, _) when child != match.Expression => false,
+        (MatchExpressionSyntax match, _) when child != match.Subject => false,
         (SwitchStatementSyntax selection, _) when child != selection.Expression => false,
         (BlockSyntax, _) => CountBefore(uses, node.Span.End) > CountBefore(uses, child.Span.End),
         _ => Count(uses, node) > Count(uses, child)
@@ -357,7 +358,7 @@ internal sealed class BuilderEnds
 
     /// <param name="Uses">The positions of the uses of the text builder, in order.</param>
     /// <param name="Exits">The positions of the statements that leave the block without a use.</param>
-    /// <param name="LastTexts">The positions of the names of the methods that are the last use, and always run.</param>
+    /// <param name="LastTexts">The positions of the names of the methods that are the last use before the function leaves the block.</param>
     /// <param name="EarlyTexts">Those that are the last use when they run.</param>
     private sealed record Ways(int[] Uses, List<int> Exits, List<int> LastTexts, List<int> EarlyTexts);
 }
