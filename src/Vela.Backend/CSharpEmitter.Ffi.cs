@@ -65,8 +65,10 @@ internal sealed partial class CSharpEmitter
 
         var symbol = $"vela_{SanitizeNativeName(_libraryPackageName)}_{SanitizeNativeName(function.Identifier.Text)}";
         _ffiExports.Add(new VelaFfiExport(function.Identifier.Text, symbol, parameterTypes.Select(static type => type.ToString()).ToArray(), returnType.ToString()));
-        var parameters = string.Join(", ", function.Parameters.Select((parameter, index) =>
-            $"{FfiCSharpType(parameterTypes[index])} {EscapeIdentifier(parameter.Identifier.Text)}"));
+
+        // The names of the program could hide what the wrapper uses, such as Program or its result.
+        var names = Enumerable.Range(0, parameterTypes.Length).Select(static index => "argument" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var parameters = string.Join(", ", parameterTypes.Zip(names, static (type, name) => $"{FfiCSharpType(type)} {name}"));
         var outClause = VelaAbiEmitter.ExportOutParameterClause(returnType);
         if (parameters.Length == 0 && outClause.StartsWith(", ", StringComparison.Ordinal))
         {
@@ -74,7 +76,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var exportReturn = VelaAbiEmitter.ExportReturnCSharpType(returnType);
-        var arguments = function.Parameters.Select((parameter, index) => FfiIncomingCode(parameterTypes[index], EscapeIdentifier(parameter.Identifier.Text)));
+        var arguments = parameterTypes.Zip(names, FfiIncomingCode);
         var name = EscapeIdentifier(_modules.FunctionKey(function.Identifier));
         var invocation = $"Program.{name}({string.Join(", ", arguments)})";
         var hasResultPointer = returnType.IsSameAs(VelaType.Text) || returnType.IsSameAs(VelaType.Decimal) || returnType.Name is "Array" or "Option";

@@ -136,11 +136,16 @@ public sealed class GeneratedNameTests
     [InlineData("", "Task")]
     [InlineData("", "add")]
     [InlineData("module sample;", "add")]
-    public void ALibraryExportsTheFunctionWithTheName(string module, string name)
+    [InlineData("", "add", "Program")]
+    public void ALibraryExportsTheFunctionWithTheName(string module, string name, string parameter = "a")
     {
-        var exports = GeneratedProgram.Exports($"{module} public ffi fn {name}(a: Int, b: Int) -> Int {{ return a * 10 + b; }}", "sample");
+        var exports = GeneratedProgram.Exports($"{module} public ffi fn {name}({parameter}: Int, b: Int) -> Int {{ return {parameter} * 10 + b; }}", "sample");
         Assert.Equal(12, Marshal.GetDelegateForFunctionPointer<Export>(exports[$"vela_sample_{name}"])(1, 2));
     }
+
+    [Fact]
+    public void AnExportCanHaveAParameterCalledResult() => _ = Assert.Contains("vela_sample_join", GeneratedProgram.Exports(
+        "public ffi fn join(result: Text, VelaAbiCodec: Array<Int>, VelaAbiStatus: Int) -> Text { return $\"{result}{VelaAbiCodec[0]}{VelaAbiStatus}\"; }", "sample"));
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int Export(int a, int b);
