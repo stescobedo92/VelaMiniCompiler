@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Text.Json;
+using Vela.Core.Parsing;
+using Vela.Core.Source;
 using Xunit;
 
 namespace Vela.Cli.Tests;
@@ -61,6 +65,40 @@ public sealed class ProfileOutputTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    /// <summary>.NET counts the memory of each thread, and most of a compilation is not on the thread that starts it.</summary>
+    [Fact]
+    public async Task ABenchmarkCountsTheMemoryOfTheWholeCompilation()
+    {
+        var folder = Directory.CreateTempSubdirectory("vela-bench-");
+        try
+        {
+            var source = Path.Combine(folder.FullName, "main.vela");
+            var report = Path.Combine(folder.FullName, "report.json");
+            var program = string.Concat(Enumerable.Range(0, 100).Select(static index => $"fn f{index}(a: Int) -> Int {{ return a + {index}; }} ")) + "fn main() -> Void { print(f1(2)); }";
+            await File.WriteAllTextAsync(source, program);
+            var start = new ProcessStartInfo(
+                Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "vela.exe" : "vela"), ["bench", source, "--output", report])
+            {
+                RedirectStandardOutput = true
+            };
+            using var process = Process.Start(start)!;
+            var output = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, output);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            _ = VelaParser.Parse(new SourceText(program, source));
+            var parser = GC.GetAllocatedBytesForCurrentThread() - before;
+            using var json = JsonDocument.Parse(await File.ReadAllBytesAsync(report));
+            var bytes = json.RootElement.GetProperty("full").GetProperty("bytes").GetInt64();
+            Assert.True(bytes > 3 * parser, $"{bytes} bytes, and the parser needs {parser}");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
         }
     }
 

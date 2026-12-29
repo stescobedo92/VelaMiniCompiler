@@ -64,9 +64,8 @@ public sealed class ContractSizeTests
     {
         foreach (var optional in new[] { string.Empty, "?" })
         {
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            var errors = Errors($"{Permuted(fields: 400, optional)} record Root<T> {{ value: T; first: {FirstPermuted}; }} {use}");
-            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 1024L * 1024 * 1024);
+            string[] errors = [];
+            Assert.InRange(GeneratedProgram.MemoryOf(() => errors = Errors($"{Permuted(fields: 400, optional)} record Root<T> {{ value: T; first: {FirstPermuted}; }} {use}")), 1024 * 1024, 1024L * 1024 * 1024);
             Assert.InRange(errors.Length, 1, 3);
             Assert.Equal("VEL3055", errors[^1]);
         }
@@ -227,9 +226,8 @@ public sealed class ContractSizeTests
         var start = string.Join(", ", Enumerable.Range(0, 8).Select(static index => $"(T{index}, T{index})"));
 
         // The answer about the types is not complete, so there is no error about the array that the loop writes.
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var errors = Errors($"{Permuted(fields: 400, "?")} record Box<{TypeParameters}> {{ value: Int; first: Permuted<{start}>?; }} fn use(result: Array<Box<{Permutation(0, static item => $"Mark{item}")}>>, {parameters}) -> Void {{ parallel.for_each(0..result.length, fn(index: Int) -> Void {{ {names} result[index] = shared0; }}); }}");
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 1024L * 1024 * 1024);
+        string[] errors = [];
+        Assert.InRange(GeneratedProgram.MemoryOf(() => errors = Errors($"{Permuted(fields: 400, "?")} record Box<{TypeParameters}> {{ value: Int; first: Permuted<{start}>?; }} fn use(result: Array<Box<{Permutation(0, static item => $"Mark{item}")}>>, {parameters}) -> Void {{ parallel.for_each(0..result.length, fn(index: Int) -> Void {{ {names} result[index] = shared0; }}); }}")), 1024 * 1024, 1024L * 1024 * 1024);
         Assert.Equal(["VEL3055"], errors);
     }
 
@@ -261,9 +259,7 @@ public sealed class ContractSizeTests
         var uses = string.Concat(Enumerable.Range(0, Types).Select(static index =>
             $"record Request{index} {{ id: Int; app: App; }} fn use{index}(request: Request{index}, result: Array<Int>) -> Void {{ parallel.for_each(0..result.length, fn(index: Int) -> Void {{ let copy = request; result[index] = copy.id; }}); }} "));
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        Assert.Empty(Errors($"{parts}{app}{uses}record Small {{ value: Int; }} fn last(item: Small, result: Array<Small>) -> Void {{ parallel.for_each(0..result.length, fn(index: Int) -> Void {{ let copy = item; result[index] = copy; }}); }}"));
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 48L * 1024 * 1024);
+        Assert.InRange(GeneratedProgram.MemoryOf(() => Assert.Empty(Errors($"{parts}{app}{uses}record Small {{ value: Int; }} fn last(item: Small, result: Array<Small>) -> Void {{ parallel.for_each(0..result.length, fn(index: Int) -> Void {{ let copy = item; result[index] = copy; }}); }}"))), 1024 * 1024, 48L * 1024 * 1024);
     }
 
     /// <summary>The first record contains the second one, which has no list of its own but can contain the first one.</summary>

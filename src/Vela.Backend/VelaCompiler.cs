@@ -61,7 +61,7 @@ public static class VelaCompiler
         {
             TestScopeStart = sourceBundle?.ApplicationStart ?? 0
         };
-        var generatedSource = DeepSyntax.Run(parseResult.Root, () => emitter.Emit(parseResult.Root));
+        var generatedSource = DeepSyntax.RunOnOwnThread(() => emitter.Emit(parseResult.Root));
         return new VelaCompilation(
             source,
             parseResult,
@@ -111,7 +111,7 @@ public static class VelaCompiler
         }
 
         var emitter = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, getPackage: bundle is null ? null : bundle.GetPackage);
-        var emission = DeepSyntax.Run(parseResult.Root, () => emitter.EmitLibrary(parseResult.Root, packageName));
+        var emission = DeepSyntax.RunOnOwnThread(() => emitter.EmitLibrary(parseResult.Root, packageName));
         var result = new VelaCompilation(
             source,
             parseResult,

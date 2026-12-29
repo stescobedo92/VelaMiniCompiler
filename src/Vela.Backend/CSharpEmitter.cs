@@ -94,8 +94,6 @@ internal sealed partial class CSharpEmitter
     private string? CurrentOwner => _currentRecord ?? _currentObject?.Key;
     private bool _isInConstructor;
 
-    // The functions of the program belong to a class of their own.
-    private string FunctionQualifier => CurrentOwner is null && !_isInConstructor ? string.Empty : "Program.";
     private bool _libraryMode;
     private string _libraryPackageName = string.Empty;
     private readonly List<VelaFfiExport> _ffiExports = [];
@@ -651,8 +649,7 @@ internal sealed partial class CSharpEmitter
     /// The type that the place of the expression asks for, or null. It gives a type to literals such as <c>[]</c> and to branches
     /// of different types; the caller still checks and converts the result.
     /// </param>
-    /// <param name="isStatement">Whether the expression is a whole statement, so that nothing uses its value.</param>
-    private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope, VelaType? expected = null, bool isStatement = false)
+    private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope, VelaType? expected = null)
     {
         var op = Intermediate.Instruction(expression);
         if (_expressionLevels++ == 0)
@@ -671,8 +668,7 @@ internal sealed partial class CSharpEmitter
             MirOpcode.Unary => EmitUnary((UnaryExpressionSyntax)op.Source, scope),
             MirOpcode.Await => EmitAwait((AwaitExpressionSyntax)op.Source, scope),
             MirOpcode.Binary or MirOpcode.AndThen or MirOpcode.OrElse => EmitBinary(op, scope),
-            MirOpcode.Store when isStatement => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
-            MirOpcode.Store => EmitAssignmentValue((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Store => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
             MirOpcode.Group => EmitParenthesized((ParenthesizedExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Tuple => EmitTuple((TupleExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Call => EmitCall((CallExpressionSyntax)op.Source, scope),
@@ -1036,7 +1032,7 @@ internal sealed partial class CSharpEmitter
         var functionKey = _modules.FunctionKey(name.Identifier);
         if (_functions.TryGetValue(functionKey, out var function))
         {
-            return EmitFunctionName(name.Identifier, functionKey, function, expected);
+            return EmitFunctionName(name.Identifier, functionKey, function, scope, expected);
         }
 
         var typeKey = _modules.TypeKey(name.Identifier);
@@ -1051,14 +1047,21 @@ internal sealed partial class CSharpEmitter
         return new ExpressionResult(VelaType.Unknown, EscapeIdentifier(name.Identifier.Text));
     }
 
+    /// <summary>
+    /// Returns what goes before the name of a function in C#. The functions belong to a class of their own, and the methods of a
+    /// type and the variables around the call, such as a parameter, hide them there, but not in Vela.
+    /// </summary>
+    private string FunctionQualifier(string key, Scope scope) =>
+        CurrentOwner is null && !_isInConstructor && !scope.IsTaken(key) ? string.Empty : "Program.";
+
     /// <summary>Emits a function that is used as a value. A generic function takes its type arguments from the expected type.</summary>
-    private ExpressionResult EmitFunctionName(SyntaxToken name, string key, FunctionSymbol function, VelaType? expected)
+    private ExpressionResult EmitFunctionName(SyntaxToken name, string key, FunctionSymbol function, Scope scope, VelaType? expected)
     {
         _modules.CheckFunction(name, key);
         ReferenceTopLevel(name, key);
         var syntax = function.Syntax;
         ReportAttributeUse(syntax.Attributes ?? [], name.Span, $"function '{syntax.Identifier.Text}'");
-        var code = FunctionQualifier + EscapeIdentifier(key);
+        var code = FunctionQualifier(key, scope) + EscapeIdentifier(key);
         var returnType = ResolveType(syntax.ReturnType, function.GenericNames, syntax.Identifier.Span, defaultType: VelaType.Unit, allowVoid: true);
         var type = CreateFunctionType(
             [.. syntax.Parameters.Select(parameter => ResolveType(parameter.Type, function.GenericNames, parameter.Type.Span))],
@@ -1097,7 +1100,7 @@ internal sealed partial class CSharpEmitter
 
         if (ResolveModule(member.Receiver, scope) is { } module)
         {
-            return EmitModuleMember(member.Member, module, expected);
+            return EmitModuleMember(member.Member, module, scope, expected);
         }
 
         return EmitMemberOf(member, EmitExpression(member.Receiver, scope));
@@ -1637,14 +1640,15 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>
-    /// Emits an assignment whose value the program uses. In C#, an assignment stores the result of every operator that follows
-    /// it, so its code always has parentheses.
+    /// Returns the assignment of a value to a variable, a field, or an entry of a map. In C# every operator goes before an
+    /// assignment, so its code has parentheses where its value is a part of another expression. The place has them too:
+    /// after '(name =' the C# parser looks for a lambda first, and in a chain its time grows twofold with each assignment.
     /// </summary>
-    private ExpressionResult EmitAssignmentValue(AssignmentExpressionSyntax assignment, Scope scope)
+    private static ExpressionResult Assigned(VelaType type, string place, Func<string> value) => new(type, null!)
     {
-        var stored = EmitAssignment(assignment, scope);
-        return new ExpressionResult(stored.Type, $"({stored.Code})");
-    }
+        Build = () => $"(({place}) = {value()})",
+        Write = () => $"{place} = {value()}"
+    };
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
     {
@@ -1704,14 +1708,15 @@ internal sealed partial class CSharpEmitter
         var stored = Coerce(variable.Type, value, assignment.Value);
         if (variable.View is { } view)
         {
-            return new ExpressionResult(variable.Type, $"{view} = {stored.View ?? stored.Code}");
+            // The value of the assignment is a text of its own. Only the last statement of a function uses it.
+            return Assigned(variable.Type, view, () => stored.View ?? stored.Code) with { Build = () => $"({view} = {stored.View ?? stored.Code}).ToString()" };
         }
 
-        return new ExpressionResult(variable.Type, null!)
+        var assigned = variable.Items is { } items
+            ? new ExpressionResult(variable.Type, null!) { Build = () => $"VelaElements.Assign(out {variable.CSharpCode}, out {items}, {stored.Code})" }
+            : Assigned(variable.Type, variable.CSharpCode, () => stored.Code);
+        return assigned with
         {
-            Build = () => variable.Items is { } items
-                ? $"VelaElements.Assign(out {variable.CSharpCode}, out {items}, {stored.Code})"
-                : $"{variable.CSharpCode} = {stored.Code}",
             Store = new PendingStore(stored)
             {
                 Local = variable,
@@ -1762,9 +1767,8 @@ internal sealed partial class CSharpEmitter
         }
 
         var place = $"{receiver.Code}.{EscapeIdentifier(member.Member.Text)}";
-        return new ExpressionResult(expected, null!)
+        return Assigned(expected, place, () => stored.Code) with
         {
-            Build = () => $"{place} = {stored.Code}",
             Store = receiver.Pure is not { } target ? null : new PendingStore(stored)
             {
                 Memory = objectSymbol.Key + "." + member.Member.Text,
@@ -1794,21 +1798,22 @@ internal sealed partial class CSharpEmitter
                 var element = Coerce(receiver.Type.TypeArguments[0], value, valueSyntax);
                 var location = SourceLocationCode(index);
                 var place = LinearElement(index);
-                string Write(string position, string written) => place is null ? ElementWrite(receiver, position, written, location) : $"{place} = {written}";
+                string WriteAt(string position, string written) => place is null ? ElementWrite(receiver, position, written, location) : $"{place} = {written}";
                 if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var kept))
                 {
-                    return new ExpressionResult(receiver.Type.TypeArguments[0], Write(indexValue.Code, $"{loop.Names[kept]} = {element.Code}"));
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], WriteAt(indexValue.Code, $"{loop.Names[kept]} = {element.Code}"));
                 }
 
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
-                    Build = () => Write(indexValue.Code, element.Code),
+                    Build = () => place is null ? ElementPut(receiver, indexValue.Code, element.Code, location) : $"(({place}) = {element.Code})",
+                    Write = () => WriteAt(indexValue.Code, element.Code),
                     Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } position ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
                         Place = $"{target.Code}[{position}]",
                         IsFixed = target.Reads.Count == 0 && PureOf(indexValue) is { Reads.Count: 0 },
-                        Assign = name => Write(VerifiedIndex(indexValue), name),
+                        Assign = name => WriteAt(VerifiedIndex(indexValue), name),
                         Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
                     }
                 };
@@ -1816,20 +1821,27 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                return AssignedEntry();
             case "OrderedMap" or "LruCache" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                return AssignedEntry();
             case "SortedMap" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureOrdered(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                return AssignedEntry();
             default:
                 Report("VEL3009", index.Span, $"Type '{receiver.Type}' does not support indexed assignment.", "Use Vector or HashMap indexing, or call a supported collection method.");
                 return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        ExpressionResult AssignedEntry()
+        {
+            var type = receiver.Type.TypeArguments[1];
+            var stored = CoerceCode(type, value, valueSyntax);
+            return Assigned(type, $"{receiver.Code}[{indexValue.Code}]", () => stored);
         }
     }
 
@@ -2097,7 +2109,7 @@ internal sealed partial class CSharpEmitter
             Report("VEL3006", call.Span, "Enum variants do not accept type arguments.");
         }
 
-        var arguments = EmitArguments(call, new CallTarget($"variant '{enumName.Text}.{variantName.Text}'", variant.Fields, [], []), [], scope);
+        var arguments = EmitArguments(call, new CallTarget($"variant '{enumName.Text}.{variantName.Text}'", variant.Fields, [], [], HasFields: true), [], scope);
         return new ExpressionResult(type, $"{target}({arguments})");
     }
 
@@ -2252,9 +2264,9 @@ internal sealed partial class CSharpEmitter
         }
 
         // The handler that avoids boxing lives on the stack, and C# cannot keep it while it waits.
-        return new ExpressionResult(VelaType.Text, _awaits == awaits
+        return _awaits == awaits
             ? InterpolatedText(interpolated, holes, builder.ToString())
-            : $"global::System.FormattableString.Invariant($\"{builder}\")");
+            : new ExpressionResult(VelaType.Text, $"global::System.FormattableString.Invariant($\"{builder}\")");
     }
 
     private static void AppendInterpolatedText(StringBuilder builder, string text)
@@ -3091,7 +3103,7 @@ internal sealed partial class CSharpEmitter
     private string AddVariable(Scope scope, string name, VariableSymbol symbol, TextSpan span, BindingKind kind = BindingKind.Local, TextSpan? visibleIn = null)
     {
         symbol.Name = name;
-        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, IsHostType(name) || (kind == BindingKind.Local && _functions.ContainsKey(name))));
+        symbol.CSharpCode = symbol.Code ?? EscapeIdentifier(scope.ReserveCSharpName(name, (kind != BindingKind.Synthetic && IsHostType(name)) || (kind == BindingKind.Local && _functions.ContainsKey(name))));
         symbol.Kind = kind;
         symbol.LoopDepth = _loopDepth;
         symbol.Declaration = span;
@@ -3465,6 +3477,12 @@ internal sealed partial class CSharpEmitter
         private readonly string? _checkedCode;
         private string? _code = Code;
 
+        /// <summary>
+        /// Gets the interpolated string of C# that is this text, or null. <c>VelaConsole.WriteLine</c> prints it without
+        /// creating the text.
+        /// </summary>
+        public string? Line { get; init; }
+
         /// <summary>Gets the C# expression, which reports its own failures.</summary>
         public string Code
         {
@@ -3474,6 +3492,12 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Creates <see cref="Code"/> when somebody needs it. An operand of a larger expression often does not.</summary>
         public Func<string>? Build { get; init; }
+
+        /// <summary>Creates the code of an assignment that is a statement. <see cref="Code"/> also has its value.</summary>
+        public Func<string>? Write { get; init; }
+
+        /// <summary>Gets the code of an expression that is a statement.</summary>
+        public string Statement => Write?.Invoke() ?? Code;
 
         /// <summary>Gets code with the same result whose checks are out of line, for the repetition that reports a failure.</summary>
         public string CheckedCode
@@ -3804,7 +3828,7 @@ internal sealed partial class CSharpEmitter
         }
 
         /// <summary>Returns whether this scope, one outside it or one inside it can have a C# variable with a name.</summary>
-        private bool IsTaken(string name)
+        public bool IsTaken(string name)
         {
             if (!_csharpNames.LastScopes.TryGetValue(name, out var last))
             {
@@ -3826,13 +3850,14 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets every binding visible from this scope, innermost first, with shadowed names removed.</summary>
         public List<VariableSymbol> VisibleVariables()
         {
+            // The arguments that a default value reads have no name, so none of them hides another one.
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var variables = new List<VariableSymbol>();
             for (var current = this; current is not null; current = current.VisibleParent)
             {
                 foreach (var variable in current.Declared)
                 {
-                    if (seen.Add(variable.Name))
+                    if (variable.Name.Length == 0 || seen.Add(variable.Name))
                     {
                         variables.Add(variable);
                     }

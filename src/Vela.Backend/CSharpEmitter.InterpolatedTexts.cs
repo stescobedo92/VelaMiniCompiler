@@ -13,16 +13,16 @@ internal sealed partial class CSharpEmitter
     // The longest texts that have a form of their own. string.Concat does not need an array for the parts of these.
     private const int MaximumJoinedParts = 4;
 
-    /// <summary>Returns the code that creates the text of an interpolated string in the shortest way for its parts.</summary>
+    /// <summary>Creates the text of an interpolated string in the shortest way for its parts.</summary>
     /// <param name="interpolated">The interpolated string.</param>
     /// <param name="holes">The values, in order.</param>
     /// <param name="content">The interpolated string of C#, without its quotes.</param>
-    private string InterpolatedText(InterpolatedStringExpressionSyntax interpolated, ExpressionResult[] holes, string content)
+    private ExpressionResult InterpolatedText(InterpolatedStringExpressionSyntax interpolated, ExpressionResult[] holes, string content)
     {
         var general = $"string.Create({InvariantCulture}, $\"{content}\")";
         if (!_optimize)
         {
-            return general;
+            return new ExpressionResult(VelaType.Text, general);
         }
 
         var parts = new List<string>();
@@ -50,14 +50,14 @@ internal sealed partial class CSharpEmitter
             }
             else if (!type.IsSameAs(VelaType.Text))
             {
-                return general;
+                return Create(general);
             }
 
             parts.Add(code);
         }
 
         var all = string.Join(", ", parts);
-        return (numbers, parts.Count) switch
+        return Create((numbers, parts.Count) switch
         {
             // A text can be without a value, which has no characters.
             ([], 1) => $"({all} ?? string.Empty)",
@@ -66,6 +66,8 @@ internal sealed partial class CSharpEmitter
             ([0], 1) => $"{all}.ToString({InvariantCulture})",
             ([_], <= MaximumJoinedParts) or ([0, 2], 3) or ([1, 3], 4) => $"VelaNumberText.Join({all})",
             _ => general
-        };
+        });
+
+        ExpressionResult Create(string text) => new(VelaType.Text, text) { Line = $"$\"{content}\"" };
     }
 }

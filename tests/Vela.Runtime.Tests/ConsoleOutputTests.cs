@@ -26,6 +26,39 @@ public sealed class ConsoleOutputTests : IDisposable
     public void Dispose() => VelaConsole.Output = null;
 
     [Fact]
+    public void ALineGoesWithoutItsTextOnlyToThisWriter()
+    {
+        var text = new string('x', 100);
+        var console = Console.Out;
+        var package = new PackageWriter();
+        try
+        {
+            using var output = new VelaOutputWriter(Stream.Null, Encoding.UTF8);
+            Console.SetOut(output);
+            VelaConsole.SharedOutput = Console.Out;
+            VelaConsole.WriteLine($"{text}");
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 100; i++)
+            {
+                VelaConsole.WriteLine($"{text}");
+            }
+
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100 * text.Length);
+
+            // The writer of a package can handle only texts.
+            Console.SetOut(package);
+            VelaConsole.WriteLine($"{text}{1}");
+        }
+        finally
+        {
+            VelaConsole.SharedOutput = null;
+            Console.SetOut(console);
+        }
+
+        Assert.Equal([text + "1"], package.Lines);
+    }
+
+    [Fact]
     public void TheyGoOutBeforeAnotherProcess()
     {
         var result = OperatingSystem.IsWindows()
@@ -89,6 +122,15 @@ public sealed class ConsoleOutputTests : IDisposable
         {
             Environment.SetEnvironmentVariable("VELA_DEBUG_PORT", null);
         }
+    }
+
+    private sealed class PackageWriter : TextWriter
+    {
+        public List<string?> Lines { get; } = [];
+
+        public override Encoding Encoding => Encoding.UTF8;
+
+        public override void WriteLine(string? value) => Lines.Add(value);
     }
 
     private sealed class Reader(Action read) : StringReader("")
