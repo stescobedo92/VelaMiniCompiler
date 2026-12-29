@@ -297,7 +297,7 @@ public sealed class OptimizerTests
     [InlineData("a[j] += 2.0 * b[j]", true)]
     [InlineData("a[j] = a[j + row] * 0.5", true)]
     [InlineData("a[j + row] = a[j] * 0.5", true)]
-    [InlineData("a[j] = a[j + 1] * 0.5", false)]
+    [InlineData("a[j] = a[j + 1] * 0.5", true)]
     [InlineData("a[j + 1] = a[j] * 0.5", false)]
     [InlineData("a[row * 8 + j] -= b[j] / b[3]", true)]
     [InlineData("a[j] = math.max(b[j] / x, a[2])", true)]

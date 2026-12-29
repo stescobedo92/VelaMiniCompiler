@@ -636,17 +636,19 @@ public sealed class NumberLoopTests
         Assert.Contains(".TryFill(", generated, StringComparison.Ordinal);
     }
 
-    // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row.
+    // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row. One that
+    // uses what a later iteration writes can read a whole block before it writes it.
     [Theory]
     [InlineData("", "y * w + x", "y * w + x - 1", false)]
     [InlineData("", "y * (w + 1) + x", "y * (w + 1) + x - 1", false)]
-    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", false)]
+    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", true)]
     [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x", true)]
     [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 4", true)]
     [InlineData("", "(y + z) * (w + 1) + x", "(y + z - 1) * (w + 1) + x", true)]
     [InlineData("let here = y * (w + 1) + x; let left = here - 1;", "here", "left", false)]
     [InlineData("let left = y * (w + 1) + x - 1;", "y * (w + 1) + x", "left", false)]
-    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 2", false)]
+    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 2", true)]
+    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "left + 2", "next - 1", false)]
     [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 1", true)]
     [InlineData("let here = y * w + x; let up = here - w;", "here", "up", true)]
     [InlineData("let here = y * (w + 1) + x; let far = here + 4;", "here", "far", true)]
