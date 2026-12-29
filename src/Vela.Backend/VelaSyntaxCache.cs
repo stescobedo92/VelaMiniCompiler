@@ -145,11 +145,11 @@ public sealed class VelaSyntaxCache
         else
         {
             var bytes = _stored.AsSpan(body.Offset, body.Length);
-            var end = bytes.IndexOf((byte)EndOfSummary);
-            body = body with { Summary = body.Summary ?? BodySummary.Read(Encoding.UTF8.GetString(bytes[..end])) };
             var characters = ArrayPool<char>.Shared.Rent(bytes.Length);
-            var count = Encoding.UTF8.GetChars(bytes[(end + 1)..], characters);
-            writer.AppendGenerated(characters.AsSpan(0, count));
+            var count = Encoding.UTF8.GetChars(bytes, characters);
+            var end = characters.AsSpan(0, count).IndexOf(EndOfSummary);
+            body = body with { Summary = body.Summary ?? BodySummary.Read(characters.AsSpan(0, end)) };
+            writer.AppendGenerated(characters.AsSpan((end + 1)..count));
             ArrayPool<char>.Shared.Return(characters);
         }
 

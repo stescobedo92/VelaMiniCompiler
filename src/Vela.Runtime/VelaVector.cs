@@ -146,6 +146,7 @@ public sealed partial class VelaVector<T> : ICollection<T>
 
     /// <summary>Appends <paramref name="value"/> to the end of the vector.</summary>
     /// <param name="value">The value to append.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Append(T value)
     {
         var items = _array;
@@ -197,6 +198,7 @@ public sealed partial class VelaVector<T> : ICollection<T>
 
     /// <summary>Removes and returns the last element when the vector is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Option<T> Pop() => _count == 0 ? Option.None<T>() : Option.Some(TakeLast());
 
     /// <summary>Ensures that the vector can store at least <paramref name="capacity"/> elements without growing.</summary>

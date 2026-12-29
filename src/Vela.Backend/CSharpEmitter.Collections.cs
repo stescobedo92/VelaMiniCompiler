@@ -492,6 +492,11 @@ internal sealed partial class CSharpEmitter
             EnsureAssignable(parameterTypes[index], arguments[index].Type, call.Arguments[index].Span);
         }
 
+        if (receiver.Type.Name is "Queue" or "Stack" or "Deque" or "RingBuffer")
+        {
+            _ = _written?.QueueOperations.Add(call);
+        }
+
         var argumentsCode = arguments.Select((argument, index) => index < parameterTypes.Length
             ? CoerceCode(parameterTypes[index], argument, call.Arguments[index])
             : argument.Code);

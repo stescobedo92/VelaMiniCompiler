@@ -21,8 +21,13 @@ internal static class BodySurvey
     /// <summary>Returns how many variables .NET needs for a node, compared to others.</summary>
     public static int SizeOf(SyntaxNode node) => node is MemberAccessExpressionSyntax { Member.Text: "value" or "has_value" } ? OptionSize : 1;
 
-    /// <summary>Whether .NET can remove the check of an operation because of another one that comes before it.</summary>
-    public static bool ReadsElement(SyntaxNode node) => node is IndexExpressionSyntax or MemberAccessExpressionSyntax { Member.Text: "value" or "code_at" };
+    /// <summary>Returns what a node does that .NET does worse in a method with expansions.</summary>
+    private static LoopWork WorkOf(SyntaxNode node, WrittenBody body) => node switch
+    {
+        IndexExpressionSyntax or MemberAccessExpressionSyntax { Member.Text: "value" or "code_at" } => LoopWork.ReadsElements,
+        CallExpressionSyntax call when body.QueueOperations.Contains(call) => LoopWork.UsesQueues,
+        _ => LoopWork.None
+    };
 
     /// <summary>Returns the methods of a body that have calls to choose, and the function itself if others can expand it.</summary>
     /// <param name="counts">How many times the code has the call of each site.</param>
@@ -41,7 +46,7 @@ internal static class BodySurvey
         {
             var (node, method, loop) = item;
             method.Size += SizeOf(node);
-            loop.ReadsElements |= ReadsElement(node);
+            loop.Work |= WorkOf(node, body);
             switch (node)
             {
                 case LambdaExpressionSyntax lambda:
@@ -84,10 +89,9 @@ internal static class BodySurvey
     {
         public int Depth => depth;
 
-        /// <summary>Gets the depth if the expansions of other loops cannot make up for what this one loses, or zero.</summary>
-        public int DepthOfOtherWork => HasSites ? 0 : depth;
+        public LoopDepths Depths => new(depth, HasSites ? 0 : depth);
 
-        public bool ReadsElements { get; set; }
+        public LoopWork Work { get; set; }
 
         public bool HasSites { get; set; }
 
@@ -117,11 +121,11 @@ internal static class BodySurvey
             name,
             Size,
             _loops.Count > 1,
-            _loops.Exists(static loop => loop.ReadsElements),
-            _loops.Max(static loop => loop.ReadsElements ? loop.DepthOfOtherWork : 0),
-            [.. _loops.SelectMany(static loop => loop.AlwaysExpanded.Select(target => (Target: target, loop.DepthOfOtherWork)))
+            _loops.Aggregate(LoopWork.None, static (work, loop) => work | loop.Work),
+            _loops.Max(static loop => loop.Depths.DepthToKeep(loop.Work)),
+            [.. _loops.SelectMany(static loop => loop.AlwaysExpanded.Select(target => (Target: target, loop.Depths)))
                 .GroupBy(static call => call.Target, StringComparer.Ordinal)
-                .Select(static calls => (calls.Key, calls.Count(), calls.Max(static call => call.DepthOfOtherWork)))],
+                .Select(static calls => (calls.Key, calls.Count(), new LoopDepths(calls.Max(static call => call.Depths.Deepest), calls.Max(static call => call.Depths.WithoutSites))))],
             [.. Sites]);
     }
 }

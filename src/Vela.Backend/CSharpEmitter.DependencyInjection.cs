@@ -312,6 +312,7 @@ internal sealed partial class CSharpEmitter
     {
         RecordCall("vela.core.di", ConstructorBody(symbol.Key), isInLoop: false);
         var parameters = symbol.Syntax.ConstructorParameters;
+        var caller = _caller;
         var dependencyList = new List<string>();
         if (parameters.Count == 0)
         {
@@ -347,7 +348,10 @@ internal sealed partial class CSharpEmitter
             }
             else if (parameter.DefaultValue is not null)
             {
+                // The provider runs the default value, in a later call.
+                _caller = "vela.core.di";
                 var defaultCode = ConvertCode(parameterType, EmitDefaultValue(parameter.DefaultValue, defaultScope, parameterType, (symbol.GenericNames, substitutions)), parameter.DefaultValue);
+                _caller = caller;
                 valueCode = $"__velaProvider.GetServiceOrElse<{CSharpType(parameterType)}>(() => {defaultCode})";
                 dependencyList.Add($"VelaServiceDependency.Optional(typeof({CSharpType(parameterType)}))");
             }

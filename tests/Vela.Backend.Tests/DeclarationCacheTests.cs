@@ -80,7 +80,7 @@ public sealed class DeclarationCacheTests : IDisposable
         // The functions around an edit keep their code, but the first one leaves less room for `next`, the second changes only its
         // code, the third makes `count` call itself, and the last one runs `last` in a loop.
         const string program = """
-            fn next(at: Int) -> Int { var after = at + 5; if after > 9 { after -= 9; } return after; }
+            fn next(at: Int) -> Int { var after = at + 5; after = after % 9; return after; }
             fn count(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at); } return tail(at); }
             fn tail(at: Int) -> Int { while at < 0 { print(at); } return at; }
             fn once(size: Int) -> Int { let first = next(size); return first * 2; }
@@ -129,7 +129,7 @@ public sealed class DeclarationCacheTests : IDisposable
     {
         VelaSourceDocument[] program =
         [
-            Unit("next.vela", "fn next(at: Int) -> Int { var after = at + 5; if after > 9 { after -= 9; } return after; }"),
+            Unit("next.vela", "fn next(at: Int) -> Int { var after = at + 5; after = after % 9; return after; }"),
             Unit("main.vela", "fn main() -> Int { var at = 1; for i in 0..9 { at = next(at); } return at; }")
         ];
         var cache = new VelaSyntaxCache();
