@@ -426,6 +426,26 @@ public sealed class CodeSizeTests
         }
     }
 
+    /// <summary>The compiler looks at the condition of a short branch before it chooses how to write it.</summary>
+    [Theory]
+    [InlineData(10, 11, false)]
+    [InlineData(20, 7, true)]
+    public void ATextInTheConditionOfABranchCountsOnce(int parts, int branches, bool isError)
+    {
+        var text = string.Join(" + ", Enumerable.Repeat("PART", parts));
+        var source = $$"""
+            const PART: Text = "{{new string('x', MaximumJoinedTexts / 11 / 11)}}";
+            fn count(names: List<Text>) -> Int {
+                var total = 0;
+                for name in names { {{string.Concat(Enumerable.Repeat($"if name == {text} {{ total += 1; }} ", branches))}} }
+                return total;
+            }
+            fn main() -> Void { print(count(["a", "b"])); }
+            """;
+
+        AssertSize(source, isError);
+    }
+
     /// <summary>C# joins the constants that are next to each other in a sum, although the rest of the sum is not constant.</summary>
     [Theory]
     [InlineData("other", " + PART", "")]
