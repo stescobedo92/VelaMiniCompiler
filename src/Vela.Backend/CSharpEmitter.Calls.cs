@@ -427,7 +427,7 @@ internal sealed partial class CSharpEmitter
             if (argument.IsDefault)
             {
                 KeepDefaultDiagnostics((ExpressionSyntax)argument.Source, start);
-                defaults += codes[index].Length;
+                defaults += LengthOf(codes[index]);
             }
         }
 

@@ -329,6 +329,19 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
+    /// <summary>Returns how many characters a piece of code has in the program, without the marks of the choices.</summary>
+    private static int LengthOf(string code)
+    {
+        var rest = code.AsMemory();
+        var length = 0;
+        while (TryReadSite(ref rest, out var before, out _))
+        {
+            length += before.Length;
+        }
+
+        return length + rest.Length;
+    }
+
     private void FinishBody()
     {
         var body = _written!;

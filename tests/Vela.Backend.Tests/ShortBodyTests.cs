@@ -224,6 +224,8 @@ public sealed partial class ShortBodyTests
     [InlineData("let list = List<Int>(); for j in 0..size { list.append(j); }", false)]
     [InlineData("let list = [1, 2]; for j in 0..size { total += list.pop().value_or(j); }", false)]
     [InlineData("let list = List<Int>(); for j in 0..size { list.append(j); } BEFORE", true)]
+    [InlineData("let list = List<Int>(); total += next(1); for j in 0..size { list.append(j); } BEFORE", true)]
+    [InlineData("total += next(1); let list = List<Int>(); for j in 0..size { list.append(j); } total += next(2); BEFORE", true)]
     [InlineData("let bits = BitSet(9); for j in 0..size { bits.set(j); } BEFORE", false)]
     [InlineData("let list = List<Int>(); for j in 0..size { list.append(next(j)); }", true)]
     [InlineData("let ages = HashMap<Int, Int>(); for j in 0..size { ages.set(j, j); }", false)]
@@ -327,6 +329,7 @@ public sealed partial class ShortBodyTests
     [InlineData("for i in 0..size { items.append(next(i)); } if size == 0 { return 1; } return items.count + fill(size - 1, other);", "Append")]
     [InlineData("for i in 0..size { items.append(next(i)); } let step = fn(at: Int) -> Int { items.append(at); return if at > 9 { at } else { other.value(at + 1) }; }; return step(1);", "Append Append")]
     [InlineData("for i in 0..size { items.append(next(i)); } walk(3, fn(at: Long) -> Int { items.append(Int(at)); return 1; }); return items.count;", "Append")]
+    [InlineData("for i in 0..size { items.append(next(i)); } walk(3, last); return items.count;", "AppendExpanded")]
     [InlineData("for i in 0..size { items.append(next(i)); } return apply(3, fn(at: Int) -> Int { items.append(at); return at; });", "AppendExpanded AppendExpanded")]
     public void AMethodWithExpansionsAlsoExpandsTheOperationsOfItsLists(string body, string operations)
     {
@@ -335,6 +338,7 @@ public sealed partial class ShortBodyTests
         var source = $$"""
             fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
             fn walk(depth: Int, action: Fn<(Long), Int>) -> Void { let _ = action(Long(depth)); if depth > 0 { walk(depth - 1, action); } }
+            fn last(at: Long) -> Int { return 1; }
             fn apply(at: Int, action: Fn<(Int), Int>) -> Int { return action(at) + action(at + 1); }
             fn fill(size: Int, other: Fn<(Int), Int>?) -> Int { let items = List<Int>(); {{body}} }
             fn main() -> Void { print(fill(3, some<Fn<(Int), Int>>(fn(at: Int) -> Int { return at; }))); for i in 0..3 { print(next(i)); } }
