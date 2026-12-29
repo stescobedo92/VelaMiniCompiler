@@ -642,7 +642,8 @@ internal sealed partial class CSharpEmitter
     /// The type that the place of the expression asks for, or null. It gives a type to literals such as <c>[]</c> and to branches
     /// of different types; the caller still checks and converts the result.
     /// </param>
-    private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope, VelaType? expected = null)
+    /// <param name="isStatement">Whether the expression is a whole statement, so that nothing uses its value.</param>
+    private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope, VelaType? expected = null, bool isStatement = false)
     {
         var op = Intermediate.Instruction(expression);
         var result = op.Opcode switch
@@ -654,7 +655,8 @@ internal sealed partial class CSharpEmitter
             MirOpcode.Unary => EmitUnary((UnaryExpressionSyntax)op.Source, scope),
             MirOpcode.Await => EmitAwait((AwaitExpressionSyntax)op.Source, scope),
             MirOpcode.Binary or MirOpcode.AndThen or MirOpcode.OrElse => EmitBinary(op, scope),
-            MirOpcode.Store => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Store when isStatement => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Store => EmitAssignmentValue((AssignmentExpressionSyntax)op.Source, scope),
             MirOpcode.Group => EmitParenthesized((ParenthesizedExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Tuple => EmitTuple((TupleExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Call => EmitCall((CallExpressionSyntax)op.Source, scope),
@@ -1605,6 +1607,16 @@ internal sealed partial class CSharpEmitter
         {
             Report("VEL3002", source.Span, $"Operator '{operatorText}' requires Bool operands, but found {operand.Type}.", "Compare the value explicitly, for example 'count > 0'.");
         }
+    }
+
+    /// <summary>
+    /// Emits an assignment whose value the program uses. In C#, an assignment stores the result of every operator that follows
+    /// it, so its code always has parentheses.
+    /// </summary>
+    private ExpressionResult EmitAssignmentValue(AssignmentExpressionSyntax assignment, Scope scope)
+    {
+        var stored = EmitAssignment(assignment, scope);
+        return new ExpressionResult(stored.Type, $"({stored.Code})");
     }
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
