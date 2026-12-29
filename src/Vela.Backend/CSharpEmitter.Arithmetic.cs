@@ -487,7 +487,10 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Adds what the optimizer needs to know about reading an element of a list or an array.</summary>
-    private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
+    private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source) =>
+        LinearElement(source) is { } element ? LinearRead(TestedRead(receiver, index, type, source), element, receiver.Type) : TestedRead(receiver, index, type, source);
+
+    private ExpressionResult TestedRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
     {
         if ((receiver.IsSpan || receiver.Items is not null) && receiver.FixedLength is int length && type.Name is "Int" or "Long" or "Bool" or "UInt"
             && index.Type.IsSameAs(VelaType.Int) && RangeOf(index) is { Min: >= 0 } bounds && bounds.Max < length)
@@ -813,7 +816,7 @@ internal sealed partial class CSharpEmitter
     /// <summary>Writes an assignment that is a statement, now or together with the ones around it.</summary>
     private void WriteAssignment(ExpressionResult assignment, SyntaxNode source, Scope scope)
     {
-        if (assignment.Store is not { } store || !TryJoinGroup(store, source))
+        if (!TryWriteCounter(assignment, source) && (assignment.Store is not { } store || !TryJoinGroup(store, source)))
         {
             FlushGroup();
             _writer.WriteLine($"{assignment.Code};");

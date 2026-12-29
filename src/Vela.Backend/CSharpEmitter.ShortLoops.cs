@@ -6,17 +6,21 @@ using Vela.Core.Syntax;
 namespace Vela.Backend;
 
 /// <summary>
-/// Writes the limits of a loop such as <c>for dx in -1..=1</c> in its header. When nothing in the body can fail, .NET repeats
-/// it in place of the loop, but only if it sees the limits there. No other optimization of loops pays off in so few iterations.
+/// Writes the limits of a loop such as <c>for dx in -1..=1</c> in its header. .NET then writes its body as many times as the
+/// loop repeats it, without the loop, but only when the first jump of the body is not the one of a check. Otherwise it takes the
+/// check for the end of the loop, and the result is slower than the normal loop.
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
     // Loops with more iterations did not gain, and the ones with many were slower.
     private const int MaximumShortIterations = 4;
 
+    // What starts a jump in the middle of a line. The reading of an element that may not exist jumps too, and it does not fail.
+    private static readonly string[] Jumps = [" && ", " || ", " ? ", "VelaElements.Read("];
+
     private bool TryEmitShortLoop(HirFor loop, RangeExpressionSyntax range, ExpressionResult start, ExpressionResult end, Scope scope, VelaType returnType)
     {
-        if (!_optimize || range.Step is not null || start.IntConstant is not { } first || end.IntConstant is not { } last)
+        if (!_optimize || _semantic is not null || range.Step is not null || start.IntConstant is not { } first || end.IntConstant is not { } last)
         {
             return false;
         }
@@ -30,17 +34,20 @@ internal sealed partial class CSharpEmitter
         }
 
         var name = loop.Syntax.Identifier;
+        var known = RangesOfAssigned(loop.Syntax, scope);
+        var diagnostics = _diagnostics.Items.Count;
         var loopScope = new Scope(scope);
         var variable = AddVariable(loopScope, name.Text, new VariableSymbol(VelaType.Int, false) { Range = new ValueRange(first, after - 1) }, name.Span, BindingKind.LoopVariable, loop.Syntax.Span);
         var outerSums = EnterLoop(loop.Syntax, scope, loopScope, after - first);
         var cursor = "__velaRangeValue" + _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
-        Decision(loop.Syntax, true, "Wrote the limits of a short loop as constants");
+        var loopStart = _writer.Length;
         _writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"for (int {cursor} = {first}; {cursor} < {after}; {cursor}++)"));
         _writer.WriteLine("{");
         _writer.Indent();
 
         // A lambda captures the value of its own iteration.
         _writer.WriteLine($"int {variable} = {cursor};");
+        var bodyStart = _writer.Length;
         _loopDepth++;
         try
         {
@@ -51,9 +58,49 @@ internal sealed partial class CSharpEmitter
             _loopDepth--;
         }
 
+        var startsWithCheck = StartsWithCheck(_writer.Since(bodyStart), loop.Syntax);
         _writer.Unindent();
         _writer.WriteLine("}");
         LeaveLoop(outerSums, scope);
+        if (startsWithCheck && !_diagnostics.HasErrors)
+        {
+            // Nothing remains of this loop, and the caller writes the normal one.
+            _writer.Truncate(loopStart);
+            _diagnostics.Truncate(diagnostics);
+            Restore(known, scope);
+            return false;
+        }
+
+        Decision(loop.Syntax, true, "Wrote the limits of a short loop as constants");
         return true;
+    }
+
+    /// <summary>Whether the first jump of some code is the one of a check. Only the checks receive the place of the source that they report.</summary>
+    private bool StartsWithCheck(string code, SyntaxNode source)
+    {
+        var place = ", " + QuoteString(_getLocation(source.Span).FilePath + ":").TrimEnd('"');
+        foreach (var line in code.AsSpan().EnumerateLines())
+        {
+            var check = line.IndexOf(place, StringComparison.Ordinal);
+            var jump = line.Length;
+            foreach (var each in Jumps)
+            {
+                var index = line.IndexOf(each, StringComparison.Ordinal);
+                jump = index >= 0 ? Math.Min(jump, index) : jump;
+            }
+
+            if (check >= 0 && check < jump)
+            {
+                return true;
+            }
+
+            // The jump of a statement comes after its condition.
+            if (jump < line.Length || line.TrimStart() is ['i', 'f', ' ', ..] or ['s', 'w', 'i', 't', 'c', 'h', ' ', ..])
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 }

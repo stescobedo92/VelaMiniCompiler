@@ -174,6 +174,43 @@ Para **A**, quita solo `counts.reserve(500);`. Para **B**, conserva esa línea. 
 - [`copy()` y `slice(start, count)`](../language/collections#list) copian elementos. Si solo vas a leer, recorre la lista original o los índices que necesites. `filter` y `map` también devuelven listas. Para calcular un único total, prueba un bucle que filtre y sume.
 - `clear()` vacía una lista y conserva su capacidad. Reutilízala entre lotes solo si nadie necesita ya el contenido anterior. Un solo lote grande puede dejar un búfer grande en memoria mientras exista la lista.
 
+## Guardar una tabla en un solo arreglo {#tables}
+
+Una tabla con `width` columnas cabe en un `Array`, con cada celda en `row * width + column`:
+
+```vela
+fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
+    for row in 1..rows - 1 {
+        for column in 1..width - 1 {
+            let cell = row * width + column;
+            let around = table[cell - width] + table[cell - 1] + table[cell + 1] + table[cell + width];
+            result[cell] = (table[cell] * 4 + around) / 8;
+        }
+    }
+}
+```
+
+Todos los índices se comprueban. En un bucle como el interior, donde cada vuelta cambia los índices en la misma cantidad, el programa comprueba el primero y el último antes de empezar y después usa las celdas directamente. Si alguno de los dos no existe, comprueba cada celda como siempre, y falla en la misma y con el mismo mensaje.
+
+- Funciona en un bucle que no tiene otro dentro: un `for` sobre un rango de `Int`, o un `while` cuya condición limita una variable que solo crece o solo disminuye, como en `while j >= 0 && values[j] > x`. La cantidad tiene que ser un número escrito en el código, como en `j -= 1`.
+- El arreglo tiene números o `Bool`. Es una variable o un parámetro, y el bucle no le asigna otro arreglo. Si es un campo, dale un nombre antes del bucle: `let cells = grid.cells;`. Haz lo mismo con un campo, o con el `count` de una lista, que aparece en el índice o en la condición de un `while`: `let width = grid.width;`. Un `List` comprueba cada índice.
+- El índice se calcula con `+`, `-` y `*`, y en él solo cambia la variable del bucle. En `values[order[i]]`, solo `order[i]` se comprueba antes del bucle.
+- Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
+- Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
+- Pon el bucle en una función que reciba la tabla. Una `async fn` comprueba cada índice. También puede hacerlo una función después de crear un `Array<Bool>`, o un `Array<Int>` cuya longitud es un número, como `Array<Int>(256)`, que solo usa por índice o con `length`: ese arreglo tiene otra optimización, y los bucles que siguen no tienen esta.
+
+La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. También lo hace uno con tanto trabajo aparte para cada celda que nadie notaría la diferencia.
+
+Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`. Esos comprueban cada celda en las dos primeras, y después el primer y el último índice de las demás, si se cumple todo esto:
+
+- El cuerpo es corto y no tiene `continue`. Las operaciones de los índices también cuentan, así que un cuerpo con dos condiciones sobre varias celdas de una tabla puede ser demasiado largo. Un nombre para un índice que se repite lo acorta.
+- Un índice tiene operaciones dentro de los corchetes, como `table[row * width + column]`, o el bucle usa dos celdas distintas o más, con índices como los de arriba, y no las cambia todas. Un `while` que solo busca `a[i]` o lo suma a un total comprueba todos los índices, y también uno que intercambia `a[i]` y `a[j]`. Un nombre oculta las operaciones: después de `let cell = row * width + column;`, uno de estos bucles que solo usa `table[cell]` comprueba todos los índices.
+- Un `while` está en una función sin valores de función y sin `try`.
+
+En un `for`, la mejora empieza en las filas de dos o tres celdas. Un `while`, o un `for` con `break` o `return`, necesita filas más largas: con menos de cuatro celdas las comprueba todas. La mejora crece con la longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.
+
+`vela build --optimization-report` muestra estos bucles con el texto `Checked the indexes once`. Uno que además guarda un elemento para la vuelta siguiente, como `a[i - 1]`, puede mostrar en su lugar `Reused elements across iterations`.
+
 ## Comparar dos versiones {#compare}
 
 1. Anota las dos revisiones, los comandos, las versiones de Vela y del SDK, el modo de publicación, el sistema operativo, la CPU, los núcleos disponibles, el límite de memoria y el estado de la caché. Usa la misma entrada, semilla, carga de fondo y concurrencia. Comprueba primero los resultados, los fallos y los códigos de salida.
