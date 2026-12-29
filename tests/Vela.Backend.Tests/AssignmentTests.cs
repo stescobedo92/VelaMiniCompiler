@@ -107,6 +107,7 @@ public sealed class AssignmentTests
     [InlineData("""let m = HashMap<Text, Int>(); (m["a"] = n); print(m["a"]);""", "3")]
     [InlineData("var a = 1.5; var b = 0.0; for i in 0..5 { (a = a * 1.5); let c = a + 1.0; (b = b + c); } print(a); print(b);", "11.390625 34.671875")]
     [InlineData("var a = 1.0e200; (a = a * a); print(a);", "error: Arithmetic overflow during 'Double multiplication'.")]
+    [InlineData("var a = 0.5; for i in 0..5 { (a *= 1.5); ((x += i)); } print(a); print(x);", "3.796875 10")]
     [InlineData("(print(n)); ((print(4)));", "3 4")]
     [InlineData("let c = Counter(1); (c.add(n)); print(c.value);", "4")]
     public void ParenthesesDoNotChangeAStatement(string statements, string expected) => Check(statements, expected);
@@ -122,14 +123,11 @@ public sealed class AssignmentTests
     public void AFunctionCanReturnAnAssignment(string function, string expected) =>
         Assert.Equal(expected, GeneratedProgram.RunBothWays(function + " fn main() -> Void { print(result([1, 2], 3)); }").Trim());
 
-    [Theory]
-    [InlineData("(x += 1);", "VEL3031")]
-    [InlineData("((x += 1));", "VEL3031")]
-    [InlineData("(x + 1);", "VEL3053")]
-    public void AStatementInParenthesesHasOneError(string statement, string expected)
+    [Fact]
+    public void AStatementInParenthesesHasOneError()
     {
-        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { var x = 1; " + statement + " print(x); }", "value.vela"));
-        Assert.Equal(expected, Assert.Single(compilation.Diagnostics, static item => item.Severity == DiagnosticSeverity.Error).Code);
+        var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { var x = 1; (x + 1); print(x); }", "value.vela"));
+        Assert.Equal("VEL3053", Assert.Single(compilation.Diagnostics, static item => item.Severity == DiagnosticSeverity.Error).Code);
     }
 
     /// <summary>

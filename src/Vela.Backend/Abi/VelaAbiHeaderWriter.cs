@@ -28,7 +28,7 @@ public static class VelaAbiHeaderWriter
         builder.AppendLine("typedef struct vela_decimal { int32_t lo; int32_t mid; int32_t hi; int32_t flags; } vela_decimal;");
         builder.AppendLine("typedef int32_t vela_status;");
         builder.AppendLine();
-        builder.AppendLine(CultureInfo.InvariantCulture, $"/* package: {manifest.Package} v{manifest.Version} abi={manifest.AbiVersion} contract={manifest.ContractHash} */");
+        builder.AppendLine(CultureInfo.InvariantCulture, $"/* package: {ForComment(manifest.Package)} v{ForComment(manifest.Version)} abi={manifest.AbiVersion} contract={manifest.ContractHash} */");
         foreach (var exportItem in manifest.Exports.OrderBy(static item => item.Symbol, StringComparer.Ordinal))
         {
             builder.AppendLine(VelaAbiEmitter.FormatCPrototype(
@@ -59,6 +59,10 @@ public static class VelaAbiHeaderWriter
         builder.AppendLine(CultureInfo.InvariantCulture, $"#endif /* {guard} */");
         return builder.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
+
+    /// <summary>Keeps the characters of names and versions of packages. The end of the comment is not one of them.</summary>
+    private static string ForComment(string value) =>
+        new(value.Select(static character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '+' or '_' ? character : '_').ToArray());
 
     private static string Sanitize(string value) =>
         new(value.Select(static character => char.IsLetterOrDigit(character) ? character : '_').ToArray());

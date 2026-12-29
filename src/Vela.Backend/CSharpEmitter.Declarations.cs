@@ -654,7 +654,7 @@ internal sealed partial class CSharpEmitter
         foreach (var typeSyntax in symbol.Syntax.ImplementedInterfaces)
         {
             var implementedType = ResolveType(typeSyntax, symbol.GenericNames, typeSyntax.Span);
-            if (!seenInterfaces.Add(implementedType.ToString()))
+            if (!seenInterfaces.Add(CSharpType(implementedType)))
             {
                 Report("VEL3022", typeSyntax.Span, $"Interface '{implementedType}' is implemented more than once.", "Remove the duplicate interface from the implements list.");
                 continue;

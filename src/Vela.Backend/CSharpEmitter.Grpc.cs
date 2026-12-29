@@ -302,9 +302,14 @@ internal sealed partial class CSharpEmitter
     /// <summary>Returns the structure of a record or an enum. It exists before its fields, which can contain it again.</summary>
     private GrpcType GrpcMessage(VelaType type, TextSpan span)
     {
+        if (_sizeError is not null)
+        {
+            return GrpcType.Invalid;
+        }
+
         if (HasMoreLevels(type, MaximumTypeLevels))
         {
-            Report("VEL3052", span, $"The generic type '{type.Name}' contains itself with a larger type each time, so its messages never end.", "Use the same type arguments in the recursive field.");
+            ReportEndlessType("VEL3052", type, span, $"The generic type '{type.Name}' contains itself with a larger type each time, so its messages never end.", "Use the same type arguments in the recursive field.");
             return GrpcType.Invalid;
         }
 
@@ -314,7 +319,8 @@ internal sealed partial class CSharpEmitter
             return known;
         }
 
-        var index = _grpcTypes.Count.ToString(CultureInfo.InvariantCulture);
+        var position = _grpcTypes.Count;
+        var index = position.ToString(CultureInfo.InvariantCulture);
         var name = SimpleTypeName(type);
         var structure = $"{GrpcHolder}.M{index}";
         var isPlainEnum = _enums.TryGetValue(type.Name, out var symbol) && !symbol.IsAlgebraic;
@@ -328,13 +334,27 @@ internal sealed partial class CSharpEmitter
             Report("VEL3052", span, $"The gRPC messages already have a type or a value named '{name}'.", "Rename one of them.");
         }
 
-        var (members, definition, used) = symbol is null ? GrpcRecord(type, code, span)
-            : isPlainEnum ? GrpcEnum(symbol, code, span)
-            : GrpcOneof(symbol, code, span);
-        var position = int.Parse(index, CultureInfo.InvariantCulture);
-        _grpcTypes[position] = $"internal readonly struct M{index} : {ProtoNamespace}{(isPlainEnum ? "IProtoCodec" : "IProtoMessage")}<{code}> {{ {members} }}";
-        _grpcDefinitions[position] = $"internal static readonly GrpcDefinition D{index} = new({QuoteString(definition)}, static () => [{string.Join(", ", used.Where(static item => item.Definition.Length > 0).Select(static item => item.Definition).Distinct(StringComparer.Ordinal))}]);";
+        if (isPlainEnum)
+        {
+            // Its values need no other type, and their names are taken before the ones of the next types.
+            Write();
+        }
+        else
+        {
+            WriteContract(Write);
+        }
+
         return message;
+
+        void Write()
+        {
+            var (members, definition, used) = symbol is null ? GrpcRecord(type, code, span)
+                : isPlainEnum ? GrpcEnum(symbol, code, span)
+                : GrpcOneof(symbol, code, span);
+            _grpcTypes[position] = $"internal readonly struct M{index} : {ProtoNamespace}{(isPlainEnum ? "IProtoCodec" : "IProtoMessage")}<{code}> {{ {members} }}";
+            _grpcDefinitions[position] = $"internal static readonly GrpcDefinition D{index} = new({QuoteString(definition)}, static () => [{string.Join(", ", used.Where(static item => item.Definition.Length > 0).Select(static item => item.Definition).Distinct(StringComparer.Ordinal))}]);";
+            CountContract(type, _grpcTypes[position].Length + _grpcDefinitions[position].Length, span);
+        }
     }
 
     private (string Members, string Definition, List<GrpcType> Used) GrpcRecord(VelaType type, string code, TextSpan span)
@@ -342,7 +362,7 @@ internal sealed partial class CSharpEmitter
         var record = _records[type.Name];
         var fields = ContractFields(type, record, span);
         var jsonNames = new HashSet<string>(StringComparer.Ordinal);
-        if (RequiresItself(type, type, []))
+        if (RequiresItself(type, span))
         {
             Report("VEL3052", span, $"No value of '{type}' can be written, because it always contains another one.", "Make the recursive field optional or a list.");
             return ("", "", []);

@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+
 namespace Vela.Runtime;
 
 /// <summary>
@@ -5,36 +8,133 @@ namespace Vela.Runtime;
 /// released from a different task than the one that acquired it; pairing lock with unlock (typically through
 /// <c>defer</c>) remains the caller's responsibility and an unbalanced unlock is a Vela concurrency failure.
 /// </summary>
+/// <remarks>
+/// A free lock changes hands with one atomic operation. Whoever finds it taken spins for a moment and then stops
+/// its thread. A task that is running may take the lock before one that has to wake up, which keeps the processors
+/// busy. So that it cannot do so for ever, a release sometimes gives the lock directly to a thread that waits.
+/// </remarks>
 public sealed class VelaMutex : IDisposable
 {
-    private readonly SemaphoreSlim _gate = new(initialCount: 1, maxCount: 1);
+    private const int Free = 0;
+    private const int Taken = 1;
+
+    // Taken, and somebody may be waiting. Only a thread that holds _waiting changes this state.
+    private const int Awaited = 2;
+
+    // Stopping a thread and waking it up takes longer than most locks are held. SemaphoreSlim spins as many times.
+    // With one processor, spinning only delays the thread that has the lock and hides that somebody waits.
+    private static readonly int Spins = Environment.ProcessorCount == 1 ? 1 : 140;
+
+    // Between two gifts, 10 ms. The lock is idle until its new owner wakes up, so giving it often would be slow.
+    private static readonly long Pause = Stopwatch.Frequency / 100;
+
+    private readonly object _waiting = new();
+    private int _state;
+
+    // These need _waiting: how many of the threads that wait woke up too late to take the lock, whether it was given
+    // to the next one that wakes up, and when it can be given again.
+    private int _late;
+    private bool _isGiven;
+    private long _nextGift;
 
     /// <summary>Creates an unlocked mutex.</summary>
     public static VelaMutex Create() => new();
 
     /// <summary>Blocks until the mutex is acquired.</summary>
-    public void Lock() => _gate.Wait();
-
-    /// <summary>Attempts to acquire the mutex without blocking.</summary>
-    /// <returns><see langword="true"/> when the mutex was acquired.</returns>
-    public bool TryLock() => _gate.Wait(0);
-
-    /// <summary>Releases the mutex.</summary>
-    /// <param name="sourceLocation">The originating Vela source location.</param>
-    public void Unlock(string sourceLocation)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Lock()
     {
-        try
+        if (Interlocked.CompareExchange(ref _state, Taken, Free) != Free)
         {
-            _gate.Release();
-        }
-        catch (SemaphoreFullException exception)
-        {
-            throw new VelaConcurrencyException("Mutex unlocked more times than it was locked.", sourceLocation, exception);
+            Wait();
         }
     }
 
-    /// <inheritdoc />
-    public void Dispose() => _gate.Dispose();
+    /// <summary>Attempts to acquire the mutex without blocking.</summary>
+    /// <returns><see langword="true"/> when the mutex was acquired.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryLock() => TryTake(Taken);
+
+    /// <summary>Releases the mutex.</summary>
+    /// <param name="sourceLocation">The originating Vela source location.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Unlock(string sourceLocation)
+    {
+        if (Interlocked.CompareExchange(ref _state, Free, Taken) != Taken)
+        {
+            Wake(sourceLocation);
+        }
+    }
+
+    /// <summary>Does nothing, because a mutex only uses memory.</summary>
+    public void Dispose()
+    {
+    }
+
+    // The read keeps the memory of a taken lock in the processor that uses it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryTake(int state) =>
+        Volatile.Read(ref _state) == Free && Interlocked.CompareExchange(ref _state, state, Free) == Free;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Wait()
+    {
+        // A thread that woke up takes the lock as awaited, because others may still wait.
+        for (var state = Taken; ; state = Awaited)
+        {
+            for (var spinner = new SpinWait(); spinner.Count < Spins;)
+            {
+                spinner.SpinOnce(sleep1Threshold: -1);
+                if (TryTake(state))
+                {
+                    return;
+                }
+            }
+
+            lock (_waiting)
+            {
+                // From this exchange on, releasing the lock needs _waiting, so its signal cannot come before the wait.
+                if (Interlocked.Exchange(ref _state, Awaited) == Free)
+                {
+                    return;
+                }
+
+                var late = state == Awaited ? 1 : 0;
+                _late += late;
+                Monitor.Wait(_waiting);
+                _late -= late;
+                if (_isGiven)
+                {
+                    _isGiven = false;
+                    _nextGift = Stopwatch.GetTimestamp() + Pause;
+                    return;
+                }
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Wake(string sourceLocation)
+    {
+        // It stays free if the lock was free, or if it was given and its new owner has not woken up yet.
+        var state = Free;
+        lock (_waiting)
+        {
+            if (!_isGiven)
+            {
+                // Another release may have come first, so only a lock that is taken now can be given.
+                _isGiven = _late != 0 && Volatile.Read(ref _state) == Awaited && Stopwatch.GetTimestamp() >= _nextGift;
+                state = _isGiven ? Awaited : Interlocked.Exchange(ref _state, Free);
+            }
+
+            Monitor.Pulse(_waiting);
+        }
+
+        if (state == Free)
+        {
+            throw new VelaConcurrencyException("Mutex unlocked more times than it was locked.", sourceLocation);
+        }
+    }
 }
 
 /// <summary>
