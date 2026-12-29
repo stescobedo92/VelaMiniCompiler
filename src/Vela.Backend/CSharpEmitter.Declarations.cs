@@ -439,15 +439,22 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"public {EscapeIdentifier(symbol.Key)}({parameters})");
             _writer.WriteLine("{");
             _writer.Indent();
-            foreach (var (code, _) in values)
+            foreach (var (field, value) in fields.Zip(values))
             {
-                _writer.WriteLine($"this.{code} = {code};");
+                _writer.WriteLine($"{FieldInitialization(field, value.Type, value.Code)};");
             }
 
             _writer.Unindent();
             _writer.WriteLine("}");
             _writer.WriteLine();
             EmitStructEquality(EscapeIdentifier(symbol.Key) + genericSuffix, values);
+        }
+
+        if (symbol.Key != declaration.Identifier.Text)
+        {
+            // .NET would show the name that the type has in C#.
+            _writer.WriteLine();
+            _writer.WriteLine($"public override string ToString() => typeof({EscapeIdentifier(symbol.Key)}{genericSuffix}).ToString().Replace({QuoteString(symbol.Key)}, {QuoteString(declaration.Identifier.Text)});");
         }
 
         var previousObject = _currentObject;
@@ -580,6 +587,12 @@ internal sealed partial class CSharpEmitter
                 // It would replace how the fields are compared but not their hash, so a set could keep two equal values.
                 Report("VEL3000", function.Identifier.Span, $"'Equals' cannot be a method of '{container.DisplayName}' that receives a value of type '{parameterType}'.", "It would replace the way in which the values of the type are compared. Choose another name.");
             }
+        }
+
+        if (function is { Identifier.Text: "Equals" or "ReferenceEquals", Parameters.Count: 2, GenericParameters.Count: 0 }
+            && function.Parameters.All(parameter => scope.TryLookup(parameter.Identifier.Text, out var variable) && variable.Type.IsSameAs(VelaType.Any)))
+        {
+            Report("VEL3000", function.Identifier.Span, $"'{function.Identifier.Text}' cannot be a method of '{container.DisplayName}' that receives two values of type 'Any'.", "Every type already has a method with this name and these parameters. Choose another name.");
         }
 
         if (function.AsyncKeyword is not null && function.FfiKeyword is not null)

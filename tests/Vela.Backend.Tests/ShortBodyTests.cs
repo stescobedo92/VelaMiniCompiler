@@ -962,6 +962,25 @@ public sealed partial class ShortBodyTests
     }
 
     [Fact]
+    public void AClassWithAFieldNamedSystemHasCopiesToo()
+    {
+        const string source = """
+            class Station() {
+                var System: Int = 0;
+                fn next(at: Int) -> Int { self.System += at; return self.System; }
+                fn fill(size: Int) -> Int { var total = 0; for i in 0..size { total += self.next(i); } return total; }
+                fn walk(depth: Int) -> Int { if depth == 0 { return self.fill(3); } return self.walk(depth - 1) + self.fill(depth); }
+            }
+            fn main() -> Void { print(Station().walk(4)); }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+
+        Assert.Equal(["next"], Copies(generated));
+        Assert.Contains("NoInlining)] public int fill(", generated, StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
     public void ASummaryKeepsEveryValueInItsText()
     {
         var summary = new BodySummary(

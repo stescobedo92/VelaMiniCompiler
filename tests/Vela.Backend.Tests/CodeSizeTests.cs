@@ -194,6 +194,22 @@ public sealed class CodeSizeTests
         Assert.Empty(compilation!.Diagnostics);
     }
 
+    /// <summary>Each statement adds levels to the type of the one before, so code without deep expressions can have a very deep type.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheLevelsOfATypeDoNotUseTheStackOfTheCaller(bool isLibrary)
+    {
+        const string Wrap = "public fn wrap<T>(x: T) -> List<List<List<List<List<List<List<List<List<List<T>>>>>>>>>> { return [[[[[[[[[[x]]]]]]]]]]; }";
+        var program = Repeat(Wrap + " public fn run() -> Int { let a0 = 1;", "let a# = wrap(a$);", " return a120.count; }" + (isLibrary ? string.Empty : " fn main() -> Void { print(run()); }"), count: 120);
+        VelaCompilation? compilation = null;
+        var thread = new Thread(() => compilation = isLibrary ? VelaCompiler.CompileLibrary(new SourceText(program, "types.vela"), "types").Compilation : Compile(program), maxStackSize: 256 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.Empty(compilation!.Diagnostics);
+    }
+
     /// <summary>Each level of an expression copies the code of the call inside it, so a short program could need gigabytes.</summary>
     [Theory]
     [InlineData(1_048_572, false)]
@@ -317,9 +333,7 @@ public sealed class CodeSizeTests
         var parameters = string.Join(", ", Enumerable.Range(0, 1000).Select(static index => $"a{index}: Int = ONE"));
         var source = $"const ONE: Int = 1; fn many({parameters}) -> Int {{ return a0; }} fn main() -> Void {{ {string.Concat(Enumerable.Repeat("print(many()); ", 20))} }}";
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        AssertSize(source, isError: false);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 200L * 1024 * 1024);
+        Assert.InRange(GeneratedProgram.MemoryOf(() => AssertSize(source, isError: false)), 1024 * 1024, 200L * 1024 * 1024);
     }
 
     /// <summary>The calls that a loop could expand have a mark until the whole program is written, which is not in its code.</summary>
@@ -357,9 +371,7 @@ public sealed class CodeSizeTests
         var parameters = string.Join(", ", Enumerable.Range(0, 60).Select(index => $"a{index}: List<{type}> = []"));
         var source = $"fn many({parameters}) -> Int {{ return a0.count; }} fn main() -> Void {{ {string.Concat(Enumerable.Repeat("print(many()); ", 1000))} }}";
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        AssertSize(source, isError: true);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 500L * 1024 * 1024);
+        Assert.InRange(GeneratedProgram.MemoryOf(() => AssertSize(source, isError: true)), 1024 * 1024, 500L * 1024 * 1024);
     }
 
     /// <summary>Many short default values with other ones inside are normal in a program with a user interface.</summary>

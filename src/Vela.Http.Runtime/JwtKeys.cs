@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -80,17 +81,21 @@ internal sealed class JwtKeys
     /// Says whether a key accepts the algorithm that a token names. Each kind of key has exactly one, so the token cannot
     /// choose another, such as an HMAC whose secret is the text of a public key. Another program can also mark a header as
     /// critical, which means that a server that does not know it must refuse the token. This one knows none.
-    /// Tokens with HS256 keep the behaviour of earlier versions, which ignore that mark.
+    /// Tokens with HS256 keep the behaviour of earlier versions, which ignore that mark. An RSA signature has as many bytes
+    /// as its key, also when the first ones are zero. Not every system checks that.
     /// </summary>
     public static bool Accepts(string algorithm, SecurityKey key, SecurityToken token) => key switch
     {
         SymmetricSecurityKey => algorithm == SecurityAlgorithms.HmacSha256,
-        RsaSecurityKey => algorithm == SecurityAlgorithms.RsaSha256 && !HasCriticalHeader(token),
+        RsaSecurityKey => algorithm == SecurityAlgorithms.RsaSha256 && !HasCriticalHeader(token) && HasSignatureOf(key.KeySize, token),
         ECDsaSecurityKey => algorithm == SecurityAlgorithms.EcdsaSha256 && !HasCriticalHeader(token),
         _ => false
     };
 
     private static bool HasCriticalHeader(SecurityToken token) => token is not JsonWebToken jwt || jwt.TryGetHeaderValue<object>("crit", out _);
+
+    private static bool HasSignatureOf(int bits, SecurityToken token) =>
+        token is JsonWebToken jwt && Base64Url.IsValid(jwt.EncodedSignature, out var length) && length == (bits + 7) / 8;
 
     /// <summary>Returns the keys that can have signed a token.</summary>
     /// <param name="id">The key that the token names. A token without a name is checked with all of them.</param>

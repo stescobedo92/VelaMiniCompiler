@@ -90,7 +90,7 @@ internal sealed partial class CSharpEmitter
     {
         if (KindOf(function) == BodyKind.AlwaysExpanded)
         {
-            _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+            _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         }
     }
 
@@ -148,7 +148,7 @@ internal sealed partial class CSharpEmitter
             if (level > 0)
             {
                 _writer.WriteLine();
-                _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+                _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
             }
 
             _writer.AppendGenerated(text

@@ -400,7 +400,7 @@ internal sealed partial class CSharpEmitter
                     AddCode(function, choices, expandsLists);
                     parts.AddRange([
                         Environment.NewLine.AsMemory(), function[..place.Start],
-                        "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] ".AsMemory(),
+                        "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] ".AsMemory(),
                         function[place.Start..place.Name], suffix.AsMemory()]);
 
                     // A copy calls the others, so that a chain of them cannot multiply the code.
@@ -415,7 +415,7 @@ internal sealed partial class CSharpEmitter
                 {
                     parts.AddRange([
                         function[..place.Start],
-                        "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] ".AsMemory()]);
+                        "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] ".AsMemory()]);
                     code = code[place.Start..];
                 }
             }
