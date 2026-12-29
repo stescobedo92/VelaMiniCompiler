@@ -181,6 +181,14 @@ internal sealed partial class CSharpEmitter
         _ => null
     });
 
+    /// <summary>Returns the smaller or the larger of two numbers, or null when the compiler does not know both.</summary>
+    private static double? KnownResult(string function, double? left, double? right) => (function, left, right) switch
+    {
+        ("min", { } one, { } other) => Math.Min(one, other),
+        ("max", { } one, { } other) => Math.Max(one, other),
+        _ => null
+    };
+
     /// <summary>
     /// Returns a known number as a type stores it, or null when it is not finite. An operation on two numbers of type Float gives
     /// the same Float when a Double keeps the result first.
@@ -433,10 +441,7 @@ internal sealed partial class CSharpEmitter
                     PureValue.Combine($"global::System.Math.{method}({left.Code}, {right.Code})", left, right, mayBeMissing: left.MayBeMissing || right.MayBeMissing, carries: []),
                     $"VelaMath.{method}({arguments[0].CheckedCode}, {arguments[1].CheckedCode})",
                     () => $"VelaMath.{method}({arguments[0].Code}, {arguments[1].Code})",
-                    location) with
-                {
-                    Known = (arguments[0].Known, arguments[1].Known) is ({ } one, { } other) ? function == "min" ? Math.Min(one, other) : Math.Max(one, other) : null
-                };
+                    location) with { Known = KnownResult(function, arguments[0].Known, arguments[1].Known) };
             default:
                 return null;
         }

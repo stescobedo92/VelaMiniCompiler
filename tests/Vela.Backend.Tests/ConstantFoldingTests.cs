@@ -79,6 +79,8 @@ public sealed class ConstantFoldingTests
     [InlineData("Long", "9223372036854775808.0")]
     [InlineData("Long", "-9223372036854777856.0")]
     [InlineData("Int", "changing")]
+    [InlineData("Int", "math.min(1.0 / 0.0, 2.0)")]
+    [InlineData("Int", "math.max(changing, 2.0)")]
     public void OtherRealNumbersAreConvertedWhenTheProgramRuns(string type, string number)
     {
         var source = $$"""
