@@ -58,6 +58,7 @@ Position of 'dog': 2
 
 - `text.code_at` returns a number and creates no text, so a loop over a long text uses no memory.
 - `value = value + part` in a loop copies the text each time. A `TextBuilder` copies each part once. Use it when the number of parts is not small. For a list of parts, `text.join` is enough.
+- A function can create its own `TextBuilder`, fill it and return `to_text()`. When nothing else has the builder, the thread uses its memory again for the next text. To write many parts in one long text, pass the builder to the functions instead: each part is written once.
 - `counts.get_or(word, 0)` replaces a search with `contains` and another one with the index.
 
 ## Round amounts {#rounding}

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,6 +11,9 @@ public static class VelaConsole
 {
     /// <summary>The writer of standard output when it goes to a file or to another program.</summary>
     internal static VelaOutputWriter? Output { get; set; }
+
+    /// <summary>What <see cref="Console.Out"/> returns for that writer.</summary>
+    internal static TextWriter? SharedOutput { get; set; }
 
     /// <summary>
     /// Prepares the output that goes to a file or to another program: it is UTF-8 and the lines that come together share a
@@ -31,6 +36,7 @@ public static class VelaConsole
             AppDomain.CurrentDomain.ProcessExit += static (_, _) => FinishOutput();
             AppDomain.CurrentDomain.UnhandledException += static (_, _) => Output?.Finish();
             Console.SetOut(Output);
+            SharedOutput = Console.Out;
         }
 
         // Also in a terminal, what the program printed before goes out first.
@@ -78,6 +84,26 @@ public static class VelaConsole
     /// <summary>Writes text to the standard output stream followed by a line terminator.</summary>
     /// <param name="value">The text to write.</param>
     public static void WriteLine(string value) => Console.WriteLine(value);
+
+    /// <summary>Writes the text of an interpolated string and a line terminator to the standard output stream.</summary>
+    /// <param name="line">The text, which only this call uses.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void WriteLine(VelaLine line)
+    {
+        var output = Console.Out;
+        if (output == SharedOutput)
+        {
+            output.WriteLine(line.Text);
+        }
+        else
+        {
+            // The terminal, or the writer of a package, which can expect a text.
+            output.WriteLine(line.Text.ToString());
+        }
+
+        line.Free();
+    }
 
     /// <summary>Writes text to the standard error stream without a line terminator.</summary>
     /// <param name="value">The text to write.</param>
