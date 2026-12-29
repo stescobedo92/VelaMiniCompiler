@@ -209,13 +209,16 @@ public sealed class FunctionValueTests
         Assert.Equal(isStruct, generated.Contains("struct __velaFunction_main_", StringComparison.Ordinal));
     }
 
-    /// <summary>The struct has methods with these names, and a call to itself would never end.</summary>
+    /// <summary>The struct has members with these names. A method that calls itself would never end.</summary>
     [Fact]
-    public void AFunctionValueCallsTheFunctionOfTheProgramAndNotAMethodOfItsStruct() => Assert.Equal("12 12 True 12 9 3 1", GeneratedProgram.RunBothWays("""
+    public void AFunctionValueCallsTheFunctionOfTheProgramAndNotAMemberOfItsStruct() => Assert.Equal("12 12 True 12 9 3 1 9 9", GeneratedProgram.RunBothWays("""
         fn Invoke(value: Int) -> Int { var sum = 0; for i in 0..2 { sum += value; } return sum; }
         fn InvokeBoth(value: Long) -> Long { return value * 2L; }
         fn ReadKey(value: Int) -> Int { return value + 1; }
         fn Count(value: Int) -> Int { return 0 - value; }
+        fn IsSmall(value: Int) -> Int { return value + 1; }
+        fn argument0(value: Int) -> Int { return value + 1; }
+        fn apply(change: Fn<(Int), Int>, value: Int) -> Int { return change(value); }
         fn main() -> Void {
             let items = [1, 2, 3];
             print(items.map(fn(item: Int) -> Int { return Invoke(item); }).sum());
@@ -227,6 +230,8 @@ public sealed class FunctionValueTests
             print(items[0]);
             items.sort_by(fn(item: Int) -> Int { return ReadKey(item); });
             print(items[0]);
+            print(items.map(fn(item: Int) -> Long { return Long(apply(IsSmall, item) % 100); }).sum());
+            print(items.map(argument0).sum());
         }
         """).ReplaceLineEndings(" ").Trim());
 

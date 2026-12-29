@@ -175,7 +175,7 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        var names = Enumerable.Range(0, type.TypeArguments.Count - 1).Select(static index => "argument" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var names = Enumerable.Range(0, type.TypeArguments.Count - 1).Select(static index => "__velaArgument" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
         var parameters = string.Join(", ", names.Select((name, index) => $"{CSharpType(type.TypeArguments[index])} {name}"));
         var result = type.TypeArguments[^1].IsSameAs(VelaType.Unit) ? string.Empty : "return ";
         FunctionStruct? created = null;

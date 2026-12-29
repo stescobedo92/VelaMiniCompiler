@@ -26,8 +26,8 @@ internal sealed partial class CSharpEmitter
         "Range", "ReadOnlyMemory", "ReadOnlySpan", "Result", "RingBuffer", "SortedSet", "Span", "Stack", "String", "StringBuilder",
         "StringComparer", "System", "Task", "TcpConnection", "Tuple", "Type", "ValueType", "View", "Void",
 
-        // The methods of the struct that does the work of a function value.
-        "Invoke", "InvokeBoth",
+        // The members of the struct that does the work of a function value.
+        "Invoke", "InvokeBoth", "IsSmall",
 
         // The generated code discards values with it.
         "_"
