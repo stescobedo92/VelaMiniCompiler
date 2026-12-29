@@ -103,6 +103,11 @@ deprecated packages. Dependabot updates NuGet, npm and GitHub Actions. You can
 [check where a download was built and what it contains](/release/installers#verify). The SDK is pinned by `global.json` (`latestFeature` within the
 pinned major), so a new major SDK never arrives silently.
 
+A package with a known vulnerability is updated or removed before anything else, whatever its
+severity: until then, the checks of every change fail. A package that its authors abandoned can
+stay only with a reviewed exception, which has a last day. The other updates are reviewed every
+week.
+
 A build does not run the MSBuild files, the analyzers or the source generators of
 the packages in the `[nuget]` section of your program, nor those of their
 dependencies. The code of a package runs when your program calls it. Even so, build

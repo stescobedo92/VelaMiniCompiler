@@ -241,6 +241,14 @@ export function findProblems(file, text) {
 
   const on = typeof workflow.on === 'string' ? [workflow.on] : Array.isArray(workflow.on) ? workflow.on : Object.keys(workflow.on);
   for (const name of on) if (!triggers.has(name)) problems.push(`trigger that is not allowed: ${name}`);
+  // Every push to a pull request starts all the checks, so it ends the run of the previous one. Outside of a pull request the
+  // group of a run is its own, and the name of the file keeps the groups of two workflows apart. Only the site has one group for all
+  // its runs, where a run that waits ends when another one comes.
+  const perPullRequest = { group: `${file.replace(/\.yml$/, '')}-\${{ github.event.pull_request.number || github.run_id }}`, 'cancel-in-progress': 'true' };
+  const expected = on.includes('pull_request') ? perPullRequest : file === 'docs.yml' ? { group: 'pages', 'cancel-in-progress': 'false' } : {};
+  if (!same(workflow.concurrency ?? {}, expected)) {
+    problems.push('a new push does not end the run of the previous one in its pull request, or another run ends');
+  }
   if (!same(workflow.permissions ?? {}, { contents: 'read' })) problems.push('the permissions of the workflow are not exactly "contents: read"');
   if (hasSecret(workflow.env)) problems.push('a secret in the variables of the workflow');
 
@@ -269,7 +277,7 @@ export function findProblems(file, text) {
         if (!/^matrix\.[\w-]+$/.test(expression)) problems.push(`${title}: the expression ${expression} becomes part of a script`);
       }
       for (const line of unsafeInstalls(step.run ?? '', step.shell === 'bash')) {
-        problems.push(`${title}: a tool without an exact version, or a download without its checksum in the next line of a Bash script: ${line}`);
+        problems.push(`${title}: a tool without an exact version or in a form that the rules do not know, or a download without its checksum in the next line of a Bash script: ${line}`);
       }
       if (uses(step, 'actions/checkout') && step.with?.['persist-credentials'] !== 'false') {
         problems.push(`${title}: the token stays in the git settings`);

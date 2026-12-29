@@ -26,11 +26,14 @@ internal sealed class AccountService(
     private const int MaxApiKeys = 50;
     private const int RecoveryCodeCount = 10;
 
+    // A code with spaces around each hyphen fits.
+    private const int MaxCodeLength = 64;
+
     /// <summary>How long a session may create API keys after its password was typed.</summary>
     private static readonly TimeSpan RecentSignIn = TimeSpan.FromMinutes(10);
 
     // Names a session with the first 64 bits of its hash, which say nothing about the token.
-    private const string SessionId = "lower(hex(substr(hash, 1, 8)))";
+    internal const string SessionId = "lower(hex(substr(hash, 1, 8)))";
 
     private static readonly string[] ReservedHandles = ["admin", "administrator", "api", "registry", "root", "security", "support", "system", "vela"];
     private static readonly object HasherUser = new();
@@ -42,7 +45,7 @@ internal sealed class AccountService(
     // Checked for unknown accounts, so that the answer takes as long as for a wrong password.
     private static readonly Lazy<string> AbsentPasswordHash = new(static () => Hasher.HashPassword(HasherUser, Secrets.CreateToken()));
 
-    private readonly IDataProtector _totpProtector = protection.CreateProtector("Vela.Registry.Totp.v1");
+    private readonly IPersistedDataProtector _totpProtector = (IPersistedDataProtector)protection.CreateProtector("Vela.Registry.Totp.v1");
 
     private sealed record Account(long Id, string Handle, string PasswordHash, string? TotpSecret, bool TotpEnabled, long LastStep, bool Disabled, long CredentialsVersion);
 
@@ -167,7 +170,7 @@ internal sealed class AccountService(
         var hash = Hasher.HashPassword(HasherUser, request.NewPassword!);
         return await database.WriteAsync(session =>
         {
-            var token = ReplaceSessions(session, caller);
+            var token = ReplaceSessions(session, caller, confirmed: true);
             session.Execute("UPDATE users SET password_hash = $hash WHERE id = $id", ("$hash", hash), ("$id", account.Id));
             if (request.RevokeApiKeys is not false)
             {
@@ -237,7 +240,7 @@ internal sealed class AccountService(
             throw RegistryProblem.Conflict("conflict", account.TotpEnabled ? "Two-factor authentication is already enabled." : "Start the setup first.");
         }
 
-        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
+        var confirmed = await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
         await VerifyCodeAsync(account, request.Code, StatusCodes.Status400BadRequest, cancellationToken).ConfigureAwait(false);
         var codes = new string[RecoveryCodeCount];
         for (var index = 0; index < codes.Length; index++)
@@ -247,7 +250,7 @@ internal sealed class AccountService(
 
         var token = await database.WriteAsync(session =>
         {
-            var renewed = ReplaceSessions(session, caller);
+            var renewed = ReplaceSessions(session, caller, confirmed);
 
             // The code proved this secret. Another setup may have replaced it since then.
             if (session.Execute(
@@ -284,7 +287,7 @@ internal sealed class AccountService(
         return await database.WriteAsync(session =>
         {
             RemoveTwoFactor(session, account.Id);
-            return ReplaceSessions(session, caller);
+            return ReplaceSessions(session, caller, confirmed: true);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -294,7 +297,8 @@ internal sealed class AccountService(
         ("$id", userId)));
 
     /// <summary>Creates a key. It outlives the session, so a session left open or stolen needs the password for it.</summary>
-    public async Task<CreatedApiKey> CreateApiKeyAsync(Caller caller, ApiKeyRequest request, CancellationToken cancellationToken)
+    /// <returns>The key, and the new token of the caller's session when the password was typed.</returns>
+    public async Task<(CreatedApiKey Key, string? Token)> CreateApiKeyAsync(Caller caller, ApiKeyRequest request, CancellationToken cancellationToken)
     {
         var userId = caller.UserId;
         var name = Trim(request.Name, 100, "name") ?? throw RegistryProblem.Invalid("Give the key a name.", "name");
@@ -315,12 +319,12 @@ internal sealed class AccountService(
             throw RegistryProblem.Invalid("A key is valid for 1 to 365 days.", "expiresInDays");
         }
 
-        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
+        var confirmed = await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
         var secret = Secrets.ApiKeyPrefix + Secrets.CreateToken();
         var now = clock.GetUtcNow();
         var created = new CreatedApiKey(
             Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)), name, scopes, pattern, now, now.AddDays(request.ExpiresInDays.Value), null, secret);
-        await database.WriteAsync(session =>
+        var token = await database.WriteAsync(session =>
         {
             caller.EnsureStillValid(session);
             if (session.Number("SELECT count(*) FROM api_keys WHERE user_id = $id", ("$id", userId)) >= MaxApiKeys)
@@ -335,8 +339,9 @@ internal sealed class AccountService(
                 """,
                 ("$id", created.Id), ("$user", userId), ("$name", name), ("$hash", Secrets.Hash(secret)), ("$scopes", RegistryRows.Join(scopes)),
                 ("$pattern", pattern), ("$now", now), ("$expires", created.ExpiresAt));
+            return confirmed ? RenewSession(session, caller, confirmed) : null;
         }, cancellationToken).ConfigureAwait(false);
-        return created;
+        return (created, token);
     }
 
     public Task DeleteApiKeyAsync(Caller caller, string id, CancellationToken cancellationToken) => database.WriteAsync(session =>
@@ -355,16 +360,19 @@ internal sealed class AccountService(
         ("$current", caller.Session), ("$user", caller.UserId), ("$now", clock.GetUtcNow())));
 
     /// <summary>Ends one session of the caller's account. A session left open or stolen needs the password to close the others.</summary>
-    public async Task EndSessionAsync(Caller caller, string id, ConfirmationRequest request, CancellationToken cancellationToken)
+    /// <returns>The new token of the caller's session when the password was typed, unless that session is the one that ended.</returns>
+    public async Task<string?> EndSessionAsync(Caller caller, string id, ConfirmationRequest request, CancellationToken cancellationToken)
     {
-        await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
-        await database.WriteAsync(session =>
+        var confirmed = await ConfirmAsync(caller, request.Password, cancellationToken).ConfigureAwait(false);
+        return await database.WriteAsync(session =>
         {
             caller.EnsureStillValid(session);
             if (session.Execute($"DELETE FROM sessions WHERE user_id = $user AND {SessionId} = $id", ("$user", caller.UserId), ("$id", id)) == 0)
             {
                 throw RegistryProblem.NotFound("There is no such session.");
             }
+
+            return confirmed && session.Exists("SELECT 1 FROM sessions WHERE hash = $hash", ("$hash", caller.Session)) ? RenewSession(session, caller, confirmed) : null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -427,11 +435,12 @@ internal sealed class AccountService(
     }
 
     /// <summary>Requires the password, unless this session proved it a moment ago.</summary>
-    private async Task ConfirmAsync(Caller caller, string? password, CancellationToken cancellationToken)
+    /// <returns>Whether the password was typed. The change that needed it must then call <see cref="RenewSession"/>.</returns>
+    private async Task<bool> ConfirmAsync(Caller caller, string? password, CancellationToken cancellationToken)
     {
         if (clock.GetUtcNow() - caller.ConfirmedAt < RecentSignIn)
         {
-            return;
+            return false;
         }
 
         if (string.IsNullOrEmpty(password))
@@ -443,21 +452,38 @@ internal sealed class AccountService(
 
         await VerifyPasswordAsync(Find("id = $value", caller.UserId), password, "password", FailureCounter.Password(caller.UserId), null, cancellationToken)
             .ConfigureAwait(false);
-        await database.WriteAsync(
-            session => session.Execute("UPDATE sessions SET confirmed_at = $now WHERE hash = $hash", ("$now", clock.GetUtcNow()), ("$hash", caller.Session)),
-            cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Gives the session a new token. Somebody else may have the old one, and what the password just opened must not be open
+    /// for them.
+    /// </summary>
+    /// <param name="session">The transaction of the change.</param>
+    /// <param name="caller">Who makes the change.</param>
+    /// <param name="confirmed">Whether the password was typed for it.</param>
+    /// <returns>The new token.</returns>
+    private string RenewSession(RegistrySession session, Caller caller, bool confirmed)
+    {
+        var token = Secrets.CreateToken();
+        session.Execute(
+            "UPDATE sessions SET hash = $new, confirmed_at = $confirmed WHERE hash = $old",
+            ("$new", Secrets.Hash(token)), ("$confirmed", confirmed ? clock.GetUtcNow() : caller.ConfirmedAt), ("$old", caller.Session));
+        return token;
     }
 
     /// <summary>
     /// Ends what the previous credentials opened: the sign-ins in progress and every session. The caller's one continues with
     /// a new token, because somebody else may have the old one.
     /// </summary>
+    /// <param name="session">The transaction that changes the credentials.</param>
+    /// <param name="caller">Who changes them.</param>
+    /// <param name="confirmed">Whether the password was typed for it.</param>
     /// <returns>The new token.</returns>
-    private static string ReplaceSessions(RegistrySession session, Caller caller)
+    private string ReplaceSessions(RegistrySession session, Caller caller, bool confirmed)
     {
         caller.EnsureStillValid(session);
-        var token = Secrets.CreateToken();
-        session.Execute("UPDATE sessions SET hash = $new WHERE hash = $old", ("$new", Secrets.Hash(token)), ("$old", caller.Session));
+        var token = RenewSession(session, caller, confirmed);
         session.Execute("DELETE FROM sessions WHERE user_id = $id AND hash <> $new", ("$id", caller.UserId), ("$new", Secrets.Hash(token)));
         session.Execute("UPDATE users SET credentials_version = credentials_version + 1 WHERE id = $id", ("$id", caller.UserId));
         return token;
@@ -518,18 +544,24 @@ internal sealed class AccountService(
     {
         var counter = FailureCounter.Code(account.Id);
         throttle.EnsureAllowed(counter);
-        code ??= string.Empty;
-        var step = account.TotpSecret is null
-            ? 0
-            : OneTimeCodes.Verify(_totpProtector.Unprotect(Convert.FromBase64String(account.TotpSecret)), code, account.LastStep, clock.GetUtcNow());
+        code = code is { Length: <= MaxCodeLength } ? code : string.Empty;
+        var (step, secret) = VerifyTotp(account, code);
 
         // Both updates are conditional, so of two simultaneous requests with the same code only one succeeds.
         var accepted = await database.WriteAsync(
-            session => step > 0
-                ? session.Execute("UPDATE users SET totp_last_step = $step WHERE id = $id AND totp_last_step < $step", ("$step", step), ("$id", account.Id)) == 1
-                : account.TotpEnabled && code.Length <= 32 && session.Execute(
-                    "DELETE FROM recovery_codes WHERE user_id = $id AND hash = $hash",
-                    ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code)))) == 1,
+            session =>
+            {
+                if (step == 0)
+                {
+                    return account.TotpEnabled && session.Execute(
+                        "DELETE FROM recovery_codes WHERE user_id = $id AND hash = $hash",
+                        ("$id", account.Id), ("$hash", Secrets.Hash(OneTimeCodes.NormalizeRecoveryCode(code)))) == 1;
+                }
+
+                return session.Execute(
+                    "UPDATE users SET totp_last_step = $step, totp_secret = iif(totp_secret = $old, $new, totp_secret) WHERE id = $id AND totp_last_step < $step",
+                    ("$step", step), ("$new", secret), ("$id", account.Id), ("$old", account.TotpSecret)) == 1;
+            },
             cancellationToken).ConfigureAwait(false);
         if (!accepted)
         {
@@ -538,5 +570,23 @@ internal sealed class AccountService(
         }
 
         throttle.Succeed(counter);
+    }
+
+    /// <summary>
+    /// Finds the time step of an authenticator code, and encrypts the secret again when its key is no longer the current one. A
+    /// setup in progress keeps its secret as it is, because the end of the setup looks for it.
+    /// </summary>
+    /// <returns>The step, or zero when the code is not valid, and the secret to store.</returns>
+    private (long Step, string? Secret) VerifyTotp(Account account, string code)
+    {
+        if (account.TotpSecret is not { } stored)
+        {
+            return default;
+        }
+
+        var secret = _totpProtector.DangerousUnprotect(
+            Convert.FromBase64String(stored), ignoreRevocationErrors: false, out var requiresMigration, out _);
+        var step = OneTimeCodes.Verify(secret, code, account.LastStep, clock.GetUtcNow());
+        return (step, step > 0 && requiresMigration && account.TotpEnabled ? Convert.ToBase64String(_totpProtector.Protect(secret)) : stored);
     }
 }
