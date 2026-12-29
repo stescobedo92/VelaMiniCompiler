@@ -57,7 +57,7 @@ internal sealed partial class CSharpEmitter
                 TypeArguments.Count: 0,
                 Callee: MemberAccessExpressionSyntax { Member.Text: "get_or" } member,
                 Arguments: [{ IsNamed: false } searched, { IsNamed: false, Expression: LiteralExpressionSyntax otherwise }]
-            } when KeptElements.IsSame(member.Receiver, map) && KeptElements.IsSame(searched.Expression, index):
+            } when !IsLibrary(member.Receiver) && KeptElements.IsSame(member.Receiver, map) && KeptElements.IsSame(searched.Expression, index):
                 return new MapSum(sum, otherwise);
             default:
                 return null;
@@ -120,7 +120,7 @@ internal sealed partial class CSharpEmitter
         // The amounts are the same if their code is. The code of one that can fail has its place in the source.
         if (condition is not CallExpressionSyntax { TypeArguments.Count: 0, Callee: MemberAccessExpressionSyntax { Member.Text: "contains", Receiver: var map }, Arguments: [{ IsNamed: false, Expression: var key }] }
             || AssignedValue(whenFalse) is not { } first || AddedValue(whenTrue) is not var (added, plus)
-            || !IsPlainArithmetic(first) || !IsPlainArithmetic(added)
+            || IsLibrary(map) || !IsPlainArithmetic(first) || !IsPlainArithmetic(added)
             || TypeOfPlace(map, scope) is not { Name: "HashMap", TypeArguments: [var keyType, { Name: "Int" or "Long" } type] })
         {
             return false;

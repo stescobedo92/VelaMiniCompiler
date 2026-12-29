@@ -560,6 +560,31 @@ public sealed class FoundValueTests
         static VelaSourceDocument Module(string name, string text) => new(new SourceText($"module {name};\n{text}", name + ".vela"));
     }
 
+    // A name before a call means a module or a package, also when a map has that name. A build with a cache does not record types.
+    [Theory]
+    [InlineData("if words.contains(1) { words[1] += 1; } else { words[1] = 1; }")]
+    [InlineData("if words.contains(1) { print(words[1]); }")]
+    [InlineData("while words.contains(1) { print(words[1]); }")]
+    [InlineData("words[1] = words.get_or(1, 0) + 1;")]
+    [InlineData("words.set(1, words.get_or(1, 0) + 1);")]
+    public void AModuleHidesTheMapWithItsName(string body)
+    {
+        foreach (var module in (string[])["vela.core.text", "app.words"])
+        {
+            VelaSourceDocument[] program =
+            [
+                new(new SourceText("fn words_size() -> Int { return 1; }", "lib.vela"), "app.words"),
+                new(new SourceText($"include {module} as words;\nfn work(words: HashMap<Int, Int>) -> Void {{ {body} }}\nfn main() -> Void {{ work(HashMap<Int, Int>()); }}", "main.vela"))
+            ];
+            var expected = Messages(new VelaCompileOptions { Optimize = false });
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, Messages(new VelaCompileOptions { Optimize = true }));
+            Assert.Equal(expected, Messages(new VelaCompileOptions { Optimize = true, SyntaxCache = new VelaSyntaxCache() }));
+
+            string[] Messages(VelaCompileOptions options) => [.. VelaCompiler.Compile(program, options: options).Diagnostics.Select(static message => $"{message.Span} {message.Code} {message.Message}")];
+        }
+    }
+
     // Later stages, such as the check of the parallel loops, read the type of each expression, also of one that the optimizer does not write.
     [Theory]
     [InlineData("o.map.set(k, o.map.get_or(k, 0) + 1);")]

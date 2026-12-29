@@ -401,8 +401,7 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
         symbol.Syntax.ImplementedInterfaces.Any(implemented => ResolveType(implemented, symbol.GenericNames, implemented.Span).Name == name);
 
     bool ISharedWritesProgram.IsTypeOrModule(NameExpressionSyntax name) => FindDeclaredType(_modules.TypeKey(name.Identifier)) is not null
-        || _coreModuleAliases.ContainsKey(name.Identifier.Text) || _importsByAlias.ContainsKey(name.Identifier.Text)
-        || _sourcePackageAliases.ContainsKey(name.Identifier.Text) || _modules.ResolveAlias(name.Identifier) is not null;
+        || IsLibrary(name) || _modules.ResolveAlias(name.Identifier) is not null;
 
     string? ISharedWritesProgram.ModuleOf(string alias) => _coreModuleAliases.GetValueOrDefault(alias);
 
