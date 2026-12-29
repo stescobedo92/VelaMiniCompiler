@@ -49,9 +49,9 @@ public sealed class FlatBranchTests
     [InlineData("if Decimal(x) == 3m { total += 1; }")]
     [InlineData("if (x & 1) == 1 { total = (total >> 1) ^ 40961; } else { total = total >> 1; }")]
     [InlineData("if big % 2L == 0L { big = big / 2L; } else { big = big - 1L; }")]
-    [InlineData("if a[other] < a[other + 1] { other += 1; }")]
     [InlineData("if Long(x) * 922337203685477580L > big { total += 1; }")]
     [InlineData("if Long(x) == big { total += 1; } else { other += 1; }")]
+    [InlineData("if twice(x) > 6 { total += 1; }")]
     [InlineData("if i < 3 { other += 2; other -= 2; } else if x > 3 { total += 1; }")]
     public void AShortBranchThatDependsOnTheDataHasNoJump(string branch)
     {
@@ -71,6 +71,7 @@ public sealed class FlatBranchTests
     [InlineData("if total < x { total += 1; }")]
     [InlineData("if a[other] < k { other += 1; }")]
     [InlineData("if a[other] <= a[x] { other += 1; }")]
+    [InlineData("if a[other] < a[other + 1] { other += 1; }")]
     [InlineData("if other > 1000 { if a[other + 100] <= a[other] { other += 1; } }")]
     [InlineData("let middle = (total + 10) / 2; if a[middle % 10] < k { total = middle + 1; } else { total = middle; }")]
 
@@ -86,6 +87,7 @@ public sealed class FlatBranchTests
     [InlineData("if x > 3 { total += (x * x + 1) * (x + 2) - x; }")]
     [InlineData("if x > 3 { total += x / 7 % 13; }")]
     [InlineData("if isSmall(x) { total += 1; }")]
+    [InlineData("if next(a) > 9 { total += 1; }")]
     [InlineData("if x > 3 || a[x] > 2 { total += 1; }")]
 
     // A second sum that uses the first one, and other statements.
@@ -515,6 +517,9 @@ public sealed class FlatBranchTests
 
     // It goes the same way until the top.
     [InlineData("if h[at + 1] > h[at] { at += 1; } else { at -= 1; }", false)]
+    [InlineData("if h[at + 1] > h[at] { at += 1; } else if h[at - 1] > h[at] { at -= 1; }", false)]
+    [InlineData("if h[at + 1] > h[at] { at += 1; }", false)]
+    [InlineData("if h[at] < h[at + 1] { at = at + 2; }", false)]
 
     // Nobody can guess which one of two children is the largest.
     [InlineData("if h[at + 1] > h[at] { at += 1; } at = at * 2 % 30;", true)]
@@ -603,6 +608,26 @@ public sealed class FlatBranchTests
     }
 
     [Theory]
+    [InlineData(8, true)]
+    [InlineData(9, false)]
+    public void ABranchInsideManyLoopsKeepsItsJump(int depth, bool isFlat)
+    {
+        // Each loop would read all the ones that it has inside.
+        var loops = string.Concat(Enumerable.Range(0, depth).Select(static number => string.Create(CultureInfo.InvariantCulture, $"for i{number} in 0..a.count {{ ")));
+        var source = $$"""
+            fn run(a: List<Int>) -> Int {
+                var count = 0;
+                {{loops}} if a[i{{(depth - 1).ToString(CultureInfo.InvariantCulture)}}] > 1 { count += 1; } {{new string('}', depth)}}
+                return count;
+            }
+
+            fn main() -> Void { print(run([1, 2])); }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat, CountFlat(GeneratedProgram.Generate(source, optimize: true)) > 0);
+    }
+
+    [Theory]
     [InlineData(3, true)]
     [InlineData(60, false)]
     public void ALoopWithManyCallsInsideOthersKeepsItsJumps(int depth, bool isFlat)
@@ -615,9 +640,10 @@ public sealed class FlatBranchTests
             fn main() -> Void {
                 var count = 0;
                 var other = 0;
-                for x in [1, 2, 3] {
+                let cells = [1, 2, 3];
+                for x in cells {
                     other = {{value}};
-                    if x > 1 { count += 1; }
+                    if cells[x - 1] > 1 { count += 1; }
                 }
                 print($"{count} {other}");
             }
@@ -793,6 +819,8 @@ public sealed class FlatBranchTests
 
     private static string Loop(string branch) => $$"""
         fn next(a: Array<Int>) -> Int { a[0] += 1; return a[0]; }
+
+        fn twice(x: Int) -> Int { return x * 2; }
 
         fn isSmall(x: Int) -> Bool {
             if x < 2 { return false; }

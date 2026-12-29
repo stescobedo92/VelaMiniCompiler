@@ -25,6 +25,9 @@ internal sealed class LoopFlow(StatementSyntax loop, Func<CallExpressionSyntax, 
 
     private Dataflow Flow => _flow ??= FlowOf(loop);
 
+    /// <summary>Whether the loop is too large to know it.</summary>
+    internal bool IsUnknown => Flow.IsUnknown;
+
     /// <summary>Whether a condition only compares counters and what the loop does not change, so its result follows a pattern.</summary>
     internal bool IsSteady(ExpressionSyntax condition) => OperationTree.Walk(condition).All(node =>
         node is LiteralExpressionSyntax or BinaryExpressionSyntax or UnaryExpressionSyntax || IsUnchanged(node));
@@ -41,11 +44,6 @@ internal sealed class LoopFlow(StatementSyntax loop, Func<CallExpressionSyntax, 
     /// <param name="isObject">Whether a name is a variable with an object, which a call can change.</param>
     internal bool DependsOn(ExpressionSyntax condition, HashSet<string> variables, Func<string, bool> isObject)
     {
-        if (Flow.IsUnknown)
-        {
-            return true;
-        }
-
         var seen = NamesOf(condition);
         var pending = new Stack<string>(seen);
         var remaining = MaximumSearch;
@@ -93,7 +91,7 @@ internal sealed class LoopFlow(StatementSyntax loop, Func<CallExpressionSyntax, 
     }
 
     /// <summary>Whether a part of an expression has the same value in every iteration, except the counters. A call can change any field.</summary>
-    private bool IsUnchanged(SyntaxNode node) => !Flow.IsUnknown && node switch
+    private bool IsUnchanged(SyntaxNode node) => node switch
     {
         ParenthesizedExpressionSyntax => true,
         NameExpressionSyntax name => !Flow.Sources.ContainsKey(name.Identifier.Text),
@@ -288,7 +286,7 @@ internal sealed class LoopFlow(StatementSyntax loop, Func<CallExpressionSyntax, 
         /// <summary>The names in the conditions that decide the value of each variable.</summary>
         public Dictionary<string, List<HashSet<string>>> Deciders { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Whether the loop is too large to know it, so everything can depend on everything.</summary>
+        /// <summary>Whether the loop is too large, so the rest is empty.</summary>
         public bool IsUnknown { get; init; }
 
         /// <summary>Whether the loop calls a function, which can change the fields of any object.</summary>

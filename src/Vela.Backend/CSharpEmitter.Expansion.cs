@@ -97,7 +97,7 @@ internal sealed partial class CSharpEmitter
             var expanded = value is { Type.IsNumeric: true } ? Coerce(type, value, result) : null;
             if (_diagnostics.Items.Count == diagnostics)
             {
-                return expanded is null ? null : WithoutConstant(expanded);
+                return expanded is null ? null : WithoutConstant(expanded) with { IsExpanded = true };
             }
 
             // The function reports its own errors.

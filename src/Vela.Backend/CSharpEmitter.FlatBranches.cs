@@ -23,6 +23,9 @@ internal sealed partial class CSharpEmitter
     // The most comparisons that run together. A program with jumps stops at the first one that decides.
     private const int MaximumFlatComparisons = 4;
 
+    // The most loops around a branch. Each one takes the time of reading all that it has inside to know what depends on what.
+    private const int MaximumFlatDepth = 8;
+
     /// <summary>A statement such as <c>x += value</c>, or <c>x = value</c> when it has no operator.</summary>
     private sealed record BranchAssignment(AssignmentExpressionSyntax Syntax, NameExpressionSyntax Target, SyntaxToken? Operator, ExpressionSyntax Value);
 
@@ -43,7 +46,7 @@ internal sealed partial class CSharpEmitter
 
     private bool TryEmitFlatBranch(HirBranch conditional, Scope scope)
     {
-        if (!_optimize || _semantic is not null || _hasClosures || _loopDepth == 0 || conditional.Chained || !_loops.TryPeek(out var flow)
+        if (!_optimize || _semantic is not null || _hasClosures || _loopDepth == 0 || conditional.Chained || _loops.Count > MaximumFlatDepth || !_loops.TryPeek(out var flow)
             || AssignmentsOf(conditional.Then, scope) is not { } whenTrue
             || (conditional.Otherwise is { } otherwise ? AssignmentsOf(otherwise, scope) : []) is not { } whenFalse
             || whenTrue.Count + whenFalse.Count > MaximumFlatSums
@@ -66,7 +69,7 @@ internal sealed partial class CSharpEmitter
         if ((isChoice && !(whenTrue is [var one] && whenFalse is [var other] && one.Target.Identifier.Text == other.Target.Identifier.Text))
             || assignments.Sum(assignment => OperationsOf(assignment.Value) + (isChoice && assignment.Operator is not null ? 1 : 0)) > MaximumFlatOperations
             || SplitCondition(conditional, test.Sign is not null, flow, scope) is not var (guard, condition)
-            || flow.IsSteady(condition))
+            || flow.IsUnknown || flow.IsSteady(condition))
         {
             return false;
         }
@@ -78,10 +81,10 @@ internal sealed partial class CSharpEmitter
         }
 
         // A later iteration waits for the values to test its own condition. That only pays off when nobody can guess the
-        // condition and the values are quick to compute. With a sum in each side, a program moves towards the largest of two
-        // neighbours, and it goes the same way for a long time.
+        // condition and the values are quick to compute. A variable that the loop only moves by steps goes towards the largest
+        // of its neighbours, and it goes the same way for a long time.
         var isWaiting = flow.DependsOn(condition, [.. assignments.Select(static assignment => assignment.Target.Identifier.Text)], IsObject);
-        var isWalk = !isChoice && whenFalse.Count > 0;
+        var isWalk = !isChoice && assignments.TrueForAll(assignment => flow.IsFixed(assignment.Target));
         if (isWaiting && ((SyntaxShape.ParityOf(condition) is null && (isWalk || !SyntaxShape.ComparesNeighbours(condition))) || assignments.Exists(static assignment => HasProduct(assignment.Value))))
         {
             return false;
@@ -95,7 +98,8 @@ internal sealed partial class CSharpEmitter
         }
 
         // A function has jumps of its own, unless its code takes the place of the call.
-        if (OperationTree.Walk(condition).Any(static node => node is CallExpressionSyntax call && !IsConversion(call)) && Examine(() => EmitExpression(condition, guarded).Sign) is null)
+        if (OperationTree.Walk(condition).Any(node => node is CallExpressionSyntax call && !IsConversion(call)
+            && Examine(() => EmitExpression(call, guarded)) is not ({ IsExpanded: true } or { Pure: not null })))
         {
             return false;
         }

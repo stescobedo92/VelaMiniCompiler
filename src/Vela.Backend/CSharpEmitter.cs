@@ -3449,6 +3449,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets the parts of an assignment that can wait for a test.</summary>
         public PendingStore? Store { get; init; }
 
+        /// <summary>Gets whether the code of a function took the place of its call.</summary>
+        public bool IsExpanded { get; init; }
+
         /// <summary>Gets the C# variable that has the elements, when the value is an array.</summary>
         public string? Items { get; init; }
 
