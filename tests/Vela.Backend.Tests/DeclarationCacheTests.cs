@@ -456,6 +456,91 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program("\n\n", "5", "a"), cache, 1);
     }
 
+    /// <summary>A function with a match enters its callers when a loop calls it, unless it creates texts.</summary>
+    [Fact]
+    public void AFunctionWithAMatchDependsOnItsCallsAndOnTheOnesItMakes()
+    {
+        static VelaSourceDocument[] Program(string calls, string size) =>
+        [
+            Unit("light.vela", "enum Light { Red, Green }"),
+            Unit("pick.vela", "fn pick(light: Light) -> Int { return match light { case Red => size(1), case Green => 2 }; }"),
+            Unit("size.vela", $"include vela.core.text as text;\nfn size(n: Int) -> Int {{ {size} }}"),
+            Unit("use.vela", $"fn use() -> Int {{ var sum = 0; {calls} return sum; }}"),
+            Unit("main.vela", "fn main() -> Int { let n = use(); return n; }")
+        ];
+
+        // Without its loop, a function that calls this one could have a copy of it.
+        const string Once = "for i in 0..3 { sum += i; } sum += pick(Light.Red);";
+        const string Loop = "for i in 0..3 { sum += pick(Light.Green); }";
+        const string Plain = "let next = n + 1; return next;";
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(Once, Plain), cache, 0);
+        AssertSameAsClean(Program(Once, Plain), cache, 4);
+        AssertSameAsClean(Program(Loop, Plain), cache, 2);
+
+        // The function that calls it also changes: the room for the copies of others counts the functions that .NET expands.
+        AssertSameAsClean(Program(Loop, "return text.length($\"size {n}\");"), cache, 1);
+        AssertSameAsClean(Program(Once, Plain), cache, 1);
+    }
+
+    /// <summary>A match over an enum with a large field stays a call, and another file can decide the size of the field.</summary>
+    [Fact]
+    public void AFunctionWithAMatchDependsOnTheFieldsOfItsEnum()
+    {
+        static VelaSourceDocument[] Program(string kind) =>
+        [
+            Unit("kind.vela", $"enum Kind {{ {kind}, Other }}"),
+            Unit("box.vela", "enum Box { Full(kind: Kind, size: Int), Empty }"),
+            Unit("size.vela", "fn size(box: Box) -> Int { return match box { case Full(_, size) => size, case Empty => 0 }; }"),
+            Unit("use.vela", "fn use() -> Int { var sum = 0; for i in 0..3 { sum += size(Box.Full(Kind.Other, i)); } return sum; }"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return n + use(); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("Small"), cache, 0);
+        AssertSameAsClean(Program("Small"), cache, 4);
+        AssertSameAsClean(Program("Small(n: Int)"), cache, 2);
+    }
+
+    /// <summary>A method of a large record stays a call, and another file can decide the size of a field.</summary>
+    [Fact]
+    public void AMethodWithAMatchDependsOnTheFieldsOfItsRecord()
+    {
+        static VelaSourceDocument[] Program(string fields) =>
+        [
+            Unit("size.vela", $"record Size {{ {fields} }}"),
+            Unit("item.vela", "enum Light { Red, Green }\nrecord Item { light: Light; size: Size; fn price() -> Int { return match self.light { case Red => 1, case Green => 2 }; } }"),
+            Unit("use.vela", "fn use(items: List<Item>) -> Int { var sum = 0; for item in items { sum += item.price(); } return sum; }"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return n + use([]); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("x: Int;"), cache, 0);
+        AssertSameAsClean(Program("x: Int;"), cache, 4);
+        AssertSameAsClean(Program("x: Int; y: Int;"), cache, 1);
+    }
+
+    /// <summary>Two records that contain each other are objects, whichever the compiler finds first.</summary>
+    [Theory]
+    [InlineData(3, "record First { size: Int; fn go(a: A) -> Int { return a.n + 1; } }")]
+    [InlineData(4, "fn pick(a: A) -> Int { return match a.n { case 1 => 1, default => 2 }; } fn use(a: A) -> Int { var sum = 0; for i in 0..3 { sum += pick(a); } return sum; }")]
+    public void RecordsThatContainEachOtherDoNotDependOnWhatIsReused(int reused, string user)
+    {
+        string Program(int result) => $$"""
+            {{user}}
+            record B { a: A; m: Int; fn get() -> Int { let read = fn() -> Int { return self.m; }; return read(); } }
+            record A { b: B; n: Int; fn get() -> Int { let read = fn() -> Int { return self.n; }; return read(); } }
+            fn main() -> Void { print({{result}}); }
+            """;
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean([Unit("main.vela", Program(1))], cache, 0);
+        AssertSameAsClean([Unit("main.vela", Program(2))], cache, reused);
+        Assert.Equal("2", GeneratedProgram.RunBothWays(Program(2)).Trim());
+    }
+
     [Fact]
     public void ACallDependsOnTheFunctionsThatItsTargetReceivesAsStructs()
     {
@@ -693,6 +778,22 @@ public sealed class DeclarationCacheTests : IDisposable
         Assert.EndsWith("/build", directory, StringComparison.Ordinal);
         Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(Path.GetDirectoryName(directory)!) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+    }
+
+    /// <summary>The key of a function needs the fields of the types that it receives, before the code of any function.</summary>
+    [Fact]
+    public void TheErrorsOfTheTypesComeInTheSameOrder()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("other.vela", "enum Pair { First(kind: Missing), Second }"),
+            Unit("box.vela", "enum Box { Full(kind: Unknown, size: Int), Empty }"),
+            Unit("name.vela", "record Name { text: Absent; }"),
+            Unit("size.vela", "record Size { name: Name; width: Wrong; fn wide(light: Box) -> Bool { return match light { case Full(_, size) => size > 3, case Empty => false }; } }\nfn size(box: Box) -> Int { return match box { case Full(_, size) => size, case Empty => 0 }; }"),
+            Unit("main.vela", "fn main() -> Int { var sum = 0; for i in 0..3 { sum += size(Box.Empty); } return sum; }")
+        ];
+
+        AssertSameAsClean(program, new VelaSyntaxCache(), null, allowErrors: true);
     }
 
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));

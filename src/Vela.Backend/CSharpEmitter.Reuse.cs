@@ -26,7 +26,12 @@ internal sealed partial class CSharpEmitter
             _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked").Append(UsesValueRecords ? "values" : "references"),
             IsExpandable,
             SpecializedParameters,
-            function => (int)KindOf(function));
+            (function, declaration) => (int)KindOf(function, declaration switch
+            {
+                RecordDeclarationSyntax record => FindDeclaredType(_modules.TypeKey(record.Identifier)),
+                ObjectDeclarationSyntax type => FindDeclaredType(_modules.TypeKey(type.Identifier)),
+                _ => null
+            }));
     }
 
     /// <summary>
@@ -53,16 +58,17 @@ internal sealed partial class CSharpEmitter
         _functionStructs = null;
         _written = null;
         _caller = null;
+        _staysCall = false;
         InspectStatements(null);
     }
 
     /// <summary>Starts the code of a function or method, or writes the stored one if nothing that it depends on changed.</summary>
-    /// <param name="name">The name of the body in the call graph.</param>
-    /// <param name="owner">The declaring type of a method.</param>
-    private bool TryReuse(FunctionDeclarationSyntax function, string name, string? owner, out BodyMark mark)
+    /// <param name="owner">The name of the type that has the method, or null for a function.</param>
+    /// <param name="container">The type that has the method.</param>
+    private bool TryReuse(FunctionDeclarationSyntax function, string? owner, TypeSymbol? container, out BodyMark mark)
     {
         BeginDeclaration();
-        BeginBody(name, function);
+        BeginBody(container is null ? _modules.FunctionKey(function.Identifier) : MethodBody(container.Key, function.Identifier.Text), function, container);
         if (_fingerprints is null || function.FfiKeyword is not null)
         {
             mark = default;

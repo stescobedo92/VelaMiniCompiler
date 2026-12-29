@@ -62,6 +62,14 @@ internal static class GeneratedProgram
     /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
+    /// <summary>Runs a program with several files and returns what it writes to the console.</summary>
+    public static string Run(IReadOnlyList<VelaSourceDocument> files, bool optimize)
+    {
+        var compilation = VelaCompiler.Compile(files, options: new VelaCompileOptions { Optimize = optimize });
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        return PrepareGenerated(compilation.GeneratedSource!)();
+    }
+
     /// <summary>Returns the bytes that a compilation asks for. The compiler uses the thread for deep code, and .NET counts them by thread.</summary>
     public static long MemoryOf(Action compile) => DeepSyntax.RunOnOwnThread(() =>
     {
@@ -72,9 +80,10 @@ internal static class GeneratedProgram
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
     /// <param name="change">Changes the generated code before it is compiled.</param>
-    public static Func<string> Prepare(string source, bool optimize, Func<string, string>? change = null)
+    public static Func<string> Prepare(string source, bool optimize, Func<string, string>? change = null) => PrepareGenerated(Generate(source, optimize), change);
+
+    private static Func<string> PrepareGenerated(string generated, Func<string, string>? change = null)
     {
-        var generated = Generate(source, optimize);
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
         var bytes = Build(change is null ? generated : change(generated), CSharpOptions);

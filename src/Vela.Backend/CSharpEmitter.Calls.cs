@@ -213,7 +213,7 @@ internal sealed partial class CSharpEmitter
 
         _modules.CheckMember(member, method.Visibility, receiver.Type, CurrentOwner);
         ReportAttributeUse(method.Attributes ?? [], member.Span, $"method '{receiver.Type.DisplayName}.{member.Text}'");
-        var expansion = ExpansionOf(call, method, MethodBody(receiver.Type.Name, member.Text));
+        var expansion = ExpansionOf(call, method, MethodBody(receiver.Type.Name, member.Text), FindDeclaredType(receiver.Type.Name));
         return EmitMethodCall(call, receiver, receiver.Type, ownerNames, method.Identifier, expansion, method.GenericParameters, method.Parameters, method.ReturnType, method.AsyncKeyword, scope);
     }
 

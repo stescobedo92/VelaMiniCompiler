@@ -10,8 +10,8 @@ namespace Vela.Backend;
 /// <summary>
 /// Computes a content key for every function and method body. The key covers the text of the body, its position and
 /// imports, and the interface of each declaration that its names can reach: signatures, fields, enums and constants,
-/// but not the bodies of other functions, except the short ones that a call can be replaced with. Equal keys therefore
-/// mean equal generated code.
+/// but not the bodies of other functions, except the short ones that a call can be replaced with. It also covers whether
+/// the function gets an inlining hint, which depends on its calls. Equal keys therefore mean equal generated code.
 /// </summary>
 /// <remarks>
 /// Names are matched by text without resolving them. A local that shadows a declaration only adds a dependency, which
@@ -31,7 +31,7 @@ internal sealed class DeclarationFingerprints
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
-    /// <param name="getBodyKind">Returns how the functions that call another one treat its body.</param>
+    /// <param name="getBodyKind">Returns how .NET and the functions that call another one treat its body. A method comes with its type.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -41,7 +41,7 @@ internal sealed class DeclarationFingerprints
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
         Func<FunctionDeclarationSyntax, int[]> getStructs,
-        Func<FunctionDeclarationSyntax, int> getBodyKind)
+        Func<FunctionDeclarationSyntax, StatementSyntax, int> getBodyKind)
     {
         _source = source;
         _getLocation = getLocation;
@@ -105,7 +105,7 @@ internal sealed class DeclarationFingerprints
 
             foreach (var body in FunctionsOf(syntax))
             {
-                _key.Append(getBodyKind(body));
+                _key.Append(getBodyKind(body, syntax));
             }
 
             foreach (var span in isWritten ? [TextSpan.FromBounds(StartOf(syntax), syntax.Span.End)] : InterfaceOf(syntax))

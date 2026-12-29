@@ -59,19 +59,21 @@ internal sealed partial class CSharpEmitter
         /// <summary>A loop can call the copy that .NET expands.</summary>
         Expandable,
 
-        /// <summary>It only returns a short expression, so .NET expands it in every call.</summary>
+        /// <summary>It only returns a short expression or the one that a match picks, so .NET expands it in every call.</summary>
         AlwaysExpanded
     }
 
+    /// <summary>Returns what the functions that call another one do with its body.</summary>
     /// <remarks>A text with values and a list fill the frame of the caller. A body with several calls spends its time in them.</remarks>
-    private BodyKind KindOf(FunctionDeclarationSyntax function)
+    /// <param name="owner">The type that has the method, or null for a function.</param>
+    private BodyKind KindOf(FunctionDeclarationSyntax function, TypeSymbol? owner)
     {
         if (_bodyKinds.TryGetValue(function, out var known))
         {
             return known;
         }
 
-        if (IsShort(function))
+        if (IsShort(function, owner))
         {
             return _bodyKinds[function] = BodyKind.AlwaysExpanded;
         }
@@ -111,6 +113,9 @@ internal sealed partial class CSharpEmitter
 
         return _bodyKinds[function] = chooses ? BodyKind.Choosing : isExpandable ? BodyKind.Expandable : BodyKind.Called;
     }
+
+    /// <summary>Returns the kind of a body since its code starts, or <see cref="BodyKind.Called"/> for what is not a function.</summary>
+    private BodyKind KindOf(WrittenBody body) => body.Function is { } function ? _bodyKinds[function] : BodyKind.Called;
 
     /// <summary>Whether a call is written as one, but .NET only sees an operation or a new record.</summary>
     private bool IsOperation(CallExpressionSyntax call) => call.Callee switch
@@ -195,7 +200,8 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Notes a call to a function and returns the end of its name: a number that <see cref="WriteChoices"/> replaces, or nothing.</summary>
     /// <param name="body">The name of the function in the call graph.</param>
-    private string ExpansionOf(CallExpressionSyntax call, FunctionDeclarationSyntax function, string body)
+    /// <param name="owner">The type that has the method, or null for a function.</param>
+    private string ExpansionOf(CallExpressionSyntax call, FunctionDeclarationSyntax function, string body, TypeSymbol? owner = null)
     {
         RecordCall(body);
         if (_written is null)
@@ -203,7 +209,7 @@ internal sealed partial class CSharpEmitter
             return string.Empty;
         }
 
-        switch (KindOf(function))
+        switch (KindOf(function, owner))
         {
             case BodyKind.AlwaysExpanded:
                 _written.AlwaysExpanded[call] = body;
@@ -240,10 +246,15 @@ internal sealed partial class CSharpEmitter
     /// </remarks>
     private string ListOperationEnd() => _written is null ? string.Empty : $"{SiteMark}{SiteMark}";
 
-    private void BeginBody(string name, FunctionDeclarationSyntax? function = null)
+    /// <param name="owner">The type that has the method, or null for anything else.</param>
+    private void BeginBody(string name, FunctionDeclarationSyntax? function = null, TypeSymbol? owner = null)
     {
         _caller = name;
         _written = new WrittenBody(name, function, _writer.Length);
+        if (function is not null)
+        {
+            _ = KindOf(function, owner);
+        }
     }
 
     /// <summary>Starts the code of a lambda, which can run without the function that has it. Returns the caller to restore later.</summary>
@@ -281,7 +292,7 @@ internal sealed partial class CSharpEmitter
     private void SummarizeBody(IEnumerable<SyntaxNode> code)
     {
         var body = _written!;
-        var isExpandable = body.Function is { } function && KindOf(function) is BodyKind.Expandable or BodyKind.AlwaysExpanded;
+        var isExpandable = KindOf(body) is BodyKind.Expandable or BodyKind.AlwaysExpanded;
         var counts = body.Sites.Count == 0 ? [] : CountSites(_writer.Since(body.Start).AsMemory(), body.Sites.Count);
         body.Summary = new BodySummary(
             body.Declaration,
@@ -437,7 +448,7 @@ internal sealed partial class CSharpEmitter
 
         // A function that .NET always expands is part of the frame of the ones that call it. So is a lambda, for a function that
         // has a version for each one.
-        bool ExpandsLists(WrittenBody body) => body.Function is { } function && KindOf(function) == BodyKind.AlwaysExpanded
+        bool ExpandsLists(WrittenBody body) => KindOf(body) == BodyKind.AlwaysExpanded
             ? chosen.Count > 0 && !runByRecursion.Contains(body.Name)
             : chosen.ContainsKey(body) && !body.Summary.Calls.Any(call => BodySurvey.IsLambdaOf(body.Name, call.Target) && runByRecursion.Contains(call.Target));
 
@@ -483,7 +494,7 @@ internal sealed partial class CSharpEmitter
         foreach (var body in _writtenBodies)
         {
             // The loops use the copy of such a function, which calls the others.
-            if (body.Function is { } function && KindOf(function) == BodyKind.Expandable)
+            if (KindOf(body) == BodyKind.Expandable)
             {
                 continue;
             }
