@@ -55,6 +55,7 @@
 - **NuGet:** a build does not give the analyzers and the source generators of the packages in `[nuget]` to the compiler of C#.
 - **Tools:** the files `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` of the folders above an installed compiler do not change a build.
 - The title of an application, the version of a library in its C header and the names of an imported library can have any character.
+- A program can use the names `__velaSelfName` and `__velaSelfCall`.
 
 ### Security
 
