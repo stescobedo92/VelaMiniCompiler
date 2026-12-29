@@ -133,6 +133,37 @@ public sealed class CheckedArithmeticTests
     }
 
     [Fact]
+    public void ProductsByAConstant_MatchCheckedSemantics()
+    {
+        foreach (var constant in new[] { long.MinValue, -4294967296L, -10, -3, -2, 2, 3, 7, 31, 1000003, 3037000500L, long.MaxValue })
+        {
+            var (smallest, largest) = constant > 0 ? (long.MinValue / constant, long.MaxValue / constant) : (long.MaxValue / constant, long.MinValue / constant);
+            var limits = LongEdges.Concat(new[] { long.MinValue, long.MaxValue }.SelectMany(limit => new[] { -2L, -1L, 0L, 1L, 2L }.Select(step => limit / constant + step)));
+            foreach (var value in limits)
+            {
+                AssertSame(() => checked(value * constant), () => VelaNumeric.MultiplyBy(value, constant, smallest, largest, Location));
+            }
+        }
+
+        foreach (var constant in new[] { int.MinValue, -65536, -10, -3, -2, 2, 3, 7, 31, 1000003, int.MaxValue })
+        {
+            var (smallest, largest) = constant > 0 ? (int.MinValue / constant, int.MaxValue / constant) : (int.MaxValue / constant, int.MinValue / constant);
+            var limits = IntEdges.Concat(new[] { int.MinValue, int.MaxValue }.SelectMany(limit => new[] { -2, -1, 0, 1, 2 }.Select(step => limit / constant + step)));
+            foreach (var value in limits)
+            {
+                AssertSame(() => checked(value * constant), () => VelaNumeric.MultiplyBy(value, constant, smallest, largest, Location));
+            }
+        }
+
+        Assert.Equal(
+            $"Arithmetic overflow during 'Long multiplication'. ({Location})",
+            Assert.Throws<VelaOverflowException>(() => VelaNumeric.MultiplyBy(long.MaxValue, 2, long.MinValue / 2, long.MaxValue / 2, Location)).Message);
+        Assert.Equal(
+            $"Arithmetic overflow during 'Int multiplication'. ({Location})",
+            Assert.Throws<VelaOverflowException>(() => VelaNumeric.MultiplyBy(int.MaxValue, 2, int.MinValue / 2, int.MaxValue / 2, Location)).Message);
+    }
+
+    [Fact]
     public void UIntOperators_MatchCheckedSemantics()
     {
         foreach (var left in UIntEdges)

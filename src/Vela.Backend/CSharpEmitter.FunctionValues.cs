@@ -138,6 +138,7 @@ internal sealed partial class CSharpEmitter
 
         // Nothing changes the variables while the cores work.
         var isParallel = _parallelFunctions.Contains(lambda);
+        var pair = WholePairOf(lambda, type, scope);
         var captured = new List<(string Type, string Name)>();
         foreach (var variable in scope.VisibleVariables())
         {
@@ -147,7 +148,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var name = variable.Shared ?? variable.CSharpCode;
-            if (!IsCSharpName(name) || !UsesName(body, name))
+            if (!IsCSharpName(name) || !(UsesName(body, name) || pair?.Variables.Contains(variable) == true))
             {
                 continue;
             }
@@ -162,7 +163,6 @@ internal sealed partial class CSharpEmitter
         }
 
         var isInlined = !OperationTree.Walk(lambda.Body).Skip(MaximumInlinedNodes).Any();
-        var pair = WholePairOf(lambda, type, scope);
         FunctionStruct? created = null;
         return () => created ??= DeclareStruct(type, parameters, body, captured, isInlined, isSmall, pair);
     }

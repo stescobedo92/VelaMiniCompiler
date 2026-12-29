@@ -249,6 +249,7 @@ internal sealed partial class CSharpEmitter
         var repeated = $"VelaReplay.{method}({left.CheckedCode}, {right.CheckedCode}, {location})";
         string Separate() => operation switch
         {
+            TokenKind.Star when (ProductByConstant(type, left, right, location) ?? ProductByConstant(type, right, left, location)) is { } product => product,
             TokenKind.Plus when isOrdered => $"VelaNumeric.Increase({left.Code}, {right.Code}, {location})",
             TokenKind.Plus when canSwap => $"VelaNumeric.Increase({right.Code}, {left.Code}, {location})",
             TokenKind.Minus when isOrdered => $"VelaNumeric.Decrease({left.Code}, {right.Code}, {location})",
