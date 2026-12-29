@@ -29,7 +29,9 @@ public sealed class ChoiceLoopTests
         {
             var source = RandomChoices.Create(seed);
             var expected = GeneratedProgram.Run(source, optimize: false, WithSpecialNumbers);
-            var actual = GeneratedProgram.Run(source, optimize: true, WithSpecialNumbers);
+
+            // Many loops do their last iterations without the tests of their indexes, after the blocks.
+            var (actual, fastLoops) = WatchedElements.Run(source, WithSpecialNumbers);
             if (expected != actual)
             {
                 var (left, right) = (expected.Split('\n'), actual.Split('\n'));
@@ -40,6 +42,7 @@ public sealed class ChoiceLoopTests
                 Assert.Fail($"Seed {seed}, {left[place].Trim()}, line {line - place}, program {file}\nchecked:   {left[line]}\noptimized: {right[line]}");
             }
 
+            Assert.InRange(fastLoops, 100, int.MaxValue);
             Assert.InRange(GeneratedProgram.Generate(source, optimize: true).Split(Vectors).Length, 20, int.MaxValue);
             Assert.Contains("NaN", expected, StringComparison.Ordinal);
             Assert.Contains("overflow", expected, StringComparison.Ordinal);
@@ -371,8 +374,8 @@ public sealed class ChoiceLoopTests
             }
             """;
         var generated = GeneratedProgram.Generate(source, optimize: true);
-        var blocks = generated.IndexOf(Vectors, StringComparison.Ordinal);
-        Assert.InRange(blocks, 0, generated.IndexOf("__velaLinear", StringComparison.Ordinal));
+        var relax = generated[generated.IndexOf(" void relax(", StringComparison.Ordinal)..generated.IndexOf(" void main(", StringComparison.Ordinal)];
+        Assert.InRange(relax.IndexOf(Vectors, StringComparison.Ordinal), 0, relax.IndexOf("__velaLinear", StringComparison.Ordinal));
         _ = RunBothWays(source, 67);
     }
 

@@ -99,6 +99,8 @@ Algunos bucles se ejecutan como antes, elemento a elemento:
 - Un `if` protege más trabajo del que el bucle hace fuera de él. Todos los elementos pagarían un trabajo que quizá necesiten pocos, como en `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - El cuerpo solo copia elementos, sin comparar ni operar.
 
+Un bucle que escribe en varios arreglos bajo una condición suele tardar entre el 30 % y el 60 % de lo que tardaba cuando nadie puede adivinar la condición. Cuando se cumple exactamente cada dos o tres vueltas, el procesador la adivina, y el bucle puede tardar hasta 1,8 veces lo que tardaba. Con `--cpu x86-64-v3` la diferencia es mucho menor, porque una sola instrucción escribe los elementos elegidos.
+
 Un bucle que compara números `Long` necesita [`--cpu x86-64-v3`](./targets#native-options), porque sin esa opción el procesador solo compara dos a la vez. Busca `Chose the values` en la salida de `--optimization-report`, que también dice cuándo un bucle necesita esa opción.
 
 ## Marcar posiciones en un arreglo de Bool {#bool-arrays}

@@ -55,10 +55,11 @@ internal sealed partial class CSharpEmitter
     // A division or a square root of a vector of 128 bits takes as long as this number of other instructions.
     private const int DivisionInstructions = 10;
 
-    // The normal loop looks at the length of a collection before it reads an element.
+    // The normal loop looks at the length of a collection before it reads an element, unless the program tests its indexes once.
+    // The rule does not know yet whether it will, and counts the length.
     private const int LoadInstructions = 3;
 
-    // What a vector needs to test an operation. With whole numbers of 128 bits it also has to copy an operand that it uses again.
+    // What a vector needs to test an operation. With whole numbers it also has to copy an operand that it uses again.
     private const int RealTestInstructions = 2;
     private const int WholeTestInstructions = 5;
 

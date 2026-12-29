@@ -1048,18 +1048,18 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(normalLoop);
         }
         else if (linear is not null && (!canEndEarly || IsWorthwhile(linear, loop.Body))
-            && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } testedLoop)
+            && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
         {
             if (canEndEarly)
             {
                 Decision(loop.Syntax, true, "Checked the indexes once");
                 var cursor = $"{(isLongCursor ? "long" : elementCSharp)} __velaRangeValue{identifier} = {vectorStart};";
                 var advance = step is null ? $"{vectorStart}++;" : $"{vectorStart} += __velaRangeStep{identifier};";
-                WriteFirstIterations(condition, linear, testedLoop, loopStart, bodyStart, (cursor, advance));
+                WriteFirstIterations(condition, linear, linearLoop, loopStart, bodyStart, (cursor, advance));
             }
             else
             {
-                TestIndexesOnce(linear, testedLoop);
+                TestIndexesOnce(linear, linearLoop);
             }
         }
         else
@@ -1069,12 +1069,12 @@ internal sealed partial class CSharpEmitter
 
         LeaveLoop(outerSums, scope);
 
-        void TestIndexesOnce(LinearLoop indexes, string withoutTests)
+        void TestIndexesOnce(LinearLoop indexes, string text)
         {
             Decision(loop.Syntax, true, "Checked the indexes once");
             var normalLoop = _writer.Since(loopStart);
             _writer.Truncate(loopStart);
-            WriteTestedLoop(indexes, withoutTests, normalLoop);
+            WriteTestedLoop(indexes, text, normalLoop);
         }
     }
 
