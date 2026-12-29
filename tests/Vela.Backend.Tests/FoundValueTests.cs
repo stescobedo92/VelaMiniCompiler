@@ -585,6 +585,37 @@ public sealed class FoundValueTests
         }
     }
 
+    // A function of a package can change the map, also when a parameter has the name of the package.
+    [Theory]
+    [InlineData("contains", "List<Int>", "[2]")]
+    [InlineData("contains", "HashMap<Int, Int>", "HashMap<Int, Int>()")]
+    [InlineData("get_or", "HashMap<Int, Int>", "HashMap<Int, Int>()")]
+    [InlineData("try_get", "HashMap<Int, Int>", "HashMap<Int, Int>()")]
+    [InlineData("peek", "Stack<Int>", "Stack<Int>()")]
+    [InlineData("append", "List<Int>", "[2]")]
+    [InlineData("clear", "List<Int>", "[2]")]
+    [InlineData("push", "Stack<Int>", "Stack<Int>()")]
+    public void AFunctionOfAPackageCanChangeTheMap(string function, string type, string value)
+    {
+        VelaSourceDocument[] program =
+        [
+            new(new SourceText($"fn stack_{function}(m: HashMap<Int, Int>, k: Int) -> Int {{ m[k] = m[k] + 1; return 0; }}", "lib.vela"), "shop.stack"),
+            new(new SourceText($$"""
+                include shop.stack as stack;
+                fn work(m: HashMap<Int, Int>, k: Int, stack: {{type}}) -> Int {
+                    var s = 0;
+                    if m.contains(k) { s = stack.{{function}}(m, k); s += m[k]; }
+                    while m.contains(k) && s < 50 { s += stack.{{function}}(m, k) + m[k]; }
+                    return s;
+                }
+                fn main() -> Void { let m = HashMap<Int, Int>(); m[1] = 10; print(work(m, 1, {{value}})); }
+                """, "main.vela"))
+        ];
+        var compilation = VelaCompiler.Compile(program, options: new VelaCompileOptions { Optimize = true });
+        Assert.False(compilation.HasErrors);
+        Assert.DoesNotContain("TryFind", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     // Later stages, such as the check of the parallel loops, read the type of each expression, also of one that the optimizer does not write.
     [Theory]
     [InlineData("o.map.set(k, o.map.get_or(k, 0) + 1);")]

@@ -80,7 +80,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var (present, absent) = isNegated ? (whenFalse, whenTrue) : (whenTrue, whenFalse);
-            var found = new FoundReads(map, key, value, IsPlainCall, TypeOf, _hasClosures, _nodesToFollow);
+            var found = new FoundReads(map, key, value, IsPlainCall, IsLibrary, TypeOf, _hasClosures, _nodesToFollow);
             ExpressionSyntax? insertion = null;
             if (found.Follow(parts.Skip(index + 1)) && found.Follow([present]) && absent is not null && following.Length > 0)
             {

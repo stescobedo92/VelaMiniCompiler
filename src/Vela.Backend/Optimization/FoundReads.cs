@@ -23,6 +23,7 @@ internal sealed class FoundReads
     private readonly ExpressionSyntax _key;
     private readonly VelaType _value;
     private readonly Func<CallExpressionSyntax, bool> _isPlainCall;
+    private readonly Func<ExpressionSyntax, bool> _isLibrary;
     private readonly Func<ExpressionSyntax, bool, VelaType?> _typeOf;
     private readonly bool _hasClosures;
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
@@ -40,14 +41,15 @@ internal sealed class FoundReads
     /// <param name="key">The key, which has no calls.</param>
     /// <param name="value">The type of the values of the map.</param>
     /// <param name="isPlainCall">Whether a call changes nothing that existed before it, apart from what its arguments do.</param>
+    /// <param name="isLibrary">Whether the name before a call means a module or a package, and not the variable with that name.</param>
     /// <param name="typeOf">Gives the type of a variable or of a field of one, or null. It also takes whether the search is before the declaration.</param>
     /// <param name="hasClosures">Whether a lambda may change the variables of the function.</param>
     /// <param name="maximumNodes">How many nodes the function can still follow.</param>
     internal FoundReads(
-        ExpressionSyntax map, ExpressionSyntax key, VelaType value, Func<CallExpressionSyntax, bool> isPlainCall, Func<ExpressionSyntax, bool, VelaType?> typeOf,
-        bool hasClosures, int maximumNodes)
+        ExpressionSyntax map, ExpressionSyntax key, VelaType value, Func<CallExpressionSyntax, bool> isPlainCall, Func<ExpressionSyntax, bool> isLibrary,
+        Func<ExpressionSyntax, bool, VelaType?> typeOf, bool hasClosures, int maximumNodes)
     {
-        (_map, _key, _value, _isPlainCall, _typeOf, _hasClosures) = (map, key, value, isPlainCall, typeOf, hasClosures);
+        (_map, _key, _value, _isPlainCall, _isLibrary, _typeOf, _hasClosures) = (map, key, value, isPlainCall, isLibrary, typeOf, hasClosures);
         _maximumNodes = Math.Min(maximumNodes, MaximumNodes);
         foreach (var node in OperationTree.Walk(map).Concat(OperationTree.Walk(key)))
         {
@@ -272,7 +274,8 @@ internal sealed class FoundReads
             return true;
         }
 
-        if (call is not { TypeArguments.Count: 0, Callee: MemberAccessExpressionSyntax member })
+        // A function of a package can change the map, also when a list has the name of the package.
+        if (call is not { TypeArguments.Count: 0, Callee: MemberAccessExpressionSyntax member } || _isLibrary(member.Receiver))
         {
             return IsKeptByAnything;
         }
