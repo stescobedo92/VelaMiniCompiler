@@ -1556,12 +1556,19 @@ internal sealed partial class CSharpEmitter
             }
 
             var shiftMethod = operation == TokenKind.LessLess ? "ShiftLeft" : "ShiftRight";
-            if (_optimize && right.IntConstant is int shift && shift >= 0 && shift < (left.Type.IsSameAs(VelaType.Long) ? 64 : 32))
+            var counts = RangeOf(right);
+            if (_optimize && counts.IsInside(new ValueRange(0, left.Type.IsSameAs(VelaType.Long) ? 63 : 31)))
             {
-                // A constant count in the range of the type needs no test.
+                // A count that is always in the range of the type needs no test. A larger one brings the value nearer to 0 or to -1.
                 var known = HasRange(left.Type) && operation == TokenKind.GreaterGreater ? RangeOf(left) : (ValueRange?)null;
                 return BitOperation(
-                    binary.OperatorToken.Text, left.Type, left, right, known is { } values ? new ValueRange(values.Min >> shift, values.Max >> shift) : null);
+                    binary.OperatorToken.Text,
+                    left.Type,
+                    left,
+                    right,
+                    known is { } values
+                        ? new ValueRange(values.Min >> (int)counts.Min, values.Max >> (int)counts.Max).Union(new ValueRange(values.Min >> (int)counts.Max, values.Max >> (int)counts.Min))
+                        : null);
             }
 
             return new ExpressionResult(left.Type, $"VelaNumeric.{shiftMethod}({left.Code}, {right.Code}, {SourceLocationCode(binary.OperatorToken.Span)})");

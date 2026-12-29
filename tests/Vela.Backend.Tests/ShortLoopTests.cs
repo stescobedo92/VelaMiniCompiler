@@ -19,6 +19,7 @@ public sealed partial class ShortLoopTests
     [InlineData("for d in 0..4 { total = 2147483000 + d; }", true)]
 
     // The first jump of the body.
+    [InlineData("for d in 0..4 { total = total ^ ((at + 3) >> d); }", true)]
     [InlineData("for d in 0..3 { let k = at + d; if k >= 0 && k < cells.length { total = total * 10 + cells[k]; } }", true)]
     [InlineData("for d in 0..3 { if at + d < 0 || cells[at + d] == 2 { continue; } total = total * 10 + d; }", true)]
     [InlineData("for d in 0..3 { real = real + reals[at + d]; }", true)]
