@@ -21,7 +21,7 @@ internal sealed class VelaIntMap
 
     // Between the keys of a longer step there are others that the map does not have. In order, the search for one of them finds
     // more full slots than with the golden ratio, and only from this length on the time that it saves in memory makes up for it.
-    // With fewer than some 10,000 keys it may not, because so few slots stay in the caches with either hash.
+    // It does not always do it in an index that is almost empty, where the golden ratio finds an empty slot at once.
     private const int SpreadLength = 1048576;
 
     // A map that starts with a large index looks at its keys when it has this many: enough to see several rows of most boards, and
