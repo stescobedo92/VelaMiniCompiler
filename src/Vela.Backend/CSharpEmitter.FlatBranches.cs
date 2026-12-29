@@ -555,16 +555,16 @@ internal sealed partial class CSharpEmitter
 
         var result = EmitExpression(condition, scope);
         EnsureAssignable(VelaType.Bool, result.Type, condition.Span);
-        if (result.Sign is null && Unwrap(condition) is UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Bang } not)
-        {
-            // The opposite of a Bool would be another comparison, whose result waits for the previous iteration.
-            var one = $"VelaBranchless.One({EmitExpression(not.Operand, scope).Code})";
-            return new BranchCondition($"({one} ^ 1)", $"((long){one} - 1)");
-        }
-
-        var code = result.Sign?.Invoke() ?? result.Code;
-        return new BranchCondition($"VelaBranchless.One({code})", $"VelaBranchless.All({code})");
+        var one = OneOf(result);
+        return new BranchCondition(one, result.One is null ? $"VelaBranchless.All({result.Sign?.Invoke() ?? result.Code})" : $"-(long){one}");
     }
+
+    /// <summary>
+    /// Returns the code of a condition as 1 or 0. The Bool of a comparison only changes a part of a register, so its number
+    /// waits for the previous iteration. The Bool of a variable or of an element does not.
+    /// </summary>
+    private static string OneOf(ExpressionResult condition) =>
+        condition.One?.Invoke() ?? $"VelaBranchless.One({condition.Sign?.Invoke() ?? condition.Code})";
 
     /// <summary>Writes a sum that adds zero when the branch does not run.</summary>
     private void WriteFlatSum(BranchAssignment assignment, BranchValue value, BranchCondition condition, ExpressionSyntax test, bool isTrue, Scope guarded, Scope scope)

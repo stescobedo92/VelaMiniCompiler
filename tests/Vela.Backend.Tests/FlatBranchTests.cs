@@ -593,18 +593,23 @@ public sealed class FlatBranchTests
     [InlineData("r == 0.5", "Equal(")]
     [InlineData("wide[i] == 5L", "One(VelaBranchless.Equal(")]
     [InlineData("reals[i] != 0.5", "One(VelaBranchless.Different(")]
-    [InlineData("!ready[i]", ") ^ 1)")]
+    [InlineData("!f", "(VelaBranchless.One(f) ^ 1)")]
+    [InlineData("!(f == other)", "((VelaBranchless.One(f) ^ VelaBranchless.One(other) ^ 1) ^ 1)")]
+    [InlineData("f == other", "(VelaBranchless.One(f) ^ VelaBranchless.One(other) ^ 1)")]
+    [InlineData("f != (r > 0.6)", "(VelaBranchless.One(f) ^ VelaBranchless.One(VelaBranchless.Greater(")]
+    [InlineData("ready[i] == false", "One(false) ^ 1)")]
     public void AConditionBecomesANumberWithoutTheBoolOfAComparison(string condition, string code)
     {
         // That Bool only changes a part of a register, so each iteration would wait for the one before.
         var source = $$"""
-            fn run(wide: List<Long>, sizes: List<UInt>, reals: List<Double>, ready: List<Bool>) -> Text {
+            fn run(wide: List<Long>, sizes: List<UInt>, reals: List<Double>, ready: List<Bool>, other: Bool) -> Text {
                 var count = 0;
                 var total = 0L;
                 for i in 0..wide.count {
                     let w = wide[i];
                     let u = sizes[i];
                     let r = reals[i];
+                    let f = ready[i];
                     if {{condition}} { count += 1; }
                     if {{condition}} { total += Long(i); } else { total -= 1L; }
                 }
@@ -613,7 +618,9 @@ public sealed class FlatBranchTests
 
             fn main() -> Void {
                 let wide = [9223372036854775807L, -9223372036854775807L - 1L, 0L, 5L, 9000000000000000000L, -9000000000000000000L];
-                print(run(wide, [0U, 5U, 4294967295U, 6U, 5U, 1U], [0.5, -0.0, 0.0, 1.5, 0.5, 2.0], [true, false, false, true, true, false]));
+                for other in [true, false] {
+                    print(run(wide, [0U, 5U, 4294967295U, 6U, 5U, 1U], [0.5, -0.0, 0.0, 1.5, 0.5, 2.0], [true, false, false, true, true, false], other));
+                }
             }
             """;
         _ = GeneratedProgram.RunBothWays(source);

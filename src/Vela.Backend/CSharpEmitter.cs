@@ -1372,7 +1372,11 @@ internal sealed partial class CSharpEmitter
         if (unary.OperatorToken.Kind == TokenKind.Bang)
         {
             RequireBoolOperand(operand, unary.Operand, "!");
-            return new ExpressionResult(VelaType.Bool, $"!({operand.Code})", IsConstant: operand.IsConstant) { Sign = operand.Sign is { } sign ? () => "~" + sign() : null };
+            return new ExpressionResult(VelaType.Bool, $"!({operand.Code})", IsConstant: operand.IsConstant) 
+            {
+                Sign = operand.Sign is { } sign ? () => "~" + sign() : null,
+                One = operand.Sign is null ? () => $"({OneOf(operand)} ^ 1)" : null
+            };
         }
 
         if (unary.OperatorToken.Kind == TokenKind.Tilde)
@@ -1491,7 +1495,10 @@ internal sealed partial class CSharpEmitter
                 return new ExpressionResult(VelaType.Bool, operation == TokenKind.EqualsEquals ? comparison : $"!{comparison}");
             }
 
-            return new ExpressionResult(VelaType.Bool, $"{left.Code} {binary.OperatorToken.Text} {right.Code}");
+            return new ExpressionResult(VelaType.Bool, $"{left.Code} {binary.OperatorToken.Text} {right.Code}")
+            {
+                One = !left.Type.IsSameAs(VelaType.Bool) || !right.Type.IsSameAs(VelaType.Bool) ? null : () => $"({OneOf(left)} ^ {OneOf(right)}{(operation == TokenKind.EqualsEquals ? " ^ 1" : string.Empty)})"
+            };
         }
 
         if (EmitFourNumbers(binary, left, right) is { } four)
@@ -1858,6 +1865,7 @@ internal sealed partial class CSharpEmitter
             Wide = inner.Wide,
             Whole = inner.Whole,
             Sign = inner.Sign,
+            One = inner.One,
             Comparison = inner.Comparison,
             Joined = inner.Joined,
             IsNotNegative = inner.IsNotNegative
@@ -3537,6 +3545,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Creates the code of a Long that is negative when the condition is true, and that needs no jump. Few conditions use it.</summary>
         public Func<string>? Sign { get; init; }
+
+        /// <summary>Creates the code of 1 when the condition is true and of 0 when it is false, for one that only joins other Bool values.</summary>
+        public Func<string>? One { get; init; }
 
         /// <summary>Gets the comparison of whole numbers that the condition is.</summary>
         public WholeComparison? Comparison { get; init; }
