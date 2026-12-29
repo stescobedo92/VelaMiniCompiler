@@ -54,8 +54,8 @@
 - **Concurrency:** a task that takes a `Mutex` again as soon as it releases it can no longer keep it for seconds while others wait. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/concurrency.html#locks-and-sleep).
 - A sum of 64 or more `Int` numbers did not report the overflow of an operation with `-2147483648L`, as in `total += (x - -2147483648L) & 255`. That number is an `Int`, also with the `L`.
 - A loop over an `Array<Double>` did not report the overflow of an `Int` in some indexes when the operations after it gave a valid index, as in `values[(j + 1 - 1) - k]` when `j` is the largest `Int`.
-- A loop that changes a `List<Double>` or a `List<Float>` while another one reads it with `for` ends with "The list changed while a loop was reading it", as with the other types. The loop that reads did not notice the change when the other one computed several elements at a time.
-- A product of matrices compiles when its inner loop gives a name to an index that uses the loop around it, as in `let at = k * width + j;`. It failed with an error of the generated C#.
+- A `for` over a `List<Double>` or a `List<Float>` ends with "The list changed while a loop was reading it" when a loop that computes several elements at a time changes the list. It did not notice that change.
+- Two loops that add to the same elements in every iteration, as a product of matrices does, compile when the inner one gives a name to an index that uses the outer one, as in `let at = k * width + j;`, and when it only adds a constant or a variable, as in `row[j] += 2.0`. They failed with an error of the generated C#.
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
 - **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.

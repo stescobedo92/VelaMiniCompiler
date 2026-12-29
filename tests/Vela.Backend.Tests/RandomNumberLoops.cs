@@ -133,7 +133,7 @@ internal sealed class RandomNumberLoops(int seed)
         var other = Pick([read, read, read, Element("a", "i", "k"), Element("c", row, "j"), $"(-{read})"]);
         var value = Pick([
             $"{factor} * {other}", $"{factor} * {other}", $"{other} * {factor}", $"{other} / {factor}", $"{factor} / {other}",
-            $"{factor} * {other} + {Element("a", row, "j")}", $"({factor} + {other}) * 0.5", other, $"{factor} * {other} * {Pick([.. names])}", $"math.sqrt({other})",
+            $"{factor} * {other} + {Element("a", row, "j")}", $"({factor} + {other}) * 0.5", other, factor, $"{factor} * {other} * {Pick([.. names])}", $"math.sqrt({other})",
             $"{factor} * {(isList ? $"pick(b[{row}], j)" : $"pick(b, {row} * w + j)")}", isList ? "pick(c[i], 0) * y" : $"{factor} * pick(c, {row} * w + j)"]);
         Line(depth + 2, $"{written} {Pick(["+=", "+=", "+=", "-=", "-=", "*=", "="])} {value};");
         Line(depth + 1, "}");

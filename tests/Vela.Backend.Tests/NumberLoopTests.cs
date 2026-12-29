@@ -112,6 +112,8 @@ public sealed class NumberLoopTests
     [InlineData("let x = a[i * w + k];", "let at = k * w + j; c[i * w + j] += x * b[at]", true)]
     [InlineData("let row = k * w;", "let at = row + j; let to = i * w + j; c[to] -= b[at] * 0.5", true)]
     [InlineData("let far = k + 2147483617;", "let _at = far + j; c[i * w + j] += b[k * w + j]", true)]
+    [InlineData("", "c[i * w + j] += 2.0", true)]
+    [InlineData("let _r = k + 1;", "c[i * w + j] -= y", true)]
     [InlineData("let x = 0.1 * Double(k);", "c[i * w + j] += x * pick(b, k * w + j)", false)]
     [InlineData("let x = pick(c, i * w + k);", "c[i * w + j] += x * b[k * w + j]", false)]
     [InlineData("let x = pick(a, k);", "c[i * w + j] += x * b[k * w + j]", false)]

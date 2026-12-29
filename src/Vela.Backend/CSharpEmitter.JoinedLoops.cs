@@ -390,6 +390,10 @@ internal sealed partial class CSharpEmitter
             (read.Contains(prefix, StringComparison.Ordinal) ? conditions : written.Conditions).Add($"VelaLoops.AreApart({written.Target}, VelaLoops.All({read}))");
         }
 
+        // An iteration that adds the same number to all the elements has nothing to test.
+        string[] test = conditions.Count == 0
+            ? []
+            : [$"                if (!({string.Join(" && ", conditions)}))", "                {", "                    break;", "                }", string.Empty];
         string[] note = written.WrittenList is null
             ? []
             : [$"            if ({start} > {before})", "            {", $"                VelaLoops.NoteChange({written.WrittenList});", "            }", string.Empty];
@@ -411,11 +415,7 @@ internal sealed partial class CSharpEmitter
             $"            for (; {start} < {stop}; {start} += {group})",
             "            {",
             .. setup.Select(static line => "                " + line),
-            $"                if (!({string.Join(" && ", conditions)}))",
-            "                {",
-            "                    break;",
-            "                }",
-            string.Empty,
+            .. test,
             .. references.Select(static line => "                " + line),
             $"                nint {position} = 0;",
             $"                for (; {position} <= (nint){count} - {block}; {position} += {block})",
