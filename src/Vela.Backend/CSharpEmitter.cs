@@ -3583,15 +3583,22 @@ internal sealed partial class CSharpEmitter
 
     private sealed class Scope(Scope? parent, bool isDetached = false)
     {
-        /// <summary>A C# variable and the scope that declares it. Scopes that reuse the name are chained.</summary>
-        private sealed record CSharpName(Scope Scope, CSharpName? Next);
+        /// <summary>The names of the C# variables of a function, each with the last scope that declares it. The scopes have the order in which they were created.</summary>
+        private sealed class CSharpNames
+        {
+            public Dictionary<string, int> LastScopes { get; } = new(StringComparer.Ordinal);
+
+            public int Scopes { get; set; }
+        }
 
         private readonly Scope? _parent = parent;
 
         /// <summary>Gets the scope whose variables this one sees, or null.</summary>
         private Scope? VisibleParent { get; } = isDetached ? null : parent;
 
-        private readonly Dictionary<string, CSharpName> _csharpNames = parent?._csharpNames ?? new(StringComparer.Ordinal);
+        private readonly CSharpNames _csharpNames = parent?._csharpNames ?? new();
+        private readonly int _order = parent is null ? 0 : ++parent._csharpNames.Scopes;
+        private HashSet<string>? _ownCSharpNames;
         private readonly Dictionary<string, VariableSymbol> _variables = new(StringComparer.Ordinal);
         private List<VariableSymbol>? _declared;
         private Dictionary<VariableSymbol, ValueRange>? _facts;
@@ -3671,32 +3678,29 @@ internal sealed partial class CSharpEmitter
                 candidate = $"{name}__{suffix.ToString(CultureInfo.InvariantCulture)}";
             }
 
-            _csharpNames[candidate] = new CSharpName(this, _csharpNames.GetValueOrDefault(candidate));
+            _ = (_ownCSharpNames ??= new(StringComparer.Ordinal)).Add(candidate);
+            _csharpNames.LastScopes[candidate] = _order;
             return candidate;
         }
 
+        /// <summary>Returns whether this scope, one outside it or one inside it can have a C# variable with a name.</summary>
         private bool IsTaken(string name)
         {
-            for (var used = _csharpNames.GetValueOrDefault(name); used is not null; used = used.Next)
+            if (!_csharpNames.LastScopes.TryGetValue(name, out var last))
             {
-                if (IsInside(used.Scope) || used.Scope.IsInside(this))
+                return false;
+            }
+
+            for (var current = this; current is not null; current = current._parent)
+            {
+                if (current._ownCSharpNames is { } names && names.Contains(name))
                 {
                     return true;
                 }
             }
 
-            return false;
-        }
-
-        private bool IsInside(Scope other)
-        {
-            var current = this;
-            while (current is not null && current != other)
-            {
-                current = current._parent;
-            }
-
-            return current is not null;
+            // The scopes inside this one were created after it.
+            return last > _order;
         }
 
         /// <summary>Gets every binding visible from this scope, innermost first, with shadowed names removed.</summary>

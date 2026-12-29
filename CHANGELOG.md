@@ -56,6 +56,7 @@
 - **Tools:** the files `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` of the folders above an installed compiler do not change a build.
 - The title of an application, the version of a library in its C header and the names of an imported library can have any character.
 - A program can use the names `__velaSelfName` and `__velaSelfCall`.
+- The time to compile a function grows with the number of its blocks and lambdas that declare the same name, and not with the square of that number: 20,000 blocks took 7.3 seconds and take 1.2.
 
 ### Security
 
