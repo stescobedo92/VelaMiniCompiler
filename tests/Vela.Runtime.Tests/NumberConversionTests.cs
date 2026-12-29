@@ -253,6 +253,41 @@ public sealed class NumberConversionTests
     [InlineData(double.NegativeInfinity, 2, null)]
     public void OnlyNumbersWithFewDigitsHaveAShortWay(double value, int decimals, string? expected) => Assert.Equal(expected, VelaRealText.TryFixed(value, decimals));
 
+    [Theory]
+    [InlineData(0d, true)]
+    [InlineData(0.0001, true)]
+    [InlineData(0.00009, false)]
+    [InlineData(-123456789.123456, true)]
+    [InlineData(0.1234567, false)]
+    [InlineData(9999999999999.25, true)]
+    [InlineData(1000000000.125, false)]
+    [InlineData(1e13, false)]
+    [InlineData(double.NaN, false)]
+    [InlineData(double.PositiveInfinity, false)]
+    public void OnlyNumbersWithFewDigitsAreWrittenInTheShortWay(double value, bool isShort) =>
+        Assert.Equal(isShort, VelaRealText.Shortest(value, stackalloc char[18]).Length > 0);
+
+    // The results are the same without the short way, so only this test sees that a text stops using it.
+    [Theory]
+    [InlineData("12.5", "Number")]
+    [InlineData(" -12.5\r", "Number")]
+    [InlineData("1.5e-7", "Number")]
+    [InlineData("1e0022", "Number")]
+    [InlineData("1234567890.123456", "Number")]
+    [InlineData("-1234567890.123456\r", "Number")]
+    [InlineData("9007199254740992", "Number")]
+    [InlineData("", "NotANumber")]
+    [InlineData("price", "NotANumber")]
+    [InlineData("\u00fcber", "NotANumber")]
+    [InlineData("2026-12-28", "NotANumber")]
+    [InlineData("9007199254740993", "Unusual")]
+    [InlineData("1e00022", "Unusual")]
+    [InlineData("1e23", "Unusual")]
+    [InlineData("0.1234567890123456", "Unusual")]
+    [InlineData("12.5\0", "Unusual")]
+    public void UsualTextsAreReadInTheShortWay(string text, string expected) =>
+        Assert.Equal(expected, VelaRealReader.ReadUsual(text, out _).ToString());
+
     private static void CheckRead(string text)
     {
         // The bits are different for zero and for negative zero, which are equal.

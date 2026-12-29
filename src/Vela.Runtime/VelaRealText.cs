@@ -68,8 +68,8 @@ internal static class VelaRealText
         return new string(Write(digits, decimals, keepZeros: true, value < 0d && digits != 0, buffer));
     }
 
-    // Returns the end of the buffer with the text of a number with few digits, or nothing when .NET has to write it.
-    private static ReadOnlySpan<char> Shortest(double value, Span<char> buffer)
+    /// <summary>Returns the end of the buffer with the text of a number with few digits, or nothing when .NET has to write it.</summary>
+    internal static ReadOnlySpan<char> Shortest(double value, Span<char> buffer)
     {
         // .NET uses an exponent below 0.0001. The other numbers outside these limits only have few digits by chance.
         var size = Math.Abs(value);

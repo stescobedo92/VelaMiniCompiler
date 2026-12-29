@@ -9,7 +9,7 @@ namespace Vela.Runtime;
 /// </summary>
 internal static class VelaRealReader
 {
-    private enum Reading
+    internal enum Reading
     {
         /// <summary>A number.</summary>
         Number,
@@ -30,9 +30,12 @@ internal static class VelaRealReader
         _ => Option.None<double>()
     };
 
-    // When a Double stores the whole number and the power without an error, their product or their quotient rounds only once, so
-    // it is the closest Double, as in .NET.
-    private static Reading ReadUsual(ReadOnlySpan<char> value, out double number)
+    /// <summary>Reads a number with few digits, or returns why it did not.</summary>
+    /// <remarks>
+    /// When a <c>Double</c> stores the whole number and the power without an error, their product or their quotient rounds only
+    /// once, so it is the closest <c>Double</c>, as in .NET.
+    /// </remarks>
+    internal static Reading ReadUsual(ReadOnlySpan<char> value, out double number)
     {
         // The point and 16 digits, because a Double cannot store most of the numbers with more without an error.
         const int MaximumLength = 17;
@@ -41,6 +44,8 @@ internal static class VelaRealReader
         number = 0d;
         var start = value is [< '0', ..] ? StartOf(value) : 0;
         var length = value.Length - start;
+
+        // The last column of a file with the lines of Windows has one more character.
         if (length > MaximumLength && (length > MaximumLength + 1 || value[^1] > ' '))
         {
             return Reading.Unusual;
