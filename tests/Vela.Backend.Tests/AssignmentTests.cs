@@ -150,6 +150,47 @@ public sealed class AssignmentTests
         await Task.Run(() => Check(statements, expected)).WaitAsync(TimeSpan.FromMinutes(1));
     }
 
+    /// <summary>These loops check their indexes before they start, and then write the elements directly.</summary>
+    [Fact]
+    public void AnAssignmentToAnElementHasAValueInALoopThatChecksItsIndexesOnce()
+    {
+        const string source = """
+            fn rows(table: Array<Double>, marks: Array<Int>, width: Int, height: Int) -> Double {
+                var sum = 0.0;
+                for row in 0..height {
+                    for column in 0..width {
+                        table[row * width + column] = Double(marks[row * width + column] = row + column) * 2.0;
+                        sum = sum + (table[row * width + column] = table[row * width + column] + 1.0) * 0.5;
+                    }
+                }
+                return sum;
+            }
+            fn ends(items: Array<Int>, count: Int) -> Int {
+                var low = 0;
+                var high = count - 1;
+                var sum = 0;
+                while low < high {
+                    sum = sum + ((items[low] = items[high] + 1) + items[low]) % 7;
+                    low = low + 1;
+                    high -= 1;
+                }
+                return sum;
+            }
+            fn main() -> Void {
+                let table = Array<Double>(600);
+                let marks = Array<Int>(600);
+                print(rows(table, marks, 20, 30));
+                print(ends(marks, 600));
+                print(table[599] + Double(marks[0]));
+            }
+            """;
+
+        Assert.Equal("14700 901 146", GeneratedProgram.RunBothWays(source).ReplaceLineEndings(" ").Trim());
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("((global::System.Runtime.CompilerServices.Unsafe.Add(ref __velaLinear1Element", generated, StringComparison.Ordinal);
+        Assert.Contains("((global::System.Runtime.CompilerServices.Unsafe.Add(ref __velaLinear0Element", generated, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)]

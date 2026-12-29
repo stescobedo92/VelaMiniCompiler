@@ -1770,21 +1770,23 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], value.Type, valueSyntax.Span);
                 var element = Coerce(receiver.Type.TypeArguments[0], value, valueSyntax);
                 var location = SourceLocationCode(index);
-                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var written))
+                var place = LinearElement(index);
+                string WriteAt(string position, string written) => place is null ? ElementWrite(receiver, position, written, location) : $"{place} = {written}";
+                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var kept))
                 {
-                    return new ExpressionResult(receiver.Type.TypeArguments[0], ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location));
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], WriteAt(indexValue.Code, $"{loop.Names[kept]} = {element.Code}"));
                 }
 
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
-                    Build = () => ElementPut(receiver, indexValue.Code, element.Code, location),
-                    Write = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
-                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } place ? null : new PendingStore(element)
+                    Build = () => place is null ? ElementPut(receiver, indexValue.Code, element.Code, location) : $"(({place}) = {element.Code})",
+                    Write = () => WriteAt(indexValue.Code, element.Code),
+                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } position ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
-                        Place = $"{target.Code}[{place}]",
+                        Place = $"{target.Code}[{position}]",
                         IsFixed = target.Reads.Count == 0 && PureOf(indexValue) is { Reads.Count: 0 },
-                        Assign = name => ElementWrite(receiver, VerifiedIndex(indexValue), name, location),
+                        Assign = name => WriteAt(VerifiedIndex(indexValue), name),
                         Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
                     }
                 };
@@ -3388,6 +3390,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Creates the code of an assignment that is a statement. <see cref="Code"/> also has its value.</summary>
         public Func<string>? Write { get; init; }
+
+        /// <summary>Gets the code of an expression that is a statement.</summary>
+        public string Statement => Write?.Invoke() ?? Code;
 
         /// <summary>Gets code with the same result whose checks are out of line, for the repetition that reports a failure.</summary>
         public string CheckedCode
