@@ -423,7 +423,7 @@ public static class TufVerifier
             key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(publicKeyBase64), out _);
             return key;
         }
-        catch (Exception ex) when (ex is FormatException or CryptographicException)
+        catch (Exception ex) when (ex is FormatException or CryptographicException or PlatformNotSupportedException)
         {
             key.Dispose();
             throw new TufVerificationException("TUF key encoding is invalid.", ex);

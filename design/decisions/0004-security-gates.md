@@ -57,6 +57,11 @@ files that overlap. A file has its real name only for the rules that need it.
   in `.config/dotnet-tools.json`. The actions have the hash of a commit, and
   Dependabot updates them and warns about known vulnerabilities. The tools have an
   exact version and need a look by hand.
+- A pull request starts all the checks with every push, so a new push ends the run of
+  the previous one. On `master` every commit keeps its complete run, and a merged or
+  closed pull request does not end its own. The groups belong to the repository, so a pull
+  request that changes a workflow can end another run. Somebody can start that run again,
+  and a setting of the repository decides who needs an approval to run workflows.
 - A pull request that touches the compiler, the package client, the language server
   or the debug adapter takes about 15 more minutes of CI for fuzzing. It runs in
   parallel with the tests.
