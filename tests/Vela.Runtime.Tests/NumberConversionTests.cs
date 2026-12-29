@@ -178,6 +178,24 @@ public sealed class NumberConversionTests
     [InlineData("0.00000000000000000000000000000000000000000001")]
     public void TextsAreReadAsDotNetDoes(string text) => CheckRead(text);
 
+    [Theory]
+    [InlineData("{0}")]
+    [InlineData("{0}5")]
+    [InlineData("5{0}")]
+    [InlineData("-{0}5")]
+    [InlineData(" {0}5")]
+    [InlineData("5 {0}")]
+    [InlineData("1.{0}5")]
+    [InlineData("1e{0}5")]
+    [InlineData("1e5{0}")]
+    public void EveryCharacterIsReadAsDotNetDoes(string format)
+    {
+        for (var character = 0; character <= char.MaxValue; character++)
+        {
+            CheckRead(string.Format(CultureInfo.InvariantCulture, format, (char)character));
+        }
+    }
+
     [Fact]
     public void RandomTextsAreReadAsDotNetDoes()
     {

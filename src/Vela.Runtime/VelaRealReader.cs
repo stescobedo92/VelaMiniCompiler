@@ -140,7 +140,7 @@ internal static class VelaRealReader
         {
             if (!IsSpace(character))
             {
-                return character is > ' ' and <= '~' ? Reading.NotANumber : Reading.Unusual;
+                return character == '\0' ? Reading.Unusual : Reading.NotANumber;
             }
         }
 
