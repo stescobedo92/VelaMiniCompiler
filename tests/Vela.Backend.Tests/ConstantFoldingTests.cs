@@ -56,6 +56,9 @@ public sealed class ConstantFoldingTests
     [InlineData("const STEP: Double = 2; let value: Int = Int(5.0 - STEP);", "int value = 3;")]
     [InlineData("let step = 0.02; let count = 1.0 / step; let value: Int = Int(count);", "int value = 50;")]
     [InlineData("let size = 100; let value: Int = Int(Double(size) * 0.25);", "int value = 25;")]
+    [InlineData("let value: Int = Int(math.abs(-2.5));", "int value = 2;")]
+    [InlineData("let value: Int = Int(math.min(2.5, 1.5) + math.max(4.0, 8.0));", "int value = 9;")]
+    [InlineData("let value: Int = Int(-7.5 % 2.0);", "int value = (-1);")]
     public void KnownRealNumbersAreConvertedAtCompileTime(string statements, string expectedDeclaration)
     {
         const string Includes = "include vela.core.math as math;\n";
@@ -87,6 +90,17 @@ public sealed class ConstantFoldingTests
             """;
         Assert.Contains($"VelaNumeric.To{type}(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
         Assert.Contains("(program.vela:4:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ADefaultValueConvertsTheNumberOfAnArgument()
+    {
+        const string Source = """
+            fn steps(size: Double, count: Int = Int(1.0 / size)) -> Int { return count * 3; }
+            fn main() -> Void { print($"{steps(0.02)}"); }
+            """;
+        Assert.DoesNotContain("VelaNumeric.ToInt(", GeneratedProgram.Generate(Source, optimize: true), StringComparison.Ordinal);
+        Assert.Equal("150", GeneratedProgram.RunBothWays(Source).Trim());
     }
 
     // The compiler can know the only result of an expression that still has to run, because it changes something or fails.

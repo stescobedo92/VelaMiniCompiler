@@ -152,7 +152,7 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>
     /// Returns the result that an operation on known numbers has when the program runs, or null when it fails. Every processor
-    /// gives the same one, because IEEE 754 defines it.
+    /// gives the same one, because IEEE 754 defines it and a remainder is exact.
     /// </summary>
     private static double? KnownResult(TokenKind operation, VelaType type, double? left, double? right)
     {
@@ -162,15 +162,17 @@ internal sealed partial class CSharpEmitter
             TokenKind.Minus => left - right,
             TokenKind.Star => left * right,
             TokenKind.Slash => left / right,
+            TokenKind.Percent => left % right,
             _ => null
         };
         return Rounded(type, result);
     }
 
-    /// <summary>Returns the result of a square root or of a function that rounds, which IEEE 754 also defines.</summary>
+    /// <summary>Returns the result of a function whose exact value IEEE 754 also defines, or null when it fails.</summary>
     private static double? KnownResult(string function, VelaType type, double? value) => value is not { } number ? null : Rounded(type, function switch
     {
         "sqrt" => Math.Sqrt(number),
+        "abs" => Math.Abs(number),
         "round" => Math.Round(number, MidpointRounding.AwayFromZero),
         "round_even" => Math.Round(number, MidpointRounding.ToEven),
         "floor" => Math.Floor(number),
@@ -404,7 +406,8 @@ internal sealed partial class CSharpEmitter
                     () => $"VelaMath.Abs({arguments[0].Code})",
                     location) with
                 {
-                    IsNotNegative = true
+                    IsNotNegative = true,
+                    Known = KnownResult(function, type, arguments[0].Known)
                 };
             case "round" or "round_even" or "floor" or "ceil" or "truncate":
                 // These functions keep infinity and NaN, so a later test still finds the failure of the operand.
@@ -430,7 +433,10 @@ internal sealed partial class CSharpEmitter
                     PureValue.Combine($"global::System.Math.{method}({left.Code}, {right.Code})", left, right, mayBeMissing: left.MayBeMissing || right.MayBeMissing, carries: []),
                     $"VelaMath.{method}({arguments[0].CheckedCode}, {arguments[1].CheckedCode})",
                     () => $"VelaMath.{method}({arguments[0].Code}, {arguments[1].Code})",
-                    location);
+                    location) with
+                {
+                    Known = (arguments[0].Known, arguments[1].Known) is ({ } one, { } other) ? function == "min" ? Math.Min(one, other) : Math.Max(one, other) : null
+                };
             default:
                 return null;
         }
