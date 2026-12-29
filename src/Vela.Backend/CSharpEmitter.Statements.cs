@@ -267,7 +267,6 @@ internal sealed partial class CSharpEmitter
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
             DeclareItems(symbol);
-            KeepInMemory(symbol, following);
         }
     }
 
@@ -1595,9 +1594,10 @@ internal sealed partial class CSharpEmitter
     /// reject the ones that are not a member too. Each of the other cases also has to test its own member, so its C# name is
     /// one that nothing hides (<see cref="EnumMemberCode"/>). <c>Bool</c>, <c>Option</c> and <c>Result</c> keep the test: .NET
     /// sees that one state excludes the other and removes it, and orders the blocks of nested matches better with it.
-    /// Without optimizations the generated program keeps the test and its failure for enums too.
+    /// Without optimizations the generated program keeps the test and its failure for enums too, and so does a function that
+    /// has to remain a call (<see cref="StaysCall"/>).
     /// </summary>
-    private bool IsLastCaseCertain(EnumSymbol? enumSymbol) => _optimize && enumSymbol is not null;
+    private bool IsLastCaseCertain(EnumSymbol? enumSymbol) => _optimize && enumSymbol is not null && !_staysCall;
 
     /// <summary>
     /// Lowers a match expression to a C# switch expression, which evaluates the subject once and allocates
@@ -1714,7 +1714,7 @@ internal sealed partial class CSharpEmitter
         var resultType = UnifyValueTypes(values, expected);
 
         // In C#, 'switch' takes its operand before most operators do.
-        var code = new StringBuilder("(").Append(MatchedValue(match.Subject, subject, scope)).Append(" switch { ");
+        var code = new StringBuilder("(").Append(IsCSharpName(subject.Code) ? subject.Code : $"({subject.Code})").Append(" switch { ");
 
         var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain(enumSymbol);
         foreach (var (index, (test, name)) in patterns.Index())

@@ -200,16 +200,16 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program(Once, Plain), cache, 2);
     }
 
-    /// <summary>A match reads from memory an enum with a field that does not fit in a register, which another file can decide.</summary>
+    /// <summary>A match over an enum with a large field stays a call, and another file can decide the size of the field.</summary>
     [Fact]
-    public void AMatchDependsOnTheFieldsOfTheEnumsInItsValue()
+    public void AFunctionWithAMatchDependsOnTheFieldsOfItsEnum()
     {
         static VelaSourceDocument[] Program(string kind) =>
         [
             Unit("kind.vela", $"enum Kind {{ {kind}, Other }}"),
             Unit("box.vela", "enum Box { Full(kind: Kind, size: Int), Empty }"),
-            Unit("make.vela", "fn make(size: Int) -> Box { return Box.Full(Kind.Other, size); }"),
-            Unit("use.vela", "fn use() -> Int { let box = make(3); return match box { case Full(_, size) => size, case Empty => 0 }; }"),
+            Unit("size.vela", "fn size(box: Box) -> Int { return match box { case Full(_, size) => size, case Empty => 0 }; }"),
+            Unit("use.vela", "fn use() -> Int { var sum = 0; for i in 0..3 { sum += size(Box.Full(Kind.Other, i)); } return sum; }"),
             Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
             Unit("main.vela", "fn main() -> Int { let n = other(); return n + use(); }")
         ];

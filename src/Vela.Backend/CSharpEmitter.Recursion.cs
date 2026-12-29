@@ -127,7 +127,7 @@ internal sealed partial class CSharpEmitter
             nodes += CountsAsNode(node) ? 1 : 0;
             var isMatch = node is MatchExpressionSyntax or MatchStatementSyntax;
             hasMatch |= isMatch;
-            if (nodes > limit || (isMatch && !IsCalledOften(function)) || node is LambdaExpressionSyntax
+            if (nodes > limit || (isMatch && !(IsCalledOften(function) && function.Parameters.All(parameter => FitsInRegisters(parameter.Type)))) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return null;

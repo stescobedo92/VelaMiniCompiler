@@ -2112,7 +2112,9 @@ internal sealed partial class CSharpEmitter
             layout.Variants[member.Identifier.Text] = new AlgebraicVariant(member, types, names);
         }
 
-        layout.FitsInRegisters = layout.Slots.Count <= MaximumRegisterSlots && layout.Variants.Values.All(variant => variant.FieldTypes.All(FitsInRegister));
+        
+        // One more field is the tag.
+        layout.FitsInRegisters = layout.Slots.Count < MaximumRegisterFields && layout.Variants.Values.All(variant => variant.FieldTypes.All(FitsInRegister));
         foreach (var variant in layout.Variants.Values)
         {
             for (var index = 0; index < variant.FieldTypes.Length; index++)
@@ -3573,7 +3575,7 @@ internal sealed partial class CSharpEmitter
 
         public Dictionary<string, AlgebraicVariant> Variants { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Gets or sets whether .NET can keep a whole value in registers, with each field in one of them.</summary>
+        /// <summary>Gets or sets whether .NET can keep each field of a value in a register.</summary>
         public bool FitsInRegisters { get; set; }
     }
 

@@ -11,6 +11,9 @@ namespace Vela.Backend;
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
+    /// <summary>The most fields of a struct that .NET keeps in registers.</summary>
+    private const int MaximumRegisterFields = 4;
+
     /// <summary>
     /// What the calls of a program say about its functions and methods. They are known by name, without the type of the
     /// object that has a method, so two of them can share an entry. That only changes how fast a program is.
@@ -21,6 +24,9 @@ internal sealed partial class CSharpEmitter
     private sealed record ProgramCalls(HashSet<string> Repeated, HashSet<string> Large, HashSet<string> Texts);
 
     private Lazy<ProgramCalls> _calls = null!;
+
+    // Whether the function that is being written has to remain a call for .NET.
+    private bool _staysCall;
 
     /// <summary>
     /// Whether a loop, a closure or a program that this compilation does not know calls a function. Tools do not run the
@@ -37,6 +43,45 @@ internal sealed partial class CSharpEmitter
             ValueMatchPatternSyntax pattern => OperationTree.Walk(pattern.Value).Any(IsText),
             _ => CreatesTextOrList(node)
         });
+
+    /// <summary>
+    /// Whether a function with a match is better as a call. Without the test of the last case it would be so short that .NET
+    /// expands it even without the hint.
+    /// </summary>
+    private bool StaysCall(FunctionDeclarationSyntax function) =>
+        _optimize && !function.Parameters.All(parameter => FitsInRegisters(parameter.Type)) && !OperationTree.Walk(function.Body).Where(CountsAsNode).Skip(MaximumShortNodes).Any();
+
+    /// <summary>
+    /// Whether .NET can keep a parameter in registers, with each field of an enum in one of them. When it expands a match over
+    /// a larger value, it only keeps the fields that the match reads, and writes them back before the next call that takes the
+    /// whole value. That call waits for them, which costs more than calling the function with the match. The same happens to a
+    /// record of several fields.
+    /// </summary>
+    private bool FitsInRegisters(TypeSyntax? type)
+    {
+        if (type is not NamedTypeSyntax named)
+        {
+            return false;
+        }
+
+        if (named.QuestionToken is not null)
+        {
+            return FitsInRegister(named with { QuestionToken = null });
+        }
+
+        if (named is { Qualifier: null, Identifier.Text: "Option" or "Result" } && _modules.ShadowingTypeKey(named.Identifier) is null)
+        {
+            return named.TypeArguments.All(FitsInRegister);
+        }
+
+        var declared = new VelaType(DeclaredTypeKey(named));
+        return EnumOf(declared) is { IsAlgebraic: true } symbol ? GetAlgebraicLayout(symbol).FitsInRegisters : FitsInRegister(declared);
+    }
+
+    private bool FitsInRegister(TypeSyntax type) =>
+        type is NamedTypeSyntax { QuestionToken: null } named && FitsInRegister(new VelaType(DeclaredTypeKey(named)));
+
+    private bool FitsInRegister(VelaType type) => LayoutOf(type) is { Fields: 1, Bytes: <= sizeof(long) };
 
     private static bool CreatesTextOrList(SyntaxNode node) => node is InterpolatedStringExpressionSyntax or ListExpressionSyntax;
 

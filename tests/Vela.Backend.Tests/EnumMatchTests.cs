@@ -338,116 +338,80 @@ public sealed class EnumMatchTests
         GeneratedProgram.RunBothWays(source);
     }
 
-    private const string Values = """
-        enum Light { Red, Green }
-        enum Three { Full(a: Double, b: Double, c: Double), Empty }
-        enum Four { Full(a: Double, b: Double, c: Double, d: Double), Empty }
-        fn size3(x: Three) -> Double { var sum = 0.0; match x { case Full(a, b, c) { sum = a + b + c; } case Empty { sum = 1.0; } } return sum; }
-        fn size4(x: Four) -> Double { var sum = 0.0; match x { case Full(a, _, _, d) { sum = a + d; } case Empty { sum = 1.0; } } return sum; }
-        fn size(x: Double?) -> Double { var sum = 0.0; match x { case Some(a) { sum = a; } case None { sum = 1.0; } } return sum; }
-        fn first(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; }
-        fn threes() -> List<Three> { return [Three.Full(1.0, 2.0, 3.0), Three.Empty]; }
-        fn fours() -> List<Four> { return [Four.Full(1.0, 2.0, 3.0, 4.0), Four.Empty, Four.Full(5.0, 6.0, 7.0, 8.0)]; }
-
-        """;
-
     /// <summary>
-    /// .NET would keep the fields that a match reads in registers, and write some of them back before a call that takes the
-    /// whole value. When each field fits in a register, it creates the argument from them, which is faster than memory.
+    /// .NET keeps the fields of a small value in registers when it expands a match. It would write some fields of a larger
+    /// one back to memory before the next call that takes the whole value, and that call would wait for them.
     /// </summary>
     [Theory]
-    [InlineData(true, "x: Four", "case Full(a, _, _, _) => a, case Empty => 0.0")]
-    [InlineData(true, "x: Pair", "case Full(_, a) => a, case Empty => 0.0")]
-    [InlineData(true, "x: Price", "case Full(_, a) => a, case Empty => 0.0")]
-    [InlineData(true, "x: Maybe", "case Full(_, a) => a, case Empty => 0.0")]
-    [InlineData(true, "x: Nested", "case Full(_, a) => a, case Empty => 0.0")]
+    [InlineData(true, "x: Light", "case Red => 1.0, case Green => 2.0")]
+    [InlineData(true, "x: Three", "case Full(a, _, _) => a, case Empty => 0.0")]
+    [InlineData(true, "x: Mixed", "case Full(a, _, _) => Double(a), case Other(_, b) => b, case Empty => 0.0")]
+    [InlineData(true, "x: Lamp", "case Full(_, _, a) => a, case Empty => 0.0")]
+    [InlineData(true, "x: Drawing", "case Full(_, a) => a, case Empty => 0.0")]
     [InlineData(true, "x: Double?", "case Some(a) => a, case None => 0.0")]
+    [InlineData(true, "x: Option<Light>", "case Some(_) => 1.0, case None => 0.0")]
     [InlineData(true, "x: Result<Double, Text>", "case Ok(a) => a, case Err(_) => 0.0")]
-    [InlineData(false, "x: Three", "case Full(a, _, _) => a, case Empty => 0.0")]
-    [InlineData(false, "x: Lamp", "case Full(_, _, a) => a, case Empty => 0.0")]
-    [InlineData(false, "x: Light", "case Red => 1.0, case Green => 2.0")]
-    [InlineData(false, "x: Int", "case 1 => 1.0, default => 2.0")]
-    public void AMatchReadsFromMemoryAVariableThatDoesNotFitInRegisters(bool isInMemory, string parameter, string cases)
+    [InlineData(true, "x: Int", "case 1 => 1.0, default => 2.0")]
+    [InlineData(true, "x: Light, owner: Owner, names: List<Text>", "case Red => 1.0, case Green => owner.rate")]
+    [InlineData(false, "x: Four", "case Full(a, _, _, _) => a, case Empty => 0.0")]
+    [InlineData(false, "x: Spread", "case Full(a, _) => Double(a), case Other(a, _) => a, case Empty => 0.0")]
+    [InlineData(false, "x: Pair", "case Full(_, a) => a, case Empty => 0.0")]
+    [InlineData(false, "x: Price", "case Full(_, a) => a, case Empty => 0.0")]
+    [InlineData(false, "x: Maybe", "case Full(_, a) => a, case Empty => 0.0")]
+    [InlineData(false, "x: Nested", "case Full(_, a) => a, case Empty => 0.0")]
+    [InlineData(false, "x: Three?", "case Some(_) => 1.0, case None => 0.0")]
+    [InlineData(false, "x: Point?", "case Some(a) => a.x, case None => 0.0")]
+    [InlineData(false, "x: Result<Double, Three>", "case Ok(a) => a, case Err(_) => 0.0")]
+    [InlineData(false, "x: Light, point: Point", "case Red => 1.0, case Green => point.x")]
+    [InlineData(false, "x: Light, four: Four", "case Red => 1.0, case Green => 2.0")]
+    public void AMatchOverALargeValueStaysACall(bool isShort, string parameters, string cases)
     {
-        var program = Values + $$"""
+        var source = $$"""
             record Point { x: Double; y: Double; }
+            class Owner() { var rate: Double = 2.0; }
+            enum Light { Red, Green }
+            enum Three { Full(a: Double, b: Double, c: Double), Empty }
+            enum Mixed { Full(a: Int, b: Double, c: Text), Other(a: Text, b: Double), Empty }
+            enum Lamp { Full(on: Bool, light: Light, b: Double), Empty }
+            enum Drawing { Full(owner: Owner, b: Double), Empty }
+            enum Four { Full(a: Double, b: Double, c: Double, d: Double), Empty }
+            enum Spread { Full(a: Int, b: Int), Other(a: Double, b: Double), Empty }
             enum Pair { Full(p: Point, b: Double), Empty }
             enum Price { Full(p: Decimal, b: Double), Empty }
             enum Maybe { Full(p: Int?, b: Double), Empty }
             enum Nested { Full(p: Three, b: Double), Empty }
-            enum Lamp { Full(on: Bool, light: Light, b: Double), Empty }
-            fn pick({{parameter}}) -> Double { return match x { {{cases}} }; }
-            fn main() -> Void { print(1); }
+            fn pick({{parameters}}) -> Double { return match x { {{cases}} }; }
+            fn keep<F>(_work: F) -> Int { return 1; }
+            fn main() -> Void { print(keep(pick)); }
             """;
-        Assert.Equal((isInMemory, !isInMemory), ReadsX(optimize: true));
-        Assert.Equal((false, true), ReadsX(optimize: false));
-        GeneratedProgram.RunBothWays(program);
-
-        (bool InMemory, bool Directly) ReadsX(bool optimize)
-        {
-            var generated = GeneratedProgram.Generate(program, optimize);
-            var body = generated[generated.IndexOf(" pick(", StringComparison.Ordinal)..];
-            return (body.Contains("(global::System.Runtime.CompilerServices.Unsafe.AsRef(in x) switch {", StringComparison.Ordinal), body.Contains("(x switch {", StringComparison.Ordinal));
-        }
+        Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
+        Assert.False(HasHint(GeneratedProgram.Generate(source, optimize: false), " pick("));
+        Assert.Equal(["1"], Lines(GeneratedProgram.RunBothWays(source)));
     }
 
-    /// <summary>C# has no reference to a property or to the result of a call. An async function can wait inside a match, where C# allows no reference.</summary>
+    /// <summary>Without the test of the last case, .NET would expand a short function over a large value by itself.</summary>
     [Theory]
-    [InlineData(1, "fn main() -> Void { for x in fours() { print(match x { case Full(a, _, _, _) => a, case Empty => 0.0 }); } }")]
-    [InlineData(1, "for x in fours() { print(match x { case Full(a, _, _, _) => a, case Empty => 0.0 }); }")]
-    [InlineData(1, "class Reader() { fn read(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } } fn main() -> Void { for x in fours() { print(Reader().read(x)); } }")]
-    [InlineData(1, "fn main() -> Void { let read = fn(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; }; for x in fours() { print(read(x)); } }")]
-    [InlineData(0, "class Box(start: Four) { var x: Four = start; } fn main() -> Void { for x in fours() { let b = Box(x); print(match b.x { case Full(a, _, _, _) => a, case Empty => 0.0 }); } }")]
-    [InlineData(0, "fn main() -> Void { print(match fours()[0] { case Full(a, _, _, _) => a, case Empty => 0.0 }); }")]
-    [InlineData(0, "async fn main() -> Void { for x in fours() { print(match x { case Full(a, _, _, _) => a, case Empty => 0.0 }); } }")]
-    public void OnlyAMatchOverAVariableReadsAReference(int references, string source)
+    [InlineData(true, "fn pick(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; }")]
+    [InlineData(true, "fn pick(x: Four) -> Double { match x { case Full(a, _, _, _) { return a; } case Empty { return 0.0; } } }")]
+    [InlineData(true, "fn pick(x: Four) -> Double { let n = match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; return n; }")]
+    [InlineData(true, "class Tool() { fn pick(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } }")]
+    [InlineData(false, "class Tool(start: Four) { var x: Four = start; fn pick() -> Double { return match self.x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } }")]
+    [InlineData(false, "fn pick(x: Three) -> Double { return match x { case Full(a, _, _) => a, case Empty => 0.0 }; }")]
+    [InlineData(false, "fn pick(all: List<Four>) -> Double { var sum = 0.0; for x in all { sum += match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } return sum; }")]
+    [InlineData(false, "fn pick(x: Four) -> Double { var sum = 0.0; for i in 0..3 { sum = sum * 2.0 + Double(i) / 4.0 - 1.0 + sum * 3.0 - Double(i * i) * 2.0 + sum / 5.0; sum += match x { case Full(a, b, c, d) => a + b * c - d, case Empty => 0.0 }; } return sum; }")]
+    public void AShortFunctionOverALargeValueKeepsTheTestOfTheLastCase(bool keepsTest, string function)
     {
-        // The program always has the reference of 'first'.
-        var program = Values + source;
-        Assert.Equal(references + 1, Count(GeneratedProgram.Generate(program, optimize: true), "Unsafe.AsRef(in "));
-        Assert.NotEmpty(GeneratedProgram.RunBothWays(program));
-    }
-
-    /// <summary>The variable of a case can be a property in C#.</summary>
-    [Fact]
-    public void AMatchCanReadTheVariableOfAnotherMatch()
-    {
-        var program = Values + """
-            fn inner(x: Four?) -> Double { return match x { case Some(v) => match v { case Full(a, _, _, _) => a, case Empty => 7.0 }, case None => 9.0 }; }
-            fn main() -> Void { for x in fours() { print(inner(some<Four>(x))); } print(inner(none<Four>())); }
+        // The other function and the script do not have its decision.
+        var source = $$"""
+            enum Three { Full(a: Double, b: Double, c: Double), Empty }
+            enum Four { Full(a: Double, b: Double, c: Double, d: Double), Empty }
+            fn other(all: List<Four>) -> Int { for x in all { match x { case Full(_, _, _, _) { return 1; } case Empty { return 2; } } } return 3; }
+            {{function}}
+            print(other([Four.Empty]));
+            for x in [Four.Empty] { match x { case Full(_, _, _, _) { print(4); } case Empty { print(5); } } }
             """;
-        Assert.Equal(["1", "7", "5", "9"], Lines(GeneratedProgram.RunBothWays(program)));
-    }
-
-    /// <summary>.NET splits a variable to copy its fields one by one, so one that later receives the value of another variable stays in memory.</summary>
-    [Theory]
-    [InlineData(1, "var best = fours()[0]; for x in fours() { if first(x) > first(best) { best = x; } } print(first(best));")]
-    [InlineData(1, "var best = fours()[0]; for x in fours() { best = if first(x) > first(best) { x } else { best }; } print(first(best));")]
-    [InlineData(1, "var best = fours()[0]; for x in fours() { best = match x { case Full(_, _, _, _) => (x), case Empty => Four.Empty }; } print(first(best));")]
-    [InlineData(1, "for n in 0..2 { var last = fours()[n]; for x in fours() { print(size4(last)); last = x; } }")]
-    [InlineData(1, "var last: Double? = none<Double>(); for n in [1.0, 2.0] { let x = some<Double>(n); print(size(last)); last = x; }")]
-    [InlineData(1, "if true { var last = fours()[0]; for x in fours() { print(size4(last)); last = x; } } var other = 1; other = 2; print(other);")]
-    [InlineData(2, "if true { var last = fours()[0]; for x in fours() { print(size4(last)); last = x; } } var best = fours()[0]; for x in fours() { best = x; } print(first(best));")]
-    [InlineData(1, "let work = fn(n: Double) -> Double { var last = fours()[0]; for x in fours() { last = x; } return n + first(last); }; print(work(1.0));")]
-    [InlineData(0, "var best = threes()[0]; for x in threes() { if size3(x) > size3(best) { best = x; } } print(size3(best));")]
-    [InlineData(0, "var best = 1.0; for x in fours() { let y = first(x); if y > best { best = y; } } print(size(some<Double>(best)));")]
-    [InlineData(0, "var best = fours()[0]; for x in fours() { best = Four.Empty; } print(first(best));")]
-    [InlineData(0, "var best = fours()[0]; for x in fours() { best = x; } print(match best { case Full(a, _, _, _) => a, case Empty => 0.0 });")]
-    [InlineData(0, "for x in fours() { let y = x; print(first(y) + size4(y)); }")]
-    public void AVariableThatReceivesAnotherOneStaysInMemory(int kept, string body)
-    {
-        var program = Values + $"fn main() -> Void {{ {body} }}";
-        Assert.Equal(kept, Count(GeneratedProgram.Generate(program, optimize: true), "VelaMemory.Keep(ref "));
-        Assert.Equal(0, Count(GeneratedProgram.Generate(program, optimize: false), "VelaMemory.Keep(ref "));
-        Assert.NotEmpty(GeneratedProgram.RunBothWays(program));
-    }
-
-    [Fact]
-    public void AVariableOfAnAsyncFunctionIsAlreadyInMemory()
-    {
-        var program = Values + "async fn main() -> Void { var best = fours()[0]; for x in fours() { if first(x) > first(best) { best = x; } } print(first(best)); }";
-        Assert.Equal(0, Count(GeneratedProgram.Generate(program, optimize: true), "VelaMemory.Keep(ref "));
-        Assert.Equal(["5"], Lines(GeneratedProgram.RunBothWays(program)));
+        Assert.Equal(keepsTest ? 1 : 0, GeneratedProgram.Generate(source, optimize: true).Split("Unreachable exhaustive Vela match.").Length - 1);
+        Assert.Equal(["2", "5"], Lines(GeneratedProgram.RunBothWays(source)));
     }
 
     /// <summary>A constant is computed before the rest of the program, when nothing is known about its calls yet.</summary>
@@ -584,10 +548,11 @@ public sealed class EnumMatchTests
         GeneratedProgram.RunBothWays(source);
     }
 
+    /// <summary>A generic function can receive a value of any size.</summary>
     [Theory]
-    [InlineData(" area(")]
-    [InlineData(" either<T>(")]
-    public void AMethodAndAGenericFunctionEnterTheirCallersToo(string name)
+    [InlineData(true, " area(")]
+    [InlineData(false, " either<T>(")]
+    public void AMethodEntersItsCallersTooButAGenericFunctionStaysACall(bool isShort, string name)
     {
         const string source = """
             enum Shape { Circle(radius: Int), Empty }
@@ -595,7 +560,7 @@ public sealed class EnumMatchTests
             fn either<T>(maybe: T?, other: T) -> T { return match maybe { case Some(value) => value, case None => other }; }
             fn main() -> Void { for r in 1..3 { print(Tool().area(Shape.Circle(r)) + either<Int>(nil, 4) + either<Int>(some<Int>(1), 5)); } }
             """;
-        Assert.True(HasHint(GeneratedProgram.Generate(source, optimize: true), name));
+        Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), name));
         Assert.Equal(["8", "17"], Lines(GeneratedProgram.RunBothWays(source)));
     }
 
@@ -644,8 +609,6 @@ public sealed class EnumMatchTests
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));
 
     private static string[] Lines(string output) => output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-    private static int Count(string generated, string code) => generated.Split(code, StringSplitOptions.None).Length - 1;
 
     /// <summary>Whether the function whose declaration has <paramref name="name"/> asks .NET to expand its calls.</summary>
     private static bool HasHint(string generated, string name)

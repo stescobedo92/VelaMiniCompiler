@@ -51,6 +51,7 @@ internal sealed partial class CSharpEmitter
         _namesUsed = null;
         _group = null;
         _functionStructs = null;
+        _staysCall = false;
         InspectStatements(null);
     }
 
