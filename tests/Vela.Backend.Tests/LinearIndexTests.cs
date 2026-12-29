@@ -367,7 +367,8 @@ public sealed class LinearIndexTests
             + string.Concat(Enumerable.Repeat("if !map.contains(1) { return -1; } ", before))
             + string.Concat(Enumerable.Range(0, loops).Select(static loop => $"var i{loop} = 0; while i{loop} + 1 < 16 && map.contains(2) {{ s += (a[i{loop}] + a[i{loop} + 1]) * map[2]; i{loop} += 2; }} "))
             + string.Concat(Enumerable.Repeat("s = s * 31 % 1000003 + n; ", before));
-        _ = Run(body, 16, loops);
+        var output = Run(body, 16, loops);
+        Assert.True(before > 0 || output.StartsWith("840\n", StringComparison.Ordinal));
         var code = GeneratedProgram.Generate(Program(body, 16), optimize: true);
 
         // The program has the body of each loop four times. Where the compiler stops, only the one in the fast loop searches again.
