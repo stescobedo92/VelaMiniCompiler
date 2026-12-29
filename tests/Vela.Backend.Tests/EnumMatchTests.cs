@@ -455,6 +455,30 @@ public sealed class EnumMatchTests
         }
     }
 
+    /// <summary>The size of a value is needed before its type is checked, so a name that two modules declare is not an error yet.</summary>
+    [Theory]
+    [InlineData("fn pick<Key>(x: Key) -> Key { return x; }", "pick<Int>(3)")]
+    [InlineData("fn pick<Key>(all: List<Key>, x: Option<Key>) -> Int { return 3; }", "pick<Int>([3], nil)")]
+    [InlineData("struct Pair<Key> { var a: Key; fn pick(x: Key) -> Key { return x; } }", "Pair<Int>(1).pick(3)")]
+    [InlineData("class Pair<Key>(start: Key) { var a: Key = start; fn pick(x: Key) -> Key { return x; } }", "Pair<Int>(1).pick(3)")]
+    [InlineData("fn pick(x: Date) -> Int { return 3; } fn show() -> Int { return 3; }", "show()")]
+    [InlineData("struct Cart { var a: Option<Int>; fn pick() -> Int { return 3; } }", "Cart(nil).pick()")]
+    public void AGenericParameterCanHaveTheNameOfTheTypesOfTwoModules(string declaration, string call)
+    {
+        const string types = "public record Key { id: Int; } public record Date { day: Int; } public enum Option { Yes, No }";
+        VelaSourceDocument[] program =
+        [
+            new(new SourceText("module shop; " + types, "shop.vela")),
+            new(new SourceText("module bank; " + types, "bank.vela")),
+            new(new SourceText($"include shop as shop;\ninclude bank as bank;\n{declaration}\nfn main() -> Void {{ print({call}); }}", "main.vela"))
+        ];
+        foreach (var options in new[] { new VelaCompileOptions(), new VelaCompileOptions { SyntaxCache = new VelaSyntaxCache() }, new VelaCompileOptions { CollectSemanticModel = true } })
+        {
+            var compilation = VelaCompiler.Compile(program, options: options);
+            Assert.False(compilation.HasErrors, string.Join("\n", compilation.Diagnostics));
+        }
+    }
+
     /// <summary>A constant is computed before the rest of the program, when nothing is known about its calls yet.</summary>
     [Theory]
     [InlineData("return match n { case 1 => 2, default => 3 };")]

@@ -127,7 +127,7 @@ internal sealed partial class CSharpEmitter
                 name = simple.Identifier;
 
                 // A local with that name is what the program means when several imports also declare it.
-                key = scope.TryLookup(name.Text, out _) ? _modules.HiddenTypeKey(name) : _modules.TypeKey(name);
+                key = scope.TryLookup(name.Text, out _) ? _modules.TypeKeyIfClear(name) : _modules.TypeKey(name);
                 break;
             case MemberAccessExpressionSyntax qualified when ResolveModule(qualified.Receiver, scope) is { } module:
                 name = qualified.Member;

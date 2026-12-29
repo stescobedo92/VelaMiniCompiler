@@ -95,8 +95,12 @@ internal sealed partial class CSharpEmitter
 
     private bool FitsInRegister(VelaType type) => LayoutOf(type) is { Fields: 1, Bytes: <= sizeof(long) };
 
-    /// <summary>Returns the type with a name, or null when no module declares it, which another part of the compiler reports.</summary>
-    private VelaType? NamedType(NamedTypeSyntax named) => DeclaredTypeKey(named) is { Length: > 0 } key ? new VelaType(key) : null;
+    /// <summary>
+    /// Returns the type that a name seems to have, or null when its module does not declare it. This is only an estimate, before
+    /// <see cref="ResolveType"/> checks the name, so it reports nothing: a generic parameter can have the name of a type.
+    /// </summary>
+    private VelaType? NamedType(NamedTypeSyntax named) =>
+        (named.Qualifier is null ? _modules.TypeKeyIfClear(named.Identifier) : DeclaredTypeKey(named)) is { Length: > 0 } key ? new VelaType(key) : null;
 
     private static bool CreatesTextOrList(SyntaxNode node) => node is InterpolatedStringExpressionSyntax or ListExpressionSyntax;
 
