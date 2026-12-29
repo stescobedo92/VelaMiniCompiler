@@ -116,6 +116,17 @@ internal sealed partial class CSharpEmitter
         _functionSpan = span;
     }
 
+    private void AddFunctionStruct(string declaration)
+    {
+        if (_openDefaults.Count != 0)
+        {
+            // The code of the call only has the name of the struct, but each copy of the default value declares another one.
+            _ = AcceptsLongCode(declaration.Length, _functionSpan);
+        }
+
+        _functionStructs!.Add(declaration);
+    }
+
     private void WriteFunctionStructs()
     {
         foreach (var declaration in _functionStructs ?? [])
@@ -225,7 +236,7 @@ internal sealed partial class CSharpEmitter
         }
 
         writer.WriteLine("}");
-        _functionStructs.Add(writer.ToString());
+        AddFunctionStruct(writer.ToString());
         return new FunctionStruct(name, fields.Length == 0 ? $"default({name})" : $"new {name}({string.Join(", ", fields.Select(static field => field.Name))})");
     }
 
@@ -376,7 +387,7 @@ internal sealed partial class CSharpEmitter
         writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         writer.WriteLine($"    public long ReadKey({CSharpType(element)} {item}, int key) => {string.Concat(reads.SkipLast(1).Select(static (read, index) => $"key == {index.ToString(CultureInfo.InvariantCulture)} ? {read} : "))}{reads[^1]};");
         writer.WriteLine("}");
-        _functionStructs.Add(writer.ToString());
+        AddFunctionStruct(writer.ToString());
         return name;
     }
 

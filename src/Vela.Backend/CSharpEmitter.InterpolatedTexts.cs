@@ -39,7 +39,7 @@ internal sealed partial class CSharpEmitter
                 continue;
             }
 
-            var (type, code) = (holes[index].Type, $"({holes[index].Code})");
+            var (type, code) = (holes[index].Type, $"({SeparateText(holes[index])})");
             if (type.IsNumeric)
             {
                 numbers.Add(parts.Count);

@@ -158,6 +158,17 @@ public sealed class AppPackageTests : IDisposable
         Assert.Equal("", VelaAppProject.Write(_folder.FullName, info, VelaAppPlatform.Web, null));
     }
 
+    [Theory]
+    [InlineData("Tasks", "Tasks")]
+    [InlineData("100% $(HOME) @(a) %41;*?", "100%25 %24%28HOME%29 %40%28a%29 %2541%3B%2A%3F")]
+    [InlineData("It's <b> & \"é\"", "It%27s &lt;b&gt; &amp; &quot;é&quot;")]
+    public void TheProjectHasTheTitleAsItIs(string title, string expected)
+    {
+        var properties = VelaAppProject.Properties(VelaAppInfo.Default("tasks") with { Title = title }, VelaAppPlatform.Desktop);
+
+        Assert.Contains($"<AssemblyTitle>{expected}</AssemblyTitle><Product>{expected}</Product>", properties, StringComparison.Ordinal);
+    }
+
     /// <summary>Java finds each function by a name that both files have to spell in the same way.</summary>
     [Fact]
     public void TheAndroidFunctionsHaveTheNamesOfTheJavaClass()
