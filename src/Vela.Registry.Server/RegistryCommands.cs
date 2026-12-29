@@ -10,7 +10,7 @@ internal static class RegistryCommands
         $"""
         vela-registry [serve]                              start the server (default)
         vela-registry init-trust --out DIR                 create the offline root key, the online targets key and 1.root.json
-        vela-registry renew-trust --dir DIR [--new-targets-key]
+        vela-registry renew-trust --dir DIR [--new-targets-key] [--new-root-key]
                                                            sign the next root with the offline key before the current one expires
         vela-registry create-admin HANDLE EMAIL            create an administrator; the password is read from stdin
         vela-registry reset-password HANDLE [--disable-two-factor]
@@ -42,7 +42,9 @@ internal static class RegistryCommands
                     RegistryTrustCommands.Initialize(Option(rest, "--out"), TimeProvider.System, output);
                     return 0;
                 case "renew-trust":
-                    RegistryTrustCommands.Renew(Option(rest, "--dir"), rest.Contains("--new-targets-key", StringComparer.Ordinal), TimeProvider.System, output);
+                    RegistryTrustCommands.Renew(
+                        Option(rest, "--dir"), rest.Contains("--new-root-key", StringComparer.Ordinal), rest.Contains("--new-targets-key", StringComparer.Ordinal),
+                        TimeProvider.System, output);
                     return 0;
                 case "create-admin" when rest.Length == 2:
                     return await WithServicesAsync(async services =>

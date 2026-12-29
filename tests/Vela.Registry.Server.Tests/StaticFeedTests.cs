@@ -36,6 +36,29 @@ public sealed class StaticFeedTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportKeepsThePublishedRoots()
+    {
+        Add("a.vpkg", TestArchive.Create("acme.a"));
+        var (trust, clock) = (Path.Combine(_root, "trust"), new TestClock());
+        var (keys, published) = (Path.Combine(trust, "keys"), Path.Combine(Feed, "tuf", "2.root.json"));
+        RegistryTrustCommands.Initialize(trust, clock, TextWriter.Null);
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, clock, TextWriter.Null);
+        Export();
+        var second = await File.ReadAllBytesAsync(published);
+
+        File.Delete(Path.Combine(keys, "2.root.json"));
+        Export();
+        Assert.Equal(second, await File.ReadAllBytesAsync(published));
+
+        clock.Advance(TimeSpan.FromDays(1));
+        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, clock, TextWriter.Null);
+        Assert.Contains("The 2.root.json of", Assert.Throws<InvalidOperationException>(Export).Message, StringComparison.Ordinal);
+        Assert.Equal(second, await File.ReadAllBytesAsync(published));
+
+        void Export() => StaticFeedExporter.Export(Packages, Feed, PublicUrl, keys, TimeSpan.FromDays(30), clock, TextWriter.Null);
+    }
+
+    [Fact]
     public async Task ExportNeverReplacesADirectoryItDidNotWrite()
     {
         Add("a.vpkg", TestArchive.Create("acme.a"));
