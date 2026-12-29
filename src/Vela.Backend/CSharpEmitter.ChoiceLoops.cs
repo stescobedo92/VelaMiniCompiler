@@ -336,9 +336,15 @@ internal sealed partial class CSharpEmitter
                 conditions.Add($"{end} != int.{(isUp ? "MaxValue" : "MinValue")}");
             }
 
-            var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
+            var identifier = _rangeIdentifier.ToString(CultureInfo.InvariantCulture);
             var count = (isUp ? $"(long)({end}) - {variable.CSharpCode}" : $"(long){variable.CSharpCode} - ({end})") + (isInclusive ? " + 1" : string.Empty);
-            return ChoiceLines([.. loop.Body.Statements.SkipLast(1)], scope, identifier, new ChoiceRange(loop.Syntax, name, variable, count, variable.CSharpCode, isUp, [.. conditions]));
+            var lines = ChoiceLines([.. loop.Body.Statements.SkipLast(1)], scope, identifier, new ChoiceRange(loop.Syntax, name, variable, count, variable.CSharpCode, isUp, [.. conditions]));
+            if (lines is not null)
+            {
+                _rangeIdentifier++;
+            }
+
+            return lines;
         });
 
         bool IsCursor(SyntaxNode node) => node is NameExpressionSyntax used && used.Identifier.Text == name;
