@@ -77,23 +77,26 @@ internal sealed partial class CSharpEmitter
             return named.TypeArguments.All(FitsInRegister);
         }
 
-        return FitsInRegisters(new VelaType(DeclaredTypeKey(named)));
+        return NamedType(named) is { } declared && FitsInRegisters(declared);
     }
 
     /// <summary>Whether each field of a value fits in a register, and they are few.</summary>
     private bool FitsInRegisters(VelaType type) =>
         EnumOf(type) is { IsAlgebraic: true } symbol ? GetAlgebraicLayout(symbol).FitsInRegisters
-        : IsValueRecord(type) ? FitInRegisters(_records[type.Name].Parameters)
-        : IsStruct(type) ? FitInRegisters(_objects[type.Name].Parameters)
+        : IsValueRecord(type) ? AreFewAndSmall(_records[type.Name].Parameters)
+        : IsStruct(type) ? AreFewAndSmall(_objects[type.Name].Parameters)
         : FitsInRegister(type);
 
-    private bool FitInRegisters(IReadOnlyList<ParameterSyntax> fields) =>
+    private bool AreFewAndSmall(IReadOnlyList<ParameterSyntax> fields) =>
         fields.Count <= MaximumRegisterFields && fields.All(field => FitsInRegister(field.Type));
 
     private bool FitsInRegister(TypeSyntax type) =>
-        type is NamedTypeSyntax { QuestionToken: null } named && FitsInRegister(new VelaType(DeclaredTypeKey(named)));
+        type is NamedTypeSyntax { QuestionToken: null } named && NamedType(named) is { } declared && FitsInRegister(declared);
 
     private bool FitsInRegister(VelaType type) => LayoutOf(type) is { Fields: 1, Bytes: <= sizeof(long) };
+
+    /// <summary>Returns the type with a name, or null when no module declares it, which another part of the compiler reports.</summary>
+    private VelaType? NamedType(NamedTypeSyntax named) => DeclaredTypeKey(named) is { Length: > 0 } key ? new VelaType(key) : null;
 
     private static bool CreatesTextOrList(SyntaxNode node) => node is InterpolatedStringExpressionSyntax or ListExpressionSyntax;
 

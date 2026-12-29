@@ -365,6 +365,7 @@ public sealed class EnumMatchTests
     [InlineData(true, "x: Light, point: Point", "case Red => 1.0, case Green => point.x")]
     [InlineData(true, "x: Light, item: Item", "case Red => 1.0, case Green => item.price")]
     [InlineData(true, "x: Light, place: Place", "case Red => 1.0, case Green => place.x")]
+    [InlineData(true, "x: Light, bill: Bill", "case Red => 1.0, case Green => bill.price")]
     [InlineData(false, "x: Light, order: Order", "case Red => 1.0, case Green => order.price")]
     [InlineData(false, "x: Light, line: Line", "case Red => 1.0, case Green => line.width")]
     [InlineData(false, "x: Light, area: Area", "case Red => 1.0, case Green => area.x")]
@@ -375,6 +376,7 @@ public sealed class EnumMatchTests
             record Point { x: Double; y: Double; }
             record Item { name: Text; price: Double; light: Light; }
             record Order { name: Text; price: Double; light: Light; count: Int; }
+            record Bill { name: Text; price: Double; light: Light; count: Int; tax: Double; }
             record Line { start: Point; width: Double; }
             struct Place { var x: Double; var y: Double; var light: Light; }
             struct Area { var x: Double; var y: Double; var width: Double; var height: Double; }
@@ -427,6 +429,30 @@ public sealed class EnumMatchTests
             """;
         Assert.Equal(keepsTest ? 1 : 0, GeneratedProgram.Generate(source, optimize: true).Split("Unreachable exhaustive Vela match.").Length - 1);
         Assert.Equal(["2", "5"], Lines(GeneratedProgram.RunBothWays(source)));
+    }
+
+    /// <summary>The size of a value is needed before its type is checked, and the error has to say where the name is.</summary>
+    [Theory]
+    [InlineData("fn pick(x: nowhere.Item) -> Int { return 1; }")]
+    [InlineData("fn pick(x: shop.Itm) -> Int { return 1; }")]
+    [InlineData("fn pick(x: nowhere.Item?) -> Int { return 1; }")]
+    [InlineData("fn pick(x: Result<nowhere.Item, Int>) -> Int { return 1; }")]
+    [InlineData("struct Cart { var item: nowhere.Item; fn pick() -> Int { return 1; } }")]
+    [InlineData("record Cart { item: shop.Itm; fn pick() -> Int { return 1; } }")]
+    [InlineData("struct Cart { var item: shop.Itm; } fn pick(x: Cart) -> Int { return 1; }")]
+    [InlineData("enum Cart { Full(item: shop.Itm), Empty } fn pick(x: Cart) -> Int { return 1; }")]
+    public void ATypeThatNoModuleDeclaresIsAnError(string declaration)
+    {
+        VelaSourceDocument[] program =
+        [
+            new(new SourceText("module shop; public record Item { id: Int; }", "shop.vela")),
+            new(new SourceText($"include shop as shop;\n{declaration}\nfn main() -> Void {{ print(1); }}", "main.vela"))
+        ];
+        foreach (var options in new[] { new VelaCompileOptions(), new VelaCompileOptions { SyntaxCache = new VelaSyntaxCache() }, new VelaCompileOptions { CollectSemanticModel = true } })
+        {
+            var compilation = VelaCompiler.Compile(program, options: options);
+            Assert.Contains(compilation.Diagnostics, item => item.Code == "VEL3044" && compilation.MapDiagnostic(item).Source.FilePath == "main.vela");
+        }
     }
 
     /// <summary>A constant is computed before the rest of the program, when nothing is known about its calls yet.</summary>
