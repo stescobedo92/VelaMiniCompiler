@@ -1754,20 +1754,22 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], value.Type, valueSyntax.Span);
                 var element = Coerce(receiver.Type.TypeArguments[0], value, valueSyntax);
                 var location = SourceLocationCode(index);
-                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var written))
+                var place = LinearElement(index);
+                string Write(string position, string written) => place is null ? ElementWrite(receiver, position, written, location) : $"{place} = {written}";
+                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var kept))
                 {
-                    return new ExpressionResult(receiver.Type.TypeArguments[0], ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location));
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], Write(indexValue.Code, $"{loop.Names[kept]} = {element.Code}"));
                 }
 
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
-                    Build = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
-                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } place ? null : new PendingStore(element)
+                    Build = () => Write(indexValue.Code, element.Code),
+                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } position ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
-                        Place = $"{target.Code}[{place}]",
+                        Place = $"{target.Code}[{position}]",
                         IsFixed = target.Reads.Count == 0 && PureOf(indexValue) is { Reads.Count: 0 },
-                        Assign = name => ElementWrite(receiver, VerifiedIndex(indexValue), name, location),
+                        Assign = name => Write(VerifiedIndex(indexValue), name),
                         Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
                     }
                 };
@@ -2175,12 +2177,13 @@ internal sealed partial class CSharpEmitter
     /// <summary>
     /// Emits a C# interpolated string formatted with the invariant culture. The interpolated string handler
     /// formats into a pooled buffer without boxing value types, so the only allocation is the resulting string,
-    /// and output does not depend on the machine's culture.
+    /// and output does not depend on the machine's culture. The optimizer has shorter ways for the common texts.
     /// </summary>
     private ExpressionResult EmitInterpolatedString(InterpolatedStringExpressionSyntax interpolated, Scope scope)
     {
         var awaits = _awaits;
         var builder = new StringBuilder();
+        var holes = new ExpressionResult[interpolated.Holes.Count];
         for (var index = 0; index < interpolated.TextTokens.Count; index++)
         {
             AppendInterpolatedText(builder, interpolated.TextTokens[index].Value as string ?? string.Empty);
@@ -2201,15 +2204,16 @@ internal sealed partial class CSharpEmitter
                 RequireValue(hole, interpolated.Holes[index]);
             }
 
+            holes[index] = hole;
+
             // Parentheses keep ':' and '?' in the hole from being read as a format specifier.
             builder.Append("{(").Append(hole.Code).Append(")}");
         }
 
         // The handler that avoids boxing lives on the stack, and C# cannot keep it while it waits.
-        var format = _awaits == awaits
-            ? "string.Create(global::System.Globalization.CultureInfo.InvariantCulture, $\""
-            : "global::System.FormattableString.Invariant($\"";
-        return new ExpressionResult(VelaType.Text, $"{format}{builder}\")");
+        return new ExpressionResult(VelaType.Text, _awaits == awaits
+            ? InterpolatedText(interpolated, holes, builder.ToString())
+            : $"global::System.FormattableString.Invariant($\"{builder}\")");
     }
 
     private static void AppendInterpolatedText(StringBuilder builder, string text)

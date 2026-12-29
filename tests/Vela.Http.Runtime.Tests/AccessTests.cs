@@ -124,31 +124,54 @@ public sealed class AccessTests
     {
         var (secret, clock) = (Secret(), new Clock());
         Func<string> read = () => "k1:" + secret;
-        var errors = new StringWriter();
-        var original = Console.Error;
-        await using var server = HttpServer.Create("127.0.0.1", 0, clock);
+        using var errors = new StringWriter();
+
+        // The console belongs to every test, and those of other classes can warn about their own keys at the same time.
+        await using var server = new HttpServer("127.0.0.1", 0) { Clock = clock, Errors = TextWriter.Synchronized(errors) };
         server.UseJwtKeys("issuer", "api", () => read());
         server.Route("GET", "/x", static request => VelaHttpResults.Response(200, request.Subject));
         using var client = Start(server);
         var token = server.IssueToken("ada", Roles(), 60);
+        foreach (var broken in new Func<string>[] { () => throw new IOException("private path"), () => $"k1:{secret}\nk2:short-private" })
+        {
+            read = broken;
+            clock.Advance(JwtKeys.Refresh);
+            Assert.Equal(HttpStatusCode.OK, (await Get(client, "/x", token)).Status);
+        }
+
+        var line = Assert.Single(errors.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries), static line => line.Contains("JWT", StringComparison.Ordinal));
+        Assert.Contains("IOException", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("private", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AServerWithoutALogWarnsInTheConsole()
+    {
+        var (secret, clock) = (Secret(), new Clock());
+        var keys = "k1:" + secret;
+        await using var server = HttpServer.Create("127.0.0.1", 0, clock);
+        server.UseJwtKeys("issuer", "api", () => keys);
+        server.Route("GET", "/x", static request => VelaHttpResults.Response(200, request.Subject));
+        using var client = Start(server);
+        var token = server.IssueToken("ada", Roles(), 60);
+
+        // It stays open, because the server of another test can still be writing to it.
+        var errors = new StringWriter();
+        var original = Console.Error;
         Console.SetError(TextWriter.Synchronized(errors));
         try
         {
-            foreach (var broken in new Func<string>[] { () => throw new IOException("private path"), () => $"k1:{secret}\nk2:short-private" })
-            {
-                read = broken;
-                clock.Advance(JwtKeys.Refresh);
-                Assert.Equal(HttpStatusCode.OK, (await Get(client, "/x", token)).Status);
-            }
+            // No other test has a mistake in line 9, so its warnings do not count here.
+            keys += new string('\n', 8) + "k9:short";
+            clock.Advance(JwtKeys.Refresh);
+            Assert.Equal(HttpStatusCode.OK, (await Get(client, "/x", token)).Status);
         }
         finally
         {
             Console.SetError(original);
         }
 
-        var line = Assert.Single(errors.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries), static line => line.Contains("JWT", StringComparison.Ordinal));
-        Assert.Contains("IOException", line, StringComparison.Ordinal);
-        Assert.DoesNotContain("private", line, StringComparison.Ordinal);
+        Assert.Contains("Line 9 of the JWT keys", errors.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
