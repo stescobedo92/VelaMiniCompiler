@@ -116,12 +116,25 @@ public sealed class VelaType
         ["Mask4"] = Mask4,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The most characters of a name that messages show whole and that the compiler repeats without a limit. A type that
+    /// repeats another one can have a name much longer than the program that uses it, because its arguments are shared objects.
+    /// </summary>
+    internal const int LongName = 512;
+
     public VelaType(string name, IReadOnlyList<VelaType>? typeArguments = null, string? displayName = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         Name = name;
         DisplayName = displayName ?? name;
         TypeArguments = typeArguments ?? [];
+        var size = (long)name.Length;
+        for (var index = 0; index < TypeArguments.Count; index++)
+        {
+            size += TypeArguments[index].Size + 2;
+        }
+
+        Size = (int)Math.Min(size, int.MaxValue);
     }
 
     /// <summary>Gets the identity of the type: unique in a compilation, even when several modules reuse a name.</summary>
@@ -131,6 +144,9 @@ public sealed class VelaType
     public string DisplayName { get; }
 
     public IReadOnlyList<VelaType> TypeArguments { get; }
+
+    /// <summary>Gets how many characters the name of the type has with its arguments, or <see cref="int.MaxValue"/> when there are more.</summary>
+    internal int Size { get; }
 
     /// <summary>Returns the built-in type without type arguments that source code calls <paramref name="name"/>.</summary>
     internal static bool TryGetBuiltIn(string name, [NotNullWhen(true)] out VelaType? type) => BuiltIns.TryGetValue(name, out type);
@@ -193,5 +209,6 @@ public sealed class VelaType
 
     public override string ToString() => TypeArguments.Count == 0
         ? DisplayName
+        : Size > LongName ? DisplayName + "<...>"
         : $"{DisplayName}<{string.Join(", ", TypeArguments.Select(static type => type.ToString()))}>";
 }

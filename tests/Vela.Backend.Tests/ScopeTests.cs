@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Vela.Core.Source;
 using Xunit;
 
@@ -82,6 +83,20 @@ public sealed class ScopeTests
         var compilation = VelaCompiler.Compile(new SourceText("fn main() -> Void { for item in [1] { print(item); } for item in [2] { print(item); } }"));
         Assert.Empty(compilation.Diagnostics);
         Assert.DoesNotContain("item__2", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
+    /// <summary>C# rejects a name that a block around the variable, or one inside its block, already has.</summary>
+    [Theory]
+    [InlineData("if true { let item = 1; print(item); } let item = 2; print(item);", "item item__2")]
+    [InlineData("if true { if true { let item = 1; print(item); } } if true { let item = 2; print(item); } let item = 3; print(item);", "item item item__2")]
+    [InlineData("if true { if true { let item = 1; print(item); } let item = 2; print(item); } if true { let item = 3; print(item); }", "item item__2 item")]
+    [InlineData("let item = 1; print(item); if true { let item = 2; print(item); if true { let item = 3; print(item); } } if true { let item = 4; print(item); }", "item item__2 item__3 item__2")]
+    [InlineData("if true { let item = 1; print(item); } let run = fn() -> Int { let item = 2; return item; }; print(run()); if true { let item = 3; print(item); }", "item item item")]
+    public void AVariableOnlyChangesItsNameWhenAnotherBlockNeedsIt(string statements, string names)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"fn main() -> Void {{ {statements} }}"));
+        Assert.Empty(compilation.Diagnostics);
+        Assert.Equal(names, string.Join(' ', Regex.Matches(compilation.GeneratedSource!, @"\bint (item\w*) =").Select(static match => match.Groups[1].Value)));
     }
 
     [Fact]

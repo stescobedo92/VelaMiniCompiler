@@ -115,6 +115,37 @@ public sealed class CallbackAndCapabilityTests
         Assert.Contains("vela_buffer_release", header, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("1.2.0-beta.1+5", "v1.2.0-beta.1+5 ")]
+    [InlineData("1.0 */ int x; /*", "v1.0____int_x____ ")]
+    [InlineData("1\n#define A", "v1__define_A ")]
+    [InlineData("1\\\n\u2028é", "v1____ ")]
+    public void AHeaderNamesThePackageOnlyInItsComment(string version, string expected)
+    {
+        var export = new VelaFfiExport("echo", "vela_acme_echo", ["Int"], "Int");
+
+        var header = VelaAbiHeaderWriter.Write(VelaAbiManifest.Create("acme", version, "win-x64", "acme.dll", [export]));
+
+        var comment = Assert.Single(header.Split('\n'), static line => line.StartsWith("/* package: ", StringComparison.Ordinal));
+        Assert.Contains(expected, comment, StringComparison.Ordinal);
+        Assert.Equal(comment.Length - 2, comment.IndexOf("*/", StringComparison.Ordinal));
+        Assert.Equal(VelaAbiHeaderWriter.Write(VelaAbiManifest.Create("acme", "1", "win-x64", "acme.dll", [export])).Split('\n').Length, header.Split('\n').Length);
+    }
+
+    [Fact]
+    public void TheNamesOfAnImportedLibraryAreTextsOfTheProgram()
+    {
+        const string name = "a\"\n\u2028b";
+        var manifest = VelaAbiManifest.Create("vela.echo", "0.1.0", "win-x64", name + ".dll", [new VelaFfiExport("echo", name, ["Int"], "Int")]);
+
+        var compilation = VelaCompiler.Compile(
+            new SourceText("include vela.echo as echo; fn main() -> Int { return echo.echo(1); }", "app.vela"),
+            [new VelaLibraryImport("vela.echo", "echo.dll", manifest)]);
+
+        Assert.False(compilation.HasErrors);
+        Assert.Contains("[LibraryImport(\"a\\\"\\n\\u2028b\", EntryPoint = \"a\\\"\\n\\u2028b\")]", compilation.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void LibraryExportUsesAbiV2StatusOutProtocol()
     {

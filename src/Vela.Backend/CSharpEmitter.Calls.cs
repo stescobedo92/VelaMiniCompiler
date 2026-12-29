@@ -360,6 +360,8 @@ internal sealed partial class CSharpEmitter
             }
         }
 
+        EarlierParameters? earlier = null;
+        var counted = _longCode;
         for (var index = 0; index < types.Length; index++)
         {
             if (bound[index] is not null)
@@ -370,7 +372,14 @@ internal sealed partial class CSharpEmitter
             var type = types[index].Substitute(typeArguments);
             if (parameters[index].DefaultValue is { } defaultValue)
             {
-                bound[index] = new BoundArgument(EmitDefaultValue(defaultValue, target, types, bound, index, typeArguments, scope), defaultValue);
+                if (earlier is null || earlier.TypeArguments != typeArguments.Count)
+                {
+                    // The last default value determined a type argument, which the types of the parameters before it can use.
+                    earlier?.KeepRead(bound);
+                    earlier = new EarlierParameters(scope, typeArguments.Count);
+                }
+
+                bound[index] = new BoundArgument(EmitDefaultValue(defaultValue, target, types, bound, index, typeArguments, earlier), defaultValue) { IsDefault = true };
                 InferTypeArguments(types[index], bound[index]!.Value.Type, target.GenericNames, typeArguments);
             }
             else
@@ -383,12 +392,16 @@ internal sealed partial class CSharpEmitter
             order.Add(index);
         }
 
+        earlier?.KeepRead(bound);
+        counted = _longCode - counted;
         CompleteTypeArguments(call, target, typeArguments, reportsMissing: isComplete && call.TypeArguments.Count == 0);
         var codes = new string[types.Length];
+        var defaults = 0L;
         for (var index = 0; index < codes.Length; index++)
         {
             var type = types[index].Substitute(typeArguments);
             var argument = bound[index]!;
+            var start = _diagnostics.Items.Count;
             if (values is null)
             {
                 codes[index] = ConvertCode(type, argument.Value, argument.Source);
@@ -404,6 +417,18 @@ internal sealed partial class CSharpEmitter
             {
                 codes[index] = $"VelaCalls.Keep<{CSharpType(type)}>({codes[index]}, out var {argument.Kept})";
             }
+
+            if (argument.IsDefault)
+            {
+                KeepDefaultDiagnostics((ExpressionSyntax)argument.Source, start);
+                defaults += codes[index].Length;
+            }
+        }
+
+        // The code of a default value is not in the source of the call. The calls inside it already counted a part.
+        if (defaults != 0 && (!AcceptsDefaults(defaults, call.Span) || (defaults > VelaType.LongName && !AcceptsLongCode(Math.Max(defaults - counted, 0), call.Span))))
+        {
+            return string.Empty;
         }
 
         if (structs is not null)
@@ -499,50 +524,52 @@ internal sealed partial class CSharpEmitter
     /// is not a constant is kept in a C# variable, so the call evaluates it only once.
     /// </summary>
     private ExpressionResult EmitDefaultValue(
-        ExpressionSyntax defaultValue, CallTarget target, VelaType[] types, BoundArgument?[] bound, int index, Dictionary<string, VelaType> typeArguments, Scope scope)
+        ExpressionSyntax defaultValue, CallTarget target, VelaType[] types, BoundArgument?[] bound, int index, Dictionary<string, VelaType> typeArguments, EarlierParameters earlier)
     {
+        if (_sizeError is not null)
+        {
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
         var expected = IsDetermined(types[index], target.GenericNames, typeArguments) ? types[index].Substitute(typeArguments) : null;
         if (defaultValue is LiteralExpressionSyntax)
         {
-            return EmitExpression(defaultValue, scope, expected);
+            return EmitExpression(defaultValue, earlier.Scope, expected);
         }
 
-        var defaults = scope.Detach();
-        var symbols = new VariableSymbol[index];
-        for (var previous = 0; previous < index; previous++)
+        for (var previous = earlier.Symbols.Count; previous < index; previous++)
         {
             var type = types[previous].Substitute(typeArguments);
             var value = bound[previous]!.Value;
-            symbols[previous] = value.IsConstant && value.Type.IsSameAs(type)
-                ? new VariableSymbol(type, false, value.Code, value.IntConstant, IsConstant: true) { Range = HasRange(type) ? RangeOf(value) : null }
+            var symbol = value.IsConstant && value.Code.Length <= MaximumRepeatedConstant && value.Type.IsSameAs(type)
+                ? new VariableSymbol(type, false, value.Code, value.IntConstant, IsConstant: true) { Range = HasRange(type) ? RangeOf(value) : null, TextLength = value.TextLength }
                 : new VariableSymbol(type, false, bound[previous]!.Kept ?? "__velaCallArg" + (_callArgumentIdentifier++).ToString(CultureInfo.InvariantCulture));
-            _ = defaults.TryAdd(target.Parameters[previous].Identifier.Text, symbols[previous]);
+            earlier.Symbols.Add(symbol);
+            _ = earlier.Scope.TryAdd(target.Parameters[previous].Identifier.Text, symbol);
         }
 
-        var result = EmitDefaultValue(defaultValue, defaults, expected, target.GenericNames.Count == 0 ? null : (target.GenericNames, typeArguments));
-        foreach (var (previous, symbol) in symbols.Index())
-        {
-            if (symbol is { IsRead: true, IsConstant: false })
-            {
-                bound[previous]!.Kept = symbol.CSharpCode;
-            }
-        }
-
-        return result;
+        return EmitDefaultValue(defaultValue, new Scope(earlier.Scope), expected, target.GenericNames.Count == 0 ? null : (target.GenericNames, typeArguments));
     }
 
     private ExpressionResult EmitDefaultValue(
-        ExpressionSyntax defaultValue, Scope defaults, VelaType? expected, (IReadOnlyCollection<string> Names, Dictionary<string, VelaType> Arguments)? types = null)
+        ExpressionSyntax defaultValue, Scope defaults, VelaType? expected, (IReadOnlyCollection<string> Names, Dictionary<string, VelaType> Arguments)? types = null, bool isDeclaration = false)
     {
+        if (!isDeclaration && HasReportedError(defaultValue))
+        {
+            return new ExpressionResult(VelaType.Unknown, "default");
+        }
+
+        var start = _diagnostics.Items.Count;
         var outer = (_isEmittingDefaultValue, _defaultValueTypes);
         (_isEmittingDefaultValue, _defaultValueTypes) = (true, types);
         try
         {
-            return EmitExpression(defaultValue, defaults, expected);
+            return EmitNestedDefault(defaultValue, defaults, expected);
         }
         finally
         {
             (_isEmittingDefaultValue, _defaultValueTypes) = outer;
+            KeepDefaultDiagnostics(defaultValue, start);
         }
     }
 
@@ -596,7 +623,33 @@ internal sealed partial class CSharpEmitter
 
         public SyntaxNode Source { get; } = source;
 
+        /// <summary>Whether the call leaves out the parameter.</summary>
+        public bool IsDefault { get; init; }
+
         /// <summary>The C# variable that keeps the value for the default value of a later parameter, or null.</summary>
         public string? Kept { get; set; }
+    }
+
+    /// <summary>The parameters that the default values of the next ones can read in a call.</summary>
+    private sealed class EarlierParameters(Scope caller, int typeArguments)
+    {
+        /// <summary>How many type arguments of the call were known when the symbols got their types.</summary>
+        public int TypeArguments { get; } = typeArguments;
+
+        public Scope Scope { get; } = caller.Detach();
+
+        public List<VariableSymbol> Symbols { get; } = [];
+
+        /// <summary>Keeps in a C# variable the value of each parameter that a default value read.</summary>
+        public void KeepRead(BoundArgument?[] bound)
+        {
+            foreach (var (index, symbol) in Symbols.Index())
+            {
+                if (symbol is { IsRead: true, IsConstant: false })
+                {
+                    bound[index]!.Kept = symbol.CSharpCode;
+                }
+            }
+        }
     }
 }
