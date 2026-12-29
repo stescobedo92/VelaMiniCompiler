@@ -452,7 +452,7 @@ public static class VelaDebugger
         }
     }
 
-    private static string FriendlyType(Type type)
+    internal static string FriendlyType(Type type)
     {
         if (type.IsArray)
         {

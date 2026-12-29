@@ -453,7 +453,7 @@ internal sealed partial class CSharpEmitter
         {
             // .NET would show the name that the type has in C#.
             _writer.WriteLine();
-            _writer.WriteLine($"public override string ToString() => typeof({EscapeIdentifier(symbol.Key)}{genericSuffix}).ToString().Replace({QuoteString(symbol.Key)}, {QuoteString(declaration.Identifier.Text)}, global::System.StringComparison.Ordinal);");
+            _writer.WriteLine($"public override string ToString() => typeof({EscapeIdentifier(symbol.Key)}{genericSuffix}).ToString().Replace({QuoteString(symbol.Key)}, {QuoteString(declaration.Identifier.Text)});");
         }
 
         var previousObject = _currentObject;

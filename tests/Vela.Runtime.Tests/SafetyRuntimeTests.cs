@@ -44,6 +44,12 @@ public sealed class SafetyRuntimeTests
     [InlineData(typeof(int), "Int32")]
     public void TheNameOfATypeIsTheOneOfTheProgram(Type type, string expected) => Assert.Equal(expected, VelaTypeName.Of(type));
 
+    [Theory]
+    [InlineData(typeof(__t0__Task), "Task")]
+    [InlineData(typeof(List<__t0__Task>[]), "List<Task>[]")]
+    [InlineData(typeof(int?), "Int32?")]
+    public void TheDebuggerShowsTheNameOfTheProgram(Type type, string expected) => Assert.Equal(expected, VelaDebugger.FriendlyType(type));
+
     private sealed class __t0__Task;
 
     private sealed class __t10_my_ustock_da_Item;
