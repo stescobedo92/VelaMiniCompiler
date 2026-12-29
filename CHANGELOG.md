@@ -48,10 +48,11 @@
 - The compiler no longer crashes on a `while` loop inside a `for` that calls a function with more than one statement, or one that calls itself.
 - A function that returns `Text` can end with an assignment such as `part = text.slice(part, 0, 2);`. With the optimizer it did not compile.
 - A function value can create a small `Array<Int>`, such as `Array<Int>(4)`. With the optimizer it did not compile.
+- With the optimizer, a function value can call a function named `Invoke`, which never ended, and it can read a `Bool` constant of its function. The default function of a parameter can read several parameters before it, also when a loop calls it. The last two did not compile.
 - A parameter, or the variable of a `for`, a `match` or a `catch`, can have the name of a function that the same block calls. The call finds the function, as it already did for a `let`. The default value of a parameter could use a variable of the caller with the name of its function, so compile again a program with such names.
 - A type or a function can have the name `System` or that of a member that every type has, such as `Equals` or `ToString`. A script can have a function named `script`. In a type, a method named `Equals` or `ReferenceEquals` that receives two values of type `Any` is the error `VEL3000`, instead of one of C#.
-- A field can have the name of a type of the generated code, such as `Task` or `Stack`, also in a call that names its arguments in another order. A class or a struct with one of these names shows it when it is printed, instead of `__t0__Task`.
-- A library can export with `ffi` a function of a file with `module`, or one named `Task` or `Stack`.
+- A field can have the name of a type of the generated code, such as `Task` or `Stack`, also in a call that names its arguments in another order. A class or a struct with one of these names shows it when it is printed and in the messages about services, instead of `__t0__Task`.
+- A library can export with `ffi` a function of a file with `module`, or one named `Task` or `Stack`. A parameter of that function can be named `Program` or `result`.
 - A field of a struct that is declared without `var` can be an optional `Text` or an optional interface.
 - **`match` over two texts that are joined compares the whole text.** `match a + b { case "ab" => 1, default => 2 }` compared only `b` and then joined `a` to the result. `match x > 1.0 { ... }` did not compile without parentheses.
 - **Debugger:** a program can be debugged when the default value of a parameter is a function that does not read every parameter before it.
