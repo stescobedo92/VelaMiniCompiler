@@ -220,6 +220,25 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program("Small(n: Int)"), cache, 2);
     }
 
+    /// <summary>A method of a large record stays a call, and another file can decide the size of a field.</summary>
+    [Fact]
+    public void AMethodWithAMatchDependsOnTheFieldsOfItsRecord()
+    {
+        static VelaSourceDocument[] Program(string fields) =>
+        [
+            Unit("size.vela", $"record Size {{ {fields} }}"),
+            Unit("item.vela", "enum Light { Red, Green }\nrecord Item { light: Light; size: Size; fn price() -> Int { return match self.light { case Red => 1, case Green => 2 }; } }"),
+            Unit("use.vela", "fn use(items: List<Item>) -> Int { var sum = 0; for item in items { sum += item.price(); } return sum; }"),
+            Unit("other.vela", "fn other() -> Int { let a = 1; return a; }"),
+            Unit("main.vela", "fn main() -> Int { let n = other(); return n + use([]); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("x: Int;"), cache, 0);
+        AssertSameAsClean(Program("x: Int;"), cache, 4);
+        AssertSameAsClean(Program("x: Int; y: Int;"), cache, 1);
+    }
+
     /// <summary>Two records that contain each other are objects, whichever the compiler finds first.</summary>
     [Theory]
     [InlineData(3, "record First { size: Int; fn go(a: A) -> Int { return a.n + 1; } }")]

@@ -88,9 +88,9 @@ internal sealed partial class CSharpEmitter
         };
     }
 
-    private void WriteInliningHint(FunctionDeclarationSyntax function)
+    private void WriteInliningHint(FunctionDeclarationSyntax function, TypeSymbol? owner)
     {
-        if (ShortValueNodes(function) is not { } nodes)
+        if (ShortValueNodes(function, owner) is not { } nodes)
         {
             return;
         }
@@ -104,14 +104,15 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Whether a function gets the inlining hint.</summary>
-    private bool IsShort(FunctionDeclarationSyntax function) => ShortValueNodes(function) is not null;
+    private bool IsShort(FunctionDeclarationSyntax function, TypeSymbol? owner) => ShortValueNodes(function, owner) is not null;
 
     /// <summary>
     /// Returns the nodes of a function that only returns a short expression, or the one that a match picks, or null for any
     /// other. Its checks make it look large to .NET, which would then call it instead of computing the expression in the loop
     /// that needs it. A call also copies every field of an enum with data, and the loop only needs the ones of one variant.
     /// </summary>
-    private int? ShortValueNodes(FunctionDeclarationSyntax function)
+    /// <param name="owner">The type that has the method, or null for a function.</param>
+    private int? ShortValueNodes(FunctionDeclarationSyntax function, TypeSymbol? owner)
     {
         if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
             || OnlyValue(function) is not { } result)
@@ -127,7 +128,7 @@ internal sealed partial class CSharpEmitter
             nodes += CountsAsNode(node) ? 1 : 0;
             var isMatch = node is MatchExpressionSyntax or MatchStatementSyntax;
             hasMatch |= isMatch;
-            if (nodes > limit || (isMatch && !(IsCalledOften(function) && function.Parameters.All(parameter => FitsInRegisters(parameter.Type)))) || node is LambdaExpressionSyntax
+            if (nodes > limit || (isMatch && !(IsCalledOften(function) && ReceivesSmallValues(function, owner))) || node is LambdaExpressionSyntax
                 || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
             {
                 return null;

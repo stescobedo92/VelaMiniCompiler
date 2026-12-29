@@ -11,8 +11,8 @@ namespace Vela.Backend;
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
-    /// <summary>The most fields of a struct that .NET keeps in registers.</summary>
-    private const int MaximumRegisterFields = 4;
+    /// <summary>The most fields of a value that .NET keeps in registers. An enum with data also has a tag.</summary>
+    private const int MaximumRegisterFields = 3;
 
     /// <summary>
     /// What the calls of a program say about its functions and methods. They are known by name, without the type of the
@@ -48,15 +48,18 @@ internal sealed partial class CSharpEmitter
     /// Whether a function with a match is better as a call. Without the test of the last case it would be so short that .NET
     /// expands it even without the hint.
     /// </summary>
-    private bool StaysCall(FunctionDeclarationSyntax function) =>
-        _optimize && !function.Parameters.All(parameter => FitsInRegisters(parameter.Type)) && !OperationTree.Walk(function.Body).Where(CountsAsNode).Skip(MaximumShortNodes).Any();
+    /// <param name="owner">The type that has the method, or null for a function.</param>
+    private bool StaysCall(FunctionDeclarationSyntax function, TypeSymbol? owner) =>
+        _optimize && !ReceivesSmallValues(function, owner) && !OperationTree.Walk(function.Body).Where(CountsAsNode).Skip(MaximumShortNodes).Any();
 
     /// <summary>
-    /// Whether .NET can keep a parameter in registers, with each field of an enum in one of them. When it expands a match over
-    /// a larger value, it only keeps the fields that the match reads, and writes them back before the next call that takes the
-    /// whole value. That call waits for them, which costs more than calling the function with the match. The same happens to a
-    /// record of several fields.
+    /// Whether .NET can keep all that a function receives in registers, also the object of a method. When it expands a match
+    /// over a larger value, it only keeps the fields that the match reads, and writes them back before the next call that takes
+    /// the whole value. That call waits for them, which costs more than calling the function with the match.
     /// </summary>
+    private bool ReceivesSmallValues(FunctionDeclarationSyntax function, TypeSymbol? owner) =>
+        function.Parameters.All(parameter => FitsInRegisters(parameter.Type)) && (owner is null || FitsInRegisters(owner.ToType()));
+
     private bool FitsInRegisters(TypeSyntax? type)
     {
         if (type is not NamedTypeSyntax named)
@@ -74,9 +77,18 @@ internal sealed partial class CSharpEmitter
             return named.TypeArguments.All(FitsInRegister);
         }
 
-        var declared = new VelaType(DeclaredTypeKey(named));
-        return EnumOf(declared) is { IsAlgebraic: true } symbol ? GetAlgebraicLayout(symbol).FitsInRegisters : FitsInRegister(declared);
+        return FitsInRegisters(new VelaType(DeclaredTypeKey(named)));
     }
+
+    /// <summary>Whether each field of a value fits in a register, and they are few.</summary>
+    private bool FitsInRegisters(VelaType type) =>
+        EnumOf(type) is { IsAlgebraic: true } symbol ? GetAlgebraicLayout(symbol).FitsInRegisters
+        : IsValueRecord(type) ? FitInRegisters(_records[type.Name].Parameters)
+        : IsStruct(type) ? FitInRegisters(_objects[type.Name].Parameters)
+        : FitsInRegister(type);
+
+    private bool FitInRegisters(IReadOnlyList<ParameterSyntax> fields) =>
+        fields.Count <= MaximumRegisterFields && fields.All(field => FitsInRegister(field.Type));
 
     private bool FitsInRegister(TypeSyntax type) =>
         type is NamedTypeSyntax { QuestionToken: null } named && FitsInRegister(new VelaType(DeclaredTypeKey(named)));

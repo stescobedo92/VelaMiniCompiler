@@ -524,7 +524,7 @@ internal sealed partial class CSharpEmitter
         string[] objectGenericNames,
         Scope constructorScope)
     {
-        if (TryReuse(function, owner, out var mark))
+        if (TryReuse(function, owner, container, out var mark))
         {
             return;
         }
@@ -565,7 +565,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
-        _staysCall = StaysCall(function);
+        _staysCall = StaysCall(function, container);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
 
         foreach (var parameter in function.Parameters)
@@ -592,7 +592,7 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        WriteInliningHint(function);
+        WriteInliningHint(function, container);
         _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -741,7 +741,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
-        if (TryReuse(function, null, out var mark))
+        if (TryReuse(function, null, null, out var mark))
         {
             return;
         }
@@ -782,7 +782,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
-        _staysCall = StaysCall(function);
+        _staysCall = StaysCall(function, null);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();
@@ -826,7 +826,7 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            WriteInliningHint(function);
+            WriteInliningHint(function, null);
             _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         }
 

@@ -362,12 +362,22 @@ public sealed class EnumMatchTests
     [InlineData(false, "x: Three?", "case Some(_) => 1.0, case None => 0.0")]
     [InlineData(false, "x: Point?", "case Some(a) => a.x, case None => 0.0")]
     [InlineData(false, "x: Result<Double, Three>", "case Ok(a) => a, case Err(_) => 0.0")]
-    [InlineData(false, "x: Light, point: Point", "case Red => 1.0, case Green => point.x")]
+    [InlineData(true, "x: Light, point: Point", "case Red => 1.0, case Green => point.x")]
+    [InlineData(true, "x: Light, item: Item", "case Red => 1.0, case Green => item.price")]
+    [InlineData(true, "x: Light, place: Place", "case Red => 1.0, case Green => place.x")]
+    [InlineData(false, "x: Light, order: Order", "case Red => 1.0, case Green => order.price")]
+    [InlineData(false, "x: Light, line: Line", "case Red => 1.0, case Green => line.width")]
+    [InlineData(false, "x: Light, area: Area", "case Red => 1.0, case Green => area.x")]
     [InlineData(false, "x: Light, four: Four", "case Red => 1.0, case Green => 2.0")]
     public void AMatchOverALargeValueStaysACall(bool isShort, string parameters, string cases)
     {
         var source = $$"""
             record Point { x: Double; y: Double; }
+            record Item { name: Text; price: Double; light: Light; }
+            record Order { name: Text; price: Double; light: Light; count: Int; }
+            record Line { start: Point; width: Double; }
+            struct Place { var x: Double; var y: Double; var light: Light; }
+            struct Area { var x: Double; var y: Double; var width: Double; var height: Double; }
             class Owner() { var rate: Double = 2.0; }
             enum Light { Red, Green }
             enum Three { Full(a: Double, b: Double, c: Double), Empty }
@@ -395,6 +405,10 @@ public sealed class EnumMatchTests
     [InlineData(true, "fn pick(x: Four) -> Double { match x { case Full(a, _, _, _) { return a; } case Empty { return 0.0; } } }")]
     [InlineData(true, "fn pick(x: Four) -> Double { let n = match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; return n; }")]
     [InlineData(true, "class Tool() { fn pick(x: Four) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } }")]
+    [InlineData(true, "record Order { a: Double; b: Double; c: Double; light: Light; fn pick() -> Double { return match self.light { case Red => self.a, case Green => 0.0 }; } }")]
+    [InlineData(true, "struct Order { var a: Double; var b: Double; var c: Double; var light: Light; fn pick() -> Double { return match self.light { case Red => self.a, case Green => 0.0 }; } }")]
+    [InlineData(true, "enum Option { Full(a: Double, b: Double, c: Double, d: Double), Empty } fn pick(x: Option) -> Double { return match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; }")]
+    [InlineData(false, "record Item { a: Double; b: Double; light: Light; fn pick() -> Double { return match self.light { case Red => self.a, case Green => 0.0 }; } }")]
     [InlineData(false, "class Tool(start: Four) { var x: Four = start; fn pick() -> Double { return match self.x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } }")]
     [InlineData(false, "fn pick(x: Three) -> Double { return match x { case Full(a, _, _) => a, case Empty => 0.0 }; }")]
     [InlineData(false, "fn pick(all: List<Four>) -> Double { var sum = 0.0; for x in all { sum += match x { case Full(a, _, _, _) => a, case Empty => 0.0 }; } return sum; }")]
@@ -403,6 +417,7 @@ public sealed class EnumMatchTests
     {
         // The other function and the script do not have its decision.
         var source = $$"""
+            enum Light { Red, Green }
             enum Three { Full(a: Double, b: Double, c: Double), Empty }
             enum Four { Full(a: Double, b: Double, c: Double, d: Double), Empty }
             fn other(all: List<Four>) -> Int { for x in all { match x { case Full(_, _, _, _) { return 1; } case Empty { return 2; } } } return 3; }
@@ -562,6 +577,28 @@ public sealed class EnumMatchTests
             """;
         Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), name));
         Assert.Equal(["8", "17"], Lines(GeneratedProgram.RunBothWays(source)));
+    }
+
+    /// <summary>A method also receives the record or the struct that has it. The object of a class is only a reference.</summary>
+    [Theory]
+    [InlineData(true, "record Item { light: Light; size: Int; name: Text;", "Item(light, 1, \"a\")")]
+    [InlineData(false, "record Item { light: Light; size: Int; name: Text; price: Double;", "Item(light, 1, \"a\", 2.0)")]
+    [InlineData(false, "record Item { light: Light; size: Int; point: Point;", "Item(light, 1, Point(1, 2))")]
+    [InlineData(true, "struct Item { var light: Light; var size: Int; var name: Text;", "Item(light, 1, \"a\")")]
+    [InlineData(false, "struct Item { var light: Light; var size: Int; var name: Text; var price: Double;", "Item(light, 1, \"a\", 2.0)")]
+    [InlineData(true, "record Item<T> { light: Light; size: Int; name: Text; price: T; count: T;", "Item<Int>(light, 1, \"a\", 2, 3)")]
+    [InlineData(false, "struct Item<T> { var light: Light; var size: T;", "Item<Int>(light, 1)")]
+    [InlineData(true, "class Item(light: Light, size: Int, name: Text, price: Double, count: Int) { var light: Light = light; var size: Int = size; var name: Text = name; var price: Double = price; var count: Int = count;", "Item(light, 1, \"a\", 2.0, 3)")]
+    public void AMethodOfALargeValueStaysACall(bool isShort, string declaration, string value)
+    {
+        var source = $$"""
+            enum Light { Red, Green }
+            record Point { x: Int; y: Int; }
+            {{declaration}} fn pick() -> Int { return match self.light { case Red => 1, case Green => 2 }; } }
+            fn main() -> Void { for light in [Light.Red, Light.Green] { let item = {{value}}; print(item.pick()); } }
+            """;
+        Assert.Equal(isShort, HasHint(GeneratedProgram.Generate(source, optimize: true), " pick("));
+        Assert.Equal(["1", "2"], Lines(GeneratedProgram.RunBothWays(source)));
     }
 
     [Theory]

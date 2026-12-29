@@ -26,13 +26,11 @@ internal sealed class DeclarationFingerprints
     private readonly Dictionary<string, int>.AlternateLookup<ReadOnlySpan<char>> _lookup;
     private readonly UInt128[] _interfaces;
     private readonly UInt128 _program;
-    private readonly Func<FunctionDeclarationSyntax, bool> _isShort;
     private readonly KeyBuilder _key = new();
 
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
-    /// <param name="isShort">Tells whether a function gets an inlining hint.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -41,10 +39,8 @@ internal sealed class DeclarationFingerprints
         VelaModuleIndex modules,
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
-        Func<FunctionDeclarationSyntax, int[]> getStructs,
-        Func<FunctionDeclarationSyntax, bool> isShort)
+        Func<FunctionDeclarationSyntax, int[]> getStructs)
     {
-        _isShort = isShort;
         _source = source;
         _getLocation = getLocation;
         _lookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
@@ -112,7 +108,8 @@ internal sealed class DeclarationFingerprints
     }
 
     /// <summary>Returns the key of a body. <paramref name="owner"/> is the declaring type of a method.</summary>
-    public UInt128 Of(FunctionDeclarationSyntax function, string? owner)
+    /// <param name="isShort">Whether the function gets an inlining hint.</param>
+    public UInt128 Of(FunctionDeclarationSyntax function, string? owner, bool isShort)
     {
         var start = StartOf(function);
         var location = _getLocation(new TextSpan(start, 0));
@@ -121,7 +118,7 @@ internal sealed class DeclarationFingerprints
         _key.Append(_files[location.FilePath]);
         _key.Append(location.Line);
         _key.Append(location.Column);
-        _key.Append(_isShort(function) ? 1 : 0);
+        _key.Append(isShort ? 1 : 0);
         _key.Append(owner is null ? UInt128.Zero : _interfaces[_names[owner]]);
         _key.Append(text);
         foreach (var name in new NameEnumerator(text))

@@ -2112,9 +2112,7 @@ internal sealed partial class CSharpEmitter
             layout.Variants[member.Identifier.Text] = new AlgebraicVariant(member, types, names);
         }
 
-        
-        // One more field is the tag.
-        layout.FitsInRegisters = layout.Slots.Count < MaximumRegisterFields && layout.Variants.Values.All(variant => variant.FieldTypes.All(FitsInRegister));
+        layout.FitsInRegisters = layout.Slots.Count <= MaximumRegisterFields && layout.Variants.Values.All(variant => variant.FieldTypes.All(FitsInRegister));
         foreach (var variant in layout.Variants.Values)
         {
             for (var index = 0; index < variant.FieldTypes.Length; index++)
