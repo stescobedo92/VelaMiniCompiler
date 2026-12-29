@@ -535,6 +535,37 @@ public sealed class FlatBranchTests
     }
 
     [Theory]
+
+    // An index that a branch moves.
+    [InlineData("while at + 2 < d.length { if d[at + 1] > d[at] { at += 1; } total += d[at]; at += 1; }", false)]
+    [InlineData("while at + 1 < d.length && other < 50 { if d[at + 1] > d[at] { at += 1; } other += 1; }", false)]
+    [InlineData("while at + 1 < d.length && other < e.length { if e[other] > 50 { at += 1; } total += d[at] + d[at + 1]; at += 1; other += 1; }", true)]
+    [InlineData("while at + 3 < d.length && other < e.length { let wide = e[other]; if wide > 50 { at += 2; } total += d[at] * 2 + d[at + 1]; at += 1; other += 1; }", true)]
+    public void ALoopThatTestedItsIndexesMovesThemOnlyWhenTheBranchRuns(string loop, bool isFlat)
+    {
+        var source = $$"""
+            fn run(d: Array<Int>, e: Array<Int>) -> Text {
+                var at = 0;
+                var other = 0;
+                var total = 0;
+                {{loop}}
+                return $"{at} {other} {total}";
+            }
+
+            fn main() -> Void {
+                let d = Array<Int>(60);
+                let e = Array<Int>(60);
+                for i in 0..60 { d[i] = i * i * 91 % 97; e[i] = i * 37 % 101; }
+                print(run(d, e));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        var code = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("__velaLinear", code, StringComparison.Ordinal);
+        Assert.Equal(isFlat, CountFlat(code) > 0);
+    }
+
+    [Theory]
     [InlineData(3, true)]
     [InlineData(60, false)]
     public void ALoopWithManyCallsInsideOthersKeepsItsJumps(int depth, bool isFlat)

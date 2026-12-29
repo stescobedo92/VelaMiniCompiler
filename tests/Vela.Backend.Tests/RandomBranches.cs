@@ -113,7 +113,7 @@ internal sealed class RandomBranches(int seed)
             Line(2, "var i = 0;");
         }
 
-        Line(2, isWhile ? $"while i < {Pick(["a.length", "b.length", "12"])} {{" : $"for i in {Pick(["0..", "0..", "0..", "0..", "0..", "-1..="])}a.length {{");
+        Line(2, isWhile ? $"while {Pick(["i < a.length", "i < b.length", "i < 12", "i + 2 < a.length", "i + 1 < b.length && step < 40"])} {{" : $"for i in {Pick(["0..", "0..", "0..", "0..", "0..", "-1..="])}a.length {{");
         Line(3, "step += 1;");
         Line(3, "let c = cells[step % 3];");
         Line(3, $"let x = {Pick(["step * 5 % 11 - 5", "k - step", "step & 3", "if step > 3 { a[step - 3] } else { 2 }"])};");
@@ -121,6 +121,12 @@ internal sealed class RandomBranches(int seed)
         for (var count = 1 + _random.Next(4); count > 0; count--)
         {
             WriteBranch(3);
+            if (isWhile && _random.Next(3) == 0)
+            {
+                // An index that a branch moves. Some copies of the loop do not test the indexes.
+                Line(3, $"if {Pick([Condition(), "a[i + 1] > a[i]", "b[step & 3] > 2"])} {{ i += {Pick(["1", "1", "2"])}; }}");
+                Line(3, $"p = {Pick(["a[i]", "a[i] + a[i + 1]", "b[i] * 2"])};");
+            }
         }
 
         if (isWhile)
