@@ -905,8 +905,14 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
     }
 
-    // An index of 64 bits stands for an Int.
-    private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : CSharpType(variable.Type);
+    // An index of 64 bits stands for an Int, and the function can keep an array in a form of its own.
+    private static string ReplayType(VariableSymbol variable) => variable switch
+    {
+        { Value.IsReadBefore: true } => "long",
+        { IsSpan: true } => "VelaLocalInts",
+        { IsPacked: true } => "VelaPackedFlags",
+        _ => CSharpType(variable.Type)
+    };
 
     private static bool IsCSharpName(string code) => code.Length > 0 && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;
 

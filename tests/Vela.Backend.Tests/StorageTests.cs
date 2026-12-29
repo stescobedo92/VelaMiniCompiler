@@ -129,6 +129,37 @@ public sealed class StorageTests
         Assert.Equal("True", GeneratedProgram.RunBothWays(alias).Trim());
     }
 
+    // The function that finds the failure receives the arrays, which are not a VelaArray.
+    [Theory]
+    [InlineData("totals[order[i]] += 1.5;", "3.5;5;2;2")]
+    [InlineData("totals[order[i]] += Double(Int(2.9));", "4;6;2;2")]
+    [InlineData("totals[order[i]] *= Double(i) / Double(Long(SCALE));", "0;1;2;2")]
+    [InlineData("totals[order[order[i]]] -= 0.5 * Double(i);", "2;0.5;2;2")]
+    [InlineData("totals[if flags[i] { 1 } else { 0 }] += 1.5;", "5;3.5;2;2")]
+    [InlineData("totals[if flags[order[i]] { 3 } else { 2 }] -= Double(Int(2.9));", "2;2;0;-2")]
+    [InlineData("totals[order[i]] = totals[order[i]] * 1e200 * 1e200;", "Double multiplication")]
+    public void AnArrayWithAFormOfItsOwnSelectsTheElementOfASum(string statement, string expected)
+    {
+        var code = $$"""
+            const SCALE: Double = 2.5;
+            fn main() -> Void {
+                let totals = Array<Double>(4);
+                let order = Array<Int>(4);
+                let flags = Array<Bool>(2000);
+                flags[1] = true;
+                order[1] = 1;
+                order[2] = 1;
+                for i in 0..4 { totals[i] = 2.0; }
+                try { for i in 0..3 { {{statement}} } } catch VelaRuntimeException error { print(error.message); }
+                print($"{totals[0]};{totals[1]};{totals[2]};{totals[3]}");
+            }
+            """;
+        var generated = GeneratedProgram.Generate(code, optimize: true);
+        Assert.Contains("__velaArena.Take(4)", generated, StringComparison.Ordinal);
+        Assert.Contains("new VelaPackedFlags(", generated, StringComparison.Ordinal);
+        Assert.Contains(expected, GeneratedProgram.RunBothWays(code), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(2147483591, true)]
     [InlineData(2147483592, false)]
