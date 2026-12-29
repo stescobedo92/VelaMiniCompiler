@@ -372,14 +372,10 @@ public sealed class SignedMetadataTests
         await File.WriteAllBytesAsync(second, published);
         File.Delete(Path.Combine(registry.DataPath, "tuf", "3.root.json"));
         refused = Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null));
-        Assert.Contains("has a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
-        RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
-        refused = await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync);
-        Assert.StartsWith($"The 3.root.json of '{registry.KeysPath}' names a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("3.root.json names a targets key that an earlier root replaced", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(refused.Message, (await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync)).Message);
 
         // What the message says works.
-        File.Delete(third);
-        File.Delete(Path.Combine(registry.KeysPath, "4.root.json"));
         RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
         await registry.StartAsync();
     }
@@ -408,6 +404,12 @@ public sealed class SignedMetadataTests
         await registry.StartAsync();
         await registry.StopAsync();
         RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: true, registry.Clock, TextWriter.Null);
+        await registry.StartAsync();
+        await registry.StopAsync();
+
+        // Clients know the four roots, also when the data comes back from a backup that is older than the third one.
+        File.Delete(Path.Combine(registry.DataPath, "tuf", "3.root.json"));
+        File.Delete(Path.Combine(registry.DataPath, "tuf", "4.root.json"));
         await registry.StartAsync();
     }
 
@@ -438,12 +440,25 @@ public sealed class SignedMetadataTests
             })
             {
                 Assert.StartsWith(damaged is null ? "2.root.json is missing" : "2.root.json is not valid", message, StringComparison.Ordinal);
-                Assert.Contains("Do not sign another one with its number", message, StringComparison.Ordinal);
+                Assert.Contains("Sign another one with its number only if the server has never had it", message, StringComparison.Ordinal);
             }
         }
 
         await File.WriteAllTextAsync(second, content);
         await registry.StartAsync();
+        await registry.StopAsync();
+
+        // Now the server has published it, and a damaged document is still not another root.
+        await File.WriteAllTextAsync(second, content.Replace("\"expires\":\"2", "\"expires\":\"3", StringComparison.Ordinal));
+        Assert.StartsWith("2.root.json is not valid", (await Assert.ThrowsAsync<InvalidOperationException>(registry.StartAsync)).Message, StringComparison.Ordinal);
+
+        foreach (var root in Directory.GetFiles(registry.KeysPath, "*.root.json"))
+        {
+            File.Delete(root);
+        }
+
+        var none = Assert.Throws<InvalidOperationException>(() => RegistryTrustCommands.Renew(trust, newRootKey: false, newTargetsKey: false, registry.Clock, TextWriter.Null));
+        Assert.Contains("Check --dir", none.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -10,15 +10,10 @@ internal sealed class RegistryTrust : IDisposable
     public const string TargetsKeyFile = "targets.key.pem";
     private const string RootSuffix = ".root.json";
 
-    // Another document with the number of a published one is what clients reject, so this never says to sign again.
     private const string CopyAgain =
         "Copy it from a place where it is intact: the folder 'tuf' of the server's data or of the static feed, the keys directory of the server, or the one "
-        + "where the root key is stored. Do not sign another one with its number, because clients reject it. If you lost the root key and created another "
-        + "root, remove the documents of the previous one.";
-
-    private const string SignAgain =
-        "move that document and the later ones out of the keys directory, here and where the root key is stored, copy there the published ones, and run "
-        + "'vela-registry renew-trust --dir DIR' there with the same options as before.";
+        + "where the root key is stored. Sign another one with its number only if the server has never had it, because clients reject a different one. If you "
+        + "lost the root key and created another root, remove the documents of the previous one.";
 
     private readonly Dictionary<int, byte[]> _roots;
 
@@ -66,15 +61,17 @@ internal sealed class RegistryTrust : IDisposable
                 throw new InvalidOperationException(
                     $"The {version}{RootSuffix} of '{keysPath}' is not the one of '{publishedPath}', which clients already have, and they reject another one. "
                     + $"If you lost the root key and created another root, leave only its files in '{keysPath}' and delete '{publishedPath}': every client has to "
-                    + $"trust it by hand. If not, {SignAgain}");
+                    + "trust it by hand. If not, move that document and the later ones out of the keys directory, here and where the root key is stored, copy there the "
+                    + "published ones, and run 'vela-registry renew-trust --dir DIR' there with the same options as before.");
             }
         }
 
         var trusted = Verify(roots);
-        if (WithReplacedTargetsKey(roots).FirstOrDefault(version => !published.ContainsKey(version)) is > 0 and var refused)
+
+        // A server of an older version can have published such a root, and stopping it does not help its clients.
+        if (!published.ContainsKey(trusted.Version))
         {
-            throw new InvalidOperationException(
-                $"The {refused}{RootSuffix} of '{keysPath}' names a targets key that an earlier root replaced, so somebody else can have it. To continue, {SignAgain}");
+            RefuseReplacedTargetsKey(roots);
         }
 
         if (trusted.Expires <= now)
@@ -140,28 +137,27 @@ internal sealed class RegistryTrust : IDisposable
             }
         }
 
-        return trusted ?? throw new InvalidOperationException($"There is no N{RootSuffix}. {CopyAgain}");
+        return trusted ?? throw new ArgumentException("There is no root.", nameof(roots));
     }
 
-    /// <summary>Finds the verified roots that name a targets key that an earlier one replaced. Somebody else can have that key, and clients would accept it again.</summary>
-    internal static List<int> WithReplacedTargetsKey(IReadOnlyDictionary<int, byte[]> roots)
+    /// <summary>Refuses a verified chain when its latest root names a targets key that an earlier one replaced, which clients would accept again.</summary>
+    internal static void RefuseReplacedTargetsKey(IReadOnlyDictionary<int, byte[]> roots)
     {
-        var found = new List<int>();
         var replaced = new HashSet<string>(StringComparer.Ordinal);
         IReadOnlyList<string> current = [];
         foreach (var version in roots.Keys.Order())
         {
             var next = Parse(roots[version]).Signed.Roles.TryGetValue(TufVerifier.TargetsRole, out var role) ? role.KeyIds : [];
             replaced.UnionWith(current.Except(next, StringComparer.Ordinal));
-            if (replaced.Overlaps(next))
-            {
-                found.Add(version);
-            }
-
             current = next;
         }
 
-        return found;
+        if (replaced.Overlaps(current))
+        {
+            throw new InvalidOperationException(
+                $"{roots.Keys.Max()}{RootSuffix} names a targets key that an earlier root replaced, so somebody else can have it. Create another one with "
+                + "'vela-registry renew-trust --dir DIR --new-targets-key' where the root key is stored.");
+        }
     }
 
     /// <summary>Compares the signed content, as a client does.</summary>
@@ -174,13 +170,16 @@ internal sealed class RegistryTrust : IDisposable
 
         try
         {
-            return TufVerifier.LoadTrustedRoot(Parse(published)).CanonicalSigned.AsSpan().SequenceEqual(Parse(root).CanonicalSigned);
+            return Signed(published).SequenceEqual(Signed(root));
         }
         catch (TufVerificationException)
         {
-            // A copy that is damaged, so its signature too, takes the content of the keys directory again. Verify reports a damaged document of that one.
+            // A published copy that is damaged takes the content of the keys directory again. Verify reports a damaged document of that one.
             return true;
         }
+
+        // The signature shows that nothing is damaged.
+        static ReadOnlySpan<byte> Signed(byte[] content) => TufVerifier.LoadTrustedRoot(Parse(content)).CanonicalSigned;
     }
 
     internal static TufRootCandidate Parse(byte[] content) => TufVerifier.ParseRoot(Encoding.UTF8.GetString(content));
