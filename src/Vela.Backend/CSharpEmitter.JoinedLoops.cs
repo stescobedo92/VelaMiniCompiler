@@ -38,6 +38,8 @@ internal sealed partial class CSharpEmitter
 
         public Scope Scope { get; } = scope;
 
+        public IndexSizes Sizes { get; } = new();
+
         public List<string> Setup { get; } = [];
 
         public List<string> Conditions { get; } = [];
@@ -259,7 +261,7 @@ internal sealed partial class CSharpEmitter
 
         if (value.Type.IsSameAs(VelaType.Int))
         {
-            if (ElementIndex(value) is null)
+            if (ElementIndex(value) is null || !iteration.Sizes.TryAdd(name, let.Initializer))
             {
                 return false;
             }
@@ -451,7 +453,10 @@ internal sealed partial class CSharpEmitter
         VectorLoop ElementsOf(JoinedIteration iteration, string suffix)
         {
             var name = inner.Identifier.Text;
-            return new VectorLoop($"{prefix}_{suffix}", name, IterationScope(iteration.Scope, name, symbol, first), IterationScope(iteration.Scope, name, symbol, last), count, position);
+            return new VectorLoop($"{prefix}_{suffix}", name, IterationScope(iteration.Scope, name, symbol, first), IterationScope(iteration.Scope, name, symbol, last), count, position)
+            {
+                Sizes = new IndexSizes(iteration.Sizes)
+            };
         }
     }
 }

@@ -23,6 +23,23 @@ internal sealed partial class CSharpEmitter
     /// <param name="IsComputed">Whether an operation produced the value, so it may not be finite.</param>
     private readonly record struct VectorValue(Func<int, string> Code, bool IsComputed);
 
+    /// <summary>The sizes of the Int variables that a loop declares. An index has the code of the ones that it uses, up to a limit.</summary>
+    /// <param name="outer">The variables of the loop around this one.</param>
+    private sealed class IndexSizes(IndexSizes? outer = null)
+    {
+        private const int MaximumNodes = 40;
+
+        private readonly Dictionary<string, int> _nodes = outer is null ? new(StringComparer.Ordinal) : new(outer._nodes, StringComparer.Ordinal);
+
+        /// <summary>Adds a variable, and returns whether an index can have its code.</summary>
+        public bool TryAdd(string name, ExpressionSyntax value)
+        {
+            var nodes = OperationTree.Walk(value).Sum(node => node is NameExpressionSyntax used ? _nodes.GetValueOrDefault(used.Identifier.Text, 1) : 1);
+            _nodes[name] = nodes;
+            return nodes <= MaximumNodes;
+        }
+    }
+
     private sealed class VectorLoop(string identifier, string variable, Scope first, Scope last, string? count = null, string? position = null)
     {
         private int _names;
@@ -57,6 +74,9 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the variables of type Int that each iteration declares.</summary>
         public List<LetStatementSyntax> Integers { get; } = [];
+
+        /// <summary>Gets the sizes of those variables and of the ones that the loop around this one declares.</summary>
+        public IndexSizes Sizes { get; init; } = new();
 
         /// <summary>Gets how much each Int of an iteration grows in the next one.</summary>
         public Dictionary<string, int> Slopes { get; } = new(StringComparer.Ordinal) { [variable] = 1 };
@@ -173,7 +193,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var isReal = IsReal(first.Type);
-            if (!isReal && (slope is null || ElementIndex(first) is null || ElementIndex(last) is null))
+            if (!isReal && (slope is null || ElementIndex(first) is null || ElementIndex(last) is null || !vector.Sizes.TryAdd(name, let.Initializer)))
             {
                 return false;
             }

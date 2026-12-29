@@ -415,6 +415,56 @@ public sealed class NumberLoopTests
         Assert.Equal(loop.Contains('k', StringComparison.Ordinal), output.Contains("Arithmetic overflow", StringComparison.Ordinal));
     }
 
+    // An index has the code of the variables that it uses, up to a limit. After it, the loop finds its elements in another way.
+    [Theory]
+    [InlineData("for i in 0..100 { @i b[$] = a[$] * 2.0; }", "VelaLoops.Window(")]
+    [InlineData("for i in 0..100 { @i s += 1.0 / (a[$] + 1.0); }", "VelaLoops.Window(")]
+    [InlineData("for r in 0..9 { @r for i in 0..100 { b[i] += a[$] * a[i]; } }", "VelaLoops.CanJoin")]
+    [InlineData("for r in 0..9 { let x = a[r]; for i in 0..100 { @i b[i] += x * a[$]; } }", "VelaLoops.CanJoin")]
+    [InlineData("for r in 0..9 { @r for i in 0..100 { let c = $ + i; let d = c + 1; b[i] += a[d - 1] * 2.0; } }", "VelaLoops.CanJoin")]
+    [InlineData("for i in 0..100 { @i if a[$] > b[$] { b[$] = a[$]; } }", "VelaChoices.")]
+    public void TheCodeOfALoopHasALimitForTheVariablesOfItsIndexes(string loop, string vectors)
+    {
+        string Create(int lines)
+        {
+            string Declare(string name) => $"let k0 = {name}; " + string.Concat(Enumerable.Range(1, lines).Select(static line => $"let k{line} = k{line - 1} + k{line - 1} - k{line - 1}; "));
+            var statements = loop.Replace("@i", Declare("i"), StringComparison.Ordinal).Replace("@r", Declare("r"), StringComparison.Ordinal).Replace("$", $"k{lines}", StringComparison.Ordinal);
+            return $$"""
+                fn work(a: Array<Double>, b: Array<Double>) -> Void { var s = 0.0; {{statements}} print(s); }
+                fn main() -> Void {
+                    let a = Array<Double>(130);
+                    let b = Array<Double>(130);
+                    for i in 0..130 { a[i] = Double(i * 37 % 11); b[i] = 5.0; }
+                    work(a, b);
+                    for x in b { print(x); }
+                }
+                """;
+        }
+
+        var few = GeneratedProgram.Generate(Create(2), optimize: true);
+        Assert.Contains(vectors, few, StringComparison.Ordinal);
+        Assert.InRange(GeneratedProgram.Generate(Create(8), optimize: true).Length, 1, few.Length * 3 / 2);
+        Assert.Equal(GeneratedProgram.RunBothWays(Create(2)), GeneratedProgram.RunBothWays(Create(8)));
+    }
+
+    [Theory]
+    [InlineData("q + i", true)]
+    [InlineData("q + q - q + i", false)]
+    public void TheLimitOfAnIndexCountsTheVariablesOfTheLoopAround(string index, bool expected)
+    {
+        var source = $$"""
+            fn main() -> Void {
+                let a = Array<Double>(130);
+                let b = Array<Double>(130);
+                for i in 0..130 { a[i] = Double(i); }
+                for r in 0..9 { let p = r + r - r; let q = p + p - p; for i in 0..100 { let c = {{index}}; b[i] += a[c] * 2.0; } }
+                for x in b { print(x); }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("VelaLoops.CanJoin", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("let _k = i + big;", "Int addition")]
     [InlineData("let k = i + big; let _m = k - 1;", "Int addition")]
