@@ -102,7 +102,7 @@ Las líneas que esperan se pierden si el proceso termina de golpe:
 - tiene un error grave dentro de una biblioteca nativa;
 - agota la pila, por una recursión sin fin que no imprime, en un programa compilado con `vela build`.
 
-Son las líneas del último milisegundo, más o menos, 16.384 caracteres como máximo, y solo cuando el programa estaba imprimiendo muchas. Windows 10 antes de la versión 1803 y Windows Server 2016 no tienen un temporizador preciso, y ahí una línea puede esperar hasta 16 milisegundos. Hasta la 0.14 cada línea salía antes de la instrucción siguiente.
+Son las líneas del último milisegundo, más o menos, 16.384 caracteres como máximo, y solo cuando el programa estaba imprimiendo muchas. Windows 10 antes de la versión 1803 y Windows Server 2016 o anterior no tienen un temporizador preciso, y ahí una línea puede esperar hasta 16 milisegundos. Hasta la 0.14 cada línea salía antes de la instrucción siguiente.
 
 Un paquete NuGet que usa `Console.Out` sigue las mismas reglas. Uno que abre la salida estándar por su cuenta puede escribir antes que las líneas que esperan.
 

@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Vela.Runtime;
 
 /// <summary>
-/// Waits for the same short time, once and again. <see cref="Thread.Sleep(int)"/> cannot wait for less than a millisecond, and
+/// Waits for a short time, once and again. <see cref="Thread.Sleep(int)"/> cannot wait for less than a millisecond, and
 /// on Windows it can take 16, because it ends with a tick of the system clock. There this is a timer of the system.
 /// </summary>
 internal sealed partial class VelaPause : WaitHandle
@@ -15,11 +15,8 @@ internal sealed partial class VelaPause : WaitHandle
     // SYNCHRONIZE and TIMER_MODIFY_STATE.
     private const uint WaitAndSet = 0x0010_0002;
 
-    private readonly double _milliseconds;
-
-    internal VelaPause(double milliseconds)
+    internal VelaPause()
     {
-        _milliseconds = milliseconds;
         if (OperatingSystem.IsWindows())
         {
             SafeWaitHandle = CreateTimer(0, 0, HighResolution, WaitAndSet);
@@ -29,25 +26,25 @@ internal sealed partial class VelaPause : WaitHandle
     /// <summary>Whether a short pause is short. Windows has the timer for it since the version 1803.</summary>
     internal bool IsPrecise => !OperatingSystem.IsWindows() || !SafeWaitHandle.IsInvalid;
 
-    internal void Wait()
+    internal void Wait(double milliseconds)
     {
         if (OperatingSystem.IsWindows())
         {
             // A negative time counts from now, in units of 100 nanoseconds.
-            if (IsPrecise && SetTimer(SafeWaitHandle, (long)(_milliseconds * -TimeSpan.TicksPerMillisecond), 0, 0, 0, 0))
+            if (IsPrecise && SetTimer(SafeWaitHandle, (long)(milliseconds * -TimeSpan.TicksPerMillisecond), 0, 0, 0, 0))
             {
                 WaitOne();
                 return;
             }
         }
-        else if (_milliseconds < 1)
+        else if (milliseconds < 1)
         {
             // A signal can end it before, which does no harm.
-            _ = Sleep((uint)(_milliseconds * 1000));
+            _ = Sleep((uint)(milliseconds * 1000));
             return;
         }
 
-        Thread.Sleep((int)Math.Ceiling(_milliseconds));
+        Thread.Sleep((int)Math.Ceiling(milliseconds));
     }
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateWaitableTimerExW")]

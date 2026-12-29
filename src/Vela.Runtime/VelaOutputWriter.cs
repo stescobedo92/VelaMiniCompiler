@@ -78,10 +78,10 @@ internal sealed class VelaOutputWriter : TextWriter
     }
 
     /// <summary>
-    /// How long a line waits for the next ones, and up to twice this if it comes just after a full buffer. A native program
-    /// that runs out of stack ends without running anything more, so this is short.
+    /// How long a line waits for the next ones, and up to half as much again if it comes just after a full buffer. A native
+    /// program that runs out of stack ends without running anything more, so this is short.
     /// </summary>
-    internal double DelayMilliseconds { get; init; } = 0.5;
+    internal int DelayMilliseconds { get; init; } = 1;
 
     /// <summary>
     /// The program that reads the output may have stopped reading. This is how long a signal waits before it ends this
@@ -428,7 +428,7 @@ internal sealed class VelaOutputWriter : TextWriter
             }
 
             var work = new AutoResetEvent(false);
-            var pause = new VelaPause(DelayMilliseconds);
+            var pause = new VelaPause();
 
             // A timer needs a thread of the pool, and the tasks of a program can keep all of them busy.
             new Thread(() => WriteInTime(work, pause)) { IsBackground = true, Name = "Vela output" }.UnsafeStart();
@@ -447,17 +447,18 @@ internal sealed class VelaOutputWriter : TextWriter
         while (true)
         {
             work.WaitOne();
+            var isFilling = false;
             bool isWatched;
             do
             {
-                pause.Wait();
+                pause.Wait(isFilling ? DelayMilliseconds / 2.0 : DelayMilliseconds);
 
                 // While the program fills the buffer again and again, what waits is recent. To write it here would only make
                 // the program wait for the lock. After the long pause of an old Windows it is not so recent.
                 var before = fullWrites;
                 fullWrites = Volatile.Read(ref _fullWrites);
-                isWatched = pause.IsPrecise && fullWrites != before;
-                if (!isWatched)
+                isWatched = isFilling = pause.IsPrecise && fullWrites != before;
+                if (!isFilling)
                 {
                     lock (_gate)
                     {

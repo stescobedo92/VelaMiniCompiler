@@ -526,11 +526,33 @@ public sealed class OutputWriterTests
             output.WriteLine(line);
         }
 
-        // The first look finds that a full buffer went out, so the last line is recent. The second one writes it.
+        // The first look finds that a full buffer went out, so the last line is recent. The second one, half a delay later,
+        // writes it.
         WriteUntilALineWaits(output, stream);
         var writes = stream.All.Length;
         Assert.True(SpinWait.SpinUntil(() => stream.All.Length > writes, 30_000));
-        Assert.InRange(watch.ElapsedMilliseconds, Delay * 3 / 2, 30_000);
+        Assert.InRange(watch.ElapsedMilliseconds, Delay * 5 / 4, 30_000);
+    }
+
+    [Fact]
+    public void ALineWaitsAboutAMillisecond()
+    {
+        var stream = new Writes();
+        var output = new VelaOutputWriter(stream, Utf8);
+        var waits = new List<double>();
+        for (var i = 0; i < 40; i++)
+        {
+            WriteUntilALineWaits(output, stream);
+            var start = Stopwatch.GetTimestamp();
+            var writes = stream.All.Length;
+            Assert.True(SpinWait.SpinUntil(() => stream.All.Length > writes, 30_000));
+            waits.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+
+        // Other programs can keep the processors busy, so most of the waits do not count. A pause of Windows without its
+        // precise timer would take up to 16 milliseconds.
+        waits.Sort();
+        Assert.InRange(waits[10], 0, 5);
     }
 
     [Fact]

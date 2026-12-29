@@ -102,7 +102,7 @@ The lines that wait are lost if the process ends at once:
 - it crashes inside a native library;
 - it runs out of stack, because of a recursion without end that does not print, in a program compiled by `vela build`.
 
-These are the lines of about the last millisecond, 16,384 characters at most, and only when the program was printing many. Windows 10 before the version 1803 and Windows Server 2016 do not have a precise timer, and there a line can wait up to 16 milliseconds. Until 0.14 each line went out before the next instruction.
+These are the lines of about the last millisecond, 16,384 characters at most, and only when the program was printing many. Windows 10 before the version 1803 and Windows Server 2016 or earlier do not have a precise timer, and there a line can wait up to 16 milliseconds. Until 0.14 each line went out before the next instruction.
 
 A NuGet package that uses `Console.Out` follows the same rules. One that opens the standard output by itself can write before the lines that wait.
 
