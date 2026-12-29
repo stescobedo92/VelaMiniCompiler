@@ -27,7 +27,7 @@ internal sealed partial class CSharpEmitter
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
         InspectBody(script);
-        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
+        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false, VelaType.Unit, name: null);
         BeginFunctionStructs("script", script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
@@ -115,6 +115,11 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3011", region.Operations[index + 1].Source.Span, "Unreachable statement after a return.", "Remove the statement or move it before the return.");
             }
 
+            if (!returns)
+            {
+                GiveBuilders(_builderEnds.After(statement.Source.Span.Start));
+            }
+
             if (isTail)
             {
                 FlushGroup();
@@ -178,6 +183,7 @@ internal sealed partial class CSharpEmitter
                 EmitRecordDestructuring(recordDestructuring, scope);
                 return false;
             case HirReturn result:
+                GiveBuilders(_builderEnds.Before(statement.Span.Start));
                 EmitReturn(result.Syntax, scope, returnType);
                 return true;
             case HirCheck assertion:
@@ -199,6 +205,7 @@ internal sealed partial class CSharpEmitter
                 EmitWhile(loop, scope, returnType);
                 return false;
             case HirLoopTransfer transfer:
+                GiveBuilders(_builderEnds.Before(statement.Span.Start));
                 return EmitLoopControl(transfer.Keyword, transfer.Continue ? "continue" : "break");
             case HirSelect selection:
                 return EmitSwitch(selection, scope, returnType, isTail);
@@ -263,7 +270,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareOwned(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
+        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareOwned(span.Start, symbol, value) && !TryDeclareBuilder(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
