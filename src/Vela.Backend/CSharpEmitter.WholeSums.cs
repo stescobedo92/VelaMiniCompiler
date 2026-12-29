@@ -52,6 +52,9 @@ internal sealed partial class CSharpEmitter
 
         public HashSet<VariableSymbol> Variables { get; } = new(ReferenceEqualityComparer.Instance);
 
+        /// <summary>Gets whether an operation has a Long.</summary>
+        public bool HasLongs { get; private set; }
+
         /// <summary>Returns the code of an expression, or null when it can fail or has no version for two numbers.</summary>
         public (string Code, VelaType Type, ValueRange Range)? Write(ExpressionSyntax expression)
         {
@@ -123,6 +126,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var type = leftType.IsSameAs(VelaType.Long) || rightType.IsSameAs(VelaType.Long) ? VelaType.Long : VelaType.Int;
+            HasLongs |= type.IsSameAs(VelaType.Long);
             var operation = binary.OperatorToken.Kind;
             var positive = new ValueRange(0, int.MaxValue);
             var areInts = first.IsInside(ValueRange.Int) && second.IsInside(ValueRange.Int);
@@ -198,30 +202,26 @@ internal sealed partial class CSharpEmitter
         WholePair? PairFor(ValueRange arguments)
         {
             var writer = new PairWriter(this, scope, argument, arguments, isArgument, hidden);
-            return writer.Write(value) is var (code, type, results) && results.IsInside(PairResults) && results.IsInside(FullRange(result))
-                ? new WholePair(code, arguments, results, AllowsMost(arguments, argument, results, type) ? LeastCount : LeastCountWithOthers, writer.Conditions, writer.Variables)
+            return writer.Write(value) is var (code, _, results) && results.IsInside(PairResults) && results.IsInside(FullRange(result))
+                ? new WholePair(code, arguments, results, AllowsMost(arguments, argument, writer.HasLongs) ? LeastCount : LeastCountWithOthers, writer.Conditions, writer.Variables)
                 : null;
         }
     }
 
-    /// <summary>
-    /// Tells whether a program hardly ever has the numbers that a function leaves out, or they fail because an operation leaves an Int.
-    /// </summary>
+    /// <summary>Tells whether a program hardly ever has the numbers that a function leaves out, or they make an operation fail.</summary>
     /// <param name="arguments">The numbers that it allows.</param>
     /// <param name="argument">The type of the numbers.</param>
-    /// <param name="results">The results for those numbers.</param>
-    /// <param name="type">The type of the results.</param>
-    private static bool AllowsMost(ValueRange arguments, VelaType argument, ValueRange results, VelaType type)
+    /// <param name="hasLongs">Whether an operation of the function has a Long.</param>
+    private static bool AllowsMost(ValueRange arguments, VelaType argument, bool hasLongs)
     {
+        // An operation that needs numbers from zero, or a large constant, leaves out most of the negative ones.
         if (arguments.Min != ~arguments.Max)
         {
             return false;
         }
 
-        // With results of this size, twice as large a number overflows. An Int that comes from a Long is often small, and does not.
-        return argument.IsSameAs(VelaType.Long)
-            ? arguments.Max > int.MaxValue
-            : arguments.Max >= LargeInt || (type.IsSameAs(VelaType.Int) && results.Max >= LargeInt);
+        // Without a Long, a number that is twice as large as the limits leaves an Int. With one, it often only leaves what the vectors can do.
+        return argument.IsSameAs(VelaType.Long) ? arguments.Max > int.MaxValue : !hasLongs || arguments.Max >= LargeInt;
     }
 
     /// <summary>Returns the version for two numbers of a lambda that only returns an expression.</summary>
