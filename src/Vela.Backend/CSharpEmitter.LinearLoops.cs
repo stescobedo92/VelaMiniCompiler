@@ -57,7 +57,15 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        Restore(before, scope);
+        foreach (var (variable, range) in before)
+        {
+            scope.Forget(variable);
+            if (range is { } values)
+            {
+                scope.SetFact(variable, values);
+            }
+        }
+
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         try
         {
@@ -185,19 +193,6 @@ internal sealed partial class CSharpEmitter
     private static IReadOnlyList<KnownRange> RangesOfAssigned(SyntaxNode loop, Scope scope) =>
         [.. NamesAssigned(loop).Distinct(StringComparer.Ordinal).Select(name => scope.TryLookup(name, out var variable) ? variable : null).OfType<VariableSymbol>()
             .Select(variable => new KnownRange(variable, scope.TryGetFact(variable, out var range) ? range : null))];
-
-    /// <summary>Goes back to what was known about some variables, to write a loop that changes them again.</summary>
-    private static void Restore(IReadOnlyList<KnownRange> known, Scope scope)
-    {
-        foreach (var (variable, range) in known)
-        {
-            scope.Forget(variable);
-            if (range is { } values)
-            {
-                scope.SetFact(variable, values);
-            }
-        }
-    }
 
     /// <summary>Whether the program can have the first iterations of a loop one after the other.</summary>
     private static bool CanRepeatFirst(BlockSyntax body) =>

@@ -841,11 +841,6 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        if (TryEmitShortLoop(loop, range, start, end, scope, returnType))
-        {
-            return;
-        }
-
         var elementType = start.Type.IsSameAs(VelaType.Long) || end.Type.IsSameAs(VelaType.Long) || step?.Type.IsSameAs(VelaType.Long) == true
             ? VelaType.Long
             : VelaType.Int;
@@ -884,7 +879,7 @@ internal sealed partial class CSharpEmitter
 
         var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(loopVariable.Range ?? FullRange(elementType)));
         var wasInBatch = _isInBatch;
-        var (loopStart, bodyStart) = (0, 0);
+        var (limitsStart, loopStart, bodyStart) = (_writer.Length, 0, 0);
         string? vectorStart = null;
         var header = string.Empty;
         var condition = string.Empty;
@@ -1065,6 +1060,16 @@ internal sealed partial class CSharpEmitter
                 _writer.Truncate(loopStart);
                 WriteTestedLoop(linear, linearLoop, normalLoop);
             }
+        }
+        else if (ShortLoopHeader(loop, range, start, end, "__velaRangeValue" + identifier, _writer.Since(bodyStart)) is { } shortHeader)
+        {
+            // The variables with the limits go too, because nothing uses them.
+            Decision(loop.Syntax, true, "Wrote the limits of a short loop as constants");
+            var body = _writer.Since(bodyStart);
+            _writer.Truncate(limitsStart);
+            _writer.WriteLine(shortHeader);
+            _writer.WriteLine("{");
+            _writer.AppendGenerated(body);
         }
         else
         {

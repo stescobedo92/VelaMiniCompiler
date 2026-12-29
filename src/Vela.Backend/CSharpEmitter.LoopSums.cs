@@ -14,6 +14,9 @@ internal sealed partial class CSharpEmitter
     // More iterations than this prove nothing, not even with changes of one, and their product would not fit in 128 bits.
     private static readonly Int128 MaximumIterations = (Int128)1 << 62;
 
+    // So few iterations take less time than their result takes to reach the next iteration of the loop around them.
+    private const int MaximumSharedIterations = 4;
+
     // The loops around the statement that is being written.
     private readonly Stack<LoopFlow> _loops = new();
 
@@ -65,8 +68,8 @@ internal sealed partial class CSharpEmitter
     {
         var outer = _loopSums;
 
-        // So few iterations take less time than their result takes to reach the next iteration of the loop around them.
-        _loops.Push(iterations <= MaximumShortIterations && _loops.TryPeek(out var around) ? around : new LoopFlow(loop, IsConversion));
+        // A short loop is a part of the one around it.
+        _loops.Push(iterations <= MaximumSharedIterations && _loops.TryPeek(out var around) ? around : new LoopFlow(loop, IsConversion));
         _loopSums = iterations is { } count ? SumsOf(loop, before, count) : null;
         ForgetAssigned(loop, body);
         return outer;

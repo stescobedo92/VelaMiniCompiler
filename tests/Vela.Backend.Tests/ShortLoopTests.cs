@@ -18,6 +18,9 @@ public sealed partial class ShortLoopTests
     [InlineData("for d in 0..4 step 2 { total += d; }", false)]
     [InlineData("for d in 0..4 { total = 2147483000 + d; }", true)]
 
+    // .NET does not repeat a long body.
+    [InlineData("for d in 0..4 { var x = at; var y = n; if d == 0 { x += 1; } else if d == 1 { x -= 1; } else if d == 2 { y += 1; } else { y -= 1; } if x >= 0 && x < 9 && y >= 0 && y < 9 { total = total ^ (x + y); } }", false)]
+
     // The first jump of the body.
     [InlineData("for d in 0..4 { total = total ^ ((at + 3) >> d); }", true)]
     [InlineData("for d in 0..3 { let k = at + d; if k >= 0 && k < cells.length { total = total * 10 + cells[k]; } }", true)]
@@ -28,6 +31,11 @@ public sealed partial class ShortLoopTests
     [InlineData("for d in 0..3 { total += cells[at + d]; }", false)]
     [InlineData("for d in 0..3 { real = real + reals[at + d]; }", false)]
     [InlineData("for d in 0..3 { let k = cells[at + d]; if k > 2 { total += k; } }", false)]
+    [InlineData("for d in 0..2 { total = total ^ cells[(at + d) * width + d]; }", false)]
+    [InlineData("for d in 0..3 { real = real + reals[n >> d]; }", false)]
+    [InlineData("for d in 0..3 { let k = if d == n { 1 } else { 2 }; total = total * 10 + k; }", true)]
+    [InlineData("for d in 0..3 { let k = match d { case 1 => n, default => 2 }; total = total * 10 + k; }", true)]
+    [InlineData("for d in 0..3 { match d { case 1 { total = total * 10 + d; } default { total = total * 10; } } }", true)]
     [InlineData("for d in 0..3 { if cells[at + d] > 2 && d > 0 { total += d; } }", false)]
     public void AShortLoopHasItsLimitsInItsHeaderUnlessItStartsWithACheck(string loop, bool isShort)
     {
@@ -36,6 +44,7 @@ public sealed partial class ShortLoopTests
                 var total = 0;
                 var real = 0.0;
                 let at = n & 7;
+                let width = cells.length / 2;
                 try {
                     {{loop}}
                 } catch VelaRuntimeException error {
@@ -53,6 +62,22 @@ public sealed partial class ShortLoopTests
             """;
         _ = GeneratedProgram.RunBothWays(source);
         Assert.Equal(isShort, ShortHeader().IsMatch(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Fact]
+    public void OnlyTheLoopInsideHasItsLimitsInItsHeader()
+    {
+        const string source = """
+            fn run(n: Int) -> Int {
+                var total = 0;
+                for d in 0..2 { if d != n { for e in 0..3 { if e != n { total += d * 3 + e; } } } }
+                return total;
+            }
+
+            fn main() -> Void { print(run(0)); print(run(1)); print(run(2)); }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Single(ShortHeader().Matches(GeneratedProgram.Generate(source, optimize: true)));
     }
 
     [Fact]
