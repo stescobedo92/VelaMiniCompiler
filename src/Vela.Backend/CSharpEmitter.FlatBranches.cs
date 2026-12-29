@@ -84,7 +84,7 @@ internal sealed partial class CSharpEmitter
         // condition and the values are quick to compute. A variable that the loop only moves by steps goes towards the largest
         // of its neighbours, and it goes the same way for a long time.
         var isWaiting = flow.DependsOn(condition, [.. assignments.Select(static assignment => assignment.Target.Identifier.Text)], IsObject);
-        var isWalk = !isChoice && assignments.TrueForAll(assignment => flow.IsFixed(assignment.Target));
+        var isWalk = !isChoice && assignments.TrueForAll(assignment => flow.MovesBySteps(assignment.Target));
         if (isWaiting && ((SyntaxShape.ParityOf(condition) is null && (isWalk || !SyntaxShape.ComparesNeighbours(condition))) || assignments.Exists(static assignment => HasProduct(assignment.Value))))
         {
             return false;

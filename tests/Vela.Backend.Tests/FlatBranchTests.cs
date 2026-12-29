@@ -44,6 +44,8 @@ public sealed class FlatBranchTests
     [InlineData("if k > x && x < a.length { total += 1; }")]
     [InlineData("if i > 2 && a[i - 1] > x { total += 1; }")]
     [InlineData("if flags[i] { total += 1; }")]
+    [InlineData("if x > 7 || k > x || big > 90L || i > 15 { total += 1; }")]
+    [InlineData("if x > 3 { total += ((x & 1) ^ 2) + (x & 4); }")]
     [InlineData("if Double(x) > 2.5 { total += 1; }")]
     [InlineData("if Decimal(x) > 2.5m { total += 1; }")]
     [InlineData("if Decimal(x) == 3m { total += 1; }")]
@@ -85,6 +87,8 @@ public sealed class FlatBranchTests
     [InlineData("if x > 3 { total += a[x]; }")]
     [InlineData("if x > 3 { total += next(a); }")]
     [InlineData("if x > 3 { total += (x * x + 1) * (x + 2) - x; }")]
+    [InlineData("if x > 3 { total += ((x & 1) ^ 2) + ((x & 4) ^ 8); }")]
+    [InlineData("if x > 7 || k > x || big > 90L || i > 15 || x == 2 { total += 1; }")]
     [InlineData("if x > 3 { total += x / 7 % 13; }")]
     [InlineData("if isSmall(x) { total += 1; }")]
     [InlineData("if next(a) > 9 { total += 1; }")]
@@ -386,6 +390,8 @@ public sealed class FlatBranchTests
 
     // The loop around waits for the size after two iterations, and after many ones it does not matter.
     [InlineData("0..2", false)]
+    [InlineData("0..4", false)]
+    [InlineData("0..5", true)]
     [InlineData("0..bytes.length / 2", true)]
     public void AShortLoopIsAPartOfTheLoopAroundIt(string range, bool isFlat)
     {

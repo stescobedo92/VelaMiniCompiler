@@ -35,6 +35,9 @@ internal sealed class LoopFlow(StatementSyntax loop, Func<CallExpressionSyntax, 
     /// <summary>Whether an expression names an object that is the same one in every iteration.</summary>
     internal bool IsFixed(ExpressionSyntax target) => OperationTree.Walk(target).All(IsUnchanged);
 
+    /// <summary>Whether the loop only adds fixed numbers to a variable or subtracts them.</summary>
+    internal bool MovesBySteps(NameExpressionSyntax variable) => !Flow.Sources.ContainsKey(variable.Identifier.Text);
+
     /// <summary>
     /// Whether a condition depends on some variables of this iteration or of an earlier one. It also returns true when the
     /// search is too long.
