@@ -1762,20 +1762,22 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], value.Type, valueSyntax.Span);
                 var element = Coerce(receiver.Type.TypeArguments[0], value, valueSyntax);
                 var location = SourceLocationCode(index);
-                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var written))
+                var place = LinearElement(index);
+                string Write(string position, string written) => place is null ? ElementWrite(receiver, position, written, location) : $"{place} = {written}";
+                if (_keptLoop is { } loop && loop.Elements.TryWrite(index, out var kept))
                 {
-                    return new ExpressionResult(receiver.Type.TypeArguments[0], ElementWrite(receiver, indexValue.Code, $"{loop.Names[written]} = {element.Code}", location));
+                    return new ExpressionResult(receiver.Type.TypeArguments[0], Write(indexValue.Code, $"{loop.Names[kept]} = {element.Code}"));
                 }
 
                 return new ExpressionResult(receiver.Type.TypeArguments[0], null!)
                 {
-                    Build = () => ElementWrite(receiver, indexValue.Code, element.Code, location),
-                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } place ? null : new PendingStore(element)
+                    Build = () => Write(indexValue.Code, element.Code),
+                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } position ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
-                        Place = $"{target.Code}[{place}]",
+                        Place = $"{target.Code}[{position}]",
                         IsFixed = target.Reads.Count == 0 && PureOf(indexValue) is { Reads.Count: 0 },
-                        Assign = name => ElementWrite(receiver, VerifiedIndex(indexValue), name, location),
+                        Assign = name => Write(VerifiedIndex(indexValue), name),
                         Replay = code => $"VelaReplay.Set({receiver.CheckedCode}, {indexValue.CheckedCode}, {code}, {location})"
                     }
                 };

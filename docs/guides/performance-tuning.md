@@ -152,6 +152,43 @@ For **A**, remove only `counts.reserve(500);`. For **B**, keep it. Build each in
 - [`copy()` and `slice(start, count)`](../language/collections#list) copy elements. For a read-only pass, walk the original list or the required indexes. `filter` and `map` also return lists. For a single total, try one loop that filters and adds.
 - `clear()` empties a list and keeps its capacity. Reuse it between batches only when nobody still needs its previous contents. A single large batch can leave a large buffer in use for the life of that list.
 
+## Keep a table in one array {#tables}
+
+A table with `width` columns fits in one `Array`, with each cell at `row * width + column`:
+
+```vela
+fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
+    for row in 1..rows - 1 {
+        for column in 1..width - 1 {
+            let cell = row * width + column;
+            let around = table[cell - width] + table[cell - 1] + table[cell + 1] + table[cell + width];
+            result[cell] = (table[cell] * 4 + around) / 8;
+        }
+    }
+}
+```
+
+Every index is checked. In a loop like the inner one, where each iteration changes the indexes by the same amount, the program checks the first and the last one before it starts and then uses the cells directly. If one of them does not exist, it checks each cell as always, and fails in the same one with the same message.
+
+- It works in a loop that has no other loop inside: a `for` over a range of `Int`, or a `while` whose condition limits a variable that only grows or only shrinks, as in `while j >= 0 && values[j] > x`. The amount has to be a number in the source, such as `j -= 1`.
+- The array has numbers or `Bool`. It is a variable or a parameter, and the loop does not assign another array to it. If it is a field, give it a name before the loop: `let cells = grid.cells;`. Do the same with a field, or the `count` of a list, that the index or the condition of a `while` uses: `let width = grid.width;`. A `List` checks each index.
+- The index is made with `+`, `-` and `*`, and only the variable of the loop changes in it. In `values[order[i]]`, only `order[i]` is checked before the loop.
+- A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
+- Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
+- Put the loop in a function that receives the table. An `async fn` checks each index. So can a function after it creates an `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, that it only uses by index or through `length`: that array has another optimization, and the loops after it do not have this one.
+
+The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. So does one with so much other work for each cell that nobody would notice the difference.
+
+Nobody knows how many iterations a `while` has, or a `for` with `break` or `return`. They check each cell in the first two, and then the first and the last index of the rest, if all of this is true:
+
+- The body is short and has no `continue`. The arithmetic of the indexes also counts, so a body with two conditions over several cells of a table can be too long. A name for an index that repeats makes it shorter.
+- An index has arithmetic inside the brackets, such as `table[row * width + column]`, or the loop uses two or more different cells, with indexes like the ones above, and does not change all of them. A `while` that only looks for `a[i]` or adds it to a total checks every index, and so does one that swaps `a[i]` and `a[j]`. A name hides the arithmetic: after `let cell = row * width + column;`, one of these loops that only uses `table[cell]` checks every index.
+- A `while` is in a function without function values and without `try`.
+
+In a `for`, the gain starts with rows of two or three cells. A `while`, or a `for` with `break` or `return`, needs longer ones: with fewer than four cells it checks all of them. The gain grows with the length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.
+
+`vela build --optimization-report` shows these loops with the text `Checked the indexes once`. One that also keeps an element for the next iteration, such as `a[i - 1]`, can show `Reused elements across iterations` instead.
+
 ## Compare two builds {#compare}
 
 1. Record the two revisions, commands, Vela and SDK versions, publish mode, OS, CPU, available cores, memory limit and cache state. Use the same input, seed, background load and concurrency. Check outputs, failures and exit codes first.
