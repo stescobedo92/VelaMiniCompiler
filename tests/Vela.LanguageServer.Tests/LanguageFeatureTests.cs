@@ -96,6 +96,35 @@ public sealed class LanguageFeatureTests
         Assert.Contains("fn distance(p: Point) -> Int", (string?)session.Result(5)!["contents"]!["value"], StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("fn main() -> Void { let a0 = (1, 2);", "let a# = (a$, a$);", "a8", " }")]
+    [InlineData("const a0: Text = \"0123456789\";", "const a#: Text = a$ + a$;", "a18", "fn main() -> Void { }")]
+    public async Task ADocumentWithValuesThatAreTooLargeHasOneError(string before, string line, string last, string after)
+    {
+        var lines = Enumerable.Range(1, 80).Select(index => line.Replace("#", $"{index}", StringComparison.Ordinal).Replace("$", $"{index - 1}", StringComparison.Ordinal));
+        var program = before + "\n" + string.Join('\n', lines) + "\n" + after;
+
+        var session = await RunAsync(
+            DidOpen(Uri, program),
+            DocumentRequest(1, "textDocument/hover", Uri, PositionOf(program, last)),
+            DocumentRequest(2, "textDocument/hover", Uri, PositionOf(program, "a79")));
+
+        var diagnostics = Assert.Single(session.Diagnostics)["params"]!["diagnostics"]!.AsArray();
+        Assert.Single(diagnostics, static item => (string?)item!["code"] == "VEL3055");
+        Assert.Contains(last, (string?)session.Result(1)!["contents"]!["value"], StringComparison.Ordinal);
+        Assert.InRange(((string?)session.Result(2)!["contents"]!["value"])!.Length, 1, 1000);
+    }
+
+    [Fact]
+    public async Task AWrongDefaultValueKeepsItsNamesAfterACall()
+    {
+        const string Wrong = "fn main() -> Void { print(next(1)); }\nfn next(start: Int, value: Int = start + missing) -> Int { return value; }\n";
+        var session = await RunAsync(DidOpen(Uri, Wrong), DocumentRequest(1, "textDocument/hover", Uri, PositionOf(Wrong, "start + missing")));
+
+        Assert.Single(Assert.Single(session.Diagnostics)["params"]!["diagnostics"]!.AsArray(), static item => (string?)item!["code"] == "VEL3001");
+        Assert.Contains("start: Int", (string?)session.Result(1)!["contents"]!["value"], StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task PositionsAfterSurrogatePairsUseUtf16Characters()
     {

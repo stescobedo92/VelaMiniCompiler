@@ -316,12 +316,18 @@ internal sealed partial class CSharpEmitter
         EmitJsonFormats();
         EmitTupleKeys();
         EmitManagedCalls();
+        EmitLongConstants();
         EmitGraphqlTypes();
         EmitGrpcTypes();
-        // Resolve actual call targets before propagating loan requirements across functions and modules.
-        new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
-        new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
-        CheckParallelLoops(root);
+        if (_sizeError is null)
+        {
+            // Resolve actual call targets before propagating loan requirements across functions and modules.
+            new StreamLoans(Intermediate, _coreModuleAliases, _diagnostics).Check(root);
+            new ValueLoans(Intermediate, _coreModuleAliases, _modules, _diagnostics).Check(root);
+            CheckParallelLoops(root);
+        }
+
+        KeepSizeError();
         _semantic?.Freeze();
         var code = _writer.ToString();
         return code + ProductsOf(code);
@@ -643,10 +649,18 @@ internal sealed partial class CSharpEmitter
     /// The type that the place of the expression asks for, or null. It gives a type to literals such as <c>[]</c> and to branches
     /// of different types; the caller still checks and converts the result.
     /// </param>
-    private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope, VelaType? expected = null)
+    /// <param name="isStatement">Whether the expression is a whole statement, so that nothing uses its value.</param>
+    private ExpressionResult EmitExpression(ExpressionSyntax expression, Scope scope, VelaType? expected = null, bool isStatement = false)
     {
         var op = Intermediate.Instruction(expression);
-        var result = op.Opcode switch
+        if (_expressionLevels++ == 0)
+        {
+            _copiedDefaults = 0;
+        }
+
+        // After the error of a size the code is not complete, and the rest of a long program would only take time.
+        var isTooLarge = _sizeError is not null || (expected is { Size: > MaximumTypeLength } && !AcceptsType(expected, expression.Span));
+        var result = isTooLarge ? new ExpressionResult(VelaType.Unknown, "default") : op.Opcode switch
         {
             MirOpcode.Literal => EmitLiteral((LiteralExpressionSyntax)op.Source),
             MirOpcode.Read => EmitName((NameExpressionSyntax)op.Source, scope, expected),
@@ -655,7 +669,8 @@ internal sealed partial class CSharpEmitter
             MirOpcode.Unary => EmitUnary((UnaryExpressionSyntax)op.Source, scope),
             MirOpcode.Await => EmitAwait((AwaitExpressionSyntax)op.Source, scope),
             MirOpcode.Binary or MirOpcode.AndThen or MirOpcode.OrElse => EmitBinary(op, scope),
-            MirOpcode.Store => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Store when isStatement => EmitAssignment((AssignmentExpressionSyntax)op.Source, scope),
+            MirOpcode.Store => EmitAssignmentValue((AssignmentExpressionSyntax)op.Source, scope),
             MirOpcode.Group => EmitParenthesized((ParenthesizedExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Tuple => EmitTuple((TupleExpressionSyntax)op.Source, scope, expected),
             MirOpcode.Call => EmitCall((CallExpressionSyntax)op.Source, scope),
@@ -668,6 +683,12 @@ internal sealed partial class CSharpEmitter
             MirOpcode.With => EmitWith((WithExpressionSyntax)op.Source, scope),
             _ => UnsupportedExpression(expression)
         };
+        _expressionLevels--;
+        if (!AcceptsType(result.Type, expression.Span))
+        {
+            result = new ExpressionResult(VelaType.Unknown, "default");
+        }
+
         op.Type = result.Type;
         if (result.Declaration is { } declaration && expression is not CallExpressionSyntax)
         {
@@ -851,7 +872,7 @@ internal sealed partial class CSharpEmitter
         {
             TokenKind.IntegerLiteral => EmitIntegerLiteral(literal),
             TokenKind.FloatLiteral => EmitRealLiteral(token),
-            TokenKind.StringLiteral => new ExpressionResult(VelaType.Text, QuoteString((string?)token.Value ?? string.Empty), IsConstant: true),
+            TokenKind.StringLiteral => EmitTextLiteral((string?)token.Value ?? string.Empty),
             TokenKind.TrueKeyword => new ExpressionResult(VelaType.Bool, "true", IsConstant: true),
             TokenKind.FalseKeyword => new ExpressionResult(VelaType.Bool, "false", IsConstant: true),
             TokenKind.NilKeyword => new ExpressionResult(VelaType.Nil, "null"),
@@ -992,7 +1013,7 @@ internal sealed partial class CSharpEmitter
                 return new ExpressionResult(variable.Type, variable.CSharpCode) { Place = variable.Place };
             }
 
-            var read = new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant);
+            var read = new ExpressionResult(variable.Type, variable.CSharpCode, variable.IntConstant, variable.IsConstant) { TextLength = variable.TextLength };
             return !_optimize || variable.Kind == BindingKind.Synthetic ? read : read with
             {
                 Range = HasRange(variable.Type) ? RangeOf(variable, scope) : null,
@@ -1494,8 +1515,7 @@ internal sealed partial class CSharpEmitter
 
         if (operation == TokenKind.Plus && left.Type.IsSameAs(VelaType.Text) && right.Type.IsSameAs(VelaType.Text))
         {
-            // Concatenating constant strings is itself a C# constant, folded by the C# compiler.
-            return new ExpressionResult(VelaType.Text, $"{left.Code} + {right.Code}", IsConstant: left.IsConstant && right.IsConstant);
+            return Concatenate(left, right, binary);
         }
 
         if (left.Type.IsNumeric && right.Type.IsNumeric)
@@ -1606,6 +1626,16 @@ internal sealed partial class CSharpEmitter
         {
             Report("VEL3002", source.Span, $"Operator '{operatorText}' requires Bool operands, but found {operand.Type}.", "Compare the value explicitly, for example 'count > 0'.");
         }
+    }
+
+    /// <summary>
+    /// Emits an assignment whose value the program uses. In C#, an assignment stores the result of every operator that follows
+    /// it, so its code always has parentheses.
+    /// </summary>
+    private ExpressionResult EmitAssignmentValue(AssignmentExpressionSyntax assignment, Scope scope)
+    {
+        var stored = EmitAssignment(assignment, scope);
+        return new ExpressionResult(stored.Type, $"({stored.Code})");
     }
 
     private ExpressionResult EmitAssignment(AssignmentExpressionSyntax assignment, Scope scope)
@@ -1807,6 +1837,7 @@ internal sealed partial class CSharpEmitter
 
         return new ExpressionResult(inner.Type, $"({inner.Code})", IsConstant: inner.IsConstant)
         {
+            TextLength = inner.TextLength,
             CheckedCode = inner.IsChecked ? $"({inner.CheckedCode})" : null!,
             Range = inner.Range,
             Pure = inner.Pure,
@@ -2133,7 +2164,7 @@ internal sealed partial class CSharpEmitter
             return true;
         }
 
-        if (!visited.Add(type.ToString()))
+        if (!visited.Add(CSharpType(type)))
         {
             return false;
         }
@@ -2238,7 +2269,7 @@ internal sealed partial class CSharpEmitter
     {
         if (constant.Value is not null)
         {
-            return constant.Value;
+            return Read(constant.Value);
         }
 
         if (constant.IsEvaluating)
@@ -2247,17 +2278,67 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(VelaType.Unknown, "default");
         }
 
-        constant.IsEvaluating = true;
-        try
+        // The constants that this one uses go before it, and a long chain of them does not fit in the call stack.
+        var open = new Stack<(ConstantSymbol Constant, IEnumerator<ConstantSymbol> Used)>();
+        Open(constant);
+        while (open.TryPeek(out var last))
         {
+            if (last.Used.MoveNext())
+            {
+                if (last.Used.Current is { Value: null, IsEvaluating: false } used)
+                {
+                    Open(used);
+                }
+
+                continue;
+            }
+
             // Constants see only other constants: an empty scope rejects references to runtime values.
-            constant.Value = EvaluateConstantInitializer(constant.Syntax, new Scope(null));
-            SetTopLevelType(_modules.ConstantKey(constant.Syntax.Identifier), constant.Value.Type);
-            return constant.Value;
+            var syntax = last.Constant.Syntax;
+            last.Constant.Value = EvaluateConstantInitializer(syntax, new Scope(null));
+            last.Constant.IsEvaluating = false;
+            SetTopLevelType(_modules.ConstantKey(syntax.Identifier), last.Constant.Value.Type);
+            _ = open.Pop();
         }
-        finally
+
+        return Read(constant.Value!);
+
+        void Open(ConstantSymbol next)
         {
-            constant.IsEvaluating = false;
+            next.IsEvaluating = true;
+            open.Push((next, ConstantsOf(next.Syntax.Initializer).GetEnumerator()));
+        }
+
+        ExpressionResult Read(ExpressionResult value)
+        {
+            // The code of a constant that the program computes changes with its position, and a stored body would keep the old one.
+            _sharedUses += IsComputed(value) ? 1 : 0;
+            return value;
+        }
+    }
+
+    /// <summary>Returns the top-level constants whose names are in <paramref name="expression"/>.</summary>
+    private IEnumerable<ConstantSymbol> ConstantsOf(ExpressionSyntax expression)
+    {
+        NameExpressionSyntax? qualifier = null;
+        foreach (var node in OperationTree.Walk(expression))
+        {
+            string? key = null;
+            if (node is MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax alias } member && _modules.ResolveAlias(alias.Identifier) is { } module)
+            {
+                // The walk visits this name next, and a constant can have the same one.
+                qualifier = alias;
+                key = _modules.ConstantKey(module, member.Member);
+            }
+            else if (node is NameExpressionSyntax name && !ReferenceEquals(name, qualifier))
+            {
+                key = _modules.ConstantKey(name.Identifier);
+            }
+
+            if (key is not null && _constants.TryGetValue(key, out var constant))
+            {
+                yield return constant;
+            }
         }
     }
 
@@ -2290,16 +2371,18 @@ internal sealed partial class CSharpEmitter
             Report("VEL3034", constant.Initializer.Span, $"Constant '{constant.Identifier.Text}' must be initialized with a compile-time constant.", "Use literals, other constants, Int arithmetic, string concatenation, or logical operators.");
         }
 
-        return new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true)
+        var result = new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true)
         {
-            Range = HasRange(type) && HasRange(value.Type) ? RangeOf(value) : null
+            Range = HasRange(type) && HasRange(value.Type) ? RangeOf(value) : null,
+            TextLength = value.TextLength
         };
+        return code.Length <= MaximumRepeatedConstant ? result : type.IsUnknown ? result with { Code = "default" } : NameConstant(result);
     }
 
     private void EmitLocalConstant(ConstStatementSyntax constant, Scope scope)
     {
         var value = EvaluateConstantInitializer(constant, scope);
-        AddVariable(scope, constant.Identifier.Text, new VariableSymbol(value.Type, false, value.Code, value.IntConstant, IsConstant: true) { Range = value.Range }, constant.Identifier.Span, BindingKind.Constant);
+        AddVariable(scope, constant.Identifier.Text, new VariableSymbol(value.Type, false, value.Code, value.IntConstant, IsConstant: true) { Range = value.Range, TextLength = value.TextLength }, constant.Identifier.Span, BindingKind.Constant);
     }
 
     private ExpressionResult ReportRangeOutsideFor(RangeExpressionSyntax range)
@@ -2685,8 +2768,10 @@ internal sealed partial class CSharpEmitter
     {
         if (parameter.DefaultValue is not null)
         {
-            var value = EmitDefaultValue(parameter.DefaultValue, earlier ?? new Scope(null), parameterType);
+            var value = EmitDefaultValue(parameter.DefaultValue, earlier ?? new Scope(null), parameterType, isDeclaration: true);
+            var start = _diagnostics.Items.Count;
             EnsureAssignable(parameterType, value.Type, parameter.DefaultValue.Span);
+            KeepDefaultDiagnostics(parameter.DefaultValue, start);
         }
     }
 
@@ -2897,7 +2982,7 @@ internal sealed partial class CSharpEmitter
 
         if (actual.Type.IsSameAs(VelaType.EmptyList) && expected.Name == "List")
         {
-            return $"new {CSharpType(expected)}()";
+            return AcceptsType(expected, source.Span) ? $"new {CSharpType(expected)}()" : "default";
         }
 
         if (expected.IsNumeric && actual.Type.IsNumeric && !expected.IsSameAs(actual.Type))
@@ -3035,6 +3120,12 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private void ReportUnusedBindings(Scope scope)
     {
+        if (_sizeError is not null)
+        {
+            // The compiler did not emit the expressions after that error, which can use the variables.
+            return;
+        }
+
         foreach (var variable in scope.Declared)
         {
             if (variable.Kind is not (BindingKind.Local or BindingKind.Constant) || variable.Name.StartsWith('_'))
@@ -3352,7 +3443,14 @@ internal sealed partial class CSharpEmitter
 
     private static string EscapeIdentifier(string identifier) => CSharpKeywords.Contains(identifier) ? $"@{identifier}" : identifier;
 
-    private void Report(string code, TextSpan span, string message, string? help = null) => _diagnostics.ReportError(code, span, message, help);
+    private void Report(string code, TextSpan span, string message, string? help = null)
+    {
+        // After the error of a size the types of the expressions are unknown, and the other errors would be wrong.
+        if (_sizeError is null)
+        {
+            _diagnostics.ReportError(code, span, message, help);
+        }
+    }
 
     /// <param name="IntConstant">The compile-time value when the expression is a foldable Int constant.</param>
     /// <param name="IsConstant">Whether the code is a compile-time constant (literal-only, no side effects).</param>
@@ -3416,6 +3514,9 @@ internal sealed partial class CSharpEmitter
         public int? FixedLength { get; init; }
         public bool IsSpan { get; init; }
 
+        /// <summary>Gets how many characters a constant text has.</summary>
+        public int TextLength { get; init; }
+
         public Func<string, string>? FusedSum { get; init; }
 
         /// <summary>Gets how to create a struct that does the work of a function value, when it does not need a delegate.</summary>
@@ -3447,6 +3548,9 @@ internal sealed partial class CSharpEmitter
         public string CSharpCode { get; set; } = Code ?? string.Empty;
 
         public BindingKind Kind { get; set; }
+
+        /// <summary>Gets how many characters a constant text has.</summary>
+        public int TextLength { get; init; }
 
         /// <summary>Gets or sets how many loops of its function are around the declaration.</summary>
         public int LoopDepth { get; set; }
@@ -3590,15 +3694,22 @@ internal sealed partial class CSharpEmitter
 
     private sealed class Scope(Scope? parent, bool isDetached = false)
     {
-        /// <summary>A C# variable and the scope that declares it. Scopes that reuse the name are chained.</summary>
-        private sealed record CSharpName(Scope Scope, CSharpName? Next);
+        /// <summary>The names of the C# variables of a function, each with the last scope that declares it. The scopes have the order in which they were created.</summary>
+        private sealed class CSharpNames
+        {
+            public Dictionary<string, int> LastScopes { get; } = new(StringComparer.Ordinal);
+
+            public int Scopes { get; set; }
+        }
 
         private readonly Scope? _parent = parent;
 
         /// <summary>Gets the scope whose variables this one sees, or null.</summary>
         private Scope? VisibleParent { get; } = isDetached ? null : parent;
 
-        private readonly Dictionary<string, CSharpName> _csharpNames = parent?._csharpNames ?? new(StringComparer.Ordinal);
+        private readonly CSharpNames _csharpNames = parent?._csharpNames ?? new();
+        private readonly int _order = parent is null ? 0 : ++parent._csharpNames.Scopes;
+        private HashSet<string>? _ownCSharpNames;
         private readonly Dictionary<string, VariableSymbol> _variables = new(StringComparer.Ordinal);
         private List<VariableSymbol>? _declared;
         private Dictionary<VariableSymbol, ValueRange>? _facts;
@@ -3697,32 +3808,29 @@ internal sealed partial class CSharpEmitter
                 candidate = $"{name}__{suffix.ToString(CultureInfo.InvariantCulture)}";
             }
 
-            _csharpNames[candidate] = new CSharpName(this, _csharpNames.GetValueOrDefault(candidate));
+            _ = (_ownCSharpNames ??= new(StringComparer.Ordinal)).Add(candidate);
+            _csharpNames.LastScopes[candidate] = _order;
             return candidate;
         }
 
+        /// <summary>Returns whether this scope, one outside it or one inside it can have a C# variable with a name.</summary>
         private bool IsTaken(string name)
         {
-            for (var used = _csharpNames.GetValueOrDefault(name); used is not null; used = used.Next)
+            if (!_csharpNames.LastScopes.TryGetValue(name, out var last))
             {
-                if (IsInside(used.Scope) || used.Scope.IsInside(this))
+                return false;
+            }
+
+            for (var current = this; current is not null; current = current._parent)
+            {
+                if (current._ownCSharpNames is { } names && names.Contains(name))
                 {
                     return true;
                 }
             }
 
-            return false;
-        }
-
-        private bool IsInside(Scope other)
-        {
-            var current = this;
-            while (current is not null && current != other)
-            {
-                current = current._parent;
-            }
-
-            return current is not null;
+            // The scopes inside this one were created after it.
+            return last > _order;
         }
 
         /// <summary>Gets every binding visible from this scope, innermost first, with shadowed names removed.</summary>

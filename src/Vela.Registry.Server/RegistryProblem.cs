@@ -5,6 +5,9 @@ namespace Vela.Registry.Server;
 /// <summary>A refused request: thrown by the services and written as <c>application/problem+json</c> with a stable code.</summary>
 internal sealed class RegistryProblem(int status, string code, string detail, string? field = null) : Exception(detail)
 {
+    /// <summary>The code of a package with a mistake. Its text can repeat what the package contains.</summary>
+    public const string InvalidPackageCode = "invalid_package";
+
     public int Status { get; } = status;
 
     public string Code { get; } = code;
@@ -22,7 +25,7 @@ internal sealed class RegistryProblem(int status, string code, string detail, st
     public static RegistryProblem Invalid(string detail, string? field = null, string code = "invalid_request") =>
         new(StatusCodes.Status400BadRequest, code, detail, field);
 
-    public static RegistryProblem InvalidPackage(string detail) => Invalid(detail, "package", "invalid_package");
+    public static RegistryProblem InvalidPackage(string detail) => Invalid(detail, "package", InvalidPackageCode);
 
     public static RegistryProblem Forbidden(string code, string detail) => new(StatusCodes.Status403Forbidden, code, detail);
 

@@ -178,6 +178,19 @@ public sealed class ParserRecoveryTests
         Assert.Equal("P019", Assert.Single(Parse($"let x = ({chain}) + {chain};").Diagnostics).Code);
     }
 
+    /// <summary>The compiler can emit a default value inside another one, so the levels of all of them add up.</summary>
+    [Fact]
+    public void TheLevelsOfTheDefaultValuesAreCountedTogether()
+    {
+        var chain = string.Concat(Enumerable.Repeat("1 + ", 400)) + "1";
+
+        var root = Parse($"fn f(a: Int = {chain}, b: Int = -1, c: Int = 1, d: Int = a) -> Int {{ return a; }} fn g(a: Int = {chain}, b: Int = -1) -> Int {{ return a; }}").Root;
+
+        Assert.InRange(root.Depth, 400, 410);
+        Assert.InRange(root.DefaultLevels, 800, 820);
+        Assert.Equal(0, Parse("fn f(a: Int = 1, b: Int = a) -> Int { return a; }").Root.DefaultLevels);
+    }
+
     [Theory]
     [InlineData("let x = a\n+ b\n* c;", "let x = a\n    + b\n    * c;\n")]
     [InlineData("let x =\nf(1);", "let x =\n    f(1);\n")]

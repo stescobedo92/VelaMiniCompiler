@@ -13,10 +13,19 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
     private const string ParallelModule = "vela.core.parallel";
     private const string ParallelChecks = "VelaParallelChecks";
 
+    /// <summary>The most generic types that the search for a value that can change follows from one type.</summary>
+    private const int MaximumPlainTypes = 1024;
+
+    /// <summary>The most levels of type arguments that the same search follows, so that it ends soon in a type that grows slowly.</summary>
+    private const int MaximumPlainLevels = 64;
+
     // The functions that run while the one that wrote them waits, so the variables outside keep their values.
     private readonly HashSet<LambdaExpressionSyntax> _parallelFunctions = new(ReferenceEqualityComparer.Instance);
     private readonly List<ParallelCheck> _parallelChecks = [];
-    private readonly Dictionary<VelaType, bool> _plainTypes = new(PlainTypeComparer.Instance);
+
+    // Limits stop the search in generic types, so an answer can depend on the ones before it. The code of a program with parallel loops is never reused.
+    private readonly HashSet<VelaType> _plainTypes = new(PlainTypeComparer.Instance);
+    private readonly HashSet<VelaType> _changingTypes = new(PlainTypeComparer.Instance);
     private SharedWrites? _sharedWrites;
 
     private SharedWrites Shared => _sharedWrites ??= new SharedWrites(Intermediate, this, _diagnostics);
@@ -332,37 +341,102 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
     /// <summary>Whether several threads can use a value at the same time, because nothing that it reaches can change or because its type allows it.</summary>
     private bool IsPlain(VelaType type)
     {
-        if (type.IsNumeric || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Bytes" or "Unit" or "Nil" or "Secret" or "CryptoKey" or "PasswordCheck"
-            or "Cancellation" or "Mutex" or "RwLock" or "TaskGroup" or "Channel" or "ProcessResult" or "Double4" or "Mask4")
+        if (IsKnownPlain(type))
         {
             return true;
         }
 
-        if (_plainTypes.TryGetValue(type, out var known))
+        // Each type inside this one, with the types that contain it.
+        var containers = new Dictionary<VelaType, List<VelaType>>(PlainTypeComparer.Instance) { [type] = [] };
+        var pending = new Stack<VelaType>([type]);
+        var changing = new Stack<VelaType>();
+        var generics = 0;
+        while (pending.TryPop(out var next))
         {
-            return known;
+            // A generic type can contain itself with a larger type each time, and the search in its fields would never end.
+            if (next.TypeArguments.Count != 0 && ++generics > MaximumPlainTypes)
+            {
+                _ = _changingTypes.Add(type);
+                return false;
+            }
+
+            if (_changingTypes.Contains(next) || HasMoreLevels(next, MaximumPlainLevels) || PartsOf(next) is not { } parts)
+            {
+                changing.Push(next);
+                continue;
+            }
+
+            foreach (var part in parts)
+            {
+                // A type can be much longer than the program, and each search for it in a set reads all its name.
+                if (part.Size > MaximumTypeLength)
+                {
+                    changing.Push(next);
+                    break;
+                }
+
+                _followedFields += 1 + (part.Size / VelaType.LongName);
+                if (_followedFields > MaximumFollowedFields)
+                {
+                    ReportSize(DeclarationOf(containers.Keys), "The types of the values that the parallel loops share have too many fields.", "Use the same type arguments in the fields that have another generic type.");
+                    return false;
+                }
+
+                if (IsKnownPlain(part))
+                {
+                    continue;
+                }
+
+                if (!containers.TryGetValue(part, out var known))
+                {
+                    containers.Add(part, known = []);
+                    pending.Push(part);
+                }
+
+                known.Add(next);
+            }
         }
 
-        // A type that has itself inside is plain when the rest of its fields are.
-        _plainTypes[type] = true;
-        var isPlain = type.Name is "Option" or "Result" or "Tuple" ? type.TypeArguments.All(IsPlain)
-            : _records.TryGetValue(type.Name, out var record) ? HasPlainFields(record.Parameters, record.GenericNames, type)
-            : _enums.TryGetValue(type.Name, out var declaration) ? declaration.Syntax.Members.All(member => HasPlainFields(member.Fields ?? [], [], type))
-            : _objects.TryGetValue(type.Name, out var symbol) && symbol.Syntax.Kind == ObjectDeclarationKind.Struct && HasPlainFields(symbol.Parameters, symbol.GenericNames, type);
-        if (!isPlain)
+        // A type that contains one that can change can change too, and none of the others can.
+        while (changing.TryPop(out var next))
         {
-            // What was decided while this answer was a guess has to be decided again.
-            _plainTypes.Clear();
+            if (containers.Remove(next, out var known))
+            {
+                _ = _changingTypes.Add(next);
+                known.ForEach(changing.Push);
+            }
         }
 
-        _plainTypes[type] = isPlain;
-        return isPlain;
+        _plainTypes.UnionWith(containers.Keys);
+        return containers.ContainsKey(type);
     }
 
-    private bool HasPlainFields(IReadOnlyList<ParameterSyntax> fields, string[] genericNames, VelaType type)
+    private bool IsKnownPlain(VelaType type) => type.IsNumeric
+        || type.Name is "Bool" or "Text" or "Date" or "Instant" or "Uuid" or "Bytes" or "Unit" or "Nil" or "Secret" or "CryptoKey" or "PasswordCheck"
+            or "Cancellation" or "Mutex" or "RwLock" or "TaskGroup" or "Channel" or "ProcessResult" or "Double4" or "Mask4"
+        || _plainTypes.Contains(type);
+
+    /// <summary>Returns the position of the first declaration of a record or a struct among some types.</summary>
+    private TextSpan DeclarationOf(IEnumerable<VelaType> types) => types
+        .Select(type => _records.TryGetValue(type.Name, out var record) ? record.Syntax.Identifier.Span
+            : _objects.TryGetValue(type.Name, out var symbol) ? symbol.Syntax.Identifier.Span
+            : default)
+        .FirstOrDefault(static span => span.Length != 0);
+
+    /// <summary>Returns the types of the values inside one of <paramref name="type"/>, or null when a value of the type can change.</summary>
+    private IEnumerable<VelaType>? PartsOf(VelaType type)
     {
-        var substitutions = CreateGenericSubstitutions(genericNames, [.. type.TypeArguments]);
-        return fields.All(field => IsPlain(ResolveType(field.Type, genericNames, field.Type.Span).Substitute(substitutions)));
+        return type.Name is "Option" or "Result" or "Tuple" ? type.TypeArguments
+            : _records.TryGetValue(type.Name, out var record) ? Fields(record.Parameters, record.GenericNames)
+            : _enums.TryGetValue(type.Name, out var declaration) ? declaration.Syntax.Members.SelectMany(member => Fields(member.Fields ?? [], []))
+            : _objects.TryGetValue(type.Name, out var symbol) && symbol.Syntax.Kind == ObjectDeclarationKind.Struct ? Fields(symbol.Parameters, symbol.GenericNames)
+            : null;
+
+        IEnumerable<VelaType> Fields(IReadOnlyList<ParameterSyntax> fields, string[] genericNames)
+        {
+            var substitutions = CreateGenericSubstitutions(genericNames, [.. type.TypeArguments]);
+            return fields.Select(field => ResolveType(field.Type, genericNames, field.Type.Span).Substitute(substitutions));
+        }
     }
 
     bool ISharedWritesProgram.IsStruct(VelaType type) => IsStruct(type);
@@ -421,6 +495,16 @@ internal sealed partial class CSharpEmitter : ISharedWritesProgram
 
         public bool Equals(VelaType? x, VelaType? y) => x is null ? y is null : y is not null && x.IsSameAs(y);
 
-        public int GetHashCode(VelaType obj) => obj.Name.GetHashCode(StringComparison.Ordinal);
+        public int GetHashCode(VelaType obj)
+        {
+            var hash = new HashCode();
+            hash.Add(obj.Name, StringComparer.Ordinal);
+            foreach (var argument in obj.TypeArguments)
+            {
+                hash.Add(argument, this);
+            }
+
+            return hash.ToHashCode();
+        }
     }
 }

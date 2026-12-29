@@ -9,9 +9,10 @@ namespace Vela.Backend;
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
-    // Stand for the name of the function and the name of the function that its calls run, which differ in each copy.
-    private const string SelfNamePlaceholder = "__velaSelfName";
-    private const string SelfCallPlaceholder = "__velaSelfCall";
+    // Stand for the name of the function and the name of the function that its calls run, which differ in each copy. No name
+    // has these characters, and a text has them only as escapes, so nothing that the program writes can be one of them.
+    private const string SelfNamePlaceholder = "\u0001";
+    private const string SelfCallPlaceholder = "\u0002";
     private const int MaximumUnrolledNodes = 90;
     private const int MaximumShortNodes = 40;
 

@@ -74,6 +74,11 @@ scope that created it.
 Locks are explicit values: pass them to the closures that share state instead
 of relying on ambient synchronization.
 
+Tasks that wait for a mutex do not get it in the order in which they arrived. A
+task that is running can take it before one that has to wake up. So that a busy
+task cannot keep it for itself, a release sometimes gives the mutex directly to
+one that waits. This happens once every ten milliseconds at most, because it is slower.
+
 ## Share data between tasks {#share-data}
 
 Two tasks may use the same variable, field or collection only when something orders them. Choose one of these ways:
