@@ -132,7 +132,7 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>Whether an expression is <c>map.contains(key)</c>, where naming the map and the key again gives the same ones.</summary>
+    /// <summary>Whether an expression is <c>map.contains(key)</c>, where naming the map and the key again gives the same ones and does nothing else.</summary>
     private bool IsMapSearch(
         ExpressionSyntax expression, Scope scope, out CallExpressionSyntax call, out ExpressionSyntax map, out ExpressionSyntax key, out VelaType value)
     {
@@ -144,7 +144,7 @@ internal sealed partial class CSharpEmitter
                 Arguments: [{ IsNamed: false } argument]
             } found
             || !IsIndexed(member.Receiver) || !IsPlainArithmetic(argument.Expression)
-            || OperationTree.Walk(argument.Expression).Any(static node => node is CallExpressionSyntax)
+            || OperationTree.Walk(argument.Expression).Any(node => node is CallExpressionSyntax || (node is IndexExpressionSyntax read && !IsPlainRead(read, scope)))
             || TypeOfPlace(member.Receiver, scope) is not { Name: "HashMap", TypeArguments: [var keyType, var type] }
             || MayHoldStruct(keyType) || MayHoldStruct(type))
         {
@@ -154,6 +154,13 @@ internal sealed partial class CSharpEmitter
         (call, map, key, value) = (found, member.Receiver, argument.Expression, type);
         return true;
     }
+
+    // An LruCache moves the entry that it reads, so a read that the program does not do changes which one it removes later.
+    private bool IsPlainRead(IndexExpressionSyntax read, Scope scope) => TypeOfElements(read.Receiver, scope) is { Name: "List" or "Array" or "HashMap" };
+
+    /// <summary>Returns the type of a variable, a field or an element of one, or null for anything else.</summary>
+    private VelaType? TypeOfElements(ExpressionSyntax place, Scope scope) => place is not IndexExpressionSyntax read ? TypeOfPlace(place, scope)
+        : TypeOfElements(read.Receiver, scope) is { Name: "List" or "Array" or "HashMap", TypeArguments: [.., var element] } ? element : null;
 
     /// <summary>Whether an expression is a variable or a field, and the code around it reads an element of one with that name.</summary>
     private bool IsIndexed(ExpressionSyntax map)

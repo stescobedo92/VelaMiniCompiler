@@ -64,6 +64,7 @@ public sealed class FoundValueTests
     [InlineData("if !m.contains(k) { m[k] = change(a, 3); } s = m[k];")]
     [InlineData("if m.contains(k + 1) { s = m[k + 1]; }")]
     [InlineData("if m.contains(xs[0]) { s = m[xs[0]]; }")]
+    [InlineData("let rows = [[2, k]]; let names = HashMap<Int, List<Int>>(); names[3] = [k]; if m.contains(rows[0][1] + names[3][0] - k) { s = m[rows[0][1] + names[3][0] - k]; }")]
     [InlineData("if o.map.contains(o.key) { o.hits = 5; s = o.map[o.key]; }")]
     [InlineData("if s > 0 { s = 1; } else if m.contains(k) { s = m[k]; }")]
     [InlineData("if m.contains(k) { for i in 0..3 { s += m[k] * i; } }")]
@@ -217,6 +218,41 @@ public sealed class FoundValueTests
                 print(work(m, points, pairs, lists, row, Color.Red, k));
                 for place in row { print(place.x); }
                 for i in 0..3 { print(m.get_or(i, -1)); if points.contains(i) { print(points[i].x); } if lists.contains(i) { print(lists[i][0].x); } }
+            }
+        }
+        """);
+
+    // Reading a cache moves the entry to the end of those that it removes, so it counts how many times the program reads it.
+    [Theory]
+    [InlineData("if m.contains(c[1]) { s = c[2] * 10 + m[c[1]]; }")]
+    [InlineData("if m.contains(c[1]) { s = c[2]; s += m[c[1]]; c[3] = 9; s += c[1]; }")]
+    [InlineData("if !m.contains(c[1]) { return 5; } s = c[2]; s = s * 10 + m[c[1]];")]
+    [InlineData("if !m.contains(c[1]) { m[c[1]] = 4; } s = c[2]; s = s * 10 + m[c[1]];")]
+    [InlineData("while m.contains(c[1] + s) { s += c[2]; s += m[c[1] + s - 8]; }")]
+    [InlineData("if m.contains(o.old[1]) { s = c[2]; s = s * 10 + m[o.old[1]]; }")]
+    [InlineData("let caches = [c]; if m.contains(caches[0][1]) { s = c[2]; s = s * 10 + m[caches[0][1]]; }")]
+    [InlineData("let rows = [1, 2, 3, 4, 5, 6, 7, 7]; if m.contains(rows[c[1]]) { s = c[2]; s = s * 10 + m[rows[c[1]]]; }")]
+    [InlineData("m[c[1]] = m.get_or(c[1], 0) + c[2];")]
+    [InlineData("m.set(c[1], m.get_or(c[1], 0) + c[2]);")]
+    [InlineData("if m.contains(c[1]) { m[c[1]] += c[2]; } else { m[c[1]] = c[2]; }")]
+    public void EachReadOfACacheCounts(string body) => _ = GeneratedProgram.RunBothWays($$"""
+        class Old(cache: LruCache<Int, Int>) { old: LruCache<Int, Int> = cache; }
+        fn work(m: HashMap<Int, Int>, c: LruCache<Int, Int>, o: Old) -> Int {
+            var s = 0;
+            {{body}}
+            return s;
+        }
+        fn main() -> Void {
+            for k in 0..2 {
+                let m = HashMap<Int, Int>();
+                if k == 0 { m[7] = 1; }
+                let c = LruCache<Int, Int>(2);
+                c[1] = 7;
+                c[2] = 8;
+                print(work(m, c, Old(c)));
+                c[4] = 9;
+                for i in 1..5 { print(c.contains(i)); }
+                print(m.get_or(7, -1));
             }
         }
         """);
