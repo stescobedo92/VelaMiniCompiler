@@ -26,9 +26,8 @@ internal sealed partial class CSharpEmitter
         var scope = new Scope(null);
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
-        StatementSyntax[] sources = [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()];
-        InspectBody(script, sources);
-        FindTextViews([], sources, isAsync: false);
+        InspectBody(script);
+        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
         BeginFunctionStructs("script", script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
@@ -268,7 +267,7 @@ internal sealed partial class CSharpEmitter
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
             DeclareItems(symbol);
-            DeclareCopy(symbol);
+            KeepInMemory(symbol, following);
         }
     }
 
@@ -783,8 +782,6 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        DeclareCopies(loopScope);
-
         var outerSums = EnterLoop(loop.Syntax, scope, loopScope, IterationsOver(collection.Type));
         _loopDepth++;
         try
@@ -1298,8 +1295,6 @@ internal sealed partial class CSharpEmitter
             });
             _writer.WriteLine("{");
             _writer.Indent();
-            DeclareCopies(caseScope);
-
             everyCaseReturns &= EmitBlock(matchCase.Body, caseScope, returnType, isTailBlock: isTail);
             _writer.Unindent();
             _writer.WriteLine("}");
@@ -1557,7 +1552,6 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitMatchExpression(MatchExpressionSyntax match, Scope scope, VelaType? expected)
     {
         var subject = EmitExpression(match.Subject, scope);
-        subject = CopyOf(match.Subject, scope) ?? subject;
         var isOption = subject.Type.IsOptional;
         var isResult = subject.Type.Name == "Result" && subject.Type.TypeArguments.Count == 2;
         var enumSymbol = EnumOf(subject.Type);
@@ -1664,7 +1658,7 @@ internal sealed partial class CSharpEmitter
         var resultType = UnifyValueTypes(values, expected);
 
         // In C#, 'switch' takes its operand before most operators do.
-        var code = new StringBuilder("(").Append(IsCSharpName(subject.Code) ? subject.Code : $"({subject.Code})").Append(" switch { ");
+        var code = new StringBuilder("(").Append(MatchedValue(match.Subject, subject, scope)).Append(" switch { ");
 
         var isLastCertain = !hasDefault && isExhaustive && IsLastCaseCertain(enumSymbol);
         foreach (var (index, (test, name)) in patterns.Index())

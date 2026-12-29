@@ -90,12 +90,12 @@ internal sealed partial class CSharpEmitter
 
     private void WriteInliningHint(FunctionDeclarationSyntax function)
     {
-        if (ShortValue(function) is not { } value)
+        if (ShortValueNodes(function) is not { } nodes)
         {
             return;
         }
 
-        if (value.Nodes > MaximumShortNodes)
+        if (nodes > MaximumShortNodes)
         {
             Decision(function, true, "Profile raised the inlining limit for a frequently called function");
         }
@@ -104,14 +104,14 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Whether a function gets the inlining hint.</summary>
-    private bool IsShort(FunctionDeclarationSyntax function) => ShortValue(function) is not null;
+    private bool IsShort(FunctionDeclarationSyntax function) => ShortValueNodes(function) is not null;
 
     /// <summary>
-    /// Returns the size of a function that only returns a short expression, or the one that a match picks, or null for any
+    /// Returns the nodes of a function that only returns a short expression, or the one that a match picks, or null for any
     /// other. Its checks make it look large to .NET, which would then call it instead of computing the expression in the loop
     /// that needs it. A call also copies every field of an enum with data, and the loop only needs the ones of one variant.
     /// </summary>
-    private (int Nodes, bool HasMatch)? ShortValue(FunctionDeclarationSyntax function)
+    private int? ShortValueNodes(FunctionDeclarationSyntax function)
     {
         if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
             || OnlyValue(function) is not { } result)
@@ -134,7 +134,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        return hasMatch && CreatesOrComparesTexts(result) ? null : (nodes, hasMatch);
+        return hasMatch && CreatesOrComparesTexts(result) ? null : nodes;
     }
 
     /// <summary>Returns the most nodes that a short function can have.</summary>

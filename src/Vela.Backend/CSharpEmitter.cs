@@ -198,7 +198,6 @@ internal sealed partial class CSharpEmitter
         DeclareTopLevelSymbols(root);
 
         _calls = new Lazy<ProgramCalls>(() => FindCalls(root));
-        _expandedMatches = new Lazy<HashSet<string>>(() => FindExpandedMatches(root));
 
         // Evaluate every constant up front so unused ones are still checked.
         foreach (var constant in _constants.Values)
@@ -768,7 +767,7 @@ internal sealed partial class CSharpEmitter
         var previousAsync = _isEmittingAsyncFunction;
         var previousLoopDepth = _loopDepth;
         var outerWriter = _writer;
-        var outerBody = (_body, _bodyNames, _hasClosures, _hasHandlers);
+        var outerBody = (_body, _hasClosures, _hasHandlers);
         var outerSums = (_loopSums, _returned);
         var outerStart = _functionStart;
         (_loopSums, _returned) = (null, null);
@@ -782,7 +781,6 @@ internal sealed partial class CSharpEmitter
         bool isSmall;
         try
         {
-            DeclareCopies(lambdaScope);
             var alwaysReturns = EmitBlock(lambda.Body, lambdaScope, returnType, isTailBlock: true);
             if (!alwaysReturns && returnType.IsSameAs(VelaType.Unit))
             {
@@ -800,7 +798,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _writer = outerWriter;
-            (_body, _bodyNames, _hasClosures, _hasHandlers) = outerBody;
+            (_body, _hasClosures, _hasHandlers) = outerBody;
             (_loopSums, _returned) = outerSums;
             _functionStart = outerStart;
             _isEmittingAsyncFunction = previousAsync;
@@ -2112,6 +2110,7 @@ internal sealed partial class CSharpEmitter
             layout.Variants[member.Identifier.Text] = new AlgebraicVariant(member, types, names);
         }
 
+        layout.FitsInRegisters = layout.Slots.Count <= MaximumRegisterSlots && layout.Variants.Values.All(variant => variant.FieldTypes.All(FitsInRegister));
         foreach (var variant in layout.Variants.Values)
         {
             for (var index = 0; index < variant.FieldTypes.Length; index++)
@@ -3478,9 +3477,6 @@ internal sealed partial class CSharpEmitter
         /// <summary>The C# variable that keeps a record in an object, because several tasks can use it.</summary>
         public string? Shared { get; set; }
 
-        /// <summary>The C# variable that the matches of a body read instead, with the same value.</summary>
-        public (string Code, BodyNames Body)? Copy { get; set; }
-
         /// <summary>How the variable has its list, when it is not an object of its own.</summary>
         public ListPlace Place { get; set; }
 
@@ -3574,6 +3570,9 @@ internal sealed partial class CSharpEmitter
         public List<(string CSharpType, string Name)> Slots { get; } = [];
 
         public Dictionary<string, AlgebraicVariant> Variants { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Gets or sets whether .NET can keep a whole value in registers, with each field in one of them.</summary>
+        public bool FitsInRegisters { get; set; }
     }
 
     private sealed record AlgebraicVariant(EnumMemberSyntax Member, VelaType[] FieldTypes, string[] SlotNames)

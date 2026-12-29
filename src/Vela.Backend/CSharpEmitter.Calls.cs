@@ -335,11 +335,6 @@ internal sealed partial class CSharpEmitter
             var index = FindParameter(argument, target, ref nextPositional);
             var expected = index >= 0 && IsDetermined(types[index], target.GenericNames, typeArguments) ? types[index].Substitute(typeArguments) : null;
             var value = EmitExpression(argument.Expression, scope, expected);
-            if (CopyOf(argument.Expression, scope) is { } copy && ExpandsMatch(call))
-            {
-                value = copy;
-            }
-
             if (index < 0)
             {
                 continue;
