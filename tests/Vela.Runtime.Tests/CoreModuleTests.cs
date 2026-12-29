@@ -140,7 +140,7 @@ public sealed class CoreModuleTests
         var successArguments = OperatingSystem.IsWindows()
             ? new[] { "/d", "/s", "/c", "echo vela" }
             : new[] { "-c", "printf vela" };
-        var success = VelaSystem.Exec(shell.Value, successArguments, 5_000, 1024, "test:1:1");
+        var success = VelaSystem.Exec(shell.Value, successArguments, ProcessTests.EndsAlone, 1024, "test:1:1");
         Assert.Equal(0, success.ExitCode);
         Assert.Contains("vela", success.StandardOutput, StringComparison.OrdinalIgnoreCase);
         Assert.False(success.TimedOut);
@@ -148,7 +148,7 @@ public sealed class CoreModuleTests
         var failureArguments = OperatingSystem.IsWindows()
             ? new[] { "/d", "/s", "/c", "exit 7" }
             : new[] { "-c", "exit 7" };
-        Assert.Equal(7, VelaSystem.Exec(shell.Value, failureArguments, 5_000, 1024, "test:1:1").ExitCode);
+        Assert.Equal(7, VelaSystem.Exec(shell.Value, failureArguments, ProcessTests.EndsAlone, 1024, "test:1:1").ExitCode);
 
         var timeoutArguments = OperatingSystem.IsWindows()
             ? new[] { "/d", "/s", "/c", "ping -n 6 127.0.0.1 >nul" }
@@ -160,7 +160,7 @@ public sealed class CoreModuleTests
         var largeOutputArguments = OperatingSystem.IsWindows()
             ? new[] { "/d", "/s", "/c", "for /L %i in (1,1,200) do @echo 1234567890" }
             : new[] { "-c", "yes x | head -c 10000" };
-        var truncated = VelaSystem.Exec(shell.Value, largeOutputArguments, 5_000, 64, "test:1:1");
+        var truncated = VelaSystem.Exec(shell.Value, largeOutputArguments, ProcessTests.EndsAlone, 64, "test:1:1");
         Assert.True(truncated.Truncated);
         Assert.True(Encoding.UTF8.GetByteCount(truncated.StandardOutput) <= 64);
 

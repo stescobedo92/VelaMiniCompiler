@@ -6,7 +6,13 @@ namespace Vela.Runtime.Tests;
 /// <summary>Neither an argument nor the current folder can make a program start another one.</summary>
 public sealed class ProcessTests : IDisposable
 {
-    private const string Here = "app.vela:2:5";
+    internal const string Here = "app.vela:2:5";
+
+    /// <summary>
+    /// The limit in milliseconds of a program that ends without it. PowerShell can need more than 30 seconds to start on a
+    /// busy computer, and the other tests can leave no thread to read the output for some seconds.
+    /// </summary>
+    internal const int EndsAlone = 120_000;
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("vela process ");
 
@@ -31,7 +37,7 @@ public sealed class ProcessTests : IDisposable
 
         var batch = Write("show me.cmd", "@chcp 65001 >nul\r\n@set \"value=%~1\"\r\n@set value\r\n@echo [%~2]\r\n");
 
-        var result = VelaSystem.Exec(batch, [argument, "second"], 10_000, 4096, Here);
+        var result = VelaSystem.Exec(batch, [argument, "second"], EndsAlone, 4096, Here);
 
         // cmd.exe has no variables without a value.
         var last = argument.EndsWith('\\') ? argument + "\\" : argument;
@@ -54,7 +60,7 @@ public sealed class ProcessTests : IDisposable
             var batch = Write(name, "@echo RAN %1\r\n");
             foreach (var path in new[] { batch, batch + ".", batch + " " })
             {
-                var failure = Assert.Throws<VelaProcessException>(() => VelaSystem.Exec(path, [argument], 10_000, 4096, Here));
+                var failure = Assert.Throws<VelaProcessException>(() => VelaSystem.Exec(path, [argument], EndsAlone, 4096, Here));
                 Assert.Equal(Here, failure.SourceLocation);
             }
         }
@@ -71,9 +77,9 @@ public sealed class ProcessTests : IDisposable
         }
 
         Assert.False(VelaSystem.Which(name).HasValue);
-        var failure = Assert.Throws<VelaProcessException>(() => VelaSystem.Exec(name, [], 10_000, 4096, Here));
+        var failure = Assert.Throws<VelaProcessException>(() => VelaSystem.Exec(name, [], EndsAlone, 4096, Here));
         Assert.Contains(name, failure.Message, StringComparison.Ordinal);
-        Assert.Contains("STARTED", VelaSystem.Exec(path, [], 10_000, 4096, Here).StandardOutput, StringComparison.Ordinal);
+        Assert.Contains("STARTED", VelaSystem.Exec(path, [], EndsAlone, 4096, Here).StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -84,24 +90,10 @@ public sealed class ProcessTests : IDisposable
             ? ["-NoProfile", "-Command", "Write-Output 'a%b & \"c\"'"]
             : ["-c", "printf '%s\\n' \"$1\"", "sh", "a%b & \"c\""];
 
-        // PowerShell can need more than 30 seconds to start on a busy computer.
-        var result = VelaSystem.Exec(shell, arguments, 120_000, 4096, Here);
+        var result = VelaSystem.Exec(shell, arguments, EndsAlone, 4096, Here);
 
         Assert.False(result.TimedOut);
         Assert.Contains("a%b &", result.StandardOutput, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AProcessInTheBackgroundDoesNotExtendTheTimeLimit()
-    {
-        var watch = Stopwatch.StartNew();
-
-        var result = Shell("sleep 20 & echo started", "start /b ping -n 20 127.0.0.1 & echo started", 3_000);
-
-        Assert.InRange(watch.ElapsedMilliseconds, 2_900, 15_000);
-        Assert.True(result.TimedOut);
-        Assert.Equal(-1, result.ExitCode);
-        Assert.Contains("started", result.StandardOutput, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -117,26 +109,6 @@ public sealed class ProcessTests : IDisposable
         Assert.Equal(OperatingSystem.IsWindows() ? 4 : 1, result.StandardOutput.Split("127.0.0.1").Length - 1);
     }
 
-    [Theory]
-    [InlineData(2_048)]
-    [InlineData(2_049)]
-    [InlineData(6_144)]
-    public void TheOutputBeforeTheTimeLimitIsComplete(int characters)
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        // The output is still open at the limit. All but the second one end with a whole block of 4096 bytes.
-        var text = new string('é', characters);
-        var result = VelaSystem.Exec("sh", ["-c", "printf %s \"$1\"; sleep 20 &", "sh", text], 3_000, 100_000, Here);
-
-        Assert.True(result.TimedOut);
-        Assert.False(result.Truncated);
-        Assert.Equal(text, result.StandardOutput);
-    }
-
     [Fact]
     public void AByteOrderMarkIsNotPartOfTheOutput()
     {
@@ -145,8 +117,8 @@ public sealed class ProcessTests : IDisposable
             return;
         }
 
-        Assert.Equal("é", VelaSystem.Exec("printf", ["\\357\\273\\277é"], 10_000, 100, Here).StandardOutput);
-        Assert.Equal("é", VelaSystem.Exec("printf", ["\\377\\376\\351\\000"], 10_000, 100, Here).StandardOutput);
+        Assert.Equal("é", VelaSystem.Exec("printf", ["\\357\\273\\277é"], EndsAlone, 100, Here).StandardOutput);
+        Assert.Equal("é", VelaSystem.Exec("printf", ["\\377\\376\\351\\000"], EndsAlone, 100, Here).StandardOutput);
     }
 
     [Fact]
@@ -157,7 +129,7 @@ public sealed class ProcessTests : IDisposable
             return;
         }
 
-        var result = VelaSystem.Exec("sh", ["-c", "printf 'ééé'; sleep 0.3; printf z"], 10_000, 5, Here);
+        var result = VelaSystem.Exec("sh", ["-c", "printf 'ééé'; sleep 0.3; printf z"], EndsAlone, 5, Here);
 
         Assert.True(result.Truncated);
         Assert.Equal("éé", result.StandardOutput);
@@ -177,13 +149,13 @@ public sealed class ProcessTests : IDisposable
 
         // The output is read in blocks of about 4096 bytes, and the first one ends in the middle of a character.
         var ones = new string('1', 4095);
-        var result = VelaSystem.Exec("printf", ["%s", ones + "😀😀"], 10_000, maximumBytes, Here);
+        var result = VelaSystem.Exec("printf", ["%s", ones + "😀😀"], EndsAlone, maximumBytes, Here);
 
         Assert.Equal(characters < 2, result.Truncated);
         Assert.Equal(ones + string.Concat(Enumerable.Repeat("😀", characters)), result.StandardOutput);
     }
 
-    private static VelaProcessResult Shell(string command, string windowsCommand, int timeoutMilliseconds) => OperatingSystem.IsWindows()
+    internal static VelaProcessResult Shell(string command, string windowsCommand, int timeoutMilliseconds) => OperatingSystem.IsWindows()
         ? VelaSystem.Exec("cmd", ["/d", "/s", "/c", windowsCommand], timeoutMilliseconds, 4096, Here)
         : VelaSystem.Exec("sh", ["-c", command], timeoutMilliseconds, 4096, Here);
 
@@ -198,7 +170,10 @@ public sealed class ProcessTests : IDisposable
     }
 }
 
-/// <summary>This test takes all the threads of the pool, so no other one can run at the same time.</summary>
+/// <summary>
+/// <see cref="ABusyServerKeepsTheTimeLimit"/> takes all the threads of the pool, and the others need a free one to read the
+/// output before a time limit. So no other test can run at the same time.
+/// </summary>
 [CollectionDefinition(nameof(BusyProcessTests), DisableParallelization = true)]
 [Collection(nameof(BusyProcessTests))]
 public sealed class BusyProcessTests
@@ -240,5 +215,38 @@ public sealed class BusyProcessTests
             ThreadPool.SetMinThreads(minimum, minimumPorts);
             ThreadPool.SetMaxThreads(maximum, maximumPorts);
         }
+    }
+
+    [Fact]
+    public void AProcessInTheBackgroundDoesNotExtendTheTimeLimit()
+    {
+        var watch = Stopwatch.StartNew();
+
+        var result = ProcessTests.Shell("sleep 20 & echo started", "start /b ping -n 20 127.0.0.1 & echo started", 3_000);
+
+        Assert.InRange(watch.ElapsedMilliseconds, 2_900, 15_000);
+        Assert.True(result.TimedOut);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Contains("started", result.StandardOutput, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(2_048)]
+    [InlineData(2_049)]
+    [InlineData(6_144)]
+    public void TheOutputBeforeTheTimeLimitIsComplete(int characters)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The output is still open at the limit. All but the second one end with a whole block of 4096 bytes.
+        var text = new string('é', characters);
+        var result = VelaSystem.Exec("sh", ["-c", "printf %s \"$1\"; sleep 20 &", "sh", text], 3_000, 100_000, ProcessTests.Here);
+
+        Assert.True(result.TimedOut);
+        Assert.False(result.Truncated);
+        Assert.Equal(text, result.StandardOutput);
     }
 }
