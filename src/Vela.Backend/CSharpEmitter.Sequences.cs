@@ -134,6 +134,7 @@ internal sealed partial class CSharpEmitter
         "append_char" => EmitLocatedOperation(call, receiver, member, "AddChar", VelaType.Unit, arguments, [VelaType.Int]),
         "append_line" => EmitLocatedOperation(call, receiver, member, "AddLine", VelaType.Unit, Views(arguments), [VelaType.Text]),
         "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
+        "to_text" when arguments.Length == 0 && LastTextOf(member.Span.Start) is { } text => new ExpressionResult(VelaType.Text, text),
         "to_text" => EmitCollectionOperation(call, receiver, member, "ToString", VelaType.Text, arguments, []),
         _ => ReportUnsupportedCollectionMethod(call, receiver, member, arguments)
     };
