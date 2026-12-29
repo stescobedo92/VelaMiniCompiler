@@ -35,6 +35,7 @@ name that starts with `_` is never reported. Recent additions:
 | `VEL3000` | A name is declared twice, or a member uses a name that every type already has, such as `ToString`, or an `Equals` that would replace how its values are compared |
 | `VEL3006` | The compiler cannot infer a type: write the type of the variable for `nil` and `[]`, or the type arguments of the call |
 | `VEL3004` | A change to a constant, a `let` binding or a field that is not `var`, also inside a struct that such a field has |
+| `VEL3023` | The arguments of a call do not match the parameters, or the default value of a parameter uses itself |
 | `VEL3031` | Compound assignment used as a value, or a change that only the copy of a struct would receive |
 | `VEL3032` | Range outside a `for` header, non-integer bound, or zero step |
 | `VEL3033` | A `Void` value inside an interpolated string |
@@ -47,6 +48,7 @@ name that starts with `_` is never reported. Recent additions:
 | `VEL3052` | A type, name, number or error code that [gRPC](../guides/grpc#types) cannot represent |
 | `VEL3053` | A statement computes a value that nobody uses, or an `async fn` calls another one without `await` |
 | `VEL3054` | A [parallel loop](../guides/parallel#rules) changes something that its iterations share |
+| `VEL3055` | A type, a default value, a constant text or a data contract needs too much code. The name of a type, such as `List<Int>`, can have 8,192 characters. The default values that are inside one another can have about 500 levels of syntax in total. The ones of the calls of an expression can have 134 million characters of generated code, counted once for each level of the expression that contains them. The other limits are for the whole program: about 4 million characters for its long types and its default values, 8 million for the constant texts that the compiler joins with `+`, about 8 million for the code that reads and writes types as JSON, YAML, GraphQL, Protobuf or rows of a database, and 262,144 fields in the types that the data contracts and the parallel loops use, where a field with a long type counts as several |
 | `VELW004` | Warning: a constant `Int` expression always overflows or divides by zero |
 | `VELW005` | Warning: a local variable or constant is never used; prefix it with `_` to keep it |
 | `VELW006` | Warning: a `var` binding is never reassigned; declare it with `let` |

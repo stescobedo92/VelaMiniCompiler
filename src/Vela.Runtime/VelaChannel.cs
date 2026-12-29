@@ -49,12 +49,20 @@ public sealed class VelaChannel<T>
     /// <param name="cancellation">The cooperative cancellation handle.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>A task that completes when the value has been accepted.</returns>
-    public async Task SendAsync(T value, VelaCancellation cancellation, string sourceLocation)
+    public Task SendAsync(T value, VelaCancellation cancellation, string sourceLocation)
     {
         ArgumentNullException.ThrowIfNull(cancellation);
+
+        // Most values find room. Only the others, and every failure, need the state of an async method.
+        var sending = _channel.Writer.WriteAsync(value, cancellation.Token);
+        return sending.IsCompletedSuccessfully ? sending.AsTask() : WaitToSendAsync(sending, cancellation, sourceLocation);
+    }
+
+    private static async Task WaitToSendAsync(ValueTask sending, VelaCancellation cancellation, string sourceLocation)
+    {
         try
         {
-            await _channel.Writer.WriteAsync(value, cancellation.Token).ConfigureAwait(false);
+            await sending.ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
@@ -76,12 +84,18 @@ public sealed class VelaChannel<T>
     /// <param name="cancellation">The cooperative cancellation handle.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
     /// <returns>A task containing the received value.</returns>
-    public async Task<T> ReceiveAsync(VelaCancellation cancellation, string sourceLocation)
+    public Task<T> ReceiveAsync(VelaCancellation cancellation, string sourceLocation)
     {
         ArgumentNullException.ThrowIfNull(cancellation);
+        var receiving = _channel.Reader.ReadAsync(cancellation.Token);
+        return receiving.IsCompletedSuccessfully ? receiving.AsTask() : WaitForValueAsync(receiving, cancellation, sourceLocation);
+    }
+
+    private static async Task<T> WaitForValueAsync(ValueTask<T> receiving, VelaCancellation cancellation, string sourceLocation)
+    {
         try
         {
-            return await _channel.Reader.ReadAsync(cancellation.Token).ConfigureAwait(false);
+            return await receiving.ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested)
         {
@@ -96,9 +110,16 @@ public sealed class VelaChannel<T>
     /// <summary>Receives the oldest value, or nothing when the channel is closed and has no more values.</summary>
     /// <param name="cancellation">The cooperative cancellation handle.</param>
     /// <param name="sourceLocation">The originating Vela source location.</param>
-    public async Task<Option<T>> NextAsync(VelaCancellation cancellation, string sourceLocation)
+    public Task<Option<T>> NextAsync(VelaCancellation cancellation, string sourceLocation)
     {
         ArgumentNullException.ThrowIfNull(cancellation);
+        return !cancellation.IsCancellationRequested && _channel.Reader.TryRead(out var value)
+            ? Task.FromResult(Option.Some(value))
+            : WaitForNextAsync(cancellation, sourceLocation);
+    }
+
+    private async Task<Option<T>> WaitForNextAsync(VelaCancellation cancellation, string sourceLocation)
+    {
         try
         {
             while (await _channel.Reader.WaitToReadAsync(cancellation.Token).ConfigureAwait(false))

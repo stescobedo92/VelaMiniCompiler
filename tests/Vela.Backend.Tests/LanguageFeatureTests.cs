@@ -408,8 +408,8 @@ public sealed class LanguageFeatureTests
     }
 
     [Theory]
-    [InlineData(false, "(light switch { global::Vela.Generated.Light.Red => global::Vela.Generated.Light.Green, global::Vela.Generated.Light.Green => global::Vela.Generated.Light.Red, _ => throw new InvalidOperationException(")]
-    [InlineData(true, "(light switch { global::Vela.Generated.Light.Red => global::Vela.Generated.Light.Green, _ => global::Vela.Generated.Light.Red, })")]
+    [InlineData(false, "((light) switch { global::Vela.Generated.Light.Red => global::Vela.Generated.Light.Green, global::Vela.Generated.Light.Green => global::Vela.Generated.Light.Red, _ => throw new InvalidOperationException(")]
+    [InlineData(true, "((light) switch { global::Vela.Generated.Light.Red => global::Vela.Generated.Light.Green, _ => global::Vela.Generated.Light.Red, })")]
     public void MatchExpressionsLowerToSwitchExpressionsWithConstantPatterns(bool optimize, string expected)
     {
         var compilation = VelaCompiler.Compile(new SourceText("""

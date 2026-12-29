@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
@@ -82,7 +83,19 @@ internal static class VelaAppProject
         </Target>
         """;
 
-    private static string Escape(string text) => SecurityElement.Escape(text)!;
+    /// <summary>Writes a text that MSBuild reads as it is. MSBuild uses these characters for its own expressions and lists.</summary>
+    private static string Escape(string text)
+    {
+        var literal = new StringBuilder(text.Length);
+        foreach (var character in text)
+        {
+            _ = character is '%' or '$' or '@' or '\'' or '(' or ')' or ';' or '?' or '*'
+                ? literal.Append('%').Append(((int)character).ToString("X2", CultureInfo.InvariantCulture))
+                : literal.Append(character);
+        }
+
+        return SecurityElement.Escape(literal.ToString())!;
+    }
 
     private static string DesktopSource(VelaAppInfo info, string? files) => $$"""
         internal static class VelaAppStart

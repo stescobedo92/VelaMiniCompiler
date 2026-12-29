@@ -296,6 +296,11 @@ internal sealed partial class CSharpEmitter
 
         ValidateConstraintArguments(symbol.Syntax.GenericParameters, symbol.GenericNames, substitutions, call.Span);
         var factory = BuildDiConstructorFactory(call, symbol, implementationType, substitutions, out var dependencies);
+        if (factory.Length > VelaType.LongName && !AcceptsLongCode(factory.Length, call.Span))
+        {
+            return new ExpressionResult(VelaType.Unit, "default");
+        }
+
         var keyCode = keyed ? arguments[1].Code + ", " : string.Empty;
         var dependencyCode = dependencies.Length == 0 ? string.Empty : ", " + string.Join(", ", dependencies);
         return new ExpressionResult(
@@ -324,7 +329,7 @@ internal sealed partial class CSharpEmitter
         for (var index = 0; index < parameters.Count; index++)
         {
             var parameter = parameters[index];
-            var parameterType = ResolveType(parameter.Type, symbol.GenericNames, parameter.Type.Span).Substitute(substitutions);
+            var parameterType = FieldType(parameter.Type, symbol.GenericNames, substitutions);
             var localName = "__velaDiArg" + index.ToString(CultureInfo.InvariantCulture);
             argumentNames[index] = localName;
             string valueCode;

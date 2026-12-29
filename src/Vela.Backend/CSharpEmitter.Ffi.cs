@@ -151,7 +151,7 @@ internal sealed partial class CSharpEmitter
             if (pair.Value.Manifest.AbiVersion >= 2 && pair.Value.Manifest.Exports.Any(e =>
                 e.ReturnType == "Text" || IsCompositeType(ParseAbiType(e.ReturnType))))
             {
-                _writer.WriteLine($"[LibraryImport(\"{EscapeStringForAttribute(pair.Value.LibraryName)}\", EntryPoint = \"vela_buffer_release\")]");
+                _writer.WriteLine($"[LibraryImport({QuoteString(pair.Value.LibraryName)}, EntryPoint = \"vela_buffer_release\")]");
                 _writer.WriteLine("[UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
                 _writer.WriteLine($"private static partial void {release}(VelaAbiBuffer value);");
             }
@@ -174,7 +174,7 @@ internal sealed partial class CSharpEmitter
                 if (!needsWireWrapper)
                 {
                     var parameters = string.Join(", ", parameterTypes.Select((type, index) => $"{CSharpType(type)} value{index.ToString(CultureInfo.InvariantCulture)}"));
-                    _writer.WriteLine($"[LibraryImport(\"{EscapeStringForAttribute(pair.Value.LibraryName)}\", EntryPoint = \"{EscapeStringForAttribute(exportItem.Symbol)}\")]");
+                    _writer.WriteLine($"[LibraryImport({QuoteString(pair.Value.LibraryName)}, EntryPoint = {QuoteString(exportItem.Symbol)})]");
                     _writer.WriteLine("[UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
                     _writer.WriteLine($"private static partial {CSharpType(returnType)} {rawName}({parameters});");
                     _writer.WriteLine();
@@ -195,7 +195,7 @@ internal sealed partial class CSharpEmitter
                 }
 
                 var rawReturn = abiV2 && VelaAbiEmitter.UsesStatusOutProtocol(returnType) ? "int" : FfiCSharpType(returnType);
-                _writer.WriteLine($"[LibraryImport(\"{EscapeStringForAttribute(pair.Value.LibraryName)}\", EntryPoint = \"{EscapeStringForAttribute(exportItem.Symbol)}\")]");
+                _writer.WriteLine($"[LibraryImport({QuoteString(pair.Value.LibraryName)}, EntryPoint = {QuoteString(exportItem.Symbol)})]");
                 _writer.WriteLine("[UnmanagedCallConv(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]");
                 _writer.WriteLine($"private static partial {rawReturn} {rawName}({rawParameters});");
                 _writer.WriteLine();
@@ -412,8 +412,6 @@ internal sealed partial class CSharpEmitter
     }
 
     private static string ImportedMethodName(string alias, string name) => "Import_" + SanitizeNativeName(alias) + "_" + SanitizeNativeName(name);
-
-    private static string EscapeStringForAttribute(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
 
     private static string FfiCSharpType(VelaType type) => type.Name switch
     {

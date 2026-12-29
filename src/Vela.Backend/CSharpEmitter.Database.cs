@@ -49,7 +49,7 @@ internal sealed partial class CSharpEmitter
         string Describe(SqlContracts contract, string table)
         {
             var metadata = contract.Columns(table, pg, sqlite).Select(c => $"new VelaColumn({QuoteString(c.Name)}, {QuoteString(c.Type)}{(c.IsOptional ? ", IsOptional: true" : "")})");
-            return $"new VelaTable({QuoteString(table)}, [{string.Join(", ", metadata)}])";
+            return CountContract($"new VelaTable({QuoteString(table)}, [{string.Join(", ", metadata)}])", call.Span);
         }
 
         if (create)
@@ -115,7 +115,7 @@ internal sealed partial class CSharpEmitter
             query = QuoteString(sql);
         }
 
-        var binding = string.Join(", ", fields.Select(field =>
+        var binding = CountContract(string.Join(", ", fields.Select(field =>
         {
             var access = $"p.{EscapeIdentifier(field.Identifier.Text)}";
             var scalar = SqlContracts.ScalarType(field.Type)!;
@@ -129,7 +129,7 @@ internal sealed partial class CSharpEmitter
                 _ => content
             };
             return isOptional ? $"{access}.HasValue ? (object){value} : global::System.DBNull.Value" : value;
-        }));
+        })), call.Span);
         string Bind(string expression) => fields.Length == 0 ? expression
             : $"VelaRow.Bind({expression}, static p => new object[] {{ {binding} }})";
 
@@ -160,8 +160,9 @@ internal sealed partial class CSharpEmitter
         var validate = RowCheck(columns);
         var method = single ? "One" : async ? "ManyAsync" : "Many";
         var args = $"reader, new string[] {{ {names} }}, static r => new {type}({reads}), static dto => {validate}";
-        var map = async ? $"static (reader, token) => VelaRow.{method}<{type}>({args}, token)"
-            : $"static reader => VelaRow.{method}<{type}>({args})";
+        var map = CountContract(
+            async ? $"static (reader, token) => VelaRow.{method}<{type}>({args}, token)" : $"static reader => VelaRow.{method}<{type}>({args})",
+            call.Span);
         return EmitCoreFunction(call, operation, arguments, ReturnType(new VelaType(single ? "Option" : "List", [result])), signature,
             v =>
             {
