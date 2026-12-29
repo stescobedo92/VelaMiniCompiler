@@ -74,8 +74,8 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
-        // A loop that has tested its indexes before moves its counters on its own, where it finds their assignments.
-        if (_linearLoop is { } linear && assignments.Exists(assignment => linear.Changes.ContainsKey(assignment.Syntax)))
+        // A loop that has tested its indexes before moves them on its own, where it finds their assignments.
+        if (_linearLoop is { } linear && assignments.Exists(assignment => linear.CounterOf(assignment.Syntax) is not null))
         {
             return false;
         }

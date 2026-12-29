@@ -168,6 +168,10 @@ internal sealed partial class CSharpEmitter
         public IEnumerable<LinearCounter> UsedCounters => Bases.Select(static each => each.Form.Variable).OfType<string>().Distinct()
             .Where(Counters.ContainsKey).Select(name => Counters[name]);
 
+        /// <summary>Returns the counter with the index of an element that a statement changes, or null when it changes any other variable.</summary>
+        public LinearCounter? CounterOf(AssignmentExpressionSyntax change) =>
+            Changes.TryGetValue(change, out var known) ? UsedCounters.FirstOrDefault(counter => counter == Counters[known.Counter]) : null;
+
         /// <summary>Returns the C# reference that the loop uses to find some elements. The ones of an array share the one to its start.</summary>
         public string ReferenceOf(LinearElements row) => Name("Element", row.Anchor is null ? Rows.Find(each => each.Items == row.Items && each.Anchor is null)!.Number : row.Number);
 

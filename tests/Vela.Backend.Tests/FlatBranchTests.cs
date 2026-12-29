@@ -546,11 +546,15 @@ public sealed class FlatBranchTests
     [Theory]
 
     // An index that a branch moves.
-    [InlineData("while at + 2 < d.length { if d[at + 1] > d[at] { at += 1; } total += d[at]; at += 1; }", false)]
-    [InlineData("while at + 1 < d.length && other < 50 { if d[at + 1] > d[at] { at += 1; } other += 1; }", false)]
-    [InlineData("while at + 1 < d.length && other < e.length { if e[other] > 50 { at += 1; } total += d[at] + d[at + 1]; at += 1; other += 1; }", true)]
-    [InlineData("while at + 3 < d.length && other < e.length { let wide = e[other]; if wide > 50 { at += 2; } total += d[at] * 2 + d[at + 1]; at += 1; other += 1; }", true)]
-    public void ALoopThatTestedItsIndexesMovesThemOnlyWhenTheBranchRuns(string loop, bool isFlat)
+    [InlineData("while at + 2 < d.length { if d[at + 1] > d[at] { at += 1; } total += d[at]; at += 1; }", false, false)]
+    [InlineData("while at + 1 < d.length && other < 50 { if d[at + 1] > d[at] { at += 1; } other += 1; }", false, false)]
+    [InlineData("while at + 1 < d.length && other < e.length { if e[other] > 50 { at += 1; } total += d[at] + d[at + 1]; at += 1; other += 1; }", true, false)]
+    [InlineData("while at + 3 < d.length && other < e.length { let wide = e[other]; if wide > 50 { at += 2; } total += d[at] * 2 + d[at + 1]; at += 1; other += 1; }", true, false)]
+
+    // Any other variable.
+    [InlineData("while at < d.length && at < e.length { if d[at] < e[at] { total += 1; } at += 1; }", true, true)]
+    [InlineData("while at + 1 < d.length { if d[at] > d[at + 1] { total -= 3; other += 1; } at += 1; }", true, true)]
+    public void ALoopThatTestedItsIndexesMovesThemOnlyWhenTheBranchRuns(string loop, bool isFlat, bool isFlatThere)
     {
         var source = $$"""
             fn run(d: Array<Int>, e: Array<Int>) -> Text {
@@ -570,8 +574,9 @@ public sealed class FlatBranchTests
             """;
         _ = GeneratedProgram.RunBothWays(source);
         var code = GeneratedProgram.Generate(source, optimize: true);
-        Assert.Contains("__velaLinear", code, StringComparison.Ordinal);
+        Assert.Contains("ref __velaLinear", code, StringComparison.Ordinal);
         Assert.Equal(isFlat, CountFlat(code) > 0);
+        Assert.Equal(isFlatThere, code.Split('\n').Any(static line => line.Contains("VelaBranchless.", StringComparison.Ordinal) && line.Contains("ref __velaLinear", StringComparison.Ordinal)));
     }
 
     [Theory]

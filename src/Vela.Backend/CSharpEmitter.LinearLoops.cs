@@ -419,18 +419,13 @@ internal sealed partial class CSharpEmitter
     /// <summary>Writes a statement that changes a counter of the loop, or returns false for any other one.</summary>
     private bool TryWriteCounter(ExpressionResult assignment, SyntaxNode source)
     {
-        if (_linearLoop is not { } linear || source is not AssignmentExpressionSyntax change || !linear.Changes.TryGetValue(change, out var known))
-        {
-            return false;
-        }
-
-        var counter = linear.Counters[known.Counter];
-        if (!linear.UsedCounters.Contains(counter))
+        if (_linearLoop is not { } linear || source is not AssignmentExpressionSyntax change || linear.CounterOf(change) is not { } counter)
         {
             return false;
         }
 
         FlushGroup();
+        var known = linear.Changes[change];
         if (known.IsTested)
         {
             _writer.WriteLine($"{counter.Name} = {Moved(counter.Name, known.Distance)};");
