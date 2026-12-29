@@ -329,7 +329,8 @@ internal sealed partial class CSharpEmitter
 
         KeepSizeError();
         _semantic?.Freeze();
-        return _writer.ToString();
+        var code = _writer.ToString();
+        return code + ProductsOf(code);
     }
 
 
@@ -2368,14 +2369,18 @@ internal sealed partial class CSharpEmitter
             Report("VEL3034", constant.Initializer.Span, $"Constant '{constant.Identifier.Text}' must be initialized with a compile-time constant.", "Use literals, other constants, Int arithmetic, string concatenation, or logical operators.");
         }
 
-        var result = new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true) { TextLength = value.TextLength };
+        var result = new ExpressionResult(type, code, type.IsSameAs(VelaType.Int) ? value.IntConstant : null, IsConstant: true)
+        {
+            Range = HasRange(type) && HasRange(value.Type) ? RangeOf(value) : null,
+            TextLength = value.TextLength
+        };
         return code.Length <= MaximumRepeatedConstant ? result : type.IsUnknown ? result with { Code = "default" } : NameConstant(result);
     }
 
     private void EmitLocalConstant(ConstStatementSyntax constant, Scope scope)
     {
         var value = EvaluateConstantInitializer(constant, scope);
-        AddVariable(scope, constant.Identifier.Text, new VariableSymbol(value.Type, false, value.Code, value.IntConstant, IsConstant: true) { TextLength = value.TextLength }, constant.Identifier.Span, BindingKind.Constant);
+        AddVariable(scope, constant.Identifier.Text, new VariableSymbol(value.Type, false, value.Code, value.IntConstant, IsConstant: true) { Range = value.Range, TextLength = value.TextLength }, constant.Identifier.Span, BindingKind.Constant);
     }
 
     private ExpressionResult ReportRangeOutsideFor(RangeExpressionSyntax range)

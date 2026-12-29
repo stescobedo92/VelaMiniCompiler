@@ -85,12 +85,12 @@ internal sealed partial class CSharpEmitter
                 return null;
             }
 
-            if (variable.IntConstant is int constant)
+            var values = RangeOf(variable, scope);
+            if (variable.IsConstant)
             {
-                return (Repeated(constant), variable.Type, ValueRange.Of(constant));
+                return values.Min == values.Max ? (Repeated(values.Min), variable.Type, values) : null;
             }
 
-            var values = RangeOf(variable, scope);
             if (!values.IsInside(ValueRange.Int))
             {
                 values = ValueRange.Int;

@@ -265,6 +265,22 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void AReusedBodyKeepsTheFunctionsOfItsProducts()
+    {
+        static VelaSourceDocument[] Program(int factor) =>
+        [
+            Unit("hours.vela", "fn hours(n: Int) -> Int { return n * 3600; }"),
+            Unit("scaled.vela", $"fn scaled(n: Long) -> Long {{ return n * -{factor}L; }}"),
+            Unit("main.vela", "fn main() -> Int { return hours(1); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(7), cache, 0);
+        AssertSameAsClean(Program(8), cache, 2);
+        AssertSameAsClean(Program(8), cache, 3);
+    }
+
+    [Fact]
     public void GraphqlTypesAreSharedByTheFunctionsThatUseThem()
     {
         static VelaSourceDocument[] Program(string field, string body) =>
