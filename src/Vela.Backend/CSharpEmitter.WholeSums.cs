@@ -280,7 +280,7 @@ internal sealed partial class CSharpEmitter
 
         WriteWholePair(writer, pair, [.. fields.Select(static field => $"{field.Type} {field.Name} = {field.Field};")]);
         writer.WriteLine("}");
-        _functionStructs.Add(writer.ToString());
+        AddFunctionStruct(writer.ToString());
         return new FunctionStruct(name, fields.Length == 0 ? $"default({name})" : $"new {name}({string.Join(", ", fields.Select(static field => field.Name))})");
     }
 
