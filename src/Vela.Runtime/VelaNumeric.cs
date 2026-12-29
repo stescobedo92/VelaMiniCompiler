@@ -285,6 +285,30 @@ public static class VelaNumeric
         return result;
     }
 
+    /// <summary>Multiplies by a constant. The product fits when the other number is between the limits, which the compiler computes.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long MultiplyBy(long value, long constant, long smallest, long largest, string location)
+    {
+        if (unchecked((ulong)(value - smallest) > (ulong)(largest - smallest)))
+        {
+            ThrowOverflow("Long multiplication", location);
+        }
+
+        return unchecked(value * constant);
+    }
+
+    /// <summary>Multiplies by a constant. The product fits when the other number is between the limits, which the compiler computes.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int MultiplyBy(int value, int constant, int smallest, int largest, string location)
+    {
+        if (unchecked((uint)(value - smallest) > (uint)(largest - smallest)))
+        {
+            ThrowOverflow("Int multiplication", location);
+        }
+
+        return unchecked(value * constant);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Divide(long left, long right, string location)
     {

@@ -54,10 +54,11 @@ public sealed class KeptElementsTests
             """;
         _ = GeneratedProgram.RunBothWays(source);
 
-        // Both rows, their new elements and the one of the first list.
+        // Both rows, their new elements and the one of the first list. There is one loop that also checks the other indexes
+        // before it starts, and another one that checks them in each iteration.
         var generated = GeneratedProgram.Generate(source, optimize: true);
-        Assert.Equal(5, Count(generated, "int " + Kept));
-        Assert.Equal(4, Count(generated, "VelaNumeric.Smaller("));
+        Assert.Equal(2 * 5, Count(generated, "int " + Kept));
+        Assert.Equal(6, Count(generated, "VelaNumeric.Smaller("));
     }
 
     [Theory]
