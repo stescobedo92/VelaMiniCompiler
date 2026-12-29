@@ -333,9 +333,7 @@ public sealed class CodeSizeTests
         var parameters = string.Join(", ", Enumerable.Range(0, 1000).Select(static index => $"a{index}: Int = ONE"));
         var source = $"const ONE: Int = 1; fn many({parameters}) -> Int {{ return a0; }} fn main() -> Void {{ {string.Concat(Enumerable.Repeat("print(many()); ", 20))} }}";
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        AssertSize(source, isError: false);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 200L * 1024 * 1024);
+        Assert.InRange(GeneratedProgram.MemoryOf(() => AssertSize(source, isError: false)), 1024 * 1024, 200L * 1024 * 1024);
     }
 
     /// <summary>The compiler does not emit the expressions after the error, so it does not know which variables they use.</summary>
@@ -360,9 +358,7 @@ public sealed class CodeSizeTests
         var parameters = string.Join(", ", Enumerable.Range(0, 60).Select(index => $"a{index}: List<{type}> = []"));
         var source = $"fn many({parameters}) -> Int {{ return a0.count; }} fn main() -> Void {{ {string.Concat(Enumerable.Repeat("print(many()); ", 1000))} }}";
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        AssertSize(source, isError: true);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1024 * 1024, 500L * 1024 * 1024);
+        Assert.InRange(GeneratedProgram.MemoryOf(() => AssertSize(source, isError: true)), 1024 * 1024, 500L * 1024 * 1024);
     }
 
     /// <summary>Many short default values with other ones inside are normal in a program with a user interface.</summary>

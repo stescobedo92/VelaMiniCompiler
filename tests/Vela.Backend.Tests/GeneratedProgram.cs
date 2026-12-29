@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Vela.Backend;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 using Vela.Runtime;
 using Xunit;
 
@@ -60,6 +61,14 @@ internal static class GeneratedProgram
 
     /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
+
+    /// <summary>Returns the bytes that a compilation asks for. The compiler uses the thread for deep code, and .NET counts them by thread.</summary>
+    public static long MemoryOf(Action compile) => DeepSyntax.RunOnOwnThread(() =>
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        compile();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    });
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
     /// <param name="change">Changes the generated code before it is compiled.</param>
