@@ -17,7 +17,7 @@ public sealed class VelaSyntaxCache
 {
     private const int HeaderLength = sizeof(ulong) + 16 + sizeof(int);
     private const int EntryLength = 16 + sizeof(int);
-    private const ulong Magic = 0x3130_4344_414C_4556; // "VELADC01"
+    private const ulong Magic = 0x3230_4344_414C_4556; // "VELADC02"
     private const char EndOfSummary = '\0';
 
     private Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);

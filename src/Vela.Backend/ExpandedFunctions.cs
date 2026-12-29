@@ -17,6 +17,22 @@ internal sealed class ExpandedFunctions
     /// <summary>Returns the size of a function and what it does, with all the ones that .NET can expand in it.</summary>
     public (int Size, LoopWork Work) Find(string name) => Find(name, 0);
 
+    /// <summary>
+    /// Returns the depth of the deepest calls that stay as they are, because their expansion would make a loop slower. A loop
+    /// without expansions always matters more than the ones around it.
+    /// </summary>
+    public int DepthToKeep(LoopSummary loop)
+    {
+        var work = loop.AlwaysExpanded.Aggregate(loop.Work, (work, call) => work | Find(call.Target).Work);
+        if (work.HasFlag(LoopWork.UsesQueues))
+        {
+            return loop.Depth;
+        }
+
+        return loop.Sites.Any(site => !Find(site.Target).Work.HasFlag(LoopWork.Chooses)) ? -1
+            : work.HasFlag(LoopWork.ReadsElements) && loop.Depth > 0 ? loop.Depth : loop.Depth - 1;
+    }
+
     private (int Size, LoopWork Work) Find(string name, int depth)
     {
         if (_known.TryGetValue(name, out var known))
@@ -30,10 +46,12 @@ internal sealed class ExpandedFunctions
         }
 
         // A function that calls itself is only one of its own expansions.
-        _known[name] = (function.Size, function.Work);
         long size = function.Size;
-        var work = function.Work;
-        foreach (var (target, count) in function.AlwaysExpanded.Select(static call => (call.Target, call.Count)).Concat(function.Sites.Select(static site => (site.Target, site.Count))))
+        var work = function.Loops.Aggregate(LoopWork.None, static (work, loop) => work | loop.Work);
+        _known[name] = (function.Size, work);
+
+        // A copy calls the functions of its sites, but .NET can also expand a short one that does not ask for it.
+        foreach (var (target, count) in function.Loops.SelectMany(static loop => loop.AlwaysExpanded.Concat(loop.Sites.Select(static site => (site.Target, site.Count)))))
         {
             var expanded = Find(target, depth + 1);
             size += (long)count * expanded.Size;

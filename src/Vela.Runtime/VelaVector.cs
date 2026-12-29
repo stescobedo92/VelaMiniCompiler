@@ -146,8 +146,28 @@ public sealed partial class VelaVector<T> : ICollection<T>
 
     /// <summary>Appends <paramref name="value"/> to the end of the vector.</summary>
     /// <param name="value">The value to append.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Append(T value)
+    {
+        var items = _array;
+        var count = _count;
+        _version++;
+        if ((uint)count < (uint)items.Length)
+        {
+            _count = count + 1;
+            items[count] = value;
+        }
+        else
+        {
+            Grow();
+            _array[_count++] = value;
+        }
+    }
+
+    /// <summary>Does the same as <see cref="Append"/> without a call, also in a method with many variables.</summary>
+    /// <remarks>If one of them called the other, .NET would also expand it in the functions that call themselves, whose frame would be larger.</remarks>
+    /// <param name="value">The value to append.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void AppendExpanded(T value)
     {
         var items = _array;
         var count = _count;
@@ -198,8 +218,11 @@ public sealed partial class VelaVector<T> : ICollection<T>
 
     /// <summary>Removes and returns the last element when the vector is not empty.</summary>
     /// <returns>An option containing the removed value, or an empty option.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Option<T> Pop() => _count == 0 ? Option.None<T>() : Option.Some(TakeLast());
+
+    /// <summary>Does the same as <see cref="Pop"/> without a call, also in a method with many variables.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Option<T> PopExpanded() => _count == 0 ? Option.None<T>() : Option.Some(TakeLast());
 
     /// <summary>Ensures that the vector can store at least <paramref name="capacity"/> elements without growing.</summary>
     /// <param name="capacity">The requested minimum capacity.</param>

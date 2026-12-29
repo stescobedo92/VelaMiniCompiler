@@ -31,8 +31,8 @@ internal sealed class WrittenBody(string name, FunctionDeclarationSyntax? functi
     /// <summary>Gets the calls that .NET always expands.</summary>
     public Dictionary<CallExpressionSyntax, string> AlwaysExpanded { get; } = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>Gets the operations of a queue or a stack, which .NET stops expanding in a method with more variables.</summary>
-    public HashSet<CallExpressionSyntax> QueueOperations { get; } = new(ReferenceEqualityComparer.Instance);
+    /// <summary>Gets what the calls do that are not to a function of the program, when their loop would be slower with expansions.</summary>
+    public Dictionary<CallExpressionSyntax, LoopWork> Operations { get; } = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Gets or sets what the rest of the program has to know about this code.</summary>
     public BodySummary Summary { get; set; } = BodySummary.Empty;

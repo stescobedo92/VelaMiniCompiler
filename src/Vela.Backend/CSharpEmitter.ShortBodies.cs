@@ -20,6 +20,9 @@ internal sealed partial class CSharpEmitter
     private const string ExpandedSuffix = "__velaExpanded";
     private const char SiteMark = '\u0001';
 
+    // The end of the operations of a list that .NET expands in every method. A body has two marks there, without a number.
+    private const string ExpandedOperation = "Expanded";
+
     // A longer body takes much more time than the call that it saves.
     private const int MaximumBodyNodes = 60;
 
@@ -79,9 +82,6 @@ internal sealed partial class CSharpEmitter
         {
             switch (node)
             {
-                case BlockSyntax block when HasPlainChoice(block):
-                case IfExpressionSyntax choice when IsPlain(choice.WhenTrue) && IsPlain(choice.WhenFalse):
-                    return BodyKind.Called;
                 case BlockSyntax or ElseClauseSyntax or IfStatementSyntax or ReturnStatementSyntax or ExpressionStatementSyntax:
                 case LetStatementSyntax or VarStatementSyntax or ConstStatementSyntax or TupleDestructuringStatementSyntax or RecordDestructuringStatementSyntax:
                     break;
@@ -98,39 +98,6 @@ internal sealed partial class CSharpEmitter
 
         return _bodyKinds[function] = BodyKind.Expandable;
     }
-
-    /// <summary>Whether .NET can write an <c>if</c> of a block without a jump.</summary>
-    /// <remarks>
-    /// It only does it outside loops. The step of a hash or of a random generator took up to three times as long in the loop,
-    /// because the processor cannot guess such a jump.
-    /// </remarks>
-    private static bool HasPlainChoice(BlockSyntax block)
-    {
-        for (var index = 0; index < block.Statements.Count; index++)
-        {
-            if (block.Statements[index] is IfStatementSyntax { ThenBlock.Statements: [var chosen] } choice)
-            {
-                var other = choice.ElseClause is { } clause ? clause.Block.Statements is [var only] ? only : null
-                    : chosen is not ReturnStatementSyntax ? chosen
-                    : index + 1 < block.Statements.Count ? block.Statements[index + 1] : null;
-                if ((SetsVariable(chosen) && SetsVariable(other)) || (ReturnsPlain(chosen) && ReturnsPlain(other)))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-
-        static bool SetsVariable(StatementSyntax? statement) =>
-            statement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assignment } && IsPlain(assignment.Value);
-
-        static bool ReturnsPlain(StatementSyntax? statement) => statement is ReturnStatementSyntax { Expression: { } value } && IsPlain(value);
-    }
-
-    /// <summary>Whether a value only has variables, fields, literals and operators.</summary>
-    private static bool IsPlain(ExpressionSyntax value) => OperationTree.Walk(value).All(static node => node is LiteralExpressionSyntax or NameExpressionSyntax
-        or MemberAccessExpressionSyntax { Member.Text: not "value" } or UnaryExpressionSyntax or BinaryExpressionSyntax or ParenthesizedExpressionSyntax);
 
     /// <summary>Whether a call is written as one, but .NET only sees an operation or a new record.</summary>
     private bool IsOperation(CallExpressionSyntax call) => call.Callee switch
@@ -228,7 +195,7 @@ internal sealed partial class CSharpEmitter
             case BodyKind.AlwaysExpanded:
                 _written.AlwaysExpanded[call] = body;
                 return string.Empty;
-            case BodyKind.Expandable when _written.Function is not { } writer || KindOf(writer) != BodyKind.Expandable:
+            case BodyKind.Expandable:
                 if (!_written.Sites.TryGetValue(call, out var site))
                 {
                     _written.Sites[call] = site = (_written.Sites.Count, body);
@@ -236,10 +203,25 @@ internal sealed partial class CSharpEmitter
 
                 return string.Create(CultureInfo.InvariantCulture, $"{SiteMark}{site.Index}{SiteMark}");
             default:
-                // A body that loops can expand calls the others, so that a chain of them cannot multiply the code.
                 return string.Empty;
         }
     }
+
+    /// <summary>Notes what a call that is not to a function of the program does.</summary>
+    private void RecordOperation(CallExpressionSyntax call, LoopWork work)
+    {
+        if (_written is not null && work != LoopWork.None)
+        {
+            _written.Operations[call] = work;
+        }
+    }
+
+    /// <summary>Returns the end of the name of an operation of a list, which <see cref="WriteChoices"/> writes in the methods with expansions.</summary>
+    /// <remarks>
+    /// .NET expands the operation by itself in a method with few variables. Asking for it everywhere would make the frame of a
+    /// function that calls itself larger.
+    /// </remarks>
+    private string ListOperationEnd() => _written is null ? string.Empty : $"{SiteMark}{SiteMark}";
 
     private void BeginBody(string name, FunctionDeclarationSyntax? function = null)
     {
@@ -296,28 +278,36 @@ internal sealed partial class CSharpEmitter
         var counts = new int[sites];
         while (TryReadSite(ref code, out _, out var site))
         {
-            counts[site]++;
+            if (site is { } index)
+            {
+                counts[index]++;
+            }
         }
 
         return counts;
     }
 
-    /// <summary>Finds the next number of a site, and moves after it.</summary>
-    /// <param name="before">The code before the number.</param>
-    private static bool TryReadSite(ref ReadOnlyMemory<char> code, out ReadOnlyMemory<char> before, out int site)
+    /// <summary>Finds the next place of a choice, and moves after it.</summary>
+    /// <param name="before">The code before the place.</param>
+    /// <param name="site">The number of the site, or null for an operation of a list.</param>
+    private static bool TryReadSite(ref ReadOnlyMemory<char> code, out ReadOnlyMemory<char> before, out int? site)
     {
+        site = null;
         var start = code.Span.IndexOf(SiteMark);
         if (start < 0)
         {
             before = code;
-            site = 0;
             return false;
         }
 
         before = code[..start];
         code = code[(start + 1)..];
         var length = code.Span.IndexOf(SiteMark);
-        site = int.Parse(code.Span[..length], NumberStyles.None, CultureInfo.InvariantCulture);
+        if (length > 0)
+        {
+            site = int.Parse(code.Span[..length], NumberStyles.None, CultureInfo.InvariantCulture);
+        }
+
         code = code[(length + 1)..];
         return true;
     }
@@ -364,15 +354,20 @@ internal sealed partial class CSharpEmitter
             parts.Add(program.AsMemory(position, body.Start - position));
             var code = program.AsMemory(body.Start..body.End);
             var choices = chosen.GetValueOrDefault(body);
+            var expandsLists = ExpandsLists(body);
             if (body.Summary.Declaration is { } place)
             {
                 var function = code[..place.End];
                 if (copied.Contains(body.Name))
                 {
+                    AddCode(function, choices, expandsLists);
                     parts.AddRange([
-                        function, Environment.NewLine.AsMemory(), function[..place.Start],
+                        Environment.NewLine.AsMemory(), function[..place.Start],
                         "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] ".AsMemory(),
-                        function[place.Start..place.Name], suffix.AsMemory(), function[place.Name..]]);
+                        function[place.Start..place.Name], suffix.AsMemory()]);
+
+                    // A copy calls the others, so that a chain of them cannot multiply the code.
+                    AddCode(function[place.Name..], choices: null, expandsLists: true);
                     code = code[place.End..];
                     if (body.Function is { } syntax)
                     {
@@ -388,16 +383,7 @@ internal sealed partial class CSharpEmitter
                 }
             }
 
-            while (TryReadSite(ref code, out var before, out var site))
-            {
-                parts.Add(before);
-                if (choices?.ContainsKey(site) == true)
-                {
-                    parts.Add(suffix.AsMemory());
-                }
-            }
-
-            parts.Add(code);
+            AddCode(code, choices, expandsLists);
             position = body.End;
         }
 
@@ -411,6 +397,29 @@ internal sealed partial class CSharpEmitter
                 result = result[part.Length..];
             }
         });
+
+        // A function that .NET always expands is part of the frame of the ones that call it.
+        bool ExpandsLists(WrittenBody body) => body.Function is { } function && KindOf(function) == BodyKind.AlwaysExpanded
+            ? chosen.Count > 0 && !runByRecursion.Contains(body.Name)
+            : chosen.ContainsKey(body) && !body.Summary.Calls.Any(call => recursive.Contains(call.Caller));
+
+        void AddCode(ReadOnlyMemory<char> code, Dictionary<int, string>? choices, bool expandsLists)
+        {
+            while (TryReadSite(ref code, out var before, out var site))
+            {
+                parts.Add(before);
+                if (site is not { } index)
+                {
+                    parts.Add(expandsLists ? ExpandedOperation.AsMemory() : default);
+                }
+                else if (choices?.ContainsKey(index) == true)
+                {
+                    parts.Add(suffix.AsMemory());
+                }
+            }
+
+            parts.Add(code);
+        }
     }
 
     /// <summary>Returns the functions that each body expands, by the number of the call.</summary>
@@ -435,11 +444,17 @@ internal sealed partial class CSharpEmitter
         var result = new Dictionary<WrittenBody, Dictionary<int, string>>();
         foreach (var body in _writtenBodies)
         {
+            // The loops use the copy of such a function, which calls the others.
+            if (IsExpandable(body) && !functions.Find(body.Name).Work.HasFlag(LoopWork.Chooses))
+            {
+                continue;
+            }
+
             var chosen = new Dictionary<int, string>();
             var calls = _options.OptimizationReport is null ? null : body.Sites.ToDictionary(static site => site.Value.Index, static site => site.Key);
             foreach (var method in body.Summary.Methods)
             {
-                if (method.Sites.Length > 0 && !recursive.Contains(method.Name)
+                if (method.HasSites && !recursive.Contains(method.Name)
                     && (!runByRecursion.Contains(method.Name) || (method.HasLoops && method.Name == body.Name && body.Summary.Declaration is not null)))
                 {
                     ChooseExpansions(method, repeated.Contains(method.Name), functions, chosen, calls);
@@ -453,6 +468,8 @@ internal sealed partial class CSharpEmitter
         }
 
         return result;
+
+        bool IsExpandable(WrittenBody body) => body.Function is { } function && KindOf(function) == BodyKind.Expandable;
     }
 
     /// <summary>
@@ -463,18 +480,19 @@ internal sealed partial class CSharpEmitter
     private void ChooseExpansions(
         MethodSummary method, bool isRepeated, ExpandedFunctions functions, Dictionary<int, string> chosen, Dictionary<int, CallExpressionSyntax>? calls)
     {
-        var room = MaximumMethodSize - method.Size - method.AlwaysExpanded.Sum(call => (long)call.Count * functions.Find(call.Target).Size);
-        var depthToKeep = method.AlwaysExpanded.Aggregate(
-            method.DepthToKeep, (depth, call) => Math.Max(depth, call.Loops.DepthToKeep(functions.Find(call.Target).Work)));
-        var groups = method.Sites.GroupBy(static site => (site.Depth, site.Target))
-            .Select(group => (group.Key.Depth, functions.Find(group.Key.Target).Size, Sites: group.ToArray()))
-            .OrderByDescending(static group => group.Depth).ThenBy(static group => group.Size);
-        foreach (var (depth, bodySize, sites) in groups)
+        var room = MaximumMethodSize - method.Size - method.Loops.SelectMany(static loop => loop.AlwaysExpanded).Sum(call => (long)call.Count * functions.Find(call.Target).Size);
+        var depthToKeep = method.Loops.Max(functions.DepthToKeep);
+        var groups = method.Loops.SelectMany(static loop => loop.Sites.Select(site => (loop.Depth, Site: site)))
+            .GroupBy(static item => (item.Depth, item.Site.Target), static item => item.Site)
+            .Select(group => (group.Key.Depth, Body: functions.Find(group.Key.Target), Sites: group.ToArray()))
+            .OrderByDescending(static group => group.Depth).ThenBy(static group => group.Body.Size);
+        foreach (var (depth, body, sites) in groups)
         {
-            var size = (long)bodySize * sites.Sum(static site => site.Count);
+            var size = (long)body.Size * sites.Sum(static site => site.Count);
             var reason = depth switch
             {
-                0 when method.HasLoops || !isRepeated || bodySize > MaximumStraightSize => "it is not in a loop",
+                _ when body.Work.HasFlag(LoopWork.Chooses) => "it chooses between two values, which takes longer in a loop",
+                0 when method.HasLoops || !isRepeated || body.Size > MaximumStraightSize => "it is not in a loop",
                 _ when depth <= depthToKeep => "another loop of the function would be slower",
                 _ => size > room ? "the function that has it is too long" : null
             };

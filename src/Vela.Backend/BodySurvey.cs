@@ -21,13 +21,48 @@ internal static class BodySurvey
     /// <summary>Returns how many variables .NET needs for a node, compared to others.</summary>
     public static int SizeOf(SyntaxNode node) => node is MemberAccessExpressionSyntax { Member.Text: "value" or "has_value" } ? OptionSize : 1;
 
-    /// <summary>Returns what a node does that .NET does worse in a method with expansions.</summary>
+    /// <summary>Returns what a node does that .NET does worse in a method with expansions, or in a loop.</summary>
     private static LoopWork WorkOf(SyntaxNode node, WrittenBody body) => node switch
     {
         IndexExpressionSyntax or MemberAccessExpressionSyntax { Member.Text: "value" or "code_at" } => LoopWork.ReadsElements,
-        CallExpressionSyntax call when body.QueueOperations.Contains(call) => LoopWork.UsesQueues,
+        CallExpressionSyntax call => body.Operations.GetValueOrDefault(call),
+        IfExpressionSyntax choice when IsPlain(choice.WhenTrue) && IsPlain(choice.WhenFalse) => LoopWork.Chooses,
+        BlockSyntax block when HasPlainChoice(block) => LoopWork.Chooses,
         _ => LoopWork.None
     };
+
+    /// <summary>Whether .NET can write an <c>if</c> of a block without a jump.</summary>
+    /// <remarks>
+    /// It only does it outside loops. The step of a hash or of a random generator took up to three times as long in the loop,
+    /// because the processor cannot guess such a jump.
+    /// </remarks>
+    private static bool HasPlainChoice(BlockSyntax block)
+    {
+        for (var index = 0; index < block.Statements.Count; index++)
+        {
+            if (block.Statements[index] is IfStatementSyntax { ThenBlock.Statements: [var chosen] } choice)
+            {
+                var other = choice.ElseClause is { } clause ? clause.Block.Statements is [var only] ? only : null
+                    : chosen is not ReturnStatementSyntax ? chosen
+                    : index + 1 < block.Statements.Count ? block.Statements[index + 1] : null;
+                if ((SetsVariable(chosen) && SetsVariable(other)) || (ReturnsPlain(chosen) && ReturnsPlain(other)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+
+        static bool SetsVariable(StatementSyntax? statement) =>
+            statement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assignment } && IsPlain(assignment.Value);
+
+        static bool ReturnsPlain(StatementSyntax? statement) => statement is ReturnStatementSyntax { Expression: { } value } && IsPlain(value);
+    }
+
+    /// <summary>Whether a value only has variables, fields, literals and operators.</summary>
+    private static bool IsPlain(ExpressionSyntax value) => OperationTree.Walk(value).All(static node => node is LiteralExpressionSyntax or NameExpressionSyntax
+        or MemberAccessExpressionSyntax { Member.Text: not "value" } or UnaryExpressionSyntax or BinaryExpressionSyntax or ParenthesizedExpressionSyntax);
 
     /// <summary>Returns the methods of a body that have calls to choose, and the function itself if others can expand it.</summary>
     /// <param name="counts">How many times the code has the call of each site.</param>
@@ -65,8 +100,7 @@ internal static class BodySurvey
                     pending.Push((repetition.Condition, method, inner));
                     continue;
                 case CallExpressionSyntax call when body.Sites.TryGetValue(call, out var site):
-                    loop.HasSites = true;
-                    method.Sites.Add(new ExpansionSite(site.Index, site.Target, loop.Depth, counts[site.Index]));
+                    loop.Sites.Add(new ExpansionSite(site.Index, site.Target, counts[site.Index]));
                     break;
                 case CallExpressionSyntax call when body.AlwaysExpanded.TryGetValue(call, out var expanded):
                     loop.AlwaysExpanded.Add(expanded);
@@ -82,21 +116,22 @@ internal static class BodySurvey
             }
         }
 
-        return [.. methods.Where(method => method.Sites.Count > 0 || (isExpandable && method == function)).Select(static method => method.Summary())];
+        return [.. methods.Select(static method => method.Summary()).Where((method, index) => method.HasSites || (isExpandable && index == 0))];
     }
 
     private sealed class Loop(int depth)
     {
         public int Depth => depth;
 
-        public LoopDepths Depths => new(depth, HasSites ? 0 : depth);
-
         public LoopWork Work { get; set; }
-
-        public bool HasSites { get; set; }
 
         /// <summary>Gets the functions that .NET always expands in the loop, once for each call.</summary>
         public List<string> AlwaysExpanded { get; } = [];
+
+        public List<ExpansionSite> Sites { get; } = [];
+
+        public LoopSummary Summary() => new(
+            depth, Work, [.. AlwaysExpanded.CountBy(static target => target, StringComparer.Ordinal).Select(static call => (call.Key, call.Value))], [.. Sites]);
     }
 
     private sealed class Method(string name)
@@ -107,8 +142,6 @@ internal static class BodySurvey
 
         public int Size { get; set; }
 
-        public List<ExpansionSite> Sites { get; } = [];
-
         /// <summary>Starts a loop, or the code of the method that is outside its loops.</summary>
         public Loop Open(int depth)
         {
@@ -117,15 +150,6 @@ internal static class BodySurvey
             return loop;
         }
 
-        public MethodSummary Summary() => new(
-            name,
-            Size,
-            _loops.Count > 1,
-            _loops.Aggregate(LoopWork.None, static (work, loop) => work | loop.Work),
-            _loops.Max(static loop => loop.Depths.DepthToKeep(loop.Work)),
-            [.. _loops.SelectMany(static loop => loop.AlwaysExpanded.Select(target => (Target: target, loop.Depths)))
-                .GroupBy(static call => call.Target, StringComparer.Ordinal)
-                .Select(static calls => (calls.Key, calls.Count(), new LoopDepths(calls.Max(static call => call.Depths.Deepest), calls.Max(static call => call.Depths.WithoutSites))))],
-            [.. Sites]);
+        public MethodSummary Summary() => new(name, Size, [.. _loops.Select(static loop => loop.Summary())]);
     }
 }

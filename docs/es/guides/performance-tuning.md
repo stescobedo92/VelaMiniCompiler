@@ -52,8 +52,8 @@ Estas llamadas no se expanden:
 
 - En una función que puede llamarse a sí misma, para que su marco de pila siga siendo pequeño.
 - Cuando la función que tiene el bucle pasaría de 1500 nodos. Los bucles más profundos y las funciones más cortas van primero.
-- Cuando la función tiene un `if` que solo elige entre dos valores simples, como `if odd { x = x ^ mask; }`. El compilador nativo lo escribe sin saltos, pero no dentro de un bucle, donde un salto difícil de predecir tarda más que la llamada.
-- Cuando la función que tiene el bucle tiene otro más profundo que no llama a ninguna función de este tipo, o uno igual de profundo que además lee elementos. Ese bucle conservaría comprobaciones que el compilador nativo quita en otro caso.
+- Cuando la función elige entre dos valores simples, como hace `if odd { x = x ^ mask; }`, o `math.min`, `math.max` y `math.clamp` con números enteros, también en una función a la que llama. El compilador nativo escribe la elección sin saltos, pero no dentro de un bucle, donde un salto difícil de predecir tarda más que la llamada.
+- Cuando la función que tiene el bucle tiene otro más profundo que no llama a ninguna función de este tipo, o uno igual de profundo que además lee elementos o usa un `BitSet`, `SmallList`, `SortedMap`, `SortedSet`, `PriorityQueue` o `TextBuilder`. El compilador nativo haría peor ese bucle, por ejemplo con comprobaciones que quita en otro caso.
 - Cuando un bucle de la misma función, igual de profundo o más, usa un `Queue`, `Stack`, `Deque` o `RingBuffer`. Cada operación pasaría a ser una llamada.
 - Con `--optimize size`.
 

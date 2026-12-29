@@ -336,6 +336,11 @@ internal sealed partial class CSharpEmitter
             "max" => "Max",
             _ => "Clamp"
         };
+        if (method != "Abs" && !IsReal(resultType) && !resultType.IsSameAs(VelaType.Decimal))
+        {
+            RecordOperation(call, LoopWork.Chooses);
+        }
+
         var location = method == "Clamp" || method == "Abs" && resultType.Name is "Int" or "Long"
             ? ", " + SourceLocationCode(call)
             : string.Empty;

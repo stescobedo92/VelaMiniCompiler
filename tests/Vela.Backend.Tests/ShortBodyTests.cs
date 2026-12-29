@@ -215,11 +215,19 @@ public sealed partial class ShortBodyTests
     [InlineData("for j in 0..size { total += text.code_at(\"abcdefgh\", j); }", false)]
     [InlineData("for j in 0..size { total += read(values, j); }", false)]
     [InlineData("while total < values[0] { total += 1; }", false)]
+    [InlineData("let bits = BitSet(9); for j in 0..size { bits.set(j); }", false)]
+    [InlineData("let few = SmallList<Int>(); for j in 0..size { few.append(j); }", false)]
+    [InlineData("let names = text.builder(); for j in 0..size { names.append_int(j); }", false)]
+    [InlineData("let first = PriorityQueue<Int>(); for j in 0..size { first.push(j); }", false)]
+    [InlineData("let sorted = SortedMap<Int, Int>(); for j in 0..size { sorted.set(j, j); }", false)]
+    [InlineData("let sorted = SortedSet<Int>(); for j in 0..size { let _ = sorted.add(j); }", false)]
+    [InlineData("let list = List<Int>(); for j in 0..size { list.append(j); }", true)]
     [InlineData("for j in 0..size { for k in 0..j { total += values[k]; } }", false)]
     [InlineData("for j in 0..size { for k in 0..j { total += k; } }", false)]
     [InlineData("for j in 0..size { total += j; }", true)]
     [InlineData("total += values[0];", true)]
     [InlineData("for j in 0..size { total += values[j] + next(j); }", true)]
+    [InlineData("for j in 0..size { total += values[j] + few(j); }", false)]
     [InlineData("let sum = fn(at: Int) -> Int { return values[at]; }; total += sum(1);", true)]
     public void AnotherLoopThatReadsElementsKeepsTheFactsOfItsMethod(string loop, bool isExpanded)
     {
@@ -227,6 +235,7 @@ public sealed partial class ShortBodyTests
         var source = $$"""
             include vela.core.text as text;
             fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn few(at: Int) -> Int { let after = at % 5; if after > 2 { return 2; } return after; }
             fn at_index(values: Array<Int>, at: Int) -> Int { return values[at]; }
             fn read(values: Array<Int>, at: Int) -> Int { return at_index(values, at) + 1; }
             fn fill(values: Array<Int>, other: List<Int?>, last: Int?, size: Int) -> Int {
@@ -239,7 +248,8 @@ public sealed partial class ShortBodyTests
             """;
 
         Assert.Equal(isExpanded ? ["next"] : [], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
-        Assert.Equal(isExpanded ? ["2:1 True"] : ["7:33 False"], Report(source));
+        var report = Report(source);
+        Assert.Equal((isExpanded, !isExpanded), (report.Contains("2:1 True"), report.Contains("8:33 False")));
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -248,6 +258,7 @@ public sealed partial class ShortBodyTests
     [InlineData("Queue", "total += items.dequeue().value_or(1) + next(i);", false)]
     [InlineData("Stack", "items.push(i); total += next(i);", false)]
     [InlineData("Deque", "items.push_back(i); total += next(i);", false)]
+    [InlineData("RingBuffer", "let _ = items.try_enqueue(i); total += next(i);", false)]
     [InlineData("Queue", "total += take(items) + next(i);", false)]
     [InlineData("Queue", "total += next(i); } for i in 0..size { items.enqueue(i);", false)]
     [InlineData("Queue", "items.enqueue(i); for j in 0..i { total += next(j); }", true)]
@@ -259,7 +270,7 @@ public sealed partial class ShortBodyTests
             fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
             {{(collection == "Queue" ? "fn take(items: Queue<Int>) -> Int { return items.dequeue().value_or(2); }" : string.Empty)}}
             fn fill(size: Int) -> Int {
-                let items = {{collection}}<Int>();
+                let items = {{collection}}<Int>({{(collection == "RingBuffer" ? "4" : string.Empty)}});
                 var total = 0;
                 for i in 0..size { {{loop}} }
                 return total;
@@ -289,8 +300,58 @@ public sealed partial class ShortBodyTests
     [Theory]
     [InlineData("Append")]
     [InlineData("Pop")]
-    public void DotNetExpandsTheOperationsOfAListInAnyMethod(string operation) =>
-        Assert.True(typeof(VelaVector<int>).GetMethod(operation)!.MethodImplementationFlags.HasFlag(MethodImplAttributes.AggressiveInlining));
+    public void AnOperationOfAListHasAnotherVersionThatDotNetExpandsInAnyMethod(string operation)
+    {
+        // The first one must not ask for it: the frame of a function that calls itself would be larger.
+        Assert.False(IsAlwaysExpanded(operation));
+        Assert.True(IsAlwaysExpanded(operation + "Expanded"));
+
+        static bool IsAlwaysExpanded(string name) =>
+            typeof(VelaVector<int>).GetMethod(name)!.MethodImplementationFlags.HasFlag(MethodImplAttributes.AggressiveInlining);
+    }
+
+    [Theory]
+    [InlineData("for i in 0..size { items.append(next(i)); } return items.pop().value_or(1);", "AppendExpanded PopExpanded")]
+    [InlineData("for i in 0..size { items.append(i); } return items.pop().value_or(1);", "Append Pop")]
+    [InlineData("for i in 0..size { items.append(next(i)); } if size == 0 { return 1; } return items.count + fill(size - 1, other);", "Append")]
+    [InlineData("for i in 0..size { items.append(next(i)); } let step = fn(at: Int) -> Int { items.append(at); return if at > 9 { at } else { other.value(at + 1) }; }; return step(1);", "Append Append")]
+    public void AMethodWithExpansionsAlsoExpandsTheOperationsOfItsLists(string body, string operations)
+    {
+        // .NET expands them by itself in a method with few variables, and the expansions add many. A function that can call
+        // itself keeps its frame, also when it is a lambda.
+        var source = $$"""
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn fill(size: Int, other: Fn<(Int), Int>?) -> Int { let items = List<Int>(); {{body}} }
+            fn main() -> Void { print(fill(3, some<Fn<(Int), Int>>(fn(at: Int) -> Int { return at; }))); for i in 0..3 { print(next(i)); } }
+            """;
+
+        Assert.Equal(operations, ListOperations(GeneratedProgram.Generate(source, optimize: true), "fill"));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Theory]
+    [InlineData("return at;", "PopExpanded")]
+    [InlineData("if at == 0 { return last(items).value_or(1); } return walk(items, at - 1);", "Pop")]
+    public void TheFunctionsInsideALoopExpandTheOperationsOfItsListToo(string walk, string last)
+    {
+        var source = $$"""
+            fn add(items: List<Int>, at: Int) -> Void { let after = at * 2; items.append(after); }
+            fn last(items: List<Int>) -> Int? { return items.pop(); }
+            fn walk(items: List<Int>, at: Int) -> Int { {{walk}} }
+            fn main() -> Void {
+                let items = List<Int>();
+                for i in 0..9 { add(items, i); print(last(items).value_or(1)); }
+                add(items, 4);
+                print(walk(items, 2));
+            }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+
+        Assert.Equal("AppendExpanded", ListOperations(generated, "add__velaExpanded"));
+        Assert.Equal("Append", ListOperations(generated, "add"));
+        Assert.Equal(last, ListOperations(generated, "last"));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
 
     [Theory]
     [InlineData("var x = at >> 1; if at % 2 == 1 { x = x ^ 46080; } return x;", false)]
@@ -300,6 +361,18 @@ public sealed partial class ShortBodyTests
     [InlineData("let x = at % 7; if x > 3 { return x; } else { return 5; }", false)]
     [InlineData("let x = at % 7; let y = if x > 3 { x } else { 5 }; return x + y;", false)]
     [InlineData("var x = at; if at > 9 { if x > 20 { x = 20; } x += 1; } return x;", false)]
+    [InlineData("var x = at % 7; x += 1; return math.min(x, 5);", false)]
+    [InlineData("var x = at % 7; x += 1; return math.max(x, 5);", false)]
+    [InlineData("var x = at % 7; x += 1; return math.clamp(x, 2, 5);", false)]
+    [InlineData("let x = Long(at) + 1L; return Int(math.min(x, 5L));", false)]
+    [InlineData("let x = Double(at) + 1.0; return Int(math.min(x, 5.0));", true)]
+    [InlineData("var x = 5.5; x += 1.0; return Int(math.min(half(at), x));", true)]
+    [InlineData("var x = 5.5m; x += 1.0m; return Int(math.min(Decimal(at), x));", true)]
+    [InlineData("var x = at % 7; x += 1; return math.abs(x);", true)]
+    [InlineData("var x = at % 7; x += 1; return smaller(x);", false)]
+    [InlineData("var x = at % 7; x += 1; return least(x);", false)]
+    [InlineData("var x = at % 7; x += 1; return inside(x);", false)]
+    [InlineData("var x = at % 7; x += 1; return smallest(x);", false)]
     [InlineData("var x = at; if at > 9 { x = double(at); } return x;", true)]
     [InlineData("var x = at; if at > 9 { x += 1; x = x * 2; } return x;", true)]
     [InlineData("var x = at; if at > 9 { x = 9; } else { return 1; } return x;", true)]
@@ -309,8 +382,15 @@ public sealed partial class ShortBodyTests
     public void AFunctionWhoseChoiceDotNetWritesWithoutAJumpIsCalled(string body, bool isExpanded)
     {
         // In a loop it would write the jump, and the processor cannot guess the one of a hash or of a random generator.
+        // The choice can also be in a function that .NET expands in the copy, with or without being asked.
         var source = $$"""
+            include vela.core.math as math;
             fn double(at: Int) -> Int { return at * 2; }
+            fn half(at: Int) -> Double { let x = Double(at); return x * 0.5; }
+            fn smaller(at: Int) -> Int { return if at < 5 { at } else { 5 }; }
+            fn least(at: Int) -> Int { return math.min(at, 5); }
+            fn inside(at: Int) -> Int { return least(at) + 1; }
+            fn smallest(at: Int) -> Int { let x = at + 1; if x < 5 { return x; } return 5; }
             fn next(at: Int) -> Int { {{body}} }
             fn fill(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at + i) % 50; } return at; }
             fn main() -> Void { print(fill(40)); }
@@ -322,7 +402,7 @@ public sealed partial class ShortBodyTests
 
     [Theory]
     [InlineData("fn next(at: Int) -> Int { let first = some<Int>(at); let second = some<Int>(at + 1); self.last = first; return second.value; }")]
-    [InlineData("fn next(at: Int) -> Int { let first = math.abs(at); let second = math.min(at, 3); return first + second; }")]
+    [InlineData("fn next(at: Int) -> Int { let first = math.abs(at); let second = math.sqrt(Double(at)); return first + Int(second); }")]
     [InlineData("fn next(at: Int) -> Int { let first = Long(at); let second = Long(at + 1); return Int(first + second); }")]
     public void AnOperationThatIsWrittenLikeACallIsNotOne(string method)
     {
@@ -679,6 +759,22 @@ public sealed partial class ShortBodyTests
     }
 
     [Fact]
+    public void ABodyThatStaysACallBecauseOfItsChoiceExpandsTheOthers()
+    {
+        const string source = """
+            fn first(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn second(at: Int) -> Int { let before = first(at); if before > 2 { return 2; } return before; }
+            fn main() -> Void { var total = 0; for i in 0..9 { total += second(i); } print(total); }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+
+        Assert.Equal(["first"], Copies(generated));
+        Assert.Equal(["first"], ExpandedIn(generated, "second"));
+        Assert.Empty(ExpandedIn(generated, "main"));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
+    [Fact]
     public void TheScriptExpandsTheCallsOfItsLoops()
     {
         const string source = """
@@ -804,8 +900,10 @@ public sealed partial class ShortBodyTests
             (3, 14, 159),
             [("run", "(Fn<(Int), Int>)", true), ("run#26", "Account.work", false)],
             [
-                new MethodSummary("run", 53, true, LoopWork.UsesQueues, -1, [("Account.plus", 5, new LoopDepths(2, 0)), ("double", 8, new LoopDepths(1, 1))], [new ExpansionSite(0, "Account.work", 1, 3), new ExpansionSite(1, "next", 0, 1)]),
-                new MethodSummary("run#26", 5, false, LoopWork.ReadsElements, 0, [], []),
+                new MethodSummary("run", 53, [
+                    new LoopSummary(0, LoopWork.None, [("Account.plus", 5), ("double", 8)], []),
+                    new LoopSummary(1, LoopWork.UsesQueues | LoopWork.Chooses, [("double", 1)], [new ExpansionSite(0, "Account.work", 3), new ExpansionSite(1, "next", 1)])]),
+                new MethodSummary("run#26", 5, [new LoopSummary(1, LoopWork.ReadsElements, [], [])]),
             ]);
 
         Assert.Equivalent(summary, BodySummary.Read(summary.Write()), strict: true);
@@ -855,6 +953,10 @@ public sealed partial class ShortBodyTests
     private static string[] ExpandedIn(string generated, string function) =>
         [.. CopyCall().Matches(BodyOf(generated, function)).Select(static match => match.Groups[1].Value).Distinct().Order(StringComparer.Ordinal)];
 
+    /// <summary>Returns the operations of a list that a function has.</summary>
+    private static string ListOperations(string generated, string function) =>
+        string.Join(' ', ListOperation().Matches(BodyOf(generated, function)).Select(static match => match.Groups[1].Value));
+
     private static string BodyOf(string generated, string function)
     {
         var match = Regex.Match(generated, $@"^    (?:\[[^\n]*\] )?(?:public|internal|private) [^\n]* {function}\([^\n]*\n    {{.*?^    }}\r?$", RegexOptions.Multiline | RegexOptions.Singleline);
@@ -864,6 +966,9 @@ public sealed partial class ShortBodyTests
 
     [GeneratedRegex(@"AggressiveInlining\)\] [^(]*?(\w+)__velaExpanded")]
     private static partial Regex CopyDeclaration();
+
+    [GeneratedRegex(@"\.((?:Append|Pop)\w*)\(")]
+    private static partial Regex ListOperation();
 
     [GeneratedRegex(@"(\w+)__velaExpanded[<(]")]
     private static partial Regex CopyCall();
