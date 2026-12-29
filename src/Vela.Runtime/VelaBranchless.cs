@@ -118,6 +118,30 @@ public static class VelaBranchless
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Different(double left, double right) => ~Equal(left, right);
 
+    /// <inheritdoc cref="Less(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Less(float left, float right) => First(Vector128.LessThan(Vector128.CreateScalarUnsafe(left), Vector128.CreateScalarUnsafe(right)));
+
+    /// <inheritdoc cref="LessOrEqual(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long LessOrEqual(float left, float right) => First(Vector128.LessThanOrEqual(Vector128.CreateScalarUnsafe(left), Vector128.CreateScalarUnsafe(right)));
+
+    /// <inheritdoc cref="Greater(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Greater(float left, float right) => Less(right, left);
+
+    /// <inheritdoc cref="GreaterOrEqual(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long GreaterOrEqual(float left, float right) => LessOrEqual(right, left);
+
+    /// <inheritdoc cref="Equal(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Equal(float left, float right) => First(Vector128.Equals(Vector128.CreateScalarUnsafe(left), Vector128.CreateScalarUnsafe(right)));
+
+    /// <inheritdoc cref="Different(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Different(float left, float right) => ~Equal(left, right);
+
     /// <summary>Returns a negative number when a value goes before another one in the order of <see cref="VelaCompare"/>.</summary>
     /// <typeparam name="T">The compared type.</typeparam>
     /// <param name="left">The first value.</param>
@@ -187,4 +211,7 @@ public static class VelaBranchless
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static long First(Vector128<double> mask) => mask.AsInt64().ToScalar();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long First(Vector128<float> mask) => mask.AsInt32().ToScalar();
 }

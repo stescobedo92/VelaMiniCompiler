@@ -68,6 +68,27 @@ public sealed class BranchlessTests
     }
 
     [Fact]
+    public void TwoFloatsCompareWithoutAConversion()
+    {
+        float[] numbers = [float.NaN, float.NegativeInfinity, float.MinValue, -1.5f, -float.Epsilon, -0f, 0f, float.Epsilon, 1.5f, float.MaxValue, float.PositiveInfinity];
+        foreach (var left in numbers)
+        {
+            foreach (var right in numbers)
+            {
+                Check(left < right, VelaBranchless.Less(left, right));
+                Check(left <= right, VelaBranchless.LessOrEqual(left, right));
+                Check(left > right, VelaBranchless.Greater(left, right));
+                Check(left >= right, VelaBranchless.GreaterOrEqual(left, right));
+                Check(left == right, VelaBranchless.Equal(left, right));
+                Check(left != right, VelaBranchless.Different(left, right));
+            }
+        }
+
+        // The conversion to Double of an element waits for the previous iteration.
+        Assert.Equal(6, typeof(VelaBranchless).GetMethods().Count(static method => method.GetParameters() is [{ ParameterType: var type }, _] && type == typeof(float)));
+    }
+
+    [Fact]
     public void AConditionIsOneOrAllTheBits()
     {
         Assert.Equal((1, 0), (VelaBranchless.One(true), VelaBranchless.One(false)));
