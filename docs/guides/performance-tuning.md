@@ -46,14 +46,18 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible single-expression functions. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
 
-A loop also expands the calls to short functions and methods of several statements, such as one that adds to two fields. The function can have declarations, assignments, `if`, `return` and calls, up to 60 syntax nodes, which are about 12 sums. It must have no `await`, lambda, `match`, list or text with values, and call at most one other function.
+A loop also expands the calls to short functions and methods of several statements, such as one that adds to two fields. The function can have declarations, assignments, `if`, `return` and calls, up to 60 syntax nodes, which are 11 statements such as `self.total += value;`. It must have no `await`, lambda, `match`, list or text with values, and call at most one other function. A function without loops that a loop runs also expands its calls to functions of up to 30 nodes. In the programs measured, a loop that mostly calls one of these methods takes between 5% and 50% less time, and a loop with longer work changes little.
 
 These calls are not expanded:
 
 - In a function that can call itself, to keep its stack frame small.
 - When the function that has the loop would grow past 1,500 nodes. The deepest loops and the shortest functions go first.
-- When another loop of the same function, as deep or deeper, reads elements and calls no function of this kind. That loop would keep checks that the native compiler removes otherwise. Move it to its own function to expand the calls.
+- When the function has an `if` that only chooses between two plain values, such as `if odd { x = x ^ mask; }`. The native compiler writes it without a jump, but not inside a loop, where a jump that is hard to guess takes longer than the call.
+- When the function that has the loop has a deeper loop that calls no function of this kind, or one as deep that also reads elements. That loop would keep checks that the native compiler removes otherwise.
+- When a loop of the same function, as deep or deeper, uses a `Queue`, `Stack`, `Deque` or `RingBuffer`. Each operation would become a call.
 - With `--optimize size`.
+
+Move the other loop to its own function to expand the calls.
 
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 

@@ -397,6 +397,29 @@ public sealed partial class ShortBodyTests
         _ = GeneratedProgram.RunBothWays(source);
     }
 
+    [Theory]
+    [InlineData(6, 12)]
+    [InlineData(20, 0)]
+    public void ALoopThatIsWrittenTwiceTakesTheRoomOfBoth(int calls, int copies)
+    {
+        // One of the loops over `column` checks its indexes once, and the other one is for when they do not fit.
+        var source = $$"""
+            fn next(at: Int) -> Int { var after = at % 5; {{string.Concat(Enumerable.Repeat("after += at; ", 8))}}return after; }
+            fn fill(cells: Array<Int>, columns: Int, rows: Int) -> Int {
+                var total = 0;
+                for row in 0..rows { for column in 0..columns {
+                    total += cells[row * columns + column];
+                    {{string.Concat(Enumerable.Repeat("total += next(column); ", calls))}}
+                } }
+                return total;
+            }
+            fn main() -> Void { print(fill(Array<Int>(200), 20, 10)); }
+            """;
+
+        Assert.Equal(copies, Regex.Count(BodyOf(GeneratedProgram.Generate(source, optimize: true), "fill"), @"next__velaExpanded\("));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Fact]
     public void ADeferredCallUsesTheFunctionItself()
     {
