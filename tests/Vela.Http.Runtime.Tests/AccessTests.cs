@@ -7,7 +7,6 @@ using Xunit;
 namespace Vela.Http.Runtime.Tests;
 
 /// <summary>Checks who can call a route, and how the keys of the tokens change while a server runs.</summary>
-[Collection(nameof(AccessTests))]
 public sealed class AccessTests
 {
     private static string Secret() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));

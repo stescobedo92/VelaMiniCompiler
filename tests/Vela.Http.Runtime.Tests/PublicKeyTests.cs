@@ -10,7 +10,6 @@ using Xunit;
 namespace Vela.Http.Runtime.Tests;
 
 /// <summary>Checks the tokens that another program signs with RS256 or ES256, and the ones that an attacker writes.</summary>
-[Collection(nameof(AccessTests))]
 public sealed class PublicKeyTests : IDisposable
 {
     private const string Rs = "RS256";
