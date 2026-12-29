@@ -99,7 +99,7 @@ Some loops run as before, one element at a time:
 - An `if` protects more work than what the loop does outside it. All the elements would pay for work that perhaps few of them need, such as `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - The body only copies elements, without a comparison or an operation.
 
-A loop that writes in several arrays under a condition usually takes between 30% and 60% of the time that it took when nobody can guess the condition. When it is true exactly every second or third iteration, the processor guesses it, and the loop can take up to 1.8 times as long. With `--cpu x86-64-v3` the difference is much smaller, because one instruction writes the chosen elements.
+A loop that writes in several arrays under a condition usually takes between 30% and 60% of the time that it took when nobody can guess the condition. When the condition repeats every few iterations, the processor guesses it, and the loop can take up to 1.8 times as long. With `--cpu x86-64-v3`, a loop over `Int` or `Double` hardly loses, because one instruction writes the chosen elements.
 
 A loop that compares `Long` numbers needs [`--cpu x86-64-v3`](./targets#native-options), because without it the processor compares only two at a time. Look for `Chose the values` in the output of `--optimization-report`, which also says when a loop needs that option.
 
