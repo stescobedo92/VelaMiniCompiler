@@ -1,4 +1,8 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -121,6 +125,35 @@ public sealed class AdministrationTests
         var error = new StringWriter();
         Assert.Equal(exitCode, await RegistryCommands.RunAsync(args, TextReader.Null, new StringWriter(), error));
         Assert.Equal(exitCode != 0, error.ToString().Length != 0);
+    }
+
+    [Fact]
+    public async Task TheConnectionOfTheProxyCanUseHttps()
+    {
+        var directory = Directory.CreateTempSubdirectory("vela-certificate-");
+        try
+        {
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var certificate = new CertificateRequest("CN=registry", key, HashAlgorithmName.SHA256)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            var (certificatePath, keyPath) = (Path.Combine(directory.FullName, "registry.pem"), Path.Combine(directory.FullName, "registry.key"));
+            await File.WriteAllTextAsync(certificatePath, certificate.ExportCertificatePem());
+            await File.WriteAllTextAsync(keyPath, key.ExportPkcs8PrivateKeyPem());
+            await using var registry = await RegistryFixture.CreateAsync(
+                ("Kestrel:Endpoints:Proxy:Url", "https://127.0.0.1:0"),
+                ("Kestrel:Certificates:Default:Path", certificatePath),
+                ("Kestrel:Certificates:Default:KeyPath", keyPath));
+            var address = Assert.Single(registry.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses);
+            using var handler = new HttpClientHandler();
+            handler.ServerCertificateCustomValidationCallback = (_, received, _, _) => received?.Thumbprint == certificate.Thumbprint;
+            using var client = new HttpClient(handler);
+            using var response = await client.GetAsync(new Uri(new Uri(address), "health"));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     [Theory]

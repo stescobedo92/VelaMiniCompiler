@@ -183,6 +183,13 @@ internal static class RegistrySchema
         UPDATE prefixes SET folded = fold_name(prefix);
         CREATE INDEX ix_packages_folded ON packages(folded);
         CREATE INDEX ix_prefixes_folded ON prefixes(folded);
+        """,
+
+        // Reports have a limit for each account, an age, and end with their package.
+        """
+        CREATE INDEX ix_reports_user ON reports(user_id, package_id);
+        CREATE INDEX ix_reports_package ON reports(package_id);
+        CREATE INDEX ix_reports_created ON reports(created_at);
         """
     ];
 

@@ -99,6 +99,10 @@ public sealed class RemovalTests
         await Browser.SucceedAsync(bea.PostAsync("api/v1/packages/bea.shared/owners", new { handle = "mal" }));
         await Browser.SucceedAsync(mal.PostAsync("api/v1/account/invitations/bea.shared/accept"));
         await registry.PublishAsync(key, "bea.shared", "1.1.0");
+        foreach (var (reporter, package) in new[] { (mal, "bea.shared"), (bea, "bea.shared"), (bea, "mal.own") })
+        {
+            await Browser.SucceedAsync(reporter.PostAsync($"api/v1/packages/{package}/report", new { reason = "other", message = "Look at this." }));
+        }
 
         var plan = await registry.CommandAsync("disable-account", "mal");
         Assert.Contains("mal.own 1.0.0", plan, StringComparison.Ordinal);
@@ -108,6 +112,13 @@ public sealed class RemovalTests
         await Browser.SucceedAsync(mal.GetAsync("api/v1/auth/me"));
 
         await registry.CommandAsync("disable-account", "mal", "--reason", "malware", "--yes");
+
+        // What the account reported goes with it, and so do the reports about a name that is now blocked.
+        Assert.Equal(
+            ["bea bea.shared"],
+            registry.Services.GetRequiredService<RegistryDatabase>().Read(static session => session.All(
+                "SELECT u.handle, p.name FROM reports r JOIN users u ON u.id = r.user_id JOIN packages p ON p.id = r.package_id",
+                static reader => $"{reader.GetString(0)} {reader.GetString(1)}")));
         Assert.Equal([TestArchive.Target("bea.shared", "1.0.0")], (await registry.VerifiedTargetsAsync()).Keys);
         Assert.Equal(["bea"], (await registry.GetJsonAsync("api/v1/packages/bea.shared")).GetProperty("owners").EnumerateArray().Select(static owner => owner.GetString()));
         await RegistryFixture.AssertProblemAsync(HttpStatusCode.Unauthorized, "unauthenticated", await mal.GetAsync("api/v1/auth/me"));
