@@ -1,4 +1,5 @@
 using System.IO.Enumeration;
+using Microsoft.Data.Sqlite;
 
 namespace Vela.Registry.Server;
 
@@ -185,16 +186,24 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         EnsureSecure(context);
     }
 
-    /// <summary>Creates a session row and its cookie, unless the credentials changed after <paramref name="account"/> proved them.</summary>
-    public async Task SignInAsync(HttpContext context, ProvenAccount account)
+    /// <summary>
+    /// Creates a session row and its cookie, unless the credentials changed after <paramref name="account"/> proved them. The
+    /// session that the request already had ends, because its cookie is replaced and signing out would no longer end it.
+    /// </summary>
+    /// <returns>The identifier and the account of each session that ended.</returns>
+    public async Task<List<(string Id, string Handle)>> SignInAsync(HttpContext context, ProvenAccount account)
     {
+        const string Returning = $"RETURNING {AccountService.SessionId}, (SELECT handle FROM users WHERE id = user_id)";
         var token = Secrets.CreateToken();
+        var previous = SessionHash(context);
         var now = clock.GetUtcNow();
-        await database.WriteAsync(session =>
+        var ended = await database.WriteAsync(session =>
         {
-            session.Execute(
-                "DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id = $user ORDER BY created_at DESC LIMIT -1 OFFSET $kept)",
-                ("$user", account.Id), ("$kept", MaxSessions - 1));
+            var closed = previous is null ? [] : session.All($"DELETE FROM sessions WHERE hash = $hash {Returning}", Session, ("$hash", previous));
+            closed.AddRange(session.All(
+                $"DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE user_id = $user ORDER BY created_at DESC LIMIT -1 OFFSET $kept) {Returning}",
+                Session,
+                ("$user", account.Id), ("$kept", MaxSessions - 1)));
             if (session.Execute(
                 """
                 INSERT INTO sessions(hash, user_id, created_at, confirmed_at, expires_at)
@@ -207,8 +216,13 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
                 problem.Account = account.Handle;
                 throw problem;
             }
+
+            return closed;
         }, context.RequestAborted).ConfigureAwait(false);
         WriteCookie(context, token);
+        return ended;
+
+        static (string Id, string Handle) Session(SqliteDataReader row) => (row.GetString(0), row.GetString(1));
     }
 
     /// <summary>Ends the session of the request, if it has one.</summary>
@@ -217,9 +231,8 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
     {
         EnsureBrowserWrite(context);
         string? account = null;
-        if (context.Request.Cookies.TryGetValue(CookieName, out var token) && Secrets.IsToken(token))
+        if (SessionHash(context) is { } hash)
         {
-            var hash = Secrets.Hash(token);
             account = await database.WriteAsync(
                 session =>
                 {
@@ -235,15 +248,24 @@ internal sealed class RequestGuard(RegistryDatabase database, RegistrySettings s
         return account;
     }
 
-    /// <summary>Sends the token of a session that was just created or got a new one.</summary>
-    public void WriteCookie(HttpContext context, string token)
+    /// <summary>Sends the token of a session that was just created or got a new one, if there is one.</summary>
+    public void WriteCookie(HttpContext context, string? token)
     {
+        if (token is null)
+        {
+            return;
+        }
+
         var options = CookieOptions();
         options.MaxAge = SessionLifetime;
         // The same request can renew the session and then replace its token. Only the last one counts.
         context.Response.Headers.SetCookie = default;
         context.Response.Cookies.Append(CookieName, token, options);
     }
+
+    /// <summary>Gets the stored form of the session token in the request, which may have ended.</summary>
+    private byte[]? SessionHash(HttpContext context) =>
+        context.Request.Cookies.TryGetValue(CookieName, out var token) && Secrets.IsToken(token) ? Secrets.Hash(token) : null;
 
     /// <summary>Lets the security log name the caller of the request.</summary>
     private static Caller Identify(HttpContext context, Caller caller)

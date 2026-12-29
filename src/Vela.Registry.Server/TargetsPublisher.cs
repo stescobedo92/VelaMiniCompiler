@@ -202,6 +202,7 @@ internal sealed partial class RegistryMaintenance(
                 await database.WriteAsync(session =>
                 {
                     session.Execute("DELETE FROM sessions WHERE expires_at <= $now", ("$now", now));
+                    session.Execute("DELETE FROM reports WHERE created_at < $old", ("$old", now - PackageManager.ReportLifetime));
                     session.Execute("DELETE FROM downloads_hourly WHERE hour < $hour", ("$hour", now.ToUnixTimeSeconds() / 3600 - (24 * 400)));
                 }, stoppingToken).ConfigureAwait(false);
                 if (trust.Root.Expires - now < TimeSpan.FromDays(60) && now - lastWarning >= TimeSpan.FromDays(1))

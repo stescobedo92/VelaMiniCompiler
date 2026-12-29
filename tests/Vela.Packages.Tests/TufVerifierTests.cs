@@ -253,6 +253,19 @@ public sealed class TufVerifierTests
         Assert.Contains("version", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void LoadTrustedRoot_RejectsAKeyOfAnUnknownCurve()
+    {
+        using var key = TufTestKey.Create("key-a");
+        var other = Convert.FromBase64String(key.PublicKeyBase64);
+        other[22]++; // The last byte of the identifier of P-256. The platform does not know the result.
+        var signed = TufTestSigner.RootSigned(1, [("key-a", Convert.ToBase64String(other))], ["key-a"], 1, ["key-a"], 1);
+
+        var error = Assert.Throws<TufVerificationException>(
+            () => TufVerifier.LoadTrustedRoot(TufTestSigner.SignEnvelope(signed, [("key-a", key.PrivateKey)])));
+        Assert.Contains("key encoding", error.Message, StringComparison.Ordinal);
+    }
+
     private static string ForgedTargetsSigned(string targetPath) =>
         "{\"_type\":\"targets\",\"version\":1,\"expires\":\"2099-01-01T00:00:00Z\",\"targets\":{"
         + $"\"{targetPath}\":{{\"length\":3,\"hashes\":{{\"sha256\":\"{new string('b', 64)}\"}}}}}}}}";

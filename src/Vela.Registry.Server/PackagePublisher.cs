@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using Vela.Packages;
-using Vela.Packages.Tuf;
 
 namespace Vela.Registry.Server;
 
@@ -151,9 +150,7 @@ internal sealed class PackagePublisher(
                 throw RegistryProblem.InvalidPackage($"Dependency '{dependency}' is a local path. Publish it and depend on its version.");
             }
 
-            if (spec.Source is not null
-                && (!Uri.TryCreate(spec.Source, UriKind.Absolute, out var source)
-                    || TufTrustStore.NormalizeSource(source) != TufTrustStore.NormalizeSource(new Uri(sourceUrl))))
+            if (spec.Source is not null && !VelaRegistrySource.IsSame(spec.Source, sourceUrl))
             {
                 throw RegistryProblem.InvalidPackage($"Dependency '{dependency}' comes from another source. Published packages depend only on packages of this registry.");
             }

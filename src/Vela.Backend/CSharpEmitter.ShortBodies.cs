@@ -337,12 +337,12 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Returns the program, where the chosen calls use copies of the functions.</summary>
-    private string WriteChoices()
+    /// <param name="end">The code that goes after the program.</param>
+    private string WriteChoices(string program, string end)
     {
-        var program = _writer.ToString();
         if (!program.Contains(SiteMark, StringComparison.Ordinal))
         {
-            return program;
+            return program + end;
         }
 
         var recursive = _callGraph.FindRecursive();
@@ -402,6 +402,7 @@ internal sealed partial class CSharpEmitter
         }
 
         parts.Add(program.AsMemory(position));
+        parts.Add(end.AsMemory());
         return string.Create(parts.Sum(static part => part.Length), parts, static (result, parts) =>
         {
             foreach (var part in parts)
