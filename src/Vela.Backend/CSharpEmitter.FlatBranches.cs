@@ -548,6 +548,13 @@ internal sealed partial class CSharpEmitter
 
         var result = EmitExpression(condition, scope);
         EnsureAssignable(VelaType.Bool, result.Type, condition.Span);
+        if (result.Sign is null && Unwrap(condition) is UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Bang } not)
+        {
+            // The opposite of a Bool would be another comparison, whose result waits for the previous iteration.
+            var one = $"VelaBranchless.One({EmitExpression(not.Operand, scope).Code})";
+            return new BranchCondition($"({one} ^ 1)", $"((long){one} - 1)");
+        }
+
         var code = result.Sign?.Invoke() ?? result.Code;
 
         // The processor tests whether an element is equal to a number while it reads it, which takes less than operations with its bits.
@@ -607,6 +614,13 @@ internal sealed partial class CSharpEmitter
         {
             scope.SetFact(variable, range);
         }
+    }
+
+    /// <summary>Returns how to write the order of two numbers of the same type as the sign of a Long. A Decimal has no such way.</summary>
+    private static Func<string>? SignOf(TokenKind operation, ExpressionResult left, ExpressionResult right)
+    {
+        var size = IsReal(left.Type) || HasExactDifference(left, right) ? string.Empty : HasRange(left.Type) ? "Any" : null;
+        return size is null ? null : () => $"VelaBranchless.{size}{ComparisonName(operation)}({left.Code}, {right.Code})";
     }
 
     /// <summary>Whether the difference of two whole numbers, and one less, fits in a Long.</summary>

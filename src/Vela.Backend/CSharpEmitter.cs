@@ -1456,7 +1456,7 @@ internal sealed partial class CSharpEmitter
                 var (first, second) = (CoerceNumeric(comparisonType, left, binary.Left), CoerceNumeric(comparisonType, right, binary.Right));
                 return new ExpressionResult(VelaType.Bool, $"{first} {binary.OperatorToken.Text} {second}")
                 {
-                    Sign = comparisonType.IsSameAs(VelaType.Int) ? () => $"VelaBranchless.{ComparisonName(operation)}({first}, {second})" : null
+                    Sign = comparisonType.IsSameAs(VelaType.Decimal) ? null : () => $"VelaBranchless.{ComparisonName(operation)}({first}, {second})"
                 };
             }
 
@@ -1497,7 +1497,7 @@ internal sealed partial class CSharpEmitter
             return comparison with
             {
                 Comparison = HasRange(comparisonType) ? new WholeComparison(binary.Left, operation, binary.Right, leftNumber, rightNumber) : null,
-                Sign = IsReal(comparisonType) || HasExactDifference(leftNumber, rightNumber) ? () => $"VelaBranchless.{ComparisonName(operation)}({leftNumber.Code}, {rightNumber.Code})" : null
+                Sign = SignOf(operation, leftNumber, rightNumber)
             };
         }
 

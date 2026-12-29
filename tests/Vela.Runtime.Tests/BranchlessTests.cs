@@ -27,6 +27,27 @@ public sealed class BranchlessTests
     }
 
     [Fact]
+    public void TwoLongsCompareWhenTheirDifferenceOverflows()
+    {
+        long[] numbers = [long.MinValue, long.MinValue + 1, int.MinValue - 1L, -2, -1, 0, 1, 2, 1L << 32, long.MaxValue / 2 + 1, long.MaxValue - 1, long.MaxValue];
+        foreach (var left in numbers)
+        {
+            foreach (var right in numbers)
+            {
+                Check(left < right, VelaBranchless.AnyLess(left, right));
+                Check(left <= right, VelaBranchless.AnyLessOrEqual(left, right));
+                Check(left > right, VelaBranchless.AnyGreater(left, right));
+                Check(left >= right, VelaBranchless.AnyGreaterOrEqual(left, right));
+                Check(left == right, VelaBranchless.Equal(left, right));
+                Check(left != right, VelaBranchless.Different(left, right));
+            }
+        }
+
+        Check(true, VelaBranchless.Equal(uint.MaxValue, uint.MaxValue));
+        Check(true, VelaBranchless.Different(uint.MaxValue, 0u));
+    }
+
+    [Fact]
     public void TheMaskOfTwoRealNumbersIsTheirComparison()
     {
         double[] numbers = [double.NaN, double.NegativeInfinity, double.MinValue, -1.5, -double.Epsilon, -0.0, 0.0, double.Epsilon, 1.5, double.MaxValue, double.PositiveInfinity];
@@ -39,6 +60,8 @@ public sealed class BranchlessTests
                 Check(left > right, VelaBranchless.Greater(left, right));
                 Check(left >= right, VelaBranchless.GreaterOrEqual(left, right));
                 Check(!(left < right), ~VelaBranchless.Less(left, right));
+                Check(left == right, VelaBranchless.Equal(left, right));
+                Check(left != right, VelaBranchless.Different(left, right));
                 Check(0.1f < left, VelaBranchless.Less(0.1f, left));
             }
         }

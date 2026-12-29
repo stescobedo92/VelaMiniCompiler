@@ -171,7 +171,7 @@ internal sealed class RandomBranches(int seed)
         }
     }
 
-    private string Condition() => _random.Next(11) switch
+    private string Condition() => _random.Next(12) switch
     {
         0 or 1 => $"{Pick(Ints)} {Pick(Comparisons)} {Pick(Ints)}",
         2 => $"{Pick(Longs)} {Pick(Comparisons)} {Pick(Longs)}",
@@ -182,6 +182,7 @@ internal sealed class RandomBranches(int seed)
         7 => $"smaller<{Pick(["Int>(x, a[i]", "Long>(n, u[i]", "Double>(Double(x), 0.5"])})",
         8 => $"{Pick(["x", "y", "a[i]"])} {Pick([">=", ">"])} {_random.Next(-6, 3)} && x {Pick(["<", "<="])} {Pick(["a.length", "k", _random.Next(-4, 8).ToString(CultureInfo.InvariantCulture)])}",
         9 => $"{Pick(["Double(x) * 0.5", "Double(a[i])", "Float(k)"])} {Pick(Comparisons)} {Pick(["Double(y)", "0.5", "Double(a[p])"])}{Pick([string.Empty, " && x < 4", " || 1.5 < Double(k)"])}",
+        10 => $"{Pick(["Decimal(x)", "Decimal(a[i])"])} {Pick(Comparisons)} {Pick(["0.5m", "Decimal(k)"])}{Pick([string.Empty, $" && UInt(y & 7) {Pick(Comparisons)} 3U", $" || !(Float(x) {Pick(Comparisons)} 1.0f)"])}",
         _ => $"p > 0 && a[p - 1] {Pick(Comparisons)} {Pick(["a[p]", "k"])}"
     };
 

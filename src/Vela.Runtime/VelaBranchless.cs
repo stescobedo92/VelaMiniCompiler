@@ -47,6 +47,47 @@ public static class VelaBranchless
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long Different(int left, int right) => -(long)(uint)(left ^ right);
 
+    /// <summary>Returns a negative number when two numbers are equal.</summary>
+    /// <inheritdoc cref="Less(long, long)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Equal(long left, long right) => ~Different(left, right);
+
+    /// <summary>Returns a negative number when two numbers are different.</summary>
+    /// <inheritdoc cref="Less(long, long)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Different(long left, long right)
+    {
+        var bits = left ^ right;
+        return bits | unchecked(-bits);
+    }
+
+    /// <summary>Returns a negative number when the first one is smaller, for any two numbers.</summary>
+    /// <param name="left">The first number.</param>
+    /// <param name="right">The second number.</param>
+    /// <returns>A number whose sign is the result.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long AnyLess(long left, long right)
+    {
+        // The sign of the difference is wrong when it overflows: when the signs are different and it does not have the first one.
+        var difference = unchecked(left - right);
+        return difference ^ ((left ^ right) & (difference ^ left));
+    }
+
+    /// <summary>Returns a negative number when the first one is not larger, for any two numbers.</summary>
+    /// <inheritdoc cref="AnyLess"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long AnyLessOrEqual(long left, long right) => ~AnyLess(right, left);
+
+    /// <summary>Returns a negative number when the first one is larger, for any two numbers.</summary>
+    /// <inheritdoc cref="AnyLess"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long AnyGreater(long left, long right) => AnyLess(right, left);
+
+    /// <summary>Returns a negative number when the first one is not smaller, for any two numbers.</summary>
+    /// <inheritdoc cref="AnyLess"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long AnyGreaterOrEqual(long left, long right) => ~AnyLess(left, right);
+
     /// <summary>Returns a negative number when the first real number is smaller. NaN is never smaller or larger.</summary>
     /// <inheritdoc cref="Less(long, long)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -66,6 +107,16 @@ public static class VelaBranchless
     /// <inheritdoc cref="Less(double, double)"/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static long GreaterOrEqual(double left, double right) => LessOrEqual(right, left);
+
+    /// <summary>Returns a negative number when two real numbers are equal. NaN is different from every number.</summary>
+    /// <inheritdoc cref="Less(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Equal(double left, double right) => First(Vector128.Equals(Vector128.CreateScalarUnsafe(left), Vector128.CreateScalarUnsafe(right)));
+
+    /// <summary>Returns a negative number when two real numbers are different.</summary>
+    /// <inheritdoc cref="Equal(double, double)"/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long Different(double left, double right) => ~Equal(left, right);
 
     /// <summary>Returns a negative number when a value goes before another one in the order of <see cref="VelaCompare"/>.</summary>
     /// <typeparam name="T">The compared type.</typeparam>

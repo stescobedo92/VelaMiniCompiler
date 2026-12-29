@@ -45,9 +45,13 @@ public sealed class FlatBranchTests
     [InlineData("if i > 2 && a[i - 1] > x { total += 1; }")]
     [InlineData("if flags[i] { total += 1; }")]
     [InlineData("if Double(x) > 2.5 { total += 1; }")]
+    [InlineData("if Decimal(x) > 2.5m { total += 1; }")]
+    [InlineData("if Decimal(x) == 3m { total += 1; }")]
     [InlineData("if (x & 1) == 1 { total = (total >> 1) ^ 40961; } else { total = total >> 1; }")]
     [InlineData("if big % 2L == 0L { big = big / 2L; } else { big = big - 1L; }")]
     [InlineData("if a[other] < a[other + 1] { other += 1; }")]
+    [InlineData("if Long(x) * 922337203685477580L > big { total += 1; }")]
+    [InlineData("if Long(x) == big { total += 1; } else { other += 1; }")]
     [InlineData("if i < 3 { other += 2; other -= 2; } else if x > 3 { total += 1; }")]
     public void AShortBranchThatDependsOnTheDataHasNoJump(string branch)
     {
@@ -563,6 +567,39 @@ public sealed class FlatBranchTests
         var code = GeneratedProgram.Generate(source, optimize: true);
         Assert.Contains("__velaLinear", code, StringComparison.Ordinal);
         Assert.Equal(isFlat, CountFlat(code) > 0);
+    }
+
+    [Theory]
+    [InlineData("w > 9000000000000000000L", "AnyGreater(")]
+    [InlineData("w <= -9000000000000000000L", "AnyLessOrEqual(")]
+    [InlineData("w != 5L", "Different(")]
+    [InlineData("u == 5U", "Equal(")]
+    [InlineData("r == 0.5", "Equal(")]
+    [InlineData("!ready[i]", ") ^ 1)")]
+    public void AConditionBecomesANumberWithoutTheBoolOfAComparison(string condition, string code)
+    {
+        // That Bool only changes a part of a register, so each iteration would wait for the one before.
+        var source = $$"""
+            fn run(wide: List<Long>, sizes: List<UInt>, reals: List<Double>, ready: List<Bool>) -> Text {
+                var count = 0;
+                var total = 0L;
+                for i in 0..wide.count {
+                    let w = wide[i];
+                    let u = sizes[i];
+                    let r = reals[i];
+                    if {{condition}} { count += 1; }
+                    if {{condition}} { total += Long(i); } else { total -= 1L; }
+                }
+                return $"{count} {total}";
+            }
+
+            fn main() -> Void {
+                let wide = [9223372036854775807L, -9223372036854775807L - 1L, 0L, 5L, 9000000000000000000L, -9000000000000000000L];
+                print(run(wide, [0U, 5U, 4294967295U, 6U, 5U, 1U], [0.5, -0.0, 0.0, 1.5, 0.5, 2.0], [true, false, false, true, true, false]));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Contains(code, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
     }
 
     [Theory]
