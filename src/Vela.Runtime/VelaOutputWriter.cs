@@ -7,7 +7,7 @@ namespace Vela.Runtime;
 
 /// <summary>
 /// Writes the text of a program to a file or to another program. Asking the system to write costs much more than preparing
-/// a line, so the lines that come together share a write. A line waits one or two milliseconds, also when the program prints
+/// a line, so the lines that come together share a write. A line waits about a millisecond, also when the program prints
 /// nothing more, and only after many others: a program with a few lines writes each one at once.
 /// </summary>
 internal sealed class VelaOutputWriter : TextWriter
@@ -79,9 +79,9 @@ internal sealed class VelaOutputWriter : TextWriter
 
     /// <summary>
     /// How long a line waits for the next ones, and up to twice this if it comes just after a full buffer. A native program
-    /// that runs out of stack ends without running anything more, so this is short. Windows can add 15 milliseconds each time.
+    /// that runs out of stack ends without running anything more, so this is short.
     /// </summary>
-    internal int DelayMilliseconds { get; init; } = 1;
+    internal double DelayMilliseconds { get; init; } = 0.5;
 
     /// <summary>
     /// The program that reads the output may have stopped reading. This is how long a signal waits before it ends this
@@ -428,9 +428,10 @@ internal sealed class VelaOutputWriter : TextWriter
             }
 
             var work = new AutoResetEvent(false);
+            var pause = new VelaPause(DelayMilliseconds);
 
             // A timer needs a thread of the pool, and the tasks of a program can keep all of them busy.
-            new Thread(() => WriteInTime(work)) { IsBackground = true, Name = "Vela output" }.UnsafeStart();
+            new Thread(() => WriteInTime(work, pause)) { IsBackground = true, Name = "Vela output" }.UnsafeStart();
             _work = work;
         }
 
@@ -440,7 +441,7 @@ internal sealed class VelaOutputWriter : TextWriter
         PosixSignalRegistration Handle(PosixSignal signal) => PosixSignalRegistration.Create(signal, _ => Stop());
     }
 
-    private void WriteInTime(AutoResetEvent work)
+    private void WriteInTime(AutoResetEvent work, VelaPause pause)
     {
         var fullWrites = 0;
         while (true)
@@ -449,13 +450,13 @@ internal sealed class VelaOutputWriter : TextWriter
             bool isWatched;
             do
             {
-                Thread.Sleep(DelayMilliseconds);
+                pause.Wait();
 
                 // While the program fills the buffer again and again, what waits is recent. To write it here would only make
-                // the program wait for the lock.
+                // the program wait for the lock. After the long pause of an old Windows it is not so recent.
                 var before = fullWrites;
                 fullWrites = Volatile.Read(ref _fullWrites);
-                isWatched = fullWrites != before;
+                isWatched = pause.IsPrecise && fullWrites != before;
                 if (!isWatched)
                 {
                     lock (_gate)
