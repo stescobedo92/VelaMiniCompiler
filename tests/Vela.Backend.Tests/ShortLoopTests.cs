@@ -64,6 +64,23 @@ public sealed partial class ShortLoopTests
         Assert.Equal(isShort, ShortHeader().IsMatch(GeneratedProgram.Generate(source, optimize: true)));
     }
 
+    [Theory]
+    [InlineData(3, 27, true)]
+    [InlineData(3, 28, false)]
+    [InlineData(4, 19, true)]
+    [InlineData(4, 20, false)]
+    public void AShortLoopIsNotLongerThanWhatDotNetRepeats(int iterations, int terms, bool isShort)
+    {
+        var sum = string.Concat(Enumerable.Repeat(" ^ x", terms));
+        var source = $$"""
+            fn run(x: Int, n: Int) -> Int { var total = 0; for d in 0..{{iterations}} { if d != n { total = total ^ d{{sum}}; } } return total; }
+
+            fn main() -> Void { print(run(3, 1)); }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isShort, ShortHeader().IsMatch(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
     [Fact]
     public void OnlyTheLoopInsideHasItsLimitsInItsHeader()
     {

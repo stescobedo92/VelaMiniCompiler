@@ -170,7 +170,7 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Returns the counter with the index of an element that a statement changes, or null when it changes any other variable.</summary>
         public LinearCounter? CounterOf(AssignmentExpressionSyntax change) =>
-            Changes.TryGetValue(change, out var known) ? UsedCounters.FirstOrDefault(counter => counter == Counters[known.Counter]) : null;
+            Changes.TryGetValue(change, out var known) && Bases.Exists(each => each.Form.Variable == known.Counter) ? Counters[known.Counter] : null;
 
         /// <summary>Returns the C# reference that the loop uses to find some elements. The ones of an array share the one to its start.</summary>
         public string ReferenceOf(LinearElements row) => Name("Element", row.Anchor is null ? Rows.Find(each => each.Items == row.Items && each.Anchor is null)!.Number : row.Number);
