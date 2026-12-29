@@ -44,7 +44,7 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--memory` adds inclusive bytes allocated on the current thread. Async calls show `n/a` because they may change threads. `--cpu` measures the whole process during each invocation, including other busy threads. `--flamegraph` writes folded synchronous stacks weighted by exclusive stopwatch ticks. A line such as `main;count_visits 120` assigns 120 ticks to `count_visits` under `main`.
 
-`--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible single-expression functions. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
+`--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible functions that only return an expression or a `match`. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
 
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 

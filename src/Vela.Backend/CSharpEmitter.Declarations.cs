@@ -42,14 +42,16 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>
-    /// Emits an enum with data as a readonly struct: a one-byte tag and shared field slots, static factories per
-    /// variant, value equality, hashing, and a readable ToString. Values never allocate.
+    /// Emits an enum with data as a readonly struct: a one-byte tag (four bytes from 256 variants) and shared field slots,
+    /// static factories per variant, value equality, hashing, and a readable ToString. Values never allocate.
     /// </summary>
     private void EmitAlgebraicEnum(EnumDeclarationSyntax declaration, EnumSymbol symbol)
     {
         var layout = GetAlgebraicLayout(symbol);
         var name = EscapeIdentifier(symbol.Key);
-        var tagType = declaration.Members.Count <= 256 ? "byte" : "int";
+
+        // When every value of the tag is a variant, C# rejects the last arm of a switch over it because nothing reaches it.
+        var tagType = declaration.Members.Count <= byte.MaxValue ? "byte" : "int";
         WriteLineDirective(declaration);
         _writer.WriteLine($"public readonly struct {name} : IEquatable<{name}>{(declaration.Members.Any(member => ContainsValueRecord(member.Fields ?? [], [])) ? ", IVelaNeedsValue" : string.Empty)}");
         _writer.WriteLine("{");
@@ -529,7 +531,7 @@ internal sealed partial class CSharpEmitter
         string[] objectGenericNames,
         Scope constructorScope)
     {
-        if (TryReuse(function, owner, out var mark))
+        if (TryReuse(function, owner, container, out var mark))
         {
             return;
         }
@@ -570,6 +572,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
+        _staysCall = StaysCall(function, container);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null, returnType, function.Identifier.Text);
 
         foreach (var parameter in function.Parameters)
@@ -602,7 +605,7 @@ internal sealed partial class CSharpEmitter
         WriteLineDirective(function);
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
-        WriteInliningHint(function);
+        WriteInliningHint(function, container);
         _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -751,7 +754,7 @@ internal sealed partial class CSharpEmitter
 
     private void EmitFunction(FunctionDeclarationSyntax function)
     {
-        if (TryReuse(function, null, out var mark))
+        if (TryReuse(function, null, null, out var mark))
         {
             return;
         }
@@ -792,6 +795,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
+        _staysCall = StaysCall(function, null);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null, returnType, function.Identifier.Text);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();
@@ -835,7 +839,7 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            WriteInliningHint(function);
+            WriteInliningHint(function, null);
             _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         }
 
