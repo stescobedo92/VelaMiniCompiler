@@ -418,7 +418,7 @@ public sealed class LanguageFeatureTests
             """, "light.vela"));
 
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
-        Assert.Contains("(light switch { Light.Red => Light.Green, Light.Green => Light.Red, _ => throw new InvalidOperationException(", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains("((light) switch { Light.Red => Light.Green, Light.Green => Light.Red, _ => throw new InvalidOperationException(", compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

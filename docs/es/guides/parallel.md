@@ -86,6 +86,8 @@ error VEL3054: All the iterations share 'total' and run at the same time, so thi
 
 El compilador sigue las funciones que llama el bucle, también cuando cambian un parámetro. Un mutex no hace válido un cambio de `total`. Para ese trabajo, usa las [tareas de un grupo](./concurrency#share-data).
 
+El compilador también mira dentro de los tipos de los valores que comparten las iteraciones. Un valor que contiene más de 1.024 tipos genéricos distintos, como opciones y tuplas, o más de 64 niveles de argumentos de tipo, cuenta como uno que puede cambiar.
+
 ### Dos nombres para un objeto {#same-object}
 
 Una lista puede contener dos veces el mismo objeto, y eso solo se sabe cuando el programa se ejecuta. Si el bucle cambia los objetos de una lista, el programa busca los repetidos antes de la primera iteración:

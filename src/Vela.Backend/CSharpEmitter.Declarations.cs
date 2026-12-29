@@ -563,7 +563,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
-        FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
+        FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null, returnType, function.Identifier.Text);
 
         foreach (var parameter in function.Parameters)
         {
@@ -641,7 +641,7 @@ internal sealed partial class CSharpEmitter
         foreach (var typeSyntax in symbol.Syntax.ImplementedInterfaces)
         {
             var implementedType = ResolveType(typeSyntax, symbol.GenericNames, typeSyntax.Span);
-            if (!seenInterfaces.Add(implementedType.ToString()))
+            if (!seenInterfaces.Add(CSharpType(implementedType)))
             {
                 Report("VEL3022", typeSyntax.Span, $"Interface '{implementedType}' is implemented more than once.", "Remove the duplicate interface from the implements list.");
                 continue;
@@ -779,7 +779,7 @@ internal sealed partial class CSharpEmitter
         var defaults = CreateDefaultsScope(function.Parameters);
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
-        FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null);
+        FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null, returnType, function.Identifier.Text);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();
         var structParameters = new List<string>();
