@@ -42,4 +42,34 @@ public sealed class ShiftTests
         _ = GeneratedProgram.RunBothWays(source);
         Assert.Equal(isTested, GeneratedProgram.Generate(source, optimize: true).Contains("VelaNumeric.Shift", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("small = n", "k")]
+    [InlineData("small = n + k", "(k & 7)")]
+    [InlineData("wide = Long(n)", "k")]
+    [InlineData("bits = UInt(k) + 40U", "k")]
+    [InlineData("box.size = n", "k")]
+    [InlineData("n", "(small = 3)")]
+    public void AnAssignmentReceivesItsValueBeforeTheShift(string number, string count)
+    {
+        var source = $$"""
+            class Box(start: Int) { var size: Int = start; }
+
+            fn run(n: Int) -> Text {
+                let box = Box(0);
+                var small = 0;
+                var wide = 0L;
+                var bits = 0U;
+                var text = "";
+                for k in 0..4 {
+                    text += $"{({{number}}) >> {{count}}} {small} {wide} {bits} {box.size};";
+                    text += $"{({{number}}) << {{count}}} {small} {wide} {bits} {box.size};";
+                }
+                return text;
+            }
+
+            fn main() -> Void { print(run(40)); }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+    }
 }
