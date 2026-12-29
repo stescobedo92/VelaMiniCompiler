@@ -174,6 +174,7 @@ internal sealed partial class CSharpEmitter
 
         // The limits do not count code that the program does not have.
         var (longCode, joinedTexts) = (_longCode, _joinedTexts);
+        (_longCode, _joinedTexts) = (0, 0);
         foreach (var expression in replaced)
         {
             if (expression is AssignmentExpressionSyntax { IsCompound: true, Target: IndexExpressionSyntax element })

@@ -664,14 +664,27 @@ public sealed class FoundValueTests
     }
 
     // The compiler writes the code that a sum replaces to know its types, and the limits of the program do not count it.
-    [Fact]
-    public void TheLimitsDoNotCountTheCodeThatASumReplaces()
+    [Theory]
+    [InlineData("A + B", 0, 45)]
+    [InlineData("A + B", 196, 1)]
+    [InlineData("key", 0, 90)]
+    public void TheLimitsDoNotCountTheCodeThatASumReplaces(string key, int before, int sums)
     {
         var half = new string('a', 20_000);
-        var sums = string.Concat(Enumerable.Repeat("if m.contains(A + B) { m[A + B] += 1; } else { m[A + B] = 1; } ", 60));
-        var source = new SourceText($"const A = \"{half}\"; const B = \"{half}\"; fn main() -> Void {{ let m = HashMap<Text, Int>(); {sums} }}", "program.vela");
-        Assert.False(VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = false }).HasErrors);
-        Assert.False(VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = true }).HasErrors);
+        var name = "Key" + new string('y', 5_000);
+        var map = key == "key" ? $"HashMap<{name}, Int>" : "HashMap<Text, Int>";
+        var source = new SourceText($$"""
+            const A = "{{half}}";
+            const B = "{{half}}";
+            record {{name}} { id: Long; }
+            fn work(m: {{map}}, key: {{name}}) -> Void {
+                {{string.Concat(Enumerable.Repeat("print(A + B); ", before))}}
+                {{string.Concat(Enumerable.Repeat($"if m.contains({key}) {{ m.set({key}, m[{key}] + 1); }} else {{ m.set({key}, 1); }} ", sums))}}
+            }
+            fn main() -> Void { work({{map}}(), {{name}}(1L)); }
+            """, "program.vela");
+        Assert.Empty(VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = false }).Diagnostics);
+        Assert.Empty(VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = true }).Diagnostics);
     }
 
     // Later stages, such as the check of the parallel loops, read the type of each expression, also of one that the optimizer does not write.
