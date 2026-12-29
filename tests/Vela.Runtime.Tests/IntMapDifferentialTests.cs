@@ -316,8 +316,8 @@ public sealed class IntMapDifferentialTests
     [Fact]
     public void GrowthFindsTheHashThatFitsWhenTwoDoNot()
     {
-        // The first keys have a step of 5, which leaves the smaller index with the golden ratio. In the larger one, eight keys start at the same
-        // slot in the order of a step of 3, and twenty in the golden ratio.
+        // The first keys have a step of 5, which leaves the smaller index with the golden ratio. In the larger one, eight keys
+        // start at the same slot in the order of a step of 3, and twenty in the golden ratio.
         var loop = Enumerable.Range(0, Large - 28 + 1).Select(static i => 2000 + (i * 3) + (Math.Min(i, Enough) * 2)).ToArray();
         int[] others = [.. Same(HomeOf(Large * 2, Enough, 3), 1000000, 8), .. Same(HomeOf(Large * 2, 0), 2000001, 20)];
         int[] keys = [.. loop[..Enough], .. others.Except(loop), .. loop[Enough..]];
