@@ -1,4 +1,6 @@
+using Vela.Backend.Semantics;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 using Xunit;
 
 namespace Vela.Backend.Tests;
@@ -556,6 +558,31 @@ public sealed class FoundValueTests
         string[] Codes(bool optimize) => [.. VelaCompiler.Compile(program, options: new VelaCompileOptions { Optimize = optimize }).Diagnostics.Select(static message => message.Code)];
 
         static VelaSourceDocument Module(string name, string text) => new(new SourceText($"module {name};\n{text}", name + ".vela"));
+    }
+
+    // Later stages, such as the check of the parallel loops, read the type of each expression, also of one that the optimizer does not write.
+    [Theory]
+    [InlineData("o.map.set(k, o.map.get_or(k, 0) + 1);")]
+    [InlineData("o.map[k + 1] = o.map.get_or(k + 1, 0) + (k * 2);")]
+    [InlineData("o.map[1] = o.map[1] + k;")]
+    [InlineData("if o.map.contains(k) { o.map[k] += k; } else { o.map[k] = k; }")]
+    [InlineData("if (!o.map.contains((k))) { o.map.set(k, 1); } else { o.map.set((k), o.map[k] + 1); }")]
+    [InlineData("if o.map.contains(o.key + 1) { s = (o.map[o.key + 1]) * 2; }")]
+    [InlineData("if !o.map.contains(xs[0]) { o.map[xs[0]] = 5; } s = o.map[xs[0]] + o.map[xs[0]];")]
+    [InlineData("if !o.map.contains(-k) { o.map.set(-k, 5); } s = o.map[-k];")]
+    [InlineData("for x in xs { if o.map.contains(x) && o.map[x] > 1 { s += o.map[x]; } }")]
+    public void EachExpressionKeepsItsType(string body)
+    {
+        var (expected, types) = (Types(optimize: false), Types(optimize: true));
+        Assert.Contains(expected, static type => type.EndsWith(" HashMap<Int, Int>", StringComparison.Ordinal));
+        Assert.Equal(expected, types);
+
+        string[] Types(bool optimize)
+        {
+            var program = VelaCompiler.Compile(new SourceText(Program(body), "program.vela"), new VelaCompileOptions { Optimize = optimize });
+            Assert.False(program.HasErrors);
+            return [.. OperationTree.Walk(program.ParseResult.Root).OfType<ExpressionSyntax>().Select(part => $"{part.Span} {part.GetType().Name} {program.Intermediate!.TypeOf(part)}")];
+        }
     }
 
     private static void AssertTheOptimizerUsesLittleMemory(SourceText source, int times)

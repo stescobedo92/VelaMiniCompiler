@@ -17,6 +17,7 @@ internal sealed partial class CSharpEmitter
     {
         if (scope.Kept(index) is { } found)
         {
+            RecordTypes(scope, index.Receiver, index.Index);
             return found;
         }
 

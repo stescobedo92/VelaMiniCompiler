@@ -187,6 +187,49 @@ public sealed class ParallelLoopTests
         Assert.Contains(errors, error => error.Message.Contains(name, StringComparison.Ordinal));
     }
 
+    // The optimizer does not write parts of these bodies, and the check needs the type of each expression.
+    [Theory]
+    [InlineData(true, "if shared.counts.contains(i) { shared.counts.set(i, shared.counts[i] + 1); } else { shared.counts.set(i, 1); }")]
+    [InlineData(true, "if !shared.counts.contains(i) { shared.counts[i] = 1; } else { shared.counts[i] = shared.counts[i] + 1; }")]
+    [InlineData(true, "if shared.counts.contains(i) { shared.counts[i] += 1; } else { shared.counts[i] = 1; }")]
+    [InlineData(true, "shared.counts.set(i, shared.counts.get_or(i, 0) + 1);")]
+    [InlineData(true, "shared.count(i);")]
+    [InlineData(true, "if shared.boxes.contains(0) { shared.boxes[0].value = i; }")]
+    [InlineData(true, "if shared.boxes.contains(0) { let mine = shared.boxes[0]; mine.put(i); }")]
+    [InlineData(true, "if shared.rows.contains(0) { shared.rows[0][i] = i; }")]
+    [InlineData(true, "if !shared.rows.contains(i) { shared.rows[i] = data; } shared.rows[i][0] = i;")]
+    [InlineData(true, "if counts.contains(data[0]) { data[i] = counts[data[0]]; }")]
+    [InlineData(false, "if counts.contains(data[i]) { data[i] = counts[data[i]]; }")]
+    [InlineData(false, "if shared.rows.contains(0) { data[i] = shared.rows[0][i] + shared.rows[0].length; }")]
+    [InlineData(false, "let mine = Tally(); mine.count(i); if mine.counts.contains(i) { mine.counts[i] += 1; } else { mine.counts[i] = 1; } data[i] = mine.counts[i];")]
+    [InlineData(false, "let mine = Tally(); if !mine.rows.contains(i) { mine.rows[i] = Array<Int>(2); } mine.rows[i][0] = i; data[i] = mine.rows[i][0];")]
+    public void ALoopThatUsesMapsIsCheckedTheSameWithoutOptimizing(bool isRejected, string body)
+    {
+        var source = new SourceText($$"""
+            include vela.core.parallel as parallel;
+            class Box() { var value: Int = 0; fn put(value: Int) -> Void { self.value = value; } }
+            class Tally() {
+                var counts: HashMap<Int, Int> = HashMap<Int, Int>();
+                var boxes: HashMap<Int, Box> = HashMap<Int, Box>();
+                var rows: HashMap<Int, Array<Int>> = HashMap<Int, Array<Int>>();
+                fn count(key: Int) -> Void { if self.counts.contains(key) { self.counts.set(key, self.counts[key] + 1); } else { self.counts.set(key, 1); } }
+            }
+            fn main() -> Void {
+                let shared = Tally();
+                let counts = HashMap<Int, Int>();
+                let data = Array<Int>(8);
+                parallel.for_each(0..8, fn(i: Int) -> Void { {{body}} });
+            }
+            """, "program.vela");
+        var expected = Messages(optimize: false);
+        Assert.Equal(isRejected, expected.Any(static message => message.Contains(" VEL3054 ", StringComparison.Ordinal)));
+        Assert.All(expected, static message => Assert.Matches(" (VEL3054|VELW005) ", message));
+        Assert.Equal(expected, Messages(optimize: true));
+
+        string[] Messages(bool optimize) =>
+            [.. VelaCompiler.Compile(source, new VelaCompileOptions { Optimize = optimize }).Diagnostics.Select(static message => $"{message.Span} {message.Code} {message.Message}")];
+    }
+
     [Fact]
     public void GivesTheSameResultsAsTheLoopsOfOneCore()
     {

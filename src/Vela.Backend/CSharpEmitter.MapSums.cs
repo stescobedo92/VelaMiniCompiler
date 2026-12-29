@@ -87,6 +87,11 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
+        if (Intermediate.IsRecording)
+        {
+            Intermediate.Instruction(sum).Type = type;
+        }
+
         EnsureHashable(keyType, place);
         var plus = sum.OperatorToken;
         var added = ConvertNumeric(type, amount, sum.Right).Code;
@@ -135,6 +140,7 @@ internal sealed partial class CSharpEmitter
         }
 
         _writer.WriteLine($"VelaHashMap.AddOr({receiver.Code}, {searched.Code}, {(type.IsSameAs(VelaType.Long) ? "0L" : "0")}, {code}, {SourceLocationCode(plus)});");
+        RecordTypes(scope, conditional.Condition, ((ExpressionStatementSyntax)whenTrue).Expression, ((ExpressionStatementSyntax)whenFalse).Expression);
         return true;
 
         ExpressionSyntax? AssignedValue(StatementSyntax statement) => (statement as ExpressionStatementSyntax)?.Expression switch
@@ -153,6 +159,28 @@ internal sealed partial class CSharpEmitter
                     : null;
 
         bool IsElement(IndexExpressionSyntax element) => KeptElements.IsSame(element.Receiver, map) && KeptElements.IsSame(element.Index, key);
+    }
+
+    /// <summary>
+    /// Records the types of code that the program does not have, because a sum or a variable takes its place. The check of the
+    /// parallel loops reads the type of each expression, and does not see a change to an object without a type.
+    /// </summary>
+    private void RecordTypes(Scope scope, params ReadOnlySpan<ExpressionSyntax> replaced)
+    {
+        if (Intermediate.IsRecording)
+        {
+            foreach (var expression in replaced)
+            {
+                if (expression is AssignmentExpressionSyntax { IsCompound: true, Target: IndexExpressionSyntax element })
+                {
+                    // It is only valid as a statement, so it is not written as an expression. The sum has already recorded its amount.
+                    RecordTypes(scope, element.Receiver, element.Index);
+                    continue;
+                }
+
+                _ = EmitExpression(expression, scope);
+            }
+        }
     }
 
     /// <summary>Whether a value can be added to one of a type without a conversion that fails.</summary>
