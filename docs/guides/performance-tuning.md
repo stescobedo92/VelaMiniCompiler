@@ -166,14 +166,14 @@ Every index is checked. In a loop like the inner one, where each iteration chang
 - The index is made with `+`, `-` and `*`, and only the variable of the loop changes in it. In `values[order[i]]`, only `order[i]` is checked before the loop.
 - A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
 - Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
-- Put the loop in a function that receives the table. An `async fn` checks each index. So can a function after it creates an `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, that it only uses by index or through `length`: that array has another optimization, and the loops after it do not have this one.
+- Put the loop in a function that receives the table. An `async fn` checks each index. An `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, that a function creates and only uses by index or through `length` has another optimization instead of this one.
 
 The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. So does one with so much other work for each cell that nobody would notice the difference.
 
 Nobody knows how many iterations a `while` has, or a `for` with `break` or `return`. They check each cell in the first two, and then the first and the last index of the rest, if all of this is true:
 
-- The body is short and has no `continue`. The arithmetic of the indexes also counts, so a body with two conditions over several cells of a table can be too long. A name for an index that repeats makes it shorter.
-- An index has arithmetic inside the brackets, such as `table[row * width + column]`, or the loop uses two or more different cells, with indexes like the ones above, and does not change all of them. A `while` that only looks for `a[i]` or adds it to a total checks every index, and so does one that swaps `a[i]` and `a[j]`. A name hides the arithmetic: after `let cell = row * width + column;`, one of these loops that only uses `table[cell]` checks every index.
+- The body is short, and does not have `break` and `continue` at the same time. The arithmetic of the indexes also counts, so a body with two conditions over several cells of a table can be too long. A name for an index that repeats makes it shorter.
+- An index has arithmetic, such as `table[row * width + column]`, or the loop uses two or more different cells, with indexes like the ones above, and does not change all of them. A `while` that only looks for `a[i]` or adds it to a total checks every index, and so does one that swaps `a[i]` and `a[j]`.
 - A `while` is in a function without function values and without `try`.
 
 In a `for`, the gain starts with rows of two or three cells. A `while`, or a `for` with `break` or `return`, needs longer ones: with fewer than four cells it checks all of them. The gain grows with the length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.

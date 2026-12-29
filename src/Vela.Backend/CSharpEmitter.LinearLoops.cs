@@ -16,8 +16,9 @@ internal sealed partial class CSharpEmitter
     // How many iterations of the normal loop go before the tests when nobody knows how many there are.
     private const int FirstIterations = 2;
 
-    // With them, the program has the body four times. This is how many parts the syntax of a body can have.
-    private const int MaximumRepeatedSize = 100;
+    // With them, the program has the body four times. This is how many parts the syntax of a body can have: with 100, the loops of
+    // dynamic programming over two rows did not fit, and with 400, long bodies such as a Sobel filter took up to 60% longer.
+    private const int MaximumRepeatedSize = 120;
 
     // The body is written twice, so a very long one is not worth it.
     private const int MaximumLinearCode = 40_000;
@@ -162,7 +163,7 @@ internal sealed partial class CSharpEmitter
         var elements = linear.Elements.DistinctBy(static each => each.Value).ToArray();
         var changes = OperationTree.Walk(loop).OfType<AssignmentExpressionSyntax>().Select(static assignment => assignment.Target).OfType<IndexExpressionSyntax>()
             .Where(linear.Elements.ContainsKey).Select(target => linear.Elements[target]).Distinct().Count();
-        var operations = elements.Sum(static each => OperationTree.Walk(each.Key.Index).Count(static node => node is BinaryExpressionSyntax));
+        var operations = elements.Select(static each => each.Key.Index).Concat(linear.Values.Keys).Sum(static index => OperationTree.Walk(index).Count(static node => node is BinaryExpressionSyntax));
         return elements.Length + operations > 1 && changes < elements.Length + operations;
     }
 
@@ -196,8 +197,10 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Whether the program can have the first iterations of a loop one after the other.</summary>
     private static bool CanRepeatFirst(BlockSyntax body) =>
-        // Out of the loop, there is no other iteration to continue with.
-        OperationTree.Walk(body).Take(MaximumRepeatedSize + 1).Count() <= MaximumRepeatedSize && !OperationTree.Walk(body).Any(static node => node is ContinueStatementSyntax);
+        // C# has no way to continue after an iteration and also to leave all of them.
+        OperationTree.Walk(body).Take(MaximumRepeatedSize + 1).Count() <= MaximumRepeatedSize && !(HasContinue(body) && OperationTree.Walk(body).Any(static node => node is BreakStatementSyntax));
+
+    private static bool HasContinue(BlockSyntax body) => OperationTree.Walk(body).Any(static node => node is ContinueStatementSyntax);
 
     /// <summary>Writes the tests of a loop, and after them the normal loop and the one without tests.</summary>
     /// <param name="loop">The loop without tests, in a block.</param>
@@ -219,11 +222,12 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Writes the first iterations of the normal loop one after the other, and then the tests and the two loops.</summary>
     /// <param name="condition">The condition of the normal loop.</param>
+    /// <param name="hasContinue">Whether a statement of the body goes to the next iteration.</param>
     /// <param name="loop">The loop without tests, in a block.</param>
     /// <param name="start">Where the normal loop starts.</param>
     /// <param name="bodyStart">Where the body of the normal loop starts, after its brace.</param>
     /// <param name="cursor">The lines that give the cursor of a <c>for</c> loop its value and that go to the next one, or null.</param>
-    private void WriteFirstIterations(string condition, LinearLoop linear, string loop, int start, int bodyStart, (string Declaration, string Advance)? cursor = null)
+    private void WriteFirstIterations(string condition, bool hasContinue, LinearLoop linear, string loop, int start, int bodyStart, (string Declaration, string Advance)? cursor = null)
     {
         var (normalLoop, body) = (_writer.Since(start), _writer.Since(bodyStart));
         _writer.Truncate(start);
@@ -243,8 +247,21 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine(declared.Declaration);
             }
 
+            if (hasContinue)
+            {
+                // A continue leaves this block, which only runs once.
+                _writer.WriteLine("do");
+                _writer.WriteLine("{");
+            }
+
             // It has the brace that ends the normal loop.
             _writer.AppendGenerated(body);
+            if (hasContinue)
+            {
+                _writer.WriteLine("while (false);");
+                _writer.WriteLine("}");
+            }
+
             if (cursor is { } advanced)
             {
                 _writer.WriteLine(advanced.Advance);

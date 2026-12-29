@@ -28,6 +28,9 @@ internal sealed partial class CSharpEmitter
     // Two indexes that are farther from each other than this do not share a base.
     private const long MaximumLinearOffset = 1 << 20;
 
+    // Each index is compared with the bases that a loop has, so a very long body would take a long time.
+    private const int MaximumBases = 64;
+
     // A loop with more other work for each element takes the same time without the tests. This is in parts of the syntax.
     private const int MaximumElementSize = 200;
 
@@ -243,7 +246,7 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Whether a loop is one that the compiler can write twice: it has no loop inside, and nothing else is written in parts.</summary>
     private bool MayHaveLinearIndexes(SyntaxNode body) =>
-        _optimize && _semantic is null && !_isEmittingAsyncFunction && !_isInBatch && !_hasShortRows && !_localStorage && _linearLoop is null && _keptLoop is null && _group is null
+        _optimize && _semantic is null && !_isEmittingAsyncFunction && !_isInBatch && !_hasShortRows && _linearLoop is null && _keptLoop is null && _group is null
         && !_diagnostics.HasErrors && !OperationTree.Walk(body).Any(static node => node is ForStatementSyntax or WhileStatementSyntax);
 
     private static void HideAssigned(LinearLoop linear, SyntaxNode loop)
@@ -321,9 +324,9 @@ internal sealed partial class CSharpEmitter
                 case LetStatementSyntax let:
                     FindLinear(let.Initializer, linear, state, scope);
                     var form = let.Type is null || TextOf(let.Type) == "Int" ? LinearIndexOf(let.Initializer, linear, scope) : null;
-                    if (form is not null && Unwrap(let.Initializer) is BinaryExpressionSyntax && IntervalOf(form, linear, state) is { } interval)
+                    if (form is not null && Unwrap(let.Initializer) is BinaryExpressionSyntax && IntervalOf(form, linear, state) is { } interval
+                        && BaseOf(form, linear) is { } known)
                     {
-                        var known = BaseOf(form, linear);
                         linear.Values[let.Initializer] = (known, known.OffsetOf(form));
                         AddTests(linear, interval, form, static (index, value, tests) => index.AddNumberTests(value, tests));
                     }
@@ -640,12 +643,11 @@ internal sealed partial class CSharpEmitter
         if (index.Receiver is not NameExpressionSyntax { Identifier.Text: var array } || linear.Names.ContainsKey(array)
             || !scope.TryLookup(array, out var variable) || variable.Items is not { } items
             || LinearIndexOf(index.Index, linear, scope) is not { } form || form.Range.Max < 0 || form.Range.Min >= Array.MaxLength
-            || IntervalOf(form, linear, state) is not { } interval)
+            || IntervalOf(form, linear, state) is not { } interval || BaseOf(form, linear) is not { } known)
         {
             return false;
         }
 
-        var known = BaseOf(form, linear);
         var row = linear.Rows.Find(row => row.Items == items && row.Base == known);
         if (row is null)
         {
@@ -666,12 +668,12 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Returns the indexes that only differ from one in a number that is not very large.</summary>
-    private static LinearBase BaseOf(LinearIndex form, LinearLoop linear)
+    /// <summary>Returns the indexes that only differ from one in a number that is not very large, or null when the loop has too many.</summary>
+    private static LinearBase? BaseOf(LinearIndex form, LinearLoop linear)
     {
         var known = linear.Bases.Find(each => each.Form.Variable == form.Variable && each.Form.Slope.IsSame(form.Slope) && each.Form.Fixed.IsNear(form.Fixed)
             && Int128.Abs((Int128)form.Fixed.Offset - each.Form.Fixed.Offset) <= MaximumLinearOffset);
-        if (known is not null)
+        if (known is not null || linear.Bases.Count == MaximumBases)
         {
             return known;
         }

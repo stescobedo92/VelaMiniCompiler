@@ -984,20 +984,20 @@ internal sealed partial class CSharpEmitter
             FillBeforeRange(loop, range, loopScope, identifier, loopStart, loopVariable.Range ?? FullRange(elementType), stride);
         }
 
-        if (!_optimize || vectorStart is null || _hasShortRows || _localStorage || _diagnostics.HasErrors)
+        if (!_optimize || vectorStart is null || _hasShortRows || _diagnostics.HasErrors)
         {
             LeaveLoop(outerSums, scope);
             return;
         }
 
-        if (TryJoinIterations(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, loopStart, header, binding))
+        if (!_localStorage && TryJoinIterations(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, loopStart, header, binding))
         {
             Decision(loop.Syntax, true, "Combined independent iterations");
             LeaveLoop(outerSums, scope);
             return;
         }
 
-        if ((VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+        if (!_localStorage && (VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
             ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
             ?? TableLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
             ?? WholeSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)) is { } lines)
@@ -1020,7 +1020,7 @@ internal sealed partial class CSharpEmitter
         var canEndEarly = CanEndEarly(loop);
         var linear = canEndEarly && !CanRepeatFirst(loop.Body) ? null
             : LinearForOf(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, stride, step is null ? 1 : step.IntConstant);
-        if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear: null) is { } keptLoop)
+        if (!_localStorage && range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear: null) is { } keptLoop)
         {
             Decision(loop.Syntax, true, "Reused elements across iterations");
             var normalLoop = _writer.Since(loopStart);
@@ -1043,7 +1043,7 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(normalLoop);
             _writer.WriteLine("}");
         }
-        else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
+        else if (!_localStorage && TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
         {
             Decision(loop.Syntax, true, "Paired independent loops");
             var normalLoop = _writer.Since(loopStart);
@@ -1059,7 +1059,7 @@ internal sealed partial class CSharpEmitter
             {
                 var cursor = $"{(isLongCursor ? "long" : elementCSharp)} __velaRangeValue{identifier} = {vectorStart};";
                 var advance = step is null ? $"{vectorStart}++;" : $"{vectorStart} += __velaRangeStep{identifier};";
-                WriteFirstIterations(condition, linear, linearLoop, loopStart, bodyStart, (cursor, advance));
+                WriteFirstIterations(condition, HasContinue(loop.Body), linear, linearLoop, loopStart, bodyStart, (cursor, advance));
             }
             else
             {
@@ -1114,7 +1114,7 @@ internal sealed partial class CSharpEmitter
         if (LinearWhileText(loop, scope, returnType, known) is var (linear, linearLoop))
         {
             Decision(loop.Syntax, true, "Checked the indexes once");
-            WriteFirstIterations(condition, linear, linearLoop, start, bodyStart);
+            WriteFirstIterations(condition, HasContinue(loop.Body), linear, linearLoop, start, bodyStart);
         }
     }
 

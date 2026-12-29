@@ -166,14 +166,14 @@ Todos los índices se comprueban. En un bucle como el interior, donde cada vuelt
 - El índice se calcula con `+`, `-` y `*`, y en él solo cambia la variable del bucle. En `values[order[i]]`, solo `order[i]` se comprueba antes del bucle.
 - Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
 - Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
-- Pon el bucle en una función que reciba la tabla. Una `async fn` comprueba cada índice. También puede hacerlo una función después de crear un `Array<Bool>`, o un `Array<Int>` cuya longitud es un número, como `Array<Int>(256)`, que solo usa por índice o con `length`: ese arreglo tiene otra optimización, y los bucles que siguen no tienen esta.
+- Pon el bucle en una función que reciba la tabla. Una `async fn` comprueba cada índice. Un `Array<Bool>`, o un `Array<Int>` cuya longitud es un número, como `Array<Int>(256)`, que una función crea y solo usa por índice o con `length` tiene otra optimización en lugar de esta.
 
 La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. También lo hace uno con tanto trabajo aparte para cada celda que nadie notaría la diferencia.
 
 Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`. Esos comprueban cada celda en las dos primeras, y después el primer y el último índice de las demás, si se cumple todo esto:
 
-- El cuerpo es corto y no tiene `continue`. Las operaciones de los índices también cuentan, así que un cuerpo con dos condiciones sobre varias celdas de una tabla puede ser demasiado largo. Un nombre para un índice que se repite lo acorta.
-- Un índice tiene operaciones dentro de los corchetes, como `table[row * width + column]`, o el bucle usa dos celdas distintas o más, con índices como los de arriba, y no las cambia todas. Un `while` que solo busca `a[i]` o lo suma a un total comprueba todos los índices, y también uno que intercambia `a[i]` y `a[j]`. Un nombre oculta las operaciones: después de `let cell = row * width + column;`, uno de estos bucles que solo usa `table[cell]` comprueba todos los índices.
+- El cuerpo es corto, y no tiene `break` y `continue` a la vez. Las operaciones de los índices también cuentan, así que un cuerpo con dos condiciones sobre varias celdas de una tabla puede ser demasiado largo. Un nombre para un índice que se repite lo acorta.
+- Un índice tiene operaciones, como `table[row * width + column]`, o el bucle usa dos celdas distintas o más, con índices como los de arriba, y no las cambia todas. Un `while` que solo busca `a[i]` o lo suma a un total comprueba todos los índices, y también uno que intercambia `a[i]` y `a[j]`.
 - Un `while` está en una función sin valores de función y sin `try`.
 
 En un `for`, la mejora empieza en las filas de dos o tres celdas. Un `while`, o un `for` con `break` o `return`, necesita filas más largas: con menos de cuatro celdas las comprueba todas. La mejora crece con la longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.

@@ -88,6 +88,14 @@ public sealed class LinearIndexTests
     [InlineData("var i = 11; while 0 <= i { s = s * 3 % 1000 + a[i] * b[i]; i -= 1; }", 12, "974", 1)]
     [InlineData("var i = 11; while i >= 0 { let k = i % 3; s += k; if i >= 0 { let k = i; s += a[k] + b[k]; } i -= 1; }", 12, "144", 1)]
 
+    // An iteration can continue with the next one, also in the ones that go first.
+    [InlineData("var i = 0; while i < 12 { i += 1; if a[i - 1] % 3 != 1 { continue; } s = s * 10 + b[i - 1]; }", 12, "1480", 1)]
+    [InlineData("for i in 0..12 { if a[i] % 5 != 1 { continue; } s = s * 10 + a[i] + b[i]; if s > 20 { return s; } }", 12, "32", 1)]
+    [InlineData("for i in 11..=0 step -1 { if a[i] % 5 != 1 { continue; } s = s * 10 + a[i] + b[i]; if s > 900 { return s; } }", 12, "2322", 1)]
+
+    // A variable has the arithmetic of the only index.
+    [InlineData("var i = 0; while i < 6 { let k = 6 + i; s = s * 3 % 1000 + a[k]; i += 1; }", 12, "363", 1)]
+
     // A copy of a counter keeps its value when the counter changes.
     [InlineData("var i = 0; while i < 11 { let k = i; i += 1; a[k] = a[i] + b[i] + b[k]; } s = i;", 12, "11", 1)]
     [InlineData("var i = 11; while i > 0 { let k = i; i -= 1; a[k] = a[i] + b[i] + b[k]; } s = i;", 12, "0", 1)]
@@ -351,6 +359,27 @@ public sealed class LinearIndexTests
     }
 
     [Fact]
+    public void AFunctionWithALocalArrayHasTheSameLoops()
+    {
+        // The array with few elements has no object, and the one with many Bools has a bit for each one.
+        const string Source = Show + """
+            fn work(a: Array<Int>, b: Array<Int>, n: Int) -> Int {
+                let few = Array<Int>(8);
+                let bits = Array<Bool>(1024);
+                var s = 0;
+                for i in 1..n { few[i % 8] = a[i] - a[i - 1]; bits[a[i]] = a[i] % 2 == 0; }
+                for i in 0..n { if bits[i] { s += a[i] * few[i % 8]; } }
+                var i = 0;
+                while i < n { s += a[i] * few[i % 8] + b[n - 1 - i]; i += 1; }
+                return s;
+            }
+
+            fn main() -> Void { print(work(numbers(6), numbers(6), 6)); }
+            """;
+        Assert.Equal("36\n", Run(Source, fastLoops: 3));
+    }
+
+    [Fact]
     public void ALoopCanKeepElementsAndCheckTheOthersOnce()
     {
         const string Source = Show + """
@@ -523,9 +552,10 @@ public sealed class LinearIndexTests
     [InlineData("for k in 0..n { s += a[k] * a[k + n]; if s == 12345 { break; } }", 4)]
     [InlineData("var k = 0; while k < n { s += a[k] * a[k + n]; k += 1; if s == 12345 { s = 0; } }", 4)]
 
-    // They cannot continue with the next iteration.
+    // They can continue with the next iteration, unless there is also a break.
+    [InlineData("var k = 0; while k < n { s += a[k] * a[k + n]; k += 1; if s == 12345 { continue; } s += 1; }", 4)]
+    [InlineData("for k in 0..n { s += a[k] * a[k + n]; if s == 12345 { continue; } if s == 0 { return 1; } }", 4)]
     [InlineData("for k in 0..n { s += a[k] * a[k + n]; if s == 12345 { continue; } if s == 0 { break; } }", 1)]
-    [InlineData("var k = 0; while k < n { s += a[k] * a[k + n]; k += 1; if s == 12345 { continue; } s += 1; }", 1)]
     public void TheProgramHasABodyAsManyTimesAsItsLoopNeeds(string loop, int times)
     {
         var generated = GenerateLoop(loop);
@@ -535,8 +565,8 @@ public sealed class LinearIndexTests
 
     [Theory]
     [InlineData("for k in 0..n {{ s += a[k];{0} }}", 18, 30)]
-    [InlineData("for k in 0..n {{ s += a[k] * a[k + n]; if s == 0 {{ break; }}{0} }}", 6, 12)]
-    [InlineData("var k = 0; while k < n {{ s += a[k] * a[k + n];{0} k += 1; }}", 6, 12)]
+    [InlineData("for k in 0..n {{ s += a[k] * a[k + n]; if s == 0 {{ break; }}{0} }}", 11, 12)]
+    [InlineData("var k = 0; while k < n {{ s += a[k] * a[k + n];{0} k += 1; }}", 11, 12)]
     public void ALoopWithMuchOtherWorkIsWrittenOnce(string loop, int few, int many)
     {
         Assert.Contains("Unsafe.Add", Generate(few), StringComparison.Ordinal);
@@ -553,6 +583,16 @@ public sealed class LinearIndexTests
     [InlineData("let w = math.min(m, 1); for i in 0..n { s = s * 3 % 1000 + b[w * w + i * w + w]; }", 5, 0)]
     [InlineData("let w = math.min(m, 1); for i in 0..n { s = s * 3 % 1000 + b[w * w + i * w + w]; }", 6, 1)]
     public void TheTestsNeedEnoughIterations(string loop, int count, int fastLoops) => _ = Run(loop, count, fastLoops);
+
+    [Theory]
+    [InlineData(64, 64)]
+    [InlineData(65, 64)]
+    public void ABodyWithManyStepsOnlyTestsSomeBeforeTheLoop(int steps, int bases)
+    {
+        var generated = GenerateLoop($"for k in 0..n {{{string.Concat(Enumerable.Range(2, steps).Select(static step => $" s += a[k * {step.ToString(CultureInfo.InvariantCulture)}];"))} }}");
+        Assert.Contains($"__velaLinear0Base{(bases - 1).ToString(CultureInfo.InvariantCulture)} ", generated, StringComparison.Ordinal);
+        Assert.DoesNotContain($"__velaLinear0Base{bases.ToString(CultureInfo.InvariantCulture)} ", generated, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void ALoopCountsWithTheSameNumbersOnEveryPlatform()
