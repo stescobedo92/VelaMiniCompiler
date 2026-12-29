@@ -344,6 +344,8 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
+        // The variables can have another value in each iteration, which tests its own.
+        written.Conditions.Clear();
         written.Element = element;
         if (VectorWindow(target, written) is not { } place)
         {

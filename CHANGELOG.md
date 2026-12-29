@@ -55,6 +55,7 @@
 - A sum of 64 or more `Int` numbers did not report the overflow of an operation with `-2147483648L`, as in `total += (x - -2147483648L) & 255`. That number is an `Int`, also with the `L`.
 - A loop over an `Array<Double>` did not report the overflow of an `Int` in some indexes when the operations after it gave a valid index, as in `values[(j + 1 - 1) - k]` when `j` is the largest `Int`.
 - A loop that changes a `List<Double>` or a `List<Float>` while another one reads it with `for` ends with "The list changed while a loop was reading it", as with the other types. The loop that reads did not notice the change when the other one computed several elements at a time.
+- A product of matrices compiles when its inner loop gives a name to an index that uses the loop around it, as in `let at = k * width + j;`. It failed with an error of the generated C#.
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
 - **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.
