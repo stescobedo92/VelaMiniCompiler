@@ -58,6 +58,21 @@ public sealed class StructPlaceTests
     public void ChangesTheStructWhereItIs(string statements, string expected) =>
         Assert.Equal(expected, GeneratedProgram.RunBothWays($"{Declarations}fn main() -> Void {{\n{Values}{statements}\n}}").ReplaceLineEndings(" ").Trim());
 
+    [Fact]
+    public void AFieldThatDoesNotChangeCanBeOptional() => Assert.Equal("b d 4 False False", GeneratedProgram.RunBothWays("""
+        interface Named { fn name() -> Text; }
+        class Dog() implements Named { fn name() -> Text { return "d"; } }
+        struct Tag { label: Text?; owner: Named?; size: Int?; var next: Text?; }
+        fn main() -> Void {
+            let tag = Tag(some<Text>("b"), some<Named>(Dog()), some<Int>(4), nil);
+            print(tag.label.value);
+            print(tag.owner.value.name());
+            print(tag.size.value);
+            print(tag.next.has_value);
+            print(Tag(nil, nil, nil, nil).label.has_value);
+        }
+        """).ReplaceLineEndings(" ").Trim());
+
     [Theory]
     [InlineData("for pair in list { pair.id = 9; }", "VEL3031")]
     [InlineData("for pair in list { pair.set(9); }", "VEL3031")]

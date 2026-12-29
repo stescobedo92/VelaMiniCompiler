@@ -407,18 +407,20 @@ public sealed class LanguageFeatureTests
         Assert.Equal(["running", "teapot", "other", "42", "error: bad input", "B", "1"], lines);
     }
 
-    [Fact]
-    public void MatchExpressionsLowerToSwitchExpressionsWithConstantPatterns()
+    [Theory]
+    [InlineData(false, "((light) switch { global::Vela.Generated.Light.Red => global::Vela.Generated.Light.Green, global::Vela.Generated.Light.Green => global::Vela.Generated.Light.Red, _ => throw new InvalidOperationException(")]
+    [InlineData(true, "((light) switch { global::Vela.Generated.Light.Red => global::Vela.Generated.Light.Green, _ => global::Vela.Generated.Light.Red, })")]
+    public void MatchExpressionsLowerToSwitchExpressionsWithConstantPatterns(bool optimize, string expected)
     {
         var compilation = VelaCompiler.Compile(new SourceText("""
             enum Light { Red, Green }
             fn next(light: Light) -> Light {
                 return match light { case Light.Red => Light.Green, case Light.Green => Light.Red };
             }
-            """, "light.vela"));
+            """, "light.vela"), new VelaCompileOptions { Optimize = optimize });
 
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static item => $"{item.Code}: {item.Message}")));
-        Assert.Contains("((light) switch { Light.Red => Light.Green, Light.Green => Light.Red, _ => throw new InvalidOperationException(", compilation.GeneratedSource, StringComparison.Ordinal);
+        Assert.Contains(expected, compilation.GeneratedSource, StringComparison.Ordinal);
     }
 
     [Theory]

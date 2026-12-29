@@ -11,8 +11,8 @@ public static class VelaAny
             return typed;
         }
 
-        var actual = value?.GetType().Name ?? "null";
-        throw new VelaInvalidCastException(typeof(T).Name, actual, sourceLocation);
+        var actual = value is null ? "null" : VelaTypeName.Of(value.GetType());
+        throw new VelaInvalidCastException(VelaTypeName.Of(typeof(T)), actual, sourceLocation);
     }
 
     /// <summary>Returns an option containing the requested type when the box is compatible.</summary>

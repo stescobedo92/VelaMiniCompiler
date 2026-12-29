@@ -16,6 +16,9 @@ internal sealed partial class CSharpEmitter
     private const int MaximumUnrolledNodes = 90;
     private const int MaximumShortNodes = 40;
 
+    // It starts at the root because a field or a function can have the name System.
+    private const string InliningHint = "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
+
     private FunctionDeclarationSyntax? _unrolled;
     private FunctionDeclarationSyntax? _tailFunction;
     private bool _hasTailJump;
@@ -86,35 +89,11 @@ internal sealed partial class CSharpEmitter
         };
     }
 
-    private void WriteInliningHint(FunctionDeclarationSyntax function)
+    private void WriteInliningHint(FunctionDeclarationSyntax function, TypeSymbol? owner)
     {
-        if (IsShort(function))
+        if (ShortValueNodes(function, owner) is not { } nodes)
         {
-            _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
-        }
-    }
-
-    /// <summary>
-    /// Whether a function only returns a short expression. Its checks make it look large to .NET, which would then call it
-    /// instead of computing the expression in the loop that needs it.
-    /// </summary>
-    private bool IsShort(FunctionDeclarationSyntax function)
-    {
-        if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
-            || OnlyResult(function) is not { } result)
-        {
-            return false;
-        }
-
-        var limit = _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true ? 2 * MaximumShortNodes : MaximumShortNodes;
-        var nodes = 0;
-        foreach (var node in OperationTree.Walk(result))
-        {
-            if (++nodes > limit || node is LambdaExpressionSyntax or MatchExpressionSyntax
-                || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
-            {
-                return false;
-            }
+            return;
         }
 
         if (nodes > MaximumShortNodes)
@@ -122,8 +101,55 @@ internal sealed partial class CSharpEmitter
             Decision(function, true, "Profile raised the inlining limit for a frequently called function");
         }
 
-        return true;
+        _writer.WriteLine(InliningHint);
     }
+
+    /// <summary>Whether a function gets the inlining hint.</summary>
+    private bool IsShort(FunctionDeclarationSyntax function, TypeSymbol? owner) => ShortValueNodes(function, owner) is not null;
+
+    /// <summary>
+    /// Returns the nodes of a function that only returns a short expression, or the one that a match picks, or null for any
+    /// other. Its checks make it look large to .NET, which would then call it instead of computing the expression in the loop
+    /// that needs it. A call also copies every field of an enum with data, and the loop only needs the ones of one variant.
+    /// </summary>
+    /// <param name="owner">The type that has the method, or null for a function.</param>
+    private int? ShortValueNodes(FunctionDeclarationSyntax function, TypeSymbol? owner)
+    {
+        if (!_optimize || _options.Profile || _options.Coverage || _options.DebugHooks || function.AsyncKeyword is not null || function.FfiKeyword is not null
+            || OnlyValue(function) is not { } result)
+        {
+            return null;
+        }
+
+        var limit = ShortNodes(function);
+        var nodes = 0;
+        var hasMatch = false;
+        foreach (var node in OperationTree.Walk(result))
+        {
+            nodes += CountsAsNode(node) ? 1 : 0;
+            var isMatch = node is MatchExpressionSyntax or MatchStatementSyntax;
+            hasMatch |= isMatch;
+            if (nodes > limit || (isMatch && !(IsCalledOften(function) && ReceivesSmallValues(function, owner))) || node is LambdaExpressionSyntax
+                || (node is CallExpressionSyntax { Callee: NameExpressionSyntax callee } && callee.Identifier.Text == function.Identifier.Text))
+            {
+                return null;
+            }
+        }
+
+        return hasMatch && CreatesOrComparesTexts(result) ? null : nodes;
+    }
+
+    /// <summary>Returns the most nodes that a short function can have.</summary>
+    private int ShortNodes(FunctionDeclarationSyntax function) => IsHot(function) ? 2 * MaximumShortNodes : MaximumShortNodes;
+
+    /// <summary>Whether a profile says that a function is called many times.</summary>
+    private bool IsHot(FunctionDeclarationSyntax function) => _options.HotFunctions?.Contains(_modules.FunctionKey(function.Identifier)) == true;
+
+    /// <summary>Whether a node adds to the size of a function. Every way to return a value or a match has the same size.</summary>
+    private static bool CountsAsNode(SyntaxNode node) => node is not (BlockSyntax or ReturnStatementSyntax or ExpressionStatementSyntax);
+
+    /// <summary>Returns the expression or the match that is all the work of a function, or null for any other function.</summary>
+    private static SyntaxNode? OnlyValue(FunctionDeclarationSyntax function) => OnlyResult(function) ?? (SyntaxNode?)OnlyMatch(function);
 
     /// <summary>Returns the expression of a function that does nothing but return it, or null for any other function.</summary>
     private static ExpressionSyntax? OnlyResult(FunctionDeclarationSyntax function) => function.Body.Statements switch
@@ -132,6 +158,16 @@ internal sealed partial class CSharpEmitter
         [ExpressionStatementSyntax { Expression: not AssignmentExpressionSyntax and var value }] => value,
         _ => null
     };
+
+    /// <summary>Returns the match of a function that does nothing but return a value in each case, or null for any other function.</summary>
+    private static MatchStatementSyntax? OnlyMatch(FunctionDeclarationSyntax function) =>
+        function.Body.Statements is [MatchStatementSyntax match]
+        && match.Cases.All(static item => OnlyReturns(item.Body))
+        && (match.DefaultClause is null || OnlyReturns(match.DefaultClause.Body))
+            ? match
+            : null;
+
+    private static bool OnlyReturns(BlockSyntax block) => block.Statements is [ReturnStatementSyntax { Expression: not null }];
 
     /// <summary>Replaces the function written since <paramref name="start"/> with its copies.</summary>
     private void WriteUnrolled(int start, string name, int levels)
@@ -148,7 +184,7 @@ internal sealed partial class CSharpEmitter
             if (level > 0)
             {
                 _writer.WriteLine();
-                _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+                _writer.WriteLine(InliningHint);
             }
 
             _writer.AppendGenerated(text
