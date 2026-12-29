@@ -75,7 +75,7 @@
 - **Tools:** the messages of `vela` show the control characters of a source, a manifest or a registry as visible characters, such as `␛`, and indent the second and next lines of an error. A Windows console without UTF-8 shows `?` instead of the symbols that its code page writes as control characters, such as `→`. The output of your program does not change.
 - **NuGet:** a build does not give the analyzers and the source generators of the packages in `[nuget]` to the compiler of C#.
 - **Tools:** the files `Directory.Build.props`, `Directory.Build.targets` and `Directory.Packages.props` of the folders above an installed compiler do not change a build.
-- The compiler reports `VEL3055` when the types, the default values, the constant texts or the data contracts of a program need too much code. Until 0.14 it could use all the memory. The generated C# has a long constant only once.
+- The compiler reports `VEL3055` when the types, the default values, the constant texts or the data contracts of a program need too much code. Until 0.14 it could use all the memory. A type with hundreds of levels inside one another could also end the compiler without a message. The generated C# has a long constant only once.
 - The title of an application, the version of a library in its C header and the names of an imported library can have any character.
 - A program can use the names `__velaSelfName` and `__velaSelfCall`.
 - A parallel loop can share a generic record that contains itself with other type arguments.

@@ -194,6 +194,22 @@ public sealed class CodeSizeTests
         Assert.Empty(compilation!.Diagnostics);
     }
 
+    /// <summary>Each statement adds levels to the type of the one before, so code without deep expressions can have a very deep type.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheLevelsOfATypeDoNotUseTheStackOfTheCaller(bool isLibrary)
+    {
+        const string Wrap = "public fn wrap<T>(x: T) -> List<List<List<List<List<List<List<List<List<List<T>>>>>>>>>> { return [[[[[[[[[[x]]]]]]]]]]; }";
+        var program = Repeat(Wrap + " public fn run() -> Int { let a0 = 1;", "let a# = wrap(a$);", " return a120.count; }" + (isLibrary ? string.Empty : " fn main() -> Void { print(run()); }"), count: 120);
+        VelaCompilation? compilation = null;
+        var thread = new Thread(() => compilation = isLibrary ? VelaCompiler.CompileLibrary(new SourceText(program, "types.vela"), "types").Compilation : Compile(program), maxStackSize: 256 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.Empty(compilation!.Diagnostics);
+    }
+
     /// <summary>Each level of an expression copies the code of the call inside it, so a short program could need gigabytes.</summary>
     [Theory]
     [InlineData(1_048_572, false)]
