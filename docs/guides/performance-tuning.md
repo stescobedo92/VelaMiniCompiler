@@ -52,8 +52,8 @@ These calls are not expanded:
 
 - In a function that can call itself, to keep its stack frame small.
 - When the function that has the loop would grow past 1,500 nodes. The deepest loops and the shortest functions go first.
-- When the function chooses between two plain values, as `if odd { x = x ^ mask; }` does, or `math.min`, `math.max` and `math.clamp` with whole numbers, also in a function that it calls. The native compiler writes the choice without a jump, but not inside a loop, where a jump that is hard to guess takes longer than the call.
-- When the function that has the loop has a deeper loop that calls no function of this kind, or one as deep that also reads elements or uses a `BitSet`, `SmallList`, `SortedMap`, `SortedSet`, `PriorityQueue` or `TextBuilder`. The native compiler would do that loop worse, for example with checks that it removes otherwise.
+- When the function chooses between two values, as `if odd { x = x ^ mask; }` does, or `match`, `value_or`, and `math.min`, `math.max` and `math.clamp` with whole numbers, also in a function that it calls. It is not a choice when a side writes a field or an element. The native compiler writes the choice without a jump, but not inside a loop, where a jump that is hard to guess takes longer than the call.
+- When the function that has the loop has a deeper loop that calls no function of this kind, or one as deep that also reads elements or uses a `BitSet`, `SmallList`, `SortedMap`, `SortedSet`, `PriorityQueue` or `TextBuilder`, or one as deep that comes later and uses another collection, such as a `List`. The native compiler would do that loop worse, for example with checks that it removes otherwise.
 - When a loop of the same function, as deep or deeper, uses a `Queue`, `Stack`, `Deque` or `RingBuffer`. Each operation would become a call.
 - With `--optimize size`.
 

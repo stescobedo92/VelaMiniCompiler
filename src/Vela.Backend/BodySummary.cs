@@ -154,7 +154,10 @@ internal enum LoopWork
     UsesQueues = 2,
 
     /// <summary>It chooses between two values. .NET only does it without a jump outside loops.</summary>
-    Chooses = 4
+    Chooses = 4,
+
+    /// <summary>It uses another collection, such as a list. It can take a little longer, because .NET has fewer registers for it.</summary>
+    UsesCollections = 8
 }
 
 /// <summary>A call that can use the copy of a function.</summary>

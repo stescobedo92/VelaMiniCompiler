@@ -221,27 +221,38 @@ public sealed partial class ShortBodyTests
     [InlineData("let first = PriorityQueue<Int>(); for j in 0..size { first.push(j); }", false)]
     [InlineData("let sorted = SortedMap<Int, Int>(); for j in 0..size { sorted.set(j, j); }", false)]
     [InlineData("let sorted = SortedSet<Int>(); for j in 0..size { let _ = sorted.add(j); }", false)]
-    [InlineData("let list = List<Int>(); for j in 0..size { list.append(j); }", true)]
+    [InlineData("let list = List<Int>(); for j in 0..size { list.append(j); }", false)]
+    [InlineData("let list = [1, 2]; for j in 0..size { total += list.pop().value_or(j); }", false)]
+    [InlineData("let list = List<Int>(); for j in 0..size { list.append(j); } BEFORE", true)]
+    [InlineData("let bits = BitSet(9); for j in 0..size { bits.set(j); } BEFORE", false)]
+    [InlineData("let list = List<Int>(); for j in 0..size { list.append(next(j)); }", true)]
+    [InlineData("let ages = HashMap<Int, Int>(); for j in 0..size { ages.set(j, j); }", false)]
     [InlineData("for j in 0..size { for k in 0..j { total += values[k]; } }", false)]
     [InlineData("for j in 0..size { for k in 0..j { total += k; } }", false)]
     [InlineData("for j in 0..size { total += j; }", true)]
     [InlineData("total += values[0];", true)]
     [InlineData("for j in 0..size { total += values[j] + next(j); }", true)]
     [InlineData("for j in 0..size { total += values[j] + few(j); }", false)]
+    [InlineData("for j in 0..size { total += values[j] + smaller(j); }", false)]
     [InlineData("let sum = fn(at: Int) -> Int { return values[at]; }; total += sum(1);", true)]
     public void AnotherLoopThatReadsElementsKeepsTheFactsOfItsMethod(string loop, bool isExpanded)
     {
-        // .NET removes the checks of the elements with a limited number of facts, and the expansions would use them.
+        // .NET removes the checks of the elements with a limited number of facts, and the expansions would use them. A loop
+        // that fills a list for the next one only loses a little.
+        const string calls = "for i in 0..size { total += next(i); }";
+        var isBefore = loop.EndsWith("BEFORE", StringComparison.Ordinal);
         var source = $$"""
+            include vela.core.math as math;
             include vela.core.text as text;
             fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
             fn few(at: Int) -> Int { let after = at % 5; if after > 2 { return 2; } return after; }
+            fn smaller(at: Int) -> Int { var after = at % 5; after += 1; return math.min(after, 3); }
             fn at_index(values: Array<Int>, at: Int) -> Int { return values[at]; }
             fn read(values: Array<Int>, at: Int) -> Int { return at_index(values, at) + 1; }
             fn fill(values: Array<Int>, other: List<Int?>, last: Int?, size: Int) -> Int {
                 var total = 0;
-                for i in 0..size { total += next(i); }
-                {{loop}}
+                {{(isBefore ? loop.Replace("BEFORE", string.Empty, StringComparison.Ordinal) : calls)}}
+                {{(isBefore ? calls : loop)}}
                 return total;
             }
             fn main() -> Void { print(fill(Array<Int>(8), [some<Int>(3), some<Int>(4)], some<Int>(5), 2)); }
@@ -249,7 +260,7 @@ public sealed partial class ShortBodyTests
 
         Assert.Equal(isExpanded ? ["next"] : [], ExpandedIn(GeneratedProgram.Generate(source, optimize: true), "fill"));
         var report = Report(source);
-        Assert.Equal((isExpanded, !isExpanded), (report.Contains("2:1 True"), report.Contains("8:33 False")));
+        Assert.Equal((isExpanded, !isExpanded), (report.Contains("3:1 True"), report.Contains($"{(isBefore ? 11 : 10)}:33 False")));
         _ = GeneratedProgram.RunBothWays(source);
     }
 
@@ -315,12 +326,16 @@ public sealed partial class ShortBodyTests
     [InlineData("for i in 0..size { items.append(i); } return items.pop().value_or(1);", "Append Pop")]
     [InlineData("for i in 0..size { items.append(next(i)); } if size == 0 { return 1; } return items.count + fill(size - 1, other);", "Append")]
     [InlineData("for i in 0..size { items.append(next(i)); } let step = fn(at: Int) -> Int { items.append(at); return if at > 9 { at } else { other.value(at + 1) }; }; return step(1);", "Append Append")]
+    [InlineData("for i in 0..size { items.append(next(i)); } walk(3, fn(at: Long) -> Int { items.append(Int(at)); return 1; }); return items.count;", "Append")]
+    [InlineData("for i in 0..size { items.append(next(i)); } return apply(3, fn(at: Int) -> Int { items.append(at); return at; });", "AppendExpanded AppendExpanded")]
     public void AMethodWithExpansionsAlsoExpandsTheOperationsOfItsLists(string body, string operations)
     {
         // .NET expands them by itself in a method with few variables, and the expansions add many. A function that can call
-        // itself keeps its frame, also when it is a lambda.
+        // itself keeps its frame, also when it is a lambda or runs one.
         var source = $$"""
             fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn walk(depth: Int, action: Fn<(Long), Int>) -> Void { let _ = action(Long(depth)); if depth > 0 { walk(depth - 1, action); } }
+            fn apply(at: Int, action: Fn<(Int), Int>) -> Int { return action(at) + action(at + 1); }
             fn fill(size: Int, other: Fn<(Int), Int>?) -> Int { let items = List<Int>(); {{body}} }
             fn main() -> Void { print(fill(3, some<Fn<(Int), Int>>(fn(at: Int) -> Int { return at; }))); for i in 0..3 { print(next(i)); } }
             """;
@@ -373,12 +388,26 @@ public sealed partial class ShortBodyTests
     [InlineData("var x = at % 7; x += 1; return least(x);", false)]
     [InlineData("var x = at % 7; x += 1; return inside(x);", false)]
     [InlineData("var x = at % 7; x += 1; return smallest(x);", false)]
-    [InlineData("var x = at; if at > 9 { x = double(at); } return x;", true)]
-    [InlineData("var x = at; if at > 9 { x += 1; x = x * 2; } return x;", true)]
+    [InlineData("var x = at % 7; x += 1; return named(x);", false)]
+    [InlineData("var x = at % 7; x += 1; return named_first(x);", false)]
+    [InlineData("var x = at % 7; x += 1; return cased(x);", false)]
+    [InlineData("var x = at; if at > 9 { x = double(at); } return x;", false)]
+    [InlineData("var x = Long(at); if at > 9 { x = Long(at - 9); } return Int(x);", false)]
+    [InlineData("var x = at + 1; if at > 9 { return Int(Long(x)); } return x;", false)]
+    [InlineData("var x = at; let y = if at > 9 { double(x) } else { x }; return x + y;", false)]
+    [InlineData("var x = at; let y = if at > 9 { if at > 20 { 2 } else { 1 } } else { x }; return x + y;", false)]
+    [InlineData("var x = at; if at > 9 { x += 1; x = x * 2; } return x;", false)]
+    [InlineData("var x = at; if at > 9 { let y = x * 2; const z = 3; x = y - z; } return x;", false)]
+    [InlineData("var x = at; if at > 9 { var y = x * 2; y -= 3; x = y; } return x;", false)]
+    [InlineData("var x = at; if at > 9 { return 9; } x += 1; return x;", false)]
+    [InlineData("let x = some<Int>(at); return x.value_or(3) + 1;", false)]
+    [InlineData("let x = parse(at); return x.value_or(3) + 1;", false)]
     [InlineData("var x = at; if at > 9 { x = 9; } else { return 1; } return x;", true)]
-    [InlineData("var x = at; if at > 9 { return 9; } x += 1; return x;", true)]
-    [InlineData("var x = at; if at > 9 { return double(x); } return x;", true)]
-    [InlineData("var x = at; let y = if at > 9 { double(x) } else { x }; return x + y;", true)]
+    [InlineData("var x = at; var y = 1; if at > 9 { x = 9; y = 2; } return x + y;", true)]
+    [InlineData("var x = at; if at > 9 { } return x;", true)]
+    [InlineData("var x = at; if at > 9 { if at > 20 { return 5; } } return x;", true)]
+    [InlineData("var x = at; let y = some<Int>(at); if at > 9 { x = y.value; } return x;", true)]
+    [InlineData("var x = at; let y = some<Int>(at); return if at > 9 { y.value } else { x };", true)]
     public void AFunctionWhoseChoiceDotNetWritesWithoutAJumpIsCalled(string body, bool isExpanded)
     {
         // In a loop it would write the jump, and the processor cannot guess the one of a hash or of a random generator.
@@ -391,6 +420,10 @@ public sealed partial class ShortBodyTests
             fn least(at: Int) -> Int { return math.min(at, 5); }
             fn inside(at: Int) -> Int { return least(at) + 1; }
             fn smallest(at: Int) -> Int { let x = at + 1; if x < 5 { return x; } return 5; }
+            fn named(at: Int) -> Int { let big = at > 3; return match big { case true => 5, case false => 7 }; }
+            fn named_first(at: Int) -> Int { let big = at > 3; match big { case true { return 5; } case false { return 7; } } }
+            fn cased(at: Int) -> Int { switch at { case 1 { return 5; } default { return 0; } } }
+            fn parse(at: Int) -> Result<Int, Text> { return ok<Int, Text>(at); }
             fn next(at: Int) -> Int { {{body}} }
             fn fill(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at + i) % 50; } return at; }
             fn main() -> Void { print(fill(40)); }

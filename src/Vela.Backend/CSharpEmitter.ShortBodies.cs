@@ -50,8 +50,9 @@ internal sealed partial class CSharpEmitter
         Called,
 
         /// <summary>
-        /// A loop could expand it, but it chooses between two values. .NET only does it without a jump outside loops: the step of
-        /// a hash or of a random generator took up to three times as long in one, because the processor cannot guess the jump.
+        /// Everybody calls it, but .NET can expand it by itself, and it chooses between two values. .NET only does it without a
+        /// jump outside loops: the step of a hash or of a random generator took up to three times as long in one, because the
+        /// processor cannot guess the jump.
         /// </summary>
         Choosing,
 
@@ -85,26 +86,30 @@ internal sealed partial class CSharpEmitter
         var nodes = 0;
         var calls = 0;
         var chooses = false;
+        var isExpandable = true;
         foreach (var node in OperationTree.Walk(function.Body))
         {
+            if (++nodes > MaximumBodyNodes)
+            {
+                return BodyKind.Called;
+            }
+
             chooses |= BodySurvey.Chooses(node);
             switch (node)
             {
                 case BlockSyntax or ElseClauseSyntax or IfStatementSyntax or ReturnStatementSyntax or ExpressionStatementSyntax:
                 case LetStatementSyntax or VarStatementSyntax or ConstStatementSyntax or TupleDestructuringStatementSyntax or RecordDestructuringStatementSyntax:
                     break;
-                case StatementSyntax or LambdaExpressionSyntax or AwaitExpressionSyntax or MatchExpressionSyntax or InterpolatedStringExpressionSyntax or ListExpressionSyntax:
+                case MatchStatementSyntax or SwitchStatementSyntax or MatchExpressionSyntax or LambdaExpressionSyntax or AwaitExpressionSyntax or InterpolatedStringExpressionSyntax or ListExpressionSyntax:
                 case CallExpressionSyntax call when (!IsOperation(call) && ++calls > 1) || IsSelfCall(call, function):
+                    isExpandable = false;
+                    break;
+                case StatementSyntax:
                     return BodyKind.Called;
-            }
-
-            if (++nodes > MaximumBodyNodes)
-            {
-                return BodyKind.Called;
             }
         }
 
-        return _bodyKinds[function] = chooses ? BodyKind.Choosing : BodyKind.Expandable;
+        return _bodyKinds[function] = chooses ? BodyKind.Choosing : isExpandable ? BodyKind.Expandable : BodyKind.Called;
     }
 
     /// <summary>Whether a call is written as one, but .NET only sees an operation or a new record.</summary>
@@ -211,7 +216,7 @@ internal sealed partial class CSharpEmitter
 
                 return string.Create(CultureInfo.InvariantCulture, $"{SiteMark}{site.Index}{SiteMark}");
             case BodyKind.Choosing:
-                // .NET can expand a very short one by itself, so whoever calls it chooses too.
+                // Whoever calls it chooses too.
                 RecordOperation(call, LoopWork.Chooses);
                 return string.Empty;
             default:
@@ -219,7 +224,7 @@ internal sealed partial class CSharpEmitter
         }
     }
 
-    /// <summary>Notes what a call that is not to a function of the program does.</summary>
+    /// <summary>Notes what a call does that is not to a function with a copy.</summary>
     private void RecordOperation(CallExpressionSyntax call, LoopWork work)
     {
         if (_written is not null && work != LoopWork.None)
@@ -417,10 +422,11 @@ internal sealed partial class CSharpEmitter
             }
         });
 
-        // A function that .NET always expands is part of the frame of the ones that call it.
+        // A function that .NET always expands is part of the frame of the ones that call it. So is a lambda, for a function that
+        // has a version for each one.
         bool ExpandsLists(WrittenBody body) => body.Function is { } function && KindOf(function) == BodyKind.AlwaysExpanded
             ? chosen.Count > 0 && !runByRecursion.Contains(body.Name)
-            : chosen.ContainsKey(body) && !body.Summary.Calls.Any(call => recursive.Contains(call.Caller));
+            : chosen.ContainsKey(body) && !body.Summary.Calls.Any(call => BodySurvey.IsLambdaOf(body.Name, call.Target) && runByRecursion.Contains(call.Target));
 
         void AddCode(ReadOnlyMemory<char> code, Dictionary<int, string>? choices, bool expandsLists)
         {
@@ -498,7 +504,7 @@ internal sealed partial class CSharpEmitter
         MethodSummary method, bool isRepeated, ExpandedFunctions functions, Dictionary<int, string> chosen, Dictionary<int, CallExpressionSyntax>? calls)
     {
         var room = MaximumMethodSize - method.Size - method.Loops.SelectMany(static loop => loop.AlwaysExpanded).Sum(call => (long)call.Count * functions.Find(call.Target).Size);
-        var depthToKeep = method.Loops.Max(functions.DepthToKeep);
+        var depthToKeep = functions.DepthToKeep(method.Loops);
         var groups = method.Loops.SelectMany(static loop => loop.Sites.Select(site => (loop.Depth, Site: site)))
             .GroupBy(static item => (item.Depth, item.Site.Target), static item => item.Site)
             .Select(group => (group.Key.Depth, Body: functions.Find(group.Key.Target), Sites: group.ToArray()))

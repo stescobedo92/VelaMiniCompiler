@@ -21,16 +21,24 @@ internal sealed class ExpandedFunctions
     /// Returns the depth of the deepest calls that stay as they are, because their expansion would make a loop slower. A loop
     /// without expansions always matters more than the ones around it.
     /// </summary>
-    public int DepthToKeep(LoopSummary loop)
+    /// <param name="loops">The loops of a method in the order of its code.</param>
+    public int DepthToKeep(IEnumerable<LoopSummary> loops)
     {
-        var work = loop.AlwaysExpanded.Aggregate(loop.Work, (work, call) => work | Find(call.Target).Work);
-        if (work.HasFlag(LoopWork.UsesQueues))
+        var depth = -1;
+        var hasExpansions = false;
+        foreach (var loop in loops)
         {
-            return loop.Depth;
+            var work = loop.AlwaysExpanded.Aggregate(loop.Work, (work, call) => work | Find(call.Target).Work);
+            var expands = loop.Sites.Any(site => !Find(site.Target).Work.HasFlag(LoopWork.Chooses));
+            hasExpansions |= expands;
+
+            // A loop that fills a collection for the ones after it usually takes much less time than they do.
+            var losesWork = work.HasFlag(LoopWork.UsesQueues)
+                || (!expands && (work.HasFlag(LoopWork.ReadsElements) || (hasExpansions && work.HasFlag(LoopWork.UsesCollections))));
+            depth = Math.Max(depth, losesWork ? loop.Depth : expands ? -1 : loop.Depth - 1);
         }
 
-        return loop.Sites.Any(site => !Find(site.Target).Work.HasFlag(LoopWork.Chooses)) ? -1
-            : work.HasFlag(LoopWork.ReadsElements) && loop.Depth > 0 ? loop.Depth : loop.Depth - 1;
+        return depth;
     }
 
     private (int Size, LoopWork Work) Find(string name, int depth)

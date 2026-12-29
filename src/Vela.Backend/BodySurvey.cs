@@ -18,6 +18,10 @@ internal static class BodySurvey
         return string.Create(CultureInfo.InvariantCulture, $"{caller.AsSpan(0, end < 0 ? caller.Length : end)}#{lambda.Span.Start}");
     }
 
+    /// <summary>Whether a name in the call graph is the one of a lambda in the code of a body.</summary>
+    public static bool IsLambdaOf(string body, string name) =>
+        name.Length > body.Length && name[body.Length] == '#' && name.StartsWith(body, StringComparison.Ordinal);
+
     /// <summary>Returns how many variables .NET needs for a node, compared to others.</summary>
     public static int SizeOf(SyntaxNode node) => node is MemberAccessExpressionSyntax { Member.Text: "value" or "has_value" } ? OptionSize : 1;
 
@@ -29,42 +33,50 @@ internal static class BodySurvey
         _ => Chooses(node) ? LoopWork.Chooses : LoopWork.None
     };
 
-    /// <summary>Whether .NET can write an <c>if</c> without a jump, which it does outside loops.</summary>
-    /// <param name="node">An expression, or the block that has the <c>if</c>.</param>
+    /// <summary>Whether .NET could write a choice between two values without a jump, which it only does outside loops.</summary>
+    /// <remarks>
+    /// Only .NET knows which ones it writes that way, so this is true unless one of the sides has to jump: it stores in a field or
+    /// an element, or it reads what may be missing.
+    /// </remarks>
+    /// <param name="node">An expression, or the block that has an <c>if</c>.</param>
     public static bool Chooses(SyntaxNode node) => node switch
     {
+        MatchExpressionSyntax or MatchStatementSyntax or SwitchStatementSyntax => true,
         IfExpressionSyntax choice => IsPlain(choice.WhenTrue) && IsPlain(choice.WhenFalse),
-        BlockSyntax block => HasPlainChoice(block),
+        BlockSyntax block => block.Statements.Index().Any(item => item.Item is IfStatementSyntax choice && Chooses(choice, block.Statements.Skip(item.Index + 1))),
         _ => false
     };
 
-    private static bool HasPlainChoice(BlockSyntax block)
+    /// <param name="next">The statements after the <c>if</c>.</param>
+    private static bool Chooses(IfStatementSyntax choice, IEnumerable<StatementSyntax> next)
     {
-        for (var index = 0; index < block.Statements.Count; index++)
-        {
-            if (block.Statements[index] is IfStatementSyntax { ThenBlock.Statements: [var chosen] } choice)
-            {
-                var other = choice.ElseClause is { } clause ? clause.Block.Statements is [var only] ? only : null
-                    : chosen is not ReturnStatementSyntax ? chosen
-                    : index + 1 < block.Statements.Count ? block.Statements[index + 1] : null;
-                if ((SetsVariable(chosen) && SetsVariable(other)) || (ReturnsPlain(chosen) && ReturnsPlain(other)))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-
-        static bool SetsVariable(StatementSyntax? statement) =>
-            statement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assignment } && IsPlain(assignment.Value);
-
-        static bool ReturnsPlain(StatementSyntax? statement) => statement is ReturnStatementSyntax { Expression: { } value } && IsPlain(value);
+        var first = choice.ThenBlock.Statements;
+        var second = choice.ElseClause is { } clause ? clause.Block.Statements : first is [.., ReturnStatementSyntax] ? [.. next] : first;
+        return first is [.., ReturnStatementSyntax] == second is [.., ReturnStatementSyntax] && IsPlain(first) && IsPlain(second);
     }
 
-    /// <summary>Whether a value only has variables, fields, literals and operators.</summary>
+    /// <summary>Whether some statements only compute a value that they return, or that they give to one variable of the code around them.</summary>
+    private static bool IsPlain(IReadOnlyList<StatementSyntax> statements)
+    {
+        var values = statements.Select(static statement => statement switch
+        {
+            LetStatementSyntax constant => constant.Initializer,
+            VarStatementSyntax variable => variable.Initializer,
+            ConstStatementSyntax constant => constant.Initializer,
+            ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Target: NameExpressionSyntax } assignment } => assignment.Value,
+            ReturnStatementSyntax result => result.Expression,
+            _ => null
+        });
+        var changed = statements.OfType<ExpressionStatementSyntax>()
+            .Select(static statement => statement.Expression is AssignmentExpressionSyntax { Target: NameExpressionSyntax target } ? target.Identifier.Text : string.Empty)
+            .Except(statements.OfType<VarStatementSyntax>().Select(static variable => variable.Identifier.Text), StringComparer.Ordinal);
+        return statements.Count > 0 && values.All(static value => value is not null && IsPlain(value)) && changed.Count() < 2;
+    }
+
+    /// <summary>Whether a value comes from variables, fields, operators and calls. A call can be a conversion, or a function that .NET expands.</summary>
     private static bool IsPlain(ExpressionSyntax value) => OperationTree.Walk(value).All(static node => node is LiteralExpressionSyntax or NameExpressionSyntax
-        or MemberAccessExpressionSyntax { Member.Text: not "value" } or UnaryExpressionSyntax or BinaryExpressionSyntax or ParenthesizedExpressionSyntax);
+        or MemberAccessExpressionSyntax { Member.Text: not "value" } or UnaryExpressionSyntax or BinaryExpressionSyntax or ParenthesizedExpressionSyntax
+        or IfExpressionSyntax or CallExpressionSyntax or CallArgumentSyntax);
 
     /// <summary>Returns the methods of a body that have calls to choose, and the function itself if others can expand it.</summary>
     /// <param name="counts">How many times the code has the call of each site.</param>

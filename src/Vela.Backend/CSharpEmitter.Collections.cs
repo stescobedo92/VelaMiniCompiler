@@ -93,7 +93,8 @@ internal sealed partial class CSharpEmitter
         {
             "Queue" or "Stack" or "Deque" or "RingBuffer" => LoopWork.UsesQueues,
             "BitSet" or "SmallList" or "SortedMap" or "SortedSet" or "PriorityQueue" or "TextBuilder" => LoopWork.ReadsElements,
-            _ => LoopWork.None
+            "Option" or "Result" => LoopWork.Chooses,
+            _ => LoopWork.UsesCollections
         });
         var arguments = call.Arguments.Select((argument, index) => EmitExpression(argument.Expression, scope, ExpectedArgument(receiver.Type, member.Member.Text, index))).ToArray();
         return receiver.Type.Name switch
