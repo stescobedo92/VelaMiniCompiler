@@ -3728,13 +3728,14 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets every binding visible from this scope, innermost first, with shadowed names removed.</summary>
         public List<VariableSymbol> VisibleVariables()
         {
+            // The arguments that a default value reads have no name, so none of them hides another one.
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var variables = new List<VariableSymbol>();
             for (var current = this; current is not null; current = current.VisibleParent)
             {
                 foreach (var variable in current.Declared)
                 {
-                    if (seen.Add(variable.Name))
+                    if (variable.Name.Length == 0 || seen.Add(variable.Name))
                     {
                         variables.Add(variable);
                     }

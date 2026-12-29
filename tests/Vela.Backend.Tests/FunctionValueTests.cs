@@ -209,6 +209,41 @@ public sealed class FunctionValueTests
         Assert.Equal(isStruct, generated.Contains("struct __velaFunction_main_", StringComparison.Ordinal));
     }
 
+    /// <summary>The struct has methods with these names, and a call to itself would never end.</summary>
+    [Fact]
+    public void AFunctionValueCallsTheFunctionOfTheProgramAndNotAMethodOfItsStruct() => Assert.Equal("12 12 True 12 9 3 1", GeneratedProgram.RunBothWays("""
+        fn Invoke(value: Int) -> Int { var sum = 0; for i in 0..2 { sum += value; } return sum; }
+        fn InvokeBoth(value: Long) -> Long { return value * 2L; }
+        fn ReadKey(value: Int) -> Int { return value + 1; }
+        fn Count(value: Int) -> Int { return 0 - value; }
+        fn main() -> Void {
+            let items = [1, 2, 3];
+            print(items.map(fn(item: Int) -> Int { return Invoke(item); }).sum());
+            print(items.map(Invoke).sum());
+            print(items.any(fn(item: Int) -> Bool { return Invoke(item) > 5; }));
+            print(items.map(fn(item: Int) -> Long { return InvokeBoth(Long(item)); }).sum());
+            print(items.map(fn(item: Int) -> Int { return ReadKey(item); }).sum());
+            items.sort_by(fn(item: Int) -> Int { return Count(item); });
+            print(items[0]);
+            items.sort_by(fn(item: Int) -> Int { return ReadKey(item); });
+            print(items[0]);
+        }
+        """).ReplaceLineEndings(" ").Trim());
+
+    /// <summary>The value of a constant is written in its place, so the struct has nothing to keep.</summary>
+    [Fact]
+    public void AFunctionValueReadsTheConstantsOfItsFunction() => Assert.Equal("2 18 True", GeneratedProgram.RunBothWays("""
+        fn main() -> Void {
+            const ON: Bool = true;
+            const OFF: Bool = false;
+            const FACTOR: Int = 3;
+            let items = [1, 2, 3];
+            print(items.filter(fn(item: Int) -> Bool { return (item > 1) == ON; }).count);
+            print(items.map(fn(item: Int) -> Int { return item * FACTOR; }).sum());
+            print(items.any(fn(item: Int) -> Bool { return (item > 5) == OFF; }));
+        }
+        """).ReplaceLineEndings(" ").Trim());
+
     [Fact]
     public void AFunctionWithoutTheOptimizerUsesDelegates()
     {
