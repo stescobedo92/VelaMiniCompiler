@@ -516,22 +516,26 @@ public sealed class OutputWriterTests
     [Fact]
     public void TheOtherThreadDoesNotDisturbAProgramThatFillsTheBuffer()
     {
-        const int Delay = 500;
-        var stream = new Writes();
-        var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Delay };
+        const int Delay = 200;
         var line = new string('x', 1000);
-        var watch = Stopwatch.StartNew();
-        for (var i = 0; i < 200; i++)
-        {
-            output.WriteLine(line);
-        }
 
         // The first look finds that a full buffer went out, so the last line is recent. The second one, half a delay later,
-        // writes it.
-        WriteUntilALineWaits(output, stream);
-        var writes = stream.All.Length;
-        Assert.True(SpinWait.SpinUntil(() => stream.All.Length > writes, 30_000));
-        Assert.InRange(watch.ElapsedMilliseconds, Delay * 5 / 4, 30_000);
+        // writes it. Other programs can keep the processors busy, so only the shortest time counts.
+        Assert.InRange(Enumerable.Range(0, 5).Min(_ => Measure()), Delay * 5 / 4, Delay * 19 / 10);
+
+        long Measure()
+        {
+            var stream = new Writes();
+            var output = new VelaOutputWriter(stream, Utf8) { DelayMilliseconds = Delay };
+            var watch = Stopwatch.StartNew();
+            for (var i = 0; i < 200; i++)
+            {
+                output.WriteLine(line);
+            }
+
+            WaitForTheOtherThread(stream, WriteUntilALineWaits(output, stream));
+            return watch.ElapsedMilliseconds;
+        }
     }
 
     [Fact]
@@ -542,15 +546,14 @@ public sealed class OutputWriterTests
         var waits = new List<double>();
         for (var i = 0; i < 40; i++)
         {
-            WriteUntilALineWaits(output, stream);
+            var writes = WriteUntilALineWaits(output, stream);
             var start = Stopwatch.GetTimestamp();
-            var writes = stream.All.Length;
-            Assert.True(SpinWait.SpinUntil(() => stream.All.Length > writes, 30_000));
+            WaitForTheOtherThread(stream, writes);
             waits.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
 
-        // Other programs can keep the processors busy, so most of the waits do not count. A pause of Windows without its
-        // precise timer would take up to 16 milliseconds.
+        // Most of the waits do not count, for the same reason. A pause of Windows without its precise timer would take up to
+        // 16 milliseconds.
         waits.Sort();
         Assert.InRange(waits[10], 0, 5);
     }
@@ -619,7 +622,8 @@ public sealed class OutputWriterTests
     }
 
     /// <summary>The writer needs a long delay, as <see cref="Never"/>, so that only the caller writes the line.</summary>
-    internal static void WriteUntilALineWaits(VelaOutputWriter output, Writes stream)
+    /// <returns>How many writes there were before that line.</returns>
+    internal static int WriteUntilALineWaits(VelaOutputWriter output, Writes stream)
     {
         int before;
         do
@@ -628,7 +632,11 @@ public sealed class OutputWriterTests
             output.WriteLine("line");
         }
         while (stream.All.Length > before);
+        return before;
     }
+
+    private static void WaitForTheOtherThread(Writes stream, int writes) =>
+        Assert.True(SpinWait.SpinUntil(() => stream.All.Length > writes, 30_000));
 
     /// <summary>Creates a thread that the writer cannot take for <paramref name="thread"/>. It tells 64 threads apart.</summary>
     private static Thread CreateApart(Thread thread, ThreadStart action)
