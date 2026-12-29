@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Xunit;
 
 namespace Vela.Backend.Tests;
 
@@ -25,7 +26,7 @@ internal static partial class WatchedElements
                 return isFast;
             }
 
-            public static ref T Element<T>(T[] items, long index) where T : struct
+            public static ref T Element<T>(T[] items, long index)
             {
                 t_arrays ??= [];
                 t_arrays.Remove(items);
@@ -38,7 +39,7 @@ internal static partial class WatchedElements
                 return ref VelaLoops.Element(items, index);
             }
 
-            public static ref T Add<T>(ref T start, nint distance) where T : struct
+            public static ref T Add<T>(ref T start, nint distance)
             {
                 // The element has to be in the array of the reference, and not in another one.
                 foreach (var items in t_arrays!.OfType<T[]>().Reverse())
@@ -57,17 +58,34 @@ internal static partial class WatchedElements
         """;
 
     /// <summary>Runs an optimized program that tests its elements, and returns how many fast loops it has started.</summary>
-    public static (string Output, int FastLoops) Run(string source)
+    /// <param name="part">What the condition of a loop has to have for the count.</param>
+    public static (string Output, int FastLoops) Run(string source, string part = "unchecked(")
     {
-        var output = GeneratedProgram.Prepare(source, optimize: true, Change)();
+        var output = GeneratedProgram.Prepare(source, optimize: true, generated => Change(generated, part))();
         var parts = output.Split(FastLoop);
         return (string.Concat(parts), parts.Length - 1);
     }
 
-    private static string Change(string generated) => Condition().Replace(generated, "if ($1Watch.Loop($2))$3")
+    /// <summary>Checks that a program does the same with the optimizer, and that it starts as many fast loops as expected.</summary>
+    public static string RunBothWays(string source, int fastLoops)
+    {
+        var expected = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n");
+        var (actual, count) = Run(source);
+        Assert.Equal(expected, actual.ReplaceLineEndings("\n"));
+        Assert.Equal(fastLoops, count);
+        return expected;
+    }
+
+    private static string Change(string generated, string part) => Condition().Replace(
+            Row().Replace(generated, "$1 = null!;"),
+            condition => condition.Value.Contains(part, StringComparison.Ordinal) ? condition.Result("if ($1Watch.Loop($2))$3") : condition.Value)
         .Replace("VelaLoops.Element(", "Watch.Element(", StringComparison.Ordinal)
         .Replace("global::System.Runtime.CompilerServices.Unsafe.Add(", "Watch.Add(", StringComparison.Ordinal) + Watch;
 
     [GeneratedRegex(@"if \((!?)(.*\bunchecked\(.*)\)(\r?)$", RegexOptions.Multiline)]
     private static partial Regex Condition();
+
+    // The condition gives a row to this variable. C# does not see that when the condition is an argument.
+    [GeneratedRegex(@"^(\s*\S+ __velaLinear[0-9]+Row[0-9]+);", RegexOptions.Multiline)]
+    private static partial Regex Row();
 }

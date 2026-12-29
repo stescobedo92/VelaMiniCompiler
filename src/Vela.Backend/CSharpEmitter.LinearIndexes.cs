@@ -132,8 +132,16 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>What the compiler knows about the indexes of a loop.</summary>
-    private sealed class LinearLoop(string prefix, LinearRange? range)
+    private sealed class LinearLoop(string prefix, LinearRange? range, SyntaxNode syntax)
     {
+        private HashSet<ExpressionSyntax>? _targets;
+
+        public SyntaxNode Syntax { get; } = syntax;
+
+        /// <summary>Gets the variables and the elements that the loop changes.</summary>
+        public HashSet<ExpressionSyntax> Targets => _targets ??= OperationTree.Walk(Syntax).OfType<AssignmentExpressionSyntax>()
+            .Select(static assignment => assignment.Target).ToHashSet<ExpressionSyntax>(ReferenceEqualityComparer.Instance);
+
         public string Prefix { get; } = prefix;
 
         /// <summary>Gets the numbers of a <c>for</c> loop, or null for a <c>while</c> loop.</summary>
@@ -152,6 +160,15 @@ internal sealed partial class CSharpEmitter
         public List<LinearBase> Bases { get; } = [];
 
         public List<LinearElements> Rows { get; } = [];
+
+        /// <summary>Gets the rows of tables that are the same in all iterations.</summary>
+        public List<LinearRow> FixedRows { get; } = [];
+
+        /// <summary>Gets the row that each index reads, or null when it is not the same in all iterations.</summary>
+        public Dictionary<IndexExpressionSyntax, LinearRow?> RowReads { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Gets or sets whether no iteration changes the rows of a table, or null when nobody has looked at it.</summary>
+        public bool? KeepsRows { get; set; }
 
         public Dictionary<IndexExpressionSyntax, (LinearElements Row, long Offset)> Elements { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -218,7 +235,7 @@ internal sealed partial class CSharpEmitter
 
         var prefix = "__velaLinear" + identifier;
         var linearRange = new LinearRange(start, end, range.IsInclusive, prefix + "Last", step, "__velaRangeStep" + identifier, stride.Min > 0);
-        var linear = new LinearLoop(prefix, linearRange);
+        var linear = new LinearLoop(prefix, linearRange, loop.Body);
         var name = loop.Syntax.Identifier.Text;
         HideAssigned(linear, loop.Body);
         linear.Names[name] = LinearIndex.OfVariable(name, numbers);
@@ -617,6 +634,8 @@ internal sealed partial class CSharpEmitter
                     : null;
             case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation:
                 return LinearIndexOf(negation.Operand, linear, scope) is { } operand ? LinearIndex.Combine(TokenKind.Minus, LinearIndex.OfNumber(0), operand) : null;
+            case MemberAccessExpressionSyntax { Member.Text: "length", Receiver: IndexExpressionSyntax index } when LinearRowOf(index, linear, scope) is { IsPlain: true } row:
+                return LinearIndex.OfName(row.Name + ".Length", ValueRange.Count);
         }
 
         // The rest has to be the same in all the iterations. A function value could change a variable that it shares.
@@ -640,9 +659,15 @@ internal sealed partial class CSharpEmitter
 
     private bool TryAddElement(IndexExpressionSyntax index, LinearLoop linear, LoopState state, Scope scope)
     {
-        if (index.Receiver is not NameExpressionSyntax { Identifier.Text: var array } || linear.Names.ContainsKey(array)
-            || !scope.TryLookup(array, out var variable) || variable.Items is not { } items
-            || LinearIndexOf(index.Index, linear, scope) is not { } form || form.Range.Max < 0 || form.Range.Min >= Array.MaxLength
+        if (LinearRowOf(index, linear, scope) is not null)
+        {
+            return true;
+        }
+
+        if (LinearArrayOf(index.Receiver, linear, scope) is not { Items: var items, Element: var element }
+            // Making the new row takes much more time than testing where it goes.
+            || (element.Name == "Array" && linear.Targets.Contains(index))
+            || LinearIndexOf(index.Index, linear, scope) is not { } form || !CanBeIndex(form)
             || IntervalOf(form, linear, state) is not { } interval || BaseOf(form, linear) is not { } known)
         {
             return false;

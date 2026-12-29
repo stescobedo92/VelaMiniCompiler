@@ -606,7 +606,7 @@ internal sealed partial class CSharpEmitter
             IndexExpressionSyntax index when LinearElement(index) is not null => index,
             IndexExpressionSyntax index => index with
             {
-                Receiver = StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
+                Receiver = IsFixedRow(index.Receiver) ? index.Receiver : StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
                 Index = StabilizeOperand(index.Index, scope, statementScope, isFieldReceiver: false, isRealIndex: HasRealElements(index.Receiver, scope))
             },
             _ => assignment.Target
@@ -1051,7 +1051,7 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(twinLoop);
             _writer.AppendGenerated(normalLoop);
         }
-        else if (linear is not null && (!canEndEarly || IsWorthwhile(linear, loop.Body))
+        else if (linear is not null && (!canEndEarly || IsWorthwhile(linear))
             && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
         {
             Decision(loop.Syntax, true, "Checked the indexes once");

@@ -490,8 +490,13 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Adds what the optimizer needs to know about reading an element of a list or an array.</summary>
-    private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source) =>
-        LinearElement(source) is { } element ? LinearRead(TestedRead(receiver, index, type, source), element, receiver.Type) : TestedRead(receiver, index, type, source);
+    private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
+    {
+        var read = TestedRead(receiver, index, type, source);
+        return LinearElement(source) is not { } element ? read
+            : IsTable(receiver.Type) ? LinearRowRead(read, element, receiver.Type, source)
+            : LinearRead(read, element, receiver.Type);
+    }
 
     private ExpressionResult TestedRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
     {
@@ -506,7 +511,7 @@ internal sealed partial class CSharpEmitter
         var result = new ExpressionResult(type, receiver.Items is { } items
             ? $"VelaElements.Get({items}, {index.Code}, {location})"
             : $"{receiver.Code}.Get({index.Code}, {location})");
-        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || receiver.Pure is not { } collection
+        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || (receiver.Elements ?? receiver.Pure) is not { } collection
             || index.Wide is { HasTestedFactors: true } || ElementIndex(index) is not { } place)
         {
             return result;
@@ -574,7 +579,7 @@ internal sealed partial class CSharpEmitter
         return !_optimize || !IsBuiltInCollection(receiver.Type) ? result : result with
         {
             Range = HasRange(type) ? ValueRange.Count : null,
-            Pure = receiver.Pure is not { } collection ? null
+            Pure = (receiver.Items is null ? receiver.Pure : receiver.Elements ?? receiver.Pure) is not { } collection ? null
                 : receiver.Items is { } items ? new PureValue($"{items}.{property}")
                 : new PureValue($"{collection.Code}.{property}") { Reads = [.. collection.Reads, receiver.Type + "." + property] }
         };

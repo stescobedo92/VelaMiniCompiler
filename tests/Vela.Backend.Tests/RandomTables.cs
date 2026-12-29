@@ -7,8 +7,9 @@ namespace Vela.Backend.Tests;
 /// <summary>
 /// Writes valid Vela programs with random loops over tables that one array keeps by rows. The indexes are sums and products of
 /// the variables of the loops and of numbers that can be very large, so many loops fail in the middle and some overflow.
+/// The programs can also have tables that are arrays of arrays, with rows that are missing, short or in two places.
 /// </summary>
-internal sealed partial class RandomTables(int seed)
+internal sealed partial class RandomTables(int seed, bool hasArraysOfArrays)
 {
     private const int Functions = 40;
     private const int Calls = 8;
@@ -17,6 +18,11 @@ internal sealed partial class RandomTables(int seed)
     private readonly StringBuilder _text = new();
     private readonly List<string> _indexes = [];
     private bool _hasRows;
+    private bool _hasLocalArrays;
+    private bool _isGeneric;
+
+    // Most of the loops with these indexes can read their rows before they start. With the others, most cannot.
+    private bool _hasUsualIndexes;
     private int _identifier;
 
     // The statements that change the variables of a while loop, or nothing in a for loop, whose variable never changes.
@@ -25,7 +31,7 @@ internal sealed partial class RandomTables(int seed)
     // How many of the indexes are from outside the current block, which can hide them.
     private int _outerIndexes;
 
-    public static string Create(int seed) => new RandomTables(seed).Write();
+    public static string Create(int seed, bool hasArraysOfArrays = false) => new RandomTables(seed, hasArraysOfArrays).Write();
 
     private string Write()
     {
@@ -58,6 +64,37 @@ internal sealed partial class RandomTables(int seed)
 
 
             """);
+        if (hasArraysOfArrays)
+        {
+            _text.Append("""
+                fn rows(t: Array<Array<Int>>) -> Void {
+                    var text = "  ";
+                    for i in 0..t.length {
+                        try { for x in t[i] { text += $"{x} "; } } catch VelaRuntimeException error { text += error.message; }
+                        text += "/ ";
+                    }
+                    print(text);
+                }
+
+                fn rows_of_reals(t: Array<Array<Double>>) -> Void {
+                    var text = "  ";
+                    for i in 0..t.length {
+                        try { for x in t[i] { text += $"{x} "; } } catch VelaRuntimeException error { text += error.message; }
+                        text += "/ ";
+                    }
+                    print(text);
+                }
+
+                fn change(t: Array<Array<Int>>, x: Int) -> Int { if x > 0 && x < t.length { t[x] = t[0]; } return x & 1; }
+                fn turn(x: Int, t: Array<Array<Int>>, y: Int = change(t, x)) -> Int { return y; }
+                fn after(x: Int, by: Int = 1) -> Int { return x + by; }
+                fn near(x: Int) -> Int { return x & 7; }
+                fn ask(x: Int, near: Fn<(Int), Int>) -> Int { return near(x); }
+
+
+                """);
+        }
+
         for (var index = 0; index < Functions; index++)
         {
             WriteFunction(index);
@@ -99,27 +136,102 @@ internal sealed partial class RandomTables(int seed)
             Line(1, $"d{name}[{_random.Next(size)}] = 1.7e308;");
         }
 
+        var tables = hasArraysOfArrays ? WriteTables(name, width) : string.Empty;
+        if (_isGeneric)
+        {
+            tables += $"t{name}, {Pick([$"u{name}[0]", $"a{name}"])}, ";
+        }
+
         Line(1, "try {");
-        Line(2, $"print($\"t{name} {{t{index}(a{name}, b{name}, d{name}, f{name}, {width}, {Number(width)}, {Number(1 + _random.Next(2))})}}\");");
+        Line(2, $"print($\"t{name} {{t{index}(a{name}, b{name}, d{name}, f{name}, {tables}{width}, {Number(width)}, {Number(1 + _random.Next(2))})}}\");");
         Line(1, "} catch VelaRuntimeException error {");
         Line(2, "print(error.message);");
         Line(1, "}");
         Line(1, $"show(a{name}, b{name}, d{name}, f{name});");
+        if (hasArraysOfArrays)
+        {
+            Line(1, $"rows(t{name}); rows(u{name}); rows_of_reals(g{name}); rows(w{name}[0]);");
+        }
 
         string Number(int usual) => _random.Next(8) == 0
             ? Pick(["2147483647", "-2147483647 - 1", "46341", "65536", "-1", "0", "1073741824", "2147483646", "-5"])
             : usual.ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Writes the tables of a call, and returns its arguments with them.</summary>
+    private string WriteTables(string name, int width)
+    {
+        var height = Math.Max(1, width + (_random.Next(4) == 0 ? _random.Next(-3, 2) : 1));
+        foreach (var (table, type, create) in new[] { ("t", "Int", "ints"), ("u", "Int", "ints"), ("g", "Double", "reals") })
+        {
+            Line(1, $"let {table}{name} = Array<Array<{type}>>({height});");
+            Line(1, $"for i in 0..{height} {{ {table}{name}[i] = {create}({width} + {Pick(["1", "1", "0", "i % 3"])}, i); }}");
+        }
+
+        // One array can be a row of several tables, or be there twice, and a row can be shorter or missing.
+        var row = _random.Next(height).ToString(CultureInfo.InvariantCulture);
+        Line(1, _random.Next(8) switch
+        {
+            0 => $"t{name}[{row}] = a{name};",
+            1 => $"u{name}[{row}] = t{name}[0];",
+            2 => $"t{name}[{row}] = ints({_random.Next(width + 1)}, 5);",
+            3 => $"g{name}[{row}] = d{name};",
+            _ => string.Empty
+        });
+        if (_random.Next(5) == 0)
+        {
+            Line(1, $"let v{name} = Array<Array<Int>>({height}); for i in 0..{height} {{ if i != {row} {{ v{name}[i] = t{name}[i]; }} }}");
+        }
+        else
+        {
+            Line(1, $"let v{name} = {Pick(["t", "u"])}{name};");
+        }
+
+        Line(1, $"let w{name} = Array<Array<Array<Int>>>(3); w{name}[0] = u{name}; w{name}[1] = v{name}; w{name}[2] = t{name};");
+        if (_random.Next(6) == 0)
+        {
+            Line(1, $"if t{name}[0].length > 0 {{ t{name}[0][0] = {Pick(["2147483647", "-2147483647", "2147483000"])}; }}");
+        }
+
+        return $"t{name}, u{name}, v{name}, g{name}, w{name}, ";
+    }
+
     private void WriteFunction(int index)
     {
         _indexes.Clear();
-        Line(0, $"fn t{index}(a: Array<Int>, b: Array<Int>, d: Array<Double>, f: Array<Bool>, n: Int, m: Int, k: Int) -> Text {{");
+        var tables = hasArraysOfArrays ? "t: Array<Array<Int>>, u: Array<Array<Int>>, v: Array<Array<Int>>, g: Array<Array<Double>>, w: Array<Array<Array<Int>>>, " : string.Empty;
+        _isGeneric = hasArraysOfArrays && _random.Next(5) == 0;
+        if (_isGeneric)
+        {
+            tables += "o: Array<T>, item: T, ";
+        }
+
+        Line(0, $"fn t{index}{(_isGeneric ? "<T>" : string.Empty)}(a: Array<Int>, b: Array<Int>, d: Array<Double>, f: Array<Bool>, {tables}n: Int, m: Int, k: Int) -> Text {{");
         Line(1, "var total = 1;");
         Line(1, "var sum = 0.5;");
         Line(1, "var h = k;");
         Line(1, "var p = a;");
         Line(1, "let s = math.max(k, 1);");
+        if (hasArraysOfArrays)
+        {
+            Line(1, "var x = t;");
+
+            // It has the name of a function that changes nothing, and it does.
+            if (_random.Next(6) == 0)
+            {
+                Line(1, $"let near = fn(x: Int) -> Int {{ if x > 0 && x < t.length {{ t[x{Pick(["", " - 1"])}] = {Pick(["u[0]", "p", "t[0]"])}; }} return x & 3; }};");
+            }
+        }
+
+        _hasUsualIndexes = hasArraysOfArrays && _random.Next(3) > 0;
+
+        // These arrays are not objects: one has a place in the stack, and the other one has a bit for each element.
+        _hasLocalArrays = hasArraysOfArrays && _random.Next(4) == 0;
+        if (_hasLocalArrays)
+        {
+            Line(1, "let few = Array<Int>(8);");
+            Line(1, "let bits = Array<Bool>(1024);");
+        }
 
         // Without them, some loops would have two billion iterations.
         Line(1, "let q = math.min(m, 500);");
@@ -234,7 +346,7 @@ internal sealed partial class RandomTables(int seed)
         WriteBlock(3, 1 + _random.Next(5), 0);
         if (_random.Next(12) == 0)
         {
-            Line(3, Pick(["h += 1;", "p = b;"]));
+            Line(3, Pick(hasArraysOfArrays ? ["h += 1;", "p = b;", "x = v;", "x = u;"] : ["h += 1;", "p = b;"]));
         }
 
         Line(2, "}");
@@ -258,6 +370,29 @@ internal sealed partial class RandomTables(int seed)
         if (_steps.Length > 0 && _random.Next(6) == 0)
         {
             Line(level, _random.Next(12) == 0 ? $"switch {Value(0)} {{ case 1 {{ {Pick(_steps)} }} default {{ total += 1; }} }}" : Pick(_steps));
+            return;
+        }
+
+        if (hasArraysOfArrays && _random.Next(3) == 0)
+        {
+            Line(level, _random.Next(27) switch
+            {
+                24 when _isGeneric => $"o[{RowIndex()}] = item;",
+                24 or 25 => $"total += near({Pick(["c", "c", Row, "k"])});",
+                26 => _random.Next(3) switch
+                {
+                    0 => $"total += ask({Pick(["c", "c", Row])}, near);",
+                    1 => $"total += turn({Pick(["c", "c", Row])}, {Pick(["t", "u", "v", "x"])});",
+                    _ => $"total += after({Pick(["c", "k"])});"
+                },
+                0 => $"{Pick(["t", "u", "x"])}[{RowIndex()}] = {Pick(["t", "v", "x"])}[{RowIndex()}];",
+                1 => $"{Pick(["t", "u"])}[{RowIndex()}] = p;",
+                < 7 => $"g[{RowIndex()}][{ColumnIndex()}] {Pick(["=", "+=", "*="])} {Real(1)};",
+                < 9 => $"w[{TableIndex()}][{RowIndex()}][{ColumnIndex()}] {Pick(["=", "+="])} {Value(1)};",
+                < 14 when _hasLocalArrays => Pick([$"few[{ColumnIndex()}] {Pick(["=", "+="])} {Value(1)};", $"total += few[{ColumnIndex()}];", $"if bits[{ColumnIndex()}] {{ total += 1; }}", $"bits[{Index(0)}] = {Condition()};"]),
+                9 => $"if k > 0 {{ let line = {Pick(["t", "u"])}[{RowIndex()}]; line[{ColumnIndex()}] = {Value(1)}; total += line[{ColumnIndex()}]; }}",
+                _ => $"{Pick(["t", "u", "v", "x"])}[{RowIndex()}][{ColumnIndex()}] {Pick(["=", "=", "+=", "-="])} {Value(1)};"
+            });
             return;
         }
 
@@ -311,6 +446,18 @@ internal sealed partial class RandomTables(int seed)
 
     private string Row => _hasRows ? "r" : "k";
 
+    private string TableIndex() => _hasUsualIndexes ? Pick(["0", "1", "2", "k"]) : RowIndex();
+
+    private string RowIndex() => _hasUsualIndexes ? Pick([Row, Row, Row, Row, "0", "k", "k - 1", _random.Next(4) == 0 ? "c" : $"n - 1 - {Row}"]) : Changed(_indexes.Count > 0 && _random.Next(8) == 0 ? _indexes[_random.Next(_indexes.Count)] : Pick(
+        [Row, Row, Row, $"{Row} - 1", $"{Row} + 1", "0", "1", "k", "k - 1", "c", "c", "c - 1", $"n - 1 - {Row}", "m * m - m * m + 1", "c / 2", "b[k]"]));
+
+    private string ColumnIndex() => _hasUsualIndexes ? Changed(Pick(["c", "c", "c", "c", _random.Next(4) == 0 ? "c - 1" : "c", "0", Row]))
+        : _random.Next(8) == 0 ? Index(0)
+        : Changed(Pick(["c", "c", "c", "c", "c - 1", "c + 1", "c - k", "n - 1 - c", Row, "0", "k", "a[c] % 4", "c * 2"]));
+
+    // In a while loop with two variables, the index can have the other one.
+    private string Changed(string index) => _steps.Length > 0 && _random.Next(3) == 0 ? LoopVariable().Replace(index, "e") : index;
+
     private string Index(int depth)
     {
         var index = AnyIndex(depth);
@@ -319,6 +466,11 @@ internal sealed partial class RandomTables(int seed)
 
     private string AnyIndex(int depth)
     {
+        if (_hasUsualIndexes)
+        {
+            return Pick(["c", "c", "c + 1", $"{Row} * n + c", Row]);
+        }
+
         if (_indexes.Count > 0 && _random.Next(3) == 0)
         {
             return _indexes[_random.Next(_indexes.Count)] + Pick(["", "", " - 1", " + 1", " + n", " - n"]);
@@ -374,7 +526,16 @@ internal sealed partial class RandomTables(int seed)
         _ => $"{Value(0)} {Pick(["<", ">", "=="])} {Value(1)}"
     };
 
-    private string Value(int depth) => _random.Next(depth == 0 ? 6 : 12) switch
+    private string Value(int depth) => hasArraysOfArrays && _random.Next(2) == 0 ? Element() : AnyValue(depth);
+
+    private string Element() => _random.Next(8) switch
+    {
+        0 => $"w[{TableIndex()}][{RowIndex()}][{ColumnIndex()}]",
+        1 => $"{Pick(["t", "x"])}[{RowIndex()}].length",
+        _ => $"{Pick(["t", "u", "v", "x"])}[{RowIndex()}][{ColumnIndex()}]"
+    };
+
+    private string AnyValue(int depth) => _random.Next(depth == 0 ? 6 : 12) switch
     {
         < 4 => $"{Pick(["a", "b", "p"])}[{Index(depth)}]",
         4 => Pick(["c", "1", "2", Row, "total"]),
@@ -386,7 +547,9 @@ internal sealed partial class RandomTables(int seed)
         _ => $"{Value(depth - 1)} + 1"
     };
 
-    private string Real(int depth) => _random.Next(depth == 0 ? 4 : 8) switch
+    private string Real(int depth) => hasArraysOfArrays && _random.Next(2) == 0 ? $"g[{RowIndex()}][{ColumnIndex()}]" : AnyReal(depth);
+
+    private string AnyReal(int depth) => _random.Next(depth == 0 ? 4 : 8) switch
     {
         < 3 => $"d[{Index(depth)}]",
         3 => Pick(["1.5", "sum", "Double(c)", "0.25"]),

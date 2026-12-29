@@ -70,7 +70,7 @@ internal sealed partial class CSharpEmitter
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         try
         {
-            var linear = new LinearLoop("__velaLinear" + _rangeIdentifier.ToString(CultureInfo.InvariantCulture), null);
+            var linear = new LinearLoop("__velaLinear" + _rangeIdentifier.ToString(CultureInfo.InvariantCulture), null, loop.Syntax);
             HideAssigned(linear, loop.Syntax);
             FindCounters(loop.Syntax, linear, scope);
             if (linear.Counters.Count == 0 || LinearWhileText(loop, linear, scope, returnType) is not { } text)
@@ -102,16 +102,16 @@ internal sealed partial class CSharpEmitter
             linear.IsCondition = false;
             _ = FindLinear(loop.Body, linear, body, scope);
             var used = linear.UsedCounters.ToArray();
-            if (!IsWorthwhile(linear, loop.Syntax) || !TryAddTests(linear)
+            if (!IsWorthwhile(linear) || !TryAddTests(linear)
                 // Each statement that changes one of them has to change the variable of this loop.
                 || Array.Exists(used, counter => linear.Changes.Values.Count(change => linear.Counters[change.Counter] == counter) != counter.Statements))
             {
                 return null;
             }
 
-            // These tests go first, because they fail when the loop has few iterations left.
+            // These tests go first, because they fail when the loop has few iterations left. They can use the length of a row.
             var others = (linear.MinimumIterations - 1).ToString(CultureInfo.InvariantCulture);
-            linear.Tests.InsertRange(0, used.Select(counter => body[counter.Form.Variable!]).Where(static interval => interval.HasLimits)
+            linear.Tests.InsertRange(FirstTestWithRows(linear, used.Select(counter => body[counter.Form.Variable!])), used.Select(counter => body[counter.Form.Variable!]).Where(static interval => interval.HasLimits)
                 .Select(interval => $"{interval.High!.Code} - {interval.Low!.Code} >= {others}"));
 
             var names = used.Select(static counter => counter.Symbol.CSharpCode).ToArray();
@@ -157,14 +157,14 @@ internal sealed partial class CSharpEmitter
     /// Whether a loop that can end soon saves enough with the elements that it finds: an index with arithmetic, or more elements
     /// than the ones that it changes.
     /// </summary>
-    private static bool IsWorthwhile(LinearLoop linear, SyntaxNode loop)
+    private static bool IsWorthwhile(LinearLoop linear)
     {
         // An element that repeats is only found once. One that changes has to wait for the memory anyway.
         var elements = linear.Elements.DistinctBy(static each => each.Value).ToArray();
-        var changes = OperationTree.Walk(loop).OfType<AssignmentExpressionSyntax>().Select(static assignment => assignment.Target).OfType<IndexExpressionSyntax>()
-            .Where(linear.Elements.ContainsKey).Select(target => linear.Elements[target]).Distinct().Count();
+        var changes = linear.Elements.Where(each => linear.Targets.Contains(each.Key)).Select(static each => each.Value).Distinct().Count();
         var operations = elements.Select(static each => each.Key.Index).Concat(linear.Values.Keys).Sum(static index => OperationTree.Walk(index).Count(static node => node is BinaryExpressionSyntax));
-        return elements.Length + operations > 1 && changes < elements.Length + operations;
+        var work = elements.Length + operations + linear.FixedRows.Count;
+        return work > 1 && changes < work;
     }
 
     /// <summary>
@@ -209,6 +209,11 @@ internal sealed partial class CSharpEmitter
         if (linear.Range is { } range)
         {
             _writer.WriteLine(LastNumber(range));
+        }
+
+        foreach (var row in LinearRowDeclarations(linear))
+        {
+            _writer.WriteLine(row);
         }
 
         // The normal loop goes first, so the processor finds it without a jump. It is the one of the loops with few iterations.

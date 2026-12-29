@@ -643,13 +643,5 @@ public sealed class LinearIndexTests
         }
         """, fastLoops);
 
-    /// <summary>Checks that a program does the same with the optimizer, and that it starts as many fast loops as expected.</summary>
-    private static string Run(string source, int fastLoops)
-    {
-        var expected = GeneratedProgram.RunBothWays(source).ReplaceLineEndings("\n");
-        var (actual, count) = WatchedElements.Run(source);
-        Assert.Equal(expected, actual.ReplaceLineEndings("\n"));
-        Assert.Equal(fastLoops, count);
-        return expected;
-    }
+    private static string Run(string source, int fastLoops) => WatchedElements.RunBothWays(source, fastLoops);
 }

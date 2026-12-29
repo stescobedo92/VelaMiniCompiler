@@ -162,7 +162,7 @@ fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
 Todos los índices se comprueban. En un bucle como el interior, donde cada vuelta cambia los índices en la misma cantidad, el programa comprueba el primero y el último antes de empezar y después usa las celdas directamente. Si alguno de los dos no existe, comprueba cada celda como siempre, y falla en la misma y con el mismo mensaje.
 
 - Funciona en un bucle que no tiene otro dentro: un `for` sobre un rango de `Int`, o un `while` cuya condición limita una variable que solo crece o solo disminuye, como en `while j >= 0 && values[j] > x`. La cantidad tiene que ser un número escrito en el código, como en `j -= 1`.
-- El arreglo tiene números o `Bool`. Es una variable o un parámetro, y el bucle no le asigna otro arreglo. Si es un campo, dale un nombre antes del bucle: `let cells = grid.cells;`. Haz lo mismo con un campo, o con el `count` de una lista, que aparece en el índice o en la condición de un `while`: `let width = grid.width;`. Un `List` comprueba cada índice.
+- El arreglo tiene números o `Bool`, o es una tabla hecha con filas así: [míralo más abajo](#rows). Es una variable o un parámetro, y el bucle no le asigna otro arreglo. Si es un campo, dale un nombre antes del bucle: `let cells = grid.cells;`. Haz lo mismo con un campo, o con el `count` de una lista, que aparece en el índice o en la condición de un `while`: `let width = grid.width;`. Un `List` comprueba cada índice.
 - El índice se calcula con `+`, `-` y `*`, y en él solo cambia la variable del bucle. En `values[order[i]]`, solo `order[i]` se comprueba antes del bucle.
 - Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
 - Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
@@ -173,12 +173,38 @@ La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucl
 Nadie sabe cuántas vueltas tiene un `while`, ni un `for` con `break` o `return`. Esos comprueban cada celda en las dos primeras, y después el primer y el último índice de las demás, si se cumple todo esto:
 
 - El cuerpo es corto, y no tiene `break` y `continue` a la vez. Las operaciones de los índices también cuentan, así que un cuerpo con dos condiciones sobre varias celdas de una tabla puede ser demasiado largo. Un nombre para un índice que se repite lo acorta.
-- Un índice tiene operaciones, como `table[row * width + column]`, o el bucle usa dos celdas distintas o más, con índices como los de arriba, y no las cambia todas. Un `while` que solo busca `a[i]` o lo suma a un total comprueba todos los índices, y también uno que intercambia `a[i]` y `a[j]`.
+- Un índice tiene operaciones, como `table[row * width + column]`, o el bucle usa dos celdas distintas o más, con índices como los de arriba, y no las cambia todas, o usa [una fila de una tabla](#rows). Un `while` que solo busca `a[i]` o lo suma a un total comprueba todos los índices, y también uno que intercambia `a[i]` y `a[j]`.
 - Un `while` está en una función sin valores de función y sin `try`.
 
-En un `for`, la mejora empieza en las filas de dos o tres celdas. Un `while`, o un `for` con `break` o `return`, necesita filas más largas: con menos de cuatro celdas las comprueba todas. La mejora crece con la longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto.
+En un `for`, la mejora empieza en las filas de dos o tres celdas. Un `while`, o un `for` con `break` o `return`, necesita filas más largas: con menos de cuatro celdas las comprueba todas. La mejora crece con la longitud. Un bucle que casi siempre tiene cero vueltas, o una sola, tarda más, porque además tiene que averiguar que es corto. Uno que compara dos filas, y encuentra una diferencia en las primeras celdas, puede tardar hasta el doble.
 
 `vela build --optimization-report` muestra estos bucles con el texto `Checked the indexes once`. Uno que además guarda un elemento para la vuelta siguiente, como `a[i - 1]`, puede mostrar en su lugar `Reused elements across iterations`.
+
+### Una tabla hecha con filas {#rows}
+
+Un `Array<Array<Int>>` guarda cada fila en su propio arreglo, así que `table[row][column]` busca primero la fila y después la celda. Cuando la fila es la misma en todas las vueltas, el bucle interior la busca una sola vez:
+
+```vela
+fn shortest(paths: Array<Array<Int>>, count: Int) -> Void {
+    for middle in 0..count {
+        for from in 0..count {
+            for to in 0..count {
+                let other = paths[from][middle] + paths[middle][to];
+                if other < paths[from][to] {
+                    paths[from][to] = other;
+                }
+            }
+        }
+    }
+}
+```
+
+- Las filas tienen números o `Bool`. Las filas de una tabla también pueden ser tablas, como en `cube[z][y][x]`. Con un `List` de filas, la mayoría de los bucles busca la fila en cada vuelta.
+- El bucle no pone otra fila en ninguna tabla, y solo llama a funciones que son una sola operación aritmética, como `math.max`. Si llama a un método, a `print`, a una función con un `if` o a una función guardada en una variable, o si tiene un `switch` o un `$"..."`, busca la fila en cada vuelta.
+- Una fila que no existe solo falla cuando el programa la usa, en la misma vuelta y con el mismo mensaje de siempre. Un bucle con un `if` que se salta una fila que no existe, como la anterior a la primera, tarda más que sin esta mejora: hasta 1,7 veces con filas de 3 celdas, y 1,2 veces con 40. Usa para esas filas un bucle sin esa parte.
+- En un bucle sobre una columna, como `table[row][0]` para cada `row`, el programa comprueba la primera fila y la última antes del bucle, y la celda de cada una en su vuelta.
+
+Un solo arreglo con `row * width + column` sigue ocupando menos memoria, y sus filas están juntas.
 
 ## Comparar dos versiones {#compare}
 

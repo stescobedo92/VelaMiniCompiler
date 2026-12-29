@@ -93,6 +93,11 @@ internal sealed partial class CSharpEmitter
             if (linear is not null)
             {
                 _writer.WriteLine(LastNumber(linear.Range!));
+                foreach (var row in LinearRowDeclarations(linear))
+                {
+                    _writer.WriteLine(row);
+                }
+
                 conditions.Add(LinearCondition(linear));
                 declarations.AddRange(LinearDeclarations(linear));
             }

@@ -1808,7 +1808,7 @@ internal sealed partial class CSharpEmitter
                 {
                     Build = () => place is null ? ElementPut(receiver, indexValue.Code, element.Code, location) : $"(({place}) = {element.Code})",
                     Write = () => WriteAt(indexValue.Code, element.Code),
-                    Store = receiver.Pure is not { } target || ElementIndex(indexValue) is not { } position ? null : new PendingStore(element)
+                    Store = (receiver.Elements ?? receiver.Pure) is not { } target || ElementIndex(indexValue) is not { } position ? null : new PendingStore(element)
                     {
                         Memory = receiver.Type + "[]",
                         Place = $"{target.Code}[{position}]",
@@ -3540,6 +3540,12 @@ internal sealed partial class CSharpEmitter
 
         /// <summary>Gets the C# variable that has the elements, when the value is an array.</summary>
         public string? Items { get; init; }
+
+        /// <summary>
+        /// Gets code with the elements of a row that a loop has found, or without any when the row is missing. Only the reading of a
+        /// real number can use it: a missing element is not a number, and the repetition of the arithmetic fails where it should.
+        /// </summary>
+        public PureValue? Elements { get; init; }
 
         public int? FixedLength { get; init; }
         public bool IsSpan { get; init; }
