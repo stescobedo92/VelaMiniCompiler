@@ -158,7 +158,7 @@ public sealed class FlatBranchTests
         Assert.Equal(1, CountFlat(code));
 
         // The product by a constant is faster, so the mask goes to the other factor.
-        Assert.Contains("VelaNumeric.Multiply(3L, (n & ~__velaMask0)", code, StringComparison.Ordinal);
+        Assert.Contains("VelaProducts.LongBy3((n & ~__velaMask0)", code, StringComparison.Ordinal);
     }
 
     [Theory]

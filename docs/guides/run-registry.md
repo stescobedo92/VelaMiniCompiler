@@ -35,7 +35,10 @@ documentation.
 
 The server signs every publication with the targets key. If that key is stolen,
 the root key replaces it, and clients accept the change. If the root key is lost
-or stolen, every client has to trust a new root by hand.
+or stolen, every client has to trust a new root by hand. To start the server with that
+one, run `init-trust` with another folder, leave only the new files in the keys directory
+of the server and delete the folder `tuf` of its data directory. Then make the next
+[backup](#backup) in an empty folder.
 
 ## 2. Try it on your computer {#local}
 
@@ -77,7 +80,7 @@ The container listens on port 8080 as user 1654, without a shell. Copy
 
 ```sh
 sudo chown -R 1654:1654 keys && sudo chmod -R u=rX,go= keys
-docker network create --subnet 172.30.0.0/24 registry
+docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 registry
 docker run -d --name registry --network registry --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
   --log-opt max-size=50m --log-opt max-file=5 \
@@ -116,6 +119,66 @@ New accounts are closed by default. `Registry__Registration=open` lets anyone
 register. The [settings](/registry-security#configuration) are environment
 variables.
 
+### Encrypt the connection of the proxy {#internal-https}
+
+In the example only the containers of one Docker network can see the traffic between the
+proxy and the server. If other computers or programs share that network, or the proxy is
+on another computer, use HTTPS there too, because the passwords travel on it. Create a
+certificate for the name `registry`:
+
+```sh
+mkdir tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 365 \
+  -subj /CN=registry -addext subjectAltName=DNS:registry \
+  -keyout tls/registry.key -out tls/registry.pem
+cp tls/registry.pem registry.pem
+sudo chown -R 1654:1654 tls && sudo chmod -R u=rX,go= tls
+```
+
+Add these options to `docker run`:
+
+```sh
+  -v "$PWD/tls:/tls:ro" \
+  -e ASPNETCORE_HTTPS_PORTS=8443 \
+  -e Kestrel__Certificates__Default__Path=/tls/registry.pem \
+  -e Kestrel__Certificates__Default__KeyPath=/tls/registry.key \
+```
+
+Give Caddy the file `registry.pem`, so that it accepts only this server:
+
+```text
+packages.example {
+    reverse_proxy https://registry:8443 {
+        transport http {
+            tls_trust_pool file /etc/caddy/registry.pem
+        }
+    }
+}
+```
+
+Port 8080 keeps answering without encryption for `healthcheck`, so do not publish it.
+Replace the certificate before the 365 days end and restart both.
+
+Encryption does not say who connects. The server believes the address that a trusted
+proxy reports, so `Registry__TrustedProxies` must have only the address of the proxy when
+something else shares the network. Otherwise that something chooses an address for each
+attempt, and the limits of wrong passwords do not stop it. In the network of the example,
+start Caddy with `--ip 172.30.0.2` and use `Registry__TrustedProxies=172.30.0.2`. Docker
+gives the other containers an address of `--ip-range`, so none of them gets that one. A
+network without this option can give it to another container: [save the
+log](#upgrade) of its containers, remove them and the network, and create them again.
+
+If the proxy is on another computer:
+
+1. Publish the port on the private address of this one: `-p 10.0.0.5:8443:8443`.
+2. Put the address of the proxy in `Registry__TrustedProxies`. In Caddy, use
+   `reverse_proxy https://10.0.0.5:8443` and add `tls_server_name registry` below
+   `tls_trust_pool`.
+3. Let only the proxy reach the port, with the firewall of your network or of your
+   provider. `-p` chooses the address that listens, not who can connect, and the rules of
+   `ufw` do not apply to the ports that Docker publishes. The rules for one computer go
+   in the [`DOCKER-USER` chain](https://docs.docker.com/engine/network/firewall-iptables/).
+
 ## 4. Or export a static feed {#static}
 
 Put the `.vpkg` files in a folder and export them:
@@ -128,7 +191,9 @@ vela-registry export-static --packages packages --out site/v3 \
 `--public-url` is the address of the folder that will contain `index.json`. It
 can be below another path. The command checks each package like the server does,
 and one invalid file stops it. It replaces a previous export completely, and
-refuses any other folder that is not empty.
+refuses any other folder that is not empty. It keeps the roots of the previous export and
+refuses another root with the number of one of them, because clients would reject it. In an
+empty folder it cannot compare them, so keep every `N.root.json` in `trust/keys`.
 
 `add`, `restore` and `search` work against the result. `push` answers that the
 registry is read-only.
@@ -153,7 +218,9 @@ another machine. It contains password hashes and email addresses, and not the
 signing keys: keep those separately.
 
 To restore, stop the server, put the copy in an empty data directory and start it
-again. It signs the restored state when it starts, and clients accept it.
+again. The keys directory needs every `N.root.json` of `trust/keys`, because the copy can be
+older than the last root. The server signs the restored state when it starts, and clients
+accept it.
 
 ### Upgrade the server {#upgrade}
 
@@ -170,6 +237,24 @@ version of vela-registry.` The backup is the only way back.
 To go back, stop the server and restore the backup with the old version. Everything
 published after the backup is lost, so check the upgrade soon.
 
+The image also has .NET and parts of Ubuntu, which get their own security updates. Build it
+again every month, also when the registry has no new version. `--pull` brings the newest
+base images:
+
+```sh
+docker build --pull -f src/Vela.Registry.Server/Dockerfile -t vela-registry .
+```
+
+The container that runs keeps the old image. Stop it, save its log and remove it. Docker
+deletes the log with the container:
+
+```sh
+docker stop registry
+docker logs registry > "registry-$(date +%F-%H%M%S).log" 2>&1 && docker rm registry
+```
+
+Then repeat the `docker run` command. The data is in the volume `registry-data`.
+
 ### Renew the root {#renew}
 
 A root lasts one year. The server warns in its log 60 days before it expires.
@@ -182,17 +267,32 @@ vela-registry renew-trust --dir trust
 Copy the files that the command names to the server and restart it. Clients follow
 the rotation without doing anything, and the fingerprint you published before
 still works, because the old key signs the new root. `--new-targets-key` also
-replaces the targets key: use it when the server may have been compromised.
+replaces the targets key: use it when the server may have been compromised. No later root
+can name the replaced targets key again. If the command stops before its end, run it again,
+and then copy `targets.key.pem` too.
+
+The folder `tuf` of the data directory has every root that the server has published. If
+`trust/keys` does not have one of them, copy it from there, with the `targets.key.pem` of
+the server, before you run the command. Clients reject another root with the same number,
+and the server does not start with it.
+
+`--new-root-key` replaces the root key, for example when other people will keep it. The
+old key signs the new root for the last time and stays in `offline` as
+`root.key.pem.old`. Add the new one to your backup, and delete the old one from there only
+when the server has started with the new root. If somebody else has the old key, this is
+not enough: that person can sign another root for the clients that have not seen yours.
+Publish the new fingerprint and ask everyone to trust the registry again with it.
 
 ### Watch the log {#log}
 
-`docker logs --timestamps registry` shows the [security log](/registry-security#security-log): who
-signed in, published or changed an account, from which address, and what was refused.
-Many `refused` lines for one account mean that somebody is guessing its password.
-For a program that collects your logs, `Logging__Console__FormatterName=json` and
-`Logging__Console__FormatterOptions__TimestampFormat=O` write each event as one line of
-JSON with its time. The example keeps the last 250 MB. The lines contain names and addresses of people, so
-decide who can read them and for how long you keep them.
+`docker logs registry` shows the [security log](/registry-security#security-log): when and
+from which address somebody signed in, published or changed an account, and what was
+refused. Many `refused code=invalid_credentials` lines for one account mean that somebody
+is guessing its password.
+
+For a program that collects your logs, `Logging__Console__FormatterName=json` writes each
+event as one line of JSON. The example keeps the last 250 MB. The lines contain names and
+addresses of people, so decide who can read them and for how long you keep them.
 
 If somebody has entered an account, `reset-password` ends their sessions, API keys and
 requests in progress. `disable-account` closes the account and also removes what it

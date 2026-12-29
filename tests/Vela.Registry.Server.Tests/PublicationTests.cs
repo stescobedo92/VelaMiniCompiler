@@ -181,6 +181,7 @@ public sealed class PublicationTests
     [InlineData("acme.demo", "1.0.0", "icon = \"missing.png\"", "")]
     [InlineData("acme.demo", "1.0.0", "", "acme.core = { path = \"../core\" }")]
     [InlineData("acme.demo", "1.0.0", "", "acme.core = { version = \"1.0.0\", source = \"https://elsewhere.test/v3/index.json\" }")]
+    [InlineData("acme.demo", "1.0.0", "", "acme.core = { version = \"1.0.0\", source = \"file:///registry/%00\" }")]
     [InlineData("acme.demo", "1.0.0", "", "acme.core = \"not a range\"")]
     public async Task InvalidManifestsAreRejected(string name, string version, string manifest, string dependencies)
     {
@@ -352,6 +353,10 @@ public sealed class PublicationTests
         await WaitUntilAsync(() => Directory.GetDirectories(registry.UploadsPath).Length == 0);
         using var reader = new StreamReader(connection.GetStream());
         Assert.Equal("HTTP/1.1 408 Request Timeout", await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+        lock (registry.Log)
+        {
+            Assert.Single(registry.Log, static line => line.Contains("refused code=upload_timeout ", StringComparison.Ordinal));
+        }
 
         // The place is free again. On a busy computer this upload can also need more time than the limit of the test.
         using var next = await registry.PushAsync(TestArchive.Create(), key);

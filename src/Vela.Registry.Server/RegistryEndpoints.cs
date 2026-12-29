@@ -118,14 +118,14 @@ internal static class RegistryEndpoints
             guard.EnsureBrowserWrite(context);
             var account = await accounts.RegisterAsync(request, context.RequestAborted);
             log.Changed(context, "account-registered", account: account.Handle);
-            await guard.SignInAsync(context, account);
+            await SignInAsync(context, guard, log, account);
             return Results.Json(accounts.Me(account.Id), RegistryJsonContext.Default.MeResponse, statusCode: StatusCodes.Status201Created);
         }).RequireRateLimiting(AuthPolicy);
         auth.MapPost("/login", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, LoginRequest request) =>
         {
             guard.EnsureBrowserWrite(context);
             var account = await accounts.SignInAsync(request, ClientNetwork.Of(context), context.RequestAborted);
-            await guard.SignInAsync(context, account);
+            await SignInAsync(context, guard, log, account);
             log.Changed(context, "signed-in", account: account.Handle);
             return accounts.Me(account.Id);
         }).RequireRateLimiting(AuthPolicy);
@@ -176,7 +176,8 @@ internal static class RegistryEndpoints
             accounts.ApiKeys((await guard.RequireSessionAsync(context)).UserId));
         account.MapPost("/api-keys", static async (HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, ApiKeyRequest request) =>
         {
-            var key = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            var (key, token) = await accounts.CreateApiKeyAsync(await guard.RequireSessionAsync(context), request, context.RequestAborted);
+            guard.WriteCookie(context, token);
             log.Changed(context, "api-key-created", key.Id);
             return Results.Json(key, RegistryJsonContext.Default.CreatedApiKey, statusCode: StatusCodes.Status201Created);
         });
@@ -191,7 +192,7 @@ internal static class RegistryEndpoints
         account.MapPost("/sessions/{id}/end", static async (
             HttpContext context, RequestGuard guard, AccountService accounts, SecurityLog log, string id, ConfirmationRequest request) =>
         {
-            await accounts.EndSessionAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
+            guard.WriteCookie(context, await accounts.EndSessionAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted));
             log.Changed(context, "session-ended", id);
             return Results.NoContent();
         });
@@ -209,6 +210,15 @@ internal static class RegistryEndpoints
             log.Changed(context, "invitation-declined", id);
             return Results.NoContent();
         });
+    }
+
+    /// <summary>Opens a session, and records the ones that it ends.</summary>
+    private static async Task SignInAsync(HttpContext context, RequestGuard guard, SecurityLog log, ProvenAccount account)
+    {
+        foreach (var (id, handle) in await guard.SignInAsync(context, account))
+        {
+            log.Changed(context, "session-ended", id, account: handle);
+        }
     }
 
     private static void MapManagement(RouteGroupBuilder group)
@@ -243,9 +253,11 @@ internal static class RegistryEndpoints
             log.Changed(context, "owner-removed", id, handle.Trim().ToLowerInvariant());
             return Results.NoContent();
         });
-        group.MapPost("/packages/{id}/report", static async (HttpContext context, RequestGuard guard, PackageManager packages, string id, ReportRequest request) =>
+        group.MapPost("/packages/{id}/report", static async (
+            HttpContext context, RequestGuard guard, PackageManager packages, SecurityLog log, string id, ReportRequest request) =>
         {
             await packages.ReportAsync(await guard.RequireSessionAsync(context), id, request, context.RequestAborted);
+            log.Changed(context, "package-reported", id);
             return Results.NoContent();
         });
 

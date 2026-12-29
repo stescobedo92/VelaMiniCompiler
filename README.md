@@ -362,7 +362,8 @@ npm run docs:dev
 ```
 
 Legacy DocFX materials are under `docs/_archive/`; design plans live in
-`design/superpowers/`.
+`design/superpowers/`. The threat models and the security checks of each
+component are in [`design/security/`](design/security/README.md).
 
 ## License
 
