@@ -49,6 +49,12 @@ internal sealed partial class CSharpEmitter
         /// <summary>Everybody calls it.</summary>
         Called,
 
+        /// <summary>
+        /// A loop could expand it, but it chooses between two values. .NET only does it without a jump outside loops: the step of
+        /// a hash or of a random generator took up to three times as long in one, because the processor cannot guess the jump.
+        /// </summary>
+        Choosing,
+
         /// <summary>A loop can call the copy that .NET expands.</summary>
         Expandable,
 
@@ -78,8 +84,10 @@ internal sealed partial class CSharpEmitter
 
         var nodes = 0;
         var calls = 0;
+        var chooses = false;
         foreach (var node in OperationTree.Walk(function.Body))
         {
+            chooses |= BodySurvey.Chooses(node);
             switch (node)
             {
                 case BlockSyntax or ElseClauseSyntax or IfStatementSyntax or ReturnStatementSyntax or ExpressionStatementSyntax:
@@ -96,7 +104,7 @@ internal sealed partial class CSharpEmitter
             }
         }
 
-        return _bodyKinds[function] = BodyKind.Expandable;
+        return _bodyKinds[function] = chooses ? BodyKind.Choosing : BodyKind.Expandable;
     }
 
     /// <summary>Whether a call is written as one, but .NET only sees an operation or a new record.</summary>
@@ -202,6 +210,10 @@ internal sealed partial class CSharpEmitter
                 }
 
                 return string.Create(CultureInfo.InvariantCulture, $"{SiteMark}{site.Index}{SiteMark}");
+            case BodyKind.Choosing:
+                // .NET can expand a very short one by itself, so whoever calls it chooses too.
+                RecordOperation(call, LoopWork.Chooses);
+                return string.Empty;
             default:
                 return string.Empty;
         }
@@ -264,7 +276,7 @@ internal sealed partial class CSharpEmitter
     private void SummarizeBody(IEnumerable<SyntaxNode> code)
     {
         var body = _written!;
-        var isExpandable = body.Function is { } function && KindOf(function) != BodyKind.Called;
+        var isExpandable = body.Function is { } function && KindOf(function) is BodyKind.Expandable or BodyKind.AlwaysExpanded;
         var counts = body.Sites.Count == 0 ? [] : CountSites(_writer.Since(body.Start).AsMemory(), body.Sites.Count);
         body.Summary = new BodySummary(
             body.Declaration,
@@ -335,10 +347,17 @@ internal sealed partial class CSharpEmitter
             return program + end;
         }
 
-        var recursive = _callGraph.FindRecursive();
-        var runByRecursion = new HashSet<string>(recursive, StringComparer.Ordinal);
-        _callGraph.AddTargets(runByRecursion);
-        var chosen = ChooseExpansions(recursive, runByRecursion);
+        HashSet<string> recursive = [];
+        HashSet<string> runByRecursion = [];
+        Dictionary<WrittenBody, Dictionary<int, string>> chosen = [];
+        if (_writtenBodies.Exists(static body => body.Summary.Methods.Any(static method => method.HasSites)))
+        {
+            recursive = _callGraph.FindRecursive();
+            runByRecursion.UnionWith(recursive);
+            _callGraph.AddTargets(runByRecursion);
+            chosen = ChooseExpansions(recursive, runByRecursion);
+        }
+
         var copied = new HashSet<string>(chosen.Values.SelectMany(static sites => sites.Values), StringComparer.Ordinal);
         var suffix = ExpandedSuffix;
         while (copied.Count > 0 && program.Contains(suffix, StringComparison.Ordinal))
@@ -445,7 +464,7 @@ internal sealed partial class CSharpEmitter
         foreach (var body in _writtenBodies)
         {
             // The loops use the copy of such a function, which calls the others.
-            if (IsExpandable(body) && !functions.Find(body.Name).Work.HasFlag(LoopWork.Chooses))
+            if (body.Function is { } function && KindOf(function) == BodyKind.Expandable)
             {
                 continue;
             }
@@ -468,8 +487,6 @@ internal sealed partial class CSharpEmitter
         }
 
         return result;
-
-        bool IsExpandable(WrittenBody body) => body.Function is { } function && KindOf(function) == BodyKind.Expandable;
     }
 
     /// <summary>

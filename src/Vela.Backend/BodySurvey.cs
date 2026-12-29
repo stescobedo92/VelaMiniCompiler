@@ -26,16 +26,18 @@ internal static class BodySurvey
     {
         IndexExpressionSyntax or MemberAccessExpressionSyntax { Member.Text: "value" or "code_at" } => LoopWork.ReadsElements,
         CallExpressionSyntax call => body.Operations.GetValueOrDefault(call),
-        IfExpressionSyntax choice when IsPlain(choice.WhenTrue) && IsPlain(choice.WhenFalse) => LoopWork.Chooses,
-        BlockSyntax block when HasPlainChoice(block) => LoopWork.Chooses,
-        _ => LoopWork.None
+        _ => Chooses(node) ? LoopWork.Chooses : LoopWork.None
     };
 
-    /// <summary>Whether .NET can write an <c>if</c> of a block without a jump.</summary>
-    /// <remarks>
-    /// It only does it outside loops. The step of a hash or of a random generator took up to three times as long in the loop,
-    /// because the processor cannot guess such a jump.
-    /// </remarks>
+    /// <summary>Whether .NET can write an <c>if</c> without a jump, which it does outside loops.</summary>
+    /// <param name="node">An expression, or the block that has the <c>if</c>.</param>
+    public static bool Chooses(SyntaxNode node) => node switch
+    {
+        IfExpressionSyntax choice => IsPlain(choice.WhenTrue) && IsPlain(choice.WhenFalse),
+        BlockSyntax block => HasPlainChoice(block),
+        _ => false
+    };
+
     private static bool HasPlainChoice(BlockSyntax block)
     {
         for (var index = 0; index < block.Statements.Count; index++)
