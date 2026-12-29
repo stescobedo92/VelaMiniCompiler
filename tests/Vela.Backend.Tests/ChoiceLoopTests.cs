@@ -337,10 +337,41 @@ public sealed class ChoiceLoopTests
     public void NamesOfIndexesDoNotMultiplyTheCode()
     {
         // Each index is the sum of the one before with itself, so writing its code in each place would double it each time.
-        var names = string.Concat(Enumerable.Range(1, 12).Select(static name => string.Create(CultureInfo.InvariantCulture, $"let j{name} = j{name - 1} + j{name - 1}; ")));
-        var source = $"fn loop(a: Array<Int>, b: Array<Int>) -> Void {{ for i in 0..a.length {{ let j0 = i + i; {names} if a[i] < b[i] {{ b[i] = a[i]; }} }} }} "
-            + "fn main() -> Void { let a = Array<Int>(1); loop(a, a); print(a[0]); }";
-        Assert.InRange(GeneratedProgram.Generate(source, optimize: true).Length, 1, 10_000);
+        Assert.InRange(LengthOf(names: 14) - LengthOf(names: 10), 1, 2_000);
+
+        static int LengthOf(int names)
+        {
+            var sums = string.Concat(Enumerable.Range(1, names).Select(static name => string.Create(CultureInfo.InvariantCulture, $"let j{name} = j{name - 1} + j{name - 1}; ")));
+            var source = $"fn loop(a: Array<Int>, b: Array<Int>) -> Void {{ for i in 0..a.length {{ let j0 = i + i; {sums} if a[i] < b[i] {{ b[i] = a[i]; }} }} }} "
+                + "fn main() -> Void { let a = Array<Int>(1); loop(a, a); print(a[0]); }";
+            return GeneratedProgram.Generate(source, optimize: true).Length;
+        }
+    }
+
+    [Theory]
+    [InlineData("for j in 0..n { let c = extra + d[k * n + j]; if c < d[i * n + j] { d[i * n + j] = c; } }")]
+    [InlineData("var j = 0; while j < n { let c = extra + d[k * n + j]; if c < d[i * n + j] { d[i * n + j] = c; } j += 1; }")]
+    public void TheIterationsThatTheBlocksLeaveTestTheirIndexesOnce(string loop)
+    {
+        // A loop with few iterations does not run the blocks, and it must not take longer because it has them.
+        var source = $$"""
+            fn relax(d: Array<Int>, n: Int, k: Int, i: Int, extra: Int) -> Void { {{loop}} }
+            fn main() -> Void {
+                for n in [0, 1, 2, 5, 11, 12, 17, 40, 67] {
+                    let d = Array<Int>(n * 3);
+                    for at in 0..d.length { d[at] = (at * 7919) % 101; }
+                    relax(d, n, 0, 2, 5);
+                    relax(d, n, 2, 1, -3);
+                    try { relax(d, n, 1, 3, 1); } catch VelaRuntimeException error { print(error.message); }
+                    try { relax(d, n + 1, 0, 2, 1); } catch VelaRuntimeException error { print(error.message); }
+                    for x in d { print(x); }
+                }
+            }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        var blocks = generated.IndexOf(Vectors, StringComparison.Ordinal);
+        Assert.InRange(blocks, 0, generated.IndexOf("__velaLinear", StringComparison.Ordinal));
+        _ = RunBothWays(source, 67);
     }
 
     [Fact]

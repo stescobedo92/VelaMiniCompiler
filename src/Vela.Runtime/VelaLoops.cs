@@ -4,11 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace Vela.Runtime;
 
-/// <summary>Supports loops that compute several elements at the same time.</summary>
+/// <summary>Supports loops that check their indexes once, and the ones that compute several elements at the same time.</summary>
 /// <remarks>
-/// Such a loop runs before the normal one and does part of its work. It checks the first and the last index of each
-/// collection once, and it stores a block of results only if all of them are finite. Otherwise it stops, and the normal
-/// loop continues from there and reports the failure.
+/// A loop that computes several elements runs before the normal one and does part of its work. It checks the first and the
+/// last index of each collection once, and it stores a block of results only if all of them are finite. Otherwise it stops,
+/// and the normal loop continues from there and reports the failure.
 /// </remarks>
 public static class VelaLoops
 {
@@ -28,6 +28,22 @@ public static class VelaLoops
     /// <summary>Tells whether a number computed with 64 bits can be an index. One that overflowed an Int cannot.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsIndex(long value) => (ulong)value < (ulong)Array.MaxLength;
+
+    /// <summary>Tells whether a number computed with 64 bits fits in an Int.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsInt(long value) => (int)value == value;
+
+    /// <summary>Gets the lowest number that is not the excluded one, when no lower one than <paramref name="first"/> is possible.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long FirstAfter(long first, long excluded) => first == excluded ? first + 1 : first;
+
+    /// <summary>Gets the highest number that is not the excluded one, when no higher one than <paramref name="last"/> is possible.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static long LastBefore(long last, long excluded) => last == excluded ? last - 1 : last;
+
+    /// <summary>Gets a reference to an element that exists, or to the place of the first one when the index is zero.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref T Element<T>(T[] items, long index) where T : struct => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(items), (nint)index);
 
     /// <summary>Gets the elements that a loop uses, or nothing if one of its indexes is wrong.</summary>
     /// <param name="array">The array, or null when it was not found.</param>
