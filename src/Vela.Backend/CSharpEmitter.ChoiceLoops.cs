@@ -1150,7 +1150,7 @@ internal sealed partial class CSharpEmitter
             lines.Add("        {");
             foreach (var window in note)
             {
-                var call = $"VelaChoices.NoteChange({window.Collection});";
+                var call = $"VelaLoops.NoteChange({window.Collection});";
                 lines.Add("            " + (window.IsAlwaysWritten ? call : $"if ({VectorClass}.AsVectorByte({window.Name}Changed) != {VectorClass}<byte>.Zero)"));
                 if (!window.IsAlwaysWritten)
                 {

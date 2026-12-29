@@ -369,6 +369,49 @@ public sealed class NumberLoopTests
         Assert.InRange(Stopwatch.GetElapsedTime(start), TimeSpan.Zero, TimeSpan.FromSeconds(1));
     }
 
+    // With the scale of 1.0e307 the loop fails after some iterations, and with 1.0e308 in the first one, before it changes anything.
+    [Theory]
+    [InlineData("for i in 0..n { b[i] = a[i] * k; }", "VelaLoops.Window(")]
+    [InlineData("for i in 0..n { b[i] = a[i]; }", "VelaLoops.Window(")]
+    [InlineData("for i in 0..n { b[i] -= math.max(a[i], 1.0) * k; }", "VelaLoops.Window(")]
+    [InlineData("var i = 0; while i < n { b[i] += a[i] * k; i += 1; }", "while")]
+    [InlineData("for i in 0..n { rows[0][i] = a[i] * k; }", "VelaLoops.Window(")]
+    [InlineData("for r in 0..9 { for i in 0..n { b[i] += a[r + i] * k; } }", "VelaLoops.CanJoin")]
+    [InlineData("for r in 0..9 { let x = a[r] * k; for i in 0..n { rows[0][i] -= x + a[i]; } }", "VelaLoops.CanJoin")]
+    public void AListNoticesTheLoopsThatChangeIt(string loop, string vectors)
+    {
+        var source = $$"""
+            include vela.core.math as math;
+            fn work(a: List<Double>, b: List<Double>, rows: List<List<Double>>, n: Int, k: Double) -> Void { {{loop}} }
+            fn main() -> Void {
+                for n in [0, 1, 7, 64, 86] {
+                    for k in [0.0, 2.0, 1.0e307, 1.0e308] {
+                        for list in 0..2 {
+                            let a = List<Double>();
+                            let b = List<Double>();
+                            for i in 0..96 { a.append(Double(i + 1)); b.append(1.0); }
+                            if k == 1.0e308 { a[0] = 1.0e10; }
+                            let rows = [b];
+                            var steps = 0;
+                            try {
+                                for _x in if list == 0 { a } else { b } {
+                                    steps += 1;
+                                    try { work(a, b, rows, n, k); } catch VelaRuntimeException error { print(error.message); }
+                                    if steps == 3 { break; }
+                                }
+                            } catch VelaRuntimeException error { print(error.message); }
+                            print((n, k, list, steps, b[0], b[63], b[95]));
+                        }
+                    }
+                }
+            }
+            """;
+        Assert.Contains(vectors, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Contains("The list changed while a loop was reading it.", output, StringComparison.Ordinal);
+        Assert.Equal(loop.Contains('k', StringComparison.Ordinal), output.Contains("Arithmetic overflow", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("let _k = i + big;", "Int addition")]
     [InlineData("let k = i + big; let _m = k - 1;", "Int addition")]

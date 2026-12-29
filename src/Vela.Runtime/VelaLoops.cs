@@ -143,6 +143,9 @@ public static class VelaLoops
     public static int JoinedEnd(int start, int end, long count) =>
         start + (int)(Math.Min((long)end - start, Math.Clamp(JoinedWork / count, 4, JoinedIterations)) & ~3L);
 
+    /// <summary>Notes that a loop has changed the elements of a list, so that another one that is reading it notices.</summary>
+    public static void NoteChange<T>(VelaVector<T>? list) => list?.NoteChange();
+
     /// <summary>Tells whether all the elements of a window are finite numbers.</summary>
     public static bool AreFinite<T>(Span<T> window) where T : struct, INumberBase<T>
     {

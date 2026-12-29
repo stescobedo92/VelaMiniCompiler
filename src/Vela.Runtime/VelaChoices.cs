@@ -174,7 +174,4 @@ public static class VelaChoices
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void StoreElement<T>(T value, ref T start, nint position, int vector, nint index) where T : struct =>
         Unsafe.Add(ref start, position + index + ((nint)vector * Vector<T>.Count)) = value;
-
-    /// <summary>Notes that a loop has changed the elements of a list, so that another one that is reading it notices.</summary>
-    public static void NoteChange<T>(VelaVector<T>? list) => list?.NoteChange();
 }

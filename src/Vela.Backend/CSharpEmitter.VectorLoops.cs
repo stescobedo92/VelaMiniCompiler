@@ -49,6 +49,9 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets or sets the element that the loop writes.</summary>
         public IndexExpressionSyntax? Written { get; set; }
 
+        /// <summary>Gets or sets the code of the collection that the loop writes, if it is a list.</summary>
+        public string? WrittenList { get; set; }
+
         /// <summary>Gets or sets the index that the first iteration writes.</summary>
         public string? FirstWritten { get; set; }
 
@@ -423,6 +426,7 @@ internal sealed partial class CSharpEmitter
         {
             vector.Target = window;
             vector.Written = index;
+            vector.WrittenList = EmitExpression(index.Receiver, vector.First).Type.Name == "List" ? collection : null;
             vector.FirstWritten = first;
         }
         else if (slope == 1 && !vector.IsJoined && KeptElements.IsSame(index.Receiver, vector.Written!.Receiver))
@@ -520,6 +524,11 @@ internal sealed partial class CSharpEmitter
             lines.Add("            " + vector.Body[^1](SingleElement));
             lines.Add("        }");
             lines.Add(string.Empty);
+        }
+
+        if (vector.WrittenList is not null)
+        {
+            lines.AddRange([$"        if ({vector.Position} > 0)", "        {", $"            VelaLoops.NoteChange({vector.WrittenList});", "        }", string.Empty]);
         }
 
         lines.Add($"        {start} += {(isLongCursor ? string.Empty : "(int)")}{vector.Position};");

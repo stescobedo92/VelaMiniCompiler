@@ -386,6 +386,9 @@ internal sealed partial class CSharpEmitter
             (read.Contains(prefix, StringComparison.Ordinal) ? conditions : written.Conditions).Add($"VelaLoops.AreApart({written.Target}, VelaLoops.All({read}))");
         }
 
+        string[] note = written.WrittenList is null
+            ? []
+            : [$"            if ({start} > {before})", "            {", $"                VelaLoops.NoteChange({written.WrittenList});", "            }", string.Empty];
         List<string> work =
         [
             $"if (VelaLoops.CanJoin<{type}>({start}, {end}, {count}))",
@@ -430,6 +433,7 @@ internal sealed partial class CSharpEmitter
             "                break;",
             "            }",
             string.Empty,
+            .. note,
             $"            if ({start} < {stop})",
             "            {",
             "                break;",
