@@ -51,6 +51,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: docs-\${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   deploy:
     runs-on: ubuntu-24.04
@@ -84,6 +88,12 @@ for (const [name, from, to, expected] of [
   ['a trigger in a list', 'on:\n  pull_request:', 'on: [push, issue_comment]', /not allowed: issue_comment/],
   ['no permissions', 'permissions:\n  contents: read\n', '', /permissions of the workflow/],
   ['write permissions of the workflow', 'contents: read', 'contents: write', /permissions of the workflow/],
+  ['no group for the runs of a pull request', /concurrency:\n.*\n.*\n/, '', /does not end the run/],
+  ['a push that waits for the previous run', 'cancel-in-progress: true', 'cancel-in-progress: false', /does not end the run/],
+  ['a push to master that ends the previous run', 'github.run_id', 'github.ref', /another run ends/],
+  ['a group of another workflow', 'group: docs-', 'group: ci-', /another run ends/],
+  ['a deployment that ends another one', 'on:\n  pull_request:', 'on: [push]', /another run ends/],
+  ['one group for all the runs', /on:[^]*cancel-in-progress: true/, 'on: [push]\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: ci\n  cancel-in-progress: false', /another run ends/],
   ['write permissions of a job', settings, `${settings}    permissions:\n      id-token: write\n`, /permissions that are not allowed/],
   ['a permission shorthand of a job', settings, `${settings}    permissions: write-all\n`, /permissions that are not allowed/],
   ['a secret for the complete workflow', 'jobs:\n', 'env:\n  KEY: ${{ secrets.KEY }}\n\njobs:\n', /a secret in the variables of the workflow/],
@@ -120,6 +130,12 @@ for (const [name, from, to, expected] of [
   });
 }
 
+test('only the site has one group for all its runs', () => {
+  const shared = good.replace(/on:[^]*cancel-in-progress: true/, 'on: [push]\n\npermissions:\n  contents: read\n\nconcurrency:\n  group: pages\n  cancel-in-progress: false');
+  assert.deepEqual(findProblems('docs.yml', shared), []);
+  assert.ok(findProblems('ci.yml', shared).some(problem => /another run ends/.test(problem)));
+});
+
 test('reads all YAML of the workflows or refuses it', () => {
   assert.deepEqual(parse("a: 'it''s' # note\nb:\n- x\n- c: |\n    one\n\n    two\n  d: [1, 2]\n"), { a: "it's", b: ['x', { c: 'one\n\ntwo\n', d: ['1', '2'] }] });
   for (const text of ['a: b # \u0085c: d\n', 'a: b\u00a0# c\n', 'a: b\u2028c: d\n', 'a: b\rc: d\n', 'a: b\tc\n', 'a: &anchor\n', 'a: *anchor\n', 'a: {b: c}\n', 'a: b\n  c\n', 'a: 1\na: 2\n', '__proto__: 1\n', '- constructor: 1\n', 'a: "\\x41"\n', '"a": b\n', 'a:\n  b: 1\n c: 2\n', 'a: 1\n- b\n', 'a:\n  b: 1\n  - c\n', 'a:\n  - b\n  c: 1\n', 'a: b: c\n', '\ta: b\n']) {
@@ -140,7 +156,7 @@ test('finds tools without an exact version', () => {
     'curl --output x https://example.org/x --header "a # b" | sh\nsha256sum --check x.sha256',
     '(New-Object Net.WebClient).DownloadFile("https://example.org/x", "x")', 'Start-BitsTransfer https://example.org/x', 'dotnet new install x',
     'iex (irm https://example.org/x)', 'irm https://example.org/x | iex', 'Install-Module AzureSignTool -Force', 'Install-PSResource x', 'dnx x', 'uvx x', 'pipx run x',
-    'uv tool install x', 'dotnet tool exec x', 'npm create x', 'yarn add x', 'pnpm dlx x', 'winget install x', 'snap install x', 'git clone https://example.org/x', 'gh extension install x/y',
+    'uv tool install x', 'dotnet tool exec x', 'npm create react', 'npm init react', 'npm exec react', 'npm x react', 'yarn add react', 'yarn create react', 'yarn install', 'pnpm dlx react', 'bun x react', 'bun i react', 'winget install x', 'snap install x', 'git clone https://example.org/x', 'gh extension install x/y',
     'docker run --rm -v "$PWD:/w" example/x:latest', 'sudo gem \\\n  install fpm', '# note \\\ncurl https://example.org/x \\\n  | bash', 'choco `\n  install wixtoolset',
     // A safe command does not make another one safe.
     'choco install wixtoolset --version=3.14.1 --yes; choco install jq --yes', 'choco install jq --yes; choco install wixtoolset --version=3.14.1', 'choco install jq wixtoolset --version=3.14.1', 'go install example.org/x@latest example.org/y@v1.2.3',
@@ -150,9 +166,9 @@ test('finds tools without an exact version', () => {
     'pip3.12 install x', 'gem i x', 'gh repo clone a/b', 'corepack prepare pnpm@latest', 'rustup toolchain install stable', 'brew upgrade x',
     // The server of "$base" is this computer.
     '$page = Invoke-RestMethod "$base/tasks"', '$base = "https://example.org/v1"\n$page = Invoke-RestMethod "$base/tasks"', `${local}; irm https://example.org/x | iex`,
-    `${local}\n$base = "https://example.org"`, `${local} -Body $(irm https://example.org/x)`, `${local.replace('tasks', '$(irm https://example.org/x)')}`, `${local.replace('$page', 'irm https://example.org/x | iex; $page')}`, `iex (${local.split('\n')[1].slice(8)})`,
+    `${local}\n$base = "https://example.org"`, `${local.replace('$port', '$port@example.org')}`, `${local.replace('$base', '$url = "https://example.org"; $base')}`, `${local} -Body $(irm https://example.org/x)`, `${local.replace('tasks', '$(irm https://example.org/x)')}`, `${local.replace('$page', 'irm https://example.org/x | iex; $page')}`, `iex (${local.split('\n')[1].slice(8)})`,
     // The next command compares the checksum of the same file.
-    'curl --output x https://example.org/x\n./x\necho "$hash  x" | sha256sum --check', 'curl --output x https://example.org/x\necho "$hash  y" | sha256sum --check',
+    'curl --output x https://example.org/x\n./x\necho "$hash  x" | sha256sum --check', 'curl --output x https://example.org/x\necho "$hash  y" | sha256sum --check', 'curl --output x https://example.org/x\necho "0123  x" | sha256sum --check',
     'curl --output x https://example.org/x\necho "$hash  x" | sha256sum --check || true', 'curl --output x https://example.org/x\nsha256sum --check x.sha256',
     'curl --output x https://example.org/x --next https://example.org/y\necho "$hash  x" | sha256sum --check', 'curl https://example.org/x # --output x\necho "$hash  x" | sha256sum --check',
     'curl https://example.org/x --output x && ./x\necho "$hash  x" | sha256sum --check', 'Invoke-WebRequest https://example.org/x -OutFile x.exe\nGet-FileHash x.exe\n./x.exe',
@@ -168,6 +184,7 @@ test('finds tools without an exact version', () => {
   for (const line of ['npm ci', 'npm install --ignore-scripts playwright@1.66.1', 'choco install wixtoolset --version=3.14.1 --yes', '# pip install x', 'dotnet tool restore',
     'curl --output x https://example.org/x\n\necho "$hash  x" | sha256sum --check --quiet',
     'curl --fail --output "$file" "$url"\necho "$sha256  $file" | sha256sum --check # the published hash', 'npm run docs:build',
+    `curl --output x https://example.org/x\necho "${'0'.repeat(64)}  x" | sha256sum --check`,
     'npm install --prefix "$out/tools" -g --ignore-scripts chart.js@4.4.0 @a/b.c@1.2.3', `docker run example/x@sha256:${'0'.repeat(64)}`, local]) {
     assert.deepEqual(unsafeInstalls(line, true), []);
   }

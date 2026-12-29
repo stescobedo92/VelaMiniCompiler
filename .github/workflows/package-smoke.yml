@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends the run of the previous one. On master no run ends another one.
+concurrency:
+  group: package-smoke-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
