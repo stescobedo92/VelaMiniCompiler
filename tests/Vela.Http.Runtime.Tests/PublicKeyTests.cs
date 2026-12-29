@@ -4,6 +4,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Vela.Runtime;
 using Xunit;
 
@@ -123,6 +125,15 @@ public sealed class PublicKeyTests : IDisposable
         await IsRefused(client, Token(Es, "e", data => _ecdsa.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)));
         Assert.Equal(HttpStatusCode.OK, (await Get(client, "/x", string.Join('.', parts))).Status);
     }
+
+    /// <summary>Without its first byte, a signature that starts with zero is the same number, and some systems accept it.</summary>
+    [Theory]
+    [InlineData(256, true)]
+    [InlineData(255, false)]
+    [InlineData(257, false)]
+    [InlineData(0, false)]
+    public void ASignatureHasTheLengthOfItsKey(int length, bool isAccepted) =>
+        Assert.Equal(isAccepted, JwtKeys.Accepts(Rs, new RsaSecurityKey(_rsa), new JsonWebToken(Token(Rs, "r", _ => new byte[length]))));
 
     [Theory]
     [InlineData(Rs, "r")]
