@@ -89,7 +89,7 @@ if user.has_value && password.has_value {
 
 En una terminal cada línea aparece al momento. Cuando la salida va a un archivo o a otro programa, como en `app > registro.txt` o `app | sort`, las líneas que llegan juntas comparten una escritura, así que imprimir muchas es varias veces más rápido.
 
-- **A tiempo.** Los primeros 32 textos de cada 10 milisegundos no esperan. Los siguientes salen alrededor de un milisegundo después, o hasta 16 en Windows, también cuando el programa no imprime nada más, así que un servicio puede escribir su registro de este modo.
+- **A tiempo.** Los primeros 32 textos de cada 10 milisegundos no esperan. Los siguientes salen alrededor de un milisegundo después, también cuando el programa no imprime nada más, así que un servicio puede escribir su registro de este modo.
 - **En orden.** Las líneas que esperan salen antes de que el programa escriba en la salida de errores, lea la entrada, inicie otro proceso o llame a una [biblioteca nativa](../guides/native-interop). Un archivo que recibe las dos salidas las tiene en el orden del programa. Si una tubería está llena durante medio segundo, porque su lector está en pausa o es muy lento, un proceso nuevo, una llamada nativa o `read_all` ya no espera a las líneas que imprimió otro hilo. Después de un `await`, una tarea puede continuar en otro hilo.
 - **Entera.** Las líneas de varias tareas no se mezclan. Cuando varios programas comparten una tubería en Linux, una línea de hasta 4.096 bytes llega entera, y en macOS una de hasta 512.
 - **Completa.** También salen cuando el programa termina: después de `main`, después de un fallo que nadie captura y cuando recibe Ctrl+C, `SIGTERM` o `SIGQUIT`. Un programa no termina mientras el lector de su salida está en pausa, como hace `less`, porque sus líneas se perderían. Una señal espera medio segundo como máximo.
@@ -102,7 +102,7 @@ Las líneas que esperan se pierden si el proceso termina de golpe:
 - tiene un error grave dentro de una biblioteca nativa;
 - agota la pila, por una recursión sin fin que no imprime, en un programa compilado con `vela build`.
 
-Son las líneas del último milisegundo, más o menos, o de los últimos 16 en Windows, y solo cuando el programa estaba imprimiendo muchas. Hasta la 0.14 cada línea salía antes de la instrucción siguiente.
+Son las líneas del último milisegundo, más o menos, 16.384 caracteres como máximo, y solo cuando el programa estaba imprimiendo muchas. Windows 10 antes de la versión 1803 y Windows Server 2016 o anterior no tienen un temporizador preciso, y ahí una línea puede esperar hasta 16 milisegundos. Hasta la 0.14 cada línea salía antes de la instrucción siguiente.
 
 Un paquete NuGet que usa `Console.Out` sigue las mismas reglas. Uno que abre la salida estándar por su cuenta puede escribir antes que las líneas que esperan.
 
