@@ -32,7 +32,7 @@ internal sealed class ExpandedFunctions
             var expands = loop.Sites.Any(site => !Find(site.Target).Work.HasFlag(LoopWork.Chooses));
             hasExpansions |= expands && loop.Depth > 0;
 
-            // A loop that fills a collection for the ones after it can take up to 15% longer. They usually save more.
+            // A loop that fills a collection for the ones after it can take longer, because .NET gives its registers to the expansions. They usually save more.
             var losesWork = work.HasFlag(LoopWork.UsesQueues)
                 || (!expands && (work.HasFlag(LoopWork.ReadsElements) || (hasExpansions && work.HasFlag(LoopWork.UsesCollections))));
             depth = Math.Max(depth, losesWork ? loop.Depth : expands ? -1 : loop.Depth - 1);

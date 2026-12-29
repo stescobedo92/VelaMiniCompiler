@@ -52,12 +52,12 @@ These calls are not expanded:
 
 - In a function that can call itself, to keep its stack frame small.
 - When the function that has the loop would grow past 1,500 nodes. The deepest loops and the shortest functions go first.
-- When the function chooses between two values, as `if odd { x = x ^ mask; }` does, or `match`, `value_or`, and `math.min`, `math.max` and `math.clamp` with whole numbers, also in a function that it calls. It is not a choice when a side writes a field or an element. The native compiler writes the choice without a jump, but not inside a loop, where a jump that is hard to guess takes longer than the call.
+- When the function chooses between two values, as `if odd { x = x ^ mask; }` does, or `match`, `value_or`, and `math.min`, `math.max` and `math.clamp` with whole numbers, also in a function that it calls. It is not a choice when a side writes a field, or reads or writes an element, as `text.code_at` does. The native compiler writes the choice without a jump, but not inside a loop, where a jump that is hard to guess takes longer than the call.
 - When the function that has the loop has a deeper loop that calls no function of this kind, or one as deep that also reads elements or uses a `BitSet`, `SmallList`, `SortedMap`, `SortedSet`, `PriorityQueue` or `TextBuilder`, or one as deep that comes later and uses another collection, such as a `List`. The native compiler would do that loop worse, for example with checks that it removes otherwise.
 - When a loop of the same function, as deep or deeper, uses a `Queue`, `Stack`, `Deque` or `RingBuffer`. Each operation would become a call.
 - With `--optimize size`.
 
-Move the other loop to its own function to expand the calls. A loop that fills a `List` before the one with the calls can take up to 15% longer, because fewer of its variables stay in registers; its own function avoids that too.
+Move the other loop to its own function to expand the calls. A loop that fills a `List` before the one with the calls can take longer, because fewer of its variables stay in registers. In the worst case measured, a function that also creates the object with the methods took 20% more time in all. Filling the list in its own function avoids it.
 
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 
