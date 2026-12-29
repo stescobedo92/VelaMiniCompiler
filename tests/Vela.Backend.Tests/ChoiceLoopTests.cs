@@ -258,6 +258,8 @@ public sealed class ChoiceLoopTests
     [InlineData("Double", "if a[i] > k { a[i] = 1.0; } else if a[i] == 1.0 { b[i] = 2.0; } else if a[i] == 2.0 { c[i] = 3.0; } else { b[i] = 4.0; }", false)]
     [InlineData("Int", "b[i] = if a[i] > k && b[i] > k && c[i] > k { 1 } else { 0 };", true)]
     [InlineData("Int", "if a[i] > k { a[i] = 1; b[i] = k; c[i] = 2; }", true)]
+    [InlineData("Int", "if a[i] >= b[i] { a[i] = a[i] - b[i]; }", true)]
+    [InlineData("Int", "if a[i] >= b[i] { a[i] = a[i] - b[i]; c[i] = c[i] + b[i]; }", false)]
     [InlineData("Double", "if a[i] > k { b[i] = k; }", true)]
     [InlineData("Double", "if a[i] > k { b[i] = a[i] + k; }", true)]
     [InlineData("Double", "if a[i] > k { b[i] = (a[i] + k) * a[i]; }", false)]

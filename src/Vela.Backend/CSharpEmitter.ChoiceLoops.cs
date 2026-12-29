@@ -58,6 +58,10 @@ internal sealed partial class CSharpEmitter
     // The normal loop looks at the length of a collection before it reads an element.
     private const int LoadInstructions = 3;
 
+    // What a vector needs to test an operation. With whole numbers of 128 bits it also has to copy an operand that it uses again.
+    private const int RealTestInstructions = 2;
+    private const int WholeTestInstructions = 5;
+
     // The instructions that an iteration of the normal loop needs only to advance.
     private const int LoopInstructions = 3;
 
@@ -805,7 +809,7 @@ internal sealed partial class CSharpEmitter
     private static void AddTest(Func<int, string> test, Func<int, string>? mask, ChoiceLoop loop)
     {
         loop.HasTests = true;
-        loop.Spend(vector: (loop.IsReal ? 2 : 4) + (mask is null ? 0 : 1), normal: 2);
+        loop.Spend(vector: (loop.IsReal ? RealTestInstructions : WholeTestInstructions) + (mask is null ? 0 : 1), normal: 2);
         loop.Body.Add(mask is null ? lane => $"{loop.Tests} |= {test(lane)};" : lane => $"{loop.Tests} |= {test(lane)} & {mask(lane)};");
     }
 
