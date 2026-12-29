@@ -478,7 +478,7 @@ internal sealed partial class CSharpEmitter
                 Range = HasRange(target) ? RangeOf(value) : null,
                 Pure = PureOf(value) is { } pure ? PureValue.From($"(({type})({pure.Code}))", pure) : null,
                 IsNotNegative = IsReal(target) && RangeOf(value).Min >= 0,
-                Known = IsReal(target) && RangeOf(value) is var range && range.Min == range.Max ? Rounded(target, range.Min) : null
+                Known = KnownReal(target, value)
             };
         }
 
@@ -502,6 +502,18 @@ internal sealed partial class CSharpEmitter
         {
             Range = HasRange(target) && HasRange(value.Type) ? RangeOf(value).Intersect(FullRange(target)) : null
         };
+    }
+
+    /// <summary>
+    /// Returns the Double or the Float of a whole number that can only have one value, or null when the program has to compute the
+    /// number, because an operation fails or calls something. The conversion rounds a Long only once.
+    /// </summary>
+    private static double? KnownReal(VelaType target, ExpressionResult whole)
+    {
+        var range = RangeOf(whole);
+        return !IsReal(target) || range.Min != range.Max || PureOf(whole) is null ? null
+            : target.IsSameAs(VelaType.Float) ? (float)range.Min
+            : (double)range.Min;
     }
 
     /// <summary>

@@ -3405,8 +3405,8 @@ internal sealed partial class CSharpEmitter
         public bool IsNotNegative { get; init; }
 
         /// <summary>
-        /// Gets the value of a Double or a Float when the compiler knows it, because it only depends on literals. The rules for
-        /// constants do not see it.
+        /// Gets the value of a Double or a Float when the compiler knows it. The code that computes it cannot fail or change
+        /// anything, so a literal can replace it. The rules for constants do not see it.
         /// </summary>
         public double? Known { get; init; }
 

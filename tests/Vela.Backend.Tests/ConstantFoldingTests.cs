@@ -89,6 +89,68 @@ public sealed class ConstantFoldingTests
         Assert.Contains("(program.vela:4:", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 
+    // The compiler can know the only result of an expression that still has to run, because it changes something or fails.
+    [Theory]
+    [InlineData("Int(Double(next() * 0))", "called;0")]
+    [InlineData("Int(Double(next() & 0))", "called;0")]
+    [InlineData("UInt(Float(next() % 1))", "called;0")]
+    [InlineData("Int(Double(next() * 0) + 2.5)", "called;2")]
+    [InlineData("Int(math.sqrt(Double(next() * 0)))", "called;0")]
+    [InlineData("Int(Double(if next() > 0 { 3 } else { 3 }))", "called;3")]
+    [InlineData("Int(Double(items.remove_at(0) * 0)) + items.count", "0")]
+    [InlineData("Int(Double(items[one] * 0))", "Index")]
+    [InlineData("Int(Double((7 / (one - 1)) * 0))", "Int division by zero")]
+    [InlineData("Long(Double(LAST + one))", "Int addition")]
+    [InlineData("Long(Double(Int(5000000000L * Long(one))))", "conversion to Int")]
+    [InlineData("Long(Double(Int(BIG)))", "conversion to Int")]
+    public void AnExpressionWithOnlyOneResultStillRuns(string expression, string expected)
+    {
+        var output = GeneratedProgram.RunBothWays($$"""
+            include vela.core.math as math;
+            const LAST: Int = 2147483647;
+            const BIG: Long = 5000000000L;
+            fn next() -> Int { print("called"); return 5; }
+            fn main() -> Void {
+                let one = 1;
+                let items = List<Int>(); items.append(4);
+                try { print($"{{{expression}}}"); } catch VelaRuntimeException error { print(error.message); }
+            }
+            """);
+        Assert.Contains(expected, output.ReplaceLineEndings(";"), StringComparison.Ordinal);
+    }
+
+    // Half of the distance between two numbers of type Float: a Double in the middle would round them twice.
+    [Theory]
+    [InlineData("9007199791611905L", "Long(Float(number))", "9007200328482816")]
+    [InlineData("1152921573326323713L", "Long(Float(number))", "1152921642045800448")]
+    [InlineData("1152921573326323713L", "Long(-Float(number) * 2.0f)", "-2305843284091600896")]
+    [InlineData("1152921573326323713L", "Long(Double(number))", "1152921573326323712")]
+    [InlineData("16777217L", "Long(Float(number))", "16777216")]
+    public void ALongThatTheCompilerKnowsIsRoundedOnce(string number, string expression, string expected)
+    {
+        var source = $$"""fn main() -> Void { let number: Long = {{number}}; print($"{{{expression}}}"); }""";
+        Assert.DoesNotContain("VelaNumeric.ToLong(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        Assert.Equal(expected, GeneratedProgram.RunBothWays(source).Trim());
+    }
+
+    [Theory]
+    [InlineData("count")]
+    [InlineData("count & 3")]
+    [InlineData("changing")]
+    public void AWholeNumberWithSeveralValuesIsConvertedWhenTheProgramRuns(string number)
+    {
+        var source = $$"""
+            include vela.core.env as env; fn main() -> Void {
+                let count = env.argument_count() + 6;
+                var changing = 1;
+                for step in 0..count { changing = step; }
+                print($"{Int(Double({{number}}) * 1.5)}");
+            }
+            """;
+        Assert.Contains("VelaNumeric.ToInt(", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Fact]
     public void ArithmeticFailuresReportTheOperatorLocation()
     {
