@@ -27,8 +27,8 @@ internal sealed partial class CSharpEmitter
     /// that nothing else makes faster: one that tests its indexes once, for example, saves more.
     /// </summary>
     /// <param name="cursor">The C# variable that counts.</param>
-    /// <param name="body">The code of the body.</param>
-    private string? ShortLoopHeader(HirFor loop, RangeExpressionSyntax range, ExpressionResult start, ExpressionResult end, string cursor, string body)
+    /// <param name="bodyStart">Where the code of the body starts.</param>
+    private string? ShortLoopHeader(HirFor loop, RangeExpressionSyntax range, ExpressionResult start, ExpressionResult end, string cursor, int bodyStart)
     {
         if (range.Step is not null || start.IntConstant is not { } first || end.IntConstant is not { } last)
         {
@@ -39,8 +39,8 @@ internal sealed partial class CSharpEmitter
         var after = range.IsInclusive ? last + 1L : last;
         var iterations = after - first;
         return iterations is < 1 or > MaximumShortIterations || after > int.MaxValue
-            || OperationTree.Walk(loop.Body).Sum(static node => node is ForStatementSyntax or WhileStatementSyntax ? MaximumShortSize + 1 : 1) * iterations > MaximumShortSize
-            || StartsWithCheck(body, loop.Syntax)
+            || OperationTree.Walk(loop.Body).Take(MaximumShortSize + 1).Sum(static node => node is ForStatementSyntax or WhileStatementSyntax ? MaximumShortSize + 1 : 1) * iterations > MaximumShortSize
+            || StartsWithCheck(_writer.Since(bodyStart), loop.Syntax)
             ? null
             : string.Create(CultureInfo.InvariantCulture, $"for (int {cursor} = {first}; {cursor} < {after}; {cursor}++)");
     }

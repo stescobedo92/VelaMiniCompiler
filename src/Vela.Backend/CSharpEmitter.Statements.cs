@@ -1068,7 +1068,7 @@ internal sealed partial class CSharpEmitter
                 WriteTestedLoop(linear, linearLoop, normalLoop);
             }
         }
-        else if (ShortLoopHeader(loop, range, start, end, "__velaRangeValue" + identifier, _writer.Since(bodyStart)) is { } shortHeader)
+        else if (ShortLoopHeader(loop, range, start, end, "__velaRangeValue" + identifier, bodyStart) is { } shortHeader)
         {
             // The variables with the limits go too, because nothing uses them.
             Decision(loop.Syntax, true, "Wrote the limits of a short loop as constants");

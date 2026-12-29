@@ -23,7 +23,8 @@ internal sealed class CodeWriter
     public string Since(int start) => _builder.ToString(start, _builder.Length - start);
 
     /// <summary>Removes everything written since <paramref name="start"/>.</summary>
-    public void Truncate(int start) => _builder.Length = start;
+    /// <remarks>A shorter <see cref="StringBuilder.Length"/> would copy the text before it each time, in one larger block.</remarks>
+    public void Truncate(int start) => _builder.Remove(start, _builder.Length - start);
 
     /// <summary>Writes text before the one that starts at <paramref name="position"/>.</summary>
     public void Insert(int position, string text) => _builder.Insert(position, text);
