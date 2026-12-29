@@ -60,11 +60,13 @@ internal static class GeneratedProgram
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
     /// <summary>Compiles a program and returns the function that runs it.</summary>
-    public static Func<string> Prepare(string source, bool optimize)
+    /// <param name="change">Changes the generated code before it is compiled.</param>
+    public static Func<string> Prepare(string source, bool optimize, Func<string, string>? change = null)
     {
         var generated = Generate(source, optimize);
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
+        generated = change is null ? generated : change(generated);
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(
             "Generated" + Guid.NewGuid().ToString("N"),
