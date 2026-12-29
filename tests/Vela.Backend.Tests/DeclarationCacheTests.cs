@@ -220,6 +220,25 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Program("Small(n: Int)"), cache, 2);
     }
 
+    /// <summary>Two records that contain each other are objects, whichever the compiler finds first.</summary>
+    [Theory]
+    [InlineData(3, "record First { size: Int; fn go(a: A) -> Int { return a.n + 1; } }")]
+    [InlineData(4, "fn pick(a: A) -> Int { return match a.n { case 1 => 1, default => 2 }; } fn use(a: A) -> Int { var sum = 0; for i in 0..3 { sum += pick(a); } return sum; }")]
+    public void RecordsThatContainEachOtherDoNotDependOnWhatIsReused(int reused, string user)
+    {
+        string Program(int result) => $$"""
+            {{user}}
+            record B { a: A; m: Int; fn get() -> Int { let read = fn() -> Int { return self.m; }; return read(); } }
+            record A { b: B; n: Int; fn get() -> Int { let read = fn() -> Int { return self.n; }; return read(); } }
+            fn main() -> Void { print({{result}}); }
+            """;
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean([Unit("main.vela", Program(1))], cache, 0);
+        AssertSameAsClean([Unit("main.vela", Program(2))], cache, reused);
+        Assert.Equal("2", GeneratedProgram.RunBothWays(Program(2)).Trim());
+    }
+
     [Fact]
     public void ACallDependsOnTheFunctionsThatItsTargetReceivesAsStructs()
     {
