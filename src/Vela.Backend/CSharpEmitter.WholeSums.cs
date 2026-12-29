@@ -17,18 +17,28 @@ namespace Vela.Backend;
 /// </remarks>
 internal sealed partial class CSharpEmitter
 {
-    private const int MaximumArgumentBits = 31;
-    private const int MinimumArgumentBits = 8;
+    // A function that only allows smaller numbers is not worth it.
+    private const long LeastGreatestArgument = 255;
 
     // The results of a batch cannot leave a Long, whatever their signs are.
     private static readonly ValueRange PairResults = new(-(1L << 55), 1L << 55);
 
+    // With fewer elements, the call and the tests take almost as long as the normal loop. A function that leaves out numbers that a
+    // program can have needs more, because one of them makes the normal loop do the rest.
+    private const int LeastCount = 16;
+    private const int LeastCountWithOthers = 32;
+
+    // Few programs have larger numbers in an Int. The square of an Int as a Long allows a few more than this.
+    private const long LargeInt = 100_000_000;
+
     /// <summary>The version of a function for two numbers.</summary>
     /// <param name="Code">The C# expression, whose argument is <see cref="Argument"/>.</param>
-    /// <param name="Limit">The greatest argument.</param>
+    /// <param name="Arguments">The arguments that it allows. They are as many as a power of two, and also the negative ones are.</param>
+    /// <param name="Results">The results for those arguments.</param>
+    /// <param name="LeastCount">The elements of the shortest loop that is faster with it.</param>
     /// <param name="Conditions">What must be true of the variables of the function.</param>
     /// <param name="Variables">The variables that the function reads.</param>
-    private sealed record WholePair(string Code, long Limit, bool IsNotNegative, IReadOnlyCollection<string> Conditions, IReadOnlyCollection<VariableSymbol> Variables)
+    private sealed record WholePair(string Code, ValueRange Arguments, ValueRange Results, int LeastCount, IReadOnlyCollection<string> Conditions, IReadOnlyCollection<VariableSymbol> Variables)
     {
         public const string Argument = "__velaBoth";
     }
@@ -41,6 +51,9 @@ internal sealed partial class CSharpEmitter
         public HashSet<string> Conditions { get; } = new(StringComparer.Ordinal);
 
         public HashSet<VariableSymbol> Variables { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Gets whether an operation has a Long.</summary>
+        public bool HasLongs { get; private set; }
 
         /// <summary>Returns the code of an expression, or null when it can fail or has no version for two numbers.</summary>
         public (string Code, VelaType Type, ValueRange Range)? Write(ExpressionSyntax expression)
@@ -58,6 +71,9 @@ internal sealed partial class CSharpEmitter
                     return emitter.EmitExpression(literal, scope).Type is var type && HasRange(type) ? (Repeated(number), type, ValueRange.Of(number)) : null;
                 case NameExpressionSyntax name:
                     return WriteVariable(name);
+                case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus, Operand: LiteralExpressionSyntax { LiteralToken: { Kind: TokenKind.IntegerLiteral, Value: -(long)int.MinValue } } }:
+                    // The language gives this number the type Int, also when it is written with an L.
+                    return (Repeated(int.MinValue), VelaType.Int, ValueRange.Of(int.MinValue));
                 case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation:
                     return Write(negation.Operand) is var (operand, operandType, values) && values.Min > long.MinValue
                         ? Fitting($"(-{operand})", operandType, new ValueRange(-values.Max, -values.Min))
@@ -85,12 +101,12 @@ internal sealed partial class CSharpEmitter
                 return null;
             }
 
-            if (variable.IntConstant is int constant)
+            var values = RangeOf(variable, scope);
+            if (variable.IsConstant)
             {
-                return (Repeated(constant), variable.Type, ValueRange.Of(constant));
+                return values.Min == values.Max ? (Repeated(values.Min), variable.Type, values) : null;
             }
 
-            var values = RangeOf(variable, scope);
             if (!values.IsInside(ValueRange.Int))
             {
                 values = ValueRange.Int;
@@ -110,14 +126,17 @@ internal sealed partial class CSharpEmitter
             }
 
             var type = leftType.IsSameAs(VelaType.Long) || rightType.IsSameAs(VelaType.Long) ? VelaType.Long : VelaType.Int;
+            HasLongs |= type.IsSameAs(VelaType.Long);
             var operation = binary.OperatorToken.Kind;
             var positive = new ValueRange(0, int.MaxValue);
+            var areInts = first.IsInside(ValueRange.Int) && second.IsInside(ValueRange.Int);
             switch (operation)
             {
                 case TokenKind.Plus or TokenKind.Minus:
                     return Fitting($"({left} {binary.OperatorToken.Text} {right})", type, ValueRange.Apply(operation, first, second));
-                case TokenKind.Star when first.IsInside(ValueRange.Int) && second.IsInside(ValueRange.Int):
-                    return Fitting($"VelaWholes.Multiply({left}, {right})", type, ValueRange.Apply(operation, first, second));
+                case TokenKind.Star when areInts:
+                    var products = ValueRange.Apply(operation, first, second);
+                    return Fitting($"VelaWholes.Multiply({left}, {right})", type, left == right && products is { } squares ? squares with { Min = Math.Max(squares.Min, 0) } : products);
                 case TokenKind.Slash or TokenKind.Percent when first.IsInside(positive) && second.Min == second.Max && second.IsInside(positive) && second.Min > 0:
                     // The product with 2^shift / divisor, rounded up, is exact for every number with 31 bits.
                     var divisor = second.Min;
@@ -126,18 +145,25 @@ internal sealed partial class CSharpEmitter
                     var numbers = $"{factor.ToString(CultureInfo.InvariantCulture)}L, {shift.ToString(CultureInfo.InvariantCulture)}";
                     return Fitting(operation == TokenKind.Slash ? $"VelaWholes.Quotient({left}, {numbers})" : $"VelaWholes.Remainder({left}, {divisor.ToString(CultureInfo.InvariantCulture)}L, {numbers})",
                         type, ValueRange.Apply(operation, first, second));
-                case TokenKind.Ampersand when first.Min >= 0 && second.Min >= 0:
-                    return Fitting($"({left} & {right})", type, new ValueRange(0, Math.Min(first.Max, second.Max)));
-                case TokenKind.Pipe or TokenKind.Caret when first.IsInside(positive) && second.IsInside(positive):
-                    return Fitting($"({left} {binary.OperatorToken.Text} {right})", type, positive);
+                case TokenKind.Ampersand when first.Min >= 0 || second.Min >= 0:
+                    return Fitting($"({left} & {right})", type, new ValueRange(0, Math.Min(first.Min >= 0 ? first.Max : long.MaxValue, second.Min >= 0 ? second.Max : long.MaxValue)));
+                case TokenKind.Pipe or TokenKind.Caret:
+                    // The result has no more bits than the operands, and a sign only if one of them has it.
+                    var bits = Math.Max(Math.Max(first.Max, ~first.Min), Math.Max(second.Max, ~second.Min));
+                    var most = (long)(ulong.MaxValue >> BitOperations.LeadingZeroCount((ulong)bits | 1));
+                    return Fitting($"({left} {binary.OperatorToken.Text} {right})", type, new ValueRange(first.Min >= 0 && second.Min >= 0 ? 0 : ~most, most));
                 default:
                     return null;
             }
         }
     }
 
-    /// <summary>Returns the version of an expression for two numbers, for the greatest arguments that it allows.</summary>
-    private WholePair? WholePairOf(ExpressionSyntax value, VelaType argument, Func<ExpressionSyntax, bool> isArgument, Scope scope, params string[] hidden)
+    /// <summary>
+    /// Returns the version of an expression for two numbers, for the greatest arguments that it allows, and for as many negative ones
+    /// as it can. There are none when an operation, such as a division, needs a number from zero.
+    /// </summary>
+    /// <param name="result">The type of the results, or of the sum when it is known.</param>
+    private WholePair? WholePairOf(ExpressionSyntax value, VelaType argument, VelaType result, Func<ExpressionSyntax, bool> isArgument, Scope scope, params string[] hidden)
     {
         if (!HasRange(argument) || !IsPlainArithmetic(value))
         {
@@ -146,25 +172,63 @@ internal sealed partial class CSharpEmitter
 
         return Attempt<WholePair>(() =>
         {
-            for (var bits = MaximumArgumentBits; bits >= MinimumArgumentBits; bits--)
+            for (var most = FullRange(argument).Max; most >= LeastGreatestArgument; most >>= 1)
             {
-                var limit = (1L << bits) - 1;
-                var writer = new PairWriter(this, scope, argument, new ValueRange(0, limit), isArgument, hidden);
-                if (writer.Write(value) is var (code, _, range) && range.IsInside(PairResults))
+                if (PairFor(new ValueRange(0, most)) is not { } positive)
                 {
-                    return new WholePair(code, limit, range.Min >= 0, writer.Conditions, writer.Variables);
+                    continue;
                 }
+
+                if (PairFor(new ValueRange(~most, most)) is { } signed)
+                {
+                    return signed;
+                }
+
+                // The runtime needs a power of two in all, so the negative numbers take the place of some of the others.
+                for (var others = most >> 1; others >= LeastGreatestArgument; others >>= 1)
+                {
+                    if (PairFor(new ValueRange(~others, most + ~others)) is { } some)
+                    {
+                        return some;
+                    }
+                }
+
+                return positive;
             }
 
             return null;
         });
+
+        WholePair? PairFor(ValueRange arguments)
+        {
+            var writer = new PairWriter(this, scope, argument, arguments, isArgument, hidden);
+            return writer.Write(value) is var (code, _, results) && results.IsInside(PairResults) && results.IsInside(FullRange(result))
+                ? new WholePair(code, arguments, results, AllowsMost(arguments, argument, writer.HasLongs) ? LeastCount : LeastCountWithOthers, writer.Conditions, writer.Variables)
+                : null;
+        }
+    }
+
+    /// <summary>Tells whether a program hardly ever has the numbers that a function leaves out, or they make an operation fail.</summary>
+    /// <param name="arguments">The numbers that it allows.</param>
+    /// <param name="argument">The type of the numbers.</param>
+    /// <param name="hasLongs">Whether an operation of the function has a Long.</param>
+    private static bool AllowsMost(ValueRange arguments, VelaType argument, bool hasLongs)
+    {
+        // An operation that needs numbers from zero, or a large constant, leaves out most of the negative ones.
+        if (arguments.Min != ~arguments.Max)
+        {
+            return false;
+        }
+
+        // Without a Long, a number that is twice as large as the limits leaves an Int. With one, it often only leaves what the vectors can do.
+        return argument.IsSameAs(VelaType.Long) ? arguments.Max > int.MaxValue : !hasLongs || arguments.Max >= LargeInt;
     }
 
     /// <summary>Returns the version for two numbers of a lambda that only returns an expression.</summary>
     private WholePair? WholePairOf(LambdaExpressionSyntax lambda, VelaType type, Scope scope) =>
         type.TypeArguments is [var argument, var result] && HasRange(argument) && HasRange(result) && lambda.Parameters is [var parameter]
             && lambda.Body.Statements is [ReturnStatementSyntax { Expression: { } value }]
-                ? WholePairOf(value, argument, expression => expression is NameExpressionSyntax name && name.Identifier.Text == parameter.Identifier.Text, scope)
+                ? WholePairOf(value, argument, result, expression => expression is NameExpressionSyntax name && name.Identifier.Text == parameter.Identifier.Text, scope)
                 : null;
 
     /// <summary>Writes the members of a struct that compute two results.</summary>
@@ -173,8 +237,10 @@ internal sealed partial class CSharpEmitter
     {
         const string vector = "System.Runtime.Intrinsics.Vector128<long>";
         const string inlined = "    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
-        writer.WriteLine($"    public static long Limit => {pair.Limit.ToString(CultureInfo.InvariantCulture)}L;");
-        writer.WriteLine($"    public static bool IsNotNegative => {(pair.IsNotNegative ? "true" : "false")};");
+        writer.WriteLine($"    public static long LeastArgument => {pair.Arguments.Min.ToString(CultureInfo.InvariantCulture)}L;");
+        writer.WriteLine($"    public static long GreatestArgument => {pair.Arguments.Max.ToString(CultureInfo.InvariantCulture)}L;");
+        writer.WriteLine($"    public static long LeastResult => {pair.Results.Min.ToString(CultureInfo.InvariantCulture)}L;");
+        writer.WriteLine($"    public static int LeastCount => {pair.LeastCount.ToString(CultureInfo.InvariantCulture)};");
         writer.WriteLine("    public bool CanPair");
         writer.WriteLine("    {");
         writer.WriteLine("        get");
@@ -238,7 +304,7 @@ internal sealed partial class CSharpEmitter
             return isArgument(argument) && function.Type.TypeArguments is [var parameter, var result] && parameter.IsSameAs(element) && HasRange(result) ? (total, create()) : null;
         }
 
-        return WholePairOf(added, element, isArgument, scope, target.Identifier.Text, loopName) is { } pair ? (total, DeclareWholePair(pair)) : null;
+        return WholePairOf(added, element, total.Type, isArgument, scope, target.Identifier.Text, loopName) is { } pair ? (total, DeclareWholePair(pair)) : null;
     }
 
     /// <summary>Returns the lines that do most of a loop over a range which adds whole numbers, or null if it does something else.</summary>
@@ -271,18 +337,17 @@ internal sealed partial class CSharpEmitter
                 return null;
             }
 
-            var isInt = total.Type.IsSameAs(VelaType.Int);
             var sum = "__velaTotal" + identifier;
             return
             [
                 $"long {vector.Count} = (long){end} - {start};",
-                $"if ({function.Type}.Limit > 0 && VelaWholes.IsLong({vector.Count}))",
+                $"if (VelaWholes.IsLong<{function.Type}>({vector.Count}))",
                 "{",
                 $"    int {first} = {start};",
                 $"    int {last} = {end} - 1;",
-                $"    long {sum} = {total.CSharpCode};",
-                $"    {start} += VelaWholes.Add(ref {sum}, VelaLoops.Window({items}, {from}, {to}, {vector.Count}), {function.Code}, {(isInt ? "true" : "false")});",
-                $"    {total.CSharpCode} = {(isInt ? "(int)" : string.Empty)}{sum};",
+                $"    var {sum} = {total.CSharpCode};",
+                $"    {start} += VelaWholes.Add(ref {sum}, VelaLoops.Window({items}, {from}, {to}, {vector.Count}), {function.Code});",
+                $"    {total.CSharpCode} = {sum};",
                 "}"
             ];
         });
@@ -313,15 +378,14 @@ internal sealed partial class CSharpEmitter
 
             var identifier = _rangeIdentifier++.ToString(CultureInfo.InvariantCulture);
             var (sum, done) = ("__velaTotal" + identifier, "__velaDone" + identifier);
-            var isInt = total.Type.IsSameAs(VelaType.Int);
             var body = normalLoop.IndexOf('\n', StringComparison.Ordinal) + 1;
             var start = _writer.Length;
-            _writer.WriteLine($"if ({function.Type}.Limit > 0 && VelaWholes.IsLong({CountOf(items, loop.Collection, scope)}))");
+            _writer.WriteLine($"if (VelaWholes.IsLong<{function.Type}>({CountOf(items, loop.Collection, scope)}))");
             _writer.WriteLine("{");
             _writer.Indent();
-            _writer.WriteLine($"long {sum} = {total.CSharpCode};");
-            _writer.WriteLine($"int {done} = VelaWholes.Add(ref {sum}, VelaWholes.Rest({items}, 0), {function.Code}, {(isInt ? "true" : "false")});");
-            _writer.WriteLine($"{total.CSharpCode} = {(isInt ? "(int)" : string.Empty)}{sum};");
+            _writer.WriteLine($"var {sum} = {total.CSharpCode};");
+            _writer.WriteLine($"int {done} = VelaWholes.Add(ref {sum}, VelaWholes.Rest({items}, 0), {function.Code});");
+            _writer.WriteLine($"{total.CSharpCode} = {sum};");
             _writer.WriteLine($"{normalLoop[..body].TrimStart().Split(" in ", 2)[0]} in VelaWholes.Rest({items}, {done}))");
             _writer.AppendGenerated(normalLoop.AsSpan(body));
             _writer.Unindent();
