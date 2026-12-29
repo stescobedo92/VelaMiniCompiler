@@ -37,6 +37,27 @@ public sealed class ProductByConstantTests
     }
 
     [Fact]
+    public void AConstantWithLongCodeKeepsItsValue()
+    {
+        static string Program(string factor) => $$"""
+            const WIDE: Long = {{factor}};
+            fn global(n: Long) -> Long { return n * WIDE; }
+            fn work(n: Long) -> Long { const local: Long = {{factor}}; return n * local; }
+            fn main() -> Void { print(global(3L) + work(3L)); try { print(work(191074807583327L)); } catch VelaRuntimeException error { print(error.message); } }
+            """;
+        var source = Program(new string('(', 70) + "48271L" + new string(')', 70));
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains("VelaConstants.", generated, StringComparison.Ordinal);
+        Assert.Equal(2, generated.Split("global::Vela.Generated.VelaProducts.LongBy48271(").Length - 1);
+        Assert.Contains("VelaNumeric.MultiplyBy(value, 48271L, -191074807583326L, 191074807583326L, location);", generated, StringComparison.Ordinal);
+
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(GeneratedProgram.RunBothWays(Program("48271L")).Split(" (")[0], output.Split(" (")[0]);
+        Assert.StartsWith("289626", output, StringComparison.Ordinal);
+        Assert.Contains("'Long multiplication'", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AllTheProductsByTheSameNumberShareTheirLimits()
     {
         const string Source = """
