@@ -585,6 +585,8 @@ public sealed class FlatBranchTests
     [InlineData("w != 5L", "Different(")]
     [InlineData("u == 5U", "Equal(")]
     [InlineData("r == 0.5", "Equal(")]
+    [InlineData("wide[i] == 5L", "One(VelaBranchless.Equal(")]
+    [InlineData("reals[i] != 0.5", "One(VelaBranchless.Different(")]
     [InlineData("!ready[i]", ") ^ 1)")]
     public void AConditionBecomesANumberWithoutTheBoolOfAComparison(string condition, string code)
     {

@@ -560,11 +560,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var code = result.Sign?.Invoke() ?? result.Code;
-
-        // The processor tests whether an element is equal to a number while it reads it, which takes less than operations with its bits.
-        var readsElement = Unwrap(condition) is BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.EqualsEquals or TokenKind.BangEquals } test
-            && (Unwrap(test.Left) is IndexExpressionSyntax || Unwrap(test.Right) is IndexExpressionSyntax);
-        return new BranchCondition($"VelaBranchless.One({(readsElement ? result.Code : code)})", $"VelaBranchless.All({code})");
+        return new BranchCondition($"VelaBranchless.One({code})", $"VelaBranchless.All({code})");
     }
 
     /// <summary>Writes a sum that adds zero when the branch does not run.</summary>
