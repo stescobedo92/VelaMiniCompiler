@@ -12,9 +12,9 @@ namespace Vela.Backend;
 /// <summary>Writes generated source projects and invokes the local .NET publishing toolchain.</summary>
 public sealed class VelaBuildService
 {
-    // What a valid program can cause in its C# code: code after a return, a variable that nothing reads, and a value that is
-    // assigned to itself or compared with itself.
-    internal const string AllowedWarnings = "CS0162;CS0168;CS0219;CS1717;CS1718";
+    // What a valid program can cause in its C# code: code after a return, a variable that nothing reads, a value that is
+    // assigned to itself or compared with itself, and a condition that assigns a constant.
+    internal const string AllowedWarnings = "CS0162;CS0168;CS0219;CS0665;CS1717;CS1718";
 
     private readonly string _runtimeProjectPath;
     private readonly string? _uiRuntimeProjectPath;

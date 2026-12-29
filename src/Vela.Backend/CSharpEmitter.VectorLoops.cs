@@ -325,7 +325,7 @@ internal sealed partial class CSharpEmitter
 
     private static VectorValue? VectorFunction(string function, VectorValue?[] arguments, VectorLoop vector)
     {
-        const string vectors = "System.Numerics.Vector";
+        const string vectors = "global::System.Numerics.Vector";
         vector.Operations++;
         vector.HasFunctions = true;
         switch (function, arguments)
@@ -380,7 +380,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var repeated = vector.Name("Repeated");
-        vector.References.Add($"var {repeated} = new System.Numerics.Vector<{type}>({name});");
+        vector.References.Add($"var {repeated} = new global::System.Numerics.Vector<{type}>({name});");
         return new VectorValue(lane => lane == SingleElement ? name : repeated, false);
     }
 
@@ -440,7 +440,7 @@ internal sealed partial class CSharpEmitter
         {
             var value = name + "Value";
             vector.References.Add($"{type} {value} = {window}[0];");
-            vector.References.Add($"var {name} = new System.Numerics.Vector<{type}>({value});");
+            vector.References.Add($"var {name} = new global::System.Numerics.Vector<{type}>({value});");
         }
         else
         {
@@ -476,7 +476,7 @@ internal sealed partial class CSharpEmitter
     {
         var type = CSharpType(vector.Element);
         var vectors = vector.Operations <= MaximumOperationsOfWideBlock ? 4 : 2;
-        var size = $"{vectors.ToString(CultureInfo.InvariantCulture)} * System.Numerics.Vector<{type}>.Count";
+        var size = $"{vectors.ToString(CultureInfo.InvariantCulture)} * global::System.Numerics.Vector<{type}>.Count";
         List<string> lines =
         [
             .. vector.Setup.Select(static line => "    " + line),
@@ -492,7 +492,7 @@ internal sealed partial class CSharpEmitter
         if (vector.Tests.Count > 0)
         {
             var tests = vector.Tests.SelectMany(test => lanes.Select(lane => $"VelaLoops.Test({test(lane)})"));
-            lines.Add($"            if (({string.Join(" | ", tests)}) != System.Numerics.Vector<{type}>.Zero)");
+            lines.Add($"            if (({string.Join(" | ", tests)}) != global::System.Numerics.Vector<{type}>.Zero)");
             lines.Add("            {");
             lines.Add("                break;");
             lines.Add("            }");

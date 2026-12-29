@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Vela.Backend;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 
 internal static partial class VelaCommandLine
 {
@@ -177,11 +178,15 @@ internal static partial class VelaCommandLine
         void Measure(VelaCompileOptions settings, double[] times, ref long allocated, int index)
         {
             cancellation.ThrowIfCancellationRequested();
-            var startBytes = GC.GetAllocatedBytesForCurrentThread();
-            var start = Stopwatch.GetTimestamp();
-            var result = VelaCompiler.Compile(sources, imports, settings);
-            var elapsed = Stopwatch.GetElapsedTime(start);
-            var bytes = GC.GetAllocatedBytesForCurrentThread() - startBytes;
+
+            // The compiler uses the thread for deep code, and the memory is counted by thread.
+            var (result, elapsed, bytes) = DeepSyntax.RunOnOwnThread(() =>
+            {
+                var startBytes = GC.GetAllocatedBytesForCurrentThread();
+                var start = Stopwatch.GetTimestamp();
+                var compilation = VelaCompiler.Compile(sources, imports, settings);
+                return (compilation, Stopwatch.GetElapsedTime(start), GC.GetAllocatedBytesForCurrentThread() - startBytes);
+            });
             if (result.HasErrors || result.GeneratedSource != reference.GeneratedSource)
             {
                 throw new InvalidOperationException("Repeated compilation produced different output.");

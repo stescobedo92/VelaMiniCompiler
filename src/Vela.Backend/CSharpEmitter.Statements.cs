@@ -28,7 +28,9 @@ internal sealed partial class CSharpEmitter
         _bindingScope = script;
         InspectBody(script);
         FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false, VelaType.Unit, name: null);
-        BeginFunctionStructs("script", script, isGeneric: false);
+
+        // No function has an empty name, so no other one gives these names to its structs.
+        BeginFunctionStructs(string.Empty, script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
         WriteReused();
@@ -229,7 +231,8 @@ internal sealed partial class CSharpEmitter
         var builder = new StringBuilder();
         foreach (var variable in scope.VisibleVariables())
         {
-            if (variable.Kind == BindingKind.Synthetic || variable.Name is "_" || variable.Type.IsUnknown)
+            // An argument that a default value reads has no name.
+            if (variable.Kind == BindingKind.Synthetic || variable.Name is "_" or "" || variable.Type.IsUnknown)
             {
                 continue;
             }
@@ -546,18 +549,13 @@ internal sealed partial class CSharpEmitter
     private bool EmitExpressionStatement(ExpressionSyntax expression, Scope scope, VelaType returnType, bool isTail)
     {
         var returns = isTail && !returnType.IsSameAs(VelaType.Unit);
-        while (!returns && expression is ParenthesizedExpressionSyntax parenthesized)
-        {
-            expression = parenthesized.Expression;
-        }
-
         if (expression is AssignmentExpressionSyntax { IsCompound: true } compound)
         {
             EmitCompoundAssignment(compound, scope);
             return false;
         }
 
-        var result = EmitExpression(expression, scope, returns ? returnType : null, isStatement: !returns);
+        var result = EmitExpression(expression, scope, returns ? returnType : null);
         if (expression is AssignmentExpressionSyntax assignment && !returns)
         {
             WriteAssignment(result, assignment, scope);
@@ -577,7 +575,7 @@ internal sealed partial class CSharpEmitter
             return true;
         }
 
-        if (expression is not (CallExpressionSyntax or AwaitExpressionSyntax or AssignmentExpressionSyntax))
+        if (expression is not (CallExpressionSyntax or AwaitExpressionSyntax))
         {
             Report("VEL3053", expression.Span, $"The value of '{DescribeSource(expression)}' is not used.", "Assign it, pass it to a call, or remove the statement.");
         }
@@ -587,7 +585,7 @@ internal sealed partial class CSharpEmitter
         }
 
         // C# accepts only some expressions as a statement, and the code of a call can be any other one, such as a cast.
-        var discards = expression is not AssignmentExpressionSyntax && !result.Type.IsSameAs(VelaType.Unit);
+        var discards = !result.Type.IsSameAs(VelaType.Unit);
         _writer.WriteLine($"{(discards ? "_ = " : string.Empty)}{result.Code};");
         return false;
     }
