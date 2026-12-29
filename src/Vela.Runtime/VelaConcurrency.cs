@@ -22,7 +22,8 @@ public sealed class VelaMutex : IDisposable
     private const int Awaited = 2;
 
     // Stopping a thread and waking it up takes longer than most locks are held. SemaphoreSlim spins as many times.
-    private const int Spins = 140;
+    // With one processor, spinning only delays the thread that has the lock and hides that somebody waits.
+    private static readonly int Spins = Environment.ProcessorCount == 1 ? 1 : 140;
 
     // Between two gifts, 10 ms. The lock is idle until its new owner wakes up, so giving it often would be slow.
     private static readonly long Pause = Stopwatch.Frequency / 100;

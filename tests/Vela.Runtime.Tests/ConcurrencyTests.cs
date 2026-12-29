@@ -178,6 +178,10 @@ public sealed class ConcurrencyTests
         Assert.False(mutex.TryLock());
     }
 
+    /// <summary>To check the other case, run it with DOTNET_PROCESSOR_COUNT=1.</summary>
+    [Fact]
+    public void AWaitSpinsOnlyWithSeveralProcessors() => Assert.Equal(Environment.ProcessorCount > 1, Spins(null) > 1);
+
     [Theory]
     [InlineData(1, 1, 1)]
     [InlineData(1, 4, 4)]
@@ -401,6 +405,9 @@ public sealed class ConcurrencyTests
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_nextGift")]
     private static extern ref long NextGift(VelaMutex mutex);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "Spins")]
+    private static extern ref readonly int Spins(VelaMutex? mutex);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Wake")]
     private static extern void Wake(VelaMutex mutex, string sourceLocation);
