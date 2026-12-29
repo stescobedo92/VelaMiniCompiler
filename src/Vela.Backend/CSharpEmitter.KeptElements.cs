@@ -39,7 +39,9 @@ internal sealed partial class CSharpEmitter
     /// <param name="condition">Whether the loop has iterations.</param>
     /// <param name="header">The line that starts the loop.</param>
     /// <param name="binding">The line that declares the loop variable.</param>
-    private string? KeptLoopText(HirFor loop, Scope scope, VelaType returnType, string identifier, string first, string condition, string header, string binding)
+    /// <param name="variable">The loop variable.</param>
+    /// <param name="linear">The indexes that the program can also test before the loop, or null when there is none.</param>
+    private string? KeptLoopText(HirFor loop, Scope scope, VelaType returnType, string identifier, string first, string condition, string header, string binding, VariableSymbol variable, LinearLoop? linear)
     {
         if (_semantic is not null || _keptLoop is not null
             || KeptElements.Of(loop.Body, loop.Syntax.Identifier.Text, name => ItemsOf(name, scope) is not null, IsPlainArithmetic) is not { } elements)
@@ -88,6 +90,13 @@ internal sealed partial class CSharpEmitter
             }
 
             conditions.AddRange(DifferentArrays(kept, scope));
+            if (linear is not null)
+            {
+                _writer.WriteLine(LastNumber(linear.Range!));
+                conditions.Add(LinearCondition(linear));
+                declarations.AddRange(LinearDeclarations(linear));
+            }
+
             _writer.WriteLine($"if ({string.Join(" && ", conditions)})");
             _writer.WriteLine("{");
             _writer.Indent();
@@ -96,11 +105,12 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine(declaration);
             }
 
-            _writer.WriteLine(header);
+            _writer.WriteLine(linear is null ? header : LinearHeader(linear));
             _writer.WriteLine("{");
             _writer.Indent();
-            _writer.WriteLine(binding);
+            _writer.WriteLine(linear is null ? binding : LinearBinding(linear, variable));
             _keptLoop = kept;
+            _linearLoop = linear;
             _loopDepth++;
             _ = EmitBlock(loop.Body, scope, returnType, isTailBlock: false);
             foreach (var element in elements.Carried)
@@ -118,6 +128,7 @@ internal sealed partial class CSharpEmitter
         finally
         {
             _keptLoop = null;
+            _linearLoop = null;
             _writer.Truncate(start);
             _diagnostics.Truncate(diagnostics);
             Intermediate.IsRecording = wasRecording;
